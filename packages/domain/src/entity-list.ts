@@ -30,6 +30,7 @@ function locate(entities: Entities, id: string): { readonly at: number; readonly
   return at < 0 ? { at: low, held: false } : { at, held: true };
 }
 
+// package-export
 export function findEntity(entities: Entities, id: string): WorldEntity | undefined {
   const { at, held } = locate(entities, id);
   return held ? entities[at] : undefined;
@@ -39,6 +40,7 @@ export function findEntity(entities: Entities, id: string): WorldEntity | undefi
  * The list with each named thing as given, put in its place when it is new and taken out when it is
  * `undefined`. What changed is remembered with the list, so a check of it reads nothing else.
  */
+// package-export
 export function withEntities(
   entities: Entities,
   next: Iterable<readonly [objectId: string, after: WorldEntity | undefined]>,
@@ -222,6 +224,7 @@ export function entitiesNaming(entities: Entities, id: string): Iterable<string>
  * The ids of the things directly inside `id`. A list `withEntities` made and nobody indexed is
  * answered from the one it was made of and what changed.
  */
+// package-export
 export function entitiesInside(entities: Entities, id: string): Iterable<string> {
   const made = indexes.has(entities) ? undefined : recorded.get(entities);
   if (made === undefined) return referencesOf(entities).inside.get(id) ?? [];
