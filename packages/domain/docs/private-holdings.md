@@ -65,3 +65,17 @@ from it, such as points, and the ending's own words, which are the pack author's
 itself is shown to them without the piece.
 
 [word-budget]: # (101)
+
+## Table play
+
+A game deck with declared piles uses `lay` instead of `play`. An active player sends
+`{kind: "lay", gameId, holdingId, pileId, pieceIds}` with distinct pieces from one hand,
+top first. The whole batch goes on top or none moves. Use `{kind: "draw-card", gameId,
+holdingId, pileId}` to take the top piece, including from the shuffled `draw` pile.
+
+The private facts `laid` and `drew` replay without the declaration. Each card in
+`HeldDeck.table` records its pile, face and player. Read each pile in array order.
+Players see counts and face-up cards in `holding.tables`. Empty hands still play.
+Returning a hand leaves the table in place until the deck clears.
+
+[word-budget]: # (115)

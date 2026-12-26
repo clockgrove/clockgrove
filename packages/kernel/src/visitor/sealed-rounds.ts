@@ -104,10 +104,11 @@ export function settleRound(
   }
   if (turn.closed) return;
   // Someone who joined, or who leads now that another has left: the round is their turn too.
-  const to = orderers(game, open, phase)
-    .filter((who) => !turn.seats.some((seat) => samePerson(seat, who)))
-    .map(personOf);
-  const seats = [...turn.seats, ...to.map(seatOf)];
+  const asked = orderers(game, open, phase);
+  const seated = (who: GamePerson) => turn.seats.find((seat) => samePerson(seat, who));
+  const to = asked.filter((who) => !seated(who)).map(personOf);
+  // In the order they joined, so a new leader may come before others the round has asked already.
+  const seats = asked.map((who) => seated(who) ?? seatOf(who));
   const { remindAt, ...rest } = turn;
   if (seats.every(({ done }) => done)) {
     // The deadline is now, so the world's alarm settles it as soon as this act is kept.

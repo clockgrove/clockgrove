@@ -2,6 +2,7 @@ import {
   type GameDeclaration,
   type GameFact,
   type GamePerson,
+  type GamePlayer,
   gamePhase,
   nextPlayer,
   type OpenGame,
@@ -65,6 +66,7 @@ export function settleTurn(
   present: (who: GamePerson) => boolean,
   wallTime: (() => bigint) | undefined,
   record: (fact: GameFact) => void,
+  canAgree: (player: GamePlayer) => boolean,
   choose?: CharacterChoice,
 ): number {
   const initial = gamePhase(game, open);
@@ -121,7 +123,7 @@ export function settleTurn(
     ...open,
     turn: { phase: phase.id, seats, ...(!reset && previous && { holder: previous }) },
   });
-  const reply = (character: Character) => {
+  const reply = (character: Character, player: GamePlayer) => {
     const who = characterSeat(character.actorId);
     const { gameId } = open;
     const picked = character.model && choose?.(character, gameId, phase.id);
@@ -130,7 +132,7 @@ export function settleTurn(
       record({ action: kind, ...who, gameId });
       apply({ ...who, gameId, kind, duration: 0, together: phase.rule === "together" });
     };
-    play(action);
+    play(action === "game-agree" && !canAgree(player) ? "game-pass" : action);
     if (!seats.some((one) => samePerson(one, who) && one.done)) play("game-pass");
   };
   // Rotation may wrap through the character list. Each reply finishes one seat.
@@ -138,10 +140,10 @@ export function settleTurn(
     if (phase.rule !== "ordered") return;
     for (const _seat of characters) {
       const next = nextPlayer(progress(), phase.first);
-      const character =
-        next && characters.find((one) => samePerson(characterSeat(one.actorId), next));
+      if (!next) break;
+      const character = characters.find((one) => samePerson(characterSeat(one.actorId), next));
       if (!character) break;
-      reply(character);
+      reply(character, next);
     }
   };
   if (phase.rule === "ordered") {
@@ -150,11 +152,8 @@ export function settleTurn(
     for (const character of characters) {
       if (phase.rule === "free" && seats.some((one) => one.done)) break;
       const who = characterSeat(character.actorId);
-      if (
-        active.some((player) => samePerson(player, who)) &&
-        !turnRefusal(game, progress(), who, 0)
-      )
-        reply(character);
+      const player = active.find((one) => samePerson(one, who));
+      if (player && !turnRefusal(game, progress(), who, 0)) reply(character, player);
     }
   }
   const waiting =

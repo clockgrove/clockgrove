@@ -395,6 +395,35 @@ it("takes one side's or one table's orders from its longest player alone", async
   expect(view("cal").turn).toMatchObject({ closed: "everyone" });
 });
 
+it("puts a side's new leader in the order they joined when a round settles by it", async () => {
+  const sides = ["north", "south"].map((id, at) => ({
+    ...{ id, name: id, capacity: 2 - at, holds: {}, onAbandon: { kind: "hold" } },
+  }));
+  const pick = { by: "pick", options: ["n", "s"].map((id) => ({ id, name: id })) };
+  const { world, clock, act, choose, view } = await table(
+    { ...choosing, from: "leader", conflicts: "first", choose: pick },
+    never,
+    [],
+    { game: { start: { on: "players" }, players: { min: 3, max: 3 }, sides } },
+  );
+  for (const who of ["ada", "bo", "cal"] as const) await world.join(who);
+  const start = { kind: "game-start", game: "valleys", sideId: "north" };
+  await world.act("ada", "visitor.commons", { action: start }, clock);
+  for (const [who, sideId] of [
+    ["bo", "north"],
+    ["cal", "south"],
+  ] as const) {
+    await act("ada", { kind: "game-invite", personaId: PLAYERS[who], sideId });
+    expect((await act(who, { kind: "game-join" })).refusal).toBeUndefined();
+  }
+  await choose("cal", "n");
+  // Cal is asked from the start, and Bo, who joined before them, only now.
+  await act("ada", { kind: "game-give-up" });
+  expect((await choose("bo", "n")).refusal).toBeUndefined();
+  await world.alarm(clock, NOW);
+  expect(view("cal").chosen).toMatchObject([{ results: [{ by: { id: PLAYERS.bo } }] }]);
+});
+
 it("settles what a closed round holds though its players give the game up before it does", async () => {
   const { world, clock, act, give, view, games, holder } = await table(night, never, ["ada", "bo"]);
   await give("ada", [take(HAMMER)]);

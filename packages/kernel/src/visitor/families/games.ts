@@ -22,6 +22,7 @@ import {
   gameTableKey,
   MAX_GAME_INVITED,
   type OpenGame,
+  type PrivateHoldings,
   personOf,
   roundClosed,
   samePerson,
@@ -77,6 +78,7 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly holdings?: PrivateHoldings;
   readonly chooseCharacter?: CharacterChoice;
   readonly moves?: readonly GameMove[];
   readonly present?: (who: GamePerson) => boolean;
@@ -117,6 +119,7 @@ export interface GameHappenings {
 }
 
 type Playing = {
+  readonly move?: readonly string[];
   readonly game: OpenGame;
   readonly player: GamePlayer;
   readonly pieces: PiecesOf | undefined;
@@ -139,6 +142,34 @@ function asksForPiece(condition: GameCondition): boolean {
   if (condition.is === "all" || condition.is === "any") return condition.of.some(asksForPiece);
   if (condition.is === "not") return asksForPiece(condition.of);
   return condition.is === "player-holds-piece";
+}
+
+function withStartPiece(dealt: PiecesOf | undefined): PiecesOf {
+  return (player, open) => {
+    const hand = dealt?.(player, open);
+    const role = ownStart(open, player)?.holding;
+    return role ? new Set([...(hand ?? []), role.id]) : hand;
+  };
+}
+
+/** Check the acting player's conditions against the locked state before the act. */
+export function gameActRefusal(
+  declaration: GameDeclaration,
+  game: OpenGame,
+  player: GamePlayer,
+  world: GameWorld,
+  held: PiecesOf | undefined,
+  act: string,
+  pile?: string,
+  move?: readonly string[],
+) {
+  const pieces = withStartPiece(held);
+  for (const rule of declaration.actRules ?? []) {
+    if (rule.act !== act || (rule.pile !== undefined && rule.pile !== pile)) continue;
+    if (!holdsFor(rule.when, world, { player, game, pieces, ...(move && { move }) }))
+      return { code: "game-rule", reason: `Move refused by rule ${rule.id}.` };
+  }
+  return undefined;
 }
 
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
@@ -174,6 +205,24 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     case "player-holds":
       return (
         present(condition.thing) !== undefined && world.holds(player.personaId, condition.thing)
+      );
+    case "move-is":
+      return (
+        playing.move?.length === condition.pieces.length &&
+        condition.pieces.every((id) => playing.move?.includes(id))
+      );
+    case "player-laid":
+      return (
+        world.holdings?.some(
+          (deck) =>
+            deck.gameId === game.gameId &&
+            deck.table?.some(
+              (card) =>
+                card.pile === condition.pile &&
+                card.piece === condition.piece &&
+                samePerson(card.by, player),
+            ),
+        ) === true
       );
     case "player-holds-piece":
       return pieces?.(player, game)?.has(condition.piece) === true;
@@ -518,11 +567,7 @@ export function settleGames(
   }
 
   const dealtPieces = world.dealt?.(games);
-  const pieces: PiecesOf = (player, open) => {
-    const hand = dealtPieces?.(player, open);
-    const role = ownStart(open, player)?.holding;
-    return role ? new Set([...(hand ?? []), role.id]) : hand;
-  };
+  const pieces = withStartPiece(dealtPieces);
   const claimedFirst = (games?.open ?? []).toSorted(
     (one, two) =>
       Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
@@ -589,6 +634,7 @@ export function settleGames(
         (who) => character(who) || (world.present?.(who) ?? true),
         world.wallTime,
         record,
+        (player) => !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
         world.chooseCharacter,
       );
       if (earned && mayStop && declared.length === 1 && game.start.on === "world")
@@ -707,13 +753,18 @@ export function gameHint(
 
 /** A game's condition as its players read it: that a piece decides it, never which one. */
 type PublicCondition =
-  | Exclude<GameCondition, { readonly is: "player-holds-piece" | "all" | "any" | "not" }>
-  | { readonly is: "player-holds-piece" }
+  | Exclude<
+      GameCondition,
+      { readonly is: "player-holds-piece" | "player-laid" | "move-is" | "all" | "any" | "not" }
+    >
+  | { readonly is: "player-holds-piece" | "player-laid" | "move-is" }
   | { readonly is: "all" | "any"; readonly of: readonly PublicCondition[] }
   | { readonly is: "not"; readonly of: PublicCondition };
 
 function publicCondition(condition: GameCondition): PublicCondition {
   switch (condition.is) {
+    case "move-is":
+    case "player-laid":
     case "player-holds-piece":
       return { is: condition.is };
     case "all":

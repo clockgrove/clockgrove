@@ -43,6 +43,8 @@ export type GameCondition =
   | { readonly is: "player-holds"; readonly thing: string }
   /** They hold this declared piece ([private holdings](../../docs/private-holdings.md)). */
   | { readonly is: "player-holds-piece"; readonly piece: string }
+  | { readonly is: "player-laid"; readonly piece: string; readonly pile: string }
+  | { readonly is: "move-is"; readonly pieces: readonly string[] }
   | { readonly is: "score"; readonly atLeast: number }
   | { readonly is: "elapsed"; readonly ms: number }
   /** Of the act just done alone: the player's client claimed this result of the test for it. */
@@ -85,6 +87,12 @@ export interface GameEnding extends GameOutcome {
 
 declare module "../games.js" {
   interface GameDeclaration {
+    readonly actRules?: readonly {
+      readonly id: string;
+      readonly act: string;
+      readonly pile?: string;
+      readonly when: GameCondition;
+    }[];
     readonly start:
       | { readonly on: "world" }
       | { readonly on: "players" }
@@ -113,6 +121,7 @@ type Rec = Record<string, unknown>;
 interface Counted {
   /** How many it has listed so far. */
   conditions: number;
+  move?: boolean;
   readonly scored: boolean;
   /** Whether it asks its players for an account. */
   readonly question: boolean;
@@ -212,7 +221,7 @@ function outcomeReaders(oneOf: GameInput["oneOf"]) {
 
 export const option: GameOption = {
   required: ["start", "endings"],
-  keys: ["atOnce", "score", "givingUp", "agreeing"],
+  keys: ["actRules", "atOnce", "score", "givingUp", "agreeing"],
   reader:
     (policy) =>
     (
@@ -271,6 +280,27 @@ export const option: GameOption = {
             return { is, space: space(fields(["space"]).space, `${at}.space`) };
           case "player-holds":
             return { is, thing: thing(fields(["thing"]).thing, `${at}.thing`) };
+          case "move-is": {
+            if (!counted.move) fail(CODE, at, "expected a lay rule");
+            const pieces = each(
+              fields(["pieces"]).pieces,
+              `${at}.pieces`,
+              MAX_GAME_CONDITIONS,
+              (item, path) => {
+                const id = text(item, path, CODE);
+                if (!counted.pieces.has(id)) fail(CODE, path, "expected a declared piece");
+                return id;
+              },
+            );
+            distinct(pieces, `${at}.pieces`);
+            return { is, pieces };
+          }
+          case "player-laid": {
+            const row = fields(["piece", "pile"]);
+            const piece = text(row.piece, `${at}.piece`, CODE);
+            if (!counted.pieces.has(piece)) fail(CODE, at, "expected a declared piece");
+            return { is, piece, pile: text(row.pile, `${at}.pile`, CODE) };
+          }
           case "player-holds-piece": {
             const piece = text(fields(["piece"]).piece, `${at}.piece`, CODE);
             if (!counted.pieces.has(piece))
@@ -436,7 +466,26 @@ export const option: GameOption = {
         `${at}.endings`,
       );
 
-      return { ...(score && { score }), endings };
+      const actRules =
+        raw.actRules === undefined
+          ? undefined
+          : each(raw.actRules, `${at}.actRules`, MAX_GAME_CONDITIONS, (item, path) => {
+              const rule = record(item, path, ["id", "act", "when"], ["pile"]);
+              const act = text(rule.act, `${path}.act`, CODE);
+              counted.move = act === "lay";
+              return {
+                id: told(rule.id, `${path}.id`),
+                act,
+                ...(rule.pile !== undefined && { pile: text(rule.pile, `${path}.pile`, CODE) }),
+                when: condition(rule.when, `${path}.when`, counted),
+              };
+            });
+      if (actRules)
+        distinct(
+          actRules.map((rule) => rule.id),
+          `${at}.actRules`,
+        );
+      return { ...(actRules && { actRules }), ...(score && { score }), endings };
     },
   finish({ raw, at, name, record, oneOf, told }) {
     const { result, world } = outcomeReaders(oneOf);

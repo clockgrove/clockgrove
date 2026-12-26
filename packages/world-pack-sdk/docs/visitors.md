@@ -548,6 +548,20 @@ pieces that only their holder and the rules know. Each is `{id, stream, pieces, 
 }
 ```
 
+### Table piles and move rules
+
+A game holding can include `piles`, for example `[{id: "meld", face: "up"}, {id: "discard", face: "up"}]`.
+Use `face: "down"` for a hidden pile. The shuffled stock is always called `draw`.
+See [table play](../../domain/docs/private-holdings.md#table-play) for the acts.
+
+A game can list `actRules`. Each has a distinct `id`, an `act` (a turn act, `lay` or
+`draw-card`) and a goal condition `when`. Limit a card rule to one `pile` by id.
+The first failed condition before the act refuses it with `game-rule` and the rule id.
+For example, `{id: "three sevens", act: "lay", pile: "meld", when: {is: "move-is",
+pieces: ["7C", "7D", "7H"]}}` requires exactly those cards in any order.
+Combine alternatives with `any`. A goal or rule can test `{is: "player-laid",
+piece: "7C", pile: "meld"}` while that player's card remains there.
+
 ## Single-player game
 
 The visitor policy can include a `game` ([what a game is](../../../docs/world-and-play.md#game)) for [private play](../../simulator/docs/private-game.md).

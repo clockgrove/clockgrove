@@ -144,7 +144,9 @@ export async function living(
   };
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-  const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
+  const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, [
+    ...new Set(policy.holdings?.map((deck) => deck.stream)),
+  ]);
   // What a character was born knowing is stored apart, so it is no part of what an act leaves.
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
   let state: WorldState = { ...born, ...(trading && { trades: [] }) };

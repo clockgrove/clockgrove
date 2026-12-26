@@ -403,13 +403,13 @@ const clipped = (text: string): string =>
     ? text
     : `${text.slice(0, CAPTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
-/** What a holder is told of a deal: each piece by name, or as many as a caption has room for. */
-function dealtCaption(names: readonly string[]): string {
+/** What a visitor sees of a deal or face-up lay: each piece by name, or as many as a caption has room for. */
+function pieceCaption(names: readonly string[], prefix: string): string {
   for (let named = names.length; ; named--) {
     const rest = names.length - named;
     const listed = [...names.slice(0, named), ...(rest > 0 ? [`${rest} more`] : [])];
     const all = [listed.slice(0, -1).join(", "), listed.at(-1)].filter(Boolean).join(" and ");
-    const text = `You are dealt ${all}.`;
+    const text = `${prefix} ${all}.`;
     if (text.length <= CAPTION_LIMIT || named === 0) return text;
   }
 }
@@ -436,7 +436,7 @@ function describeHolding(
           own: false,
           alone: true,
           modality: "sight",
-          text: dealtCaption(pieces),
+          text: pieceCaption(pieces, "You are dealt"),
           people: [],
         } as const)
       : undefined;
@@ -447,6 +447,17 @@ function describeHolding(
     .filter((one) => !samePerson(one, reader))
     .map((one) => personaHolder(one.personaId as WorldPersonaId));
   const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  if (fact.action === "laid" || fact.action === "drew") {
+    const text =
+      fact.action === "drew"
+        ? own
+          ? `You drew ${the(fact.piece)}.`
+          : `${who} drew a piece.`
+        : fact.face === "up"
+          ? pieceCaption(fact.pieces.map(the), `${who} laid`)
+          : `${who} laid pieces face down.`;
+    return { own, alone: fact.action === "drew" && own, modality: "sight", text, people } as const;
+  }
   if (fact.action === "played")
     return {
       own,

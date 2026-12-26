@@ -14,6 +14,7 @@ export interface HoldingPiece {
 
 /** Pieces a pack deals out, each for its holder alone. */
 export interface HoldingDeclaration {
+  readonly piles?: readonly { readonly id: string; readonly face: "up" | "down" }[];
   readonly id: string;
   /** The named random stream of the world they are shuffled from. */
   readonly stream: string;
@@ -38,6 +39,13 @@ export interface PrivateHand extends GamePerson {
 }
 
 export interface HeldDeck {
+  /** Top first within each pile. The draw pile stays in pile. */
+  readonly table?: readonly {
+    readonly piece: string;
+    readonly pile: string;
+    readonly face: "up" | "down";
+    readonly by: GamePerson;
+  }[];
   /** The declaration it was dealt from. */
   readonly holding: string;
   readonly gameId?: string;
@@ -60,6 +68,23 @@ export type HoldingFact = OfDeck &
         readonly pieces: readonly string[];
         /** The pieces left after it. */
         readonly pile: readonly string[];
+      }
+    | {
+        readonly action: "laid";
+        readonly by: GamePerson;
+        readonly pieces: readonly string[];
+        readonly pile: string;
+        readonly face: "up" | "down";
+        readonly spaceId: string;
+        readonly gameId: string;
+      }
+    | {
+        readonly action: "drew";
+        readonly by: GamePerson;
+        readonly piece: string;
+        readonly pile: string;
+        readonly spaceId: string;
+        readonly gameId: string;
       }
     /** Their pieces go under the pile. */
     | { readonly action: "returned"; readonly by: GamePerson }
@@ -88,18 +113,30 @@ const pieces = z
   .refine((ids) => new Set(ids).size === ids.length, "must be distinct");
 const deck = { holding: id, gameId: id.optional() };
 
+const face = z.enum(["up", "down"]);
+const tablePile = id.refine((value) => value !== "draw");
 const holdingsSchema = z
   .array(
     z
       .strictObject({
         ...deck,
         pile: pieces,
+        table: z
+          .array(z.strictObject({ piece: id, pile: tablePile, face, by: person }))
+          .min(1)
+          .max(MAX_HOLDING_PIECES)
+          .optional(),
         hands: z
           .array(z.strictObject({ ...person.shape, for: z.literal("holder"), pieces }))
           .min(1),
       })
-      .refine(({ pile, hands }) => {
-        const all = [...pile, ...hands.flatMap((hand) => hand.pieces)];
+      .refine(({ pile, hands, table, gameId }) => {
+        if (table && !gameId) return false;
+        const all = [
+          ...pile,
+          ...(table ?? []).map((card) => card.piece),
+          ...hands.flatMap((hand) => hand.pieces),
+        ];
         return new Set(all).size === all.length;
       }, "a piece is in one place"),
   )
@@ -107,6 +144,25 @@ const holdingsSchema = z
   .max(MAX_HOLDINGS * (MAX_GAMES_AT_ONCE + 1));
 
 const factSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("laid"),
+    holding: id,
+    gameId: id,
+    by: person,
+    pieces: pieces.refine((ids) => ids.length > 0),
+    pile: tablePile,
+    face,
+    spaceId: id,
+  }),
+  z.strictObject({
+    action: z.literal("drew"),
+    holding: id,
+    gameId: id,
+    by: person,
+    piece: id,
+    pile: id,
+    spaceId: id,
+  }),
   z.strictObject({ action: z.literal("dealt"), ...deck, by: person, pieces, pile: pieces }),
   z.strictObject({ action: z.literal("returned"), ...deck, by: person }),
   z.strictObject({ action: z.literal("cleared"), ...deck }),
@@ -175,6 +231,7 @@ export function applyHoldingFact(
       holding,
       ...(gameId !== undefined && { gameId }),
       pile: fact.pile,
+      ...(at?.table && { table: at.table }),
       hands: [...(at?.hands ?? []), hand],
     };
     return at ? held.map((one) => (one === at ? dealt : one)) : [...held, dealt];
@@ -188,6 +245,41 @@ export function applyHoldingFact(
   if (fact.action === "returned") {
     const hands = at.hands.filter((hand) => hand !== from);
     return hands.length ? changed({ hands, pile: [...at.pile, ...from.pieces] }) : refuse("last");
+  }
+  if (fact.action === "laid") {
+    const ids = new Set(fact.pieces);
+    if (
+      !ids.size ||
+      ids.size !== fact.pieces.length ||
+      fact.pieces.some((id) => !from.pieces.includes(id))
+    )
+      return refuse("invalid lay");
+    const laid = fact.pieces.map((piece) => ({
+      piece,
+      pile: fact.pile,
+      by: fact.by,
+      face: fact.face,
+    }));
+    return changed({
+      table: [...laid, ...(at.table ?? [])],
+      hands: at.hands.map((hand) =>
+        hand === from ? { ...hand, pieces: hand.pieces.filter((id) => !ids.has(id)) } : hand,
+      ),
+    });
+  }
+  if (fact.action === "drew") {
+    const stock = fact.pile === "draw";
+    const top = stock ? at.pile[0] : at.table?.find((card) => card.pile === fact.pile)?.piece;
+    if (top !== fact.piece) return refuse("not the top piece");
+    const hands = at.hands.map((hand) =>
+      hand === from ? { ...hand, pieces: [...hand.pieces, fact.piece] } : hand,
+    );
+    if (stock) return changed({ hands, pile: at.pile.slice(1) });
+    const { table, ...rest } = at;
+    const left = table?.filter((card) => card.piece !== top);
+    return held.map((one) =>
+      one === at ? { ...rest, hands, ...(left?.length && { table: left }) } : one,
+    );
   }
   if (!from.pieces.includes(fact.piece)) refuse("holds no such piece");
   if (fact.action === "shown") return held;
