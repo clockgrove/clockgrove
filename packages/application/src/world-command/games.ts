@@ -1,6 +1,6 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import {
-  eventRefersTo,
+  eventRefersTo, takesGameTurn,
   type GameDeclaration,
   type GamePerson,
   type GamesState,
@@ -247,6 +247,7 @@ export function withGames(
     { time, thing, visitors, holds, ...(tried && { tried: tried.fact }) },
     {
       from,
+      ...(takesGameTurn(request.command.type) && request.command.attribution.personaId && {acted: visitorOf(request.command.attribution)}),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,

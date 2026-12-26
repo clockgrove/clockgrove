@@ -286,9 +286,10 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "tests", "givingUp", "agreeing"],
+      ["turns", "atOnce", "space", "score", "tests", "givingUp", "agreeing"],
     );
     const name = told(raw.name, `${at}.name`);
+    if (raw.turns !== undefined && raw.turns !== "alternating") fail(CODE, `${at}.turns`, "expected alternating");
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
     const min = whole(people.min, `${at}.players.min`, 1, MAX_GAME_PLAYERS);
     const max = whole(people.max, `${at}.players.max`, min, MAX_GAME_PLAYERS);
@@ -418,6 +419,7 @@ export function parseGames(
       players: { min, max, ...(roles && { roles }) },
       start,
       atOnce,
+      ...(raw.turns === "alternating" && { turns: raw.turns }),
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
       ...(score && { score }),
       ...(tests && { tests }),

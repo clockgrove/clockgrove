@@ -1,4 +1,5 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
+import { gameTurn, samePerson, takesGameTurn } from "@clockgrove/domain";
 import type { CommandWorld, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   liftingPersonas,
@@ -10,6 +11,7 @@ import {
   withOwners,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
+import { visitorOf } from "../visitor/bodies.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.list.js";
 import type {
@@ -141,6 +143,15 @@ export function runVisit(
         }),
         visitorDenial: "policy-denied",
       };
+  }
+  if (state.games?.open.length && attribution.personaId && takesGameTurn(request.command.type)) {
+    const actor = visitorOf(attribution);
+    for (const open of state.games.open) {
+      const game = installed.policy.games?.find(({id}) => id === open.game);
+      const turn = game && gameTurn(game, open);
+      if (turn && !samePerson(turn,actor) && open.players.some(player => player.status === "playing" && samePerson(player,actor)))
+        return {...refused({code:"out-of-turn", reason:"It is another player's turn."}), visitorDenial:"policy-denied"};
+    }
   }
   const anchor = locked.visitorAnchor ?? null;
   const decided = admitted.decide(anchor, { state, senses });

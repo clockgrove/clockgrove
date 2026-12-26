@@ -78,6 +78,7 @@ export interface GameEnding extends GameOutcome {
 }
 
 export interface GameDeclaration {
+  readonly turns?: "alternating";
   readonly id: string;
   readonly name: string;
   readonly about: string;
@@ -169,7 +170,23 @@ export interface GamePlayer extends GamePerson {
   readonly awarded: readonly string[];
 }
 
+/** A turn passes only when a physical command commits. Table business remains open to everyone. */
+export function takesGameTurn(type: string) {
+  return ["visitor.move", "visitor.mobility", "visitor.use", "visitor.try"].includes(type);
+}
+
+export function gameTurn(game: GameDeclaration, open: OpenGame) {
+  if (!game.turns || open.since === undefined) return undefined;
+  const start = open.lastPlayer === undefined ? 0 : open.lastPlayer + 1;
+  for (let offset = 0; offset < open.players.length; offset++) {
+    const player = open.players[(start + offset) % open.players.length]!;
+    if (player.status === "playing") return player;
+  }
+  return undefined;
+}
+
 export interface OpenGame {
+  readonly lastPlayer?: number;
   readonly gameId: string;
   readonly game: string;
   /** When its play began; absent while it still waits for its fewest players. */
@@ -247,7 +264,7 @@ export type GameFact =
       readonly gameId: string;
       readonly begins: boolean;
     })
-  | (GamePerson & { readonly action: "game-give-up" | "game-agree"; readonly gameId: string })
+  | (GamePerson & { readonly action: "game-give-up" | "game-agree" | "game-turn"; readonly gameId: string })
   /** A claim by this player's client: it says how their try went, and the pack what that causes. */
   | (GamePerson & {
       readonly action: "game-try";
@@ -313,6 +330,7 @@ const gamesSchema = z.strictObject({
     z.strictObject({
       gameId: id,
       game: id,
+      lastPlayer: z.number().int().min(0).max(MAX_GAME_PLAYERS - 1).optional(),
       since: z.bigint().min(0n).optional(),
       from: z.bigint().min(0n).optional(),
       players: distinct(
@@ -360,6 +378,7 @@ const factSchema = z.discriminatedUnion("action", [
     ...person,
     invited: people(MAX_GAME_INVITED).min(1),
   }),
+  z.strictObject({ action: z.literal("game-turn"), ...person }),
   z.strictObject({ action: z.literal("game-join"), ...person, begins: z.boolean() }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
   z.strictObject({ action: z.literal("game-agree"), ...person }),
@@ -500,6 +519,8 @@ export function applyGameFact(
       if (open.since === undefined && open.players.length > 1)
         return changed({ players: open.players.filter((one) => one !== playing) });
       return became({ status: "gave-up", agrees: false });
+    case "game-turn":
+      return changed({ lastPlayer: open.players.indexOf(playing) });
     case "game-agree":
       return became({ agrees: true });
     case "game-try":

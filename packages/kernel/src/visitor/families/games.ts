@@ -12,7 +12,7 @@ import {
   type GamePlayer,
   type GamesState,
   type GameTable,
-  gameTableKey,
+  gameTableKey, gameTurn,
   MAX_GAME_INVITED,
   type OpenGame,
   personOf,
@@ -49,6 +49,7 @@ export type GameTry = Extract<GameFact, { readonly action: "game-try" }>;
 
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
+  readonly acted?: GamePerson;
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -249,7 +250,7 @@ export function settleGames(
   declared: readonly GameDeclaration[],
   before: GamesState | undefined,
   world: GameWorld,
-  { from, arrived, happened, mayStop }: GameHappenings,
+  { from, arrived, happened, mayStop, acted }: GameHappenings,
   tableOf: FindTable,
 ): { readonly games: GamesState | undefined; readonly facts: readonly GameFact[] } {
   const facts: GameFact[] = [];
@@ -259,6 +260,11 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
+  if (acted) for (const open of before?.open ?? []) {
+    const game = declared.find(({id}) => id === open.game);
+    const turn = game && gameTurn(game, open);
+    if (turn && samePerson(turn, acted)) record({action:"game-turn", gameId:open.gameId, ...personOf(acted)});
+  }
   if (world.tried) record(world.tried);
   const end = (
     game: GameDeclaration,
@@ -496,8 +502,7 @@ export function gamesView(
           status: open.since === undefined ? "gathering" : "playing",
           players: open.players.map(({ awarded: _awarded, ...player }) => named(player)),
           invited: open.invited.map(named),
-          // No game has turns yet (issue 1990 and its sides): nobody's is it.
-          turn: null,
+          turn: gameTurn(game, open) ? named(personOf(gameTurn(game, open)!)) : null,
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {

@@ -22,7 +22,7 @@ A player is a person: a principal, their membership and their persona, since sev
 persona. What a persona holds in hand counts for each of them.
 
 Everything is a `visitor.commons` event whose `fact` has one of these actions, and `applyGameFact`
-replays it without the pack: `game-start`, `game-invite`, `game-join`, `game-give-up`, `game-agree`,
+replays it without the pack: `game-start`, `game-invite`, `game-join`, `game-turn`, `game-give-up`, `game-agree`,
 `game-try`, `game-points`, `game-ended`. An ending holds each player's result (`win`, `loss` or `neither`) and score,
 and the words it is told in, so a later pack never rewrites it.
 
@@ -95,7 +95,7 @@ The receipt of the act that brought it about does not say so: only those who may
 `POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
 asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` and `who` it must hold
-for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` is null: no game has turn rules yet.
+for, giving up with the number of players it needs (`fewerThan`), and agreeing. `turn` names the next player in alternating play and is null otherwise.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
