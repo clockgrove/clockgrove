@@ -28,6 +28,7 @@ import {
   STRUCTURAL_RELATIONSHIPS_TYPE,
   type StructuralRelationshipCatalog,
   SUCCESSOR_POLICY_TYPE,
+  stancesDisagreement,
   type TraitDefinition,
   type WorldBehaviorPolicy,
   withResourcePerception,
@@ -1282,6 +1283,15 @@ export async function validateWorldPackSource(
       });
       if (unknown !== undefined)
         fail("INVALID_POLICY", `${policy.loc}#policy.ownership.${unknown}`, "unknown reference");
+      const absent = stancesDisagreement(behavior.stances, {
+        character: (id) => actorIds.has(id),
+        thing: (id) =>
+          actorIds.has(id) ||
+          spaces.some(({ entry }) => entry.id === id) ||
+          behavior.plots?.entries.some((plot) => plot.id === id) === true,
+      });
+      if (absent !== undefined)
+        fail("INVALID_POLICY", `${policy.loc}#policy.stances.${absent}`, "unknown reference");
       behaviors.push(behavior);
       return;
     }
