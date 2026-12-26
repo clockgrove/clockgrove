@@ -11,7 +11,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { overBudget } from "../../scripts/check-doc-budgets.mjs";
 import { affectedTests, testPackages } from "../../scripts/ci/affected.mjs";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
 import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
@@ -1405,9 +1404,3 @@ it("writes the Wave 0 manifest once with a sha256sum-readable digest", () =>
     });
     expect((await readFile(file)).equals(bytes)).toBe(true);
   }));
-
-// Word budgets: each document with a `[word-budget]` line stays within it, counted as `wc -w` counts.
-// `pnpm check` runs the same check first (scripts/check-doc-budgets.mjs).
-it("every doc with a word budget stays within its word budget", () => {
-  expect(overBudget(root)).toEqual([]);
-});
