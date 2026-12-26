@@ -370,9 +370,10 @@ export function decideDamage(
       changes.findLast((change) => losses.has(change.objectId))?.objectId ??
       losses.values().next().value;
     const { on, at } = landing(ordered, part.id, standing);
+    // Follow a part already down to where it landed. A removed post instead leaves its standing place.
     const place = on
       ? get(on)!
-      : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
+      : get(at)?.damage?.fallen ? get(at)! : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
     const position = { spaceId: place.spaceId, pose: place.pose };
     for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);

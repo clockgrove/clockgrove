@@ -10,7 +10,7 @@ import {
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
-import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "../damage.js";
+import {beforeDamage, applyDamage, type DamageNotice, damageNotices, recordedDamage } from "../damage.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
@@ -160,7 +160,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const { damage, notice } = event.payload as Recorded;
     if (notice)
       return (state, policy) =>
-        perceiveDamage(state, state, notice, policy, notice.change, {
+        perceiveDamage(beforeDamage(state,notice), state, notice, policy, notice.change, {
           type: VISITOR_USE,
           eventId: event.eventId,
           commandId: event.commandId,
