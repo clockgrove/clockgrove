@@ -38,6 +38,7 @@ export async function standInDesk(words: () => string) {
   const asked: Record<string, unknown>[] = [];
   const drawn: { owner: string; answer: ReturnType<typeof decodePrivateGameAnswer> }[] = [];
   const state = {
+    plays: [] as {body:unknown;status:number}[],
     radio: undefined as string | undefined,
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
@@ -90,14 +91,17 @@ export async function standInDesk(words: () => string) {
         return response.end(file.bytes);
       }
       if (request.url === "/radio" && state.radio) {
+        const play={body:await json(request),status:0};
+        state.plays.push(play);
         const sent = await fetch(state.radio + "/radio", {
           method: "POST",
           headers: {
             authorization: request.headers.authorization ?? "",
             "content-type": "application/json",
           },
-          body: JSON.stringify(await json(request)),
+          body: JSON.stringify(play.body),
         });
+        play.status=sent.status;
         return answer(sent.status, (await sent.json()) as object);
       }
       if (request.url === "/pictures") {

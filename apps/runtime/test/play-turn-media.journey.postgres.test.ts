@@ -27,6 +27,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     expect(desk.drawn).toEqual([]);
 
     const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });
+    expect(desk.state.plays).toMatchObject([{status:202,body:{defer:true,world:{place:plain.look.place,lines:[]}}}]);
     expect(seen).toMatchObject({ look: plain.look, may: plain.may });
     expect(turn()).toEqual([
       { type: "text", text: "Picture description: You are in Lighthouse hall." },
@@ -92,6 +93,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
     expect(last.carried).toEqual(IMAGE);
 
     const dark = await tool("play_act", { ...go, turnMedia: "sound", presents: "sound" });
+    expect(desk.state.plays.at(-1)).toMatchObject({status:202,body:{world:{place:went.look.place,performed:{kind:"move",target:"north"}}}});
     expect(dark.outcome).toEqual(went.outcome);
     const [words, audio] = await collect(dark.clip, "sound");
     expect(words.text).toContain("Footsteps.");
