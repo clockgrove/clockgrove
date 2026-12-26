@@ -233,7 +233,7 @@ function condition(facts: readonly string[], id: string) {
 
 /** The ordinary search's graph: a way is a fastening opened or broken by the move. */
 export function ordinaryGraph(policy: Policy, start: Position): Graph<Position, GameAction> {
-  const fastenings = policy.game?.fastenings ?? [];
+  const fastenings = policy.game?.fastenings ?? policy.fastenings ?? [];
   function way(from: Position, action: GameAction, to: Position): Way | undefined {
     for (const fastening of fastenings) {
       const before = condition(from.facts, fastening.id);
@@ -352,7 +352,7 @@ export function ordinaryFactWords(policy: Policy) {
     const [kind, id = "", where, at = ""] = JSON.parse(fact) as string[];
     if (kind === "here") return `You can never get back to ${spaceName(policy, id)}.`;
     if (kind === "fastening") {
-      const fastening = policy.game!.fastenings!.find((f) => f.id === id)!;
+      const fastening = (policy.game?.fastenings ?? policy.fastenings)!.find((f) => f.id === id)!;
       return `${holding(policy, fastening)} can never be ${where} again.`;
     }
     const thing = thingName(policy, id);

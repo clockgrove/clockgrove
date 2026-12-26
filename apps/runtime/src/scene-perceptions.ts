@@ -318,7 +318,7 @@ function describeSound(
     readonly dark: boolean;
   },
 ) {
-  const { doing } = VISITOR_SOUNDS[sound.kind];
+  const doing = sound.forcing ? "forcing something" : VISITOR_SOUNDS[sound.kind].doing;
   const { spaceId } = anchor;
   if (sound.spaceId !== spaceId) {
     if (!visitors) return undefined;

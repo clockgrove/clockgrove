@@ -7,6 +7,7 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { passageHeld } from "./fastenings.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { type InstalledMap, type MobilityState, resolve, type Visitor } from "./possessions.js";
@@ -223,7 +224,16 @@ export function goingAlong(
       return !wayDenial(policy, state, bearer, cargo, exit, { from, to }, () => false, [], all);
     });
   const exits = policy.spaces.find(({ id }) => id === from)?.exits ?? [];
-  if (!exits.some((exit) => exit.to === to && !exit.way?.high && !exit.way?.steady && takes(exit)))
+  if (
+    !exits.some(
+      (exit) =>
+        exit.to === to &&
+        !passageHeld(policy, state, from, exit.name) &&
+        !exit.way?.high &&
+        !exit.way?.steady &&
+        takes(exit),
+    )
+  )
     return undefined;
   return [...held, ...walkers.slice(1).flatMap(({ body, own }) => [body.objectId, ...own])];
 }

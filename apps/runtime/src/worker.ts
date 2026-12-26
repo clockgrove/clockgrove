@@ -8,6 +8,7 @@ import {
   decodeVisitorTransition,
   encodeCanonicalNode,
   examinedReceipt,
+  fasteningReceipt,
   freeTextRefusal,
   type HeldWords,
   type IdentityLinkPort,
@@ -33,6 +34,7 @@ import {
   VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_FASTENING,
   VISITOR_HEARING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -2073,6 +2075,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
+    if (event.type === VISITOR_FASTENING) return fasteningReceipt(event);
     if (event.type === VISITOR_SOUND) return soundReceipt(event);
     if (event.type === VISITOR_EXAMINED) return examinedReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
