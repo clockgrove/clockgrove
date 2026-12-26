@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 18.4
 // test-claim: A guest away from a place they claimed gets one signal that its claim is about to lapse, in their morning, though nothing else happens there. A change of the clock's speed makes the warning neither older nor newer, and a lost signal is not sent again once the claim is over: the next claim due is told of once, under an id of its own.
 // test-reason: The claim is world state, its warning comes from the world's clock alone, and the cron's database query must still find the member.
 
@@ -7,9 +7,11 @@ import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, URL_ } from "./night-town.js";
 
-it("tells once of a claim about to lapse, though nothing else happens", async () => {
+it.concurrent("tells once of a claim about to lapse, though nothing else happens", async ({
+  onTestFinished,
+}) => {
   const lapse = { afterMs: 60_000, warnMs: 50_000, tending: ["keep"] };
-  const town = await nightTown(9, lapse);
+  const town = await nightTown(onTestFinished, 9, lapse);
   const { world, call, ada, sql, sweep } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
@@ -102,9 +104,11 @@ const clockOf =
     );
   };
 
-it("keeps when a warning began through a change of speed, and tells of no claim that is over", async () => {
+it.concurrent("keeps when a warning began through a change of speed, and tells of no claim that is over", async ({
+  onTestFinished,
+}) => {
   const lapse = { afterMs: 400 * HOUR, warnMs: 300 * HOUR, tending: ["keep"] };
-  const town = await nightTown(9, lapse);
+  const town = await nightTown(onTestFinished, 9, lapse);
   const { call, ada, sql, sweep, begun } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
@@ -135,9 +139,11 @@ it("keeps when a warning began through a change of speed, and tells of no claim 
   ).toBe("0");
 }, 60_000);
 
-it("tells nothing of a warning a day old, and of each claim due once, under its own id", async () => {
+it.concurrent("tells nothing of a warning a day old, and of each claim due once, under its own id", async ({
+  onTestFinished,
+}) => {
   const lapse = { afterMs: 400 * HOUR, warnMs: 300 * HOUR, tending: ["keep"] };
-  const town = await nightTown(9, lapse);
+  const town = await nightTown(onTestFinished, 9, lapse);
   const { call, ada, bo, sql, sweep } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());

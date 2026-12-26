@@ -4381,7 +4381,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       ...composePolicyBindings(env),
       inspector: {
         inspect: (input, context) => inspector((owner) => owner.inspect(input, context)),
-        recordedWhy: (input, context) => inspector((owner) => owner.recordedWhy(input, context)),
+        recordedWhy: (input, context) =>
+          inspector((owner) => owner.recordedWhy(input, context, { includeOpening: true })),
         deny: (input, principalId, denial, correlationId) =>
           inspector((owner) => owner.deny(input, principalId, denial, correlationId)),
       },

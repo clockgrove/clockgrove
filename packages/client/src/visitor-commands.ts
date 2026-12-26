@@ -19,6 +19,7 @@ export interface VisitorReceipt {
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
+  readonly nextFreeAt?: string;
   readonly complete: boolean;
   readonly waitingFor?: readonly string[];
   readonly allowSkip?: boolean;
@@ -196,6 +197,9 @@ export function decodeVisitorCommandResult(
       visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
       simulationTime: decimal(value.simulationTime, "simulationTime"),
+      ...(value.nextFreeAt !== undefined && {
+        nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
+      }),
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),

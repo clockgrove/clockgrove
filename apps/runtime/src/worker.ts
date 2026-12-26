@@ -1156,8 +1156,12 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
-        // The world may still be living through the time the act took: its owner answers once it has.
-        const stored = visitorMovedTime ? await bindings.submit(input, context) : prepared.stored;
+        // Only play time needs the owner to finish living through an act. A town clock
+        // recorded the busy end at commit, so a retry can answer ahead of queued work.
+        const { value } = prepared.stored;
+        const advancesPlay =
+          visitorMovedTime && !(value.status === "committed" && value.nextFreeAt !== undefined);
+        const stored = advancesPlay ? await bindings.submit(input, context) : prepared.stored;
         return answer(stored, "replayed", decoded.prepared?.storedPersonaId, context);
       }
       // Operators can control the clock and rule execution in any world mode.

@@ -364,7 +364,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       );
       return said.status === "refused"
         ? said
-        : { status: "committed", placeId: value.visitorSpaceId, ...said };
+        : {
+            status: "committed",
+            placeId: value.visitorSpaceId,
+            ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+            ...said,
+          };
     }
     const declined = commandRefusal(body);
     if (declined) return declined;
