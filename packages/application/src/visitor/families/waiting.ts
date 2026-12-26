@@ -78,7 +78,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
   },
   reads: () => ({}),
   run(act, { wait }) {
-    const { behavior, commandId, locked, personaId, policy, spaceId, state } = act;
+    const { behavior, commandId, locked, policy, spaceId, state } = act;
     const { clockPolicy, visitorListeners } = locked;
     if (clockPolicy?.time !== "play")
       return denied({
@@ -100,7 +100,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
     const { pending, ready, end, waitingFor } = proposeSkip(
       clockPolicy,
       visitorListeners,
-      personaId,
+      act,
       choice,
     );
     const next = ready ? playedClockPolicy(ready, end, commandId) : pending;

@@ -72,7 +72,9 @@ Each placed player must wait or give standing permission. A held request commits
 and returns `waitingFor`, the persona ids whose word is missing. It moves no time. The last
 word takes everyone to the earliest requested end still ahead, consuming all waits. Acting
 withdraws that player's wait, even when the act takes no time. Nobody consents by being quiet.
-A watcher has no vote. Leaving the world ends participation.
+Each principal, membership and persona combination votes separately, even when people share
+a persona. A watcher has no vote. Leaving ends participation and releases a pending wait if
+the remaining players agree.
 
 Send `allowSkip` alone on `visitor.wait` or `shared_sleep` to give (`true`) or withdraw (`false`)
 permission without requesting a wait. The choice lasts across visits until changed. It can

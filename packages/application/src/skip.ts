@@ -1,10 +1,10 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
+import { type VisitorIdentity, visitorKey } from "@clockgrove/domain";
 import type { TimelineClockPolicy } from "./timeline-clock.js";
 import type { LockedPartitionState } from "./world-command/types.js";
 
-/** Standing word and one outstanding request per persona. Omission means no permission. */
-export interface SkipChoice {
-  readonly personaId: string;
+/** Standing word and one outstanding request per visitor. Omission means no permission. */
+export interface SkipChoice extends VisitorIdentity {
   readonly allowed: boolean;
   readonly until?: bigint;
 }
@@ -15,18 +15,26 @@ export function decodeSkip(value: unknown, now: bigint): SkipChoice[] {
   const seen = new Set<string>();
   return value.map((entry: unknown) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw bad();
-    const { personaId, allowed, until, ...extra } = entry as Record<string, unknown>;
+    const { principalId, worldMembershipId, personaId, allowed, until, ...extra } = entry as Record<
+      string,
+      unknown
+    >;
     if (
       Object.keys(extra).length ||
-      typeof personaId !== "string" ||
-      seen.has(personaId) ||
       typeof allowed !== "boolean" ||
       (until === undefined ? !allowed : typeof until !== "bigint" || until <= now)
     )
       throw bad();
-    seen.add(personaId);
-    return {
+    const player = {
+      principalId: decodeOpaqueId(principalId, "PrincipalId"),
+      worldMembershipId: decodeOpaqueId(worldMembershipId, "WorldMembershipId"),
       personaId: decodeOpaqueId(personaId, "WorldPersonaId"),
+    };
+    const key = visitorKey(player);
+    if (seen.has(key)) throw bad();
+    seen.add(key);
+    return {
+      ...player,
       allowed,
       ...(typeof until === "bigint" && { until }),
     };
@@ -40,29 +48,21 @@ function updated(
   return choices.length ? { ...clock, skip: choices } : clock;
 }
 
-/** Ordinary play supersedes the participants' requests. Time spent playing can also reach an end. */
+/** Only the acting visitor withdraws their request. Elapsed time can also reach an end. */
 export function cancelWaits(
   clock: TimelineClockPolicy,
-  participants: readonly string[],
+  player: VisitorIdentity,
 ): TimelineClockPolicy {
-  if (
-    !clock.skip?.some(
-      ({ until, personaId }) =>
-        until !== undefined &&
-        (until <= clock.simulationAnchor || participants.includes(personaId)),
-    )
-  )
-    return clock;
+  const key = visitorKey(player);
+  const spent = (vote: SkipChoice) =>
+    vote.until !== undefined && (vote.until <= clock.simulationAnchor || visitorKey(vote) === key);
+  if (!clock.skip?.some(spent)) return clock;
   return updated(
     clock,
-    clock.skip.flatMap<SkipChoice>(({ until, personaId, allowed }) => {
-      if (
-        until !== undefined &&
-        until > clock.simulationAnchor &&
-        !participants.includes(personaId)
-      )
-        return [{ personaId, allowed, until }];
-      return allowed ? [{ personaId, allowed }] : [];
+    clock.skip.flatMap<SkipChoice>((vote) => {
+      if (!spent(vote)) return [vote];
+      const { until: _end, ...standing } = vote;
+      return standing.allowed ? [standing] : [];
     }),
   );
 }
@@ -71,34 +71,37 @@ export function cancelWaits(
 export function proposeSkip(
   clock: TimelineClockPolicy,
   listeners: LockedPartitionState["visitorListeners"],
-  personaId: string,
+  { principalId, worldMembershipId, personaId }: VisitorIdentity,
   choice: boolean | bigint,
 ) {
-  const choices = new Map(clock.skip?.map((item) => [item.personaId, item]));
-  const allowed = typeof choice === "boolean" ? choice : (choices.get(personaId)?.allowed ?? false);
-  if (choice === false) choices.delete(personaId);
+  const player = { principalId, worldMembershipId, personaId };
+  const key = visitorKey(player);
+  const choices = new Map(clock.skip?.map((item) => [visitorKey(item), item]));
+  const allowed = typeof choice === "boolean" ? choice : (choices.get(key)?.allowed ?? false);
+  if (choice === false) choices.delete(key);
   else
-    choices.set(personaId, {
-      personaId,
-      allowed,
-      ...(typeof choice === "bigint" && { until: choice }),
-    });
-  const entries = Array.from(choices.values());
-  const pending = updated({ ...clock, version: clock.version + 1n }, entries);
-  if (!entries.some((item) => item.until !== undefined)) return { pending };
+    choices.set(key, { ...player, allowed, ...(typeof choice === "bigint" && { until: choice }) });
+  const next = updated(clock, Array.from(choices.values()));
+  const pending = { ...next, version: clock.version + 1n };
   if (!listeners) throw new TypeError("placed visitors unavailable");
-  const players = new Set([personaId, ...listeners.map((player) => player.personaId)]);
+  // A joining visitor may not yet be in the locked roster.
+  return { pending, ...resolveSkip(next, [...listeners, player]) };
+}
+
+/** Use the roster after this command, even when the last blocker just left. */
+export function resolveSkip(clock: TimelineClockPolicy, roster: readonly VisitorIdentity[]) {
+  if (!clock.skip?.some(({ until }) => until !== undefined)) return {};
+  const choices = new Map(clock.skip.map((item) => [visitorKey(item), item]));
+  const players = new Map(roster.map((player) => [visitorKey(player), player.personaId]));
   const waitingFor: string[] = [];
   let end: bigint | undefined;
-  for (const player of players) {
-    const vote = choices.get(player);
-    if (!vote) waitingFor.push(player);
+  for (const [key, personaId] of players) {
+    const vote = choices.get(key);
+    if (!vote) waitingFor.push(personaId);
     else if (vote.until !== undefined && (end === undefined || vote.until < end)) end = vote.until;
   }
-  if (end === undefined || waitingFor.length) return { pending, waitingFor };
+  if (end === undefined || waitingFor.length) return { waitingFor };
   // All requests are spent together, even if a rousing event interrupts the skip.
-  const standing = entries.flatMap(({ personaId, allowed }) =>
-    allowed ? [{ personaId, allowed }] : [],
-  );
-  return { pending, ready: updated(clock, standing), end };
+  const standing = clock.skip.flatMap(({ until: _end, ...vote }) => (vote.allowed ? [vote] : []));
+  return { ready: updated(clock, standing), end };
 }

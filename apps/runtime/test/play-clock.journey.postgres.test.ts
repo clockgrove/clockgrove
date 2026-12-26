@@ -174,6 +174,7 @@ it("moves time by each act's length and by nothing else", {
   // One player can't sleep the time of another away.
   await takes(0, "shared_sleep", { minutes: 5 }, { ...done, waitingFor: [friendId] });
   await call("shared_leave", { token: friend });
+  await took(5 * MINUTE, "the last blocker leaves");
 
   // Reading takes no time and leaves nothing behind: a look, why something happened, and a recap.
   const [left] = (await call("shared_wait", { token })).value.items;

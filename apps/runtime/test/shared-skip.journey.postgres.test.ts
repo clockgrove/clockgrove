@@ -4,7 +4,7 @@
 // test-reason: The invitation, locked roster, persisted choices and replies cross HTTP, guest tools and PostgreSQL.
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { visitorRequest } from "../../../packages/client/src/index.js";
+import { decodeVisitorReceipt, visitorRequest } from "../../../packages/client/src/index.js";
 import { guestWorlds, poster } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
@@ -64,22 +64,37 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
     invitation,
   })) as { skipQuestion: string };
   expect(entered.skipQuestion).toContain("allowSkip");
+  // Give the signed-in member the same persona as the friend before placing them.
+  await truthOf(fixture as never)(
+    `UPDATE clockgrove.world_memberships SET persona_id='${friend.personaId}'
+      WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`,
+  );
   const act = async (action: Parameters<typeof visitorRequest>[2]) => {
     const context = await post("visitors/context", { version: 1, ...scope });
     const { body } = visitorRequest(scope, context, action);
-    const result = decodeCanonicalNode(await post("commands", body));
+    const response = await post("commands", body);
+    const result = decodeCanonicalNode(response);
     expect(result).toMatchObject({ value: { status: "committed" } });
-    return result;
+    expect(JSON.stringify(result, (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain(
+      '"skip"',
+    );
+    return decodeVisitorReceipt(response);
   };
   await act({ kind: "join", allowSkip: true });
   await sleep(token, { minutes: 2 });
   expect(await minutes()).toBe(12);
-  await act({ kind: "wait", allowSkip: false });
-  expect((await sleep(token, { minutes: 3 })).waitingFor).toHaveLength(1);
+  expect((await act({ kind: "wait", allowSkip: false })).allowSkip).toBe(false);
+  expect((await sleep(token, { minutes: 3 })).waitingFor).toEqual([friend.personaId]);
   expect(await minutes()).toBe(12);
   const receipt = await act({ kind: "wait", minutes: 5 });
-  expect(JSON.stringify(receipt, (_, v) => (typeof v === "bigint" ? String(v) : v))).not.toContain(
-    '"skip"',
-  );
+  expect(receipt.waited?.simulationTime).toBe(String(born + 15 * 60_000));
   expect(await minutes()).toBe(15);
+
+  await sleep(token, { allowSkip: true });
+  await sleep(friend.token, { allowSkip: false });
+  expect((await act({ kind: "wait", minutes: 2 })).waitingFor).toEqual([friend.personaId]);
+  await call("shared_say", { token: friend.token, text: "Good night." });
+  expect(await minutes()).toBe(15);
+  await call("shared_leave", { token: friend.token });
+  expect(await minutes()).toBe(17);
 });

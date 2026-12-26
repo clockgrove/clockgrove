@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { visitorKey } from "@clockgrove/domain";
 import {
   firstRousing,
   VISITOR_ACT_KINDS,
@@ -10,7 +11,7 @@ import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { shareTime } from "../shared-time.js";
-import { cancelWaits, proposeSkip } from "../skip.js";
+import { cancelWaits, proposeSkip, resolveSkip } from "../skip.js";
 import {
   CLOCK_POLICY_CHANGED,
   clockChange,
@@ -91,7 +92,13 @@ export function takingTime(
     append.clockPolicy !== undefined
   )
     return append;
-  const personaId = request.authorityDecision.inputs.personaId!;
+  const { inputs } = request.authorityDecision;
+  const personaId = inputs.personaId!;
+  const player = {
+    principalId: request.authorization.principalId,
+    worldMembershipId: inputs.worldMembershipId!,
+    personaId,
+  };
   if (
     act.type === "visitor.join" &&
     isRecord(act.payload) &&
@@ -100,7 +107,7 @@ export function takingTime(
     const { pending, ready, end } = proposeSkip(
       clockPolicy,
       visitorListeners,
-      personaId,
+      player,
       act.payload.allowSkip,
     );
     return withClock(
@@ -118,7 +125,23 @@ export function takingTime(
   const participants = [personaId, ...(append.jointPersonas ?? [])];
   const spent =
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
-  const changed = cancelWaits(spent, participants);
+  const changed = cancelWaits(spent, player);
+  if (act.type === "visitor.leave" && changed.skip?.some(({ until }) => until !== undefined)) {
+    if (!visitorListeners) throw new TypeError("placed visitors unavailable");
+    const key = visitorKey(player);
+    const { ready, end } = resolveSkip(
+      changed,
+      visitorListeners.filter((visitor) => visitorKey(visitor) !== key),
+    );
+    if (ready)
+      return withClock(
+        request,
+        append,
+        now,
+        clockPolicy,
+        playedClockPolicy(ready, end, request.command.commandId),
+      );
+  }
   if (changed === clockPolicy) return append;
   const next = length === 0 ? { ...changed, version: clockPolicy.version + 1n } : changed;
   return withClock(request, append, now, clockPolicy, next);
