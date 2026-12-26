@@ -103,7 +103,7 @@ const elementFact = z.strictObject({
     z.strictObject({
       kind: z.literal("pour"),
       objectId: operand,
-      into: operand.optional(),
+      into: operand.exactOptional(),
       spaceId: operand,
     }),
     z.strictObject({

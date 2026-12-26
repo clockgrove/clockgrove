@@ -52,6 +52,18 @@ async function visit(town: NativeWorldOwner, scope: NativeWorldOwner["scope"]) {
     ),
   ).toEqual({ [jug]: 0, [bucket]: 2, [flask]: 0, [sack]: 0 });
   expect(elements.find(({ id }) => id === bucket)?.holds).toBe("water");
+  const document = JSON.parse(
+    await town.sql(`SELECT document FROM clockgrove.partition_states
+    WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`),
+  );
+  const { header } = decodeCanonicalNode(document) as {
+    header: { state: { elements: { spilled: unknown } } };
+  };
+  expect(header.state.elements.spilled).toEqual([
+    { spaceId: "beacon.hall", substance: "water", amount: 1 },
+    { spaceId: "beacon.hall", substance: "oil", amount: 2 },
+    { spaceId: "beacon.hall", substance: "grain", amount: 3 },
+  ]);
   await expectHistoryReplayInert({ ...town, scope });
   return elements;
 }
