@@ -20,6 +20,7 @@ import {
 } from "../local/world.js";
 import { eventClient } from "./guest-shared-world.js";
 import type { standInDesk } from "./media-desk-stand-in.js";
+import { withClient } from "./world-fixture.js";
 
 const VISITORS = "policies/visitors.json";
 export type Body = Record<string, unknown>;
@@ -52,6 +53,7 @@ export interface MediaWorld {
   /** The world's name to the desk: the local origin and a digest of its tenant and world ids. */
   readonly name: string;
   readonly logs: readonly string[];
+  readonly withSqlClient: <T>(operation: Parameters<typeof withClient<T>>[1]) => Promise<T>;
   readonly sql: (query: string) => Promise<string>;
   /** An app that speaks only /mcp, signed in as `credential` or, without one, a guest's. */
   readonly app: (credential?: string) => Promise<{
@@ -156,6 +158,7 @@ export async function mediaWorld(
         live,
         logs,
         name: `clockgrove-local#world-${digest}`,
+        withSqlClient: (operation) => withClient(fixture.environment, operation),
         sql: async (query) =>
           (await database.psqlQuery(fixture.tools, fixture.environment, query)).trim(),
         async app(credential) {

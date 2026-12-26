@@ -234,6 +234,8 @@ const manifestShape = z.strictObject({
         maxCostMicrousd: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       })
       .optional(),
+    // The dedicated GroveIndex origin. Identity comes from the provisioned pack.
+    mediaSearch: safe.pipe(z.url({protocol: /^https$/})).refine(value => new URL(value).origin === value, "expected an exact https origin").optional(),
     // The optional media desk the world's deploy runs beside it (docs/runbooks/media-desk-deploy.md);
     // absent deploys nothing for it. Its keys, address and container are the deploy's.
     mediaDesk: z
@@ -364,6 +366,8 @@ const schemaFor = (world: string | undefined) =>
             ? `${manifest.environment} is a world's environment; validate it with its world`
             : `${manifest.environment} is Clockgrove's environment, not a world's`,
       });
+    if (manifest.mediaSearch && manifest.mediaDesk?.uploads && manifest.mediaDesk.uploads.transcribeModel !== "whisper-1")
+      context.addIssue({code:"custom",path:["mediaDesk","uploads","transcribeModel"],message:"mediaSearch needs timed transcripts from whisper-1"});
     for (const issue of mediaDeskIssues(manifest)) context.addIssue({ code: "custom", ...issue });
     const { mcpSecrets, researchExecutor } = manifest.resources.database.roles;
     if (Boolean(mcpSecrets) !== Boolean(researchExecutor))
@@ -464,6 +468,7 @@ export const secretSchema = z.strictObject({
           "SENTRY_OTLP_TOKEN",
           "ARTIFACT_KEYRING",
           ...Object.values(modelGatewayCredentials),
+          "MEDIA_SEARCH_KEY",
           ...Object.keys(mediaDeskSecrets),
         ]),
         consumer: z.enum([
@@ -483,6 +488,7 @@ export const secretSchema = z.strictObject({
           "observability/sentry",
           "runtime/artifact-encryption",
           "runtime/model-gateway",
+          "runtime/media-search",
           "media-desk",
         ]),
       }),

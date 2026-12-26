@@ -8,4 +8,6 @@
 
 `shared_media`/`shared_media_send`/`shared_media_bring`: [desk](../../media-desk.md#sending-a-file) notice, app-only send, outcome. [`shared_media_delete {thingId?,item?,uploadId?}`](../../media-desk.md#deleting-it).
 
+[`shared_media_search {words}`](../../media-desk.md#optional-brought-media-index) suggests visible matches in rank order.
+
 [word-budget]: # (43)

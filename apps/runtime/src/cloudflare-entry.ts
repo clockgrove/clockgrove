@@ -41,6 +41,7 @@ import {
   SELF_CAPABILITIES,
   SHADOW_NO_CALL,
   safeMcpNetworkRefusal,
+  searchVisitorMedia,
   sweepDispatches,
   WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
@@ -583,6 +584,10 @@ function mediaDeskPort(
   if (config === undefined || config === "invalid") return config;
   return {
     url: config.url,
+    searchable: (scope) => {
+      const index = mediaSearchIndex(env);
+      return index?.tenant === scope.tenantId && index.world === scope.worldId;
+    },
     // Each world is named apart within its issuer (worldIssuer).
     signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
@@ -4588,6 +4593,26 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           if (revision) await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorContext(scope, context, revision),
+          );
+        },
+        mediaSearch: async (scope, context, words) => {
+          const index = mediaSearchIndex(env);
+          if (!index || index.tenant !== scope.tenantId || index.world !== scope.worldId)
+            return {
+              status: "unavailable",
+              message: "Media search is unavailable. Try again later.",
+            };
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          // Release each connection before asking the index. Never reuse a cached look.
+          return searchVisitorMedia(
+            words,
+            () =>
+              withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+                owner.mediaSearchView(scope, context),
+              ),
+            index.rank,
           );
         },
         visitorMap: async (scope, context) => {
