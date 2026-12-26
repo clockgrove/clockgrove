@@ -1,0 +1,408 @@
+// game-order: after tests
+// game-order: after activity
+import {
+  ABANDONED,
+  AGREED,
+  GAVE_UP,
+  type GameInput,
+  type GameOption,
+  MAX_GAME_CONDITIONS,
+  MAX_GAME_ENDINGS,
+  MAX_GAME_POINTS,
+  MAX_GAME_WORTH,
+  MAX_GAMES_AT_ONCE,
+} from "../game-option.js";
+import type { GameDeclaration } from "../games.js";
+import { TRY_RESULTS, type TryResult } from "./tests.js";
+
+/** What an ending is for one player. */
+// package-export
+export type GameResult = "win" | "loss" | "neither";
+
+/** Something true or false of the world, or of the world and one player of the game. */
+// package-export
+export type GameCondition =
+  | { readonly is: "thing-in"; readonly thing: string; readonly space: string }
+  | { readonly is: "thing-inside"; readonly thing: string; readonly container: string }
+  | {
+      readonly is: "thing-state";
+      readonly thing: string;
+      readonly state: "broken" | "opened" | "consumed" | "gone";
+    }
+  | {
+      readonly is: "amount";
+      readonly thing: string;
+      readonly atLeast?: number;
+      readonly atMost?: number;
+    }
+  | { readonly is: "player-in"; readonly space: string }
+  | { readonly is: "player-holds"; readonly thing: string }
+  | { readonly is: "score"; readonly atLeast: number }
+  | { readonly is: "elapsed"; readonly ms: number }
+  /** Of the act just done alone: the player's client claimed this result of the test for it. */
+  | { readonly is: "tried"; readonly test: string; readonly result: TryResult }
+  | { readonly is: "all" | "any"; readonly of: readonly GameCondition[] }
+  | { readonly is: "not"; readonly of: GameCondition };
+
+/** How an ending is named and told, and what it is for the players it names and for the others. */
+// package-export
+export interface GameOutcome {
+  readonly name: string;
+  readonly says: string;
+  readonly result: GameResult;
+  readonly others: GameResult;
+  /** The world stops with the game, where a world may stop: never in a town. */
+  readonly world?: "stops";
+}
+
+// package-export
+export interface GameEnding extends GameOutcome {
+  readonly id: string;
+  /** What brings it about, in words for its players. */
+  readonly how: string;
+  readonly when: GameCondition;
+  /** Whether one player the condition holds for is enough, or it must hold for every player. */
+  readonly who: "any" | "all";
+  /** Points for the players it names. */
+  readonly points?: number;
+}
+
+declare module "../games.js" {
+  interface GameDeclaration {
+    readonly start:
+      | { readonly on: "world" }
+      | { readonly on: "players" }
+      | { readonly on: "event"; readonly type: string; readonly thing?: string };
+    /** How many may run at once. */
+    readonly atOnce: number;
+    readonly score?: {
+      readonly name: string;
+      /** Points a player gets once in a game, when the condition first holds for them. */
+      readonly points: readonly {
+        readonly id: string;
+        readonly worth: number;
+        readonly when: GameCondition;
+      }[];
+      /** The score carries over games between the same players until one has the points, or the games are played. */
+      readonly carry?: { readonly points: number } | { readonly games: number };
+    };
+    readonly endings: readonly GameEnding[];
+    readonly givingUp: GameOutcome;
+    readonly agreeing: GameOutcome;
+  }
+}
+const CODE = "INVALID_POLICY";
+type Rec = Record<string, unknown>;
+/** What the conditions of one game are read against. */
+interface Counted {
+  /** How many it has listed so far. */
+  conditions: number;
+  readonly scored: boolean;
+  /** The tests of skill a condition may name here: a game's points may, and its endings never. */
+  tests: ReadonlySet<string> | undefined;
+  /** The most score an ending may wait for, in a game with tests of skill. */
+  unclaimed?: number;
+}
+
+/** Whether a condition cannot hold, or cannot fail when `holds` is false, at `score` with nothing claimed. */
+function unmet(condition: GameCondition, score: number, holds = true): boolean {
+  switch (condition.is) {
+    case "tried":
+      return holds;
+    case "score":
+      return score >= condition.atLeast !== holds;
+    case "not":
+      return unmet(condition.of, score, !holds);
+    case "all":
+    case "any":
+      // One part is enough to fail `all` or to hold `any`; the other way takes every part.
+      return (condition.is === "all") === holds
+        ? condition.of.some((part) => unmet(part, score, holds))
+        : condition.of.every((part) => unmet(part, score, holds));
+    default:
+      return false;
+  }
+}
+
+/** A score a player can reach claiming nothing: each point in turn that can be earned at the score so far. */
+function unclaimedScore(points: NonNullable<GameDeclaration["score"]>["points"]): number {
+  const left = new Set(points);
+  let score = 0;
+  for (;;) {
+    const open = [...left].filter(({ when }) => !unmet(when, score));
+    // One that a higher score would put out of reach is earned first.
+    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY)) ?? open[0];
+    if (!next) return score;
+    score += next.worth;
+    left.delete(next);
+  }
+}
+
+// package-export
+export function readGameStart({
+  raw,
+  at,
+  players: { roles },
+  record,
+  isRecord,
+  fail,
+  text,
+  thing,
+  eventRefersToThings,
+  oneOf,
+  whole,
+}: GameInput) {
+  const on = isRecord(raw.start) ? raw.start.on : undefined;
+  let start: GameDeclaration["start"];
+  if (on === "event") {
+    const input = record(raw.start, `${at}.start`, ["on", "type"], ["thing"]);
+    if (roles) fail(CODE, `${at}.players.roles`, "an event takes in whoever is there");
+    const type = text(input.type, `${at}.start.type`, CODE);
+    if (input.thing !== undefined && !eventRefersToThings(type))
+      fail(CODE, `${at}.start.thing`, `a "${type}" event refers to no thing`);
+    start = {
+      on,
+      type,
+      ...(input.thing !== undefined && { thing: thing(input.thing, `${at}.start.thing`) }),
+    };
+  } else {
+    record(raw.start, `${at}.start`, ["on"]);
+    start = { on: oneOf(on, `${at}.start.on`, ["world", "players"]) };
+  }
+  const atOnce =
+    raw.atOnce === undefined ? 1 : whole(raw.atOnce, `${at}.atOnce`, 1, MAX_GAMES_AT_ONCE);
+  if (start.on === "world" && atOnce !== 1)
+    fail(CODE, `${at}.atOnce`, "a game that starts with the world runs once");
+
+  return { start, atOnce };
+}
+function outcomeReaders(oneOf: GameInput["oneOf"]) {
+  const result = (input: unknown, at: string, otherwise: GameResult) =>
+    input === undefined ? otherwise : oneOf(input, at, ["win", "loss", "neither"]);
+
+  const world = (input: unknown, at: string) =>
+    input !== undefined && oneOf(input, at, ["goes-on", "stops"]) === "stops"
+      ? { world: "stops" as const }
+      : {};
+
+  return { result, world };
+}
+
+export const option: GameOption = {
+  required: ["start", "endings"],
+  keys: ["atOnce", "score", "givingUp", "agreeing"],
+  reader:
+    (policy) =>
+    (
+      { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
+      { tests },
+    ) => {
+      function condition(input: unknown, at: string, counted: Counted): GameCondition {
+        counted.conditions += 1;
+        if (counted.conditions > MAX_GAME_CONDITIONS)
+          fail(CODE, at, `expected at most ${MAX_GAME_CONDITIONS} conditions in a game`);
+        const is = isRecord(input) ? input.is : undefined;
+        const fields = (needed: string[], optional: string[] = []) =>
+          record(input, at, ["is", ...needed], optional);
+        switch (is) {
+          case "thing-in": {
+            const raw = fields(["thing", "space"]);
+            return {
+              is,
+              thing: thing(raw.thing, `${at}.thing`),
+              space: space(raw.space, `${at}.space`),
+            };
+          }
+          case "thing-inside": {
+            const raw = fields(["thing", "container"]);
+            return {
+              is,
+              thing: thing(raw.thing, `${at}.thing`),
+              container: thing(raw.container, `${at}.container`),
+            };
+          }
+          case "thing-state": {
+            const raw = fields(["thing", "state"]);
+            const states = ["broken", "opened", "consumed", "gone"] as const;
+            return {
+              is,
+              thing: thing(raw.thing, `${at}.thing`),
+              state: oneOf(raw.state, `${at}.state`, states),
+            };
+          }
+          case "amount": {
+            const raw = fields(["thing"], ["atLeast", "atMost"]);
+            if (raw.atLeast === undefined && raw.atMost === undefined)
+              fail(CODE, at, "expected atLeast or atMost");
+            return {
+              is,
+              thing: thing(raw.thing, `${at}.thing`),
+              ...(raw.atLeast !== undefined && { atLeast: whole(raw.atLeast, `${at}.atLeast`, 0) }),
+              ...(raw.atMost !== undefined && { atMost: whole(raw.atMost, `${at}.atMost`, 0) }),
+            };
+          }
+          case "player-in":
+            return { is, space: space(fields(["space"]).space, `${at}.space`) };
+          case "player-holds":
+            return { is, thing: thing(fields(["thing"]).thing, `${at}.thing`) };
+          case "score":
+            if (!counted.scored) fail(CODE, at, "expected a game that keeps a score");
+            return {
+              is,
+              atLeast: whole(fields(["atLeast"]).atLeast, `${at}.atLeast`, 0, counted.unclaimed),
+            };
+          case "elapsed":
+            return { is, ms: whole(fields(["ms"]).ms, `${at}.ms`, 1) };
+          case "tried": {
+            const raw = fields(["test", "result"]);
+            const named = text(raw.test, `${at}.test`, CODE);
+            if (!counted.tests?.has(named))
+              fail(CODE, `${at}.test`, "expected a point on a test of skill of this game");
+            return { is, test: named, result: oneOf(raw.result, `${at}.result`, TRY_RESULTS) };
+          }
+          case "all":
+          case "any":
+            return {
+              is,
+              of: each(fields(["of"]).of, `${at}.of`, MAX_GAME_CONDITIONS, (item, inner) =>
+                condition(item, inner, counted),
+              ),
+            };
+          case "not":
+            return { is, of: condition(fields(["of"]).of, `${at}.of`, counted) };
+          default:
+            return fail(CODE, `${at}.is`, "expected a condition on the world or a player");
+        }
+      }
+
+      const { result, world } = outcomeReaders(oneOf);
+      const counted: Counted = {
+        conditions: 0,
+        scored: raw.score !== undefined,
+        tests: new Set(tests?.map(({ id }) => id)),
+      };
+      let score: GameDeclaration["score"];
+      if (raw.score !== undefined) {
+        const input = record(raw.score, `${at}.score`, ["name"], ["points", "carry"]);
+        const points =
+          input.points === undefined
+            ? []
+            : each(input.points, `${at}.score.points`, MAX_GAME_POINTS, (point, inner) => {
+                const given = record(point, inner, ["id", "worth", "when"]);
+                return {
+                  id: text(given.id, `${inner}.id`, CODE),
+                  worth: whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH),
+                  when: condition(given.when, `${inner}.when`, counted),
+                };
+              });
+        distinct(
+          points.map(({ id }) => id),
+          `${at}.score.points`,
+        );
+        let carry: NonNullable<GameDeclaration["score"]>["carry"];
+        if (input.carry !== undefined) {
+          // A claim is the player's own word, so it never stands in a score kept from game to game.
+          if (tests) fail(CODE, `${at}.score.carry`, "a game with tests of skill carries no score");
+          const to = `${at}.score.carry`;
+          const until = isRecord(input.carry) && "games" in input.carry ? "games" : "points";
+          const most = whole(record(input.carry, to, [until])[until], `${to}.${until}`, 1);
+          carry = until === "games" ? { games: most } : { points: most };
+        }
+        score = { name: told(input.name, `${at}.score.name`), points, ...(carry && { carry }) };
+      }
+
+      // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
+      counted.tests = undefined;
+      if (tests) counted.unclaimed = unclaimedScore(score?.points ?? []);
+      const optional = [
+        "who",
+        "others",
+        "points",
+        "world",
+        ...policy.endingOptions.map((option) => option.key),
+      ];
+      function endingFields(input: Rec, path: string) {
+        const fields: Partial<GameEnding> = {};
+        for (const option of policy.endingOptions) {
+          const value = input[option.key];
+          if (value !== undefined)
+            Object.assign(fields, option.read(value, `${path}.${option.key}`, policy));
+        }
+        return fields;
+      }
+      const endings = each(
+        raw.endings,
+        `${at}.endings`,
+        MAX_GAME_ENDINGS,
+        (one, inner): GameEnding => {
+          const input = record(
+            one,
+            inner,
+            ["id", "name", "how", "says", "when", "result"],
+            optional,
+          );
+          const id = text(input.id, `${inner}.id`, CODE);
+          if ([GAVE_UP, AGREED, ABANDONED].includes(id))
+            fail(CODE, `${inner}.id`, "every game has this ending already");
+          if (input.points !== undefined && !score)
+            fail(CODE, `${inner}.points`, "expected a game that keeps a score");
+          return {
+            id,
+            name: told(input.name, `${inner}.name`),
+            how: told(input.how, `${inner}.how`),
+            says: told(input.says, `${inner}.says`),
+            when: condition(input.when, `${inner}.when`, counted),
+            who: input.who === undefined ? "any" : oneOf(input.who, `${inner}.who`, ["any", "all"]),
+            result: result(input.result, `${inner}.result`, "neither"),
+            others: result(input.others, `${inner}.others`, "neither"),
+            ...(input.points !== undefined && {
+              points: whole(input.points, `${inner}.points`, 1, MAX_GAME_WORTH),
+            }),
+            ...endingFields(input, inner),
+            ...world(input.world, `${inner}.world`),
+          };
+        },
+      );
+      distinct(
+        endings.map(({ id }) => id),
+        `${at}.endings`,
+      );
+
+      return { ...(score && { score }), endings };
+    },
+  finish({ raw, at, name, record, oneOf, told }) {
+    const { result, world } = outcomeReaders(oneOf);
+    /** Giving up and agreeing are open to every game's players; a pack may name and tell them. */
+    function outcome(raw: Rec, key: string, at: string, otherwise: GameOutcome): GameOutcome {
+      if (!Object.hasOwn(raw, key)) return otherwise;
+      const input = record(
+        raw[key],
+        `${at}.${key}`,
+        ["name", "says"],
+        ["result", "others", "world"],
+      );
+      return {
+        name: told(input.name, `${at}.${key}.name`),
+        says: told(input.says, `${at}.${key}.says`),
+        result: result(input.result, `${at}.${key}.result`, otherwise.result),
+        others: result(input.others, `${at}.${key}.others`, otherwise.others),
+        ...world(input.world, `${at}.${key}.world`),
+      };
+    }
+
+    return {
+      givingUp: outcome(raw, "givingUp", at, {
+        name: "Given up",
+        says: `${name} was given up.`,
+        result: "loss",
+        others: "neither",
+      }),
+      agreeing: outcome(raw, "agreeing", at, {
+        name: "Agreed",
+        says: `The players of ${name} agreed to stop.`,
+        result: "neither",
+        others: "neither",
+      }),
+    };
+  },
+};
