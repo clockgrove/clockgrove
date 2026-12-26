@@ -116,6 +116,7 @@ it("names directions in words and keeps vertical and front/back sounds centered"
     distanceM: 3,
   }));
   const look = decodeWorldLook({
+    ok: true,
     spaceId: "hall",
     name: "Hall",
     description: "Bare.",
