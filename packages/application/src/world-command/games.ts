@@ -12,7 +12,7 @@ import {
 } from "@clockgrove/domain";
 import {
   isPlaced,
-  piecesOf,
+  piecesAsked,
   settleGames,
   thingsOf,
   type VisitorMap,
@@ -259,7 +259,7 @@ export function withGames(
             live ? live.visitors : visitorsOf(found),
             games,
           );
-          return piecesOf(holdings, dealt.held);
+          return piecesAsked(holdings, dealt.held);
         },
       }),
     },

@@ -103,7 +103,7 @@ export function settleHoldings(
 }
 
 /** The pieces a game's conditions ask of a player, once every hand they are to have is dealt. */
-export const piecesOf =
+export const piecesAsked =
   (declared: Declared, held: PrivateHoldings | undefined) =>
   (player: GamePerson, { game, gameId }: OpenGame): ReadonlySet<string> | undefined => {
     const hands = (declared ?? []).flatMap((one) =>
