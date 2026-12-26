@@ -15,13 +15,18 @@ declare module "../family.js" {
 
 export const standingLookFamily: LookFamily<"standing"> = {
   id: "standing",
-  looks: [{
-    order: 75,
-    show({ sight: { act } }) {
-      if (!act) return {};
-      return { standing: "instruction" in act
-        ? { private: true, instruction: act.instruction }
-        : { private: true, ended: act.ended } };
+  looks: [
+    {
+      order: 75,
+      show({ sight: { act } }) {
+        if (!act) return {};
+        return {
+          standing:
+            "instruction" in act
+              ? { private: true, instruction: act.instruction }
+              : { private: true, ended: act.ended },
+        };
+      },
     },
-  }],
+  ],
 };
