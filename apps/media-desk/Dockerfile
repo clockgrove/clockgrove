@@ -4,6 +4,8 @@
 # packages, never bundled, so the LGPL parts that `@clockgrove/assetgrove-make` and `heic-decode`
 # bring stay replaceable, and their notices ship with the image.
 FROM node:26.15.0-bookworm-slim
+# Give sharp a sans-serif face for the labels on rasterized turn maps.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 ENV CI=true
 WORKDIR /clockgrove
 COPY . .

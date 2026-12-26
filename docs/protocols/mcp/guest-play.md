@@ -92,7 +92,7 @@ recaps, hints and `play_why` consume none of it.
 When the player asks for them, pass `turnMedia` (`pictures`, `sound` or `both`) with each `play_look` and
 `play_act` until they say stop; nothing remembers it. `presents` says what the app can show. The world asks its
 [media desk](../media-desk.md) for a picture and an ambient clip of what this player's own look tells. The
-answer ends with the picture's description and the clip's transcript as text, and the image or audio itself
+answer ends with the picture's description and the clip's transcript as text, and the PNG or audio itself
 where the app presents it. What the [Settings gates](../settings.md) refuse, or the desk can't give within two
 seconds, is one line that says so; the words are never held up for longer.
 

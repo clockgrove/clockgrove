@@ -61,6 +61,9 @@ it("gives an app the forms it says it shows, and every app the same words", asyn
       // The forms come back as said, and change nothing else the world gives.
       expect(settings).toEqual({ ...today, ...said, mediaPass: expect.any(String) });
       const shown = await play(world.url, settings);
+      const drawing = world.draw.mock.results.at(-1)?.value;
+      if (!drawing || typeof drawing === "string") throw Error("expected a desk drawing");
+      expect(shown.picture?.svg).toBe(drawing.svg);
       for (const fact of FACTS) expect(shown.picture?.alt).toContain(fact);
       expect(shown.picture?.alt).toContain(`no longer in view: ${GONE.join(", ")}`);
       expectFactsInWords(shown);

@@ -1386,7 +1386,7 @@ async function makeTurnMedia(
   const response = await desk.fetch(`${desk.url}/${picture ? "pictures" : "sounds"}`, {
     method: "POST",
     headers: { authorization: `Bearer ${settings.mediaPass}`, "content-type": "application/json" },
-    body: JSON.stringify({ answer }),
+    body: JSON.stringify(picture && show ? { answer, format: "png" } : { answer }),
   });
   if (!response.ok)
     return [
@@ -1403,17 +1403,11 @@ async function makeTurnMedia(
   if (typeof description !== "string" || !description.trim()) return [missing(kind)];
   const text = words(`${picture ? "Picture description" : "Clip transcript"}: ${description}`);
   if (!show) return [text, missing(kind, MEDIA_REFUSAL_SENTENCES.client_cannot)];
-  const data =
-    picture && typeof body.svg === "string" && body.svg.trim()
-      ? Buffer.from(body.svg).toString("base64")
-      : !picture && body.type === "audio/mpeg"
-        ? body.audio
-        : undefined;
-  if (typeof data !== "string" || !data || data.length > MAX_ENCODED) return [text, missing(kind)];
-  return [
-    text,
-    { type: picture ? "image" : "audio", mimeType: picture ? "image/svg+xml" : "audio/mpeg", data },
-  ];
+  const mimeType = picture ? "image/png" : "audio/mpeg";
+  const data = picture ? body.image : body.audio;
+  if (body.type !== mimeType || typeof data !== "string" || !data || data.length > MAX_ENCODED)
+    return [text, missing(kind)];
+  return [text, { type: picture ? "image" : "audio", mimeType, data }];
 }
 
 export async function renderTurn(
