@@ -2951,7 +2951,8 @@ export function openPrivateGames(options: {
       const first = play();
       if (!idle || !first.ok) return first;
       const left = deadline - now();
-      if (left <= 0) return first;
+      // Handover may have woken existing waiters while this request authenticated.
+      if (left <= 0 || closing) return first;
       await nextPerception(id, left);
       // The store may already be closed when shutdown ends the wait.
       if (closing) return first;

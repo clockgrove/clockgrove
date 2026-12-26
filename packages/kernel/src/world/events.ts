@@ -155,7 +155,7 @@ export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof World
     "resource.weather-integrated": ["resource"],
     "growth.stage-changed": ["resource"],
     "resource.consumed": ["resource"],
-    "amount.settled": ["resource"],
+    "amount.settled": ["resource", "burning"],
     "routine.selected": ["selectedAction"],
     "belief.acted": ["containment", "pose", "locationId"],
     "location.changed": ["locationId"],

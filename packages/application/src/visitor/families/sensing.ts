@@ -81,7 +81,11 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   },
   run(act, { sense }) {
     const { policy, spaceId, state, senses, personaId } = act;
-    const settlement = { ...settling(act), action: sense };
+    const settlement = {
+      ...settling(act),
+      action: sense,
+      processes: act.behavior.policy.processes,
+    };
     if ("target" in sense) return act.append(VISITOR_SENSE, null, { settlement });
     const seen = witnessedSpeech(
       { kind: "emote", text: SEEN[sense.kind] },

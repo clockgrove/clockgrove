@@ -309,6 +309,7 @@ export function settleAmount(
   if (holder.resource?.kind !== kind) return refuse("payload.kind", "That holds something else.");
   const { phase, temperatureBand } = state.environment ?? {};
   if (
+    (when?.burning && !holder.burning) ||
     (when?.phases && !when.phases.includes(phase ?? "")) ||
     (when?.temperatures && !when.temperatures.includes(temperatureBand ?? ""))
   )
@@ -331,7 +332,16 @@ export function settleAmount(
     ok: true,
     change: {
       type: "amount.settled",
-      payload: { objectId: holder.objectId, kind, change, quantity: settled, short: due - settled },
+      payload: {
+        objectId: holder.objectId,
+        kind,
+        change,
+        quantity: settled,
+        short: due - settled,
+        ...(when?.burning &&
+          change === "use" &&
+          settled === holder.resource.quantity && { extinguish: true as const }),
+      },
     },
   };
 }

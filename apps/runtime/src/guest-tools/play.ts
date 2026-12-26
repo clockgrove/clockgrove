@@ -8,7 +8,7 @@ import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { citations, paperDay } from "./paper.js";
-import { playedActs, sharedRun } from "./played-acts.js";
+import { definePlayedAct, playedActs, sharedRun } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
 import { PLAY_FILE, SEND_PLAY } from "./send-file.js";
@@ -231,6 +231,15 @@ definePlayTool<{ token: string; clip?: string; placeId?: string; plot?: Fields }
   },
 });
 
+for (const kind of ["light", "extinguish"])
+  definePlayedAct(kind, {
+    description: kind === "light" ? "Light a light source." : "Put out a light source.",
+    properties: { target: text },
+    optional: [],
+    run: (shared, { token, target }) =>
+      shared.act(String(token), "sense", { action: { kind, target } }),
+  });
+
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ticket: _ticket, ...fields } = properties;
   return {
@@ -248,6 +257,7 @@ interface Acting {
 }
 definePlayTool<Acting>({
   name: "play_act",
+  commands: ["visitor.sense"],
   keyed: true,
   opens: true,
   turns: true,
