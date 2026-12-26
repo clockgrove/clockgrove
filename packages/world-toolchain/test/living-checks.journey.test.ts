@@ -32,7 +32,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   const check = (...args: string[]) => run("winnability", "--game", "race", ...args);
   const replay = (route: unknown) =>
     run("walkthrough", "--game", "race", "--steps", JSON.stringify(route));
-  async function pack(players: number, trap = false, retrieval = false) {
+  async function pack(players: number, scenario?: "trap" | "retrieval" | "missing") {
+    const trap = scenario === "trap";
+    const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
     const clock = "policies/clock.json";
     source.resources[clock] = encodeResource({
@@ -90,6 +92,10 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                       result: "loss",
                       when: { is: "player-in", space: "beacon.store" },
                     },
+                  ]
+                : []),
+              ...(trap || scenario === "missing"
+                ? [
                     {
                       ...goal,
                       id: "never",
@@ -125,12 +131,32 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   const cut = check("--max-positions", "1");
   expect(cut).toMatchObject({
     status: "failed",
-    result: { complete: false, stopped: "max-positions", positions: 1, walkthrough: null },
+    result: {
+      complete: false,
+      stopped: "max-positions",
+      positions: 1,
+      attempts: 1,
+      reached: [],
+      walkthrough: null,
+    },
   });
   expect(cut.result).not.toHaveProperty("unreachable");
-  await pack(1, true);
+  await pack(1, "missing");
   expect(check()).toMatchObject({
     status: "failed",
+    refusal: { code: "UNREACHABLE" },
+    result: {
+      complete: true,
+      walkthrough: solo,
+      loss: null,
+      reached: ["light"],
+      unreachable: ["never"],
+    },
+  });
+  await pack(1, "trap");
+  expect(check()).toMatchObject({
+    status: "failed",
+    refusal: { code: "TRAP" },
     result: {
       complete: true,
       walkthrough: solo,
@@ -139,7 +165,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       unreachable: ["never"],
     },
   });
-  await pack(1, false, true);
+  await pack(1, "retrieval");
   const hammer = [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }];
   expect(check()).toMatchObject({ status: "ok", result: { walkthrough: hammer } });
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
