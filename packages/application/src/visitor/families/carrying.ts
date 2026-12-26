@@ -1,5 +1,5 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { personaHolder } from "@clockgrove/domain";
+import { findEntity, personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
@@ -9,7 +9,7 @@ import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
-import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { actionOf, holdsOnly, isRecord, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
 type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
@@ -83,7 +83,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         : [];
     });
   },
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
@@ -109,6 +109,12 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodeCarrying(actionOf(payload));
+      if (
+        action.kind === "drop" &&
+        !findEntity(state.entities, action.objectId) &&
+        (payload as { damage?: unknown }).damage
+      )
+        return state;
       const holder =
         action.kind === "drop"
           ? null

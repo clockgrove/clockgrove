@@ -327,23 +327,27 @@ interface SourceFacts {
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
   /** What each character knows how to do as the world begins, by the visitor policy. */
+  readonly structure?: NonNullable<WorldState["structure"]>;
   readonly known: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Reads `knownBy` of the pack's visitor policy, which validation has already parsed. */
-function readKnown(
+function visitorSeeds(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): ReadonlyMap<string, readonly string[]> {
+): Pick<SourceFacts, "known" | "structure"> {
+  let structure: WorldState["structure"];
   const known = new Map<string, readonly string[]>();
   policies.forEach(({ path }, index) => {
     const policy = decodeResource(resources[path]!, path);
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
-    for (const { id, knownBy = [] } of parseVisitorPolicy(policy, at).knowHow ?? [])
+    const visitor = parseVisitorPolicy(policy, at);
+    structure = visitor.game?.structure ?? structure;
+    for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return known;
+  return { known, ...(structure && { structure }) };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -404,7 +408,7 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
     last = seedIndex;
   }
   if (last < 0)
-    return { scripted: undefined, actorLoc, known: readKnown(manifest.policies ?? [], resources) };
+    return { scripted: undefined, actorLoc, ...visitorSeeds(manifest.policies ?? [], resources) };
   merged.sort((left, right) => compareUtf16(left.entry.ref, right.entry.ref));
   const state = {
     schemaVersion: SCRIPTED_COGNITION_VERSION,
@@ -428,7 +432,7 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
       origins: merged.map((item) => ({ seed: item.seed, entry: item.index })),
     },
     actorLoc,
-    known: readKnown(manifest.policies ?? [], resources),
+    ...visitorSeeds(manifest.policies ?? [], resources),
   };
 }
 
@@ -631,7 +635,11 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     const knowHow = facts.known.get(entity.objectId);
     return knowHow ? { ...entity, knowHow } : entity;
   });
-  return withSections(pack, facts.known.size > 0 ? { ...state, entities } : state, facts);
+  return withSections(
+    pack,
+    { ...state, entities, ...(facts.structure && { structure: facts.structure }) },
+    facts,
+  );
 }
 
 function entityState(pack: ValidatedWorldPack, ids: WorldIds): WorldState {

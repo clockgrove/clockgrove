@@ -1,0 +1,309 @@
+export type Policy = ReturnType<typeof parseVisitorPolicy>;
+export import {decodeCanonicalNode,decodeOpaqueId} from "@clockgrove/contracts";
+
+import {
+  createWorldState,
+  type OwnershipPolicy,
+  reduceWorldEvent,
+  visitorKey,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  createDeterministicIdSource,
+  createWorldSchedules,
+  emptyVisitorSenses,
+  initializeNamedRandomStreams,
+  serializeNamedRandomState,
+  visitorsOf,
+} from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import {
+  behaviorPackOf,
+  createSimulatorPackPorts,
+  type GameAction,
+  seedGenesis,
+} from "../../simulator/src/index.js";
+import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "../../world-pack-sdk/src/index.js";
+import {
+  changesWorld,
+  decodeStoredPartitionDocument,
+  executeWorldCommand,
+  LivePartition,
+  replayVisitorEvent,
+  type TimelineClockPolicy,
+  visitorsJudged,
+  type WorldCommandAppend,
+} from "../src/index.js";
+import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
+
+const PLAYERS = {
+  ada: "visitor-person-1",
+  ana: "visitor-person-1",
+  bo: "visitor-person-2",
+  cal: "visitor-person-3",
+} as const;
+export type Player = keyof typeof PLAYERS;
+
+/** What each act of the private game is, sent to a living world. */
+function sent(action: GameAction): readonly [type: string, payload: object] {
+  switch (action.kind) {
+    case "move":
+      return ["visitor.move", { exit: action.exit }];
+    case "pickup":
+      return ["visitor.mobility", { action }];
+    case "use": {
+      const { kind: _use, ...use } = action;
+      return ["visitor.use", use];
+    }
+    // Learning from a character is asking it to teach: one act of teaching, by whoever knows.
+    case "learn": {
+      const taught = { kind: "teach", knowHow: action.knowHow };
+      return ["visitor.ask", { characterId: action.from, action: taught }];
+    }
+    default:
+      return ["visitor.commons", { action }];
+  }
+}
+
+export const PERCEPTION = {
+  policyVersion: "people-1",
+  actors: ["beacon.lamp", "beacon.master", "beacon.pilot"],
+  modality: "sight",
+  modalities: {},
+  policy: {
+    version: 3,
+    modalities: [
+      { modality: "sight", range: 20_000 },
+      { modality: "sound", range: 20_000 },
+    ],
+    viewers: [],
+    subscribers: [],
+    attention: [],
+    occlusions: [],
+    access: [],
+  },
+};
+
+/** The lighthouse as a living world, which `edit` changes; a player joins with their first act. */
+export async function living(
+  edit: (policy: Policy) => object,
+  facts: object[] = [],
+  /** The roles of memberships that have any, by persona. */
+  roles: Readonly<Record<string, readonly string[]>> = {},
+  perception: object = PERCEPTION,
+  /** Whose things are, by the pack's word. */
+  ownership?: OwnershipPolicy,
+  sourcePack?: Awaited<ReturnType<typeof lighthouseSource>>,
+) {
+  const ports = { sha256: sha256Hex };
+  const packPorts = createSimulatorPackPorts(ports);
+  const source = sourcePack ?? (await lighthouseSource(edit));
+  if (sourcePack) facts = sourcePack.manifest.facts;
+  const built = await buildWorldPack(source, packPorts);
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
+  const validated = await validateWorldPack(source, packPorts);
+  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
+  const { spaces } = validated.value;
+  const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
+  const pack = { ...declared, policy: { ...declared.policy, ...(ownership && { ownership }) } };
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
+  // What a character was born knowing is stored apart, so it is no part of what an act leaves.
+  const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
+  let state: WorldState = born;
+  let acts = 0;
+
+  let warningActHash: string | undefined;
+  async function act(
+    who: Player | "beacon.pilot",
+    type: string,
+    payload: object,
+    clockPolicy?: TimelineClockPolicy,
+  ) {
+    const byCharacter = who === "beacon.pilot";
+    const persona = byCharacter ? "nobody" : PLAYERS[who];
+    const identity = {
+      principalId: `${persona}-player`,
+      worldMembershipId: `${persona}-member`,
+      personaId: persona,
+    };
+    acts += 1;
+    const request = fixtureRequest(
+      {
+        ...FIXTURE_SCOPE,
+        tenantId: state.tenantId,
+        worldId: state.worldId,
+        timelineId: state.timelineId,
+        partitionId: state.partitionId,
+        spaceId: "beacon.hall",
+        principalId: identity.principalId,
+      },
+      `act-${acts}`,
+      [],
+    );
+    const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
+    let append!: WorldCommandAppend;
+    const document = {
+      state,
+      randomState: serializeNamedRandomState(random),
+      schedules: createWorldSchedules(
+        state,
+        pack,
+        createDeterministicIdSource({
+          commandId: decodeOpaqueId("seed", "CommandId"),
+          eventIndex: 0,
+          randomStream: "world",
+        }),
+      ),
+    };
+    await executeWorldCommand(
+      {
+        ...request,
+        authorization: { ...request.authorization, ...caller },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: {
+            ...request.authorityDecision.inputs,
+            ...caller,
+            ...identity,
+            grants: ["runtime:world-command"],
+          },
+        },
+        command: {
+          ...request.command,
+          schemaVersion: 1,
+          type,
+          expected: { partitionRevision: state.revision },
+          attribution: {
+            ...request.command.attribution,
+            ...(byCharacter
+              ? { effectiveActorId: who }
+              : { ...identity, effectiveActorId: persona }),
+          },
+          payload: { schemaVersion: 1, ...payload },
+        },
+        ...(byCharacter && { ruleFiringId: "firing", perceivedEventId: "seen" }),
+      } as never,
+      {
+        visitors: {
+          policy,
+          contentHash: pack.contentHash,
+          spaceDefinitions: spaces,
+          facts,
+        },
+        perception: { policyFor: async () => perception },
+        behavior: {
+          behaviorFor: async () => pack,
+          spacesFor: async () => spaces,
+          visitorFactsFor: async () => facts,
+          visitorPolicyFor: async () => policy,
+        },
+        journal: {
+          async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
+            const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
+            const live = new LivePartition(document as never);
+            const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
+            const command = {
+              type,
+              payload,
+              attribution: byCharacter ? { effectiveActorId: who } : identity,
+            } as never;
+            const led = visitorsJudged(command, state.lifts, visitorsOf(state));
+            append = step({
+              warningActHash,
+              clockPolicy,
+              document,
+              live,
+              schedules: document.schedules,
+              coveredHeadSequence: 0n,
+              revision: state.revision,
+              packContentHash: pack.contentHash,
+              visitorAnchor: anchor,
+              visitorSenses: emptyVisitorSenses,
+              visitorListeners: bodies,
+              visitorRoles: Object.fromEntries(
+                led.map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
+              ),
+              holdings: {
+                possessions: state.entities.flatMap(({ objectId, heldBy }) =>
+                  heldBy ? [{ objectId, holder: heldBy }] : [],
+                ),
+                presentPersonas: bodies.flatMap(({ personaId, spaceId }) =>
+                  spaceId === anchor && personaId !== persona ? [personaId] : [],
+                ),
+              },
+            } as never);
+            expect(live.steps()?.materialized ?? 0).toBe(0);
+            return { value: append.stableResult, events: [], projectionDelta: null };
+          },
+        },
+      } as never,
+    );
+    // The journal alone gives the state the act left.
+    const told: WorldEvent[] = [];
+    const replayed = append.events.reduce((at, event) => {
+      if (changesWorld(event.type)) return replayVisitorEvent(at, event);
+      const { kernelEvent } = (event.payload ?? {}) as { kernelEvent?: never };
+      if (!kernelEvent) return at;
+      told.push(decodeCanonicalNode(kernelEvent) as WorldEvent);
+      return reduceWorldEvent(at, told.at(-1)!);
+    }, state);
+    if (append.state) {
+      state = decodeStoredPartitionDocument(append.state).state;
+      expect(replayed).toEqual(state);
+    }
+    const result = append.stableResult as {
+      refusal?: { code: string; reason: string; actHash?: string };
+    };
+    warningActHash = result.refusal?.actHash;
+    return {
+      ...result,
+      commandId: request.command.commandId,
+      events: append.events,
+      clock: append.clockPolicy,
+      code: result.refusal?.code,
+      told,
+      types: append.events.map((event) => event.type),
+      /** The world's revision each of them says the act it is about left. */
+      atRevisions: (append.perceptions?.perceptions ?? []).map(
+        ({ draft }) => (draft.payload as { sourceRevision: number }).sourceRevision,
+      ),
+      revision: Number(state.revision),
+      /** What residents perceived of it: who, which event, and who they saw do it. */
+      perceived: (append.perceptions?.perceptions ?? []).flatMap(({ draft }) => {
+        const { sourceEventType, perceived } = draft.payload as {
+          sourceEventType: string;
+          perceived?: { actorIds?: readonly string[] };
+        };
+        return draft.type === "PerceptionRecorded"
+          ? [[draft.actorId, sourceEventType, perceived?.actorIds]]
+          : [];
+      }),
+    };
+  }
+  return {
+    act,
+    now: () => state.simulationTime,
+    join: (who: Player) => act(who, "visitor.join", {}),
+    /** The recorded input as it stands, sent by the player who made it. */
+    play: ([who, action]: readonly [Player, GameAction]) => act(who, ...sent(action)),
+    body: (who: Player) => state.visitors?.find(({ personaId }) => personaId === PLAYERS[who]),
+    thing: (id: string) => state.entities.find(({ objectId }) => objectId === id),
+    lifts: () => state.lifts,
+    /** World time goes by, and nothing else. */
+    later(ms: bigint) {
+      state = createWorldState({ ...state, simulationTime: state.simulationTime + ms } as never);
+    },
+  };
+}

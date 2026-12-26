@@ -8,7 +8,7 @@ import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, moveThing, replayMobility } from "../mobility.js";
 import { type Named, offer } from "../offers.js";
-import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import { actionOf, holdsOnly, isRecord, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
 type PuttingAction = Extract<MobilityAction, { kind: "placeInContainer" | "removeFromContainer" }>;
@@ -74,7 +74,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         : [],
     );
   },
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;

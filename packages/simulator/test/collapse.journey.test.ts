@@ -3,12 +3,11 @@
 // test-claim: Parts of a building hold each other up: taking out the right post warns whoever could
 //   tell, then brings what it carried down in a fixed order, each fall naming the one before it
 //   back to the act
+
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
   decodeResource,
-  encodeResource,
-  type PlainFactRecord,
   parseStructure,
   parseVisitorPolicy,
   validateWorldPack,
@@ -21,104 +20,16 @@ import {
   seedGenesis,
 } from "../src/index.js";
 import { ordinarySnapshot } from "../src/private-game.js";
-import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
-import { buildVisitorWorldSource } from "./fixtures/visitor-world.js";
-import { editVisitorPolicy } from "./fixtures/winnability.js";
+import { buildingSource, collapseInputs } from "./damage-inputs.js";
+import { sha256Hex } from "./fixtures/lamp-hall.js";
 
 const ports = { sha256: sha256Hex };
+
 const hall = "beacon.hall";
 const gallery = "beacon.gallery";
-const tower = "beacon.tower";
-
-// A 40-part building, every part oak: [id, kind, place, mass kg, bears kg, rests on, joined to].
-// The gallery floor F weighs 640 kg with all it carries and rests on beams A and B, each bearing
-// 400 kg: A alone cannot bear it. A rests on posts p1 and p2, either of which bears all of A
-// (380 kg); B rests on p3 alone. So p1 is a redundant post and p3 is the right one.
-type Row = [string, string, string, number, number, string[], string[]];
-const ROWS: Row[] = [
-  ...["p1", "p2", "p3", "p4", "p5", "p6"].map((id): Row => [id, "post", hall, 40, 400, [], []]),
-  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): Row => [`h${n}`, "panel", hall, 30, 100, [], []]),
-  ["hd1", "door", hall, 20, 100, [], ["h1"]],
-  ["hd2", "door", hall, 20, 100, [], ["h2"]],
-  ["a", "beam", hall, 60, 400, ["p1", "p2"], []],
-  ["b", "beam", hall, 60, 400, ["p3"], []],
-  ["e", "beam", hall, 60, 400, ["p5", "p6"], []],
-  ["f", "floor", gallery, 80, 600, ["a", "b"], []],
-  ["g", "floor", gallery, 80, 300, ["e"], []],
-  ["q1", "post", gallery, 40, 200, ["f"], []],
-  ["q2", "post", gallery, 40, 200, ["f"], []],
-  ...[1, 2, 3, 4, 5, 6].map((n): Row => [`w${n}`, "panel", gallery, 30, 50, ["f"], []]),
-  ["q3", "post", gallery, 40, 200, ["g"], []],
-  ["w7", "panel", gallery, 30, 50, ["g"], []],
-  ["d", "door", gallery, 20, 100, [], ["w1"]],
-  ["d2", "door", gallery, 20, 100, [], ["w7"]],
-  ["c", "beam", gallery, 60, 250, ["q1", "q2"], []],
-  ["t", "floor", tower, 80, 200, ["c"], []],
-  ...[1, 2, 3, 4].map((n): Row => [`x${n}`, "panel", tower, 30, 50, ["t"], []]),
-  ["xd", "door", tower, 20, 100, [], ["x1"]],
-];
 const full = (id: string) => `beacon.${id}`;
-const FACTS: PlainFactRecord[] = [
-  ...ROWS.flatMap(([id, , , mass]) => [
-    { subject: full(id), fact: "mass", status: "confirmed", value: mass * 1000 } as const,
-    { subject: full(id), fact: "material", status: "confirmed", value: "oak" } as const,
-  ]),
-  { subject: "beacon.hammer", fact: "mass", status: "confirmed", value: 3000 },
-  { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "ash and iron" },
-];
-
 async function building() {
-  const source = await buildVisitorWorldSource();
-  const { manifest, resources } = source;
-  const write = async (path: string, value: unknown) => {
-    const bytes = encodeResource(value);
-    resources[path] = bytes;
-    return { path, version: 1, sha256: await sha256Hex(bytes) };
-  };
-  const larder = decodeResource(resources["actors/larder.json"]!, "actors/larder.json") as Json;
-  for (const [id, , space] of ROWS) {
-    const archetype = { id: `${full(id)}-kind`, version: 1 };
-    const state = { kind: "object", capacity: 1 };
-    const kind = {
-      ...archetype,
-      traits: [],
-      components: {
-        "clockgrove.containment": { type: "clockgrove.containment", version: 1, state },
-      },
-    };
-    manifest.archetypes.push({ id: archetype.id, ...(await write(`archetypes/${id}.json`, kind)) });
-    const actor = {
-      ...larder,
-      id: full(id),
-      archetype,
-      placement: { ...larder.placement, space: { id: space, version: 1 } },
-    };
-    manifest.actors.push({ id: full(id), ...(await write(`actors/${id}.json`, actor)) });
-  }
-  await editVisitorPolicy(source, (policy) => ({
-    ...policy,
-    entities: [
-      ...policy.entities,
-      ...ROWS.map(([id, kind]) => ({
-        id: full(id),
-        name: `${kind} ${id}`,
-        description: `An oak ${kind}.`,
-      })),
-    ],
-    game: {
-      visitors: { maximum: 2 },
-      structure: ROWS.map(([id, part, , , bears, restsOn, joinedTo]) => ({
-        id: full(id),
-        part,
-        bears: bears * 1000,
-        ...(restsOn.length && { restsOn: restsOn.map(full) }),
-        ...(joinedTo.length && { joinedTo: joinedTo.map(full) }),
-      })),
-    },
-  }));
-  manifest.facts = FACTS.sort((x, y) =>
-    `${x.subject} ${x.fact}` < `${y.subject} ${y.fact}` ? -1 : 1,
-  );
+  const source = await buildingSource();
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
@@ -177,11 +88,11 @@ it("a 40-part building stands without its redundant post, and taking out the rig
   const ann = world.start(issuer, { name: "Ann" });
   const joined = world.join(issuer, ann, { name: "Bo" });
   if (!joined.ok) throw new Error(joined.refusal.reason);
-  ok(ann.act({ kind: "pickup", objectId: hammer }));
-  ok(hit(ann, "p3"));
+  ok(ann.act(collapseInputs[0]));
+  ok(ann.act(collapseInputs[1]));
   const before = things(ann);
   // Ann can see the post she is breaking, and the beam would come down where she and Bo stand.
-  const warned = hit(ann, "p3");
+  const warned = ann.act(collapseInputs[2]);
   expect(warned.refusal?.code).toBe("would-fall");
   expect(warned.refusal?.reason).toMatch(
     /^That would bring .*beam b.* down on you and Bo\. Do it again to go ahead\.$/u,
@@ -189,7 +100,7 @@ it("a 40-part building stands without its redundant post, and taking out the rig
   expect(story(ann)).toEqual(["p3 blow cracked"]);
 
   const started = performance.now();
-  ok(hit(ann, "p3"));
+  ok(ann.act(collapseInputs[3]));
   const settle = performance.now() - started;
   // B loses its only post; A cannot bear the floor alone and lands on p1, breaking it; the floor
   // then falls onto p2, breaking it; then all the floor held, in settling order, then the tower.

@@ -30,7 +30,8 @@ import {
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_MOBILITY } from "../visitor/events.js";
+import type { DamageNotice } from "../visitor/damage.js";
+import { VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
@@ -53,8 +54,8 @@ export function headOf(locked: LockedPartitionState): WorldState {
   return locked.live?.head ?? locked.document.state;
 }
 
-export function controlEventId(request: JournalExecuteRequest) {
-  return decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId");
+export function controlEventId(request: JournalExecuteRequest, offset = 0) {
+  return decodeOpaqueId(`${request.command.commandId}:event:${offset}`, "EventId");
 }
 
 export type Settlement = Parameters<typeof settleVisitorSenses>[0];
@@ -67,6 +68,7 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  readonly notices?: readonly DamageNotice[];
   /** What the visitor put down first, one event for each; `changed` holds the state it left. */
   readonly putDown?: PutDown;
   /** What came into or left someone's hands by the act, one event for each after its own. */
@@ -139,6 +141,19 @@ export function appendControl(
       payload,
     });
   if (movement) journalMobility(movement.payload);
+  for (const notice of record.notices ?? []) {
+    const payload = { notice };
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type: VISITOR_USE,
+      causationId: decodeOpaqueId(notice.change.cause, "CausationId"),
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  }
   hands?.payloads.forEach(journalMobility);
   const jointPersonas = new Set<string>();
   for (const event of lifecycle) {

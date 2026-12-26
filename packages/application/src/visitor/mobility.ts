@@ -19,6 +19,7 @@ import {
 import {
   bodyOf,
   carriedLoad,
+  decideDamage,
   decideVisitorMobility,
   hidesVisitorItems,
   type MobilityAction,
@@ -37,6 +38,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents } from "./causing.js";
+import { applyDamage, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
@@ -83,6 +85,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly damage?: readonly unknown[];
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
@@ -122,7 +125,7 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  { installed, state, senses, personaId, request, behavior, standingRoles }: VisitorAct,
+  { installed, state, senses, personaId, request, behavior, standingRoles, eventId }: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
@@ -150,36 +153,46 @@ export function movePossessions(
       bodyOf(policy, VISITOR_BODY_KIND),
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
-  const result = decideVisitorMobility(
-    policy,
-    { state, possessions: holdings.possessions },
-    {
-      spaceId,
-      personaId,
-      senses,
-      roles: standingRoles ?? inputs.roles,
-      presentPersonas: holdings.presentPersonas,
-    },
-    resolved,
-  );
+  const visitor = {
+    spaceId,
+    personaId,
+    senses,
+    roles: standingRoles ?? inputs.roles,
+    presentPersonas: holdings.presentPersonas,
+  };
+  const current = { state, possessions: holdings.possessions };
+  const result = decideVisitorMobility(policy, current, visitor, resolved);
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
-  const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  const settled =
+    resolved.kind === "crossSpace" || resolved.kind === "give"
+      ? undefined
+      : decideDamage(policy, current, visitor, resolved, eventId, result);
+  if (settled && !settled.ok) return { ...settled, evidence };
+  const effects = settled?.effects;
+  const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });
   const giver = { kind: "persona", personaId } as const;
   const passes = giftPasses(state, behavior.policy, giver, resolved);
   return {
     ok: true as const,
     evidence,
+    ...(effects?.changes.length && {
+      notices: damageNotices(policy, state, next, effects.changes),
+    }),
     ...(laden && { laden: true as const }),
     next,
     inventory: publicVisitorInventory(
       installed.policy,
-      { state: next, possessions: result.possessions },
+      { state: next, possessions: (settled ?? result).possessions },
       resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
       { personaId, senses },
     ),
     payload: {
       action: resolved,
+      ...(effects &&
+        (effects.changes.length || next.structure !== state.structure) && {
+          damage: recordedDamage(effects),
+        }),
       ...(passes.length > 0 && { passes }),
       witnesses: resolved.kind === "crossSpace" ? [] : mobilityWitnesses(state, spaceId),
       spaceId,
@@ -315,9 +328,12 @@ export function moveThing(act: VisitorAct, held: Held, action: LocalAction): Wor
   const movement = { ...moved, payload: { ...moved.payload, ...acts } };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
+    ...(moved.notices && { notices: moved.notices }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
-  return perceivingActs(act, append, movement.next);
+  return moved.notices?.length
+    ? act.perceiveEvents(movement.next, append)
+    : perceivingActs(act, append, movement.next);
 }
 
 /** Apply only the recorded physical effects. Who holds the thing is one of the event's facts. */
@@ -350,9 +366,9 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     };
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
+  const movedState = { ...state, entities };
   return createWorldState({
-    ...state,
-    entities,
+    ...(event.damage ? applyDamage(state, movedState, event.damage) : movedState),
     revision: state.revision + 1n,
     simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });

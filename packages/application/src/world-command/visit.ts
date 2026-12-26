@@ -157,13 +157,18 @@ export function runVisit(
   // What acts divided off or made is named and handled like the pack's own things.
   const actAt = (spaceId: SpaceId): VisitorAct => {
     const lit = !visitorDark(installed.policy, spaceId, state, senses);
-    const named = withAmounts(installed.policy, behavior.policy.amounts, state, lit);
+    const named = withAmounts(
+      installed.facts ? { ...installed.policy, facts: installed.facts } : installed.policy,
+      behavior.policy.amounts,
+      state,
+      lit,
+    );
     const policy = withOwners(named, behavior.policy.ownership, shared);
     return {
       request,
       locked,
       behavior,
-      installed: { ...installed, policy },
+      installed: { ...installed, policy, ...(policy.facts && { facts: policy.facts }) },
       policy,
       state,
       current: { state, possessions: locked.holdings?.possessions ?? [] },
@@ -175,7 +180,7 @@ export function runVisit(
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
-      eventId: controlEventId(request),
+      eventId: controlEventId(request, standing?.offset),
       referee,
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
