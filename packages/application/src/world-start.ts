@@ -1,13 +1,9 @@
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { canonicalBytes, DWELL_SCHEDULE_KIND, sha256Hex } from "@clockgrove/kernel";
 
-import {
-  type CanonicalNode,
-  decodeCanonicalDocument,
-  decodeCanonicalNode,
-  encodeCanonicalNode,
-} from "./canonical-node.js";
+import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import type { JournalExecuteRequest } from "./journal.js";
+import { openingEvidence, openingRecord } from "./opening-cognition.js";
 import {
   encodePartitionCognition,
   encodePartitionState,
@@ -56,6 +52,7 @@ export interface SharedBirth {
 
 /** A seeded pack, ready for any number of births. */
 export interface PackBirth {
+  readonly opening?: ReturnType<typeof openingRecord>;
   readonly genesis: GenesisBirth;
   readonly shared: SharedBirth;
   /** The birth's placement in the world graph, citing `genesisEventId`. */
@@ -133,13 +130,8 @@ function checkedRows(genesis: GenesisBirth, decode: DecodeResource, opening = fa
 
 /** Installation already checked this canonical document. Bind its continuation to the
  * recovered town before sharing it as the replay baseline of private worlds. */
-function arrivalOf(genesis: GenesisBirth, text: string): GenesisBirth {
-  const { artifact, run, resume, durationMs } = plainValue(decodeCanonicalDocument(text)) as {
-    artifact: { contentHash: string };
-    durationMs: bigint;
-    run: { startStateHash: string; finalStateHash: string; finalState: GenesisBirth["state"] };
-    resume: Pick<GenesisBirth, "schedules" | "randomState">;
-  };
+function arrivalOf(genesis: GenesisBirth, record: ReturnType<typeof openingRecord>): GenesisBirth {
+  const { artifact, run, resume, durationMs } = record;
   const state = run.finalState;
   if (
     artifact.contentHash !== genesis.artifact.contentHash ||
@@ -164,7 +156,8 @@ function arrivalOf(genesis: GenesisBirth, text: string): GenesisBirth {
 export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource): PackBirth {
   const original = checkedRows(genesis, decode);
   const opening = genesis.authoringDeclarations?.openingRun;
-  const arrival = opening === undefined ? genesis : arrivalOf(genesis, opening);
+  const record = opening === undefined ? undefined : openingRecord(opening);
+  const arrival = record === undefined ? genesis : arrivalOf(genesis, record);
   const { birth, seeds } = arrival === genesis ? original : checkedRows(arrival, decode, true);
   const { world, genesisCommandId, seedCommands, events, schedules } = arrival;
   // Scripted cognition is the pack's own text, which replay reads from its shared resource: no part
@@ -189,6 +182,7 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
   return {
     genesis,
+    ...(record && { opening: record }),
     shared: { birth, tenantId: world.tenantId, minted },
     graph,
     genesisEventId,
@@ -330,6 +324,7 @@ export interface WorldStart extends Omit<StartWorldRequest, "pack" | "time"> {
   /** The world's own birth header; its other rows are the pack's shared ones. */
   readonly header: Pick<BirthState, "statePartitionId" | "scalars" | "seedProjectionHash">;
   readonly journal: JournalExecuteRequest;
+  readonly opening?: ReturnType<typeof openingEvidence>;
   readonly live: LiveHandoff;
 }
 
@@ -459,6 +454,7 @@ export function startWorld(
   const cognition = encodePartitionCognition(birth.state);
   return store.start({
     ...asked,
+    ...(pack.opening && { opening: openingEvidence(pack.opening, birth.world) }),
     clock,
     requestHash: sha256Hex(
       canonicalBytes({
