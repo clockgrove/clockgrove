@@ -2,6 +2,7 @@ import { ContractDecodeError } from "@clockgrove/contracts";
 import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 import { encodeCanonicalNode } from "./canonical-node.js";
 import { decodeSharedTime, type SharedTime } from "./shared-time.js";
+import { decodeSkip, type SkipChoice } from "./skip.js";
 import type { GenesisClockPolicy } from "./world-birth.js";
 
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
@@ -28,6 +29,7 @@ export interface TimelineClockPolicy {
    * `simulationAnchor` is the time their last act took the world to. Absent, time runs on its own.
    */
   readonly time?: "play";
+  readonly skip?: readonly SkipChoice[];
   readonly shared?: SharedTime;
   /** The wait that took the world there, until the player's next act that takes time. */
   readonly wait?: ClockWait;
@@ -320,11 +322,13 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     "time",
     "wait",
     "shared",
+    "skip",
   ];
   if (
     Object.keys(value).some((key) => !fields.includes(key)) ||
     ("time" in value && value.time !== "play") ||
     ("wait" in value && !("time" in value)) ||
+    ("skip" in value && !("time" in value)) ||
     ("shared" in value && (!("time" in value) || "wait" in value)) ||
     !("version" in value) ||
     typeof value.version !== "bigint" ||
@@ -375,6 +379,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
         }
       : {}),
     ...("time" in value ? { time: "play" as const } : {}),
+    ...("skip" in value ? { skip: decodeSkip(value.skip, value.simulationAnchor) } : {}),
     ...("shared" in value
       ? { shared: decodeSharedTime(value.shared, value.simulationAnchor) }
       : {}),
@@ -479,7 +484,7 @@ export function clockChange(
 /** The clock a fork starts with: nobody plays in one, so where time moves with play it is paused. */
 export function forkedClockPolicy(policy: TimelineClockPolicy): TimelineClockPolicy {
   if (policy.time === undefined) return policy;
-  const { time: _time, wait: _wait, shared: _shared, ...own } = policy;
+  const { time: _time, wait: _wait, shared: _shared, skip: _skip, ...own } = policy;
   return { ...own, running: false };
 }
 

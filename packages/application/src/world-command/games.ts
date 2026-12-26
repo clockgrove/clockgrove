@@ -101,8 +101,8 @@ export function withoutGames<
       if (!isRecord(change) || change.reason !== visitorCommand) return [];
       if (change.clockPolicy === undefined) return [event];
       const policy = decodeCanonicalNode(change.clockPolicy);
-      if (!isRecord(policy) || !("shared" in policy)) return [event];
-      const { shared: _shared, ...visible } = policy;
+      if (!isRecord(policy) || (!("shared" in policy) && !("skip" in policy))) return [event];
+      const { shared: _shared, skip: _skip, ...visible } = policy;
       const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
       return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }

@@ -18,6 +18,12 @@ The first birth of a pack version takes two more, to store the pack's resources,
 birth graph (`clockgrove_birth.pack_births`). Every world of that version shares them.
 `node scripts/measure-births.mjs [births] [pack]` measures time and bytes.
 
+For a pack declaring an opening run, install the checked directory with its private
+`opening-run.json`. Changing the seed requires a new build. Installation verifies the
+record against the seeded bundle and retains its canonical text in the immutable pack
+artifact alongside the declarations. The town still seeds at genesis. Only the town birth
+reader loads this history for private starts. The authoring catalog excludes it.
+
 Two things are not made at birth:
 
 - **The stored birth state**, for replay and rebuilds. `readBirth` makes it from the shared one and

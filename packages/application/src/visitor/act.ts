@@ -44,6 +44,8 @@ export interface VisitorAct {
   readonly current: MobilityState;
   readonly senses: VisitorSenses;
   readonly spaceId: SpaceId;
+  /** Current locked roles when acting on a standing instruction during someone else's command. */
+  readonly standingRoles?: readonly string[];
   readonly principalId: PrincipalId;
   readonly personaId: WorldPersonaId;
   readonly worldMembershipId: WorldMembershipId;
