@@ -1,0 +1,139 @@
+import { type GameOption, MAX_GAME_PLAYERS } from "../game-option.js";
+import type { HoldingPiece } from "../private-holdings.js";
+
+// package-export
+export interface PlayerStart {
+  readonly id: string;
+  readonly place?: string;
+  readonly held?: readonly string[];
+  /** Whole stocks, each with the quantity the pack expects to hand over. */
+  readonly amounts?: readonly { readonly thing: string; readonly quantity: number }[];
+  readonly knowHow?: readonly string[];
+  readonly beliefs?: readonly string[];
+  readonly holding?: HoldingPiece;
+}
+
+declare module "../games.js" {
+  interface GameDeclaration {
+    readonly starts?: {
+      readonly allocation:
+        | { readonly by: "choice" | "order" }
+        | { readonly by: "seeded"; readonly stream: string };
+      readonly initial: readonly PlayerStart[];
+      readonly late: { readonly refuse: string } | { readonly reserved: readonly PlayerStart[] };
+    };
+  }
+}
+
+const CODE = "INVALID_POLICY";
+
+export const option: GameOption = {
+  keys: ["starts"],
+  reader({
+    record,
+    text,
+    told,
+    each,
+    whole,
+    oneOf,
+    isRecord,
+    distinct,
+    space,
+    thing,
+    things,
+    fail,
+  }) {
+    // Different games can run together. Each physical thing can fund just one start.
+    const allocated = new Set<string>();
+    function stock(value: unknown, at: string) {
+      const id = thing(value, at);
+      if (allocated.has(id)) fail(CODE, at, "already allocated to a start");
+      allocated.add(id);
+      return id;
+    }
+    return ({ raw, at, players }, { start, atOnce }) => {
+      if (raw.starts === undefined) return {};
+      const path = `${at}.starts`;
+      if (start.on !== "players") fail(CODE, path, "expected a game started by players");
+      const input = record(raw.starts, path, ["allocation", "initial", "late"]);
+      const how = `${path}.allocation`;
+      const by = oneOf(isRecord(input.allocation) ? input.allocation.by : undefined, `${how}.by`, [
+        "choice",
+        "order",
+        "seeded",
+      ]);
+      const rule = record(input.allocation, how, by === "seeded" ? ["by", "stream"] : ["by"]);
+      const allocation =
+        by === "seeded" ? { by, stream: text(rule.stream, `${how}.stream`, CODE) } : { by };
+      const read = (value: unknown, where: string): PlayerStart => {
+        const row = record(
+          value,
+          where,
+          ["id"],
+          ["place", "held", "amounts", "knowHow", "beliefs", "holding"],
+        );
+        if (atOnce !== 1 && (row.held !== undefined || row.amounts !== undefined))
+          fail(CODE, `${at}.atOnce`, "only one game may allocate the same things");
+        // Keep private lists short, like the list of seats. Know-how is also checked against the policy.
+        function lines(key: "knowHow" | "beliefs") {
+          const field = `${where}.${key}`;
+          const values = each(row[key], field, MAX_GAME_PLAYERS, told);
+          distinct(values, field);
+          return values;
+        }
+        function amount(value: unknown, inner: string) {
+          const item = record(value, inner, ["thing", "quantity"]);
+          return {
+            thing: stock(item.thing, `${inner}.thing`),
+            quantity: whole(item.quantity, `${inner}.quantity`, 1),
+          };
+        }
+        function holding() {
+          const field = `${where}.holding`;
+          const piece = record(row.holding, field, ["id", "name"], ["description"]);
+          return {
+            id: text(piece.id, `${field}.id`, CODE),
+            name: told(piece.name, `${field}.name`),
+            ...(piece.description !== undefined && {
+              description: told(piece.description, `${field}.description`),
+            }),
+          };
+        }
+        return {
+          id: text(row.id, `${where}.id`, CODE),
+          ...(row.place !== undefined && { place: space(row.place, `${where}.place`) }),
+          ...(row.held !== undefined && {
+            held: each(row.held, `${where}.held`, things.size, stock),
+          }),
+          ...(row.amounts !== undefined && {
+            amounts: each(row.amounts, `${where}.amounts`, things.size, amount),
+          }),
+          ...(row.knowHow !== undefined && { knowHow: lines("knowHow") }),
+          ...(row.beliefs !== undefined && { beliefs: lines("beliefs") }),
+          ...(row.holding !== undefined && { holding: holding() }),
+        };
+      };
+      const initial = each(input.initial, `${path}.initial`, players.max, read);
+      if (initial.length < players.min)
+        fail(CODE, `${path}.initial`, "expected enough starts to begin play");
+      const latePath = `${path}.late`;
+      const refuses = isRecord(input.late) && Object.hasOwn(input.late, "refuse");
+      const later = record(input.late, latePath, [refuses ? "refuse" : "reserved"]);
+      const late = refuses
+        ? { refuse: told(later.refuse, `${latePath}.refuse`) }
+        : {
+            reserved: each(later.reserved, `${latePath}.reserved`, players.max - players.min, read),
+          };
+      const all = initial.concat(late.reserved ?? []);
+      distinct(
+        all.map(({ id }) => id),
+        path,
+      );
+      distinct(
+        all.flatMap(({ holding }) => (holding ? [holding.id] : [])),
+        path,
+      );
+      return { starts: { allocation, initial, late } };
+    };
+  },
+};
