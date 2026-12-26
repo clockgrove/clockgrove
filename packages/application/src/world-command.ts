@@ -55,7 +55,7 @@ export {
 } from "./world-command/errors.js";
 export { withoutGames } from "./world-command/games.js";
 export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
-export { VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
+export { namesNothing, VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export {
@@ -65,6 +65,7 @@ export {
 } from "./world-command/trusted.js";
 export {
   DUE_WORK_ADVANCE_BUDGET,
+  type InLine,
   KERNEL_EVENT_PRIVACY_CLASS,
   type LateChoiceStep,
   LEARNED_READ_LIMIT,
@@ -74,6 +75,8 @@ export {
   type StoredLearnedCognition,
   TRUSTED_COMMAND_ISSUED_AT,
   type UtilityPick,
+  uncommittedReason,
+  type WaitingAnswer,
   WORLD_COMMAND_ID_STREAM,
   type WorldBehaviorSource,
   type WorldCommandAppend,

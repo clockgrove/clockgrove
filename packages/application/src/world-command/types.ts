@@ -400,6 +400,13 @@ export interface PreviewRunFence {
   readonly declarationHash: string;
 }
 
+/**
+ * Where a visitor's act stands among theirs. `behind` others that are still to be done, it starts no
+ * sooner than the last of them ends. Once its `turn` has come it is judged on the scene as it is,
+ * whatever revision it was sent at.
+ */
+export type InLine = Readonly<{ behind: bigint }> | Readonly<{ turn: true }>;
+
 export interface WorldCommandRequest {
   /** Internal atomic preview prefix accounting; never accepted from the transport. */
   readonly previewAccounting?: true;
@@ -430,6 +437,8 @@ export interface WorldCommandRequest {
   readonly visitorInvited?: ListedInvitations;
   /** The words of a writing whose command names them by id: kept when its act commits. */
   readonly writing?: HeldWords;
+  /** A visitor's act in line with their others, as only the world's owner says. */
+  readonly inLine?: InLine;
   /**
    * The time a client command runs at (earned time), when ahead of the stored state. Canonical time
    * moves there with the command's own events; no integration of actors or plants is written.
@@ -472,11 +481,35 @@ export type WorldCommandValue =
       status: "refused";
       refusal: Readonly<{ code: string; path: string; check?: string; reason?: string }>;
     }>
-  | Readonly<{ status: "denied"; reasonCode: string }>;
+  | Readonly<{ status: "denied"; reasonCode: string }>
+  | WaitingAnswer;
+
+/** A visitor's act kept in line until they are free: it is done then, though nobody asks again. */
+export type WaitingAnswer = Readonly<{
+  status: "waiting";
+  /** Its kind, as its length is declared. */
+  act: string;
+  /** What keeps the player busy, and until when in simulation ms; another player's act, when it is with them. */
+  doing?: Readonly<{ act: string | null; until: string; someoneElse?: true }>;
+  /** How many of their acts are still to be done before it. */
+  ahead: number;
+  /** When it can start, in simulation ms, and how soon that is unless the clock is stopped. */
+  startsAt: string;
+  startsInMs?: number;
+}>;
+
+/** Why a command's answer is no committed one, in one word or two. */
+export function uncommittedReason(
+  value: Exclude<WorldCommandValue, { status: "committed" }>,
+): string {
+  if (value.status === "refused") return `${value.refusal.code} at ${value.refusal.path}`;
+  return value.status === "denied" ? value.reasonCode : value.status;
+}
 
 export interface WorldCommandResult {
   readonly commandId: CommandId;
-  readonly outcome: "committed" | "rejected";
+  /** `waiting` is no receipt: nothing is decided yet. */
+  readonly outcome: "committed" | "rejected" | "waiting";
   readonly value: WorldCommandValue;
   readonly events: readonly EventEnvelope<string, unknown>[];
 }

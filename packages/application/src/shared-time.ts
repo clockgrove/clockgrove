@@ -4,7 +4,14 @@ import { SPATIAL_MAX_TIME } from "@clockgrove/domain";
 /** Only work that can still affect the next act, in simulation milliseconds. */
 export interface SharedTime {
   readonly start: bigint;
-  readonly busy: readonly { readonly personaId: string; readonly until: bigint }[];
+  readonly busy: readonly BusyEnd[];
+}
+
+/** When someone is free again, and the kind of act that keeps them busy until then. */
+export interface BusyEnd {
+  readonly personaId: string;
+  readonly until: bigint;
+  readonly act?: string;
 }
 
 /**
@@ -62,11 +69,12 @@ export function decodeSharedTime(value: unknown, anchor?: bigint): SharedTime {
   let reachesPresent = false;
   const ends = busy.map((entry: unknown) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw bad();
-    const { personaId, until, ...extra } = entry as Record<string, unknown>;
+    const { personaId, until, act, ...extra } = entry as Record<string, unknown>;
     if (
       Object.keys(extra).length ||
       typeof personaId !== "string" ||
       seen.has(personaId) ||
+      ("act" in entry && (typeof act !== "string" || !act)) ||
       typeof until !== "bigint" ||
       until <= start ||
       (anchor !== undefined && until > anchor)
@@ -74,7 +82,11 @@ export function decodeSharedTime(value: unknown, anchor?: bigint): SharedTime {
       throw bad();
     seen.add(personaId);
     if (until === anchor) reachesPresent = true;
-    return { personaId: decodeOpaqueId(personaId, "WorldPersonaId"), until };
+    return {
+      personaId: decodeOpaqueId(personaId, "WorldPersonaId"),
+      until,
+      ...(typeof act === "string" && { act }),
+    };
   });
   if (!ends.length || (anchor !== undefined && !reachesPresent)) throw bad();
   return { start, busy: ends };
