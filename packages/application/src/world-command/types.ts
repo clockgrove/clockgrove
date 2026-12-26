@@ -192,6 +192,8 @@ export interface StoredLearnedCognition {
 
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
+  /** Players who performed a joint physical act, as decided by the kernel. */
+  readonly jointPersonas?: readonly string[];
   readonly clockPolicy?: TimelineClockPolicy;
   /**
    * The committed act takes no time, whatever its kind does: an attempt no referee ruled on or that

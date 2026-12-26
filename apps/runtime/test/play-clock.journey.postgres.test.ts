@@ -205,7 +205,7 @@ it("moves time by each act's length and by nothing else", {
   expect(BigInt(seen.now)).toBe(seen.clock!.simulationAnchor);
   await sleeping;
 
-  // Two who act at once take turns: the second acts where the first one's time has taken the world.
+  // Both moves cost one interval. The second still happens at the new present.
   const other = (await call("enter_world", { invitation: mine.invitation })).value.token;
   const from = now;
   const goes = async (who: string): Promise<object> => {
@@ -213,7 +213,7 @@ it("moves time by each act's length and by nothing else", {
     return outcome.code === "world_command_conflict" ? goes(who) : outcome;
   };
   expect(await Promise.all([token, other].map(goes))).toMatchObject([done, done]);
-  await took(4 * MINUTE, "two at once");
+  await took(2 * MINUTE, "two at once");
   const turns = await truthOf(fixture as never)(
     `SELECT string_agg((simulation_time - ${from})::text, ',' ORDER BY partition_sequence)
      FROM clockgrove.events WHERE world_id = '${worldId}' AND event_type = 'VisitorTransition'
