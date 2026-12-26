@@ -1588,6 +1588,13 @@ export async function validateWorldPackSource(
         .map((actor) => actor.located.entry.id),
     );
     for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? []) {
+      const dissent = listing.pricing?.dissent;
+      if (dissent && (!placed.has(dissent.actorId) || dissent.actorId === listing.actorId))
+        fail(
+          "INVALID_POLICY",
+          `policy.shops.listings.${index}.pricing.dissent.actorId`,
+          "expected another placed speaker",
+        );
       if (listing.pricing && !placed.has(listing.pricing.inputId))
         fail(
           "INVALID_POLICY",

@@ -286,6 +286,33 @@ it("a lantern lit in the dark names the place, and is no footstep", async () => 
   expect(mixes[0]!.parts.filter(({ role }) => role === "effect")).toEqual([]);
 });
 
+it("plays only the heard sound without speech and spends nothing on silence", async () => {
+  const { post, calls } = await radioDesk();
+  const before = {
+    place: { id: "cave", name: "Darkness", description: "It is too dark to see." },
+    things: [],
+    carried: [],
+    heard: [],
+    lines: [],
+  };
+  expect((await post("/radio", { world: before, before, defer: true })).body).toEqual({
+    sent: false,
+    why: "quiet",
+    words: [],
+  });
+  expect(calls).toEqual([]);
+  const world = { ...before, heard: [HUM] };
+  const { body } = await post("/radio", { world, before });
+  expect(body).toMatchObject({
+    sent: true,
+    type: "audio/mpeg",
+    words: [],
+    transcript: [{ name: "Made by AI." }, { name: HUM.text }],
+  });
+  expect(body.audio.length).toBeGreaterThan(0);
+  expect(calls.some(({ kind }) => kind === "speech")).toBe(false);
+});
+
 it("a visitor of the world's shared space hears their turns: its people, and a hum that stops where they light the lantern", async () => {
   const { client, calls, mixes } = await radioDesk();
   client.sound(true);

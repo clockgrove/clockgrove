@@ -1,4 +1,4 @@
-# Tallowmere pack (`clockgrove.tallowmere@1.0.0`)
+# Tallowmere pack (`clockgrove.tallowmere@1.1.0`)
 
 ## Purpose
 
@@ -61,3 +61,11 @@ then advances 70 seconds. It asserts:
 - the cat uses its scripted memory, reaches the trough and drinks twice;
 - `tallowmere.lamp-mist` fires at 120000 and its weather command commits;
 - replay reproduces the final state.
+
+## The price of a barrel
+
+Walk through the yard exit and look. The cooper asks six coins for a barrel. Set two of
+the three oak logs aside with `shared_commons` (`kind` of `amount-divide`, `objectId` of
+`tallowmere.oak`, `quantity` of 2). Look again. With one log left in the stave pile, the
+cooper adds two coins for replacement oak and one for the risk of a late raft. The sawyer
+thinks the raft is on time. Join the logs back into the original pile to restore the price.

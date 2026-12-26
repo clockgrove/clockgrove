@@ -68,7 +68,7 @@ export function installedSpaces({ resources }: Pick<InstalledWorldResources, "re
 /** What the world's behavior policy says of things: amounts, currency and ownership. */
 function declaredThings({ resources }: InstalledWorldResources): Pick<
   WorldBehaviorPolicy,
-  "amounts" | "ownership"
+  "amounts" | "ownership" | "shops"
 > & {
   stallMoney?: string;
 } {
@@ -78,7 +78,7 @@ function declaredThings({ resources }: InstalledWorldResources): Pick<
     if (value?.type !== BEHAVIOR_POLICY_TYPE) continue;
     const { amounts, ownership, shops } = value.policy as WorldBehaviorPolicy;
     return {
-      ...(shops && { stallMoney: shops.money }),
+      ...(shops && { shops, stallMoney: shops.money }),
       ...(amounts && { amounts }),
       ...(ownership && { ownership }),
     };

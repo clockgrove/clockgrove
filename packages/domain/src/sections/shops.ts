@@ -23,6 +23,7 @@ const pricing = z
     beliefRef: id.refine((ref) => ref.startsWith("scripted:")),
     premium: positive,
     reason: id,
+    dissent: z.strictObject({ actorId: id, reason: id }).readonly().optional(),
   })
   .readonly();
 const listing = z

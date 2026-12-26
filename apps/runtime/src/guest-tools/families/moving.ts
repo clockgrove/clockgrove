@@ -52,6 +52,11 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
   },
   commands: {
     "visitor.join": { seen: arrive },
-    "visitor.move": { partitionRevision: true, seen: arrive },
+    "visitor.move": {
+      partitionRevision: true,
+      seen: arrive,
+      performed: ({ payload }) =>
+        typeof payload?.exit === "string" ? { kind: "move", target: payload.exit } : undefined,
+    },
   },
 };
