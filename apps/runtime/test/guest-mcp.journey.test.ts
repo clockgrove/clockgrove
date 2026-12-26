@@ -3,7 +3,7 @@
 // test-claim: An MCP client with no token plays a world's cave through start_game, look and act on
 //   both protocol versions to a win at 3 of 3, never challenged, guests kept apart, owner tools
 //   still refused; a shared guest's unanswered command keeps its identity for shared_retry and its
-//   outcome survives a failed observation
+//   outcome survives a failed observation. A lost sequence answer preserves earlier results.
 
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -793,6 +793,7 @@ function sharedWorld(
   speech: string[] = [],
   arrival?: string,
   told: object = {},
+  games: GuestMcp["games"] = async () => Response.json({ scope: SCOPE }),
 ) {
   const submitted: string[] = [];
   const reads: string[] = [];
@@ -800,7 +801,7 @@ function sharedWorld(
   const guest: GuestMcp = {
     ownOrigin: WORLD,
     retrySecret: crypto.randomUUID(),
-    games: async () => Response.json({ scope: SCOPE }),
+    games,
     runtime: async (request) => {
       const path = new URL(request.url).pathname;
       if (path === "/v1/runtime/guests/join")
@@ -869,6 +870,40 @@ function sharedWorld(
   };
   return { submitted, call, reads };
 }
+
+// Inject failures at the games binding while exercising the real MCP sequence and keyed handlers.
+it("keeps earlier answers when a sequence loses a scope read or a receipt", async () => {
+  for (const fault of ["scope", "check", "answer"]) {
+    const { submitted, call } = sharedWorld([], [], [], undefined, {}, async (request) => {
+      if (new URL(request.url).pathname !== "/internal/guest-actions") {
+        if (fault === "scope" && submitted.length === 1) throw new Error("connection lost");
+        return Response.json({ scope: SCOPE });
+      }
+      const { step } = (await request.json()) as { step: string };
+      if (step === fault) return new Response(null, { status: step === "check" ? 401 : 503 });
+      return Response.json({ state: "run", holder: "holder" });
+    });
+    const say = { tool: "shared_say", text: "Hello." };
+    const second = fault === "scope" ? say : { ...say, key: "second" };
+    const answer = await call("shared_sequence", {
+      token: "guest-token",
+      acts: [say, second, say],
+    });
+    expect(answer.results).toMatchObject([
+      { position: 1, outcome: { status: "committed" } },
+      {
+        position: 2,
+        outcome: {
+          status: "pending",
+          code: "action-unknown",
+          reason: expect.stringContaining(fault === "scope" ? "twice" : "same key"),
+        },
+      },
+      { position: 3, outcome: { status: "skipped", stoppedAt: 2 } },
+    ]);
+    expect(submitted).toHaveLength(fault === "scope" ? 1 : 2);
+  }
+});
 
 it("keeps an unanswered command's identity so asking again never applies it twice", async () => {
   const { submitted, call } = sharedWorld([503, 503, 503, 200], []);

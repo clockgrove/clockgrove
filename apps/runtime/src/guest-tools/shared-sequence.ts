@@ -1,6 +1,6 @@
 import { guestTools } from "./registry.js";
-import { type Fields, message, text } from "./schema.js";
-import { defineSharedTool, SharedRefusal } from "./shared-play.js";
+import { type Fields, KEY_REUSED, message, text } from "./schema.js";
+import { defineSharedTool, requestRefused, SharedRefusal } from "./shared-play.js";
 
 // Only ordinary player acts. Adding a tool never implicitly makes it callable here.
 const steps = new Map(
@@ -55,9 +55,20 @@ defineSharedTool<Sequence>({
         results.push({ position, tool, ...answer });
         if (message(answer.outcome)?.status !== "committed") stoppedAt = position;
       } catch (error) {
-        if (!(error instanceof SharedRefusal)) throw error;
         stoppedAt = position;
-        results.push({ position, tool, outcome: { status: "refused", refusal: error.body } });
+        // Even an access or availability error can come from saving an already committed act.
+        const outcome =
+          (error instanceof SharedRefusal && error.body === KEY_REUSED) || requestRefused(error)
+            ? { status: "refused", refusal: error.body }
+            : {
+                status: "pending",
+                code: "action-unknown",
+                reason:
+                  typeof args.key === "string"
+                    ? "This act may have happened. Ask again with only this act and the same key."
+                    : "This act may have happened. Look before trying again. Repeating it could do it twice.",
+              };
+        results.push({ position, tool, outcome });
       }
     }
     return { results };

@@ -36,6 +36,7 @@ For free-form acts, pass each one's exact words to `shared_attempt`.
 The world decides each act before the next. Read `results` in order. Each has its one-based
 `position`, `tool` and ordinary answer. A refusal or pending answer stops the sequence.
 Later positions have `outcome.status` of `skipped` and `outcome.stoppedAt` naming the stopping
-position. Report them too. Earlier acts stand. Resolve a pending answer before deciding how to continue.
+position. Report them too. Earlier acts stand. For a pending `action-unknown`, retry only that act with its original
+key. Without a key, look first. Repeating it could act twice.
 
 [word-budget]: # (120)

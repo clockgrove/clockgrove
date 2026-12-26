@@ -34,6 +34,13 @@ it("answers every act in order and stops at the first refusal", async ({ onTestF
     ],
   });
   expect((await sequence(...back)).structured).toEqual(answer.structured);
+  const conflict = await sequence({ ...go("south"), key: "walk-down" }, go("south"));
+  expect(conflict.structured).toMatchObject({
+    results: [
+      { position: 1, outcome: { status: "refused", refusal: { error: "key-reused" } } },
+      { position: 2, outcome: { status: "skipped", stoppedAt: 1 } },
+    ],
+  });
   const refused = await sequence(
     { tool: "shared_whisper", personId: "absent", text: "Hello." },
     go("south"),

@@ -90,6 +90,11 @@ export { SharedRefusal };
 /** The body of a refusal, or undefined for any other failure. */
 const refusalOf = (error: unknown) => (error instanceof SharedRefusal ? error.body : undefined);
 
+/** Only these refusals decide the request itself and can be kept as its answer. */
+export function requestRefused(error: unknown): error is SharedRefusal {
+  return error instanceof SharedRefusal && (error.body.status === 400 || error.body.status === 422);
+}
+
 /** The shared space's browser scope, as every runtime visitor route takes it. */
 export function sharedScope(value: unknown): Fields {
   const { tenantId, worldId, timelineId, spaceId } = message(value) ?? {};
@@ -664,12 +669,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (error instanceof Superseded) return settled(error.state);
       // A refusal of the request itself (an unknown id, invalid input) is its answer; access,
       // rate and outage refusals decided nothing, so the key is released.
-      if (
-        error instanceof SharedRefusal &&
-        error.body !== KEY_REUSED &&
-        (error.body.status === 400 || error.body.status === 422)
-      )
-        return keep({ refusal: error.body });
+      if (requestRefused(error)) return keep({ refusal: error.body });
       await step({ step: "release", holder }).catch(() => undefined);
       throw error;
     }
