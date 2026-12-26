@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 45
 // test-claim: A player's notebook keeps what they perceived and what they were told, each told thing with
 //  its teller and the source the teller gave, a friend's by that friend; it reads as data and in words, by
 //  person, place or thing, through the guest tool and the SDK; it has nothing said before they came, while

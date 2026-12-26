@@ -835,7 +835,8 @@ export async function readScenePerceptions(
       sequence,
       simulationTime,
       spaceId,
-      description: text + suffix,
+      // A notebook says what was heard; the command behind it is no part of that.
+      description: request.notebook ? text : text + suffix,
     });
   }
   // Merge private evidence with public events before advancing the socket cursor.
