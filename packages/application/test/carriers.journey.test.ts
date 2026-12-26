@@ -273,8 +273,8 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
     act(who, "visitor.commons", { action: { kind, ...more } });
   const thing = (id: string) => state().entities.find((e) => e.objectId === id);
   for (const who of crew) expect((await act(who, "visitor.join", {})).code).toBeUndefined();
-  expect((await hand("ada", "pickup", cart)).code).toBe("too-much");
-  expect((await hand("ada", "placeInContainer", load, { containerId: cart })).code).toBeUndefined();
+  expect((await hand("bo", "pickup", cart)).code).toBe("too-much");
+  expect((await hand("bo", "placeInContainer", load, { containerId: cart })).code).toBeUndefined();
   expect((await hand("bo", "pickup", hammer)).code).toBeUndefined();
   await hand("cal", "pickup", "beacon.glass");
   for (const personId of crew.slice(1)) {
