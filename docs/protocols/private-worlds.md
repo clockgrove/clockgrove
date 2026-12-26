@@ -86,3 +86,17 @@ These are set for the town and hold in every world started from it:
 - A town that is [paused or restricted](usage.md#world-modes) is so in its private worlds. One of them
   may also have a mode alone; then what either mode refuses is refused.
 - Moderation terms are copied when a world starts and whenever the town's change.
+
+## Before arrival
+
+When the installed pack has an [opening run](kept-worlds.md), the owner's journal window
+containing `WorldGenesisCreated` includes `opening` beside the events. Each source has the
+same world-specific event ID that characters remember, a time, kernel call and event type.
+Rule effects include the recorded firing's command, rule and trigger. These sources have
+no player journal sequence.
+
+Use that birth command or an opening event ID with Why. The receipt is the private birth's.
+The additional history requires `runtime:world-inspect` and `operator_evidence` alongside
+ordinary scene access. The causal inspector also accepts the source event ID. Character research gets only public Why for the birth, even when the speaker can inspect the opening.
+Flashback, visitor perceptions and guest reads begin at arrival. A visitor can ask a witness in Talk
+under that character's ordinary recall and disclosure policy.

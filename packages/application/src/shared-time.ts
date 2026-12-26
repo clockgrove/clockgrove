@@ -45,7 +45,7 @@ export function shareTime(
   };
 }
 
-export function decodeSharedTime(value: unknown, anchor: bigint): SharedTime {
+export function decodeSharedTime(value: unknown, anchor?: bigint): SharedTime {
   const bad = () => new ContractDecodeError("clockPolicy.shared", "invalid shared interval");
   if (!value || typeof value !== "object" || Array.isArray(value)) throw bad();
   const { start, busy, ...rest } = value as Record<string, unknown>;
@@ -53,7 +53,7 @@ export function decodeSharedTime(value: unknown, anchor: bigint): SharedTime {
     Object.keys(rest).length ||
     typeof start !== "bigint" ||
     start < 0n ||
-    start >= anchor ||
+    (anchor !== undefined && start >= anchor) ||
     !Array.isArray(busy)
   )
     throw bad();
@@ -69,13 +69,13 @@ export function decodeSharedTime(value: unknown, anchor: bigint): SharedTime {
       seen.has(personaId) ||
       typeof until !== "bigint" ||
       until <= start ||
-      until > anchor
+      (anchor !== undefined && until > anchor)
     )
       throw bad();
     seen.add(personaId);
     if (until === anchor) reachesPresent = true;
     return { personaId: decodeOpaqueId(personaId, "WorldPersonaId"), until };
   });
-  if (!reachesPresent) throw bad();
+  if (!ends.length || (anchor !== undefined && !reachesPresent)) throw bad();
   return { start, busy: ends };
 }

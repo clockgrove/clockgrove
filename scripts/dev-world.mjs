@@ -263,9 +263,6 @@ async function child(options) {
         ...options,
         refereeScript: startup.refereeScript,
         ...(startup.mediaDesk && { mediaDesk: startup.mediaDesk }),
-        ...(!standalone && process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER
-          ? { workerScript: process.env.CLOCKGROVE_TEST_LOCAL_WORKER }
-          : {}),
       },
       (ready) => !stopping && process.send?.(ready),
       stop,

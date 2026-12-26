@@ -37,6 +37,7 @@ import worker, {
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
   type RuntimeEnvironment,
+  runtimeBindingManifest,
   signalNews,
   syncMediaDesk,
 } from "../src/cloudflare-entry.js";
@@ -44,6 +45,7 @@ import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
+import { LOCAL_CLOCK_ADVANCE_ROUTE, type LocalClockAdvance } from "../src/local-clock.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
@@ -332,6 +334,14 @@ const ledgerReads = new Set([
   "/v1/runtime/model-costs/query",
 ]);
 
+let sweeping: Promise<unknown> = Promise.resolve();
+/** One sweep at a time: worlds that advance together would each replay the other's partition too. */
+function snapshotsDue(env: LocalEnvironment) {
+  const sweep = () => worker.scheduled({ cron: runtimeBindingManifest.crons.snapshots }, env);
+  sweeping = sweeping.then(sweep, sweep);
+  return sweeping;
+}
+
 export default {
   ...worker,
   /** Nothing fires a cron here: `world.ts` runs this for the world's media desk and signals of news. */
@@ -439,6 +449,17 @@ export default {
       const local = { ...env, rerunDecisionAdapter: scriptedDecision };
       return worker.fetch(request, local);
     }
-    return worker.fetch(request, env);
+    const response = await worker.fetch(request, env);
+    // No cron takes the deployed snapshots here, so an advance that may leave thousands of events
+    // takes those now due. Without one, each later read of the past replays the world from birth.
+    // A browser's preflight of the route is answered with no body.
+    if (
+      request.method === "POST" &&
+      pathname === LOCAL_CLOCK_ADVANCE_ROUTE &&
+      response.ok &&
+      ((await response.clone().json()) as LocalClockAdvance).complete
+    )
+      await snapshotsDue(env);
+    return response;
   },
 };

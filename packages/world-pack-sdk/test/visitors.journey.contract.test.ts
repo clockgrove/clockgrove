@@ -27,7 +27,7 @@ const policy = {
   entities: [],
 };
 
-async function source(value: unknown, withLarder = false) {
+async function source(value: unknown, withLarder = false, withBehavior = false) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, path: string, version = 1, bytes?: Uint8Array) {
     const data =
@@ -67,6 +67,7 @@ async function source(value: unknown, withLarder = false) {
       policies: [
         await resource("unit.visitors", "visitors.json", 1, encodeResource(value)),
         await resource("unit.clock", "policies/clock.json"),
+        ...(withBehavior ? [await resource("unit.behavior", "policies/behavior.json")] : []),
       ],
       cognitiveSeeds: [],
       randomStreams: [
@@ -88,6 +89,39 @@ async function source(value: unknown, withLarder = false) {
     dependencyArtifacts: [],
   };
 }
+
+it("leaves player needs absent even with resident wellbeing", async () => {
+  expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
+  expect((await validateWorldPack(await source(policy, false, true), ports)).ok).toBe(true);
+});
+
+it("validates player needs against resident rules, clothing and know-how", async () => {
+  const id = "beacon.larder";
+  const valid = {
+    ...policy,
+    entities: [{ id, name: "Coat", description: "A wool coat." }],
+    knowHow: [{ id: "care", name: "first aid", opens: [{ use: "open", targetId: id }] }],
+    playerNeeds: { clothing: [id], diagnosis: "care" },
+  };
+  expect(parseVisitorPolicy(valid)).toStrictEqual(valid);
+  expect((await validateWorldPack(await source(valid, true, true), ports)).ok).toBe(true);
+  expect(
+    await validateWorldPack(await source({ ...policy, playerNeeds: {} }), ports),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].playerNeeds" },
+  });
+  for (const [playerNeeds, suffix, code] of [
+    [false, "", "INVALID_POLICY"],
+    [{ clothing: ["unknown"] }, ".clothing[0]", "INVALID_POLICY"],
+    [{ clothing: [id, id] }, ".clothing[1]", "INVALID_POLICY"],
+    [{ diagnosis: "unknown" }, ".diagnosis", "INVALID_POLICY"],
+    [{ consent: true }, ".consent", "UNKNOWN_FIELD"],
+  ] as const)
+    expect(() => parseVisitorPolicy({ ...valid, playerNeeds })).toThrow(
+      expect.objectContaining({ code, path: `visitorPolicy.playerNeeds${suffix}` }),
+    );
+});
 
 it("accepts a speech hint and refuses ambiguous, oversized or factual narrator fields", async () => {
   const voice = { id: "quiet", style: "Measured.", speechVoice: "alto" };
