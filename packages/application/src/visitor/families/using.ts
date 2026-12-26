@@ -15,6 +15,7 @@ import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../dee
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
+import { afterSupportChange } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -61,7 +62,9 @@ function recordUse(
   after: WorldState,
   facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
 ): WorldCommandAppend {
-  const next = createWorldState({ ...after, revision: act.state.revision + 1n });
+  const result = afterSupportChange(act, after);
+  if (!result.ok) return refused(result);
+  const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
   const deed = deedOfUse({ ...act, after: next }, facts);
   const payload: VisitorUsePayload = {
     ...(deed && { deed }),
@@ -73,9 +76,12 @@ function recordUse(
     simulationTime: next.simulationTime,
     settlement: { ...settling(act), action: { kind: "use", after: next } },
     changed: next,
+    notices: result.notices,
     ...(facts.lost && { receipt: { lost: facts.lost } }),
   });
-  return perceivingUse(act, append, next);
+  return result.notices.length
+    ? act.perceiveEvents(next, append)
+    : perceivingUse(act, append, next);
 }
 
 /** Warned of first, whether named or found in a player's own words: nothing brings the file back. */
@@ -152,7 +158,7 @@ export const usingFamily: VisitorFamily<"using"> = {
       return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
     }),
   ],
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+  reads: ({ payload }, { world }) => (world.structure ? undefined : { named: textsIn(payload) }),
   run(act, decided) {
     if ("tear" in decided) return tear(act, decided.tear.target, decided.confirmCommandId);
     const { objectUse, confirmCommandId } = decided;

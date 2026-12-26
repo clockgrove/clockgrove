@@ -16,9 +16,21 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
 import { VISITOR_TRANSITION } from "./events.js";
-import { frameOf, installedMap } from "./mobility.js";
+import { afterSupportChange, frameOf, installedMap } from "./mobility.js";
 
 type Told = Parameters<typeof causedEvents>[2][number];
+
+/** A lift can remove a support whether the helper answered now or agreed in advance. */
+export function settleRaised(
+  act: VisitorAct,
+  lifecycle: ReturnType<typeof causedEvents>,
+  after: VisitorAct["state"],
+) {
+  const raised = lifecycle.findIndex((event) => event.type === "lift.raised");
+  return raised < 0
+    ? undefined
+    : afterSupportChange(act, after, act.current.possessions, act.eventAt(raised));
+}
 
 /** Commits what people did as the world's own events, and what residents perceived of them. */
 export function recordTold(
@@ -27,11 +39,15 @@ export function recordTold(
   record: ControlRecord = {},
 ): WorldCommandAppend {
   const lifecycle = causedEvents(act, act.state, events);
-  const changed = followed(act.state, lifecycle);
+  const after = followed(act.state, lifecycle);
+  const result = settleRaised(act, lifecycle, after);
+  if (result && !result.ok) return refused(result);
+  const changed = result?.state ?? after;
   return act.perceiveEvents(
     changed,
     act.append(VISITOR_TRANSITION, null, {
       lifecycle,
+      ...(result && { notices: result.notices }),
       changed,
       remaining: act.locked.document.schedules,
       ...record,

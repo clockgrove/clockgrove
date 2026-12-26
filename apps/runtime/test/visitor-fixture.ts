@@ -43,6 +43,7 @@ type VisitorVariant =
   | "pebble-dark"
   | "bringing"
   | "planted"
+  | "falling-light"
   | "two-players"
   | "amounts"
   | "bearing";
@@ -107,7 +108,10 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   const noted = asked === "dark-notebook";
   const variant = carrying || noted ? "dark" : asked;
   const source = await buildVisitorWorldSource(
-    variant === "sight" || variant === "sound" || variant === "planted",
+    variant === "sight" ||
+      variant === "sound" ||
+      variant === "planted" ||
+      variant === "falling-light",
   );
   const pebble = variant === "pebble-day" || variant === "pebble-dark";
   const dark = variant === "dark" || variant === "media";
@@ -151,10 +155,29 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
       "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
-  } else if (variant === "two-players") {
+  } else if (variant === "two-players" || variant === "falling-light") {
+    if (variant === "falling-light")
+      source.manifest.expectedSeedProjectionHash =
+        "a622080c956082dcde631284aeea0ade3dae7887b17437618647e7986150723c";
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-    const bytes = encodeResource({ ...visitors, maximumPlayers: 2 });
+    const bytes = encodeResource({
+      ...visitors,
+      maximumPlayers: 2,
+      ...(variant === "falling-light" && {
+        spaces: visitors.spaces.map((s) => (s.id === "beacon.gallery" ? { ...s, dark: true } : s)),
+        entities: visitors.entities.map((e) =>
+          e.id === "beacon.hammer" ? { ...e, light: true } : e,
+        ),
+        game: {
+          visitors: { maximum: 2 },
+          structure: [
+            { id: "beacon.chair", part: "post", bears: 30000 },
+            { id: "beacon.hammer", part: "panel", restsOn: ["beacon.chair"], bears: 0 },
+          ],
+        },
+      }),
+    });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
       await sha256Hex(bytes);
