@@ -166,6 +166,7 @@ export function perceptionPolicyOf(
   };
 }
 
+// package-export
 export function roomAcoustics(policy: WorldPerceptionPolicy, spaceId: string, state?: WorldState) {
   const exits = currentSenses(policy, state).soundExits;
   return exits === undefined

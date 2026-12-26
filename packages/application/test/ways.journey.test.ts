@@ -2,7 +2,7 @@
 // test-seconds: 3
 // test-claim: Pry up a floor, hear and see through it, lay a load-limited ramp, lead a dog and block the span with a cart.
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { emptyVisitorSenses, heardStandingSounds, visitorDark } from "@clockgrove/kernel";
+import { heardStandingSounds, sensesOf, visitorDark, visitorsOf } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
 import { living } from "./living-lighthouse.js";
@@ -27,6 +27,7 @@ async function crossing(gapMm: number) {
     entities: policy.entities.map((item) => ({
       ...item,
       name: names.get(item.id) ?? item.name,
+      ...(item.id === "beacon.desk" && { light: true }),
       ...(item.id === hammer && { toolUses: ["pry", "strike"] }),
     })),
     spaces: policy.spaces.map(({ denyEntry: _closed, ...room }) => ({
@@ -117,8 +118,14 @@ it("loses a single-board crossing when the recorded blow breaks its support", as
 
 it("opens a floor, builds a ramp for a dog and tips a cart across it", async () => {
   const { world, act, hand, move, brace, ok } = await crossing(2000);
+  await ok(act("sense", { action: { kind: "light", target: "beacon.desk" } }));
   const senses = () => [
-    visitorDark(world.policy, store, world.state(), { ...emptyVisitorSenses, burning: [hammer] }),
+    visitorDark(
+      world.policy,
+      store,
+      world.state(),
+      sensesOf(visitorsOf(world.state()), world.body("ada")),
+    ),
     heardStandingSounds(world.policy, store, new Set(), world.state()).map((s) => s.exit),
   ];
   expect(senses()).toEqual([true, []]);
