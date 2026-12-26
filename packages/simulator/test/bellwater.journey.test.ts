@@ -19,7 +19,7 @@ import { invoke } from "./cli/helpers.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
 
-const pack = "examples/world-packs/bellwater";
+const pack = "packages/simulator/test/fixtures/cave-engine";
 
 it("brings both Bellwater treasures home without models and replays the journey", async () => {
   const { source } = await loadPack(join(REPO_ROOT, pack));

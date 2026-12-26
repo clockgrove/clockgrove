@@ -114,7 +114,9 @@ it("plays a Bellwater cave with its characters through only the packed client", 
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const script = await install(work, player);
   await serve(
-    fileURLToPath(new URL("../../../examples/world-packs/bellwater", import.meta.url)),
+    fileURLToPath(
+      new URL("../../../packages/simulator/test/fixtures/cave-engine", import.meta.url),
+    ),
     work,
     async (world) => {
       const result = await run(process.execPath, [script, world.origin], {

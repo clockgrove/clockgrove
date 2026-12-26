@@ -534,7 +534,9 @@ it("tells a newcomer who took a departed visitor's name apart from them in the p
 });
 
 it("lets Bellwater's old drover tell only what he perceived in the kiln, and the pack's line with models off", async () => {
-  const { source } = await loadPack(join(REPO_ROOT, "examples/world-packs/bellwater"));
+  const { source } = await loadPack(
+    join(REPO_ROOT, "packages/simulator/test/fixtures/cave-engine"),
+  );
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);
@@ -645,7 +647,9 @@ it("lets Bellwater's old drover tell only what he perceived in the kiln, and the
 });
 
 it("remembers the tinker's bluff when cornered in a character's sight", async () => {
-  const { source } = await loadPack(join(REPO_ROOT, "examples/world-packs/bellwater"));
+  const { source } = await loadPack(
+    join(REPO_ROOT, "packages/simulator/test/fixtures/cave-engine"),
+  );
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);

@@ -26,7 +26,9 @@ import { sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource } from "./fixtures/winnability.js";
 
 async function bellwater() {
-  const { source } = await loadPack(join(REPO_ROOT, "examples/world-packs/bellwater"));
+  const { source } = await loadPack(
+    join(REPO_ROOT, "packages/simulator/test/fixtures/cave-engine"),
+  );
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);

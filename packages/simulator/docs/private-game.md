@@ -201,7 +201,7 @@ The route search counts against `--max-positions`, and so does the second search
 If either one reaches the limit, `routes.complete` is `false` and `words` says so. Every route
 it lists is real, but there may be others it never reached, and `closed` stays empty when the
 first search stopped. `routes.checked` gives the number of steps both searches took. The
-check always finishes on the cave, on Bellwater and on the solver test’s nine-room graph.
+check always finishes on the cave, on the cave engine fixture and on the solver test’s nine-room graph.
 Orchard itself plays in a private living world. Its game is `orchard`.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
@@ -1077,6 +1077,12 @@ visitor could tell it. A visitor who left reads, as everything else, what lay th
 light where a fastening was forced, lit after the turn's moves, reads it as a `trace` belief, with the height of the prints lying
 there, if any: a forcing it only heard gains that height.
 
+## Bellwater
+
+[Play Bellwater](../../../examples/world-packs/bellwater/README.md) in a private living world.
+The two hooks in the hut score the bell and the pearl stone for everyone in the game.
+The pack guide records the differences on both winning walks.
+
 ## Humming Cave
 
 The [two-seat cave](../test/fixtures/humming-cave.ts) plays in a private world.
@@ -1197,7 +1203,7 @@ standing sounds, state conditions, entry restrictions and special visitor uses u
 
 The cave's own sentences name the collector, the choir room, the light and other things
 by their pack names: "the NAME" by default, with the declared `article`, or bare when
-`proper`; a carried light reads "your NAME". Bellwater says "Your lantern shines." and
+`proper`; a carried light reads "your NAME". The cave engine fixture says "Your lantern shines." and
 "Sounds from the Choir of cups grow louder toward seep."; a pack whose collector is a
 magpie never shows the word "tinker".
 
@@ -1304,7 +1310,7 @@ question, decision and empty event list. Its `turn` is a one-based journal
 position. Refusals without a decision add no record. A selected take goes
 through the usual move check.
 
-Use `corner NAME` with the collector's name (`corner tinker` in Bellwater) in its
+Use `corner NAME` with the collector's name (`corner tinker` in the cave engine fixture) in its
 room. At `tinker.corner` it can flee (fixed), hide, bargain or bluff before
 continuing its walk. A bargain is an offer. Only the
 usual collection rule can move an object.

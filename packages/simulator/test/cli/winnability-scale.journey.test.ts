@@ -123,14 +123,18 @@ it("refuses a world with more positions than its limit", async () => {
 });
 
 it("refuses Bellwater when its positions played together pass the limit", async () => {
-  const failure = await winnability("examples/world-packs/bellwater", "--max-positions", "46667");
+  const failure = await winnability(
+    "packages/simulator/test/fixtures/cave-engine",
+    "--max-positions",
+    "46667",
+  );
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TOO_LARGE");
   expect(failure.result).toEqual({ positions: 46667 });
 });
 
 it("refuses Bellwater's worst-case search past its limit", async () => {
-  const bellwater = "examples/world-packs/bellwater";
+  const bellwater = "packages/simulator/test/fixtures/cave-engine";
   const failure = await check("winnability-worst-case", bellwater, "--max-positions", "10");
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TOO_LARGE");

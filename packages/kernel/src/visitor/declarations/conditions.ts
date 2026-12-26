@@ -1,6 +1,13 @@
 import type { ObjectUse } from "./uses.js";
 
 declare module "../map.js" {
+  interface VisitorExit {
+    readonly requires?: {
+      readonly entityId: string;
+      readonly state: "held" | "burning" | "opened";
+      readonly reason: string;
+    };
+  }
   interface VisitorMap {
     readonly stateConditions?: readonly {
       readonly entityId: string;
