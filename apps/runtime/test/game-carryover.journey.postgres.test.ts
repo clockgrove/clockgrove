@@ -95,7 +95,7 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
         VALUES ('${tenantId}','${scope.worldId}','${scope.timelineId}','${scope.spaceId}','${mode}','principal-runtime')`);
       expect((await write(first, "held", PERSON)).status).toBe(409);
       await town.sql(
-        `DELETE FROM clockgrove.world_modes WHERE tenant_id='${tenantId}' AND world_id='${scope.worldId}'`,
+        `UPDATE clockgrove.world_modes SET mode='active' WHERE tenant_id='${tenantId}' AND world_id='${scope.worldId}'`,
       );
     }
     const shared = await write(first, "Lamp 🕯️!", PERSON);
