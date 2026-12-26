@@ -23,7 +23,7 @@ import {
   personOf,
   samePerson,
 } from "./game-option.js";
-import type { GameResult } from "./game-options/lifecycle.js";
+import type { GameEnding, GameResult } from "./game-options/lifecycle.js";
 import { validSeats } from "./game-options/sides.js";
 import { options } from "./game-options.list.js";
 import { sha256Hex } from "./sha256.js";
@@ -181,6 +181,7 @@ export type GameFact =
     })
   | (EndedGame & {
       readonly action: "game-ended";
+      readonly carryover?: GameEnding["carryover"];
       /** Where it is perceived. */
       readonly spaces: readonly string[];
       readonly stops?: true;
@@ -286,6 +287,14 @@ const factSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("game-ended"),
     ...endedFields,
+    carryover: z
+      .strictObject({
+        kind: z.literal("writing"),
+        space: id,
+        maxLength: z.number().int().min(1).max(280),
+        keep: z.number().int().min(1).max(5),
+      })
+      .optional(),
     spaces: ids(MAX_GAME_PLAYERS),
     stops: z.literal(true).optional(),
   }),
@@ -382,7 +391,7 @@ export function applyGameFact(
   const open = games.open.find(({ gameId }) => gameId === fact.gameId);
   if (!open) return refuse("gameId", "no such open game");
   if (fact.action === "game-ended") {
-    const { action: _action, spaces: _spaces, stops, ...ended } = fact;
+    const { action: _action, spaces: _spaces, carryover: _offer, stops, ...ended } = fact;
     const tables = fact.table
       ? [...games.tables.filter(({ key }) => key !== fact.table!.key), fact.table]
       : games.tables;

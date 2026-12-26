@@ -109,6 +109,7 @@ import {
   type VisitorPolicy,
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
@@ -854,7 +855,13 @@ export async function readScenePerceptions(
       state,
       spaceId,
       visitors &&
-        commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
+        (await withGameWritings(
+          client,
+          authorization,
+          scope,
+          commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
+          spaceId,
+        )),
       possessions,
       behavior,
       visitor,
@@ -1340,7 +1347,14 @@ export async function readScenePerceptions(
           const map =
             policy && commonsVisitorMap(policy, at.commons, personaId, at.simulationTime, spaceId);
           const held = await holdingsIn(at);
-          const room = describeRoom(at, spaceId, map, held, undefined, visitor);
+          const room = describeRoom(
+            at,
+            spaceId,
+            map && (await withGameWritings(client, authorization, scope, map, spaceId)),
+            held,
+            undefined,
+            visitor,
+          );
           if (room) request.notebook.arrived(event, room, await sees());
         }
       } else if (
