@@ -9,6 +9,7 @@ import {
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
+import { shareTime } from "../shared-time.js";
 import {
   CLOCK_POLICY_CHANGED,
   clockChange,
@@ -69,7 +70,7 @@ export function visitorActKind(type: string, payload: unknown): string {
 }
 
 /**
- * Where time moves with play, an accepted act takes the clock on by its length, in the act's own
+ * Where time moves with play, an accepted act spends time for each participant, in the act's own
  * transaction. A refusal, and an act that takes no time, leaves it alone, and so does any act once a
  * game's ending stopped it. The world lives through the time in due-work steps of its own.
  */
@@ -91,15 +92,24 @@ export function takingTime(
   )
     return append;
   const length = visitorActLength(policy, visitorActKind(act.type, act.payload));
-  return length === 0
-    ? append
-    : withClock(
-        request,
-        append,
-        now,
-        clockPolicy,
-        playedClockPolicy(clockPolicy, now + BigInt(length)),
-      );
+  if (length === 0) return append;
+  const participants = [
+    request.authorityDecision.inputs.personaId!,
+    ...(append.jointPersonas ?? []),
+  ];
+  const next = afterTimedAct(clockPolicy, now, BigInt(length), participants);
+  return withClock(request, append, now, clockPolicy, next);
+}
+
+/** Even a fully covered act changes when its players will next be free. */
+export function afterTimedAct(
+  clockPolicy: TimelineClockPolicy,
+  now: bigint,
+  length: bigint,
+  participants: readonly string[],
+): TimelineClockPolicy {
+  const { until, shared } = shareTime(clockPolicy.shared, now, length, participants);
+  return { ...playedClockPolicy(clockPolicy, until), ...(shared && { shared }) };
 }
 
 /**

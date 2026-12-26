@@ -1,3 +1,11 @@
+export {
+  blowSteps,
+  CONDITION_STEPS,
+  type ConditionStep,
+  fallSteps,
+  loadSteps,
+  piecesOf,
+} from "@clockgrove/kernel";
 export type { GameFact } from "@clockgrove/world-pack-sdk";
 export {
   type AwayReportEvent,
@@ -6,14 +14,6 @@ export {
   type PlotAwayReportInput,
   plotAwayReport,
 } from "./away-report.js";
-export {
-  blowSteps,
-  CONDITION_STEPS,
-  type ConditionStep,
-  fallSteps,
-  loadSteps,
-  piecesOf,
-} from "./breakage.js";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export type { CaveEvent } from "./cave.js";
 export type { CaveMemberSession } from "./cave-game.js";
