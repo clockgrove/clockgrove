@@ -112,6 +112,8 @@ export interface LockedPartitionState {
   readonly visitorSenses?: Settlement["senses"];
   /** Authorized players, including those whose bodies are temporarily out of play. */
   readonly players?: readonly VisitorBody[];
+  /** The player whose leave the caller authorized under the membership lock. */
+  readonly departing?: VisitorBody;
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
   readonly characterAnswers?: import("./game-character.js").CharacterAnswers;

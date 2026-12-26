@@ -137,7 +137,16 @@ BEGIN
   SELECT * INTO kept FROM clockgrove_birth.kept_worlds k
    WHERE k.tenant_id = t AND k.world_id = coalesce(invited.world_id, asked) FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
+  -- Recheck the invitation after waiting for any concurrent replacement or removal.
+  IF words IS NOT NULL AND NOT EXISTS (
+    SELECT FROM clockgrove_birth.world_invitations i
+     WHERE i.tenant_id = t AND i.world_id = kept.world_id AND i.digest = words
+  ) THEN RETURN; END IF;
   IF invited.kind = 'play' THEN
+    -- Only a fresh invitation to play lifts a removal. Other bans remain in force.
+    DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
+      AND m.principal_id = person AND clockgrove.membership_in_force(m, true)
+      AND m.banned_at IS NOT NULL AND 'player-removed' = ANY (m.roles);
     DELETE FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = kept.world_id
       AND m.principal_id = person AND NOT ('runtime:world-command' = ANY (m.grants))
       AND clockgrove.membership_in_force(m);
@@ -208,3 +217,44 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.world_unattended(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.world_unattended(text,text) TO clockgrove_runtime;
+
+-- Resolve a look's persona only for the current keeper (in a town, the owner). The
+-- leave journal repeats this check with the departing principal before committing.
+CREATE FUNCTION clockgrove.remove_player(t text, w text, tl text, s text, persona text, departing text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  caller text := clockgrove.runtime_principal_id();
+  keeper text;
+  player text;
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN NULL; END IF;
+  SELECT k.person_id INTO keeper FROM clockgrove_birth.kept_worlds k
+    WHERE k.tenant_id = t AND k.world_id = w FOR UPDATE;
+  PERFORM FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id) = (t,w,tl,s,caller)
+      AND l.kind = 'live' AND l.state = 'active' AND clockgrove.membership_in_force(m)
+      AND 'runtime:world-command' = ANY (m.grants) AND NOT ('actor' = ANY (m.roles))
+      AND caller NOT LIKE 'system:%'
+      AND CASE WHEN keeper IS NULL THEN 'owner' = ANY (m.roles) ELSE keeper = caller END
+    FOR UPDATE OF m;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT min(m.principal_id) INTO player FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.persona_id) = (t,w,tl,s,persona)
+      AND clockgrove.membership_in_force(m) AND 'runtime:world-command' = ANY (m.grants)
+      AND NOT ('actor' = ANY (m.roles)) AND m.principal_id NOT LIKE 'system:%'
+    HAVING count(*) = 1;
+  IF player IS NULL OR player = caller THEN RETURN NULL; END IF;
+  IF departing IS NULL THEN RETURN player; END IF;
+  IF departing <> player THEN RETURN NULL; END IF;
+  UPDATE clockgrove.world_memberships m
+     SET revoked_at = statement_timestamp(), banned_at = statement_timestamp(),
+         roles = array_append(m.roles, 'player-removed')
+   WHERE m.tenant_id = t AND m.world_id = w AND m.principal_id = player
+     AND clockgrove.membership_in_force(m);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  DELETE FROM clockgrove_birth.world_invitations i WHERE i.tenant_id = t AND i.world_id = w;
+  RETURN player;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.remove_player(text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.remove_player(text,text,text,text,text,text) TO clockgrove_runtime;

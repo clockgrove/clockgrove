@@ -210,7 +210,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    return handler(
+    const response = await handler(
       new Request(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers,
@@ -220,6 +220,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...(file && { duplex: "half" }),
       } as RequestInit),
     );
+    if (
+      response.status === 401 &&
+      message(await parsed(response.clone()))?.reason === "membership-banned"
+    )
+      throw new SharedRefusal({
+        ok: false,
+        status: 403,
+        error: "player-removed",
+        reason: "You were removed from this world.",
+      });
+    return response;
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);

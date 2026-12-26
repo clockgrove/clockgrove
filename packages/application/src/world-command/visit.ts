@@ -142,14 +142,30 @@ export function runVisit(
   const { inLine } = visit;
   const behind = inLine && "behind" in inLine ? inLine.behind : undefined;
   // At its turn an act names the revision it is judged on; the journal was asked to expect none.
-  const request =
+  let request =
     inLine && "turn" in inLine
       ? {
           ...asked,
           command: { ...asked.command, expected: { partitionRevision: state.revision } },
         }
       : asked;
-  const player = actingPlayer(request);
+  const departing = !standing && locked.departing;
+  const player = departing || actingPlayer(request);
+  // The authority decision belongs to the caller. The transition and every drop
+  // belong to the departing body, as with a response to a standing instruction.
+  if (departing) {
+    const { principalId, personaId, worldMembershipId } = departing;
+    attribution = {
+      ...attribution,
+      initiatorId: request.authorization.principalId,
+      effectiveActorId: personaId,
+      principalId,
+      personaId,
+      worldMembershipId,
+    };
+    request = { ...request, command: { ...request.command, attribution } };
+    senses = sensesOf(visitorsOf(state), player);
+  }
   const returning =
     !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
   if (returning) {
@@ -175,7 +191,7 @@ export function runVisit(
   const decided = admitted.decide(anchor, { state, senses });
   if (!decided.ok) return declined(family, decided);
   const carried = admitted.carried;
-  const { inputs } = request.authorityDecision;
+
   const { commandId } = request.command;
   /** Whether the act undid an offer, which ends with it: both are told of that. */
   let ended = false;
@@ -195,11 +211,7 @@ export function runVisit(
           ),
         };
   const actAt = (spaceId: SpaceId): VisitorAct => {
-    const actor = {
-      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
-      personaId: standing?.visitor.personaId ?? inputs.personaId!,
-      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
-    };
+    const actor = standing?.visitor ?? player;
     const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
     let policy: VisitorAct["policy"] & Pick<InstalledVisitorPolicy, "facts"> = installed.facts
       ? { ...installed.policy, facts: installed.facts }
