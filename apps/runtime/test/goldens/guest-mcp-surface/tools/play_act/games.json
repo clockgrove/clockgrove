@@ -1,6 +1,6 @@
 {
   "order": 50,
-  "description": "; or play a game (`play_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), join one you were invited to, give it up, or agree to stop, which ends it once everyone playing has agreed",
+  "description": "; or play a game (`play_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, give it up, or agree to stop, which ends it once everyone playing has agreed",
   "acts": [
     {
       "type": "object",
@@ -10,6 +10,10 @@
           "const": "game-start"
         },
         "game": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sideId": {
           "type": "string",
           "minLength": 1
         }
@@ -32,6 +36,10 @@
           "minLength": 1
         },
         "personaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sideId": {
           "type": "string",
           "minLength": 1
         }
