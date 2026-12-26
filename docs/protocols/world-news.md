@@ -10,7 +10,7 @@ Code: `apps/runtime/src/world-news.ts`, `world-news-kinds.ts`, `visitor-news.ts`
 
 ## Setting it
 
-- A guest uses the `news` tool with their `shared_join` token and no `gameId`. It serves the world
+- A guest uses the `news` tool with their `play_join` token and no `gameId`. It serves the world
   that token plays in.
 - `POST /v1/runtime/visitors/news` takes `{scope, change?}` from anyone who may observe the world.
   `scope` has `version: 1`. Without `change` it only reads. A change that cannot be made answers 400
@@ -38,7 +38,7 @@ lands, sets its field in `worldNewsRules` and adds where `news-signals.ts` reads
 
 The agreement is a row beside the world, one per member, never in the journal. No other player and
 no owner can read it: its database functions answer only for the caller. It is deleted in the
-transaction that ends the membership, and with the world. `shared_leave` keeps the membership, so it
+transaction that ends the membership, and with the world. `play_leave` keeps the membership, so it
 keeps the agreement too.
 
 ## Deciding a signal
@@ -85,7 +85,7 @@ addresses in it:
   long each time, until the news is stale. The same signal keeps its `eventId`.
 
 A repeated or lost signal does no harm: the storyteller reads the member's account as it always does
-(`shared_wait` or [Visitor Events](mcp/visitor-events.md)), from its own position.
+(`play_act` with `wait`, or [Visitor Events](mcp/visitor-events.md)), from its own position.
 
 `turn`, `resident` and `claim` can come with time alone. While someone with an address agreed to one of
 them and has signals left, a private world [does not rest](private-worlds.md#its-clock).

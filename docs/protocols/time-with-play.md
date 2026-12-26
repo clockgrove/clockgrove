@@ -54,14 +54,14 @@ interval start and the busy ends still ahead of that start. A wait closes the in
 The act and the clock's move are one transaction. The answer comes once the world has lived through
 the time, which the world's owner does by itself. Past 20 s the answer is 503 `world_catching_up`, and
 sending the same command again waits for the same act; a guest's tool answers `pending`, with the
-`retry` that `shared_retry` takes. An act that follows waits too, and so does
+`retry` that `play_act` takes. An act that follows waits too, and so does
 a player's look. An act that takes no time also answers once the work due before it, and the rules it
 set off, are done. What a restart leaves undone, also past the last deadline, is lived through by the
 world's alarm, or before the next act or look, the rules of its last step included.
 
 ## Waiting
 
-`visitor.wait` (the guest tool `shared_sleep`) lets time pass, for at most a day:
+`visitor.wait` (the act `sleep` of `play_act`) lets time pass, for at most a day:
 
 - `until`: the next time the world's day comes to a phase by name, to `morning` (its first bright
   phase) or to a time as `HH:MM`
@@ -76,7 +76,7 @@ Each principal, membership and persona combination votes separately, even when p
 a persona. A watcher has no vote. Leaving ends participation and releases a pending wait if
 the remaining players agree.
 
-Send `allowSkip` alone on `visitor.wait` or `shared_sleep` to give (`true`) or withdraw (`false`)
+Send `allowSkip` alone on `visitor.wait` (the act `sleep`) to give (`true`) or withdraw (`false`)
 permission without requesting a wait. The choice lasts across visits until changed. It can
 release a pending wait. Clock changes record choices and absolute ends in `skip`, omitted from
 visitor receipts along with busy times.

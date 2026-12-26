@@ -10,12 +10,17 @@ import {
   type VisitorSenses,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
+import { readVisitorTurn } from "../../visitor-turn.js";
 import type { LookFamily } from "../family.js";
 import { peopleHere } from "../people.js";
 
 declare module "../family.js" {
   interface LookFamilies {
     sensing: true;
+  }
+  interface LookReads {
+    /** Where a visitor is, as the media desk draws and sounds it (`turnMedia`). */
+    visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
     /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
@@ -76,6 +81,7 @@ function heardIn(
 export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
   glanced: ({ observer }) => observer.senses.burning,
+  reads: { visitorTurn: (read) => readVisitorTurn(read) },
   looks: [
     {
       order: 10,

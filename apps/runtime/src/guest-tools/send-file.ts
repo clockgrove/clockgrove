@@ -6,6 +6,7 @@ import { game, kind, object, text } from "./schema.js";
 import { type SharedPlay, SharedRefusal } from "./shared-play.js";
 
 export const SEND_SHARED = "shared_media_send";
+export const SEND_PLAY = "play_media_send";
 export const SEND_GAME = "game_media_send";
 
 /** A call whose `upload` was no file in base64. */
@@ -26,6 +27,7 @@ export const SHARED_FILE = {
   token: text,
   upload: UPLOAD,
 };
+export const PLAY_FILE = { ...SHARED_FILE, agree: notice("`play_media`") };
 export const GAME_FILE = {
   agree: notice("game_media"),
   kind: kind("photo", "sound"),
@@ -39,6 +41,7 @@ export const guestFileTools = (
 ): Pick<FileTools, "schemas" | "send"> => ({
   schemas: {
     [SEND_SHARED]: object(SHARED_FILE, ["agree"]),
+    [SEND_PLAY]: object(PLAY_FILE, ["agree"]),
     [SEND_GAME]: object({ ...game, ...GAME_FILE }, ["agree"]),
   },
   send: ({ name, args }, file) =>

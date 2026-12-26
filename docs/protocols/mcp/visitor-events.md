@@ -1,10 +1,10 @@
 # Visitor Events
 
 `2026-07-28` exposes `io.modelcontextprotocol/events` (SEP-3415 schemas via `events/list`).
-Supply `shared_join`’s `{token}`, `start_game`’s `{token,gameId}` or bearer plus
+Supply `play_join`’s `{token}`, an [older game's](older-tools.md) `{token,gameId}` or bearer plus
 `{tenantId,worldId,timelineId,spaceId}`. Ids are look’s.
 
-- `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`, which adds [`private: true`](guest-shared-play.md#for-one-player-alone).
+- `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`, which adds [`private: true`](guest-play.md#for-one-player-alone).
 - `visitor.arrived`/`visitor.left` — `{personId}` entering/leaving view.
 - `visitor.place` — `{placeId}`. Conditions/exits.
 - `visitor.outcome` — private `{outcome}`, `won` or `ended` ([turn](../../world-and-play.md#words-with-no-special-meaning) limit).
@@ -20,6 +20,6 @@ Other `webhook`s: signed visitors, to verified HTTPS `CLIENT_ORIGINS`
 (five seconds, no redirects/retries). Renew (`events/subscribe`) within
 25 seconds or cancel (`events/unsubscribe`). Resubscribe after isolate eviction.
 
-Fallbacks: `shared_wait`, private `act {kind:"wait"}`, `wait_for_perceptions`.
+Fallback: `play_act` with the act `wait`.
 
-[word-budget]: # (133)
+[word-budget]: # (135)

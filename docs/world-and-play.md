@@ -101,8 +101,8 @@ doesn't link here.
 - [docs/protocols/living-yard-observation.md](protocols/living-yard-observation.md): reading the clock, the day and its feed
 - [docs/protocols/mcp.md](protocols/mcp.md): an endpoint that lets guests in without credentials
 - [docs/protocols/mcp/effect-ledger.md](protocols/mcp/effect-ledger.md): a Talk turn's share of remote calls
-- [docs/protocols/mcp/guest-play.md](protocols/mcp/guest-play.md): guests' tools for private games
-- [docs/protocols/mcp/guest-shared-play.md](protocols/mcp/guest-shared-play.md): guests' tools for a shared world
+- [docs/protocols/mcp/guest-play.md](protocols/mcp/guest-play.md): the one set of tools guests play any world with
+- [docs/protocols/mcp/older-tools.md](protocols/mcp/older-tools.md): the tools before them, and what does their work now
 - [docs/protocols/mcp/owner-events.md](protocols/mcp/owner-events.md): private games started, won or left idle
 - [docs/protocols/mcp/research.md](protocols/mcp/research.md): a Talk turn that waits for a remote call
 - [docs/protocols/mcp/token-authentication.md](protocols/mcp/token-authentication.md): who must show a token, and the exception for guests

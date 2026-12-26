@@ -9,6 +9,7 @@ import {
   type GameDeclaration,
   type GameEnding,
   type GameFact,
+  type GameHintLevel,
   type GameOptionAction,
   type GameOutcome,
   type GamePerson,
@@ -577,6 +578,35 @@ export const forgottenTables = (
     const key = carried && plays(open, person) && gameTableKey(open.game, open.players);
     return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
   });
+
+/** The hint a game's player is at: the first for a point they have not earned, or for none. */
+export function gameHint(
+  declared: readonly GameDeclaration[] = [],
+  games: GamesState | undefined,
+  person: GamePerson,
+  level: GameHintLevel,
+  gameId?: string,
+) {
+  const mine = (games?.open ?? []).flatMap((open) => {
+    const game = declared.find(({ id }) => id === open.game);
+    const player = stillPlaying(open).find((one) => samePerson(one, person));
+    return game && player && (gameId === undefined || open.gameId === gameId)
+      ? [{ open, game, player }]
+      : [];
+  });
+  if (!mine.length) return no("not-playing", "You are not playing a game here to be helped with.");
+  for (const { open, game, player } of mine) {
+    const hint = game.hints?.find(
+      ({ point }) => point === undefined || !player.awarded.includes(point),
+    );
+    if (hint)
+      return {
+        ok: true as const,
+        hint: { gameId: open.gameId, game: game.name, level, text: hint[level] },
+      };
+  }
+  return no("no-hint", "Nobody here has a hint to give.");
+}
 
 /** A game's condition as its players read it: that a piece decides it, never which one. */
 type PublicCondition =

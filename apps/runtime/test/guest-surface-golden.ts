@@ -15,6 +15,30 @@ type Part = {
   optional: Fields;
 };
 
+/** One family's part of `play_act`: the same acts as `play_act` takes them, each with its schema. */
+type PlayedPart = { order: number; description: string; acts: Fields[] };
+
+/** What `tool` says, with what each family says of its acts after the colon. */
+const described = (tool: any, parts: readonly { description: string }[]): string =>
+  tool.description.replace(":.", () => `:${parts.map(({ description }) => description).join("")}.`);
+
+/** `play_act` with its families' acts, in place of the word `families` among its own. */
+function withActs(tool: any, parts: readonly PlayedPart[]) {
+  const { action, ...properties } = tool.inputSchema.properties;
+  const oneOf = action.oneOf.flatMap((act: unknown) =>
+    act === "families" ? parts.flatMap(({ acts }) => acts) : [act],
+  );
+  const { token, words, ...rest } = properties;
+  return {
+    ...tool,
+    description: described(tool, parts),
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: { token, words, action: { ...action, oneOf }, ...rest },
+    },
+  };
+}
+
 /** `tool` with its families' parts: what they say after its colon, what they take before `ticket`. */
 function withParts(tool: any, parts: readonly Part[]) {
   const { token, kind, ticket } = tool.inputSchema.properties;
@@ -23,10 +47,7 @@ function withParts(tool: any, parts: readonly Part[]) {
   const properties = Object.assign({ token, kind: kinds }, ...taken, { ticket });
   return {
     ...tool,
-    description: tool.description.replace(
-      ":.",
-      () => `:${parts.map(({ description }) => description).join("")}.`,
-    ),
+    description: described(tool, parts),
     inputSchema: { ...tool.inputSchema, properties },
   };
 }
@@ -47,10 +68,8 @@ export async function guestSurfaceGolden(): Promise<Surface> {
     if (!held.includes(name)) return tool;
     const families = (await readdir(new URL(`tools/${name}/`, GOLDEN))).sort();
     const parts = await Promise.all(families.map((family) => read(`tools/${name}/${family}`)));
-    return withParts(
-      tool,
-      parts.sort((a: Part, b: Part) => a.order - b.order),
-    );
+    parts.sort((a, b) => a.order - b.order);
+    return name === "play_act" ? withActs(tool, parts) : withParts(tool, parts);
   };
   const listed = new Set<string>();
   for (const version of [surface.current, surface.legacy]) {

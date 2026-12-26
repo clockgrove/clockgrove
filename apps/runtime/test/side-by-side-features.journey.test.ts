@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 7
 // test-claim: Two branches of one commit that each add a made-up family's own words, its act of
-//   shared_commons and a sentence of commons.md merge with no conflict; the merged tree tells a
+//   the commons and a sentence of guest-play.md merge with no conflict; the merged tree tells a
 //   guest's client both acts as each branch recorded its own
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,30 +11,40 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const COMMONS = "docs/protocols/mcp/guest-shared-play/commons.md";
+const PLAYED = "docs/protocols/mcp/guest-play.md";
 const GUEST = "apps/runtime/src/guest-tools";
-const RECORDED = "apps/runtime/test/goldens/guest-mcp-surface/tools/shared_commons";
+const RECORDED = "apps/runtime/test/goldens/guest-mcp-surface/tools";
+/** The older tool and the one that plays any world: both take the families' acts. */
+const TOOLS = ["shared_commons", "play_act"];
 
-/** What each branch adds; `beside` is in the paragraph of `commons.md` its sentence ends. */
+/** What each branch adds; `beside` is in the paragraph of `guest-play.md` its sentence ends. */
 const features = [
-  { id: "angling", act: "angle-cast", beside: "shared_commons {kind,...}", says: "Anglers cast." },
-  { id: "weaving", act: "weave-cloth", beside: "players, score,", says: "Weavers may win too." },
+  { id: "angling", act: "angle-cast", beside: "[whose a thing is]", says: "Anglers cast." },
+  {
+    id: "weaving",
+    act: "weave-cloth",
+    beside: "that the player's app ran",
+    says: "Weavers may win too.",
+  },
 ];
 
-/** Prints what a client is told of `shared_commons`, and what is recorded of it. */
+/** Prints what a client is told of each of `TOOLS`, and what is recorded of it. */
 const TOLD = `
   const { guestTools } = await import("./${GUEST}/registry.ts");
-  await import("./${GUEST}/shared-commons.ts");
+  await import("./${GUEST}/index.ts");
   const { guestSurfaceGolden } = await import("./apps/runtime/test/guest-surface-golden.ts");
+  const { tools } = (await guestSurfaceGolden()).current["tools/list"];
   let told;
   const registerTool = (_, { description, inputSchema }) => {
     const { input } = inputSchema["~standard"].jsonSchema;
     told = { description, properties: input({ target: "draft-2020-12" }).properties };
   };
-  guestTools.find(({ names }) => names[0] === "shared_commons").register({ server: { registerTool } });
-  const { tools } = (await guestSurfaceGolden()).current["tools/list"];
-  const { description, inputSchema } = tools.find(({ name }) => name === "shared_commons");
-  console.log(JSON.stringify([told, { description, properties: inputSchema.properties }]));
+  const both = ${JSON.stringify(TOOLS)}.map((tool) => {
+    guestTools.find(({ names }) => names[0] === tool).register({ server: { registerTool } });
+    const { description, inputSchema } = tools.find(({ name }) => name === tool);
+    return [told, { description, properties: inputSchema.properties }];
+  });
+  console.log(JSON.stringify(both));
 `;
 
 it("merges two features that each add an act, its words and a sentence", async ({
@@ -71,9 +81,16 @@ it("merges two features that each add an act, its words and a sentence", async (
     await put(`${GUEST}/families/${id}.ts`, () => family);
     const needed = { [`${id}Id`]: { type: "string", minLength: 1 } };
     const recorded = { ...part, kinds: [act], needed, optional: {} };
-    await put(`${RECORDED}/${id}.json`, () => `${JSON.stringify(recorded, null, 2)}\n`);
+    const properties = { kind: { type: "string", const: act }, ...needed };
+    const schema = { type: "object", properties, required: ["kind", `${id}Id`] };
+    const played = { ...part, acts: [{ ...schema, additionalProperties: false }] };
+    for (const [tool, said] of [recorded, played].entries())
+      await put(
+        `${RECORDED}/${TOOLS[tool]}/${id}.json`,
+        () => `${JSON.stringify(said, null, 2)}\n`,
+      );
     // The sentence ends its paragraph.
-    await put(COMMONS, (text) => {
+    await put(PLAYED, (text) => {
       const end = text.indexOf("\n", text.indexOf(beside));
       return `${text.slice(0, end)} ${says}${text.slice(end)}`;
     });
@@ -84,10 +101,14 @@ it("merges two features that each add an act, its words and a sentence", async (
   for (const modules of ["node_modules", "apps/runtime/node_modules"])
     await symlink(path.join(root, modules), path.join(directory, modules));
   const hooks = "./packages/simulator/cli/typescript-hooks.mjs";
-  const [told, recorded] = JSON.parse(
-    run("node", "--import", hooks, "--input-type=module", "-e", TOLD),
-  );
-  expect(told).toEqual(recorded);
-  expect(told.properties.kind.enum.slice(-2)).toEqual(features.map(({ act }) => act));
-  expect(told.description).toContain("; or Anglers cast.; or Weavers may win too.");
+  const both = JSON.parse(run("node", "--import", hooks, "--input-type=module", "-e", TOLD));
+  for (const [told, recorded] of both) {
+    expect(told).toEqual(recorded);
+    expect(told.description).toContain("; or Anglers cast.; or Weavers may win too.");
+  }
+  const acts = features.map(({ act }) => act);
+  const [[shared], [played]] = both;
+  expect(shared.properties.kind.enum.slice(-2)).toEqual(acts);
+  const kinds = played.properties.action.oneOf.map(({ properties }: any) => properties.kind.const);
+  expect(kinds.filter((kind: string) => acts.includes(kind))).toEqual(acts);
 });

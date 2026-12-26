@@ -1,0 +1,117 @@
+{
+  "order": 50,
+  "description": "; or play a game (`play_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-start"
+        },
+        "game": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sideId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "game"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-invite"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personaId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sideId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "personaId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-join"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "startId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-give-up"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "game-agree"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

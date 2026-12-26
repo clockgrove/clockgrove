@@ -5,10 +5,19 @@ declare module "../family.js" {
   interface GuestFamilies {
     games: true;
   }
+  interface GuestLook {
+    /** The game whose ending stopped this world: no act is open here any more. */
+    readonly over?: string;
+  }
 }
 
 export const gamesGuestFamily: GuestFamily<"games"> = {
   id: "games",
+  look: {
+    fields: {
+      over: { order: 80, value: ({ over }) => (typeof over === "string" ? over : undefined) },
+    },
+  },
   commons: {
     order: 50,
     actions: {

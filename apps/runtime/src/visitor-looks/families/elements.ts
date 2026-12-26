@@ -9,7 +9,7 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import { installedPerceptionPolicy } from "../../scene-perceptions.js";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 type Reading = Pick<ThingElements, "heat" | "wetness" | "ash" | "holds" | "amount"> & {
   id: string;
@@ -27,6 +27,7 @@ declare module "../family.js" {
 
 export const elementsLookFamily: LookFamily<"elements"> = {
   id: "elements",
+  acts: ({ state }) => (state.elements ? actsOf("pour", "hold") : []),
   looks: [
     {
       order: 71,
