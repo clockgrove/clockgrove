@@ -31,6 +31,7 @@ import {
   type MobilityPayload,
   mobilityWitnesses,
   publicVisitorInventory,
+  settlingGone,
   settlingWhoLeft,
 } from "../mobility.js";
 import { movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
@@ -382,7 +383,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         { ...(deed && { deed }), ...decided.transition, ...stamp },
         {
           settlement: { ...settling(act), action: { kind: "ask", after: next } },
-          changed: next,
+          ...(result.notices.length ? settlingGone(act, next) : { changed: next }),
           notices: result.notices,
           receipt: {
             ...receipt,
@@ -418,7 +419,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       spaceId,
       personaId,
     };
-    const settled = settlingWhoLeft(act, {
+    const left = settlingWhoLeft(act, {
       ok: true,
       evidence,
       next,
@@ -428,6 +429,13 @@ export const askingFamily: VisitorFamily<"asking"> = {
       }),
       payload,
     });
+    const gone = result.notices.length > 0 && settlingGone(act, left.movement.next, left.lifecycle);
+    const settled = gone
+      ? {
+          movement: { ...left.movement, next: gone.changed },
+          ...(gone.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
+        }
+      : left;
     const doing = named.asked.kind === "take" ? worked(act, person) : act;
     const append = doing.append(VISITOR_TRANSITION, null, {
       ...settled,
@@ -437,6 +445,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
           gone: settled.movement.payload.objectIds,
           earlier: settled.lifecycle,
         })),
+      ...(settled.remaining && { remaining: settled.remaining }),
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });

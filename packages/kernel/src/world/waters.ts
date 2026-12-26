@@ -56,11 +56,14 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
     const { objectId: id, resource } = entity;
     if (!entity.containment?.containerId && !resource && !elements.things[id]?.amount) continue;
     const root = containmentPath(entities, id).at(-1)!;
+    const kind = amountKind(policy, resource?.kind);
+    // A thing that is its units weighs what they do, and nothing besides (`isAmount`).
+    const units = kind && !entity.damage?.piece && (entity.made || !masses.has(id));
     let load = 0;
-    if (root !== id)
+    if (root !== id && !units)
       load = entity.damage?.mass ?? masses.get(id) ?? entity.physics?.mass ?? Infinity;
     if (resource && resource.quantity > 0)
-      load += resource.quantity * (amountKind(policy, resource.kind)?.mass ?? Infinity);
+      load += (units && entity.damage?.mass) || resource.quantity * (kind?.mass ?? Infinity);
     if (elements.things[id]?.amount) load = Infinity;
     loads.set(root, (loads.get(root) ?? 0) + load);
   }

@@ -292,6 +292,24 @@ function withPose(entity: WorldEntity, coordinates: readonly FixedPoint[]): Worl
   return { ...entity.pose, coordinates } as WorldEntity["pose"];
 }
 
+/** A walker stopped where its walk has brought it by the state's time; anyone else as they are. */
+export function stoppedWalk(
+  { simulationTime, spatialRegions = [] }: Pick<WorldState, "simulationTime" | "spatialRegions">,
+  entity: WorldEntity,
+): WorldEntity {
+  const { movement } = entity;
+  if (movement?.status !== "active") return entity;
+  const end = movementCompletionTime(movement.segment);
+  const endedAt = simulationTime < end ? simulationTime : end;
+  const emitted = expectedCrossings(movement, spatialRegions).filter(({ time }) => time <= endedAt);
+  const status = endedAt === end ? "completed" : "interrupted";
+  return {
+    ...entity,
+    pose: withPose(entity, positionAt(movement.segment, endedAt)),
+    movement: { ...movement, emitted, status, endedAt },
+  };
+}
+
 function activeOf(entity: WorldEntity, movementId: string): MovementRecord {
   const movement = entity.movement;
   if (movement === undefined || movement.movementId !== movementId || movement.status !== "active")

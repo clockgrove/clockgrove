@@ -7,11 +7,13 @@ import {
   findEntity,
   hasCharacter,
   isBorne,
+  madeAmountId,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
   withClaims,
   withEntities,
+  withoutChoicesOf,
   withoutThing,
 } from "@clockgrove/domain";
 import {
@@ -26,16 +28,34 @@ import {
 import { type PerceiveOptions, perceiveVisitorDeed } from "../cognition/fold.js";
 import { fullerObservations, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { landing, lossesOf, nextFall, settlingOrder } from "../structures.js";
+import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
-import { fragments, massOf, sealed, substance, withDamage } from "./damage-matter.js";
+import {
+  fewer,
+  fragments,
+  isGroup,
+  loadOf,
+  madeWhole,
+  oneOf,
+  sealed,
+  storedMass,
+  substance,
+  withDamage,
+} from "./damage-matter.js";
 import { withFastenings } from "./fastenings.js";
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { consentDenial } from "./owning.js";
-import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "./possessions.js";
+import {
+  ceilingOf,
+  type InstalledMap,
+  type MobilityAction,
+  type MobilityState,
+  type Visitor,
+} from "./possessions.js";
 import { visitorInView, visitorTargetDenial } from "./reach.js";
 
 export type DamageAct =
@@ -62,6 +82,8 @@ export interface DamageChange {
   readonly by?: string;
   readonly on?: string;
   readonly pieces?: readonly ObjectId[];
+  /** The one of a group that was cracked or mended and lies apart, or what mended pieces are again. */
+  readonly made?: ObjectId;
 }
 
 const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
@@ -74,6 +96,16 @@ function children(state: WorldState, id: string) {
   for (const child of all)
     for (const nested of entitiesInside(state.entities, child)) all.add(nested);
   return [...all].map((key) => findEntity(state.entities, key)!);
+}
+
+/** The world's claims once what each change left is held by the claim on what it came of. */
+function claimsAfter(state: WorldState, changes: readonly DamageChange[]) {
+  if (!state.claims) return state;
+  let claims = state.claims;
+  for (const { objectId, pieces = [], made } of changes)
+    for (const part of made ? [...pieces, made] : pieces)
+      claims = dividedClaims(claims, objectId, part);
+  return withClaims(state, claims);
 }
 
 export function locateSupports(before: WorldState, state: WorldState) {
@@ -92,7 +124,7 @@ export function locateSupports(before: WorldState, state: WorldState) {
 }
 
 function physicalFields(thing: WorldEntity) {
-  const { objectId, spaceId, pose, damage, containment, physics, useCondition } = thing;
+  const { objectId, spaceId, pose, damage, containment, physics, resource, useCondition } = thing;
   return {
     objectId,
     spaceId,
@@ -100,6 +132,7 @@ function physicalFields(thing: WorldEntity) {
     ...(damage && { damage }),
     ...(containment && { containment }),
     ...(physics && { physics }),
+    ...(resource && { resource }),
     ...(useCondition && { useCondition }),
   };
 }
@@ -113,26 +146,21 @@ export interface DamageEffects {
 }
 
 export function replayDamage(before: WorldState, state: WorldState, effects: DamageEffects) {
-  for (const id of effects.removed) {
-    const change = effects.changes.find((c) => c.objectId === id && c.pieces);
-    if (state.claims && change?.pieces) {
-      let claims = state.claims;
-      for (const part of change.pieces) claims = dividedClaims(claims, id, part);
-      state = withClaims(state, claims);
-    }
-    state = withoutThing(state, id);
-  }
+  state = claimsAfter(state, effects.changes);
+  for (const id of effects.removed) state = withoutThing(state, id);
+  const left = effects.revised.filter(
+    ({ objectId, spaceId }) => findEntity(state.entities, objectId)!.spaceId !== spaceId,
+  );
   const updates = effects.revised.map((fields) => {
     const { useCondition: _, ...thing } = findEntity(state.entities, fields.objectId)!;
     return [fields.objectId, { ...thing, ...fields }] as const;
   });
-  const settled = locateSupports(before, {
-    ...state,
-    entities: withEntities(state.entities, [
-      ...updates,
-      ...effects.pieces.map((t) => [t.objectId, t] as const),
-    ]),
-  });
+  const entities = withEntities(state.entities, [
+    ...updates,
+    ...effects.pieces.map((t) => [t.objectId, t] as const),
+  ]);
+  const gone = new Set<string>(left.map(({ objectId }) => objectId));
+  const settled = locateSupports(before, withoutChoicesOf({ ...state, entities }, gone));
   return bracesAfter(before, settled);
 }
 
@@ -220,6 +248,35 @@ function settleDamage(
     return undefined;
   };
   let taken: Set<string> | undefined;
+  const takenIds = () => {
+    taken ??= new Set([
+      ...(whole?.() ?? current.state).entities.map((t) => t.objectId),
+      ...policy.entities.map((t) => t.id),
+      ...(state.structure ?? []).map((part) => part.id),
+    ]);
+    return taken;
+  };
+  const crowded = (more: number, made: boolean) => {
+    const world = whole?.() ?? current.state;
+    const count = whole
+      ? world.entities.length + state.entities.length - current.state.entities.length
+      : thingsInWorld(state);
+    const madeHere = (at: WorldState) => at.entities.filter((thing) => thing.made).length;
+    return (
+      count + gestatingCount(world) + more > WORLD_MAX_THINGS ||
+      // What this act has made so far counts too.
+      (made && madeInWorld(world) + madeHere(state) - madeHere(current.state) >= MADE_AMOUNTS_MAX)
+    );
+  };
+  /** One unit out of a group, which a blow or a mend meets alone. */
+  const apart = (group: WorldEntity) => {
+    const { kind } = group.resource!;
+    let nth = 0;
+    let id = madeAmountId(state, kind);
+    while (takenIds().has(id) || get(id)) id = madeAmountId(state, kind, ++nth);
+    takenIds().add(id);
+    return oneOf(policy, group, id);
+  };
   function strain(
     thing: WorldEntity,
     steps: number,
@@ -227,7 +284,9 @@ function settleDamage(
     by?: string,
   ) {
     const { objectId: id, damage } = thing;
-    const matter = substance(policy, thing);
+    // A blow has one target. A fall or a load meets every unit of a group.
+    const single = (how === "blow" || how === "wear") && isGroup(policy, thing);
+    const matter = substance(policy, thing, !single);
     if (
       !matter ||
       !steps ||
@@ -249,38 +308,42 @@ function settleDamage(
       ...(by && { by }),
     };
     affected.add(id);
+    const one = single ? apart(thing) : thing;
+    if (to !== "broken" && single) {
+      if (crowded(1, true)) return refuse("world-full", "There is no room to set one apart.");
+      const made = { ...change, made: one.objectId };
+      changes.push(made);
+      state = claimsAfter(state, [made]);
+      replace(fewer(thing), { ...one, damage: { ...one.damage, cause, step: to } });
+      return;
+    }
     if (to !== "broken") {
       changes.push(change);
       replace({ ...thing, damage: { ...damage, cause, step: to } });
       return;
     }
-    const world = whole?.() ?? current.state;
-    taken ??= new Set([
-      ...world.entities.map((t) => t.objectId),
-      ...policy.entities.map((t) => t.id),
-      ...(state.structure ?? []).map((part) => part.id),
-    ]);
-    const parts = fragments(policy, state, thing, cause, taken);
-    const count = whole
-      ? world.entities.length + state.entities.length - current.state.entities.length
-      : thingsInWorld(state);
-    if (count + gestatingCount(world) - 1 + parts.length > WORLD_MAX_THINGS)
+    const parts = fragments(policy, state, one, thing, cause, takenIds());
+    if (crowded(parts.length - (single ? 0 : 1), false))
       return refuse("world-full", "There is no room for the pieces.");
-    for (const part of parts) taken.add(part.objectId);
-    changes.push({ ...change, pieces: parts.map((p) => p.objectId) });
+    for (const part of parts) takenIds().add(part.objectId);
+    const broke = { ...change, pieces: parts.map((p) => p.objectId) };
+    changes.push(broke);
+    if (single) {
+      state = claimsAfter(state, [broke]);
+      replace(fewer(thing), ...parts);
+      return;
+    }
     const spilled = children(state, id);
     if (spilled.some(protectedBody)) return body();
     for (const child of spilled) affected.add(child.objectId);
-    if (state.claims) {
-      let claims = state.claims;
-      for (const part of parts) claims = dividedClaims(claims, id, part.objectId);
-      state = withClaims(state, claims);
-    }
+    state = claimsAfter(state, [broke]);
     const denied = remove(id);
     if (denied) return denied;
     replace(
       ...parts,
-      ...spilled.map((child) => {
+      ...spilled.map(({ objectId, containment }) => {
+        // As it is now: it may have been sheltered by what broke.
+        const child = { ...get(objectId)!, containment };
         const { containerId, ...loose } = child.containment!;
         return {
           ...child,
@@ -293,9 +356,77 @@ function settleDamage(
     return undefined;
   }
 
+  let mendedId: ObjectId | undefined;
+  /**
+   * Mends a piece of a made thing with another of it: once none is missing, they are that thing. A
+   * piece that is all of it, as of a thing too light to part, is that thing again by itself.
+   */
+  function rejoin(target: WorldEntity, stuff: WorldEntity, mass: number) {
+    const { objectId } = target;
+    const whole = target.damage!.piece!.whole!;
+    const missing = state.entities.some(
+      (t) => t !== target && t !== stuff && t.damage?.piece?.whole?.objectId === whole.objectId,
+    );
+    const complete = !missing && mass === whole.mass && !get(whole.objectId);
+    const alone = stuff === target;
+    if (alone && !complete)
+      return refuse("missing-piece", "Mend it with another piece of the same thing.");
+    if (complete && children(state, objectId).length) return refuse("not-empty", "Empty it first.");
+    if (complete && crowded(alone ? 0 : -1, true))
+      return refuse("world-full", "There is no room to put it together.");
+    const held = possessions.find((p) => p.objectId === objectId);
+    // What is fixed in place comes together where it can stay, in no hands and no container.
+    if (
+      complete &&
+      (held || target.containment?.containerId) &&
+      ceilingOf(policy, whole.archetypeId) === "anchored"
+    )
+      return refuse("anchored", "It must stay where it is mended: put the pieces down first.");
+    const change = {
+      cause,
+      personaId,
+      objectId,
+      spaceId,
+      how: "mend",
+      from: substance(policy, target)!.step,
+      to: "whole",
+      by: stuff.objectId,
+    } as const;
+    affected.add(objectId);
+    const spent = alone ? undefined : remove(stuff.objectId);
+    if (spent) return spent;
+    if (!complete) {
+      const damage = { ...target.damage, cause, step: "whole", mended: true, mass } as const;
+      replace({
+        ...get(objectId)!,
+        ...(target.physics && { physics: { ...target.physics, mass } }),
+        damage,
+      });
+      changes.push(change);
+      return;
+    }
+    const thing = madeWhole(policy, target, cause);
+    const made = { ...change, made: thing.objectId };
+    state = claimsAfter(state, [made]);
+    const gone = remove(objectId);
+    if (gone) return gone;
+    replace(thing);
+    if (held) possessions = [...possessions, { ...held, objectId: thing.objectId }];
+    mendedId = thing.objectId;
+    changes.push(made);
+    return undefined;
+  }
+
   function use(action: Extract<DamageAct, { toolId: ObjectId }>) {
     const { targetId, toolId } = action;
-    const ids = [targetId, toolId, ...(action.kind === "mend" ? [action.materialId] : [])];
+    const piece = get(targetId)?.damage?.piece;
+    const itself =
+      action.kind === "mend" && action.materialId === targetId && !!piece?.whole && !piece.heap;
+    const ids = [
+      targetId,
+      toolId,
+      ...(action.kind === "mend" && !itself ? [action.materialId] : []),
+    ];
     if (new Set(ids).size !== ids.length) return refuse("same-object", "Choose different things.");
     const view = visitorInView(policy, current, visitor, spaceId);
     for (const id of ids) {
@@ -334,35 +465,56 @@ function settleDamage(
       )
         return refuse("fastened", "Unfasten it first.");
       const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
-      const denied = mendRefusal(struck, material, weight, Array.isArray(knows) ? knows : []);
+      const own = target.damage?.piece;
+      const sibling =
+        !!own?.whole && !own.heap && stuff.damage?.piece?.whole?.objectId === own.whole.objectId;
+      const denied = mendRefusal(
+        sibling ? { ...struck, step: "cracked" } : struck,
+        material,
+        weight,
+        Array.isArray(knows) ? knows : [],
+      );
       if (denied) return refuse(denied.code, denied.reason);
-      const mass = struck.mass + material.mass;
+      const mass = itself ? struck.mass : struck.mass + material.mass;
       if (!Number.isSafeInteger(mass)) return refuse("too-much", "That would weigh too much.");
-      affected.add(targetId);
-      const blocked = remove(stuff.objectId);
-      if (blocked) return blocked;
-      const { useCondition, ...rest } = target;
-      replace({
-        ...rest,
-        ...(useCondition?.opened && { useCondition: { opened: true } }),
-        ...(target.physics && { physics: { ...target.physics, mass } }),
-        damage: { ...target.damage, cause, step: "whole", mended: true, mass },
-      });
-      changes.push({
-        cause,
-        personaId,
-        objectId: targetId,
-        spaceId,
-        how: "mend",
-        from: struck.step,
-        to: "whole",
-        by: stuff.objectId,
-      });
+      if (sibling) {
+        const refused = rejoin(target, stuff, mass);
+        if (refused) return refused;
+      } else {
+        const group = isGroup(policy, target);
+        if (group && crowded(0, true))
+          return refuse("world-full", "There is no room to set one apart.");
+        affected.add(targetId);
+        const blocked = remove(stuff.objectId);
+        if (blocked) return blocked;
+        const now = get(targetId)!;
+        const { useCondition, ...rest } = group ? apart(now) : now;
+        const change = {
+          cause,
+          personaId,
+          objectId: targetId,
+          spaceId,
+          how: "mend",
+          from: struck.step,
+          to: "whole",
+          by: stuff.objectId,
+          ...(group && { made: rest.objectId }),
+        } as const;
+        changes.push(change);
+        state = claimsAfter(state, group ? [change] : []);
+        if (group) replace(fewer(now));
+        replace({
+          ...rest,
+          ...(useCondition?.opened && { useCondition: { opened: true } }),
+          ...(rest.physics && { physics: { ...rest.physics, mass } }),
+          damage: { ...rest.damage, cause, step: "whole", mended: true, mass },
+        });
+      }
     }
     const uses = (tool.damage?.uses ?? 0) + 1;
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");
-    const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
+    const worn = { ...get(toolId)!, damage: { ...tool.damage, cause, uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
   }
@@ -378,10 +530,13 @@ function settleDamage(
     ({ state, possessions } = moved);
     if (act.kind === "drop" || act.kind === "placeInContainer") {
       const thing = get(act.kind === "drop" ? act.objectId : act.containerId)!;
-      const matter = substance(policy, thing);
+      const matter = substance(policy, thing, act.kind === "placeInContainer");
       if (matter) {
         const load = () =>
-          children(state, thing.objectId).reduce((sum, t) => sum + massOf(policy, t), 0);
+          children(state, thing.objectId).reduce(
+            (sum, t) => sum + loadOf(policy, t),
+            storedMass(policy, thing),
+          );
         const denied =
           act.kind === "drop"
             ? strain(thing, fallSteps(matter), "fall")
@@ -407,7 +562,7 @@ function settleDamage(
       !t.useCondition?.consumed
     );
   };
-  const mass = (id: string) => massOf(policy, get(id)!);
+  const mass = (id: string) => loadOf(policy, get(id)!);
   for (
     let part = nextFall(ordered, standing, mass);
     part;
@@ -445,6 +600,10 @@ function settleDamage(
       { ...falling, ...position, damage: { ...falling.damage, cause, fallen: cause } },
       ...contents.map((t) => ({ ...t, ...position })),
     );
+    if (place.spaceId !== falling.spaceId) {
+      const left = new Set([falling, ...contents].map(({ objectId }) => objectId as string));
+      state = withoutChoicesOf(state, left);
+    }
     if (on) {
       affected.add(on);
       const below = get(on)!;
@@ -452,7 +611,8 @@ function settleDamage(
       const tool = substance(policy, falling);
       const target = substance(policy, below);
       if (tool && target) {
-        const denied = strain(below, blowSteps(tool, target), "blow", part.id);
+        const blow = { ...tool, mass: loadOf(policy, falling) };
+        const denied = strain(below, blowSteps(blow, target), "blow", part.id);
         if (denied) return denied;
       }
     }
@@ -463,7 +623,7 @@ function settleDamage(
     const live = withDamage(policy, state);
     if (!canCarry(live, { state, possessions }, personaId))
       return refuse("too-much", "That would be too much to carry.");
-    let parent = get(act.targetId)?.containment?.containerId;
+    let parent = get(mendedId ?? act.targetId)?.containment?.containerId;
     while (parent) {
       const bears = visitorFact(live, parent, "bears");
       const own = visitorFact(live, parent, "mass");

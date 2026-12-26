@@ -20,6 +20,7 @@ import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
 import { type PackFiles, readableSdkSource, readPackDirectory, sdkSource } from "../pack-source.js";
 import { buildPorts, packPorts, ports as simulatorPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
+import { knowledge } from "./knowledge.js";
 import { make } from "./make.js";
 import { winnability, worstCaseWinnability } from "./winnability.js";
 
@@ -197,6 +198,7 @@ const test: CommandSpec = {
 export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack from-brief", fromBrief],
   ["pack from-text", fromText],
+  ["pack knowledge", knowledge],
   ["pack validate", validate],
   ["pack winnability", winnability],
   ["pack winnability-worst-case", worstCaseWinnability],

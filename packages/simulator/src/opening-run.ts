@@ -90,6 +90,8 @@ export async function recordOpening(
       genesisBundleHash: bundle.bundleHash,
       artifact: bundle.artifact,
       durationMs,
+      // Reconstruct the observers’ positions before each event, including distant sounds.
+      startState: bundle.state,
       run,
       resume,
       cognitiveEvents: plain(cognitiveEvents),

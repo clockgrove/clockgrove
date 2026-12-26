@@ -1,13 +1,19 @@
 import {
   guardedSubjects,
+  hearingReceipt,
   hearSubjects,
   type StancesAnswered,
   type StancesHeard,
   type StancesPolicy,
   type StancesState,
+  stanceReading,
 } from "@clockgrove/domain";
 import { type CanonicalNode, decodeCanonicalNode } from "./canonical-node.js";
 import type { WorldCommandResult } from "./world-command/types.js";
+
+export function storedHearing(value: unknown): StancesHeard | undefined {
+  return hearingReceipt.safeParse(value).data;
+}
 
 /** Who speaks to a character, what of its declared subjects they raise, and the message it was in. */
 export interface StanceAsked {
@@ -32,11 +38,15 @@ export function stancesOnMessage(
   text: string,
 ): {
   readonly heard: StancesHeard | undefined;
+  readonly reading: ReturnType<typeof stanceReading>;
   readonly guarded: ReturnType<typeof guardedSubjects>;
 } {
   const installed = (policy ?? undefined) as StancesPolicy | undefined;
   const ended = states.flatMap((node) => (decodeCanonicalNode(node) as StancesState).ended);
   return {
+    get reading() {
+      return stanceReading(installed, actorId, text);
+    },
     heard: hearSubjects(installed, actorId, text),
     guarded: guardedSubjects(installed, { ended }, actorId),
   };

@@ -15,7 +15,7 @@ import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../dee
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { afterSupportChange } from "../mobility.js";
+import { afterSupportChange, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -75,7 +75,7 @@ function recordUse(
   const append = act.append(VISITOR_USE, payload, {
     simulationTime: next.simulationTime,
     settlement: { ...settling(act), action: { kind: "use", after: next } },
-    changed: next,
+    ...(result.notices.length ? settlingGone(act, next) : { changed: next }),
     notices: result.notices,
     ...(facts.lost && { receipt: { lost: facts.lost } }),
   });

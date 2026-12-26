@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 15
-// test-claim: Whoever comes back to a private world that rested and looks, or reads its map, is answered only once the time it rested has been lived through.
+// test-claim: Whoever comes back to a private world that rested and looks, reads its map or asks for its revision, is answered only once the time it rested has been lived through.
 // test-reason: Whether a world rested, its alarm and its reads meet only in the place's own Durable Object behind the HTTP routes.
 import { expect, it } from "vitest";
 import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
@@ -26,13 +26,22 @@ it("lives through a private world's rest before anything is read there", async (
     }
     const { scope, post, act } = await startPrivateWorld(town);
     await act("visitor.join", {}, PERSON);
+    // Drain any alarm in flight and deliver alarms ourselves, independently of workerd's speed.
+    const control = await town.request("/autonomous/configure", {
+      scope,
+      wallTime: "",
+      commandLimit: 4, // Native SpaceDO default.
+      schedule: false,
+    });
+    expect(control.status).toBe(200);
     const simulated = async () =>
       Number(
         await town.sql(
           `SELECT simulation_time FROM clockgrove.partition_states WHERE world_id = '${scope.worldId}'`,
         ),
       );
-    for (const path of ["visitors/look", "visitors/map"]) {
+    const reads = ["visitors/look", "visitors/map", "visitors/look", "visitors/context"];
+    for (const [index, path] of reads.entries()) {
       // Nobody has been there for an hour, so the alarm that falls due next rests.
       await town.sql(
         `SET session_replication_role = replica;
@@ -42,15 +51,19 @@ it("lives through a private world's rest before anything is read there", async (
       );
       const before = await simulated();
       await town.clock.advance(RESTED_MS);
+      // The first alarm notices the rest. On subsequent returns the read beats that alarm.
+      if (index === 0) expect((await town.request("/advance-clock", scope)).status).toBe(200);
       expect(await simulated()).toBe(before);
+      const pending: unknown[] = [];
       const read = async () => {
         const { status, body } = await post(path, {}, PERSON);
         // With more due than one call may do, it says so rather than answer from the world as it was.
-        if (status !== 200)
-          expect({ status, body }).toEqual({ status: 503, body: { error: "world_catching_up" } });
+        if (status !== 200) pending.push({ status, body });
         return status;
       };
       await expect.poll(read, { timeout: 30_000 }).toBe(200);
+      for (const reply of pending)
+        expect(reply).toEqual({ status: 503, body: { error: "world_catching_up" } });
       expect(await simulated(), path).toBeGreaterThanOrEqual(before + RESTED_MS - 60_000);
     }
   });

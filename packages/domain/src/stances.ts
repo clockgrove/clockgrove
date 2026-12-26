@@ -137,6 +137,13 @@ const answeredSchema = z
   .strictObject({
     actorId: objectId,
     speaker,
+    /** The source of every heard ID, including those left unanswered. */
+    hearing: z
+      .discriminatedUnion("source", [
+        z.strictObject({ source: z.literal("wording") }),
+        z.strictObject({ source: z.literal("model"), model: objectId }),
+      ])
+      .optional(),
     /** What the character said. */
     answers: z.array(answer).max(MAX_SUBJECTS_ANSWERED),
     /** The subjects it heard of and said nothing on. */
@@ -286,8 +293,89 @@ function treatmentOf(
   return { subject: subjectId, stance: "tell", tell, closed, undeclared: true };
 }
 
+export const hearingReceipt = z.strictObject({
+  subjects: z.array(id).max(MAX_SUBJECTS),
+  claims: z.array(id).max(MAX_SUBJECTS * 16),
+  hearingModel: objectId,
+});
+
+/** Positions in the projected menu, never author IDs (which may themselves reveal truth). */
+export const stanceSelection = z.strictObject({
+  subjects: z.array(z.int()).max(MAX_SUBJECTS),
+  claims: z
+    .array(
+      z.strictObject({
+        choice: z.int(),
+        kind: z.enum(["assertion", "question", "denial"]),
+        quote: z.string().min(1),
+      }),
+    )
+    .max(MAX_SUBJECTS * 16),
+});
+
+/** Only vocabulary goes to the reader. Eligibility and the mapping to IDs stay here. */
+export function stanceReading(policy: StancesPolicy | undefined, actorId: string, text: string) {
+  const character = characterOf(policy, actorId);
+  if (!policy || !character || (!character.subjects.length && !character.believes.length))
+    return undefined;
+  const choices = policy.subjects.flatMap((subject) =>
+    subject.facts.flatMap((fact) => fact.claims.map((claim) => ({ subject, fact, claim }))),
+  );
+  let choice = 0;
+  const menu = policy.subjects.map(({ asked, facts }, subject) => ({
+    subject,
+    asked,
+    facts: facts.map(({ claims }) =>
+      claims.map(({ says, heard }) => ({
+        choice: choice++,
+        says,
+        heard,
+      })),
+    ),
+  }));
+  return {
+    menu,
+    resolve(value: z.infer<typeof stanceSelection>): StancesHeard | undefined {
+      const raised = new Set<StanceSubject>();
+      for (const index of value.subjects) {
+        const subject = policy.subjects[index];
+        if (!subject || raised.has(subject)) return undefined;
+        raised.add(subject);
+      }
+      const heard = listen(text);
+      const claims = new Map<(typeof choices)[number]["fact"], string>();
+      for (const { choice, kind, quote } of value.claims) {
+        const picked = choices[choice];
+        const words = tokensOf(quote);
+        if (!picked || !raised.has(picked.subject) || !words.length || !text.includes(quote))
+          return undefined;
+        // A declared wording can itself be negative. Only scan inside paraphrases for denial.
+        const matchesClaim = [picked.claim.says, ...picked.claim.heard].some(
+          (wording) => tokensOf(wording).join(" ") === words.join(" "),
+        );
+        if (
+          kind === "assertion" &&
+          placesOf(heard, words).some(
+            (at) =>
+              !heard.asks[at + words.length - 1] &&
+              !denied(heard, at, at + words.length) &&
+              (matchesClaim || !denied(heard, at + words.length - 1, at + words.length)),
+          )
+        )
+          claims.set(picked.fact, picked.claim.id);
+      }
+      const subjects = [...raised].filter((one) => treatmentOf(character, one) !== undefined);
+      return {
+        subjects: subjects.map(({ id }) => id),
+        claims: subjects.flatMap(({ facts }) => facts.flatMap((fact) => claims.get(fact) ?? [])),
+      };
+    },
+  };
+}
+
 /** What a message raises with a character, in the order named, and what it claims. */
 export interface StancesHeard {
+  readonly hearingModel?: string;
   readonly subjects: readonly string[];
   readonly claims: readonly string[];
 }

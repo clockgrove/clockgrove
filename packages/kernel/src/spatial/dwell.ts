@@ -224,7 +224,7 @@ export function validateDwellItem(state: WorldState, item: ScheduledItem<unknown
     throw new RangeError("malformed remain-in-region schedule");
 }
 
-/** The dwell schedules of amounts an act made that left the world after `before`: they wait for no one now. */
+/** The dwell schedules of things that left the world after `before`: they wait for no one now. */
 // package-export
 export function spentDwells<T>(
   schedules: readonly ScheduledItem<T>[],
@@ -236,7 +236,7 @@ export function spentDwells<T>(
     if (!isDwellItem(item)) return false;
     const { objectId } = item.payload as unknown as DwellPayload;
     return (
-      before.entities.some((entity) => entity.objectId === objectId && entity.made) &&
+      before.entities.some((entity) => entity.objectId === objectId) &&
       !state.entities.some((entity) => entity.objectId === objectId)
     );
   });

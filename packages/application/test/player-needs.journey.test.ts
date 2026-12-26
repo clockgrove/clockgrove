@@ -2,10 +2,11 @@
 // test-seconds: 3
 // test-claim: Authenticated player care, warning receipts and absence produce replayable body facts.
 
-import { createWorldState } from "@clockgrove/domain";
+import { createWorldState, OFFER_STANDS_MS } from "@clockgrove/domain";
 import { placeBody, recordHolder, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
+import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
 import {
   decodePartitionState,
   executeWorldCommand,
@@ -21,7 +22,7 @@ const world = await wellbeingWorld({
   hunger: 0,
   wellbeing: { ...COMFORT_SPEC.wellbeing, urgentThirst: 5 },
 });
-const behavior = world.template.pack.pack;
+const pack = world.template.pack.pack;
 const identity = (name: string) => ({
   principalId: name,
   personaId: name,
@@ -40,9 +41,15 @@ function session(harm = true, offer = false) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
+  const behavior = offer
+    ? { ...pack, policy: { ...pack.policy, trading: { schemaVersion: 1 } } }
+    : pack;
+  const goods = offer ? [coat, { ...coat, objectId: "hat" }] : [coat];
   let start = createWorldState({
     ...state,
-    entities: [...state.entities, coat].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) as never,
+    entities: [...state.entities, ...goods].sort((a, b) =>
+      a.objectId < b.objectId ? -1 : 1,
+    ) as never,
   });
   for (const name of ["pat", "doc", "sam"])
     start = placeBody(
@@ -53,17 +60,27 @@ function session(harm = true, offer = false) {
       policy,
     );
   start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
+  if (offer)
+    start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   const initial = createWorldState({
     ...start,
     ...(offer && {
       trades: [
         {
+          tradeId: "incoming",
+          personaId: "sam",
+          toPersonaId: "pat",
+          give: { objectId: "hat" },
+          want: { objectId: "coat" },
+          deadline: OFFER_STANDS_MS as never,
+        },
+        {
           tradeId: "swap",
           personaId: "pat",
           toPersonaId: "sam",
           give: { objectId: "coat" },
-          want: { objectId: "shelter-10000" },
-          deadline: 86_400_000n as never,
+          want: { objectId: "hat" },
+          deadline: OFFER_STANDS_MS as never,
         },
       ],
     }),
@@ -73,7 +90,25 @@ function session(harm = true, offer = false) {
       ...(offer && b.personaId === "pat" && { needs: { ...b.needs!, health: 0 } }),
     })),
   });
-  const installed = { ...policy, game: harm ? policy.game : {} };
+  const installed = {
+    ...policy,
+    ...(offer && {
+      mobility: {
+        acceptsGifts: [],
+        archetypes: [{ id: archetypeId.split("@")[0], mobility: "world" }],
+        bindings: [
+          {
+            policyId: "carry",
+            policyVersion: "1",
+            scopeType: "world",
+            scopeId: "world",
+            rules: { give: "allow", moveWithinSpace: "allow" },
+          },
+        ],
+      },
+    }),
+    game: harm ? policy.game : {},
+  };
   let document = new LivePartition({
     state: initial,
     schedules,
@@ -140,7 +175,13 @@ function session(harm = true, offer = false) {
       {
         dueWork: { pendingWork: async () => ({}) },
         behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
-        ...(visiting && { visitors: { policy: installed, contentHash: behavior.contentHash } }),
+        ...(visiting && {
+          visitors: {
+            policy: installed,
+            spaceDefinitions: [{ id: "zone", version: 1 }],
+            contentHash: behavior.contentHash,
+          },
+        }),
         journal: {
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
@@ -182,6 +223,7 @@ function session(harm = true, offer = false) {
   return {
     run,
     body,
+    coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
     offers: () => document.state.trades?.map(({ tradeId }) => tradeId),
     advance: (targetTime: bigint) =>
       run("pat", { targetTime, maxInputs: 1000, maxEvents: 1000 }, undefined, "world.advance"),
@@ -260,11 +302,33 @@ it("requires lasting consent and a fresh personal fatal warning", async () => {
 });
 
 it("ends the offers of a player who dies", async () => {
-  const { run, offers } = session(true, true);
-  expect(offers()).toEqual(["swap"]);
+  const { run, offers, coatHolder } = session(true, true);
+  const accept = { action: { kind: "trade-accept", tradeId: "swap" } };
+  // Both goods are in hand. The same exchange can settle while Pat is alive.
+  const alive = session(true, true);
+  const control = await alive.run("sam", accept, undefined, "visitor.commons");
+  expect(control.events[0]?.type).toBe("visitor.commons");
+  expect(alive.coatHolder()).toEqual({ kind: "persona", personaId: "sam" });
+  expect(offers()).toEqual(["incoming", "swap"]);
   const fatal = { kind: "fatal", agree: ["harm", "fatal"] };
   const warned = await run("pat", fatal);
+  expect(warned.refusal?.code).toBe("confirmation-required");
+  expect(offers()).toEqual(["incoming", "swap"]);
   const died = await run("pat", fatal, warned.id);
-  expect(died.events.map(({ type }) => type)).toEqual(["visitor.care", "trade.lapsed"]);
+  expect(died.events.map(({ type }) => type)).toEqual([
+    "visitor.care",
+    "trade.lapsed",
+    "trade.lapsed",
+  ]);
+  expect(
+    died.events
+      .slice(1)
+      .map(({ payload }) =>
+        decodeCanonicalNode((payload as { kernelEvent: CanonicalNode }).kernelEvent),
+      ),
+  ).toMatchObject([{ payload: { tradeId: "incoming" } }, { payload: { tradeId: "swap" } }]);
+  const late = await run("sam", accept, undefined, "visitor.commons");
+  expect(late.refusal?.code).toBe("unknown-offer");
+  expect(coatHolder()).toEqual({ kind: "persona", personaId: "pat" });
   expect(offers()).toEqual([]);
 });

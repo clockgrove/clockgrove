@@ -356,7 +356,7 @@ BEGIN
        OR NEW.research_max_cost_microusd IS NOT NULL OR NEW.referral_checked OR NEW.referral IS NOT NULL
        OR NEW.referral_dispatched OR NEW.scene_reference IS NOT NULL
        OR NEW.scene_reference_reserved_microusd IS NOT NULL OR NEW.scene_reference_dispatch IS NOT NULL
-       OR NEW.scene_reference_settled OR NEW.memory_selection IS NOT NULL THEN
+       OR NEW.scene_reference_settled OR NEW.memory_selection IS NOT NULL OR NEW.stance_hearing IS NOT NULL THEN
       RAISE EXCEPTION 'a turn starts accepted' USING ERRCODE = 'CG020';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtext('turn-fibers:' || NEW.tenant_id || ':' || NEW.session_id));
@@ -443,6 +443,13 @@ BEGIN
      OR NEW.research_unknown_cost_count < OLD.research_unknown_cost_count THEN
     RAISE EXCEPTION 'research accounting never decreases' USING ERRCODE='CG020';
   END IF;
+  IF OLD.stance_hearing ? 'reserved' AND (NEW.lease_epoch<>OLD.lease_epoch OR NEW.phase<>'accepted') THEN
+    NEW.stance_hearing := '{"picked":null}'::jsonb;
+    NEW.research_model_answers := 1;
+    NEW.research_unknown_cost_count := OLD.research_unknown_cost_count+1;
+    PERFORM clockgrove.meter_stance_hearing(OLD.tenant_id,OLD.session_id,OLD.message_id,
+      clockgrove.shadow_usage_quantities('{"usage":{"calls":1}}'::jsonb),'unsettled');
+  END IF;
   -- The manifest takes over at claim. A cancelled turn also drops its private candidate.
   IF OLD.phase='accepted' AND NEW.phase<>'accepted' AND OLD.memory_selection->'selected'='true'::jsonb THEN
     DELETE FROM clockgrove.turn_memory_selections
@@ -453,7 +460,7 @@ BEGIN
   IF OLD.memory_selection IS NOT NULL AND NOT (OLD.memory_selection ? 'selected')
      AND (NEW.lease_epoch<>OLD.lease_epoch OR NEW.phase<>'accepted') THEN
     NEW.memory_selection := jsonb_build_object('callId',OLD.memory_selection->'callId','selected',false);
-    NEW.research_model_answers := 1;
+    NEW.research_model_answers := OLD.research_model_answers+1;
     IF OLD.memory_selection ? 'dispatched' THEN
       NEW.research_unknown_cost_count := OLD.research_unknown_cost_count+1;
     ELSE
@@ -750,7 +757,91 @@ BEGIN
   RETURN jsonb_build_object('available',coalesce(available,false),'selection',NULL);
 END $$;
 
--- Before the first run, only memory selection can hold a model step. Leave room for the reply.
+-- Only a spoken turn before its first claim may spend on hearing. A pending call already
+-- owns the slot. Its replacement uses authored wording if no choice was recorded.
+CREATE FUNCTION clockgrove.reserve_stance_hearing(t text,s text,m text,epoch bigint,max_steps integer,max_cost bigint,ceiling_cost bigint,reply_cost bigint) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR ceiling_cost IS NULL OR ceiling_cost<=0 OR reply_cost IS NULL OR reply_cost<0
+     OR (max_steps IS NULL)<>(max_cost IS NULL) THEN
+    RAISE EXCEPTION 'hearing refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch IS DISTINCT FROM epoch OR f.preview_fixture_run_key IS NOT NULL THEN RETURN NULL; END IF;
+  IF f.stance_hearing IS NOT NULL THEN RETURN f.stance_hearing->'picked'; END IF;
+  IF f.phase<>'accepted' OR f.research_model_steps<>0 OR max_steps<2
+     OR ceiling_cost+reply_cost>max_cost THEN RETURN NULL; END IF;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET stance_hearing=jsonb_build_object('reserved',ceiling_cost),
+        research_max_model_steps=max_steps, research_max_cost_microusd=max_cost,
+        research_model_steps=1, research_reserved_microusd=ceiling_cost
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  RETURN 'true'::jsonb;
+END $$;
+
+CREATE FUNCTION clockgrove.meter_stance_hearing(t text,s text,m text,q jsonb,st text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE; sp text;
+BEGIN
+  SELECT * INTO STRICT f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  SELECT space_id INTO STRICT sp FROM clockgrove.conversation_sessions WHERE tenant_id=t AND session_id=s;
+  PERFORM clockgrove.usage_feed_lock(t,f.world_id,f.timeline_id);
+  INSERT INTO clockgrove.usage_events (
+    tenant_id,event_id,world_id,timeline_id,space_id,category,source,resource,status,
+    principal_id,persona_id,actor_id,session_id,quantities,occurred_at,world_time
+  ) VALUES (
+    t,'stance_hearing:' || encode(sha256(convert_to(jsonb_build_array(s,m)::text,'UTF8')),'hex'),
+    f.world_id,f.timeline_id,sp,'model_call','run_step','stance.hearing',st,
+    f.principal_id,f.persona_id,f.actor_id,s,q,statement_timestamp(),
+    clockgrove.usage_world_time(t,f.world_id,f.timeline_id,sp)
+  );
+END $$;
+
+CREATE FUNCTION clockgrove.settle_stance_hearing(t text,s text,m text,epoch bigint,picked jsonb,usage jsonb) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE f clockgrove.conversation_turn_fibers%ROWTYPE; q jsonb; cost bigint; held bigint;
+BEGIN
+  IF NOT clockgrove.runtime_can_access(t,'conversation')
+     OR NOT clockgrove.runtime_conversation_participant(t,s)
+     OR (picked IS NOT NULL AND jsonb_typeof(picked)<>'object') THEN
+    RAISE EXCEPTION 'hearing settlement refused' USING ERRCODE='42501';
+  END IF;
+  SELECT * INTO f FROM clockgrove.conversation_turn_fibers
+    WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
+  IF NOT FOUND OR f.lease_epoch IS DISTINCT FROM epoch OR f.phase<>'accepted'
+     OR f.stance_hearing->'reserved' IS NULL THEN RETURN; END IF;
+  held:=(f.stance_hearing->>'reserved')::bigint;
+  q:=clockgrove.shadow_usage_quantities(jsonb_build_object('usage',usage));
+  cost:=CASE WHEN q->'calls'='0'::jsonb THEN 0
+    WHEN (usage->>'costMicrousd') ~ '^[0-9]+$' THEN least((usage->>'costMicrousd')::numeric,held)::bigint END;
+  UPDATE clockgrove.conversation_turn_fibers
+    SET stance_hearing=jsonb_build_object('picked',picked),
+        research_model_answers=1,
+        research_known_cost_microusd=coalesce(cost,0),
+        research_unknown_cost_count=CASE WHEN cost IS NULL THEN 1 ELSE 0 END,
+        research_released_microusd=coalesce(held-cost,0)
+    WHERE tenant_id=t AND session_id=s AND message_id=m;
+  PERFORM clockgrove.meter_stance_hearing(t,s,m,q,CASE WHEN picked IS NULL THEN 'failed' ELSE 'succeeded' END);
+END $$;
+
+REVOKE ALL ON FUNCTION clockgrove.meter_stance_hearing(text,text,text,jsonb,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.reserve_stance_hearing(text,text,text,bigint,integer,bigint,bigint,bigint) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.reserve_stance_hearing(text,text,text,bigint,integer,bigint,bigint,bigint) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.settle_stance_hearing(text,text,text,bigint,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.settle_stance_hearing(text,text,text,bigint,jsonb,jsonb) TO clockgrove_runtime;
+
+-- Memory selection can follow a settled hearing. Leave room for the reply.
 CREATE FUNCTION clockgrove.reserve_memory_selection(t text,s text,m text,epoch bigint,max_steps integer,max_cost bigint,ceiling_cost bigint,reply_cost bigint,call_id text) RETURNS boolean
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
@@ -767,16 +858,17 @@ BEGIN
   SELECT * INTO f FROM clockgrove.conversation_turn_fibers
     WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
   IF NOT FOUND OR f.lease_epoch IS DISTINCT FROM epoch OR f.phase<>'accepted'
-     OR f.preview_fixture_run_key IS NOT NULL OR f.research_model_steps<>0 THEN RETURN false; END IF;
+     OR f.preview_fixture_run_key IS NOT NULL OR f.memory_selection IS NOT NULL
+     OR f.research_model_steps<>f.research_model_answers THEN RETURN false; END IF;
   max_steps:=least(max_steps,f.research_max_model_steps);
   max_cost:=least(max_cost,f.research_max_cost_microusd);
-  IF max_steps<2 OR ceiling_cost+reply_cost>max_cost-(f.research_reserved_microusd-f.research_released_microusd)
+  IF max_steps<f.research_model_steps+2 OR ceiling_cost+reply_cost>max_cost-(f.research_reserved_microusd-f.research_released_microusd)
      THEN RETURN false; END IF;
   UPDATE clockgrove.conversation_turn_fibers
     SET memory_selection=jsonb_build_object('callId',call_id),
         research_max_model_steps=coalesce(research_max_model_steps,max_steps),
         research_max_cost_microusd=coalesce(research_max_cost_microusd,max_cost),
-        research_model_steps=1,
+        research_model_steps=research_model_steps+1,
         research_reserved_microusd=research_reserved_microusd+ceiling_cost,
         research_step_reserved_microusd=ceiling_cost
     WHERE tenant_id=t AND session_id=s AND message_id=m;
@@ -841,7 +933,7 @@ BEGIN
     WHERE tenant_id=t AND session_id=s AND message_id=m AND principal_id=clockgrove.runtime_principal_id() FOR UPDATE;
   IF f.memory_selection ? 'selected' THEN RETURN; END IF;
   IF NOT FOUND OR f.lease_epoch IS DISTINCT FROM epoch OR f.phase<>'accepted'
-     OR f.memory_selection IS NULL OR f.research_model_steps<>1 OR f.research_step_reserved_microusd=0 THEN
+     OR f.memory_selection IS NULL OR f.research_model_steps<>f.research_model_answers+1 OR f.research_step_reserved_microusd=0 THEN
     RAISE EXCEPTION 'memory selection reservation required' USING ERRCODE='42501';
   END IF;
   q:=clockgrove.shadow_usage_quantities(jsonb_build_object('usage',usage));
@@ -858,7 +950,7 @@ BEGIN
   END IF;
   UPDATE clockgrove.conversation_turn_fibers
     SET memory_selection=jsonb_build_object('callId',f.memory_selection->'callId','selected',picked IS NOT NULL),
-        research_model_answers=1,
+        research_model_answers=research_model_answers+1,
         research_known_cost_microusd=research_known_cost_microusd+coalesce(cost,0),
         research_unknown_cost_count=research_unknown_cost_count+CASE WHEN cost IS NULL THEN 1 ELSE 0 END,
         research_released_microusd=research_released_microusd+coalesce(research_step_reserved_microusd-cost,0),
@@ -1357,6 +1449,7 @@ CREATE TABLE clockgrove.conversation_turn_fibers (
     spoken_sentences integer,
     -- For each line that reply is said in, how many of its sourced claims are said in full by its end.
     spoken_claims integer[],
+    stance_hearing jsonb CONSTRAINT conversation_turn_fibers_hearing_check CHECK (octet_length(stance_hearing::text)<=131072),
     CONSTRAINT conversation_turn_fibers_spoken_sentences_check CHECK (spoken_sentences >= 0),
     CONSTRAINT conversation_turn_fibers_memory_selection_check CHECK (memory_selection IS NULL OR
       (jsonb_typeof(memory_selection)='object' AND octet_length(memory_selection::text)<=4096)),

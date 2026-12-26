@@ -134,6 +134,7 @@ export function archetype(entity: WorldEntity) {
 }
 
 /** How far an archetype lets a thing go, which no binding widens. */
+// package-export
 export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetypeId: string) {
   const id = archetypeId.split("@")[0]!;
   return (

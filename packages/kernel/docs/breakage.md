@@ -9,13 +9,36 @@ material spent and the part a fall strikes. Bodies cannot be damaged by these ru
 
 [word-budget]: # (103)
 
+## Groups and stores
+
+An [amount](../../domain/docs/amounts.md) an act made, or one of a declared kind without a `mass`
+fact, is its units: `isAmount`. Anything else with a `resource` stores it.
+
+- A blow or wear meets one unit. It breaks into pieces, or lies apart cracked (`made` on the change),
+  and the rest stay a group. A fall or a load meets them all.
+- Pieces never take the broken thing's own kind. The first takes its stores.
+- Structures and containers weigh every unit and store.
+- Each piece of a made thing records it as `whole`. `mend` one piece, not a heap, with another. Once
+  none is missing they are that thing again, at its weight. A lone piece that weighs all of it is mended
+  with itself. What is `anchored` comes together only on the ground.
+
+[word-budget]: # (140)
+
+## Who chose it
+
+`withoutThing` clears each choice of the thing, each stay in it and each scripted belief about it, and
+stops a walk to it. The character chooses at its next decision. A visitor act, or what falls because of
+it, first settles the needs of whoever it uncovered.
+
+[word-budget]: # (60)
+
 ## State and causes
 
 Pack facts and the physics of things made in play supply mass and material. The rules for
 [wear and pieces](../../simulator/docs/breakage.md) and [settling](../../simulator/docs/structures.md)
 are shared with the private engine. A living thing records its latest cause on the entity. Each
 change cites the visitor event and persona. Only a break allocates pieces, at the live mass, with
-the owner's rights and claim deadline. The first piece takes the stores. A piece has ordinary object containment
+the owner's rights and claim deadline. A piece has ordinary object containment
 with the minimum positive capacity, like a made amount. No container opens on its archetype.
 Reserve room for births. Refuse removal of ecology holders and plants.
 
