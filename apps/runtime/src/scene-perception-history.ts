@@ -39,6 +39,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   clashOf,
+  gameFactOf,
   heldToHeat,
   reduceWorldEvent,
   type WorldEvent,
@@ -206,6 +207,12 @@ export async function* sceneHistory(
   onComplete?.(state);
 }
 
+export function turnOpening(payload: unknown) {
+  if (!payload || typeof payload !== "object" || !("fact" in payload)) return;
+  const fact = gameFactOf(payload.fact);
+  return fact?.action === "game-turn" && fact.beginsTurn ? fact : undefined;
+}
+
 /**
  * Whether a visitor's act, or a change of the place's own speed, may itself be perceived; the rest
  * only change the state.
@@ -221,6 +228,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
   (type === VISITOR_COMMONS &&
     (gameEndingOf(payload) !== undefined ||
+      turnOpening(payload) !== undefined ||
       heldToHeat(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

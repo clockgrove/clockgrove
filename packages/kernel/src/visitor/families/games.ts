@@ -205,6 +205,7 @@ const plays = (game: OpenGame, person: GamePerson) =>
   game.players.some((player) => samePerson(player, person));
 const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
   !game.sides &&
+  !game.turn?.holder &&
   !stillPlaying(game).some((player) => visitors.some((visitor) => samePerson(visitor, player)));
 /** Whether one more player is enough of them for play to begin. */
 const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>

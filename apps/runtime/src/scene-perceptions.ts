@@ -116,7 +116,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
+import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
@@ -1004,6 +1004,24 @@ export async function readScenePerceptions(
       event.attribution.personaId === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
     const spaceId = anchorIn(at);
+    // Seat notices belong to the player even while their body is stepped out.
+    const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
+    if (opening) {
+      if (opening.turn.holder && samePerson(identity, opening.turn.holder))
+        await emit(event.partitionSequence, event, "game", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-turn@1",
+          reasonCode: "space-contents",
+          modality: "sound",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: `It is your turn in ${opening.gameId}.`,
+        });
+      continue;
+    }
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
     if (request.notebook && !placeIn(at)) continue;
