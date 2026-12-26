@@ -265,7 +265,8 @@ Requests without this flag retain server-supplied attribution.
 
 Check `VisitorCommandResult.status`. A `"committed"` result is a `VisitorReceipt`
 with `visitorSpaceId`. A `"refused"` result carries `refusal.code` and
-`refusal.reason`. A `world_mode_refused` reason can be `null`. For `"failed"`, inspect `refused` because the client could
+`refusal.reason`. A `world_mode_refused` reason can be `null`. A `"waiting"` one is a `VisitorWaiting`: the act
+[waits for an earlier one](runtime-world-commands.md#a-players-time-in-a-running-town), and `acts` in `readVisitorLook` says how it turned out. For `"failed"`, inspect `refused` because the client could
 not decode a decision. `decodeVisitorCommandResult` and `decodeVisitorReceipt`
 accept canonical response bodies. `decodeVisitorRefusal` accepts a
 `{ code, reason }` object.
