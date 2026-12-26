@@ -1,5 +1,5 @@
 import { type VisitorIdentity, visitorKey, type WorldState } from "@clockgrove/domain";
-import { pursuersOf, pursuitSignals } from "@clockgrove/kernel";
+import { followBinding, pursuersOf, pursuitSignals } from "@clockgrove/kernel";
 import type { JournalEventDraft } from "../journal.js";
 import type { VisitorAct } from "./act.js";
 import { causedEvents } from "./causing.js";
@@ -21,6 +21,13 @@ export function pursuedBy(
 ): { readonly pursuit?: PursuitAct } {
   if (!pursuersOf(act.policy).length) return {};
   return { pursuit: { ...act, policy: { ...act.policy, ...(facts && { facts }) } } };
+}
+
+/** Whom a declared departure took out of play, in the state it left. */
+function removedBy({ type, payload }: JournalEventDraft, next: WorldState): string | undefined {
+  if (type !== "visitor.standing" || !isRecord(payload) || payload.mode !== "out") return undefined;
+  const body = next.visitors?.find((one) => followBinding(one) === payload.departure);
+  return body && visitorKey(body);
 }
 
 /** Use the settled audience and placement of this act. Private hearings never supply a new cue. */
@@ -68,6 +75,7 @@ export function pursuitEvents(
         spaceId: body?.spaceId ?? undefined,
         coverId: body?.coverId,
         heard,
+        removed: removedBy(source, next),
         cause: source.eventId,
       },
       perception?.policy,

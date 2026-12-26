@@ -347,6 +347,7 @@ async function living(
       const { pursuits: _, ...rest } = state;
       state = rest;
     },
+    trail: () => state.pursuits?.[0],
     now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */
@@ -391,6 +392,20 @@ const lifting = (policy: Policy) => ({
   ),
 });
 
+/** The clock of a world whose time moves with play, at `now`. */
+const playClock = (now: bigint, epoch = now) =>
+  createTimelineClockPolicy(
+    {
+      epoch: epoch as never,
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+      time: "play",
+    },
+    now as never,
+    0n,
+  );
+
 /** The same, where the master goes after whoever they notice. */
 const pursued = (policy: Policy) => {
   const lifts = lifting(policy);
@@ -408,19 +423,12 @@ it("charges both bearers from when the other bearer is free", async () => {
   const start = world.now();
   world.later(60000n);
   const now = world.now();
-  const genesis = {
-    epoch: start,
-    wallEpoch: "1970-01-01T00:00:00.000Z",
-    simulationMillisecondsPerWallMillisecond: 1,
-    decisionIntervalMs: 100n,
-    time: "play" as const,
-  };
   const { clock } = await world.act(
     "ada",
     "visitor.move",
     { exit: "north" },
     {
-      ...createTimelineClockPolicy(genesis, now, 0n),
+      ...playClock(now, start),
       shared: { start, busy: [{ personaId: PLAYERS.bo, until: now }] },
     },
   );
@@ -534,6 +542,19 @@ it("judges a follower's step by who may notice it, and by the step itself", asyn
   expect(await follow(PERCEPTION)).toEqual([...steps, ["pursuit.found", "act-6:event:1"]]);
 });
 
+it("lets a pursuer go after others once another player takes whom it found out of play", async () => {
+  const edit = (policy: Policy) => ({ ...pursued(policy), steppedOutBody: "out" });
+  const world = await living(edit, CARRIED);
+  await world.join("bo");
+  await world.join("ada");
+  expect(world.trail()).toMatchObject({ personaId: PLAYERS.bo, status: "found" });
+  const { bo: peer } = PLAYERS;
+  const clock = playClock(world.now());
+  const left = await world.act("ada", "visitor.stand", { stepOut: true, peer }, clock);
+  expect(left.types).toEqual(["visitor.standing", "pursuit.lost", "pursuit.found"]);
+  expect(world.trail()).toMatchObject({ personaId: PLAYERS.ada, status: "found" });
+});
+
 it("ends an offer once whoever would hand its goods over steps out of play", async () => {
   const edit = (policy: Policy) => ({ ...policy, steppedOutBody: "out" });
   const world = await living(edit, CARRIED, {}, PERCEPTION, undefined, true);
@@ -546,20 +567,7 @@ it("ends an offer once whoever would hand its goods over steps out of play", asy
     ...{ tradeId: "swap", personaId: PLAYERS.ada, toPersonaId: PLAYERS.bo },
     ...{ give: { objectId: "beacon.hammer" }, want: { objectId: "beacon.hammer" } },
   });
-  const now = world.now();
-  const genesis = {
-    epoch: now,
-    wallEpoch: "1970-01-01T00:00:00.000Z",
-    simulationMillisecondsPerWallMillisecond: 1,
-    decisionIntervalMs: 100n,
-    time: "play" as const,
-  };
-  const left = await world.act(
-    "bo",
-    "visitor.stand",
-    { stepOut: true },
-    createTimelineClockPolicy(genesis, now, 0n),
-  );
+  const left = await world.act("bo", "visitor.stand", { stepOut: true }, playClock(world.now()));
   expect(left.types).toContain("trade.lapsed");
   expect(world.state().trades).toEqual([]);
   expect(world.body("bo")?.spaceId).toBeNull();

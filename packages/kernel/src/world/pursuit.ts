@@ -34,6 +34,8 @@ interface Signal {
   readonly spaceId: SpaceId | undefined;
   readonly coverId?: ObjectId | undefined;
   readonly heard?: ReadonlySet<string>;
+  /** The key of another visitor whom the act took out of play: nobody can go after them any more. */
+  readonly removed?: string | undefined;
 }
 
 /** Only a loose, present thing still screens a visitor. */
@@ -169,7 +171,10 @@ export function pursuitSignals(
     const actor = state.entities.find((thing) => thing.objectId === id);
     if (!isCharacter(actor)) continue;
     const last = state.pursuits?.find((p) => p.objectId === id);
-    if (last && last.status !== "lost" && last.visitorKey !== signal.visitorKey) continue;
+    if (last && last.status !== "lost" && last.visitorKey !== signal.visitorKey) {
+      if (last.visitorKey !== signal.removed) continue;
+      events.push(lost({ ...last, cause: signal.cause }, "trail-ended"));
+    }
     const event = notice(state, map, actor, signal, pursuitMs, last, false, perception);
     if (event) events.push(event);
   }
