@@ -26,6 +26,9 @@ import {
   record,
   string,
 } from "./validation.js";
+import type { WaterReading } from "./water-reading.js";
+
+export type { WaterReading } from "./water-reading.js";
 
 /**
  * Private cognitive events (`docs/protocols/cognitive-events.md`, Wave 6 §3 and §16): what an actor
@@ -188,6 +191,7 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly waterLevels?: readonly WaterReading[];
   readonly elementCues?: readonly ElementCue[];
   readonly simulationTime: number;
   readonly spaceId: string;
@@ -277,13 +281,26 @@ function decodePerceived(
   exactKeys(
     input,
     ["simulationTime", "spaceId", "regionIds"],
-    detailLevel === "full" ? ["actorId", "actorIds", "targetId", "elementCues"] : ["recognizedId"],
+    detailLevel === "full"
+      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels"]
+      : ["recognizedId"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
   const actorIds =
     input.actorIds === undefined ? undefined : array(input.actorIds, `${path}.actorIds`, string);
   const targetId = optional(input, "targetId", string, path);
+  const waterLevels =
+    input.waterLevels === undefined
+      ? undefined
+      : array(input.waterLevels, `${path}.waterLevels`, (item, at) => {
+          const reading = record(item, at);
+          exactKeys(reading, ["level", "description"], [], at);
+          return freeze({
+            level: nonNegativeInteger(reading.level, `${at}.level`),
+            description: string(reading.description, `${at}.description`),
+          });
+        });
   const elementCues =
     input.elementCues === undefined
       ? undefined
@@ -298,6 +315,7 @@ function decodePerceived(
     ...(actorId === undefined ? {} : { actorId }),
     ...(actorIds === undefined ? {} : { actorIds }),
     ...(targetId === undefined ? {} : { targetId }),
+    ...(waterLevels && { waterLevels }),
     ...(elementCues && { elementCues }),
     ...(recognizedId === undefined ? {} : { recognizedId }),
   });
