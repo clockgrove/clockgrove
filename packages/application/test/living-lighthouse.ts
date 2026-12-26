@@ -222,8 +222,8 @@ export async function living(
           facts,
         },
         accountEvidence: ACCOUNT,
-        mayStop:async()=>privateWorld,
-        wallTime:()=>1000n,
+        mayStop: async () => privateWorld,
+        wallTime: () => 1000n,
         perception: { policyFor: async () => perception },
         behavior: {
           behaviorFor: async () => pack,

@@ -27,7 +27,11 @@ import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState, plainValue } from "../partition-state.js";
-import { playedClockPolicy, CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline-clock.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  playedClockPolicy,
+  transitionTimelineClockPolicy,
+} from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
@@ -237,19 +241,25 @@ export function withGames(
   const found = live ? live.head : after!.state;
   let dealt: Dealt | undefined;
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
-  let earned=0;
-  const bodies=live ? live.visitors : visitorsOf(found);
+  let earned = 0;
+  const bodies = live ? live.visitors : visitorsOf(found);
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
-      ...(gameMoves && {moves:gameMoves}),
-      ...(wallTime && {wallTime}),
-      present: who=>!bodies.body(who)?.steppedOut,
-      departed: (who,space)=>locked.visitorListeners?.some(one=>visitorKey(one)===visitorKey(who) && one.spaceId===space)===true &&
-        bodies.body(who)?.spaceId!==space && !bodies.body(who)?.steppedOut,
-      earnRound: length=>{earned=length;},
+      ...(gameMoves && { moves: gameMoves }),
+      ...(wallTime && { wallTime }),
+      present: (who) => !bodies.body(who)?.steppedOut,
+      departed: (who, space) =>
+        locked.visitorListeners?.some(
+          (one) => visitorKey(one) === visitorKey(who) && one.spaceId === space,
+        ) === true &&
+        bodies.body(who)?.spaceId !== space &&
+        !bodies.body(who)?.steppedOut,
+      earnRound: (length) => {
+        earned = length;
+      },
       thing,
       visitors,
       holds,
@@ -325,14 +335,17 @@ export function withGames(
           running.wallAnchor,
           wallTime?.(),
         )
-      : earned && running?.running && running.time==="play"
-        ? playedClockPolicy(running,(running.simulationAnchor>time?running.simulationAnchor:time)+BigInt(earned))
+      : earned && running?.running && running.time === "play"
+        ? playedClockPolicy(
+            running,
+            (running.simulationAnchor > time ? running.simulationAnchor : time) + BigInt(earned),
+          )
         : undefined;
   if (clockPolicy)
     add(
       CLOCK_POLICY_CHANGED,
       {
-        reason: games.over!==undefined?"PauseWorld":"game-round",
+        reason: games.over !== undefined ? "PauseWorld" : "game-round",
         previousVersion: running!.version.toString(),
         clockPolicy: encodeCanonicalNode(clockPolicy),
       },

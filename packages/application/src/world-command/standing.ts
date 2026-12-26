@@ -308,7 +308,7 @@ export function withStanding(
     after,
     state,
     events,
-    gameMoves:[step,...responses].flatMap(one=>one.gameMoves??[]),
+    gameMoves: [step, ...responses].flatMap((one) => one.gameMoves ?? []),
     privateResponses,
     // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
     ...([step, ...responses].some((act) => act.dispatches?.length) && {

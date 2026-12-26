@@ -26,7 +26,9 @@ import {
   type WorldEntity,
 } from "@clockgrove/domain";
 import { type GameMove, settleTurn, turnView } from "../game-turns.js";
+
 export type { GameMove } from "../game-turns.js";
+
 import type { VisitorFamily } from "../family.js";
 import { admission, choices, ownStart } from "../game-starts.js";
 
@@ -67,10 +69,10 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 /** The world as a game's conditions read it. */
 export interface GameWorld {
   readonly moves?: readonly GameMove[];
-  readonly present?: (who:GamePerson)=>boolean;
-  readonly departed?: (who:GamePerson, space:string)=>boolean;
-  readonly wallTime?: ()=>bigint;
-  readonly earnRound?: (lengthMs:number)=>void;
+  readonly present?: (who: GamePerson) => boolean;
+  readonly departed?: (who: GamePerson, space: string) => boolean;
+  readonly wallTime?: () => bigint;
+  readonly earnRound?: (lengthMs: number) => void;
   readonly time: bigint;
   readonly thing: (id: string) => WorldEntity | undefined;
   /** The visitors in the world, each where they stand. */
@@ -491,8 +493,8 @@ export function settleGames(
 
     if (game.turns?.leaveOnExit && game.space && world.departed)
       for (const player of stillPlaying(current()))
-        if (world.departed(player,game.space))
-          record({action:"game-give-up",gameId,...personOf(player)});
+        if (world.departed(player, game.space))
+          record({ action: "game-give-up", gameId, ...personOf(player) });
     for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
     const { since, players } = current();
     // One that started with the world waits for whoever comes.
@@ -512,8 +514,16 @@ export function settleGames(
     }
     if (since === undefined) continue;
     if (game.turns) {
-      const earned = settleTurn(game,current(),world.moves??[],world.present??(()=>true),world.wallTime,record);
-      if (earned && mayStop && declared.length===1 && game.start.on==="world") world.earnRound?.(earned);
+      const earned = settleTurn(
+        game,
+        current(),
+        world.moves ?? [],
+        world.present ?? (() => true),
+        world.wallTime,
+        record,
+      );
+      if (earned && mayStop && declared.length === 1 && game.start.on === "world")
+        world.earnRound?.(earned);
     }
     const holding = (condition: GameCondition) => {
       const open = current();
@@ -679,7 +689,7 @@ export function gamesView(
               }),
             })),
           }),
-          turn: turnView(game,open,person,nameOf),
+          turn: turnView(game, open, person, nameOf),
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
             ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
