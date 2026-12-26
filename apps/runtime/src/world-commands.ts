@@ -113,6 +113,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  returnBody,
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
@@ -1012,7 +1013,8 @@ export class PostgreSqlCommandOwner {
 
   /**
    * What every player is told of the world they are in: how its time moves, and the acts it has for
-   * them beside those a look lists. Someone who left is told too, and may do nothing.
+   * them beside those a look lists. Someone who left is told too, and may do nothing. One whose body
+   * stepped out of the world is told what is open once they are back, as their next act brings them.
    */
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor, watching } = await this.visitorRead(
@@ -1022,17 +1024,22 @@ export class PostgreSqlCommandOwner {
     const policy = await withClientTransaction(this.client, { authorization }, () =>
       readTimelineClockPolicy(this.client, visitor),
     );
+    const { principalId } = authorization;
+    const self = { ...visitor, principalId };
+    const stored = state.document.state;
+    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const current = steppedOut ? returnBody(stored, self) : stored;
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
     const world: ActsRead = {
       authorization,
       installed,
-      state: state.document.state,
+      state: current,
       visitor,
       roles: context.roles.map(String),
       timed: policy.time === "play",
       visitors: () => {
-        const placed = visitorsOf(state.document.state).all();
+        const placed = visitorsOf(current).all();
         here ??= visitorsWhoMay(this.client, authorization, visitor, placed).then((able) =>
           able.flatMap(({ spaceId, ...who }) => (spaceId ? [{ ...who, spaceId }] : [])),
         );
@@ -1043,6 +1050,8 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
+      // No act brings anyone back to a world its game's ending stopped.
+      ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : await openActs(world),
     };
   }

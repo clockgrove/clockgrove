@@ -192,6 +192,7 @@ it("plays one pack as a town and as a private world with the same tools", {
     time: "either",
     policy: ({ entities }) => ({
       notebook: true,
+      steppedOutBody: "out",
       games: [RAMBLE],
       holdings: [SHELLS],
       entities: entities.map((thing) => (thing.id === "beacon.desk" ? { ...thing, media } : thing)),
@@ -226,6 +227,27 @@ it("plays one pack as a town and as a private world with the same tools", {
   const word = { token, action: { kind: "sleep", allowSkip: true } };
   expect((await answered(call, "play_act", word, PLAY)).outcome.allowSkip).toBe(true);
   expect((await answered(call, "play_act", nap, PLAY)).outcome.waitingFor).toBeUndefined();
+
+  // One who only stepped out sees nothing, and may still do what brings them back.
+  const out = await answered(call, "play_leave", { token, stepOut: true }, PLAY);
+  expect(out.outcome).toMatchObject({ status: "committed" });
+  const kindsOf = (acts: { kind: string }[]) => acts.map(({ kind }) => kind);
+  expect(kindsOf(out.may.act)).toEqual(expect.arrayContaining(["say", "wait", "sleep", "stand"]));
+  for (const seen of ["look", "go", "whisper"]) expect(kindsOf(out.may.act)).not.toContain(seen);
+  expect(kindsOf((await answered(call, "play_games", { token }, PLAY)).may.act)).toContain("say");
+  const back = { token, action: { kind: "say", text: "Back." } };
+  const returned = await answered(call, "play_act", back, PLAY);
+  expect(returned).toMatchObject({
+    outcome: { status: "committed" },
+    look: { place: { id: HALL } },
+  });
+  expect(kindsOf(returned.may.act)).toContain("go");
+  // A friend steps them out as well, and one who leaves for good may do nothing.
+  const peer = { token: alone.token, peer: joined.personaId };
+  await answered(call, "play_leave", peer, PLAY);
+  expect(kindsOf((await answered(call, "play_games", { token }, PLAY)).may.act)).toContain("say");
+  await answered(call, "play_act", back, PLAY);
+  expect((await answered(call, "play_leave", { token }, PLAY)).may.act).toEqual([]);
 
   // Someone new gets their token before a start they could repeat, so a repeat is the same world.
   const nobody = await call("play_start", { key: "mine" });

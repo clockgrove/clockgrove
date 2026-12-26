@@ -2,7 +2,7 @@
 
 A game with [starts](../../world-pack-sdk/docs/game-starts.md) assigns one on
 `game-start` or invited `game-join`. For choice, send `startId` from the
-`startIds` in `shared_games` under `mayStart` or `invitations`. Otherwise omit it.
+`startIds` in `play_games` or `shared_games` under `mayStart` or `invitations`. Otherwise omit it.
 Once play begins only the reserved list applies. A refusal returns
 `start-unavailable` with the reason and leaves the invitation and stream intact.
 

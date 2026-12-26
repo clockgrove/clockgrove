@@ -3,6 +3,7 @@ import {
   decideGame,
   forgottenTables,
   type GameAction,
+  gameChoices,
   gameHint,
   gamesView,
   lookAsVisitor,
@@ -39,19 +40,29 @@ export const gamesLookFamily: LookFamily<"games"> = {
     const here = await visitors();
     const player = { ...visitor, principalId, roles, visitors: here };
     const may = (action: GameAction) => decideGame(declared, state.games, player, action).ok;
+    // Where players choose their start, there is an act for each start still open.
+    const enter = (
+      action: Extract<GameAction, { kind: "game-start" | "game-join" }>,
+      { startIds }: ReturnType<typeof gameChoices>,
+    ) => (startIds?.map((startId) => ({ ...action, startId })) ?? [action]).filter(may);
     return [
-      ...declared.flatMap(({ id: game }) =>
-        may({ kind: "game-start", game }) ? [{ kind: "game-start", game }] : [],
+      ...declared.flatMap((game) =>
+        enter({ kind: "game-start", game: game.id }, gameChoices(game)),
       ),
-      ...(state.games?.open ?? []).flatMap(({ gameId }) => [
-        ...(["game-join", "game-give-up", "game-agree"] as const).flatMap((kind) =>
-          may({ kind, gameId }) ? [{ kind, gameId }] : [],
-        ),
-        // Whom to invite is the player's to choose, when there is anyone they could.
-        ...(here.some(({ personaId }) => may({ kind: "game-invite", gameId, personaId }))
-          ? [{ kind: "game-invite", gameId }]
-          : []),
-      ]),
+      ...(state.games?.open ?? []).flatMap((open) => {
+        const { gameId } = open;
+        const game = declared.find(({ id }) => id === open.game);
+        return [
+          ...(game ? enter({ kind: "game-join", gameId }, gameChoices(game, open)) : []),
+          ...(["game-give-up", "game-agree"] as const).flatMap((kind) =>
+            may({ kind, gameId }) ? [{ kind, gameId }] : [],
+          ),
+          // Whom to invite is the player's to choose, when there is anyone they could.
+          ...(here.some(({ personaId }) => may({ kind: "game-invite", gameId, personaId }))
+            ? [{ kind: "game-invite", gameId }]
+            : []),
+        ];
+      }),
     ];
   },
   looks: [

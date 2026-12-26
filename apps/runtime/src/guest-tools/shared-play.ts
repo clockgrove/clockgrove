@@ -20,6 +20,7 @@ import {
   inOrder,
   namedParts,
 } from "./listed-families.js";
+import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
@@ -40,11 +41,6 @@ import {
 import { visitorTurn } from "./turn-content.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
-const lookActions = inOrder(
-  guestFamilies.flatMap(({ id, look }) =>
-    (look?.actions ?? []).map((actions) => [id, actions] as const),
-  ),
-);
 
 /** What a shared look answers. */
 type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
@@ -287,9 +283,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     });
     return {
       ...(Object.fromEntries(shown) as unknown as GuestLook),
-      actions: lookActions
-        .filter(([, { watching }]) => watching || seen.watching !== true)
-        .flatMap(([, { actions }]) => actions(seen)),
+      actions: lookActs(seen),
     };
   }
 

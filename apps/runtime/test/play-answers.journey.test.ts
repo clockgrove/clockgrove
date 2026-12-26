@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: A play_* answer keeps the act's outcome whatever the reads after it do, says how time moves while the
-//   world is still catching up, and offers only acts the world would take.
+//   world is still catching up, and offers the acts the world would take, trades without a plot too.
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
@@ -87,6 +87,68 @@ it("keeps an act's outcome when the world can't be read after it, and time while
     unobserved: { ok: false, error: "observation_failed" },
   });
   expect(done).not.toHaveProperty("may");
+});
+
+it("offers trades wherever the world has trading, though it has no plots", async () => {
+  const kinds = async (trading: object) => {
+    const world = {
+      authorization: { principalId: "guest:ada" },
+      visitor: { ...scope, personaId: "ada", worldMembershipId: "m" },
+      roles: [],
+      timed: false,
+      visitors: async () => [],
+      installed: { policy: { entities: [] } },
+      state: { simulationTime: 5n, entities: [], ...trading },
+    } as unknown as ActsRead;
+    const acts = (await openActs(world)).map(({ kind }) => kind);
+    return acts.filter((kind) => /^(?:trade|plot)-/u.test(kind));
+  };
+  const trades = ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"];
+  expect(await kinds({ trades: [] })).toEqual(trades);
+  expect(await kinds({})).toEqual([]);
+});
+
+it("offers a game whose players choose their start once for each start still open", async () => {
+  const ada = { principalId: "guest:ada", personaId: "ada", worldMembershipId: "m" };
+  const ben = { principalId: "guest:ben", personaId: "ben", worldMembershipId: "n" };
+  const starts = {
+    allocation: { by: "choice" },
+    initial: [{ id: "a" }, { id: "b" }],
+    late: { refuse: "The ferry has left." },
+  };
+  const game = { game: "ferry", gameId: "g", players: [{ ...ben, status: "playing" }] };
+  const world = {
+    authorization: { principalId: ada.principalId },
+    visitor: { ...scope, ...ada },
+    roles: [],
+    timed: false,
+    visitors: async () => [ben],
+    installed: {
+      policy: {
+        entities: [],
+        games: [
+          {
+            ...{ id: "ferry", players: { min: 2, max: 2 }, start: { on: "players" }, atOnce: 2 },
+            ...{ starts, endings: [] },
+          },
+        ],
+      },
+    },
+    state: {
+      simulationTime: 5n,
+      entities: [],
+      games: {
+        open: [{ ...game, invited: [ada], assignments: [{ by: ben, start: { id: "a" } }] }],
+        ended: [],
+      },
+    },
+  } as unknown as ActsRead;
+  const acts = (await openActs(world)).filter(({ kind }) => /^game-/u.test(kind));
+  expect(acts).toEqual([
+    { kind: "game-start", game: "ferry", startId: "a" },
+    { kind: "game-start", game: "ferry", startId: "b" },
+    { kind: "game-join", gameId: "g", startId: "b" },
+  ]);
 });
 
 it("offers a test of skill only once its game began, and a claim's renewal while a side has the thing", async () => {
