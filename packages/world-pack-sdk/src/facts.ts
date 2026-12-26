@@ -318,13 +318,23 @@ export interface FactSubject {
 export function checkFacts(
   record: readonly PlainFactRecord[],
   policy:
-    | { readonly entities: readonly Described[]; readonly spaces: readonly Described[] }
+    | {
+        readonly entities: readonly Described[];
+        readonly spaces: readonly Described[];
+        readonly carrying?: boolean;
+      }
     | undefined,
   kinds: ReadonlySet<string> = new Set(),
 ): FactSubject[] {
   const things = new Set(policy?.entities.map((entity) => entity.id));
   const places = new Set(policy?.spaces.map((space) => space.id));
   record.forEach((entry, index) => {
+    if (entry.fact === "propulsion" && !policy?.carrying)
+      fail(
+        "MALFORMED_SOURCE",
+        `manifest.facts[${index}].subject`,
+        "a carrier needs carrying enabled",
+      );
     const kind = factKind(entry.fact);
     const known =
       kind === "thing"

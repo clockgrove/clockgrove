@@ -112,7 +112,6 @@ async function road(propulsion: string) {
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
-  // What a character was born knowing is stored apart, so it is no part of what an act leaves.
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
   let state: WorldState = born;
   let acts = 0;
@@ -236,13 +235,11 @@ async function road(propulsion: string) {
       } as never,
     );
     // The journal alone gives the state the act left.
-    const told: WorldEvent[] = [];
     const replayed = append.events.reduce((at, event) => {
       if (changesWorld(event.type)) return replayVisitorEvent(at, event);
       const { kernelEvent } = (event.payload ?? {}) as { kernelEvent?: never };
       if (!kernelEvent) return at;
-      told.push(decodeCanonicalNode(kernelEvent) as WorldEvent);
-      return reduceWorldEvent(at, told.at(-1)!);
+      return reduceWorldEvent(at, decodeCanonicalNode(kernelEvent) as WorldEvent);
     }, state);
     if (append.state) {
       state = decodeStoredPartitionDocument(append.state).state;
@@ -250,10 +247,8 @@ async function road(propulsion: string) {
     }
     const result = append.stableResult as { refusal?: { code: string; reason: string } };
     return {
-      ...result,
       clock: append.clockPolicy,
       code: result.refusal?.code,
-      told,
       types: append.events.map((event) => event.type),
     };
   }

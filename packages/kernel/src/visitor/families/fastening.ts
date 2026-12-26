@@ -8,10 +8,17 @@ import {
   holdsFast,
   livingDoor,
   thingFasteningHold,
+  withFastenings,
 } from "../fastenings.js";
 import { type CarryingMap, visitorFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
-import { type MobilityState, visitorInventory } from "../possessions.js";
+import {
+  ceilingOf,
+  type InstalledMap,
+  type MobilityState,
+  resolve,
+  visitorInventory,
+} from "../possessions.js";
 import { type Here, resolveVisitorTarget, visitorInView } from "../reach.js";
 import { visitorItemById } from "../things.js";
 import { decideVisitorAction } from "../ways.js";
@@ -59,6 +66,10 @@ export function decideFastening(
   current: MobilityState,
   visitor: Here,
   action: FasteningAct,
+  authority?: {
+    readonly roles: readonly string[];
+    readonly spaceDefinitions: InstalledMap["spaceDefinitions"];
+  },
 ) {
   const { state, possessions } = current;
   const { spaceId, personaId } = visitor;
@@ -80,7 +91,8 @@ export function decideFastening(
     if (!found.ok) return found;
     const id = found.objectId;
     if (policy.carrying && visitorFact(policy, id, "propulsion")) {
-      const denied = consentDenial(policy, state, visitor, withInside(state, id));
+      const contents = new Set(withInside(state, id));
+      const denied = consentDenial(policy, state, visitor, contents);
       if (denied) return denied;
       if (!carries(id)) {
         const root = state.entities.find((e) => e.objectId === id);
@@ -96,6 +108,35 @@ export function decideFastening(
           state.fastenings?.braces.some((brace) => brace.objectId === id)
         )
           return no("unavailable", "Set the carrier down here before tipping it.");
+        if (!authority)
+          return no("policy-denied", "Cannot establish permission to tip the carrier.");
+        const map = withFastenings(
+          { ...policy, spaceDefinitions: authority.spaceDefinitions },
+          state,
+        );
+        if (
+          map.mobility?.ties?.some(
+            ({ objectId, to }) => contents.has(objectId) !== contents.has(to),
+          )
+        )
+          return no("fastened", "The carrier or its load is tied down.");
+        const moving = state.entities.filter((item) => contents.has(item.objectId));
+        if (
+          moving.some(
+            (item) =>
+              ceilingOf(map, item.archetypeId) === "anchored" ||
+              item.movement?.status === "active" ||
+              item.useCondition?.broken,
+          )
+        )
+          return no("unavailable", "The carrier or its load cannot be tipped.");
+        const { denial } = resolve(
+          map,
+          { ...visitor, roles: authority.roles },
+          { kind: "pickup", objectId: id },
+          moving,
+        );
+        if (denial) return no("policy-denied", denial);
         return {
           ok: true,
           change: { tipped: { objectId: id, spaceId, exit: target } },

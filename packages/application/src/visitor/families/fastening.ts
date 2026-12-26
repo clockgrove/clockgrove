@@ -141,6 +141,10 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       current,
       act,
       fastening,
+      {
+        roles: act.request.authorityDecision.inputs.roles,
+        spaceDefinitions: installed.spaceDefinitions ?? [],
+      },
     );
     if (!decision.ok) return refused(decision);
     const person = personaHolder(personaId);
