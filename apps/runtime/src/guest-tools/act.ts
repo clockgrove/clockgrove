@@ -4,7 +4,7 @@ import { observation } from "../first-moves.js";
 import { NO_FILE } from "../media-desk.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { findSensitiveText } from "../sensitive-text.js";
-import { type ShownFile, withFile } from "./opened-file.js";
+import { withFile } from "./opened-file.js";
 import { guestActions, lookThings } from "./private-play.js";
 import { defineGuestTool, type GuestToolContext } from "./registry.js";
 import {
@@ -194,36 +194,38 @@ function withoutWords(body: Fields, mediaId: unknown): Fields {
  * Asks what the player's app may open of the photo or recording an act just showed or played; the
  * file it can show goes to `shown`.
  */
-function opener(
+async function openPlay(
   call: GuestToolContext["call"],
   gameId: string,
   token: string,
   presents: string | undefined,
-  shown: ShownFile[],
+  body: Fields,
+  media: Fields,
 ) {
-  return async (body: Fields): Promise<Fields> => {
-    const media = message(body.media);
-    if (media === undefined) return body;
-    // A brought one is named by its item, so a repeat finds its own play after later acts too.
-    const thing = media.mediaId ?? media.objectId;
-    const play = {
-      method: "POST",
-      body: JSON.stringify({ version: 1, thing, presents, pass: media.pass }),
-    };
-    const response = await call(`/${gameId}/media/open`, token, play).catch(() => undefined);
-    const opened = message(await response?.json().catch(() => undefined));
-    // The act stands and its words are here, whatever became of the file.
-    const { kind: _kind, error: _error, ...may } = opened ?? { reason: NO_FILE };
-    const {
-      media: file,
-      shown: one,
-      gone = response?.status === 404,
-    } = await withFile(may, () => call(`/${gameId}/media/file`, token, play));
-    if (one) shown.push(one);
-    // Only that answer says whether this app may have the world's own asset.
-    const { assetId: _assetId, pass: _pass, ...played } = media;
-    const answered = { ...body, media: { ...played, ...file } };
-    return gone && media.mediaId !== undefined ? withoutWords(answered, media.mediaId) : answered;
+  // A brought one is named by its item, so a repeat finds its own play after later acts too.
+  const thing = media.mediaId ?? media.objectId;
+  const play = {
+    method: "POST",
+    body: JSON.stringify({ version: 1, thing, presents, pass: media.pass }),
+  };
+  const response = await call(`/${gameId}/media/open`, token, play).catch(() => undefined);
+  const opened = message(await response?.json().catch(() => undefined));
+  // The act stands and its words are here, whatever became of the file.
+  const { kind: _kind, error: _error, ...may } = opened ?? { reason: NO_FILE };
+  const {
+    media: file,
+    shown: one,
+    gone = response?.status === 404,
+  } = await withFile(may, () => call(`/${gameId}/media/file`, token, play));
+  // The desk gets the game answer without the opening pass or MCP file fields.
+  const { pass: _pass, ...gameMedia } = media;
+  const { assetId: _assetId, ...played } = gameMedia;
+  const redact = (value: Fields) =>
+    gone && media.mediaId !== undefined ? withoutWords(value, media.mediaId) : value;
+  return {
+    turn: redact({ ...body, media: gameMedia }),
+    presented: redact({ ...body, media: { ...played, ...file } }),
+    shown: one,
   };
 }
 
@@ -271,33 +273,27 @@ defineGuestTool({
           const result = await runAction(args);
           if (name !== "act" || !("structuredContent" in result) || !result.structuredContent)
             return result;
-          const extra = await turnContent(
-            shared,
-            gameId,
-            token,
-            presents,
-            result.structuredContent,
-          );
-          return { ...result, content: [...result.content, ...extra] };
+          const body = result.structuredContent;
+          const media = message(body.media);
+          const opened = media && (await openPlay(call, gameId, token, presents, body, media));
+          const extra = await turnContent(shared, gameId, token, presents, opened?.turn ?? body);
+          const reply = opened ? success(body, opened.presented) : result;
+          return {
+            ...reply,
+            content: [...reply.content, ...(opened?.shown ? [opened.shown] : []), ...extra],
+          };
         },
       );
 
       async function runAction(args: unknown) {
-        const { gameId, token, action, key, ticket, presents } = args as {
+        const { gameId, token, action, key, ticket } = args as {
           gameId: string;
           token: string;
           action: Record<string, string>;
           key?: string;
           ticket?: string;
-          presents?: string;
         };
 
-        const shown: ShownFile[] = [];
-        const pick = name === "act" ? opener(call, gameId, token, presents, shown) : asIs;
-        const played = async (response: Response) => {
-          const result = await answer(response, pick);
-          return { ...result, content: [...result.content, ...shown] };
-        };
         const post = {
           method: "POST",
           ...(ticket !== undefined && { headers: { [PERSONAL_DETAILS_HEADER]: ticket } }),
@@ -347,7 +343,7 @@ defineGuestTool({
           const first = new Response(JSON.stringify(taken.body), {
             status: Number(taken.status),
           });
-          return played(first);
+          return answer(first, asIs);
         };
         const kept = async (result: Result) =>
           id === undefined ? result : ((await repeated(id, result)) ?? result);
@@ -428,7 +424,7 @@ defineGuestTool({
             if (first !== undefined) return first;
           }
         }
-        return played(response);
+        return answer(response, asIs);
       }
     }
   },
