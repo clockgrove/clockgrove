@@ -30,6 +30,8 @@ effectiveAt}`, with optional `attributedTo`.
   `policy.utility...` or `state.scriptedCognition...`.
 - `scriptedCognitionDisagreement` names the first entry whose actor is unknown, retired or has no
   needs, or whose target is not an active food holder, water holder or shelter.
+- `scriptedAbout` leaves out entries about things that have gone: `withoutThing` and the joining of the
+  stored record, which stays as it was at birth, both use it.
 - Entries for dead actors (`lifecycle.status: "dead"`) remain recorded but are skipped, never refusing a kernel call.
 
 **Attribution.** `attributedTo` is an object id naming the actor the evidence came from.

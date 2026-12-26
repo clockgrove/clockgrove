@@ -19,6 +19,7 @@ import { type DamageAct, decideDamage, replayDamage } from "../src/visitor/damag
 import { decideVisitorAmount } from "../src/visitor/families/amounts.js";
 import { thingMass } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import { MADE_AMOUNTS_MAX, makeAmount } from "../src/world/amount-rules.js";
 import { floatingLevels } from "../src/world/waters.js";
 import { food, needs, RAIN, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { runChain } from "./environment.scenario.js";
@@ -40,7 +41,14 @@ const kind = (one: string, mass: number, material: string) => ({
 });
 const amounts: AmountsPolicy = {
   schemaVersion: 1,
-  kinds: [kind("cup", 500, "clay"), kind("stone", 1000, "granite"), kind("tray", 900, "oak")],
+  kinds: [
+    kind("cup", 500, "clay"),
+    kind("stone", 1000, "granite"),
+    kind("tray", 900, "oak"),
+    kind("bead", 2, "clay"),
+    kind("hammer", 3000, "iron"),
+    { ...kind("urn", 500, "clay"), archetypeId: "fixture.stockpile@1" },
+  ],
   recipes: [
     {
       id: "tray",
@@ -77,6 +85,7 @@ const map: InstalledMap = {
     ],
     archetypes: [
       { id: "fixture.object", mobility: "world" },
+      { id: "fixture.stockpile", mobility: "anchored" },
       { id: "reference.bowl", mobility: "world", container: { open: true } },
     ],
     acceptsGifts: [],
@@ -194,6 +203,81 @@ it("mends the pieces of a cup into one cup of its weight", async () => {
   });
 });
 
+it("mends a bead too light to part from its one sherd, but no sherd that is only a part", async () => {
+  const { find, hit, mend, weight } = await yard([made("bead", "bead", 1), made("cup", "cup", 1)]);
+  expect(hit("bead")[0]?.pieces).toEqual(["bead.piece-1"]);
+  expect(weight("bead.piece-1")).toBe(2);
+  expect(mend("bead.piece-1", "bead.piece-1")).toMatchObject([{ how: "mend", made: "bead" }]);
+  expect([find("bead.piece-1"), find("bead")?.resource]).toEqual([
+    undefined,
+    { kind: "bead", quantity: 1 },
+  ]);
+  expect(weight("bead")).toBe(2);
+  hit("cup");
+  expect(() => mend("cup.piece-1", "cup.piece-1")).toThrow("another piece");
+});
+
+it("puts what is fixed in place together on the ground, never in the hand", async () => {
+  const urn = made("urn", "urn", 1, { archetypeId: "fixture.stockpile@1" });
+  const { act, find, hit, mend } = await yard([urn]);
+  expect(() => act({ kind: "pickup", objectId: id("urn") })).toThrow("fixed in place");
+  const [first, ...rest] = hit("urn")[0]!.pieces!;
+  act({ kind: "pickup", objectId: first! });
+  const last = rest.pop()!;
+  for (const piece of rest) mend(first!, piece);
+  expect(() => mend(first!, last)).toThrow("put the pieces down first");
+  // Clay cracks when it is dropped, and is mended all the same.
+  act({ kind: "drop", objectId: first! });
+  mend(first!, last);
+  expect(find("urn")).toMatchObject({ resource: { kind: "urn", quantity: 1 } });
+});
+
+it("makes nothing more in a cup mended heavier, whose weight is of one", async () => {
+  const heavy = { damage: { cause: "before", step: "whole", mended: true, mass: 650 } } as const;
+  const { state } = await yard([
+    made("cup", "cup", 1, heavy),
+    made("sound", "cup", 1),
+    made("clay", "stone", 1),
+    thing("pot", 800, "clay", { resource: { kind: "food", quantity: 1 }, ...heavy }),
+  ]);
+  const uses = [{ kind: "stone", quantity: 1 }];
+  const recipes = ["cup", "food"].map((makes) => ({
+    id: makes,
+    name: makes,
+    uses,
+    makes: { kind: makes, quantity: 1 },
+  }));
+  const at = (key: string) => findEntity(state().entities, key)!;
+  const making = (recipeId: string, into: string) =>
+    makeAmount({ amounts: { ...amounts, recipes } } as never, state(), {
+      actorId: personaId,
+      recipeId,
+      times: 1,
+      sources: [at("clay")],
+      into: at(into),
+    });
+  expect(making("cup", "cup")).toMatchObject({ ok: false, path: "payload.intoObjectId" });
+  expect(making("cup", "sound")).toMatchObject({ ok: true });
+  // A mended pot only holds the food.
+  expect(making("food", "pot")).toMatchObject({ ok: true });
+});
+
+it("counts what one act has set apart against the most made things a world holds", async () => {
+  const strike = async (others: number) => {
+    const { act, hold, state } = await yard([
+      made("hammers", "hammer", 2, { damage: { cause: "before", uses: 19 } }),
+      made("trays", "tray", 2),
+      ...Array.from({ length: others }, (_, at) => made(`stone-${at}`, "stone", 1)),
+    ]);
+    hold("hammers");
+    // The blow sets a cracked tray apart, and the twentieth use a marked hammer.
+    act({ kind: "hit", toolId: id("hammers"), targetId: id("trays") });
+    return state().entities.filter((each) => each.made).length;
+  };
+  expect(await strike(MADE_AMOUNTS_MAX - 4)).toBe(MADE_AMOUNTS_MAX);
+  await expect(strike(MADE_AMOUNTS_MAX - 3)).rejects.toThrow("no room to set one apart");
+});
+
 it("breaks one cup of ten at a blow and cracks one at a lighter one", async () => {
   const { find, hit, names, state, weight } = await yard([made("cups", "cup", 10)]);
   expect(weight("cups")).toBe(5000);
@@ -295,6 +379,15 @@ it.each([
       starts: [[inside ? 2000 : 0, 0]],
       items: [near, spare],
       located: [inside ? "den" : null],
+      scripted: [target, spare.id].map((targetObjectId) => ({
+        ref: `scripted:belief:${targetObjectId}`,
+        kind: "belief",
+        actorId: "t-weather",
+        targetObjectId,
+        value: 5000,
+        // Later than the test runs, so it weighs in no choice here.
+        effectiveAt: 9_000_000,
+      })),
       utility: { ...WITH({}).utility, unitsPerSecond: 500n, perceptionRange: 9000n },
     } as never),
   );
@@ -315,6 +408,8 @@ it.each([
   expect(world.hit(target)).toMatchObject([{ objectId: target, to: "broken" }]);
   expect(actor(world.state()).selectedAction).toBeUndefined();
   expect(actor(world.state()).locationId).toBeUndefined();
+  // Nor does anything it was born believing name what has gone.
+  expect(world.state().scriptedCognition?.entries).toMatchObject([{ targetObjectId: spare.id }]);
   const after = runChain({ ...chosen, state: world.state() }, "again", 3500n);
   const again = after.events.find((event) => event.type === "routine.selected");
   expect(again?.payload).toMatchObject({ action: { targetObjectId: next } });

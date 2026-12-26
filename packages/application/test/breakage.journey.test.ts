@@ -169,12 +169,15 @@ it.each(["lift", "standing lift", "ask", "strike"])(
   async (kind) => {
     const lifting = kind === "lift" || kind === "standing lift";
     const objectId = kind === "strike" ? "beacon.glass" : "beacon.chair";
+    // The desk falls onto what stood under its post, where a character shelters.
+    const larder = "beacon.chest" as ObjectId;
     const world = await living(
       await chairSource(
         {
           visitors: { maximum: 2 },
           structure: [
-            { id: objectId, part: "post", bears: 30000 },
+            { id: larder, part: "post", bears: 100000 },
+            { id: objectId, part: "post", restsOn: [larder], bears: 30000 },
             { id: "beacon.desk", part: "panel", restsOn: [objectId], bears: 0 },
           ],
         },
@@ -185,6 +188,20 @@ it.each(["lift", "standing lift", "ask", "strike"])(
     );
     await world.join("ada");
     await world.join("bo");
+    const { pose } = world.thing(larder)!;
+    world.set((state) => ({
+      ...state,
+      weather: { rainIntensity: 10_000 },
+      entities: state.entities.map((thing) =>
+        thing.objectId === larder
+          ? { ...thing, shelter: { rainProtection: 10_000 } }
+          : thing.objectId === "beacon.master"
+            ? { ...thing, pose, locationId: larder, needs: { ...thing.needs!, wetness: 0 } }
+            : thing,
+      ),
+    }));
+    world.later(60_000n);
+    world.dwell(larder, "beacon.master");
     const ask = () =>
       world.act("ada", "visitor.commons", {
         action: { kind: "lift", objectId, personId: "visitor-person-2" },
@@ -222,6 +239,15 @@ it.each(["lift", "standing lift", "ask", "strike"])(
         (lifting ? "lift.raised" : kind === "ask" ? "visitor.mobility" : "visitor.use"),
     )!.eventId;
     expect(world.thing("beacon.desk")?.damage?.fallen).toBe(cause);
+    // What broke under it waits for nothing more, and whoever it covered was dry until then.
+    expect(world.thing(larder)).toBeUndefined();
+    expect(world.dwellers()).toEqual(["beacon.master"]);
+    const master = world.thing("beacon.master")!;
+    expect([master.locationId, master.needs?.wetness]).toEqual([undefined, 0]);
+    expect(master.needs?.integratedAt).toBe(world.now());
+    expect((await world.act("ada", "visitor.examine", { target: "beacon.desk" })).code).not.toBe(
+      "invalid-input",
+    );
     const notice = result.events.findLast((event) => event.type === "visitor.use");
     expect(notice?.causationId).toBe(cause);
     if (kind === "standing lift")

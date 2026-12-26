@@ -19,16 +19,18 @@ fact, is its units: `isAmount`. Anything else with a `resource` stores it.
 - Pieces never take the broken thing's own kind. The first takes its stores.
 - Structures and containers weigh every unit and store.
 - Each piece of a made thing records it as `whole`. `mend` one piece, not a heap, with another. Once
-  none is missing they are that thing again, at its weight.
+  none is missing they are that thing again, at its weight. A lone piece that weighs all of it is mended
+  with itself. What is `anchored` comes together only on the ground.
 
-[word-budget]: # (110)
+[word-budget]: # (140)
 
 ## Who chose it
 
-`withoutThing` clears each choice of the thing and each stay in it, and stops a walk to it. The
-character chooses at its next decision. A visitor act first settles the needs of whoever it uncovered.
+`withoutThing` clears each choice of the thing, each stay in it and each scripted belief about it, and
+stops a walk to it. The character chooses at its next decision. A visitor act, or what falls because of
+it, first settles the needs of whoever it uncovered.
 
-[word-budget]: # (45)
+[word-budget]: # (60)
 
 ## State and causes
 

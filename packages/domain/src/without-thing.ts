@@ -6,6 +6,7 @@ import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
 import { bracesAfter } from "./fastenings.js";
 import { withoutLiftsOf } from "./people.js";
 import { stoppedWalk } from "./spatial/reduce.js";
+import { scriptedAbout } from "./utility/utility.js";
 import type { WorldEntity, WorldState } from "./world.js";
 
 /**
@@ -32,7 +33,7 @@ export function withoutChoicesOf(state: WorldState, gone: ReadonlySet<string>): 
 /**
  * The state without the thing, whatever names it included: what it held takes its place, loose or in
  * the same container, and assets bound to it, its authored relationships and a claim on it go with it.
- * Whoever had chosen it, or sheltered in it, chooses anew.
+ * Whoever had chosen it, or sheltered in it, chooses anew, and no scripted belief is about it.
  */
 export function withoutThing(state: WorldState, objectId: ObjectId): WorldState {
   const holder = findEntity(state.entities, objectId)?.containment?.containerId;
@@ -53,6 +54,9 @@ export function withoutThing(state: WorldState, objectId: ObjectId): WorldState 
   return bracesAfter(state, {
     ...withoutLiftsOf(unclaimed, { objectId }),
     entities,
+    ...(state.scriptedCognition && {
+      scriptedCognition: scriptedAbout(state.scriptedCognition, (id) => id !== objectId),
+    }),
     ...(state.assetBindings && {
       assetBindings: state.assetBindings.filter(({ subjectId }) => subjectId !== objectId),
     }),

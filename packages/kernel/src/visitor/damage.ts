@@ -49,7 +49,13 @@ import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { consentDenial } from "./owning.js";
-import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "./possessions.js";
+import {
+  ceilingOf,
+  type InstalledMap,
+  type MobilityAction,
+  type MobilityState,
+  type Visitor,
+} from "./possessions.js";
 import { visitorInView, visitorTargetDenial } from "./reach.js";
 
 export type DamageAct =
@@ -255,9 +261,11 @@ function settleDamage(
     const count = whole
       ? world.entities.length + state.entities.length - current.state.entities.length
       : thingsInWorld(state);
+    const madeHere = (at: WorldState) => at.entities.filter((thing) => thing.made).length;
     return (
       count + gestatingCount(world) + more > WORLD_MAX_THINGS ||
-      (made && madeInWorld(world) >= MADE_AMOUNTS_MAX)
+      // What this act has made so far counts too.
+      (made && madeInWorld(world) + madeHere(state) - madeHere(current.state) >= MADE_AMOUNTS_MAX)
     );
   };
   /** One unit out of a group, which a blow or a mend meets alone. */
@@ -349,7 +357,10 @@ function settleDamage(
   }
 
   let mendedId: ObjectId | undefined;
-  /** Mends a piece of a made thing with another of it: once none is missing, they are that thing. */
+  /**
+   * Mends a piece of a made thing with another of it: once none is missing, they are that thing. A
+   * piece that is all of it, as of a thing too light to part, is that thing again by itself.
+   */
   function rejoin(target: WorldEntity, stuff: WorldEntity, mass: number) {
     const { objectId } = target;
     const whole = target.damage!.piece!.whole!;
@@ -357,9 +368,20 @@ function settleDamage(
       (t) => t !== target && t !== stuff && t.damage?.piece?.whole?.objectId === whole.objectId,
     );
     const complete = !missing && mass === whole.mass && !get(whole.objectId);
+    const alone = stuff === target;
+    if (alone && !complete)
+      return refuse("missing-piece", "Mend it with another piece of the same thing.");
     if (complete && children(state, objectId).length) return refuse("not-empty", "Empty it first.");
-    if (complete && crowded(-1, true))
+    if (complete && crowded(alone ? 0 : -1, true))
       return refuse("world-full", "There is no room to put it together.");
+    const held = possessions.find((p) => p.objectId === objectId);
+    // What is fixed in place comes together where it can stay, in no hands and no container.
+    if (
+      complete &&
+      (held || target.containment?.containerId) &&
+      ceilingOf(policy, whole.archetypeId) === "anchored"
+    )
+      return refuse("anchored", "It must stay where it is mended: put the pieces down first.");
     const change = {
       cause,
       personaId,
@@ -371,7 +393,7 @@ function settleDamage(
       by: stuff.objectId,
     } as const;
     affected.add(objectId);
-    const spent = remove(stuff.objectId);
+    const spent = alone ? undefined : remove(stuff.objectId);
     if (spent) return spent;
     if (!complete) {
       const damage = { ...target.damage, cause, step: "whole", mended: true, mass } as const;
@@ -385,7 +407,6 @@ function settleDamage(
     }
     const thing = madeWhole(policy, target, cause);
     const made = { ...change, made: thing.objectId };
-    const held = possessions.find((p) => p.objectId === objectId);
     state = claimsAfter(state, [made]);
     const gone = remove(objectId);
     if (gone) return gone;
@@ -398,7 +419,14 @@ function settleDamage(
 
   function use(action: Extract<DamageAct, { toolId: ObjectId }>) {
     const { targetId, toolId } = action;
-    const ids = [targetId, toolId, ...(action.kind === "mend" ? [action.materialId] : [])];
+    const piece = get(targetId)?.damage?.piece;
+    const itself =
+      action.kind === "mend" && action.materialId === targetId && !!piece?.whole && !piece.heap;
+    const ids = [
+      targetId,
+      toolId,
+      ...(action.kind === "mend" && !itself ? [action.materialId] : []),
+    ];
     if (new Set(ids).size !== ids.length) return refuse("same-object", "Choose different things.");
     const view = visitorInView(policy, current, visitor, spaceId);
     for (const id of ids) {
@@ -447,7 +475,7 @@ function settleDamage(
         Array.isArray(knows) ? knows : [],
       );
       if (denied) return refuse(denied.code, denied.reason);
-      const mass = struck.mass + material.mass;
+      const mass = itself ? struck.mass : struck.mass + material.mass;
       if (!Number.isSafeInteger(mass)) return refuse("too-much", "That would weigh too much.");
       if (sibling) {
         const refused = rejoin(target, stuff, mass);

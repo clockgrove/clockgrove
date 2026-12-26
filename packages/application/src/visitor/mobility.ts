@@ -339,21 +339,32 @@ export function settlingWhoLeft(act: VisitorAct, movement: Movement) {
 
 /**
  * What an act that broke something in `next` records besides: the needs of whoever it uncovered, up
- * to now by the cover they had, and the schedules without the dwells of what has gone.
+ * to now by the cover they had, and the schedules without the dwells of what has gone. `earlier` are
+ * the events the act caused before, which may have settled some of them.
  */
-export function settlingGone(act: VisitorAct, next: WorldState) {
+export function settlingGone(
+  act: VisitorAct,
+  next: WorldState,
+  earlier: ReturnType<typeof causedEvents> = [],
+) {
   const { behavior, state } = act;
+  const settled = new Set<string>(
+    earlier.flatMap((event) => (event.type === "needs.changed" ? [event.payload.objectId] : [])),
+  );
   const uncovered = new Set(
     state.entities.flatMap(({ locationId, objectId }) =>
-      locationId && !findEntity(next.entities, objectId)?.locationId ? [objectId] : [],
+      locationId && !settled.has(objectId) && !findEntity(next.entities, objectId)?.locationId
+        ? [objectId]
+        : [],
     ),
   );
-  const lifecycle = causedEvents(act, next, neededUntilNow(state, behavior.policy, uncovered));
+  const caused = causedEvents(act, next, neededUntilNow(state, behavior.policy, uncovered));
+  const lifecycle = [...earlier, ...caused];
   const { schedules } = act.locked.document;
   const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
   if (!lifecycle.length && !spent.size) return { changed: next };
   const remaining = schedules.filter(({ id }) => !spent.has(id));
-  return { changed: followed(next, lifecycle), lifecycle, remaining };
+  return { changed: followed(next, caused), lifecycle, remaining };
 }
 
 /** The world's refusal of a movement, with the evidence the journal keeps of it. */

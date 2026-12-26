@@ -420,7 +420,12 @@ it("breaks a made cup, and one of ten, into pieces that are no cup until mended 
     ...amounts,
     kinds: [...amounts.kinds, kind("cup", "cups", 500, { physics: clay })],
     recipes: [
-      { ...amounts.recipes[0]!, id: "cups", makes: { kind: "cup", quantity: 1 } },
+      {
+        ...amounts.recipes[0]!,
+        id: "cups",
+        uses: [{ kind: "log", quantity: 1 }],
+        makes: { kind: "cup", quantity: 1 },
+      },
       { ...amounts.recipes[0]!, id: "rack", uses: [{ kind: "cup", quantity: 1 }] },
     ],
   };
@@ -468,11 +473,17 @@ it("breaks a made cup, and one of ten, into pieces that are no cup until mended 
   const { made: ten } = await world.change("ada", {
     kind: "amount-make",
     recipeId: "cups",
-    times: 5,
+    times: 10,
   });
+  expect(total(world.state(), "cup")).toBe(10);
   await hit(ten);
-  expect(world.look()[ten]).toEqual(["cups", "A few cups."]);
-  expect(total(world.state(), "cup")).toBe(4);
+  // Nine stay together as the group they were.
+  expect(world.look()[ten]).toEqual(["cups", "Several cups."]);
+  expect(world.state().entities.find(({ objectId }) => objectId === ten)?.resource).toEqual({
+    kind: "cup",
+    quantity: 9,
+  });
+  expect(total(world.state(), "cup")).toBe(9);
   const broken = lying().filter(({ damage }) => damage?.piece);
   expect(broken.reduce((sum, { physics }) => sum + physics!.mass, 0)).toBe(500);
 });
