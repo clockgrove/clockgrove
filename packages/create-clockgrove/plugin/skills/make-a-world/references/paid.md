@@ -66,7 +66,7 @@
    the final dry-run and execution, or the command's equivalent `capUsd` run option. Preserve any
    lower existing cap; if it cannot cover the forecast, stop and reduce the request. Inspect the
    final WorkPlan: `capUsd` must not exceed the forecast amount the person will approve. For
-   `plan`/`apply`, set `capUsd` in the JSON file passed to `plan --run-options <file>` and verify
+   `plan`/`apply`, set `capUsd` in the JSON file passed to `assetgrove plan --run-options <file>` and verify
    the stored plan carries that cap into `apply`; do not merely edit a printed plan. Show this final capped plan and obtain the person's
    Assetgrove confirmation before executing that same request with the same cap. A confirmation
    alone does not lower `capUsd`. Never inherit the rounded world budget as the execution cap.

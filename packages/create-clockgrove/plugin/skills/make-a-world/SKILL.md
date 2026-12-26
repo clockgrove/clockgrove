@@ -21,7 +21,7 @@ it changes look consent and replaces the browser handoff.
    skill installation because `clockgrove` is private to the package.
 2. **Write the brief.** [Plan the play](#plan-runtime-capabilities) before writing
    `world-brief.yaml` from [the template](references/brief.yaml). Replace the name, pitch,
-   player, actors, landmarks and quest. Use unique IDs within `view.size`, with `wakes`
+   player, actors, landmarks and quest. Keep coordinates within `view.size`. Use unique IDs, with `wakes`
    naming actors and `cues` and `path.reaches` naming landmarks. Repair field errors from
    `clockgrove brief check --brief <file>`.
 3. **Choose a look.** Adapt [look.json](references/look.json) with a palette, perspective,
@@ -38,7 +38,7 @@ it changes look consent and replaces the browser handoff.
    Address only `ready.now` blockers or actual failures because first play needs no account,
    key, optional download or money.
 5. **Save the start.** In the new Git root run `node <skill>/scripts/session.mjs start`.
-   If a picture informed the look, immediately record `use pictures` and persist its local
+   If a picture informed the look, immediately run `node <skill>/scripts/session.mjs use pictures` and persist its local
    marks before any further image command. Keep the authored `look.json` and commit it with
    the record. For every edit, review the staged diff and commit only intended world files.
    Leave a clean tracked tree. Keep secrets, settings, personal terminal history and reference
@@ -78,7 +78,7 @@ arrow keys to walk to the lantern.” The port can change on each run.
 
 Before advising or changing anything, read the [session record and rules](references/session.md),
 saved play notes and [requests](references/requests.md). Start the session from the Git root.
-For each subsequent reply follow the session rules for recording use and offers. Plan again
+Run `node <skill>/scripts/session.mjs begin-reply` before each subsequent reply to clear the previous offer slot. Plan again
 before revising play. For a program that resumes guest games read [storytellers](references/storytellers.md).
 
 ## Plan runtime capabilities
@@ -95,13 +95,13 @@ which library in your working plan. Check licences. Keep the explanation to the 
 play terms. For each `unsupported` entry, explain right away what they
 can try instead. Keep both client roles as proposals in your plan. A scripted imitation
 would mislead the player, so leave the feature out. For explicit asks follow
-[capability requests](references/requests.md) once the world exists. An inference alone creates no request. These IDs are separate from session
-offers and never authorize spending.
+[capability requests](references/requests.md) once the world exists. An inference alone creates no request.
+These IDs are separate from session offers and never authorize spending.
 
 For each `declarations` entry, after scaffolding and before sharing the URL, or when editing
 an existing world, satisfy its requirements and author its component in `pack/` using the
-pinned SDK. Reuse existing declarations. Keep libraries out of pack data. Clients simulate and
-draw each frame. Only consequential outcomes with their causes go through typed world actions.
+pinned SDK. Reuse existing declarations. Keep libraries out of pack data because clients simulate
+and draw each frame. Only consequential outcomes with their causes go through typed world actions.
 If a requirement or component is unavailable, report the gap and leave that feature out.
 Check the resulting declarations against the plan, run `npm run check` in the world after
 changes and commit the verified edits before claiming success.

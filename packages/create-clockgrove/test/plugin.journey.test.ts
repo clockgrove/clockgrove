@@ -161,6 +161,12 @@ it("packed plugin installs each harness layout with real bundled tools and prese
         .map((line) => `\`${line}\``)
         .join("\n"),
     );
+    // Every command line must start with a prerequisite, a package bin or the private wrapper.
+    const executables = ["node", "npm", "git", "cd", "clockgrove", ...Object.keys(manifest.bin)];
+    for (const [, name] of examples.matchAll(/`([\w-]+) [^`]+`/gu)) {
+      if (name === "offer-trigger") continue; // session helper syntax
+      expect(executables).toContain(name);
+    }
     for (const [, script] of examples.matchAll(/`node \.clockgrove\/([\w-]+\.mjs)/gu))
       await access(path.join(installed, "templates", script!));
     for (const [, span] of examples.matchAll(/`(?:npx )?assetgrove\s([^`]+)`/gu)) {

@@ -1,11 +1,10 @@
 # Session contract
 
-The world owns `.clockgrove/make-a-world.json`, committed alongside its brief. Read it at
-every session start. Only the bundled `scripts/session.mjs` writes it, invoked serially by the
-active assistant. Never hand-edit, fabricate or replace the record with another tool or script.
-There are no background tasks, timers or retries. A session start is an explicit foreground operation. Repair malformed records from Git with the person because resetting them loses offer history. Git retains history;
-the current record has six offers, not an ever-growing transcript. Keep personal notes in
-world-local files; never put provider keys or reference bytes in this record.
+At session start read `.clockgrove/make-a-world.json` in the world. Only the bundled
+helper writes it. Run one writer at a time so concurrent replies cannot lose a count.
+Repair malformed records from Git with the person because resetting them loses offer
+history. Keep personal notes in world-local files and keys and reference bytes out of
+the record. No background jobs or retries.
 
 `scripts/session.mjs` runs from the world's Git root:
 
@@ -18,16 +17,13 @@ node <skill>/scripts/session.mjs offer-trigger placeholder-art
 node <skill>/scripts/session.mjs read
 ```
 
-`start` creates a missing record or increments `session` and `reply`; `begin-reply` increments
-`reply` and clears the offer slot. `read` does not write. `offer` records the presentation before
-you give it. Run it in the same turn as that reply, then deliver exactly that offer. Never
-present an offer in prose without a successful matching `offer` command in that turn. If it
-fails, omit the offer. A failed operation writes nothing. `use` marks actual use, including when explicitly requested without an offer.
-Run `use` in the turn that uses the capability. When a supplied picture informs the create
-look, run `use pictures` immediately after `start`, before the create reply: `pictures.used`
-becomes true while its presentation count remains zero. This applies even without a prior offer.
-Never offer an already used capability at its trigger or as a reminder; answer explicit requests
-directly instead. Commit mutations immediately; never call `start` to manufacture another reminder.
+`start` creates a missing record or increments `session` and `reply`. Use `read` to
+inspect it without advancing either counter. Commit each mutation in its turn.
+
+Run `offer` before presenting an offer in the same reply. Give exactly the recorded
+offer on success and omit it on failure so the record stays accurate. Failed operations
+write nothing. Run `use` in the turn a capability succeeds, even on a direct request
+without an offer. Answer direct requests regardless of past offers.
 
 ```json
 {
@@ -54,7 +50,6 @@ placeholder-replacement reply, then present its returned offer without beginning
 An offer is ignored when the person moves on without using it. Each identity gets one initial
 presentation and one reminder at the next occurrence of the same kind of trigger, even in the
 same session; then no more unsolicited presentations. A used capability gets no reminder.
-Explicit questions are always welcome.
 The other trigger kinds also recur: another placeholder replacement, missing-sound request,
 backup need or multi-step change can trigger the one reminder. Merely beginning another reply
 or session does not trigger a reminder; wait for the person to move on and that kind of event
@@ -82,7 +77,7 @@ the person's description only with their agreement. Never claim to have seen it.
 
 When ownership is uncertain, treat a picture as not owned. Say: “I can see it and measure it
 locally; it will never be sent to the image model.” Keep retained source images under ignored
-`reference-images/`. Use `look sample --segment none` for every reference measurement so sampling never writes
+`reference-images/`. Use `--segment none` for every reference measurement so sampling never writes
 mask or preview derivatives beside the source. Use the source suffix `#use=local` on every measurement and anchor input;
 that suffix protects only the current command, not future reads of the retained file.
 
