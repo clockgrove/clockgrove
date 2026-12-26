@@ -74,3 +74,19 @@ export type ElementChange =
       /** A liquid soaks in; grain lies where it fell. */
       readonly soaked: boolean;
     };
+
+/** Compiled at genesis. Only the changing readings travel in interval events. */
+export interface WorldElements extends Elements {
+  readonly integratedAt: bigint;
+  readonly fire: boolean;
+  readonly fuels: readonly {
+    readonly id: string;
+    readonly material?: ElementClass;
+    readonly capacity?: number;
+    readonly sealed: readonly ("wetness" | "heat" | "contents")[];
+    readonly unburnable: boolean;
+    readonly declared: boolean;
+  }[];
+  readonly covered: readonly string[];
+  readonly water: readonly (readonly [string, string])[];
+}

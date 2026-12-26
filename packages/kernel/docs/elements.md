@@ -26,3 +26,17 @@ Rain and immersion quench unsealed fires before heat spreads. A surviving fire h
 waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two
 and three intervals, following the turn game's relative fuel lifetimes. The result lists ash,
 mass lost and any spilled contents. The caller owns placement, authorization and journal writes.
+
+## Living worlds
+
+Genesis compiles manifest facts and element classes for non-character objects. The visitor
+policy's explicit `game.fire` enables combustion. The physical header keeps the resulting
+rules, current readings and last integrated time. A timed load includes those things and their
+containers. At each deadline, after weather and before decisions, a single `elements.changed`
+event records the new readings, spills and changes. The event advances the integration time
+even when the readings are steady. Replay needs no pack lookup.
+
+A carried fire uses the carrier's holder key when it has no setter. In a shared world each
+interval checks the setter and carrier against current ownership, including inherited claims,
+permissions and open rooms. An anonymous flame has nobody's permission. A protected source
+cannot spread or burn down while permission is withheld. Water can still extinguish it.

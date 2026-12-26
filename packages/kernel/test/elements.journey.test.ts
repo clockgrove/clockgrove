@@ -2,9 +2,10 @@
 // test-seconds: 1
 // test-claim: World weather wets, freezes and dries fuel. A hold lights it, time spreads fire and a pour quenches it without spending another interval.
 
+import { createWorldState, reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { type ElementWorld, elementRules } from "../src/elements.js";
-import { actOnElements, advanceElements } from "../src/world/elements.js";
+import { actOnElements, advanceElements, initialWorldElements } from "../src/world/elements.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 
 it("world intervals wet, freeze, dry and spread while a hold and a pour act immediately", async () => {
@@ -134,4 +135,118 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
     changes: [{ kind: "put-out", objectId: "rag", by: "rain" }],
   });
   expect(before.things.stick).toEqual({ wetness: "soaked", heat: "charred" });
+});
+
+it("journals the same exposure across bounded pauses and weather boundaries", async () => {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [["rag", null]],
+    phases: [["day", 0, "bright"]],
+    segments: [
+      [2000, 10000, "freezing"],
+      [22000, 0, "mild"],
+    ],
+  });
+  const { needs: _, ...rag } = base.state.entities[0]!;
+  const elements = initialWorldElements(
+    {
+      entities: [{ id: "rag" }],
+      elementClasses: [{ material: "linen", class: "cloth" }],
+      facts: [
+        { subject: "rag", fact: "material", value: "linen", status: "confirmed" },
+        { subject: "zone", fact: "sky", value: "sun", status: "confirmed" },
+      ],
+    },
+    0n,
+  )!;
+  const start = {
+    ...base,
+    state: createWorldState({ ...base.state, entities: [rag], elements }),
+    schedules: [],
+  };
+  const full = runChain(start, "elements", 4000n);
+  const split = runChain(start, "split", 4000n, 8, 2);
+  expect(split.incomplete).toBeGreaterThan(0);
+  expect(split.world.state).toEqual(full.world.state);
+  expect(split.events.reduce(reduceWorldEvent, start.state)).toEqual(full.world.state);
+  expect(
+    full.events.flatMap((e) =>
+      e.type === "elements.changed" ? [[e.simulationTime, e.payload.things.rag]] : [],
+    ),
+  ).toEqual([
+    [1000n, { wetness: "soaked", heat: "frozen" }],
+    [2000n, { wetness: "damp", heat: "cold" }],
+    [3000n, { wetness: "dry", heat: "warm" }],
+    [4000n, { wetness: "dry", heat: "warm" }],
+  ]);
+});
+
+it("checks the current owner's permission again before spread and burnout", async () => {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [
+      ["rag", null],
+      ["stick", null],
+    ],
+    segments: [[24000, 0, "mild"]],
+  });
+  const visitors = ["one", "two"].map((id) => ({
+    principalId: id,
+    worldMembershipId: id,
+    personaId: id,
+    spaceId: "zone",
+    placedBy: id,
+    turn: 1,
+    discoveries: [],
+    crossings: [],
+  }));
+  const carrier = { kind: "persona", personaId: "one" };
+  const owner = { kind: "persona", personaId: "two" };
+  const elements = initialWorldElements(
+    {
+      game: { fire: true },
+      entities: [{ id: "rag" }, { id: "stick" }],
+      elementClasses: [{ material: "linen", class: "cloth" }],
+      facts: [
+        ...["rag", "stick"].map((subject) => ({
+          subject,
+          fact: "material",
+          value: "linen",
+          status: "confirmed",
+        })),
+        { subject: "rag", fact: "heat", value: "burning", status: "confirmed" },
+      ],
+    },
+    0n,
+  )!;
+  const world = (allow: boolean) => ({
+    ...base,
+    schedules: [],
+    state: createWorldState({
+      ...base.state,
+      elements,
+      visitors,
+      entities: base.state.entities.map(({ needs: _, ...thing }) => ({
+        ...thing,
+        heldBy: carrier,
+        ...(thing.objectId === "stick" && {
+          ownership: { owner, by: "claim", since: 0n, ...(allow && { allows: [carrier] }) },
+        }),
+      })),
+    } as unknown as WorldState),
+  });
+  const blocked = runChain(world(false), "without", 1000n);
+  expect(blocked.world.state.elements?.things.stick?.heat).toBe("cold");
+  const lit = runChain(world(true), "with", 1000n).world;
+  expect(lit.state.elements?.things.stick).toMatchObject({
+    heat: "burning",
+    by: "persona:one",
+    burnt: 0,
+  });
+  const revoked = {
+    ...lit,
+    state: createWorldState({ ...lit.state, entities: world(false).state.entities }),
+  };
+  expect(runChain(revoked, "revoked", 3000n).world.state.elements?.things.stick?.burnt).toBe(0);
+  expect(runChain(lit, "burn", 3000n).world.state.elements?.things.stick?.ash).toBe(true);
 });
