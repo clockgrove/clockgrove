@@ -22,7 +22,7 @@ import {
   stepOn,
   wearSteps,
 } from "../breakage.js";
-import { perceiveVisitorDeed } from "../cognition/fold.js";
+import { type PerceiveOptions, perceiveVisitorDeed } from "../cognition/fold.js";
 import { fullerObservations, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { landing, lossesOf, nextFall, settlingOrder } from "../structures.js";
 import { thingsInWorld } from "../world/executing.js";
@@ -493,6 +493,7 @@ export function perceiveDamage(
   policy: WorldPerceptionPolicy,
   change: DamageChange,
   source: { eventId: string; commandId: string; type: "visitor.use" | "visitor.mobility" },
+  options: PerceiveOptions = {},
 ) {
   if (change.to !== "broken" && change.to !== "fallen") return [];
   const observe = (at: WorldState, spaceId: SpaceId) =>
@@ -512,6 +513,7 @@ export function perceiveDamage(
         deeds: [],
       },
       policy,
+      options,
     );
   const prior = { ...before, revision: state.revision };
   if (change.to === "broken") return observe(prior, change.spaceId);

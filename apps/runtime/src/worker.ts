@@ -5,6 +5,7 @@ import {
   CanonicalNodeError,
   commonsReceipt,
   computePayloadHash,
+  damageReceipt,
   decodeVisitorTransition,
   encodeCanonicalNode,
   examinedReceipt,
@@ -2084,19 +2085,12 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
         // Physical observations may follow any act. Their source and prior pose are private.
-        if ("notice" in (event.payload as object)) {
-          const payload = {};
-          return {
-            ...event,
-            policyVersions: {},
-            payload,
-            payloadHash: computePayloadHash(payload),
-          };
-        }
+        if ("notice" in (event.payload as object)) return damageReceipt(event);
         if ("damage" in (event.payload as object)) {
           const { action } = command.payload as {
-            action: { kind: string; toolId: string; targetId: string; materialId?: string };
+            action?: { kind: string; toolId: string; targetId: string; materialId?: string };
           };
+          if (!action) return damageReceipt(event);
           const { kind, toolId, targetId, materialId } = action;
           const payload = {
             kind,

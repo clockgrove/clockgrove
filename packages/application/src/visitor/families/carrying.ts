@@ -3,6 +3,7 @@ import { findEntity, personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
+import { damageReceipt } from "../damage.js";
 import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -110,6 +111,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
   // For every family that records a move.
+  receipt: damageReceipt,
   recover: recoverActs,
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {

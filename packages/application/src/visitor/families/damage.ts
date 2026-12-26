@@ -15,6 +15,7 @@ import {
   beforeDamage,
   type DamageNotice,
   damageNotices,
+  damageReceipt,
   recordedDamage,
 } from "../damage.js";
 import { VISITOR_USE } from "../events.js";
@@ -25,7 +26,7 @@ import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
-export { beforeDamage, type DamageNotice } from "../damage.js";
+export { beforeDamage, type DamageNotice, damageReceipt } from "../damage.js";
 
 type Strike = Extract<DamageAct, { toolId: ObjectId }>;
 declare module "../family.js" {
@@ -46,6 +47,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
   commands: [VISITOR_USE],
   events: [VISITOR_USE],
   perceived: true,
+  receipt: damageReceipt,
   decode({ payload }) {
     const { confirmCommandId: _, ...rest } = payload;
     if (!holdsOnly(rest, "action")) return;
@@ -180,12 +182,20 @@ export const damageFamily: VisitorFamily<"damage"> = {
   recover(event) {
     const { damage, notice } = event.payload as Recorded;
     if (notice)
-      return (state, policy) =>
-        perceiveDamage(beforeDamage(state, notice), state, notice, policy, notice.change, {
-          type: VISITOR_USE,
-          eventId: event.eventId,
-          commandId: event.commandId,
-        });
+      return (state, policy, options) =>
+        perceiveDamage(
+          beforeDamage(state, notice),
+          state,
+          notice,
+          policy,
+          notice.change,
+          {
+            type: VISITOR_USE,
+            eventId: event.eventId,
+            commandId: event.commandId,
+          },
+          options,
+        );
     if (damage) return () => [];
     return undefined;
   },

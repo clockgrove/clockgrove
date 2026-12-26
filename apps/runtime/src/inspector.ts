@@ -898,6 +898,7 @@ export async function publicRecordedWhy(
     (event) =>
       event.type === "visitor.use" &&
       event.privacyClass === "public_scene" &&
+      "use" in (event.payload as object) &&
       !("notice" in (event.payload as object)) &&
       !("damage" in (event.payload as object)),
   );
