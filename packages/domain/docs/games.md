@@ -18,8 +18,9 @@ carried across games, and `over`, the game whose ending stopped the world. A tab
 no longer among the 64 is found in the journal by its `key`, the hash of its game and players, when its
 players end or read their next game.
 
-A player is a person: a principal, their membership and their persona, since several people may use one
-persona. What a persona holds in hand counts for each of them.
+Visitors play as principal, membership and persona. A shared persona's hand counts for each
+visitor using it. A [character seat](game-turns.md#character-seats) uses the actor id and
+game-only identity fields.
 
 Each game change is a `visitor.commons` event whose `fact` has an action, and `applyGameFact`
 replays it without the pack. An ending holds each player's result (`win`, `loss` or `neither`) and score,

@@ -222,15 +222,19 @@ export function utilityDriver(
 ): UtilityDriver | undefined {
   const choice = worldModelGateway(keys);
   if (!choice.key && !adapter) return undefined;
+  let configured: ReturnType<typeof actorModelConfiguration> | undefined;
+  function configuration() {
+    try {
+      return (configured ??= actorModelConfiguration(keys.WORLD_MODEL_CONFIG));
+    } catch {
+      return undefined;
+    }
+  }
   const character: NonNullable<UtilityDriver["character"]> =
     (scope, admit) => (actorId, commandId, name, remaining) => {
-      let configured: ReturnType<typeof actorModelConfiguration>;
-      try {
-        configured = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
-      } catch {
-        return undefined;
-      }
-      const route = aliasesThroughGateway(configured.aliases, choice.name).find(
+      const config = configuration();
+      if (!config) return undefined;
+      const route = aliasesThroughGateway(config.aliases, choice.name).find(
         (entry) => entry.alias === name,
       )?.routes[0];
       if (!name || route?.provider !== choice.provider || route.credential !== choice.credential)
@@ -264,7 +268,7 @@ export function utilityDriver(
       );
     };
   const driver: UtilityDriver = (scope, admit) => (policy) => {
-    if (!policy.decisionPoints) return undefined;
+    if (!policy.decisionPoints || !configuration()) return undefined;
     const select = character(scope, admit);
     return liveUtilityRun(policy, (subject, remaining) => {
       const name = policy.decisionPoints?.points.find(

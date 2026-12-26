@@ -18,7 +18,7 @@ it("waits for the player before the pilot agrees by fallback", async ({ onTestFi
           name: "Table",
           about: "Take the hammer.",
           start: { on: "world" },
-          players: { min: 2, max: 2 },
+          players: { min: 1, max: 2 },
           turns: {
             acts: ["take", "game-agree"],
             pieces: ["beacon.hammer"],
@@ -72,4 +72,8 @@ it("waits for the player before the pilot agrees by fallback", async ({ onTestFi
   const after = await game();
   expect(after.turn.id).toBe("talk");
   expect(after.players[1]).toMatchObject({ agrees: true, you: false });
+  await call("shared_commons", { token, kind: "game-give-up", gameId: opened.id });
+  expect((await call("shared_games", { token })).value.ended[0]).toMatchObject({
+    ending: "abandoned",
+  });
 });

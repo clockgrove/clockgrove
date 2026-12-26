@@ -536,6 +536,11 @@ export function settleGames(
       end(game, current(), GAVE_UP, game.givingUp, ({ status }) => status === "gave-up");
       continue;
     }
+    // A clock tick must never play an unattended table against itself.
+    if (characters.length && playing.every(character)) {
+      end(game, current(), ABANDONED, unfinished(game), () => false);
+      continue;
+    }
     if (playing.every(({ agrees }) => agrees)) {
       end(game, current(), AGREED, game.agreeing, () => true);
       continue;
