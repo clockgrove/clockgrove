@@ -85,8 +85,27 @@ export interface PersonalDetailsChallenge {
   readonly correction: string;
 }
 
+/**
+ * The act waits for an earlier one of the visitor's to end. It keeps its place and is done once,
+ * though nobody asks again; the same command again says how it stands, and so do a look's `acts`.
+ */
+export interface VisitorWaiting {
+  readonly status: "waiting";
+  readonly commandId: CommandId;
+  /** The kind of act that waits. */
+  readonly act: string;
+  /** What still keeps them busy, and until when in simulation ms. */
+  readonly doing?: Readonly<{ act: string | null; until: string; someoneElse?: true }>;
+  /** How many of their acts are done before it. */
+  readonly ahead: number;
+  readonly startsAt: string;
+  /** How soon that is, as things stand; absent while the world's clock is stopped. */
+  readonly startsInMs?: number;
+}
+
 export type VisitorCommandResult =
   | VisitorReceipt
+  | VisitorWaiting
   | Readonly<{
       status: "refused";
       refusal: VisitorRefusal;
@@ -165,6 +184,27 @@ export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
   return { code, reason: string(refusal.reason, "reason") };
 }
 
+function decodeWaiting(commandId: CommandId, value: Record<string, unknown>): VisitorWaiting {
+  const doing = value.doing === undefined ? undefined : record(value.doing, "doing");
+  return {
+    status: "waiting",
+    commandId,
+    act: string(value.act, "act"),
+    ...(doing && {
+      doing: {
+        act: doing.act === null ? null : string(doing.act, "doing.act"),
+        until: decimal(doing.until, "doing.until"),
+        ...(doing.someoneElse === true && { someoneElse: true }),
+      },
+    }),
+    ahead: nonNegativeInteger(value.ahead, "ahead"),
+    startsAt: decimal(value.startsAt, "startsAt"),
+    ...(value.startsInMs !== undefined && {
+      startsInMs: nonNegativeInteger(value.startsInMs, "startsInMs"),
+    }),
+  };
+}
+
 /** Decode a canonical command response, optionally binding it to the submitted request. */
 export function decodeVisitorCommandResult(
   body: unknown,
@@ -211,6 +251,12 @@ export function decodeVisitorCommandResult(
       ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
     };
   }
+  if (
+    result.outcome === "waiting" &&
+    value.status === "waiting" &&
+    (httpStatus === undefined || httpStatus === 202)
+  )
+    return decodeWaiting(commandId, value);
   if (result.outcome === "rejected") {
     if (value.status === "refused" && (httpStatus === undefined || httpStatus === 409))
       return { status: "refused", refusal: decodeVisitorRefusal(value.refusal) };

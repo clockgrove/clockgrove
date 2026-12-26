@@ -23,7 +23,8 @@ export async function join(shared: SharedPlay, resume?: string, allowSkip?: bool
       "join",
       allowSkip === undefined ? {} : { allowSkip },
     );
-    if (joined.status !== "committed")
+    // Back while an act they gave before still runs, they join once it ends.
+    if (joined.status !== "committed" && joined.status !== "waiting")
       throw new SharedRefusal({
         ok: false,
         status: 409,

@@ -143,6 +143,57 @@ function commandRefusal(body: unknown): Fields | undefined {
   };
 }
 
+/** What a committed command says of its act; one whose `status` is refused is the whole answer. */
+function committedOutcome(value: Fields, events: readonly Fields[]): Fields {
+  const said: Fields = Object.assign(
+    {},
+    ...guestFamilies.map((family) => family.answered?.({ value, events, plain })),
+  );
+  return said.status === "refused"
+    ? said
+    : {
+        status: "committed",
+        placeId: value.visitorSpaceId,
+        ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+        ...said,
+      };
+}
+
+/** An act that waits for an earlier one of the player's, in words and as data. */
+function waitingOutcome(id: unknown, { status: _status, ...waiting }: Fields): Fields {
+  const { act, someoneElse } = message(waiting.doing) ?? {};
+  const doing = typeof act === "string" ? ` (${act.replaceAll("-", " ")})` : "";
+  const busy = someoneElse
+    ? `Someone this is done with is still busy${doing}.`
+    : `You are still busy with an earlier act${doing}.`;
+  const { startsInMs: wait } = waiting;
+  const when =
+    typeof wait === "number"
+      ? `can start in about ${Math.max(1, Math.ceil(wait / 1000))} seconds`
+      : "can start once time runs here again";
+  return {
+    status: "waiting",
+    id,
+    ...waiting,
+    text: `${busy} This waits its turn and ${when}. It will be done then, once, without asking again; \`acts\` in a later look or wait says how it turned out.`,
+  };
+}
+
+/** One of a look's `acts`, told as its call would have been had it not waited. */
+function lookedAct({ commandId: id, act, status, value, events, ...rest }: Fields): Fields {
+  if (status === "committed")
+    return { id, act, ...committedOutcome(message(value) ?? {}, list(events)) };
+  if (status !== "refused") return { id, act, status, ...rest };
+  return {
+    id,
+    act,
+    status,
+    code: rest.code,
+    reason: plain(rest.code, rest.reason),
+    ...(rest.code === "confirmation-required" && { confirm: id }),
+  };
+}
+
 /** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
 const COMMAND_ATTEMPTS = 3;
 /** How long an act waits for a world that is catching up before it answers `pending`. Decision: well inside a client's usual minute. */
@@ -269,7 +320,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   async function lookAt(token: string, scope: Fields, placeId?: string): Promise<SharedLook> {
-    const seen = await observe("/v1/runtime/visitors/look", token, scope);
+    const looked = await observe("/v1/runtime/visitors/look", token, scope);
+    const seen = Array.isArray(looked.acts)
+      ? { ...looked, acts: list(looked.acts).map(lookedAct) }
+      : looked;
     if (placeId !== undefined && placeId !== seen.spaceId)
       throw new SharedRefusal({
         ok: false,
@@ -355,21 +409,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
-    if (value?.status === "committed") {
-      const committed = { value, events: list(result?.events), plain };
-      const said: Fields = Object.assign(
-        {},
-        ...guestFamilies.map((family) => family.answered?.(committed)),
-      );
-      return said.status === "refused"
-        ? said
-        : {
-            status: "committed",
-            placeId: value.visitorSpaceId,
-            ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
-            ...said,
-          };
-    }
+    if (value?.status === "committed") return committedOutcome(value, list(result?.events));
+    if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
     if (declined) return declined;
     if (message(body)?.error === "place_overloaded" && !uncertain) {
@@ -459,7 +500,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged. Words
     // that can be erased are never kept, so after those the marker stays.
     if (
-      outcome.status === "committed" &&
+      (outcome.status === "committed" || outcome.status === "waiting") &&
       claimed.bytes === bytes &&
       withheldBytes(bytes) &&
       !guestCommands.get(type)?.erasable?.(outcome)
@@ -683,8 +724,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       await step({ step: "release", holder }).catch(() => undefined);
       throw error;
     }
-    // A pending outcome is not yet answered: its repeat resubmits the kept bytes.
-    if (message(result.outcome)?.status === "pending") {
+    // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
+    const status = message(result.outcome)?.status;
+    if (status === "pending" || status === "waiting") {
       await step({ step: "release", holder }).catch(() => undefined);
       return result;
     }

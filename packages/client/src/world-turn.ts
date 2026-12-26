@@ -51,6 +51,13 @@ const look = lenient(
     sounds: list(string),
     /** Each of `sounds` by its description, with the exit a distant one comes through. */
     heard: list(decodeHeardSound),
+    /** The visitor's acts that wait for an earlier one, and what came of those that waited. */
+    acts: list(
+      lenient(
+        { commandId: string, act: string, status: choice("waiting", "committed", "refused") },
+        { startsAt: string, code: string },
+      ),
+    ),
     /**
      * Every sound change the visitor ever heard, oldest first; `sound` is its description and
      * `exit` the exit it was heard through, as `heard` gives them.
