@@ -76,19 +76,24 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
       expect(await undo(player)).toMatchObject(receipt);
       expect(await talk(call, player.token, "What about the bed?")).toBe("We are done with that.");
       expect(await talk(call, player.token, "You dug it.")).toBe("I dug it.");
+      // Take back the truth and the question, leaving the kept closure at restart.
+      expect(await undo(player)).toMatchObject({ undone: { kept: [] } });
+      expect(await undo(player)).toMatchObject({ undone: { kept: [] } });
       return { player, receipt };
     });
     await serve("resume", async (world, call) => {
       const { owner, undo } = undoing(world, call, truthOf(fixture));
       const { player, receipt } = mine;
-      // Take back the truth, the question and then the question before the bluff.
-      expect(await undo(player)).toMatchObject({ undone: { kept: [] } });
-      expect(await undo(player)).toMatchObject({ undone: { kept: [] } });
-      expect(await undo(player)).toMatchObject(receipt);
       const request = { schemaVersion: 1, ...player.scope };
-      const { journalHead } = await owner("journal", request);
-      const { replay } = await owner("journal", { ...request, replayTo: journalHead });
-      expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+      const checkReplay = async () => {
+        const { journalHead } = await owner("journal", request);
+        const { replay } = await owner("journal", { ...request, replayTo: journalHead });
+        expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+      };
+      await checkReplay();
+      // The next undo reaches past the bluff to the very first question.
+      expect(await undo(player)).toMatchObject(receipt);
+      await checkReplay();
     });
   });
 });
