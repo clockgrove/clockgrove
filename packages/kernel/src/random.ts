@@ -144,6 +144,35 @@ export function advanceNamedRandomStream(
   });
 }
 
+const SPAN = 2 ** 32;
+
+/** A uniform index below `bound`, drawing again past the largest whole multiple of it. */
+function drawIndex(state: NamedRandomState, name: string, bound: number) {
+  const limit = Math.floor(SPAN / bound) * bound;
+  for (let next = state; ; ) {
+    const { randomState, draw } = drawNamedRandomStream(next, name);
+    const value = Number(BigInt.asUintN(32, draw.rawValue));
+    if (value < limit) return { state: randomState, value: value % bound };
+    next = randomState;
+  }
+}
+
+/** `items` in the order a Fisher–Yates shuffle from stream `name` leaves them, and the state after. */
+export function shuffleNamedRandomStream<Item>(
+  state: NamedRandomState,
+  name: string,
+  items: readonly Item[],
+): { readonly order: readonly Item[]; readonly randomState: NamedRandomState } {
+  const order = [...items];
+  let now = state;
+  for (let top = order.length - 1; top > 0; top--) {
+    const drawn = drawIndex(now, name, top + 1);
+    now = drawn.state;
+    [order[top], order[drawn.value]] = [order[drawn.value]!, order[top]!];
+  }
+  return { order, randomState: now };
+}
+
 /** The bytes of states this module froze, which cannot change. */
 const serialized = new WeakMap<NamedRandomState, string>();
 /** The last state restored: a place's acts restore the same bytes one after another. */

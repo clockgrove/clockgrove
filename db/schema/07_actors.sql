@@ -164,7 +164,7 @@ BEGIN
     RETURN 'invalid';
   END IF;
   -- The definer verifies every receipt ID, but only the public events are dispatched. What visitors
-  -- sensed may stand between them, as when one command holds the acts of several players.
+  -- sensed or hold unseen may stand between them, as when one command holds the acts of several players.
   SELECT array_agg(event.event_id ORDER BY event.partition_sequence),
          array_agg(event.event_id ORDER BY event.partition_sequence)
            FILTER (WHERE event.privacy_class = 'public_scene'),
@@ -175,7 +175,7 @@ BEGIN
            AND ((event.privacy_class = 'public_scene'
                  AND clockgrove.runtime_can_access(event.tenant_id, event.privacy_class))
                 OR (event.privacy_class = 'operator_evidence'
-                    AND event.event_type IN ('visitor.hearing', 'visitor.sense'))))
+                    AND event.event_type IN ('visitor.hearing', 'visitor.holding', 'visitor.sense'))))
     INTO batch_ids, public_ids, has_death, batch_valid
     FROM clockgrove.events AS event
    WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id;

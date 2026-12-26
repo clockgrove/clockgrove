@@ -69,11 +69,11 @@ the deed; a sound by its kind only). In a game with tiredness, it carries `tired
 `{level, limit}`.
 
 In a game with [holdings](../../../packages/simulator/docs/private-game.md#holdings), it carries
-`holding`: `{pieces: [{id, name, description?}], others?: [{id, name, count}]}`, the player's own
+`holding`: `{pieces: [{id, name, description?, private: true}], others?: [{id, name, count}]}`, the player's own
 pieces and, where the pack lets others count them, how many each visitor beside them holds. An act
 the pack needs a piece for is refused `needs-piece`.
 
 In a game with [fastenings](../../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 
-[word-budget]: # (975)
+[word-budget]: # (977)

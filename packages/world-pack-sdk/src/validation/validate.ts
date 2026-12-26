@@ -1168,6 +1168,18 @@ export async function validateWorldPackSource(
         if (ports.eventCatalog?.includes(event) === false)
           fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
       });
+      visitor.games?.forEach(({ starts }, i) => {
+        const allocation = starts?.allocation;
+        if (
+          allocation?.by === "seeded" &&
+          !randomStreams.some(({ name }) => name === allocation.stream)
+        )
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.games[${i}].starts.allocation.stream`,
+            "start stream is not declared in manifest.randomStreams",
+          );
+      });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
         fail(
@@ -1175,6 +1187,14 @@ export async function validateWorldPackSource(
           `${policy.loc}.game.holdings.stream`,
           "holdings stream is not declared in manifest.randomStreams",
         );
+      visitor.holdings?.forEach(({ stream }, i) => {
+        if (!randomStreams.some(({ name }) => name === stream))
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.holdings[${i}].stream`,
+            "holdings stream is not declared in manifest.randomStreams",
+          );
+      });
       if (visitor.mobility) {
         checkVisitorReferences(
           visitor.mobility.archetypes,

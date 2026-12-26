@@ -7,7 +7,7 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { HoldingFact, WorldEntity, WorldState } from "@clockgrove/domain";
 import {
   type ThingLookup,
   thingsOf,
@@ -30,7 +30,7 @@ import {
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_MOBILITY } from "../visitor/events.js";
+import { VISITOR_HOLDING, VISITOR_MOBILITY } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
@@ -53,8 +53,8 @@ export function headOf(locked: LockedPartitionState): WorldState {
   return locked.live?.head ?? locked.document.state;
 }
 
-export function controlEventId(request: JournalExecuteRequest) {
-  return decodeOpaqueId(`${request.command.commandId}:event:0`, "EventId");
+export function controlEventId(request: JournalExecuteRequest, index = 0) {
+  return decodeOpaqueId(`${request.command.commandId}:event:${index}`, "EventId");
 }
 
 export type Settlement = Parameters<typeof settleVisitorSenses>[0];
@@ -80,6 +80,8 @@ export interface ControlRecord {
   readonly hands?: PutDown;
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
+  /** What became of a piece held unseen, as a private event after all the others. */
+  readonly holding?: HoldingFact;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
@@ -169,6 +171,7 @@ export function appendControl(
     if (!sensory.ok) return refused(sensory);
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
+  if (record.holding) events.push(holdingEvent(request, events, simulationTime, record.holding));
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // The events say what became of the visitor and what they changed, live as in a replay. What the act
   // used up was let go and is gone from the state it made, so nothing holds it there.
@@ -238,6 +241,54 @@ export function appendControl(
         : null,
   };
 }
+
+/** One more event of `request`'s command after `before`, on its route and under its decision. */
+export function followingEvent(
+  { command, route, authorityDecision }: JournalExecuteRequest,
+  before: readonly JournalEventDraft[],
+  type: string,
+  payload: object,
+  {
+    simulationTime,
+    policyVersions = {},
+    privacyClass = KERNEL_EVENT_PRIVACY_CLASS,
+  }: Pick<JournalEventDraft, "simulationTime"> &
+    Partial<Pick<JournalEventDraft, "policyVersions" | "privacyClass">>,
+): JournalEventDraft {
+  if (route === undefined) throw new TypeError("a world command always has a route");
+  const { principalId } = command.attribution;
+  const ruleFiringId = before[0]?.ruleFiringId;
+  return {
+    ...route,
+    schemaVersion: 2,
+    eventId: decodeOpaqueId(`${command.commandId}:event:${before.length}`, "EventId"),
+    type,
+    simulationTime,
+    correlationId: command.context.correlationId,
+    attribution: {
+      ...command.attribution,
+      authorityDecisionId: authorityDecision.authorityDecisionId,
+    },
+    ...(principalId !== undefined && { principalId }),
+    ...(ruleFiringId && { ruleFiringId }),
+    policyVersions,
+    privacyClass,
+    payloadHash: computePayloadHash(payload),
+    payload,
+  };
+}
+
+/** The private event that says what became of a piece, or of a whole hand of them. */
+export const holdingEvent = (
+  request: JournalExecuteRequest,
+  before: readonly JournalEventDraft[],
+  simulationTime: SimTimeMs,
+  fact: HoldingFact,
+) =>
+  followingEvent(request, before, VISITOR_HOLDING, fact, {
+    simulationTime,
+    privacyClass: "operator_evidence",
+  });
 
 /** The thing a kernel event is about: whoever moved, acted or changed. */
 export function eventSubject({ type, payload }: WorldSemanticEvent): ObjectId | undefined {
@@ -360,7 +411,7 @@ export function draftOf(
   }
   return {
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
+    eventId: controlEventId(request, index),
     type: event.type,
     ...route,
     simulationTime: event.simulationTime,

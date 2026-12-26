@@ -4,13 +4,16 @@ import {
   type BeliefPolicy,
   executeWorldKernel,
   gamesMayStop,
+  type HoldingsRead,
+  holdingsRead,
   learningOn,
   perceptionIdOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
 import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
-import { RULE_CONTROL_CHANGED } from "../event-registry.js";
+import { HOLDINGS_READ, RULE_CONTROL_CHANGED } from "../event-registry.js";
+import { READ_HOLDINGS } from "../holdings-read.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
@@ -33,6 +36,7 @@ import {
   WorldBehaviorMismatchError,
 } from "./errors.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
+import { withHoldings } from "./holdings.js";
 import { runKernel } from "./kernel-step.js";
 import { appendControl, headOf } from "./record.js";
 import { withStanding } from "./standing.js";
@@ -75,10 +79,12 @@ export async function runWorldCommand(
   } = visit?.carried ?? { family: visit?.family, command };
   const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
+  const readsHoldings = command.type === READ_HOLDINGS;
   const behavior =
     authorityDecision.outcome === "allow" &&
     request.clockCommand === undefined &&
     ruleControl === undefined &&
+    !readsHoldings &&
     goneThing === undefined
       ? await ports.behavior.behaviorFor({
           tenantId: command.target.tenantId,
@@ -101,7 +107,10 @@ export async function runWorldCommand(
       ? await ports.behavior.visitorPolicyFor?.()
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
-  const games = visit || behavior || installed?.games?.length ? installed : undefined;
+  const games =
+    visit || behavior || installed?.games?.length || installed?.holdings?.length
+      ? installed
+      : undefined;
   // A control of the clock or the rules is an event of the world too, and may start a game or end
   // one. It reads no pack, so its step asks for the games of a world that has any.
   const unread =
@@ -197,6 +206,7 @@ export async function runWorldCommand(
     return pick;
   };
   let decided: unknown;
+  let told: Readonly<{ holdings: HoldingsRead; sequence: bigint }> | undefined;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
@@ -216,15 +226,20 @@ export async function runWorldCommand(
           throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
         const settled = (step: WorldCommandAppend) =>
-          withGames(
+          withHoldings(
             journalRequest,
             locked,
-            step,
+            withGames(
+              journalRequest,
+              locked,
+              step,
+              games,
+              mayStop,
+              perceived,
+              began,
+              request.trustedWallTime ?? ports.wallTime,
+            ),
             games,
-            mayStop,
-            perceived,
-            began,
-            request.trustedWallTime ?? ports.wallTime,
           );
         const anchor = locked.visitorAnchor;
         if (visit) {
@@ -245,6 +260,21 @@ export async function runWorldCommand(
         }
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
+        }
+        if (readsHoldings) {
+          // A read is on record and moves nothing: no game or hand is settled by it. What it tells
+          // is for this answer alone, and is never stored.
+          told = {
+            holdings: holdingsRead(games?.holdings, headOf(locked).privateHoldings),
+            sequence: locked.coveredHeadSequence + 1n,
+          };
+          const { after: _after, ...read } = appendControl(
+            journalRequest,
+            locked,
+            HOLDINGS_READ,
+            {},
+          );
+          return read;
         }
         // The world's own due work lives through what an act took; no client may send a trusted ID.
         if (
@@ -351,10 +381,17 @@ export async function runWorldCommand(
     });
   if (decided !== undefined && result.outcome !== "rejected")
     await pick?.recorded?.(decodeUtilityDecisions(decided));
+  const value = restoreWorldCommandValue(result.value);
+  // Hands are told only with the record of their own reading: this act may have been stepped and
+  // then answered by the receipt of an earlier read under its ID.
+  const recorded = told !== undefined && result.events[0]?.partitionSequence === told.sequence;
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
-    value: restoreWorldCommandValue(result.value),
+    value:
+      told && recorded && value.status === "committed"
+        ? { ...value, holdings: told.holdings }
+        : value,
     events: result.events,
   };
 }

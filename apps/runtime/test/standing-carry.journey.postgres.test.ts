@@ -83,8 +83,10 @@ it("follows and meets players who carry a thing together", async () => {
     await stand("rest", ada, { kind: "until", time: `${time + 1000n}` });
 
     await withClient(fixture.environment, async (client: PostgreSqlClient) => {
+      const pieces = ["moth", "lamp", "tide", "gull"].map((id) => ({ id, name: id }));
       const policy = {
         ...visitors.policy,
+        holdings: [{ id: "hand", stream: "weather", pieces, deal: 1, outside: "count" as const }],
         entities: visitors.policy.entities.map((item) =>
           item.id === "beacon.hammer" ? { ...item, discoverBy: "touch" as const } : item,
         ),
@@ -95,15 +97,17 @@ it("follows and meets players who carry a thing together", async () => {
         behavior: { ...provisioned.behavior, visitorPolicyFor: async () => policy },
       });
       // Every reaction is delivered: the count takes in what the instructions did, and passes over what
-      // Dee privately found by touch before Ada's wait ended.
+      // Dee privately found by touch before Ada's wait ended and the hands dealt after it.
       const acts = JSON.parse(
         await sql(
           "SELECT json_agg(json_build_array(event_type,privacy_class) ORDER BY partition_sequence) FROM clockgrove.events WHERE command_id='tick'",
         ),
       );
-      expect(acts.slice(-2)).toEqual([
+      expect(acts.slice(-6)).toEqual([
         ["visitor.sense", "operator_evidence"],
         ["visitor.standing", "public_scene"],
+        // Each of the four is dealt a hand.
+        ...Array(4).fill(["visitor.holding", "operator_evidence"]),
       ]);
       expect(await settledReactions(sql, client)).toEqual(
         ["ask", "agree", "carry", "back", "tick"].map((key) => `${key} consumed`),

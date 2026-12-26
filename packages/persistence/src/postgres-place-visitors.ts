@@ -16,6 +16,7 @@ import {
   usesVisitorSenses,
   VISITOR_BROUGHT,
   VISITOR_HEARING,
+  VISITOR_HOLDING,
   VISITOR_SENSE,
   VISITOR_TRANSITION,
   type VisitorBody,
@@ -243,13 +244,13 @@ export class PlaceVisitors {
   });
 }
 
-/** Whether an act appends what a visitor sensed or heard, which is private evidence. */
+/** Whether an act appends what a visitor sensed, heard or holds unseen, which is private evidence. */
 export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boolean {
   return events.some(isVisitorEvidence);
 }
 
 export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
-  return type === VISITOR_SENSE || type === VISITOR_HEARING;
+  return type === VISITOR_SENSE || type === VISITOR_HEARING || type === VISITOR_HOLDING;
 }
 
 /** Where the events of `append` end in its partition, when the command's result does not show it. */

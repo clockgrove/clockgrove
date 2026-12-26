@@ -102,8 +102,9 @@ async function codeEventTypes() {
     replayed: [
       ...application.WORLD_KERNEL_EVENT_TYPES,
       ...new Set([...application.VISITOR_REPLAYED_TYPES, ...application.VISITOR_FACT_TYPES]),
-      // rule_replay_positions gives one kind of it, by a rule of its own.
-    ].filter((type) => type !== application.VISITOR_SENSE),
+      // rule_replay_positions gives one kind of what is sensed, by a rule of its own, and nothing of
+      // what is held unseen.
+    ].filter((type) => type !== application.VISITOR_SENSE && type !== application.VISITOR_HOLDING),
     perceived: application.VISITOR_PERCEIVED_TYPES,
     journaled: application.JOURNAL_EVENT_TYPES,
     cognitive: Object.fromEntries(

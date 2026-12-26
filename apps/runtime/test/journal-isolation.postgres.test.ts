@@ -28,6 +28,32 @@ const PRIVATE: Category[] = ["conversation"];
 const NONE: Category[] = [];
 
 describe("PostgreSqlJournal isolation on one reused connection", () => {
+  it("keeps what a listener heard out of a receipt whose act also deals a hand", async () => {
+    const database = await openJournalDatabase(1);
+    try {
+      const request = journalRequest("a", "deal", "public_scene", [
+        "public_scene",
+        "operator_evidence",
+      ]);
+      const [act] = request.events;
+      const unseen = ["visitor.hearing", "visitor.holding"].map((type) => ({
+        ...act!,
+        eventId: type,
+        type,
+        privacyClass: "operator_evidence",
+        payload: { text: "SECRET" },
+      }));
+      request.events = [act!, ...unseen];
+      await run(new PostgreSqlJournal(database.clients[0]!), request);
+      expect(
+        await database.truth(`SELECT canonical_event_ids, result::text LIKE '%SECRET%',
+          jsonb_path_query_array(result, '$.events[*].eventId') FROM clockgrove.command_receipts`),
+      ).toBe('{event-deal-j-a,visitor.hearing,visitor.holding}|f|["event-deal-j-a"]');
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
+
   it("keeps alternating tenants and privacy ceilings isolated through hostile input and failed transactions", async () => {
     const database = await openJournalDatabase(1);
     const client = database.clients[0]!;

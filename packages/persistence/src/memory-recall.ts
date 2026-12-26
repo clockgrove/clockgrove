@@ -74,9 +74,14 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
   if (type === "visitor.commons") {
-    // The ending of a game is told in its pack's words; a change of amounts has none.
-    const told = text(object(recall.source)?.text);
-    return told === undefined ? indexed : `${indexed}. A game here ended: ${told}`;
+    // The ending of a game is told in its pack's words, and a piece played by its name; a change of
+    // amounts has none.
+    const source = object(recall.source);
+    const told = text(source?.text);
+    if (told === undefined) return indexed;
+    return source?.action === "play"
+      ? `${indexed}. ${told}`
+      : `${indexed}. A game here ended: ${told}`;
   }
   if (
     type !== "visitor.media" &&

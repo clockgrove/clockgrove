@@ -6,6 +6,16 @@ export function namesActBelief(document: unknown): boolean {
   return JSON.stringify(document)?.includes('"beliefRef"') ?? false;
 }
 
+/** The journal needs exact vitals for replay. Public readers get the physical event alone. */
+export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) {
+  const node = payload.kernelEvent;
+  if (!Array.isArray(node) || !JSON.stringify(node).includes('"playerVitals"')) return payload;
+  const { playerVitals, ...event } = decodeCanonicalNode(node) as Record<string, unknown>;
+  return playerVitals === undefined
+    ? payload
+    : { ...payload, kernelEvent: encodeCanonicalNode(event) };
+}
+
 /**
  * A committed event as command and inspection surfaces carry it: an act on a belief, or the choice
  * of one, does not say which belief led to it. The journal keeps the event whole; the belief is read
@@ -14,11 +24,17 @@ export function namesActBelief(document: unknown): boolean {
 export function withoutActBelief<
   E extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
 >(event: E): E {
-  if (event.type !== "belief.acted" && event.type !== "routine.selected") return event;
-  const recorded = event.payload as { readonly kernelEvent?: CanonicalNode } | null;
-  if (recorded?.kernelEvent === undefined || !namesActBelief(recorded.kernelEvent)) return event;
-  const kernelEvent = encodeCanonicalNode(redacted(decodeCanonicalNode(recorded.kernelEvent)));
-  const payload = { ...recorded, kernelEvent };
+  if (event.payload === null || typeof event.payload !== "object") return event;
+  let payload = withoutPlayerVitals(event.payload as Readonly<Record<string, unknown>>);
+  const node = payload.kernelEvent;
+  if (
+    (event.type === "belief.acted" || event.type === "routine.selected") &&
+    Array.isArray(node) &&
+    namesActBelief(node)
+  ) {
+    payload = { ...payload, kernelEvent: encodeCanonicalNode(redacted(decodeCanonicalNode(node))) };
+  }
+  if (payload === event.payload) return event;
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 

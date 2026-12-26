@@ -1191,8 +1191,12 @@ export class LiveWorld implements LiveRows<WorldState> {
    * Changes fields of the state that belong to no thing, which their owner has validated, after an act
    * and beside it. Writes the header row alone.
    */
-  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
-    this.#onHeader(() => fields);
+  amend(
+    fields: Partial<Pick<WorldState, "games" | "revision" | "simulationTime">> & {
+      readonly privateHoldings?: WorldState["privateHoldings"] | undefined;
+    },
+  ): void {
+    this.#onHeader(() => fields as Partial<WorldState>);
   }
 
   /** Changes the header row's own fields, reading and writing that row alone. */
@@ -1202,10 +1206,15 @@ export class LiveWorld implements LiveRows<WorldState> {
       const held = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
       const header: WorldHeader = Object.freeze({
         ...held,
-        state: Object.freeze({
-          ...held.state,
-          ...change(held.state as unknown as WorldState),
-        }),
+        // A field changed to nothing is gone, as from a state put together without it.
+        state: Object.freeze(
+          Object.fromEntries(
+            Object.entries({
+              ...held.state,
+              ...change(held.state as unknown as WorldState),
+            }).filter(([, value]) => value !== undefined),
+          ),
+        ) as typeof held.state,
       });
       transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
       return this.#staged(transaction, StateVersion.under(header)).commit();
@@ -1295,11 +1304,12 @@ export class LiveWorld implements LiveRows<WorldState> {
   }
 
   /**
-   * Applies one journaled event. `time.advanced` reads and writes the header alone. One that reads
+   * Applies one journaled event. Without player vitals, `time.advanced` needs only the header. An event that reads
    * only the header and the things it names (`REPLAYED_ON_A_PLACE`) runs on their place and writes
    * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
   replay(event: WorldEvent): RowAccessReport {
+    if (event.playerVitals) return this.adopt(reduceWorldEvent(this.state, event));
     if (event.type === "time.advanced")
       return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))
