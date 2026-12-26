@@ -7,6 +7,7 @@ import {
   gameFactOf,
   gameReceipt,
   personOf,
+  samePerson,
   validateGamesState,
   visitorKey,
   type WorldState,
@@ -27,7 +28,11 @@ import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState, plainValue } from "../partition-state.js";
-import { CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline-clock.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  playedClockPolicy,
+  transitionTimelineClockPolicy,
+} from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
@@ -134,8 +139,8 @@ function visitorsAfter(
     allowed.add(visitorKey(person));
     if (decodeVisitorTransition(event).kind === "joined") arrived = person;
   }
-  const visitors = after
-    .all()
+  const bodies = after.all();
+  const visitors = bodies
     .filter(isPlaced)
     .filter((body) => allowed.has(visitorKey(body)) && !body.needs?.diedBy)
     .map(({ principalId, worldMembershipId, personaId, spaceId }) => ({
@@ -144,7 +149,7 @@ function visitorsAfter(
       personaId,
       spaceId,
     }));
-  return { visitors, arrived };
+  return { visitors, arrived, bodies };
 }
 
 /** Whether the event is about `thing`: its own payload refers to it, whatever its words say. */
@@ -195,7 +200,7 @@ export function withGames(
   wallTime?: () => bigint,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, ...act } = append;
+  const { tried, gameMoves, ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
@@ -224,7 +229,7 @@ export function withGames(
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
   const acted = BigInt(events.at(-1)?.simulationTime ?? tried?.at ?? 0);
   const time = (acted > state.simulationTime ? acted : state.simulationTime) as SimTimeMs;
-  const { visitors, arrived } = visitorsAfter(
+  const { visitors, arrived, bodies } = visitorsAfter(
     locked,
     events,
     live ? live.visitors : visitorsOf(after!.state),
@@ -237,11 +242,24 @@ export function withGames(
   const found = live ? live.head : after!.state;
   let dealt: Dealt | undefined;
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
+  let earned = 0;
+  const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
+      ...(gameMoves && { moves: gameMoves }),
+      ...(wallTime && { wallTime }),
+      present: (who) => !body(who)?.steppedOut,
+      departed: (who, space) =>
+        locked.visitorListeners?.some((one) => samePerson(one, who) && one.spaceId === space) ===
+          true &&
+        body(who)?.spaceId !== space &&
+        !body(who)?.steppedOut,
+      earnRound: (length) => {
+        earned = length;
+      },
       thing,
       visitors,
       holds,
@@ -317,12 +335,17 @@ export function withGames(
           running.wallAnchor,
           wallTime?.(),
         )
-      : undefined;
+      : earned && running?.running && running.time === "play"
+        ? playedClockPolicy(
+            running,
+            (running.simulationAnchor > time ? running.simulationAnchor : time) + BigInt(earned),
+          )
+        : undefined;
   if (clockPolicy)
     add(
       CLOCK_POLICY_CHANGED,
       {
-        reason: "PauseWorld",
+        reason: games.over !== undefined ? "PauseWorld" : "game-round",
         previousVersion: running!.version.toString(),
         clockPolicy: encodeCanonicalNode(clockPolicy),
       },

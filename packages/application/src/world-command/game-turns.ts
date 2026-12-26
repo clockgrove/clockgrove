@@ -1,0 +1,90 @@
+import { eventRefersTo, gamePhase, personOf, samePerson, turnRefusal } from "@clockgrove/domain";
+import { type GameMove, visitorActLength } from "@clockgrove/kernel";
+import { refused, type VisitorAct } from "../visitor/act.js";
+import { isRecord } from "../visitor/reading.js";
+import { visitorActKind } from "./play-time.js";
+import type { WorldCommandAppend } from "./types.js";
+
+const observation = new Set(["visitor.examined", "visitor.sound"]);
+
+/** Inspect typed operands before the act and resolved targets afterwards (handles, trades and requests). */
+export function playingGame(
+  act: VisitorAct,
+  timed: { type: string; payload: unknown },
+  run: () => WorldCommandAppend,
+): WorldCommandAppend {
+  const games = act.state.games?.open;
+  if (!games?.length || !act.policy.games?.some((game) => game.turns)) return run();
+  const { type, payload } = timed;
+  const outer = isRecord(payload) ? payload : {};
+  const action = isRecord(outer.action) ? outer.action : outer;
+  const kind = visitorActKind(type, payload);
+  const claim =
+    act.request.command.type === "visitor.try" && isRecord(act.request.command.payload)
+      ? act.request.command.payload.gameId
+      : undefined;
+  const moves: GameMove[] = [];
+
+  const check = (result?: WorldCommandAppend) => {
+    for (const open of games) {
+      const game = act.policy.games?.find((one) => one.id === open.game);
+      if (!game?.turns || moves.some((one) => one.gameId === open.gameId)) continue;
+      const { pieces, acts } = game.turns;
+      const pass = kind === "game-pass" && action.gameId === open.gameId;
+      const named = acts.find(
+        (one) =>
+          one === kind ||
+          one === outer.use ||
+          (kind === "pickup" && one === "take") ||
+          (kind === "play-piece" && one === "play"),
+      );
+      const addressed = action.gameId === open.gameId || claim === open.gameId;
+      const touches = pieces.some(
+        (piece) =>
+          [
+            action.pieceId,
+            action.objectId,
+            action.toolId,
+            action.targetId,
+            action.containerId,
+            action.materialId,
+            type === "visitor.sense" && (kind === "light" || kind === "extinguish")
+              ? action.target
+              : undefined,
+          ].includes(piece) ||
+          result?.events.some(
+            (event) =>
+              event.type.startsWith("visitor.") &&
+              !observation.has(event.type) &&
+              (event.type !== "visitor.sense" ||
+                (isRecord(event.payload) && event.payload.kind === "light-changed")) &&
+              eventRefersTo(event.type, event.payload, piece),
+          ),
+      );
+      if (!pass && !(addressed && named) && !touches) continue;
+      if (!open.players.some((one) => one.status === "playing" && samePerson(one, act)))
+        return { code: "not-playing", reason: "Only players may act on this game's pieces." };
+      if (!pass && !named)
+        return { code: "not-allowed", reason: "That is not a declared act for this piece." };
+      const duration = visitorActLength(act.policy, kind);
+      const denial = turnRefusal(game, open, act, duration);
+      if (denial) return denial;
+
+      moves.push({
+        ...personOf(act),
+        gameId: open.gameId,
+        kind: pass ? "game-pass" : named!,
+        duration,
+        together: gamePhase(game, open)?.rule === "together",
+      });
+    }
+    return undefined;
+  };
+  const before = check();
+  if (before) return { ...refused(before), visitorDenial: "policy-denied" };
+  const result = run();
+  if (result.outcome !== "committed") return result;
+  const after = check(result);
+  if (after) return { ...refused(after), visitorDenial: "policy-denied" };
+  return moves.length ? { ...result, gameMoves: moves } : result;
+}
