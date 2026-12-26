@@ -5,7 +5,6 @@ import { launchBrowser } from "./browser.mjs";
 
 const dist = path.join(process.cwd(), "web");
 const screenshots = path.join(process.cwd(), "replay-screenshots");
-await mkdir(screenshots, { recursive: true });
 const server = createServer(async (request, response) => {
   try {
     const name = new URL(/** @type {string} */ (request.url), "http://localhost").pathname;
@@ -30,11 +29,21 @@ await /** @type {Promise<void>} */ (
     server.listen(0, "127.0.0.1", resolve);
   })
 );
+const address = /** @type {import("node:net").AddressInfo} */ (server.address());
+const url = `http://127.0.0.1:${address.port}/`;
+if (process.argv.includes("--serve")) {
+  console.log(url);
+} else {
+  await replay();
+}
+
+async function replay() {
 let browser;
 let page;
 // Names where a failure happened: a real 1-based scenario step, or the stage around the steps.
 let stage = { label: "while loading the world", file: "failed-load.png" };
 try {
+  await mkdir(screenshots, { recursive: true });
   browser = await launchBrowser(screenshots);
   page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
   page.setDefaultTimeout(30_000);
@@ -43,8 +52,7 @@ try {
   const reportPageErrors = () => {
     if (errors.length) throw new Error(errors.join("\n"));
   };
-  const address = /** @type {import("node:net").AddressInfo} */ (server.address());
-  await page.goto(`http://127.0.0.1:${address.port}/`);
+  await page.goto(url);
   await page.waitForFunction(() => Boolean(window.gameTarget));
   reportPageErrors();
   const steps = await page.evaluate(() => window.gameTarget.pack.scenario.steps.length);
@@ -79,4 +87,5 @@ try {
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));
+}
 }

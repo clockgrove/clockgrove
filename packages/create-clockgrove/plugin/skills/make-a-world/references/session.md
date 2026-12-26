@@ -3,8 +3,7 @@
 The world owns `.clockgrove/make-a-world.json`, committed alongside its brief. Read it at
 every session start. Only the bundled `scripts/session.mjs` writes it, invoked serially by the
 active assistant. Never hand-edit, fabricate or replace the record with another tool or script.
-There are no background
-tasks, timers or retries. A session start is an explicit foreground read. Git retains history;
+There are no background tasks, timers or retries. A session start is an explicit foreground operation. Repair malformed records from Git with the person because resetting them loses offer history. Git retains history;
 the current record has six offers, not an ever-growing transcript. Keep personal notes in
 world-local files; never put provider keys or reference bytes in this record.
 
@@ -21,10 +20,9 @@ node <skill>/scripts/session.mjs read
 
 `start` creates a missing record or increments `session` and `reply`; `begin-reply` increments
 `reply` and clears the offer slot. `read` does not write. `offer` records the presentation before
-you give it: run it in the same turn as that reply, then deliver exactly that offer. Never
+you give it. Run it in the same turn as that reply, then deliver exactly that offer. Never
 present an offer in prose without a successful matching `offer` command in that turn. If it
-fails, omit the offer. A failed operation
-writes nothing. `use` marks actual use, including when explicitly requested without an offer.
+fails, omit the offer. A failed operation writes nothing. `use` marks actual use, including when explicitly requested without an offer.
 Run `use` in the turn that uses the capability. When a supplied picture informs the create
 look, run `use pictures` immediately after `start`, before the create reply: `pictures.used`
 becomes true while its presentation count remains zero. This applies even without a prior offer.
@@ -61,6 +59,7 @@ The other trigger kinds also recur: another placeholder replacement, missing-sou
 backup need or multi-step change can trigger the one reminder. Merely beginning another reply
 or session does not trigger a reminder; wait for the person to move on and that kind of event
 to happen again. The `first-play` argument names the play trigger kind, including later plays.
+If triggers coincide, pick the one that best serves the immediate goal.
 One reply may present at most one offer, including reminders. Name the benefit first:
 
 | ID | Trigger argument | When it is relevant | Suggested answer and reason |
@@ -72,27 +71,14 @@ One reply may present at most one offer, including reminders. Name the benefit f
 | github | keep-backup | Person wants backup/sharing, or publication is needed for paid art | “Keep a private backup? I suggest the world's name for a private repository so it is easy to find.” |
 | pendulum | multi-step-change | Requested change needs several coordinated coding steps | “Have Pendulum work through that change? I suggest one small Objective so you can review a playable result.” |
 
-At scaffold completion all presentation counts stay zero, but `pictures.used` is true if a
-supplied picture informed the look: replay success is not a person playing. A new
-session alone is not a trigger. If backup is needed after you already used the current reply's
+If backup is needed after you already used the current reply's
 offer slot, explain the paid-step prerequisite and wait until the next reply to offer publication.
 
 ## Look and private pictures
 
-A valid small `look.json` is below. Describe the image's perspective, texture, light and shapes
-yourself; use actual `look sample` colour tokens when a picture is supplied. Unspecified axes
-inherit the selected preset. `bible preview` validates without model calls.
-
-```json
-{
-  "perspectiveDescription": "Overhead view with soft, rounded garden shapes",
-  "tokens": {
-    "palette": {
-      "ink": {"$type": "color", "$value": {"colorSpace": "srgb", "components": [0.1, 0.15, 0.2]}}
-    }
-  }
-}
-```
+Inspect the image yourself because version 0 must stay free and private. Never call an
+image or vision model through AI Gateway. If you cannot see the picture, say so and use
+the person's description only with their agreement. Never claim to have seen it.
 
 When ownership is uncertain, treat a picture as not owned. Say: “I can see it and measure it
 locally; it will never be sent to the image model.” Keep retained source images under ignored

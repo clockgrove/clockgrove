@@ -147,8 +147,15 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     const skill = path.join(installed, "plugin/skills/make-a-world");
     const commands: string[] = JSON.parse(bin("assetgrove", ["--help", "--json"])).commands;
     const named = new Set<string>();
-    for (const file of ["SKILL.md", "references/session.md", "references/text.md"])
-      for (const [, span] of (await readFile(path.join(skill, file), "utf8")).matchAll(
+    const guides = (await readdir(skill, { recursive: true })).filter(file => file.endsWith(".md"));
+    expect(guides).toContain("references/paid.md");
+    const instructions = (await Promise.all(guides.map(file => readFile(path.join(skill, file), "utf8")))).join("\n");
+    // Put fenced shell lines in the same form as inline invocations.
+    const examples = instructions.replace(/```sh\n([\s\S]*?)\n```/gu, (_, body: string) =>
+      body.split("\n").map(line => `\`${line}\``).join("\n"));
+    for (const [, script] of examples.matchAll(/`node \.clockgrove\/([\w-]+\.mjs)/gu))
+      await access(path.join(installed, "templates", script!));
+    for (const [, span] of examples.matchAll(
         /`(?:npx )?assetgrove\s([^`]+)`/gu,
       )) {
         const words = span!.split(/\s+/u);
@@ -166,6 +173,25 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     expect([...named]).toEqual(
       expect.arrayContaining(["bible", "look sample", "ls", "settings change", "confirm"]),
     );
+    const cli = path.join(installed, "bin/clockgrove.mjs");
+    const toolCommands = new Set(Array.from(examples.matchAll(/(?:`|^)clockgrove ([\w-]+ [\w-]+)/gmu), match => match[1]));
+    expect([...toolCommands].sort()).toEqual(["brief check", "pack check", "pack from-text", "pack winnability", "world dev"]);
+    for (const command of toolCommands) {
+      if (command === "world dev") {
+        expect(run(cli, ["world", "dev", "--help"])).toContain("--pack");
+      } else {
+        // Omit required fields to check dispatch without writing a pack.
+        const probe = spawnSync(cli, command!.split(" "), { cwd: scratch, encoding: "utf8" });
+        expect(JSON.parse(probe.stdout).refusal.code, command).toBe("MISSING_OPTION");
+      }
+    }
+    for (const [, script] of examples.matchAll(/node <skill>\/(scripts\/[\w-]+\.mjs)/gu))
+      await access(path.join(skill, script!));
+    const help = bin("create-clockgrove", ["--help"]);
+    for (const [, args] of examples.matchAll(/(?:`|^)create-clockgrove ([^`\n]+)/gmu)) {
+      for (const word of args!.split(" ").filter(word => word.startsWith("--") || word === "publish"))
+        expect(help).toContain(word);
+    }
     const picture = path.join(scratch, "skill-picture.png");
     await copyFile(path.resolve(import.meta.dirname, "fixtures/skill-picture.png"), picture);
     const source = await readFile(picture);
@@ -228,9 +254,9 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       ).result.brief.name,
     ).toBe("Fixture lighthouse hall");
     for (const [harness, location] of [
-      ["claude", ".clockgrove/make-a-world/plugin/skills/make-a-world"],
+      ["claude-code", ".clockgrove/make-a-world/plugin/skills/make-a-world"],
       ["codex", ".agents/skills/make-a-world"],
-      ["copilot", ".github/skills/make-a-world"],
+      ["copilot-cli", ".github/skills/make-a-world"],
     ] as const) {
       const project = path.join(scratch, harness);
       const args = ["--harness", harness, "--directory", project];
@@ -245,7 +271,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       }
       expect(tools.clockgrove).toEqual([path.join(installed, "bin/clockgrove.mjs")]);
       expect(run(tools.assetgrove[0], ["--help"])).toContain("init");
-      if (harness === "claude")
+      if (harness === "claude-code")
         expect(result.launch).toEqual([
           "claude",
           "--plugin-dir",
