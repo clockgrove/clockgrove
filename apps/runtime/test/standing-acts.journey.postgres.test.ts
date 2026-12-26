@@ -37,7 +37,8 @@ it("follows, searches and waits only while allowed, and records what roused the 
         "committed",
       );
     };
-    const advance=clock(fixture,world);
+    const start=BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
+ const advance=(key:string,elapsed:bigint)=>clock(fixture,world)(key,start+elapsed);
     const facts = async () =>
       JSON.parse(
         await sql(
@@ -64,7 +65,7 @@ it("follows, searches and waits only while allowed, and records what roused the 
     expect((await facts()).slice(3)).toEqual(
       Array(2).fill(["VisitorSpeech", "reader", "search:event:0", "beacon.hall", null]),
     );
-    await stand("rest", { kind: "until", time: "4000" });
+    await stand("rest", { kind: "until", time: String(start+4000n) });
     await advance("early", 3000n);
     expect(await facts()).toHaveLength(5);
     await advance("due", 4000n);
@@ -105,7 +106,7 @@ it("ends before the next search on a pack's rousing event",async()=>{
  const {submit,sql,identity}=world;
  await submit("join");
  await submit("watch",{instruction:{kind:"task",task:"touch"}},null,identity,"visitor.stand");
- await clock(fixture,world)("tick",1000n);
+ await clock(fixture,world)("tick",BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"))+1000n);
  expect((await sql("SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='watch:event:0'")).trim()).toBe("The hour strikes.");
  });
 });
