@@ -228,6 +228,8 @@ export function appendControl(
   if (record.holding) events.push(holdingEvent(request, events, simulationTime, record.holding));
   if (next) next = events.slice(open).reduce(recordVisitorFacts, next);
   if (eventCount === 0) pursue();
+  // What the world does of itself after an act is close the life of whoever died by it, and only
+  // `lifecycle` holds a death. An offer that merely lapses (`following`) asks for no reaction.
   const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
