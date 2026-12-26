@@ -16,6 +16,8 @@ export async function caveFixture(){
  }
  const clock="policies/clock.json";
  manifest.policies.find((p:Json)=>p.path===clock).sha256=await change(clock,{...read(clock),time:"play"});
+ const behavior="policies/behavior.json";
+ manifest.policies.push({id:"cave.behavior",version:1,path:behavior,sha256:await change(behavior,{type:"clockgrove.world-behavior-policy",policy:{schemaVersion:1,version:"cave-1",decisionIntervalMs:read(clock).decisionIntervalMs,hungerPerInterval:100,wetnessPerInterval:100,dryingPerInterval:100,hungerWeight:5000,shelterWeight:5000}})});
  const lamp="cave.lantern";
  const stone="cave.stone";
  const home="cave.hut";
