@@ -130,7 +130,7 @@ async function play(
     };
     const state = live.document.state;
     const bodies = visitorsOf(state).all();
-    const isLive = !bodies.some(body => body.standing);
+    const isLive = !bodies.some((body) => body.standing);
     let append!: WorldCommandAppend;
     await executeWorldCommand(
       {
@@ -162,11 +162,14 @@ async function play(
               ...{ revision: head.revision, packContentHash: behavior.contentHash },
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
-              visitorRoles: Object.fromEntries(bodies.map(body => [visitorKey(body), []])),
+              visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), []])),
               holdings: { possessions: [], presentPersonas: [] },
             } as never);
             if (isLive) live.settle(append.outcome === "committed");
-            else if (append.state) live = new LivePartition(decodePartitionState(append.state, encodePartitionCognition(state)));
+            else if (append.state)
+              live = new LivePartition(
+                decodePartitionState(append.state, encodePartitionCognition(state)),
+              );
             return { value: append.stableResult, events: [], projectionDelta: null };
           },
         },
@@ -305,15 +308,20 @@ it("spends the follower's turn when an outsider leads them to the gallery", asyn
   const instruction = { kind: "follow", personaId: "dee" };
   expect((await send("visitor.stand", { instruction })).outcome).toBe("committed");
   const move = await send("visitor.move", { exit: "north" }, "dee");
-  expect(move.events).toContainEqual(expect.objectContaining({
-    type: "VisitorTransition", attribution: expect.objectContaining({personaId:"ada"}),
-    payload: expect.objectContaining({kind:"moved", spaceId:"beacon.gallery"}),
-  }));
-  expect(move.events).toContainEqual(expect.objectContaining({
-    payload: expect.objectContaining({
-      fact: expect.objectContaining({ action: "game-turn", gameId, personaId: "ada" }),
+  expect(move.events).toContainEqual(
+    expect.objectContaining({
+      type: "VisitorTransition",
+      attribution: expect.objectContaining({ personaId: "ada" }),
+      payload: expect.objectContaining({ kind: "moved", spaceId: "beacon.gallery" }),
     }),
-  }));
+  );
+  expect(move.events).toContainEqual(
+    expect.objectContaining({
+      payload: expect.objectContaining({
+        fact: expect.objectContaining({ action: "game-turn", gameId, personaId: "ada" }),
+      }),
+    }),
+  );
   replay();
 });
 

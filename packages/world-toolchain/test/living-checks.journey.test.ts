@@ -66,7 +66,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
         const path = "policies/perception.json";
         const senses = decodeResource(source.resources[path]!, path) as Json;
         source.resources[path] = encodeResource({ ...senses, actors: ["beacon.master"] });
-        source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(source.resources[path]);
+        source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
+          source.resources[path],
+        );
       }
     }
     const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario ?? "");
@@ -74,7 +76,8 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       scenario ?? "",
     );
     const corridor = ["timed", "disconnected", "environment"].includes(scenario ?? "");
-    const cyclic = pursuit || scenario === "water" || keeper || loop || scenario === "missing" || corridor;
+    const cyclic =
+      pursuit || scenario === "water" || keeper || loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
       source.manifest.rules = [];
@@ -155,7 +158,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           presentation: { voice: "Keep it brief.", media: ["text"] },
         }),
         ...(pursuit && {
-          entities: policy.entities.map(e => e.id === "beacon.pilot" ? {...e, pursuitMs: 100} : e),
+          entities: policy.entities.map((e) =>
+            e.id === "beacon.pilot" ? { ...e, pursuitMs: 100 } : e,
+          ),
         }),
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
@@ -185,7 +190,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                 : "anchored",
           })),
         },
-        game: { ...(pursuit && {fire:true}), win: { kind: "moved", spaceId: "beacon.tower" } },
+        game: { ...(pursuit && { fire: true }), win: { kind: "moved", spaceId: "beacon.tower" } },
         actLengths: { move: scenario === "water" ? 6000 : keeper ? 60000 : 1234 },
         ...(scenario === "water" && {
           waters: [
@@ -221,12 +226,13 @@ it("checks and replays the lighthouse through both engines, including losses, cu
                     },
                   ]
                 : []),
-              pursuit ? {...goal, when: { is:"thing-in", thing:"beacon.pilot", space:"beacon.hall" }} :
-              scenario === "elapsed"
-                ? { ...goal, when: { is: "elapsed", ms: 6000000 } }
-                : scenario === "timed"
-                  ? { ...goal, when: { is: "elapsed", ms: 7404 } }
-                  : goal,
+              pursuit
+                ? { ...goal, when: { is: "thing-in", thing: "beacon.pilot", space: "beacon.hall" } }
+                : scenario === "elapsed"
+                  ? { ...goal, when: { is: "elapsed", ms: 6000000 } }
+                  : scenario === "timed"
+                    ? { ...goal, when: { is: "elapsed", ms: 7404 } }
+                    : goal,
               ...(trap
                 ? [
                     {
@@ -410,9 +416,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     result: { ending: "light", elapsedMs: "2468" },
   });
   await pack(1, "visible");
-  expect(replay(hammer)).toMatchObject({status:"ok", result:{ending:"light"}});
+  expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
   await pack(1, "withheld");
-  expect(replay(hammer)).toMatchObject({refusal:{code:"NOT_WON"}});
+  expect(replay(hammer)).toMatchObject({ refusal: { code: "NOT_WON" } });
   await pack(1, "rules");
   for (const reply of [check(), replay(solo)]) {
     expect(reply).toMatchObject({ status: "failed", refusal: { code: "UNSUPPORTED_RULES" } });

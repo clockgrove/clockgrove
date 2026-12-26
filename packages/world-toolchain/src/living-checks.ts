@@ -83,7 +83,9 @@ function cutoffDetail(queue: Branch[], overflow: Position) {
     }
     if (!previous) samples.set(key, current);
   }
-  const characters = changed.size ? ` Character state or schedule differed for ${[...changed].join(", ")}.` : "";
+  const characters = changed.size
+    ? ` Character state or schedule differed for ${[...changed].join(", ")}.`
+    : "";
   return characters + (overlap ? " Players’ overlapping acts left different busy intervals." : "");
 }
 

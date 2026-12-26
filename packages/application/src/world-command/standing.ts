@@ -2,10 +2,10 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   borneBy,
   type GamePerson,
-  personOf,
-  takesGameTurn,
   type PersonEventData,
   personaHolder,
+  personOf,
+  takesGameTurn,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -84,7 +84,9 @@ function crossingsOf(
   });
 }
 
-export type StandingAppend = WorldCommandAppend & { readonly responseTurns?: readonly GamePerson[] };
+export type StandingAppend = WorldCommandAppend & {
+  readonly responseTurns?: readonly GamePerson[];
+};
 
 /** Only events of the triggering act are inputs. Responses cannot start a chain of followers. */
 export function withStanding(

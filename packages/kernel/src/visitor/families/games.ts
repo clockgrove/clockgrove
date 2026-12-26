@@ -366,7 +366,7 @@ export function settleGames(
     for (const open of before?.open ?? []) {
       const game = declared.find(({ id }) => id === open.game);
       const turn = game && gameTurn(game, open);
-      if (turn && turnActors.some(person => samePerson(turn, person)))
+      if (turn && turnActors.some((person) => samePerson(turn, person)))
         record({ action: "game-turn", gameId: open.gameId, ...personOf(turn) });
     }
   if (world.tried) record(world.tried);

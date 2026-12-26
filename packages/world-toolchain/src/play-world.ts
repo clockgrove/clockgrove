@@ -70,11 +70,13 @@ export async function playWorld(directory: string) {
   const bundle = seed.value.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
   const policies = pack.policies.map(({ id, version, path }) => ({
-    id, version, value: decodeResource(source.resources[path]!, path),
+    id,
+    version,
+    value: decodeResource(source.resources[path]!, path),
   }));
   const perception = perceptionPolicyOf(policies);
   const raw = policies.find(
-    ({value}) =>
+    ({ value }) =>
       value && typeof value === "object" && "type" in value && value.type === VISITOR_POLICY_TYPE,
   )?.value;
   if (
