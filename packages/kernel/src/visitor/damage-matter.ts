@@ -58,14 +58,15 @@ export function fragments(
       containment: { kind: "object", capacity: 1 },
       physics: { mass, material, shape: "box", movable: true, breakable: !piece.heap },
       damage: { cause, piece: { ...piece, from: thing.objectId, depth: depth + 1, secret } },
-      ...(inherited && {
-        ownership: {
-          owner: inherited.owner,
-          by: "made",
-          since: state.simulationTime,
-          ...(inherited.allows && { allows: inherited.allows }),
-        },
-      }),
+      ...(inherited &&
+        inherited.owner?.kind !== "side" && {
+          ownership: {
+            owner: inherited.owner,
+            by: "made",
+            since: state.simulationTime,
+            ...(inherited.allows && { allows: inherited.allows }),
+          },
+        }),
       ...(index === 0 && thing.resource && { resource: thing.resource }),
     }),
   );

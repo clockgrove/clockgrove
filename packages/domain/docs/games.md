@@ -103,3 +103,22 @@ Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, p
 `unknown-skill-result` and `not-begun`.
 
 [word-budget]: # (106)
+
+## Playing on sides
+
+For [side games](../../world-pack-sdk/docs/game-sides.md), use `sideId` on `game-start` or
+`game-invite` to choose a side. The starter defaults to the first. Invitations default to an
+available side with the fewest players and outstanding invitations, breaking ties in pack order.
+Joining takes the invited side. Filling its last seat cancels outstanding invitations to it.
+
+A qualifying player earns the ending result and ending points for everyone on their side.
+Ordinary score awards stay individual. The minimum starts play. Giving up frees a seat even
+after play starts. Leaving the world temporarily keeps the seat. These games keep their
+place even when nobody is present.
+
+The start fact records the sides. Each side in the players' games view reports its latest
+departure, naming the player and effect. With members remaining, play continues. Otherwise
+`hold` closes the side, `invite` lets a player invite a replacement visitor (human or AI),
+and `dissolve` closes the side and releases its title. Dissolving every side ends the game.
+
+[word-budget]: # (190)

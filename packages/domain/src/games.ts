@@ -178,7 +178,34 @@ export const personOf = ({
 const personKey = ({ principalId, worldMembershipId, personaId }: GamePerson): string =>
   JSON.stringify([personaId, worldMembershipId, principalId]);
 
-export interface GamePlayer extends GamePerson {
+export interface GameSeat extends GamePerson {
+  readonly sideId?: string;
+}
+
+export interface PlayingSide extends GameSide {
+  readonly departure?: {
+    readonly personaId: string;
+    readonly effect: "remaining" | "invite" | "hold" | "dissolve";
+  };
+}
+
+/** A held place or entity has one side title until dissolution or the game's end. */
+export function sideHolding(games: GamesState | undefined, kind: "place" | "entity", id: string) {
+  if (!games) return undefined;
+  for (const game of games.open) {
+    const side = game.sides?.find(
+      ({ holds, departure }) =>
+        departure?.effect !== "dissolve" &&
+        (kind === "place"
+          ? holds.places?.includes(id)
+          : holds.things?.includes(id) || holds.people?.includes(id)),
+    );
+    if (side) return { kind: "side", gameId: game.gameId, sideId: side.id } as const;
+  }
+  return undefined;
+}
+
+export interface GamePlayer extends GameSeat {
   readonly status: "playing" | "gave-up";
   /** They agree to stop. */
   readonly agrees: boolean;
@@ -188,6 +215,7 @@ export interface GamePlayer extends GamePerson {
 }
 
 export interface OpenGame {
+  readonly sides?: readonly PlayingSide[];
   readonly gameId: string;
   readonly game: string;
   /** When its play began; absent while it still waits for its fewest players. */
@@ -195,7 +223,7 @@ export interface OpenGame {
   /** When its time began, for a game that starts with the world, whoever has come since. */
   readonly from?: bigint;
   readonly players: readonly GamePlayer[];
-  readonly invited: readonly GamePerson[];
+  readonly invited: readonly GameSeat[];
 }
 
 export interface GameScore extends GamePerson {
@@ -219,7 +247,10 @@ export interface EndedGame {
   readonly ending: string;
   readonly name: string;
   readonly says: string;
-  readonly players: readonly (GameScore & { readonly result: GameResult })[];
+  readonly players: readonly (GameScore & {
+    readonly sideId?: string;
+    readonly result: GameResult;
+  })[];
   readonly table?: GameTable;
 }
 
@@ -248,7 +279,8 @@ export type GameFact =
       readonly gameId: string;
       readonly game: string;
       /** Nobody yet, when it starts with the world. */
-      readonly players: readonly GamePerson[];
+      readonly sides?: readonly GameSide[];
+      readonly players: readonly GameSeat[];
       /** Whether that is enough of them for play to begin. */
       readonly begins: boolean;
       /** The world time a game that starts with the world runs from. */
@@ -258,10 +290,11 @@ export type GameFact =
       readonly action: "game-invite";
       readonly gameId: string;
       /** Everyone here who uses the persona invited; each of them may join. */
-      readonly invited: readonly GamePerson[];
+      readonly invited: readonly GameSeat[];
     })
   | (GamePerson & {
       readonly action: "game-join";
+      readonly sideId?: string;
       readonly gameId: string;
       readonly begins: boolean;
     })
@@ -300,7 +333,28 @@ const distinct = <T extends z.ZodType>(entry: T, max: number, key: (value: z.inf
     .refine((values) => new Set(values.map(key)).size === values.length, "must be distinct");
 const ids = (max: number) => distinct(id, max, String);
 const personFields = { principalId: id, worldMembershipId: id, personaId: id };
-const people = (max: number) => distinct(z.strictObject(personFields), max, personKey);
+const seatFields = { ...personFields, sideId: id.optional() };
+const sideFields = {
+  id,
+  name: id,
+  capacity: count.min(1).max(MAX_GAME_PLAYERS),
+  holds: z.strictObject({
+    things: ids(Number.MAX_SAFE_INTEGER).optional(),
+    people: ids(Number.MAX_SAFE_INTEGER).optional(),
+    places: ids(Number.MAX_SAFE_INTEGER).optional(),
+  }),
+  onAbandon: z.union([
+    z.strictObject({ kind: z.enum(["hold", "invite"]) }),
+    z.strictObject({ kind: z.literal("dissolve"), property: z.literal("release") }),
+  ]),
+};
+const sides = z.strictObject(sideFields);
+const playingSides = sides.extend({
+  departure: z
+    .strictObject({ personaId: id, effect: z.enum(["remaining", "invite", "hold", "dissolve"]) })
+    .optional(),
+});
+const people = (max: number) => distinct(z.strictObject(seatFields), max, personKey);
 const tableSchema = z.strictObject({
   key: id,
   games: count.min(1),
@@ -314,7 +368,7 @@ const endedFields = {
   name: id,
   says: id,
   players: distinct(
-    z.strictObject({ ...personFields, score: points, result: results }),
+    z.strictObject({ ...seatFields, score: points, result: results }),
     MAX_GAME_PLAYERS,
     personKey,
   ),
@@ -335,7 +389,7 @@ const gamesSchema = z.strictObject({
       from: z.bigint().min(0n).optional(),
       players: distinct(
         z.strictObject({
-          ...personFields,
+          ...seatFields,
           status: z.enum(["playing", "gave-up"]),
           agrees: z.boolean(),
           score: points,
@@ -344,6 +398,7 @@ const gamesSchema = z.strictObject({
         MAX_GAME_PLAYERS,
         personKey,
       ),
+      sides: distinct(playingSides, MAX_GAME_PLAYERS, (side) => side.id).optional(),
       invited: people(MAX_GAME_INVITED),
     }),
     // One more of a game may start before the abandoned one it replaces is ended.
@@ -366,6 +421,7 @@ const factSchema = z.discriminatedUnion("action", [
     action: z.literal("game-start"),
     gameId: id,
     game: id,
+    sides: distinct(sides, MAX_GAME_PLAYERS, (side) => side.id).optional(),
     players: people(MAX_GAME_PLAYERS),
     begins: z.boolean(),
     from: z
@@ -378,7 +434,12 @@ const factSchema = z.discriminatedUnion("action", [
     ...person,
     invited: people(MAX_GAME_INVITED).min(1),
   }),
-  z.strictObject({ action: z.literal("game-join"), ...person, begins: z.boolean() }),
+  z.strictObject({
+    action: z.literal("game-join"),
+    ...person,
+    sideId: id.optional(),
+    begins: z.boolean(),
+  }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
   z.strictObject({ action: z.literal("game-agree"), ...person }),
   z.strictObject({
@@ -429,8 +490,15 @@ export function decodeGameTable(value: unknown): GameTable {
 
 const NO_GAMES: GamesState = Object.freeze({ started: [], open: [], ended: [], tables: [] });
 
-function player(person: GamePerson): GamePlayer {
-  return { ...personOf(person), status: "playing", agrees: false, score: 0, awarded: [] };
+function player(person: GameSeat): GamePlayer {
+  return {
+    ...personOf(person),
+    ...(person.sideId && { sideId: person.sideId }),
+    status: "playing",
+    agrees: false,
+    score: 0,
+    awarded: [],
+  };
 }
 
 function refuse(field: string, message: string): never {
@@ -459,6 +527,7 @@ export function applyGameFact(
           game: fact.game,
           ...(fact.begins && { since: time }),
           ...(fact.from !== undefined && { from: BigInt(fact.from) }),
+          ...(fact.sides && { sides: fact.sides }),
           players: fact.players.map(player),
           invited: [],
         },
@@ -493,9 +562,22 @@ export function applyGameFact(
   if (fact.action === "game-join") {
     if (open.players.some((one) => samePerson(one, fact)))
       refuse("personaId", "already in the game");
+    const side = open.sides?.find((one) => one.id === fact.sideId);
+    const count = open.players.filter((one) => one.sideId === fact.sideId).length;
+    if (
+      open.sides &&
+      (!side ||
+        count >= side.capacity ||
+        !open.invited.some((one) => samePerson(one, fact) && one.sideId === fact.sideId))
+    )
+      return refuse("sideId", "no invited seat");
     return changed({
       players: [...open.players, player(fact)],
-      invited: open.invited.filter((one) => !samePerson(one, fact)),
+      invited: open.invited.filter(
+        (one) =>
+          !samePerson(one, fact) &&
+          !(side && count + 1 === side.capacity && one.sideId === side.id),
+      ),
       ...(fact.begins && { since: time }),
     });
   }
@@ -514,6 +596,31 @@ export function applyGameFact(
         ],
       });
     case "game-give-up":
+      if (open.sides) {
+        const players = open.players.filter((one) => one !== playing);
+        const remaining = players.some((one) => one.sideId === playing.sideId);
+        const sides = open.sides.map((side) =>
+          side.id !== playing.sideId
+            ? side
+            : {
+                ...side,
+                departure: {
+                  personaId: playing.personaId,
+                  effect: remaining ? ("remaining" as const) : side.onAbandon.kind,
+                },
+              },
+        );
+        return changed({
+          players,
+          sides,
+          invited: open.invited.filter(
+            (one) =>
+              remaining ||
+              one.sideId !== playing.sideId ||
+              sides.some((side) => side.id === one.sideId && side.onAbandon.kind === "invite"),
+          ),
+        });
+      }
       // Nothing is given up before play begins: whoever leaves makes room, unless nobody else is left.
       if (open.since === undefined && open.players.length > 1)
         return changed({ players: open.players.filter((one) => one !== playing) });

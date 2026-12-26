@@ -118,7 +118,12 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       action: CommonsAction & Readonly<Record<string, string>>,
       says: string,
     ): VisitorOffer[] =>
-      decideCommons(policy, state.commons, { personaId, roles, spaceId }, action).ok
+      decideCommons(
+        policy,
+        state.commons,
+        { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
+        action,
+      ).ok
         ? [offer(action, says, VISITOR_COMMONS, { action })]
         : [];
     const setting = (settingId: string, optionId: string) => {
@@ -134,7 +139,12 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       what: string,
       ways: VisitorOffer["asks"] = {},
     ) =>
-      decideCommons(policy, state.commons, { personaId, roles, spaceId }, action).ok
+      decideCommons(
+        policy,
+        state.commons,
+        { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
+        action,
+      ).ok
         ? [
             offer(
               told,
@@ -191,7 +201,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         decideCommons(
           policy,
           state.commons,
-          { personaId, roles, spaceId },
+          { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
           { kind: "access", spaceId: id, entry: "invited", admit: [] },
         ).ok
           ? [
@@ -289,7 +299,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const decision = decideCommons(
       policy,
       state.commons,
-      { personaId, roles, spaceId },
+      { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
       commons,
       (id) => spaceOccupied(state, id),
     );

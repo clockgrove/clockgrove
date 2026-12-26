@@ -1,0 +1,233 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: Shared property, side results and departure rules survive play and journal replay.
+import { createWorldState, ownerOf, sideHolding, withheldFrom } from "@clockgrove/domain";
+import { gamesView, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
+import {
+  behaviorPackOf,
+  createSimulatorPackPorts,
+  seedGenesis,
+} from "../../simulator/src/index.js";
+import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { swing } from "../../simulator/test/fixtures/skill-test.js";
+import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
+import {
+  buildWorldPack,
+  decodeResource,
+  parseVisitorPolicy,
+  validateWorldPack,
+} from "../../world-pack-sdk/src/index.js";
+import {
+  executeWorldCommand,
+  LivePartition,
+  replayVisitorEvent,
+  type WorldCommandAppend,
+  type WorldCommandStep,
+} from "../src/index.js";
+import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
+
+const { randomState } = await scenarioInput(scenarios.weather);
+
+const gameId = "game-1";
+const join = { kind: "game-join", gameId };
+const leave = { kind: "game-give-up", gameId };
+const invite = (personaId: string, sideId: string) => ({
+  kind: "game-invite",
+  gameId,
+  personaId,
+  sideId,
+});
+const strike = { use: swing.use, targetId: swing.targetId, toolId: swing.toolId };
+async function play(kind = "invite") {
+  const declared = {
+    id: "climb",
+    name: "Climb",
+    about: "Reach the gallery.",
+    players: { min: 3, max: 3 },
+    start: { on: "players" },
+    sides: [
+      {
+        id: "north",
+        name: "North",
+        capacity: 2,
+        holds: { things: ["beacon.desk"], people: ["beacon.master"], places: ["beacon.hall"] },
+        onAbandon: { kind, ...(kind === "dissolve" && { property: "release" }) },
+      },
+      { id: "south", name: "South", capacity: 1, holds: {}, onAbandon: { kind: "hold" } },
+    ],
+    endings: [
+      {
+        id: "top",
+        name: "Top",
+        how: "Go north.",
+        says: "At the gallery.",
+        when: { is: "player-in", space: "beacon.gallery" },
+        result: "win",
+        others: "loss",
+      },
+    ],
+  };
+  const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
+  const ports = { sha256: sha256Hex };
+  const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
+  if (!built.ok) throw new Error(JSON.stringify(built.error));
+  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
+  const validated = await validateWorldPack(source, createSimulatorPackPorts(ports));
+  if (!seeded.ok || !validated.ok) throw new Error("the lighthouse is no world");
+  const path = "policies/visitors.json";
+  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+  const { bundle } = seeded.value;
+  const pack = behaviorPackOf(validated.value, bundle.artifact)!;
+  const behavior = pack;
+  const live = new LivePartition({
+    state: bundle.state,
+    schedules: bundle.schedules,
+    randomState: serializeNamedRandomState(randomState),
+  } as never);
+  const journal: WorldCommandAppend["events"][number][] = [];
+  const send = async (type: string, payload: object = {}, name = "ada") => {
+    const { head } = live;
+    const { tenantId, worldId, timelineId, partitionId } = head;
+    const principalId = name === "ada" ? FIXTURE_SCOPE.principalId : `${name}-player`;
+    const scope = {
+      ...{ ...FIXTURE_SCOPE, tenantId, worldId, timelineId, partitionId },
+      principalId: principalId as typeof FIXTURE_SCOPE.principalId,
+    };
+    const request = fixtureRequest(scope, `act-${journal.length}-${type}-${name}`, []);
+    const person = { callerKind: "person", authentication: { method: "issuer-token" } };
+    const who = {
+      ...{ principalId: scope.principalId, worldMembershipId: `${name}-member`, personaId: name },
+    };
+    const state = live.document.state;
+    const bodies = visitorsOf(state).all();
+    let append!: WorldCommandAppend;
+    await executeWorldCommand(
+      {
+        ...request,
+        authorization: { ...request.authorization, ...person },
+        authorityDecision: {
+          ...request.authorityDecision,
+          inputs: {
+            ...{ ...request.authorityDecision.inputs, ...person, ...who },
+            grants: ["runtime:world-command"],
+          },
+        },
+        command: {
+          ...{ ...request.command, schemaVersion: 1, type },
+          payload: { schemaVersion: 1, ...payload },
+          expected: { partitionRevision: head.revision },
+          attribution: { ...request.command.attribution, effectiveActorId: name, ...who },
+        },
+      } as never,
+      {
+        behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
+        mayStop: async () => false,
+        visitors: { contentHash: behavior.contentHash, spaceDefinitions: [], policy },
+        journal: {
+          executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
+            append = run({
+              ...{ document: live.document, live, schedules: [], coveredHeadSequence: 0n },
+              ...{ revision: head.revision, packContentHash: behavior.contentHash },
+              visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
+              visitorListeners: bodies,
+              holdings: { possessions: [], presentPersonas: [] },
+            } as never);
+            live.settle(append.outcome === "committed");
+            return { value: append.stableResult, events: [], projectionDelta: null };
+          },
+        },
+      } as never,
+    );
+    journal.push(...append.events);
+    return append;
+  };
+  const commons = (action: object, name?: string) => send("visitor.commons", { action }, name);
+  for (const name of ["ada", "bo", "cam", "dee"])
+    expect((await send("visitor.join", {}, name)).outcome).toBe("committed");
+  expect((await commons({ kind: "game-start", game: "climb" })).outcome).toBe("committed");
+  for (const [name, side] of [
+    ["bo", "north"],
+    ["cam", "south"],
+  ] as const) {
+    expect((await commons(invite(name, side))).outcome).toBe("committed");
+    expect((await commons(join, name)).outcome).toBe("committed");
+  }
+  const view = () =>
+    gamesView(
+      policy.games,
+      live.head.games,
+      { principalId: "cam-player", worldMembershipId: "cam-member", personaId: "cam" },
+      (id) => id,
+    );
+  const replay = () =>
+    expect(journal.reduce(replayVisitorEvent, createWorldState(bundle.state))).toEqual(
+      live.document.state,
+    );
+  return { send, commons, live, replay, view };
+}
+const refusal = ({ stableResult }: WorldCommandAppend) =>
+  (stableResult as { refusal?: { code: string } }).refusal?.code;
+
+it("shares side holdings and awards the qualifying player's whole side", async () => {
+  const { send, live, replay } = await play();
+  const state = live.document.state;
+  const title = { kind: "side", gameId, sideId: "north" };
+  expect(sideHolding(state.games, "place", "beacon.hall")).toEqual(title);
+  expect(ownerOf(state, undefined, "beacon.master")?.owner).toEqual(title);
+  for (const personaId of ["ada", "bo", "cam"]) {
+    const denied = withheldFrom(state, undefined, "beacon.master", {
+      kind: "persona",
+      personaId,
+    } as never);
+    expect(denied?.owner).toEqual(personaId === "cam" ? title : undefined);
+  }
+  expect(refusal(await send("visitor.use", strike, "cam"))).toBe("not-yours");
+  expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
+  expect((await send("visitor.move", { exit: "north" })).outcome).toBe("committed");
+  expect(
+    live.head.games?.ended[0]?.players.map(({ personaId, sideId, result }) => [
+      personaId,
+      sideId,
+      result,
+    ]),
+  ).toEqual([
+    ["ada", "north", "win"],
+    ["bo", "north", "win"],
+    ["cam", "south", "loss"],
+  ]);
+  replay();
+});
+
+it("tells the remaining players and admits an invited successor to the vacant side", async () => {
+  const { send, commons, view, replay } = await play();
+  expect(refusal(await commons(invite("dee", "north")))).toBe("game-full");
+  await commons(leave);
+  expect(view().playing[0]?.sides?.[0]?.departure).toEqual({ player: "ada", effect: "remaining" });
+  await commons(leave, "bo");
+  expect(view().playing[0]?.sides?.[0]?.departure).toEqual({ player: "bo", effect: "invite" });
+  expect(refusal(await send("visitor.use", strike, "bo"))).toBe("not-yours");
+  expect(refusal(await commons(join, "dee"))).toBe("not-invited");
+  expect((await commons(invite("dee", "north"), "cam")).outcome).toBe("committed");
+  expect((await commons(join, "dee")).outcome).toBe("committed");
+  expect((await send("visitor.use", strike, "dee")).outcome).toBe("committed");
+  replay();
+});
+
+it("holds a side closed or releases its property on dissolution", async () => {
+  for (const kind of ["hold", "dissolve"]) {
+    const { commons, send, live, replay, view } = await play(kind);
+    await commons(leave);
+    await commons(leave, "bo");
+    expect(view().playing[0]?.sides?.[0]?.departure).toEqual({ player: "bo", effect: kind });
+    expect(refusal(await commons(invite("dee", "north"), "cam"))).toBe("game-full");
+    expect(sideHolding(live.head.games, "place", "beacon.hall")?.sideId).toBe(
+      kind === "hold" ? "north" : undefined,
+    );
+    expect((await send("visitor.use", strike, "cam")).outcome).toBe(
+      kind === "hold" ? "refused" : "committed",
+    );
+    replay();
+  }
+});

@@ -1,10 +1,11 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  type EffectiveOwner,
   type Holder,
-  type Owner,
   type OwnershipPolicy,
   ownerOf,
   owns,
+  sameOwner,
   type WorldState,
   withheldFrom,
   withheldFromDoers,
@@ -82,8 +83,9 @@ export function ownerInWords(
   policy: VisitorMap,
   state: WorldState,
   taker: Taker,
-  owner: Owner,
+  owner: EffectiveOwner,
 ): string {
+  if (owner.kind === "side") return "a side in a game";
   if (owner.kind === "persona") return "another player";
   if (owner.kind === "household") return "a household here";
   return hidden(policy, state, taker, owner.objectId)
@@ -117,8 +119,8 @@ export function consentDenial(
     if (theirs === undefined) continue;
     const { owner } = theirs;
     if (receiver !== undefined) {
-      if (receiver.kind === "household") {
-        if (owner.kind === "household" && owner.householdId === receiver.householdId) continue;
+      if (receiver.kind === "household" || receiver.kind === "side") {
+        if (sameOwner(owner, receiver)) continue;
       } else if (owns(state, ownership, owner, receiver)) continue;
     }
     return {

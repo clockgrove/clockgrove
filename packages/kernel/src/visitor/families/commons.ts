@@ -7,6 +7,8 @@ import {
   type CommonsState,
   claimTerm,
   commonsStanding,
+  type GamesState,
+  sideHolding,
 } from "@clockgrove/domain";
 import { commonsVisitorMap, currentOption, empty, ownersOf } from "../commons-map.js";
 import type { VisitorFamily } from "../family.js";
@@ -47,6 +49,7 @@ export type CommonsAction =
   | { readonly kind: "vote"; readonly proposalId: string; readonly choice: "yes" | "no" };
 
 export interface CommonsActor {
+  readonly games?: GamesState;
   readonly personaId: string;
   readonly roles: readonly string[];
   readonly spaceId: string;
@@ -140,16 +143,32 @@ function decide(
 ): CommonsFact | Refusal {
   const { personaId } = actor;
   const named = (spaceId: string) => capitalized(spaceName(policy, commons, spaceId));
-  const owns = (spaceId: string) => ownersOf(commons, spaceId).includes(personaId);
+  const held = (spaceId: string) => sideHolding(actor.games, "place", spaceId);
+  const owns = (spaceId: string, who = personaId) => {
+    const side = held(spaceId);
+    if (!side) return ownersOf(commons, spaceId).includes(who);
+    return (
+      actor.games?.open
+        .find((one) => one.gameId === side.gameId)
+        ?.players.some((player) => player.sideId === side.sideId && player.personaId === who) ===
+      true
+    );
+  };
+  if ((action.kind === "release" || action.kind === "share") && held(action.spaceId))
+    return refuse("not-owner", "That place belongs to a side.");
+  if (action.kind === "keep" && held(actor.spaceId))
+    return refuse("not-owner", "A side's place needs no tending.");
+  if (action.kind === "build" && held(actor.spaceId) && !owns(actor.spaceId))
+    return refuse("not-owner", "That place belongs to another side.");
   switch (action.kind) {
     case "claim": {
       const spaceId = actor.spaceId;
       const plot = rules.claimable.includes(spaceId);
       if (!plot && !commons.rooms.some((room) => room.spaceId === spaceId))
         return refuse("not-claimable", `${named(spaceId)} cannot be claimed.`);
-      if (ownersOf(commons, spaceId).length > 0)
+      if (held(spaceId) || ownersOf(commons, spaceId).length > 0)
         return refuse("owned", `${named(spaceId)} already has an owner.`);
-      if (plot && rules.claimable.some(owns))
+      if (plot && rules.claimable.some((id) => owns(id)))
         return refuse("has-claim", "You already hold a plot.");
       return { action: "claim", personaId, spaceId };
     }
@@ -186,7 +205,9 @@ function decide(
       );
       if (from?.exits.some((entry) => entry.name === exit))
         return refuse("exit-taken", `${named(fromSpaceId)} already has an exit called ${exit}.`);
-      const lot = rules.lots.find((id) => !commons.rooms.some((room) => room.spaceId === id));
+      const lot = rules.lots.find(
+        (id) => !held(id) && !commons.rooms.some((room) => room.spaceId === id),
+      );
       if (lot === undefined) return refuse("no-lot", "Every lot in this world is built.");
       return {
         action: "build",
@@ -221,7 +242,7 @@ function decide(
         // A plot shared is a plot held: the one-plot rule binds the recipient too.
         if (
           rules.claimable.includes(spaceId) &&
-          rules.claimable.some((id) => ownersOf(commons, id).includes(action.personaId))
+          rules.claimable.some((id) => owns(id, action.personaId))
         )
           return refuse("has-claim", "They already hold a plot.");
         return { action: "share", personaId, spaceId, sharedWith: action.personaId };
@@ -325,7 +346,9 @@ function withTerm(rules: CommonsPolicy, commons: CommonsState, fact: CommonsFact
     // The new room is a claim of its own, whether or not building tends the space built from.
     const term = claimTerm(rules.claims, "claim");
     if (term === undefined) return fact;
-    const tends = claimTerm(rules.claims, "build") !== undefined;
+    const tends =
+      ownersOf(commons, fact.fromSpaceId).includes(fact.personaId) &&
+      claimTerm(rules.claims, "build") !== undefined;
     return { ...fact, term, ...(tends && { tends: true as const }) };
   }
   if (
