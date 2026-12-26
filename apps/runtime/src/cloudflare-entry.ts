@@ -247,6 +247,7 @@ import { worldModelGateway } from "./model-gateway-choice.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
 import { sweepNewsSignals } from "./news-signals.js";
+import { readNotebook } from "./notebook.js";
 import {
   embeddingSentence,
   PostgreSqlAwaySummaryReader,
@@ -4615,6 +4616,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.visitorLeft(scope, context, target, before),
+          );
+        },
+        notebook: async (scope, context, query) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            readNotebook(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+              query,
+            ),
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
