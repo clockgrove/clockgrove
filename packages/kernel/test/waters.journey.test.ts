@@ -9,8 +9,11 @@ import {
   decideVisitorMobility,
   elementScene,
   emptyVisitorSenses,
+  executeWorldKernel,
   initialWorldElements,
+  LiveWorld,
   passageHeld,
+  recordHolder,
 } from "../src/index.js";
 import { afterFastening, decideFastening } from "../src/visitor/families/fastening.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
@@ -48,8 +51,16 @@ it("opens the mill sluice and crosses three marks", async () => {
     senses: emptyVisitorSenses,
   };
   const named = (id: string) => ({ id, name: id, description: id });
+  const pond = decodeOpaqueId("pond", "SpaceId");
   const spaces = [
-    { ...named(spaceId), exits: [{ name: "up", to: "loft" }] },
+    { ...named(pond), exits: [] },
+    {
+      ...named(spaceId),
+      exits: [
+        { name: "up", to: "loft" },
+        { name: "out", to: pond },
+      ],
+    },
     { ...named("loft"), exits: [{ name: "down", to: spaceId }] },
   ];
   const map = {
@@ -67,7 +78,7 @@ it("opens the mill sluice and crosses three marks", async () => {
           policyVersion: "1",
           scopeType: "world",
           scopeId: base.state.worldId,
-          rules: { pickup: "allow", drop: "allow", moveWithinSpace: "allow" },
+          rules: { pickup: "allow", crossSpace: "allow", drop: "allow", moveWithinSpace: "allow" },
         },
       ],
       acceptsGifts: [],
@@ -158,6 +169,14 @@ it("opens the mill sluice and crosses three marks", async () => {
   expect(third.state.elements).toEqual(full.world.state.elements);
   expect(full.events.reduce(reduceWorldEvent, start.state)).toEqual(full.world.state);
   expect(runChain(start, "bounded", 3000n, 8, 2).world.state).toEqual(full.world.state);
+  const live = LiveWorld.from(start.state);
+  const { input } = full.calls[0]!;
+  const result = executeWorldKernel(
+    { ...input, partition: { ...input.partition, state: live.current } },
+    { live, mode: "production" },
+  );
+  if (!result.ok) throw new Error(result.error.path);
+  expect(live.state).toEqual(full.world.state);
   const loaded = createWorldState({
     ...third.state,
     entities: entities.map((e) =>
@@ -170,8 +189,27 @@ it("opens the mill sluice and crosses three marks", async () => {
     objectId: board,
   });
   if (!picked.ok) throw new Error(picked.code);
-  expect(height(picked.state)).toBeUndefined();
-  const dropped = decideVisitorMobility(map, picked, visitor, { kind: "drop", objectId: board });
+  const heldBoard = {
+    ...picked,
+    state: recordHolder(picked.state, board, picked.possessions[0]!.holder),
+  };
+  expect(height(heldBoard.state)).toBeUndefined();
+  const cross = (exit: string, to: string) =>
+    decideVisitorMobility(map, heldBoard, visitor, {
+      kind: "crossSpace",
+      spaceId: decodeOpaqueId(to, "SpaceId"),
+      exit,
+      frameId: miller.pose.frameId,
+    });
+  expect(cross("up", "loft")).toMatchObject({ ok: false, code: "fastened" });
+  const moved = cross("out", pond);
+  if (!moved.ok) throw new Error(moved.code);
+  const dropped = decideVisitorMobility(
+    map,
+    moved,
+    { ...visitor, spaceId: pond },
+    { kind: "drop", objectId: board },
+  );
   if (!dropped.ok) throw new Error(dropped.code);
-  expect(height(dropped.state)).toBe(3);
+  expect(height(recordHolder(dropped.state, board, null))).toBe(1);
 });

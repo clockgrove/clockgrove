@@ -1,6 +1,7 @@
 import {
   amountKind,
   hasCharacter,
+  isBorne,
   type WorldBehaviorPolicy,
   type WorldElements,
   type WorldState,
@@ -43,6 +44,7 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
   for (const entity of state.entities) {
     if (!active(entity)) continue;
     const { objectId: id, resource } = entity;
+    if (!entity.containment?.containerId && !resource && !elements.things[id]?.amount) continue;
     const root = containmentPath(entities, id).at(-1)!;
     let load = 0;
     if (root !== id)
@@ -61,6 +63,7 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
       !active(entity) ||
       hasCharacter(entity) ||
       entity.heldBy ||
+      isBorne(state, id) ||
       entity.containment?.containerId ||
       elements.things[id]?.ash
     )

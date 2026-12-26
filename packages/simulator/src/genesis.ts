@@ -348,17 +348,15 @@ function readVisitorFacts(
     const at = `manifest.policies[${index}]`;
     const visitor = parseVisitorPolicy(policy, at);
     fire = visitor.game?.fire === true;
-    waters = visitor.waters?.map((body) => ({
+    waters = visitor.waters?.map(({ driver, ...body }) => ({
       ...body,
       phase: 0,
       driver:
-        typeof body.driver === "string"
-          ? body.driver
+        typeof driver === "string"
+          ? driver
           : {
-              ...body.driver,
-              fastened: visitor.fastenings!.find(
-                (f) => typeof body.driver === "object" && f.id === body.driver.fasteningId,
-              )!.fastened,
+              ...driver,
+              fastened: visitor.fastenings!.find((f) => f.id === driver.fasteningId)!.fastened,
             },
     }));
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
