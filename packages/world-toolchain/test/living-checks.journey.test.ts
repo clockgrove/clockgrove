@@ -3,32 +3,21 @@
 // test-claim: A pack checks and replays living games with play time, turns and scoped negative verdicts.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build } from "esbuild";
 import { expect, it, onTestFinished } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
+import { installToolchain } from "./installed-runtime.js";
 
 it("checks and replays the lighthouse through both engines, including losses, cutoffs and alternating play", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-pack-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
-  // Bundle only the published command entry. Packaging the local server isn't part of this check.
-  const cli = join(cwd, "clockgrove.mjs");
-  await build({
-    entryPoints: [join(import.meta.dirname, "../src/clockgrove.mjs")],
-    outfile: cli,
-    bundle: true,
-    minifyIdentifiers: true,
-    platform: "node",
-    format: "esm",
-    define: { CLOCKGROVE_STANDALONE: "true", "console.info": "console.error" },
-    banner: {
-      js: 'import {createRequire} from "node:module"; const require=createRequire(import.meta.url);',
-    },
-  });
+  await installToolchain(cwd);
+  const cli = createRequire(join(cwd, "test.js")).resolve("clockgrove/clockgrove");
   const run = (command: string, ...args: string[]) => {
     const { status, stdout, stderr } = spawnSync(
       process.execPath,
@@ -43,7 +32,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   const check = (...args: string[]) => run("winnability", "--game", "race", ...args);
   const replay = (route: unknown) =>
     run("walkthrough", "--game", "race", "--steps", JSON.stringify(route));
-  async function pack(players: number, trap = false) {
+  async function pack(players: number, trap = false, retrieval = false) {
     const source = await buildVisitorWorldSource();
     const clock = "policies/clock.json";
     source.resources[clock] = encodeResource({
@@ -59,7 +48,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       how: "Reach the top.",
       says: "Done.",
       result: "win",
-      when: { is: "player-in", space: "beacon.tower" },
+      when: retrieval
+        ? { is: "player-holds", thing: "beacon.hammer" }
+        : { is: "player-in", space: "beacon.tower" },
     };
     await writePack(
       cwd,
@@ -67,13 +58,16 @@ it("checks and replays the lighthouse through both engines, including losses, cu
         ...policy,
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
-          exits: s.exits.filter(({ name }) =>
-            ["north", "up", ...(trap ? ["east"] : [])].includes(name),
+          exits: s.exits.filter(
+            ({ name }) => !retrieval && ["north", "up", ...(trap ? ["east"] : [])].includes(name),
           ),
         })),
         mobility: {
           ...policy.mobility,
-          archetypes: policy.mobility!.archetypes.map((a) => ({ ...a, mobility: "anchored" })),
+          archetypes: policy.mobility!.archetypes.map((a) => ({
+            ...a,
+            mobility: retrieval && a.id === "beacon.hammer-kind" ? "world" : "anchored",
+          })),
         },
         game: { win: { kind: "moved", spaceId: "beacon.tower" } },
         actLengths: { move: 1234 },
@@ -145,6 +139,10 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       unreachable: ["never"],
     },
   });
+  await pack(1, false, true);
+  const hammer = [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }];
+  expect(check()).toMatchObject({ status: "ok", result: { walkthrough: hammer } });
+  expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
   await pack(2);
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(replay(solo)).toMatchObject({

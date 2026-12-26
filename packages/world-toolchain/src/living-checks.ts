@@ -1,3 +1,4 @@
+import { ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import { readingOption } from "../../simulator/cli/reading.js";
@@ -132,17 +133,12 @@ async function check(options: Options): Promise<Outcome> {
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
   // Explore distinct histories. Even a return to the same room can have changed time or due work.
-  const objects = policy.entities
-    .filter((item) =>
-      policy.mobility?.archetypes.some(
-        (a) =>
-          a.mobility !== "anchored" &&
-          initial.document.state.entities.some(
-            (e) => e.objectId === item.id && e.archetypeId.split("@")[0] === a.id,
-          ),
-      ),
-    )
-    .map((item) => item.id);
+  const movable = new Set(
+    initial.document.state.entities
+      .filter((e) => ceilingOf(policy, e.archetypeId) !== "anchored")
+      .map((e) => String(e.objectId)),
+  );
+  const objects = policy.entities.filter((item) => movable.has(item.id)).map((item) => item.id);
   function* candidates(position: Position): Generator<Step> {
     for (let player = 1; player <= seated; player++) {
       const space = position.document.state.visitors?.find(
@@ -175,18 +171,20 @@ async function check(options: Options): Promise<Outcome> {
       }
       continue;
     }
+    // A cutoff leaves admitted siblings in the queue. Keep their terminal evidence.
+    if (stopped) continue;
     let advanced = false;
     for (const step of candidates(position)) {
       attempts++;
       const next = await play(position, step);
       if (next.stopped) {
         stopped = next.stopped;
-        break search;
+        continue search;
       }
       if (!next.position) continue;
       if (queue.length >= limit) {
         stopped = "max-positions";
-        break search;
+        continue search;
       }
       advanced = true;
       queue.push({ position: next.position, route: [...route, step] });
