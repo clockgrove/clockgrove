@@ -52,6 +52,7 @@ export * from "./postgres-mcp-read-admission.js";
 export * from "./postgres-mcp-secrets.js";
 export * from "./postgres-mcp-write-admission.js";
 export * from "./postgres-media-gone.js";
+export * from "./postgres-media-search.js";
 export * from "./postgres-moderation-cases.js";
 export * from "./postgres-moderation-retention.js";
 export * from "./postgres-moderation-review.js";

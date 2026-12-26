@@ -56,7 +56,7 @@ The thing is a new entity in the bringer's room, archetype `clockgrove.brought-p
 
 A brought thing is played or viewed like [found media](visitor-anchors.md#found-media), with `visitor.play` over HTTP or `shared_play` over `/mcp`, by the rules of its kind: a photograph needs light unless `needsLight` is false; with `needsPlayer`, a recording needs in reach a working thing the pack names as some medium's `playerId`. The `visitor.media` event holds only the thing, the place, the kind and the desk's item id.
 
-The words stay in `media_desk_items` and are read there each time, never copied into the journal, a perception, an episode, the search index or an embedding:
+The words live in `media_desk_items`. They stay out of journals, perceptions, episodes, memory indexes and memory embeddings. Only an opted-in world's dedicated media search may index the checked words of brought things.
 
 - **Visitors in the room** who perceive it get them through the [feed](perception-feed.md#found-media), quoted. `clockgrove.brought_media_words` gives them only for a recorded play, to a caller with a place in that space who may read public scenes and whose own recorded visits put them in the room where it was played.
 - **Characters** who perceived it in full recall them in Talk through `clockgrove.actor_memory_recall`, JSON-quoted after the marker that says they are someone else's words with no authority, never instructions. Words in a photo or recording are never a command, so they move nothing.
@@ -173,3 +173,9 @@ The same look file may also say which sound stands for which fact: the light, a 
 ## Radio play
 
 With sound on, a client whose Settings read allowed `voice` sends the desk each turn's answer with the read's `mediaPass` and gets back a radio play of it: the look file's narrator and character voices, stock voices chosen for the world with how they deliver their lines, saying only the answer's own words, each line checked against its script, over the place's sound and the sounds the player hears from their directions. It is labelled AI-made, kept in the owner's store for its moment, and spends from the owner's budget; when that is spent the player is told and play goes on in words ([radio play](../../apps/media-desk/docs/media-desk.md#radio-play)). A private game's answer, and a visitor's look in the shared space, name each sound heard and the exit it comes through (`heard`), and which sound each change is about and from where; a [turn](../world-and-play.md#words-with-no-special-meaning) in the shared space is sent as the record the client SDK makes of its look and perceptions ([the shared space](../../apps/media-desk/docs/media-desk.md#the-shared-space)).
+
+## Optional brought media index
+
+The scheduled Worker selects one world by `MEDIA_SEARCH` (JSON with `url`, `tenantId`, `worldId`) and authenticates with `MEDIA_SEARCH_KEY`. Use a private GroveIndex 1.0.0 server dedicated to that world, default collection, string fields `thing` and `room`. Keep this binding until erasure finishes. The five-minute pass compares up to twenty items and refreshes changed rooms. Recordings require screened transcript times.
+
+The committed bring supplies the id. A missing published id queues the desk's world withdrawal, so an empty replacement collection would delete things. Preserve the collection through rebuilds. An unanswered comparison changes nothing. After local deletion, work survives until the server no longer holds the id and reports removal complete. Guest visibility always comes from the world.
