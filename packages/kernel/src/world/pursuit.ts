@@ -43,8 +43,8 @@ export function screenedByCover(
   spaceId: SpaceId,
   coverId: ObjectId | undefined,
 ) {
-  return;
-  coverId !== undefined &&
+  return (
+    coverId !== undefined &&
     state.entities.some(
       (thing) =>
         thing.objectId === coverId &&
@@ -52,7 +52,8 @@ export function screenedByCover(
         !thing.heldBy &&
         !thing.containment?.containerId &&
         entityIsActive(thing),
-    );
+    )
+  );
 }
 
 function observe(
