@@ -7,7 +7,7 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import type { HoldingFact, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { AssignedStart, HoldingFact, WorldEntity, WorldState } from "@clockgrove/domain";
 import {
   type ThingLookup,
   thingsOf,
@@ -86,7 +86,7 @@ export interface ControlRecord {
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
   /** What became of a piece held unseen, as a private event after all the others. */
-  readonly holding?: HoldingFact;
+  readonly holding?: HoldingFact | AssignedStart;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
   /** The world's events that follow from the state it left, such as the end of an offer it undid. */
@@ -361,7 +361,7 @@ export const holdingEvent = (
   request: JournalExecuteRequest,
   before: readonly JournalEventDraft[],
   simulationTime: SimTimeMs,
-  fact: HoldingFact,
+  fact: HoldingFact | AssignedStart,
 ) =>
   followingEvent(request, before, VISITOR_HOLDING, fact, {
     simulationTime,

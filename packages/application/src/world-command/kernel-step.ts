@@ -270,6 +270,8 @@ export function runKernel(
   const asMember =
     (callerKind === "person" || callerKind === "service") && request.byActor !== true;
   const { schedules, randomState } = locked.document;
+  // The live header carries the plan, but passage checks also need the parts' current rows.
+  const parts = world?.current.structure?.flatMap(({ id, build }) => (build ? [id] : [])) ?? [];
   const inputOf = (
     kernelCommand: CommandEnvelope<string, unknown>,
     state: WorldState,
@@ -327,7 +329,13 @@ export function runKernel(
       ...(otherRooms && { otherRooms }),
       ...(message && "crossing" in message && { crossing: message.crossing }),
       ...(placementPolicy &&
-        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces, state) }),
+        firing?.spaces && {
+          rooms: characterRooms(
+            placementPolicy,
+            firing.spaces,
+            parts.length ? (live?.glance({ referenced: parts }) ?? state) : state,
+          ),
+        }),
       ...outOfReach(
         behavior.policy.utility?.wants,
         (id) =>
@@ -341,7 +349,8 @@ export function runKernel(
       ...(placementPolicy &&
         (placementPolicy.fastenings ||
           state.fastenings?.braces.length ||
-          state.elements?.waters) && {
+          state.elements?.waters ||
+          state.structure?.some((part) => part.build)) && {
           passages: placementPolicy,
         }),
       ...orderFacts(state, locked, placementPolicy),
@@ -433,7 +442,14 @@ export function runKernel(
     }) !== undefined;
   const going =
     command.type === "character.go" && map && !bears
-      ? alongWith(command, thingsOf(basis), readPlace, possessions, map, behavior.policy.amounts)
+      ? alongWith(
+          command,
+          thingsOf(basis),
+          (seeds) => readPlace({ ...seeds, referenced: parts }),
+          possessions,
+          map,
+          behavior.policy.amounts,
+        )
       : [];
   if (going === undefined)
     return {
