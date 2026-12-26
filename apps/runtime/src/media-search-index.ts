@@ -20,9 +20,10 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
   const key = env.MEDIA_SEARCH_KEY;
   async function call(operation: string, body: object) {
     // Decision: cap each wait at five seconds so even a full sweep fits between five-minute ticks.
-    const response = await fetch(new URL(`/v1/collections/default/${operation}`, url), {
+    const response = await fetch(new URL(`/v1/collections/default/${operation}`, url).href, {
       method: "POST",
-      redirect: "error",
+      // Workers support manual redirects. Reject every 3xx below without forwarding the key.
+      redirect: "manual",
       signal: AbortSignal.timeout(5000),
       headers: {
         authorization: `Bearer ${key}`,
