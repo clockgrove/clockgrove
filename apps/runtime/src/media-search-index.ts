@@ -96,15 +96,16 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
       } else await checked("held");
     }
     // A single permanently refused document must not starve the rest of its batch.
-    let failed = false;
+    const failures: unknown[] = [];
     for (const row of due) {
       try {
         await compare(row);
-      } catch {
-        failed = true;
+      } catch (error) {
+        failures.push(error);
       }
     }
-    if (failed) throw new Error("Media comparison incomplete");
+    if (failures.length)
+      throw new AggregateError(failures, "Media comparison incomplete", { cause: failures[0] });
   }
   return { tenant, world, rank, reconcile };
 }
