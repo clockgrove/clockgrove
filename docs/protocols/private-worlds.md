@@ -54,6 +54,11 @@ A watcher stands at the pack's entry place and perceives what anyone standing th
 do no act and talk to nobody, are not seen, and take no player's place. An owner who watches keeps
 their views. An invitation to play makes either a player.
 
+A play invitation asks `skipQuestion` at entry. Where time moves with play, ask the player whether
+others may skip ahead without them. Pass their boolean `allowSkip` with `visitor.join` (guest
+`enter_world`). Omission leaves their choice alone, initially no permission. They can
+[change it](time-with-play.md#waiting) at any time.
+
 How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
 same in any of its worlds.
 

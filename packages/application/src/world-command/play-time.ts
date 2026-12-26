@@ -10,6 +10,7 @@ import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { shareTime } from "../shared-time.js";
+import { cancelWaits, proposeSkip } from "../skip.js";
 import {
   CLOCK_POLICY_CHANGED,
   clockChange,
@@ -71,12 +72,12 @@ export function visitorActKind(type: string, payload: unknown): string {
 
 /**
  * Where time moves with play, an accepted act spends time for each participant, in the act's own
- * transaction. A refusal, and an act that takes no time, leaves it alone, and so does any act once a
+ * transaction. A free act can withdraw a wait. A refusal leaves the clock alone, as does any act once a
  * game's ending stopped it. The world lives through the time in due-work steps of its own.
  */
 export function takingTime(
   request: JournalExecuteRequest,
-  { clockPolicy }: LockedPartitionState,
+  { clockPolicy, visitorListeners }: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
   /** The act whose length it takes: the command itself, or the one it carries. */
@@ -87,17 +88,39 @@ export function takingTime(
     clockPolicy?.time !== "play" ||
     !clockPolicy.running ||
     append.outcome !== "committed" ||
-    append.clockPolicy !== undefined ||
-    append.takesNoTime
+    append.clockPolicy !== undefined
   )
     return append;
-  const length = visitorActLength(policy, visitorActKind(act.type, act.payload));
-  if (length === 0) return append;
-  const participants = [
-    request.authorityDecision.inputs.personaId!,
-    ...(append.jointPersonas ?? []),
-  ];
-  const next = afterTimedAct(clockPolicy, now, BigInt(length), participants);
+  const personaId = request.authorityDecision.inputs.personaId!;
+  if (
+    act.type === "visitor.join" &&
+    isRecord(act.payload) &&
+    typeof act.payload.allowSkip === "boolean"
+  ) {
+    const { pending, ready, end } = proposeSkip(
+      clockPolicy,
+      visitorListeners,
+      personaId,
+      act.payload.allowSkip,
+    );
+    return withClock(
+      request,
+      append,
+      now,
+      clockPolicy,
+      ready ? playedClockPolicy(ready, end, request.command.commandId) : pending,
+    );
+  }
+  const length = append.takesNoTime
+    ? 0
+    : visitorActLength(policy, visitorActKind(act.type, act.payload));
+
+  const participants = [personaId, ...(append.jointPersonas ?? [])];
+  const spent =
+    length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
+  const changed = cancelWaits(spent, participants);
+  if (changed === clockPolicy) return append;
+  const next = length === 0 ? { ...changed, version: clockPolicy.version + 1n } : changed;
   return withClock(request, append, now, clockPolicy, next);
 }
 

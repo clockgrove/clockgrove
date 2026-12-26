@@ -213,7 +213,9 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
-  | { kind: "join" }
+  | { kind: "join"; allowSkip?: boolean }
+  | { kind: "wait"; allowSkip: boolean }
+  | { kind: "wait"; minutes?: number; until?: string }
   | { kind: "move"; exit: string }
   /** Looks closely at a thing, by the id or name a look gives it. */
   | { kind: "examine"; target: string }

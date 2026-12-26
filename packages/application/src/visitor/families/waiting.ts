@@ -1,4 +1,5 @@
 import { decideVisitorWait, MAXIMUM_WAIT_MS, type VisitorWait } from "@clockgrove/kernel";
+import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
@@ -9,7 +10,7 @@ export const VISITOR_WAIT = "visitor.wait";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    waiting: { readonly wait: VisitorWait };
+    waiting: { readonly wait: VisitorWait | boolean };
   }
 }
 
@@ -25,9 +26,13 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
   commands: [VISITOR_WAIT],
   events: [],
   decode({ payload }) {
-    const { schemaVersion: _version, until, minutes, ...rest } = payload;
+    const { schemaVersion: _version, until, minutes, allowSkip, ...rest } = payload;
     if (Object.keys(rest).length > 0 || (until !== undefined && minutes !== undefined))
       return undefined;
+    if (allowSkip !== undefined)
+      return typeof allowSkip === "boolean" && until === undefined && minutes === undefined
+        ? joined({ wait: allowSkip })
+        : undefined;
     if (until !== undefined && (typeof until !== "string" || !until.trim() || until.length > 80))
       return undefined;
     if (
@@ -45,12 +50,8 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       },
     });
   },
-  offers({ act: { locked, personaId }, behavior: { environment }, policy, state }) {
-    if (
-      locked.clockPolicy?.time !== "play" ||
-      locked.visitorListeners?.some((visitor) => visitor.personaId !== personaId)
-    )
-      return [];
+  offers({ act: { locked }, behavior: { environment }, policy, state }) {
+    if (locked.clockPolicy?.time !== "play") return [];
     const open = (wait: VisitorWait, says: string) =>
       decideVisitorWait(policy, environment, state.simulationTime, wait).ok
         ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
@@ -84,24 +85,22 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         code: "time-runs-on",
         reason: "Time passes here by itself, so there is nothing to skip.",
       });
-    if (!visitorListeners) throw new TypeError("placed visitors unavailable");
-    // Skipping ahead takes everyone's word (docs/world-and-play.md), which no one can give yet.
-    if (visitorListeners.some((visitor) => visitor.personaId !== personaId))
-      return denied({
-        code: "not-alone",
-        reason: "Someone else is here, and a wait would pass their time too.",
-      });
-    const decided = decideVisitorWait(
-      policy,
-      behavior.policy.environment,
-      state.simulationTime,
-      wait,
-    );
+    const decided =
+      typeof wait === "boolean"
+        ? ({ ok: true, until: wait } as const)
+        : decideVisitorWait(policy, behavior.policy.environment, state.simulationTime, wait);
     if (!decided.ok) return denied(decided);
-    const next = playedClockPolicy(clockPolicy, decided.until, commandId);
+    const { pending, ready, end, waitingFor } = proposeSkip(
+      clockPolicy,
+      visitorListeners,
+      personaId,
+      decided.until,
+    );
+    const next = ready ? playedClockPolicy(ready, end, commandId) : pending;
     return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
       clockPolicy: next,
       visitorSpaceId: spaceId,
+      receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},
     });
   },
 };

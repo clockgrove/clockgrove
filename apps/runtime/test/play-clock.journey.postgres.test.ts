@@ -147,7 +147,9 @@ it("moves time by each act's length and by nothing else", {
   await takes(0, "shared_attempt", { text: "Mark the moon." }, refused);
 
   // Talk takes no time, and whoever is there perceives it.
-  const friend = (await call("enter_world", { invitation: mine.invitation })).value.token;
+  const { token: friend, personaId: friendId } = (
+    await call("enter_world", { invitation: mine.invitation })
+  ).value;
   const { people } = (await call("shared_look", { token })).value;
   await takes(0, "shared_say", { text: "Good evening." }, done);
   await takes(0, "shared_whisper", { personId: people[0].id, text: "Quietly now." }, done);
@@ -170,7 +172,7 @@ it("moves time by each act's length and by nothing else", {
     "feels around with their hands.",
   ]);
   // One player can't sleep the time of another away.
-  await takes(0, "shared_sleep", { minutes: 5 }, { ...refused, code: "not-alone" });
+  await takes(0, "shared_sleep", { minutes: 5 }, { ...done, waitingFor: [friendId] });
   await call("shared_leave", { token: friend });
 
   // Reading takes no time and leaves nothing behind: a look, why something happened, and a recap.
