@@ -119,6 +119,7 @@ export {
   worldResourceTotals,
 } from "./world/conservation.js";
 export { integrateNeedsWith, neededUntilNow, worldContinuousAt } from "./world/continuous.js";
+export { settledContinuation } from "./world/decoding.js";
 export type {
   AuthoringKernelInput,
   ContainmentKernelInput,
@@ -153,18 +154,6 @@ export type {
 } from "./world/input.js";
 export { createWorldSchedules, dispatchWorldDecision } from "./world/schedules.js";
 export { transferAvailablePath, transferBatchPath } from "./world/transfers.js";
-
-/** Bind a stopped advance to the final rows after application-owned settlement. */
-export function settledContinuation(
-  continuation: NonNullable<WorldKernelResult["continuation"]>,
-  state: WorldState,
-  schedules: WorldKernelResult["schedules"],
-) {
-  return Object.freeze({
-    ...continuation,
-    stateIdentity: continuationIdentity(worldFingerprint(state), schedules),
-  });
-}
 
 function buildWorldKernel(): WorldKernelCreation {
   const commands: WorldCommandRegistry = new CommandRegistry({ scoped: true });
