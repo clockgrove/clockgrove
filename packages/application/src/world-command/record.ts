@@ -30,7 +30,8 @@ import {
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_HOLDING, VISITOR_MOBILITY } from "../visitor/events.js";
+import type { DamageNotice } from "../visitor/damage.js";
+import { VISITOR_HOLDING, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
@@ -67,6 +68,7 @@ export interface ControlRecord {
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  readonly notices?: readonly DamageNotice[];
   readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
     kind: "noise";
     forcing: true;
@@ -161,6 +163,24 @@ export function appendControl(
     )
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
+  }
+  for (const notice of record.notices ?? []) {
+    const payload = {
+      notice,
+      targetId: notice.change.objectId,
+      spaceId: notice.change.spaceId,
+      use: notice.change.how,
+    };
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type: VISITOR_USE,
+      causationId: decodeOpaqueId(notice.change.cause, "CausationId"),
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
   }
   // The public receipt must not reveal how many other visitors heard the act.
   const eventCount = events.length;
@@ -340,13 +360,15 @@ export function graphOf(
 /**
  * The outbox intent of a committed world command: one `world-reactions` dispatch for the whole
  * command (the semantic action), anchored on its first event, with an ID derived from the journal
- * command ID like its event IDs. A command without events dispatches nothing.
+ * command ID like its event IDs. A command without events dispatches nothing. Anyone may learn what a
+ * dispatch says, so it names and counts only the public events, never what a visitor privately sensed.
  */
 export function worldReactionDispatches(
   request: JournalExecuteRequest,
   events: readonly JournalEventDraft[],
 ): readonly JournalDispatchIntent[] {
-  const first = events[0];
+  const open = events.filter(({ privacyClass }) => privacyClass === KERNEL_EVENT_PRIVACY_CLASS);
+  const first = open[0];
   if (first === undefined) return [];
   return [
     {
@@ -354,12 +376,7 @@ export function worldReactionDispatches(
       eventId: first.eventId,
       channel: "world-reactions",
       privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payload: {
-        eventId: first.eventId,
-        // Private evidence is never dispatched.
-        eventCount: events.filter(({ privacyClass }) => privacyClass === KERNEL_EVENT_PRIVACY_CLASS)
-          .length,
-      },
+      payload: { eventId: first.eventId, eventCount: open.length },
     },
   ];
 }
