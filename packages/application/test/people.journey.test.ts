@@ -17,6 +17,7 @@ import {
 import {
   createDeterministicIdSource,
   createWorldSchedules,
+  decideVisitorAction,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   returnBody,
@@ -307,6 +308,7 @@ async function living(
   }
   return {
     act,
+    policy,
     state: () => state,
     stepOut(leader?: Player) {
       state = stepOutBody(
@@ -421,7 +423,9 @@ it("keeps a body live, removes it from play or follows a named friend under the 
         senses: { burning: [], discoveries: [], crossings: [] },
       });
       expect((await world.play(LIFT_PLAYTEST.ask)).code).toBe("not-present");
-      expect((await world.act("bo", "visitor.move", { exit: "north" })).code).toBe("not-joined");
+      expect(
+        decideVisitorAction(world.policy, bo.spaceId, { kind: "move", exit: "north" }),
+      ).toMatchObject({ ok: false, code: "not-joined" });
     }
     await world.play(LIFT_PLAYTEST.north);
     expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
