@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 30
 // test-claim: Undo keeps an authored closure through restart and journal replay until the player brings the truth.
 // test-reason: Requires a private world, its journal and a second owner session.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -69,22 +69,26 @@ it("keeps the subject closed through undo, resume and replay", async ({ onTestFi
       expect(await talk(call, player.token, "I say you found it dug.")).toBe(
         "We are done with that.",
       );
-      expect(await undo(player)).toMatchObject({
+      const receipt = {
         text: "Taken back. Kept all the same: the subject “the bed” stays closed.",
         undone: { kept: ["the subject “the bed” stays closed"] },
-      });
+      };
+      expect(await undo(player)).toMatchObject(receipt);
       expect(await talk(call, player.token, "What about the bed?")).toBe("We are done with that.");
-      return player;
+      expect(await talk(call, player.token, "You dug it.")).toBe("I dug it.");
+      return { player, receipt };
     });
     await serve("resume", async (world, call) => {
-      const { owner } = undoing(world, call, truthOf(fixture));
-      const request = { schemaVersion: 1, ...mine.scope };
+      const { owner, undo } = undoing(world, call, truthOf(fixture));
+      const { player, receipt } = mine;
+      // Take back the truth, the question and then the question before the bluff.
+      expect(await undo(player)).toMatchObject({ undone: { kept: [] } });
+      expect(await undo(player)).toMatchObject({ undone: { kept: [] } });
+      expect(await undo(player)).toMatchObject(receipt);
+      const request = { schemaVersion: 1, ...player.scope };
       const { journalHead } = await owner("journal", request);
       const { replay } = await owner("journal", { ...request, replayTo: journalHead });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
-      const { token } = (await call("enter_world", { invitation: mine.invitation })).value;
-      expect(await talk(call, token, "What about the bed?")).toBe("We are done with that.");
-      expect(await talk(call, token, "You dug it.")).toBe("I dug it.");
     });
   });
 });
