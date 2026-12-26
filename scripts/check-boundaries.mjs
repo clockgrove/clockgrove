@@ -4,11 +4,11 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cruise } from "dependency-cruiser";
 import ts from "typescript";
 import { forbidden } from "../dependency-cruiser.config.mjs";
 import { checkInfrastructure } from "../infra/check-configuration.mjs";
 import { assertAuthProviderNeutral } from "./auth-boundaries.mjs";
+import { scanDependencies as cruise, parseSource, withBoundaryRun } from "./boundary-run.mjs";
 import {
   assertCapabilityManifestNeutral,
   assertCapabilitySourceNeutral,
@@ -165,10 +165,9 @@ async function assertNoFactoryDependencies() {
 const positive = "packages/domain/test/negative-boundaries/allowed-zod.ts";
 const external = "packages/domain/test/negative-boundaries/forbidden-schema-imports.ts";
 const kernelZod = "packages/kernel/test/negative-boundaries/forbidden-zod.ts";
-let fixturesCruised;
 /** One cruise of every boundary fixture; each check below reads only its own files' edges. */
 function fixtureCruise() {
-  fixturesCruised ??= cruise(
+  return cruise(
     [
       fixture,
       applicationFixture,
@@ -191,7 +190,6 @@ function fixtureCruise() {
     undefined,
     undefined,
   );
-  return fixturesCruised;
 }
 
 /** The rules broken by an import these files themselves make. */
@@ -625,7 +623,7 @@ async function assertAuthenticationBoundaries() {
   // file anywhere imports Better Auth.
   const sdkModules = /^(?:better-auth|@better-auth\/[^/]+)(?:\/|$)/u;
   function assertNoAuthenticationSdk(source, location) {
-    const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
+    const file = parseSource(location, source);
     for (const reference of [...file.typeReferenceDirectives, ...file.referencedFiles]) {
       if (sdkModules.test(reference.fileName))
         throw new Error(`${location}: authentication SDK reference`);
@@ -715,7 +713,7 @@ async function assertDurableAuthorityComposition() {
     path.join(repositoryRoot, "packages/persistence/src/authority-readers.ts"),
     "utf8",
   );
-  const file = ts.createSourceFile("authority-readers.ts", readers, ts.ScriptTarget.Latest, true);
+  const file = parseSource("packages/persistence/src/authority-readers.ts", readers);
   function visit(node) {
     if (ts.isStringLiteralLike(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       assert(
@@ -891,7 +889,7 @@ const postgresLocations = new Set([
 
 function assertPostgresBoundary(source, location) {
   if (postgresLocations.has(location)) return;
-  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
+  const file = parseSource(location, source);
   for (const reference of [...file.typeReferenceDirectives, ...file.referencedFiles]) {
     if (postgresModules.test(reference.fileName))
       throw new Error(`${location}: PostgreSQL provider reference outside adapter`);
@@ -959,7 +957,7 @@ async function assertPostgresBoundaries() {
 }
 
 function assertRandomAdapterBoundary(source, location) {
-  const file = ts.createSourceFile(location, source, ts.ScriptTarget.Latest, true);
+  const file = parseSource(location, source);
   function visit(node) {
     if (ts.isStringLiteralLike(node) && /^(?:pure-rand)(?:\/|$)/u.test(node.text)) {
       assert.equal(
@@ -1247,61 +1245,65 @@ function assertProvenanceInventoryFixturesAreRejected() {
 }
 
 process.chdir(repositoryRoot);
-await assertRandomAdapterBoundaries();
-await assertCompilerResolution();
-await checkDependencyPolicy(repositoryRoot);
-await checkContractDrift(repositoryRoot);
-await checkContractVocabulary(repositoryRoot);
-await assertNoRendererLibrariesInEngine();
-await assertInPageDependencies();
-await checkInfrastructure(repositoryRoot);
-await checkTestBudget(repositoryRoot);
-await checkTaskInputs(repositoryRoot);
-await checkSchemaReleases(repositoryRoot);
-await checkRetention(repositoryRoot);
-await checkMembershipInForce(repositoryRoot);
-await checkFaultMatrix(repositoryRoot);
-await checkRuntimeCommands(repositoryRoot);
-await checkScriptTestFiles(repositoryRoot);
-await checkModelAccounting(repositoryRoot);
-await checkRuntimeClock(repositoryRoot);
-await checkBrowserTests(repositoryRoot);
-await checkTestTimeouts(repositoryRoot);
-await checkTestFileLimit(repositoryRoot);
-await checkWorldBoundaries(repositoryRoot);
-await checkWorldKinds(repositoryRoot);
-await checkGameSubjects(repositoryRoot);
-await checkVisitorFamilies(repositoryRoot);
-await checkFeatureLists(repositoryRoot);
-await checkFeatureModules(repositoryRoot);
-await checkFeatureMerges(repositoryRoot);
-await checkRouteGroups(repositoryRoot);
-await checkPrivateGameEngine(repositoryRoot);
-await checkRepositorySecrets(repositoryRoot);
-assertDocumentationLinkFixturesAreRejected();
-checkDocumentationLinks(repositoryRoot);
-checkDocumentTerms(repositoryRoot, "docs/world-and-play.md");
-assertDocumentationPageFixturesAreRejected();
-checkDocumentationPages(repositoryRoot);
-assertEnvironmentExampleFixturesAreRejected();
-checkEnvironmentExamples(repositoryRoot);
-assertProvenanceInventoryFixturesAreRejected();
-checkProvenanceInventory(repositoryRoot);
-await assertCloudflareBoundaries();
-await assertPostgresBoundaries();
-await assertAuthenticationBoundaries();
-await assertDurableAuthorityComposition();
-await assertCapabilityBoundaries();
-await assertNoFactoryDependencies();
-await assertForbiddenFixtureIsRejected();
-await assertPurePackageNegativeFixturesAreRejected();
-await assertDomainZodExceptionIsNarrow();
-await assertWorldPackSdkBoundaryIsNarrow();
-await assertSimulatorBoundaryIsNarrow();
-await assertCliBoundaryIsNarrow();
-await assertTrustedEntrypointIsConfined();
-await assertContractsAreProviderNeutral();
-await assertAdapterDirectionNegativeFixturesAreRejected();
+await withBoundaryRun(repositoryRoot, async (releaseTrees) => {
+  await assertRandomAdapterBoundaries();
+  await assertCompilerResolution();
+  await checkDependencyPolicy(repositoryRoot);
+  await checkContractDrift(repositoryRoot);
+  await checkContractVocabulary(repositoryRoot);
+  await assertNoRendererLibrariesInEngine();
+  await assertInPageDependencies();
+  await checkInfrastructure(repositoryRoot);
+  await checkTestBudget(repositoryRoot);
+  await checkTaskInputs(repositoryRoot);
+  await checkSchemaReleases(repositoryRoot);
+  await checkRetention(repositoryRoot);
+  await checkMembershipInForce(repositoryRoot);
+  await checkFaultMatrix(repositoryRoot);
+  await checkRuntimeCommands(repositoryRoot);
+  await checkScriptTestFiles(repositoryRoot);
+  await checkModelAccounting(repositoryRoot);
+  await checkRuntimeClock(repositoryRoot);
+  await checkBrowserTests(repositoryRoot);
+  await checkTestTimeouts(repositoryRoot);
+  await checkTestFileLimit(repositoryRoot);
+  await checkWorldBoundaries(repositoryRoot);
+  await checkWorldKinds(repositoryRoot);
+  await checkGameSubjects(repositoryRoot);
+  await checkVisitorFamilies(repositoryRoot);
+  await checkFeatureLists(repositoryRoot);
+  await checkFeatureModules(repositoryRoot);
+  await checkFeatureMerges(repositoryRoot);
+  await checkRouteGroups(repositoryRoot);
+  await checkPrivateGameEngine(repositoryRoot);
+  await checkRepositorySecrets(repositoryRoot);
+  assertDocumentationLinkFixturesAreRejected();
+  checkDocumentationLinks(repositoryRoot);
+  checkDocumentTerms(repositoryRoot, "docs/world-and-play.md");
+  assertDocumentationPageFixturesAreRejected();
+  checkDocumentationPages(repositoryRoot);
+  assertEnvironmentExampleFixturesAreRejected();
+  checkEnvironmentExamples(repositoryRoot);
+  assertProvenanceInventoryFixturesAreRejected();
+  checkProvenanceInventory(repositoryRoot);
+  await assertCloudflareBoundaries();
+  await assertPostgresBoundaries();
+  await assertAuthenticationBoundaries();
+  await assertDurableAuthorityComposition();
+  await assertCapabilityBoundaries();
+  // Only dependency graphs and independent type-checking programs follow.
+  releaseTrees();
+  await assertNoFactoryDependencies();
+  await assertForbiddenFixtureIsRejected();
+  await assertPurePackageNegativeFixturesAreRejected();
+  await assertDomainZodExceptionIsNarrow();
+  await assertWorldPackSdkBoundaryIsNarrow();
+  await assertSimulatorBoundaryIsNarrow();
+  await assertCliBoundaryIsNarrow();
+  await assertTrustedEntrypointIsConfined();
+  await assertContractsAreProviderNeutral();
+  await assertAdapterDirectionNegativeFixturesAreRejected();
+});
 await checkDeterminism(repositoryRoot);
 await checkSceneConnectionSchema(repositoryRoot);
 console.log("dependency boundaries and negative fixture verified");
