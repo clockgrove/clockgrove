@@ -45,6 +45,7 @@ export interface BirthSeedRef {
 export type BirthSectionName =
   | "environment"
   | "ecology"
+  | "elements"
   | "wellbeing"
   | "lifecycle"
   | "processes"
@@ -135,6 +136,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
   "weather",
   "environment",
   "ecology",
+  "elements",
   "processes",
   "boundaryExchanges",
   "surfaces",
@@ -154,6 +156,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
 const SECTIONS: readonly BirthSectionName[] = [
   "environment",
   "ecology",
+  "elements",
   "wellbeing",
   "lifecycle",
   "processes",

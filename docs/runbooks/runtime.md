@@ -481,8 +481,8 @@ Results return `clockPolicy` in `WorldCommandResult.value`. Retry with the exact
 - **Budgets.** Each activation starts at most four attempts, none after 250 ms
   (`OWNER_ACTIVATION_BUDGET`); each advance keeps `DUE_WORK_ADVANCE_BUDGET` (16 inputs, 4096 events).
   See [Runtime budgets and load curves](#runtime-budgets-and-load-curves).
-- **Process deadlines.** A trigger derives `next_process_due_at` from the state document, so actorless
-  worlds wake for processes, promises and orders.
+- **Process deadlines.** The `next_process_due_at` trigger wakes actorless worlds for processes,
+  promises, claims, orders and material exposure.
 - **Owner generations.** An incarnation claims the next generation on the partition row before its
   first attempt; a superseded one is refused at any delay.
 - **Alarms.** A 1 s recovery alarm is set before canonical work (a decision: it outlasts the 250 ms
