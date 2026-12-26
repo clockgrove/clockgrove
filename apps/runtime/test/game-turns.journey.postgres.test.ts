@@ -68,7 +68,7 @@ it("closes an unattended round at its deadline and earns its length once", async
     sql(`SELECT string_agg(payload#>>'{fact,turn,phase}', ',' ORDER BY partition_sequence)
     FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,action}'='game-turn'`);
   expect(await phases()).toBe("orders");
-  await expect.poll(phases, { timeout: 15000, interval: 200 }).toBe("orders,talk");
+  await expect.poll(phases, { interval: 200 }).toBe("orders,talk");
   const closed =
     await sql(`SELECT floor(extract(epoch FROM recorded_at)*1000) FROM clockgrove.events
     WHERE world_id='${worldId}' AND payload#>>'{fact,turn,phase}'='talk'`);
