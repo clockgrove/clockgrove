@@ -65,16 +65,23 @@ export function installedSpaces({ resources }: Pick<InstalledWorldResources, "re
     });
 }
 
-/** What the world's behavior policy says of things: which come in amounts, and whose they are. */
-function declaredThings({
-  resources,
-}: InstalledWorldResources): Pick<WorldBehaviorPolicy, "amounts" | "ownership"> {
+/** What the world's behavior policy says of things: amounts, currency and ownership. */
+function declaredThings({ resources }: InstalledWorldResources): Pick<
+  WorldBehaviorPolicy,
+  "amounts" | "ownership" | "shops"
+> & {
+  stallMoney?: string;
+} {
   for (const { kind, content, path } of resources) {
     if (kind !== "policies") continue;
     const value = decodeResource(content, path) as { type?: unknown; policy?: unknown };
     if (value?.type !== BEHAVIOR_POLICY_TYPE) continue;
-    const { amounts, ownership } = value.policy as WorldBehaviorPolicy;
-    return { ...(amounts && { amounts }), ...(ownership && { ownership }) };
+    const { amounts, ownership, shops } = value.policy as WorldBehaviorPolicy;
+    return {
+      ...(shops && { shops, stallMoney: shops.money }),
+      ...(amounts && { amounts }),
+      ...(ownership && { ownership }),
+    };
   }
   return {};
 }

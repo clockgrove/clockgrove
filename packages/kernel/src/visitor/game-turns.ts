@@ -7,7 +7,24 @@ import {
   type OpenGame,
   personOf,
   samePerson,
+  turnRefusal,
 } from "@clockgrove/domain";
+
+type Character = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
+export type CharacterChoice = (
+  seat: Character,
+  gameId: string,
+  phase: string,
+) => string | undefined;
+
+// A game identity only. It has no visitor body, credential or world grant.
+export function characterSeat(actorId: string): GamePerson {
+  return {
+    principalId: "game-character",
+    worldMembershipId: "game-character:" + actorId,
+    personaId: actorId,
+  };
+}
 
 export interface GameMove extends GamePerson {
   readonly gameId: string;
@@ -24,7 +41,7 @@ export function turnView(
 ) {
   const phase = gamePhase(game, open);
   if (!phase || open.since === undefined) return null;
-  const next = phase.rule === "ordered" && nextPlayer(open);
+  const next = phase.rule === "ordered" && nextPlayer(open, phase.first);
   const own = open.turn?.seats.find((one) => samePerson(one, viewer));
   return {
     ...phase,
@@ -46,16 +63,18 @@ export function settleTurn(
   present: (who: GamePerson) => boolean,
   wallTime: (() => bigint) | undefined,
   record: (fact: GameFact) => void,
+  choose?: CharacterChoice,
 ): number {
-  const phase = gamePhase(game, open);
-  if (!game.turns || !phase || open.since === undefined) return 0;
+  const initial = gamePhase(game, open);
+  if (!game.turns || !initial || open.since === undefined) return 0;
+  let phase = initial;
   const active = open.players.filter((one) => one.status === "playing");
   if (!active.length) return 0;
   const seats = [...(open.turn?.seats ?? [])];
   let changed = false;
   let by: GamePerson = active[0]!;
-  for (const move of moves) {
-    if (move.gameId !== open.gameId || !active.some((one) => samePerson(one, move))) continue;
+  const apply = (move: GameMove) => {
+    if (move.gameId !== open.gameId || !active.some((one) => samePerson(one, move))) return;
     const previous = seats.findIndex((one) => samePerson(one, move));
     const prior = seats[previous];
     const acts = (prior?.acts ?? 0) + 1;
@@ -69,31 +88,98 @@ export function settleTurn(
     seats[previous < 0 ? seats.length : previous] = { ...personOf(move), acts, spentMs, done };
     by = move;
     changed = true;
-  }
-  const waiting =
-    phase.rule === "together" && phase.waitFor === "present" ? active.filter(present) : active;
+  };
+  for (const move of moves) apply(move);
+  const previous = open.turn?.holder;
   const expired =
-    phase.rule === "together" &&
     open.turn?.deadline !== undefined &&
     wallTime !== undefined &&
     wallTime() >= BigInt(open.turn.deadline);
+  const timedOut =
+    expired &&
+    phase.rule === "ordered" &&
+    previous &&
+    active.some((player) => samePerson(player, previous));
+  const advance = timedOut && phase.rule === "ordered" && phase.onTimeout === "advance";
+  if (timedOut && !advance) {
+    apply({ ...previous, gameId: open.gameId, kind: "game-pass", duration: 0, together: false });
+  }
+
+  const characters = game.turns.characters ?? [];
+  let reset = false;
+  const progress = () => ({
+    ...open,
+    turn: { phase: phase.id, seats, ...(!reset && previous && { holder: previous }) },
+  });
+  const reply = (character: Character) => {
+    const who = characterSeat(character.actorId);
+    const { gameId } = open;
+    const picked = character.model && choose?.(character, gameId, phase.id);
+    const action = character.model?.options.find((kind) => kind === picked) ?? character.fallback;
+    const play = (kind: typeof action) => {
+      record({ action: kind, ...who, gameId });
+      apply({ ...who, gameId, kind, duration: 0, together: phase.rule === "together" });
+    };
+    play(action);
+    if (!seats.some((one) => samePerson(one, who) && one.done)) play("game-pass");
+  };
+  // Rotation may wrap through the character list. Each reply finishes one seat.
+  const orderedReplies = () => {
+    if (phase.rule !== "ordered") return;
+    for (const _seat of characters) {
+      const next = nextPlayer(progress(), phase.first);
+      const character =
+        next && characters.find((one) => samePerson(characterSeat(one.actorId), next));
+      if (!character) break;
+      reply(character);
+    }
+  };
+  if (phase.rule === "ordered") {
+    if (!advance) orderedReplies();
+  } else if (changed && !expired) {
+    for (const character of characters) {
+      if (phase.rule === "free" && seats.some((one) => one.done)) break;
+      const who = characterSeat(character.actorId);
+      if (
+        active.some((player) => samePerson(player, who)) &&
+        !turnRefusal(game, progress(), who, 0)
+      )
+        reply(character);
+    }
+  }
+  const waiting =
+    phase.rule === "together" && phase.waitFor === "present" ? active.filter(present) : active;
   const complete =
-    expired ||
+    (expired && phase.rule === "together") ||
+    advance ||
     (phase.rule === "free"
       ? seats.some((one) => one.done)
       : (waiting.length > 0 || seats.some((one) => one.done)) &&
         waiting.every((who) => seats.some((one) => one.done && samePerson(who, one))));
-  const { phases } = game.turns;
-  const next = complete ? phases[(phases.indexOf(phase) + 1) % phases.length]! : phase;
-  let deadline = complete ? undefined : open.turn?.deadline;
-  if (!deadline && next.rule === "together" && next.deadlineMs && wallTime)
-    deadline = String(wallTime() + BigInt(next.deadlineMs));
-  if (changed || complete || deadline !== open.turn?.deadline)
+  if (complete) {
+    const { phases } = game.turns;
+    phase = phases[(phases.indexOf(initial) + 1) % phases.length]!;
+    reset = true;
+    seats.length = 0;
+    orderedReplies();
+  }
+  const holder = phase.rule === "ordered" ? nextPlayer(progress(), phase.first) : undefined;
+  const beginsTurn = holder && (complete || !previous || !samePerson(previous, holder));
+  let deadline = complete || beginsTurn ? undefined : open.turn?.deadline;
+  if (!deadline && phase.rule !== "free" && phase.deadlineMs && wallTime)
+    deadline = String(wallTime() + BigInt(phase.deadlineMs));
+  if (changed || complete || beginsTurn || deadline !== open.turn?.deadline)
     record({
       action: "game-turn",
       gameId: open.gameId,
       ...personOf(by),
-      turn: { phase: next.id, seats: complete ? [] : seats, ...(deadline && { deadline }) },
+      ...(beginsTurn && { beginsTurn: true as const }),
+      turn: {
+        phase: phase.id,
+        seats,
+        ...(holder && { holder: personOf(holder) }),
+        ...(deadline && { deadline }),
+      },
     });
-  return complete && phase.rule === "together" && phase.advance ? phase.lengthMs : 0;
+  return complete && initial.rule === "together" && initial.advance ? initial.lengthMs : 0;
 }

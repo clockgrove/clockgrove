@@ -83,7 +83,9 @@ async function tell(
       may: { act, undo: world.undo === true },
     };
   } catch (error) {
-    // Any failure at all: an act already done must never read as a call that failed.
+    // A kept answer no longer belongs to a player who lost access.
+    if (shared.refusalOf(error)?.error === "player-removed") throw error;
+    // Any other failure: an act already done must never read as a call that failed.
     return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
   }
 }
@@ -185,13 +187,31 @@ definePlayTool({
   run: sharedRun("invite_to_world"),
 });
 
-definePlayTool<{ token: string; placeId?: string; plot?: Fields }>({
+definePlayTool<{ token: string; personId: string }>({
+  name: "play_remove",
+  description:
+    "Remove another player by their id in play_look. Only the person who started the world, or the owner in a town, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
+  properties: { token: text, personId: text },
+  run: async ({ required, scopeOf }, { token, personId }) =>
+    required("runtime", "/v1/runtime/private-worlds/remove", token, {
+      version: 1,
+      ...(await scopeOf(token)),
+      personId,
+    }),
+});
+
+definePlayTool<{ token: string; clip?: string; placeId?: string; plot?: Fields }>({
   name: "play_look",
   description:
     "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
   turns: true,
   properties: {
     token: text,
+    clip: {
+      ...text,
+      description:
+        "Collect a pending radio play by its clip id with the same player's token. No new look or perceptions. Pass presents for audio.",
+    },
     placeId: text,
     plot: {
       ...(object({ plotId: text, since: text }, ["plotId", "since"]) as object),
@@ -199,14 +219,15 @@ definePlayTool<{ token: string; placeId?: string; plot?: Fields }>({
         "`{}` for the plot the player holds, or, holding none, the open plots here to claim; plotId for one they hold, help on or stand by. Answers its crop, what its can, basket and store hold, the wells it can be filled from, its trade offers, and `report.lines`: what happened to it after `since` (simulation milliseconds).",
     } as JsonSchemaType,
   },
-  optional: ["placeId", "plot"],
+  optional: ["clip", "placeId", "plot"],
   readOnly: true,
-  async run(shared, { token, placeId, plot }, context) {
+  async run(shared, { token, clip, placeId, plot }, context) {
     const scope = await shared.scopeOf(token);
+    if (clip) return {};
     const look = await shared.lookAt(token, scope, placeId);
     const land = plot && (await sharedRun("shared_plot")(shared, { ...plot, token }, context));
     // Last, as it uses up what is new: a refused look or plot leaves that for the next call.
-    return { look, ...(await shared.perceptions(token, scope)), ...(land && { plot: land }) };
+    return { look, ...(await shared.perceptions(token, scope, look)), ...(land && { plot: land }) };
   },
 });
 

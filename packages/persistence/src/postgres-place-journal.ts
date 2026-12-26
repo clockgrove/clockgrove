@@ -929,7 +929,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
   /** Records a referee answer as today's journal does, alone, after every act before it is written. */
   recordRefereeAnswer(
     request: JournalExecuteRequest,
-    answer: NonNullable<LockedPartitionState["refereeDecision"]>["answer"],
+    answer:
+      | NonNullable<LockedPartitionState["refereeDecision"]>["answer"]
+      | NonNullable<LockedPartitionState["characterAnswers"]>,
   ): Promise<void> {
     return this.forAct(this.options).recordRefereeAnswer!(request, answer);
   }

@@ -4,7 +4,11 @@ import { active } from "./things.js";
 
 /** The seller's standing terms, recomputed from the same snapshot that a payment checks. */
 // package-export
-export function shopPrice(policy: WorldBehaviorPolicy, state: WorldState, stockId: string) {
+export function shopPrice(
+  policy: Pick<WorldBehaviorPolicy, "shops">,
+  state: WorldState,
+  stockId: string,
+) {
   const listing = policy.shops?.listings.find((row) => row.stockId === stockId);
   if (!listing) return undefined;
   const { actorId, unitPrice, pricing } = listing;

@@ -137,8 +137,11 @@ export interface LockedPartitionState {
   readonly visitorSenses?: Settlement["senses"];
   /** Authorized players, including those whose bodies are temporarily out of play. */
   readonly players?: readonly VisitorBody[];
+  /** The member being removed under lock. Null when they already left voluntarily. */
+  readonly departing?: VisitorBody | null;
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
+  readonly characterAnswers?: import("./game-character.js").CharacterAnswers;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
   /** What the journal answered an undo; the rest is then the world as it went back to. */
@@ -322,7 +325,10 @@ export interface WorldCommandJournal {
   ): Promise<void>;
   /** The encoded decisions a committed command recorded; nothing for one that has not committed. */
   recordedUtilityDecisions?(request: JournalExecuteRequest, commandId: string): Promise<unknown>;
-  recordRefereeAnswer?(request: JournalExecuteRequest, answer: RefereeAnswer): Promise<void>;
+  recordRefereeAnswer?(
+    request: JournalExecuteRequest,
+    answer: RefereeAnswer | import("./game-character.js").CharacterAnswers,
+  ): Promise<void>;
   executeWorldCommand(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
@@ -411,6 +417,7 @@ export interface WorldCommandPorts {
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
     step: LateChoiceStep,
   ) => UtilityPick | undefined;
+  readonly characterModel?: import("./game-character.js").CharacterModel;
   readonly referee?: {
     readonly alias: string;
     /** For words that name no thing: who is asked, and what the sender's look names around them. */

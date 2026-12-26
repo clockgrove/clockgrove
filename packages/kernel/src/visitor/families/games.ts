@@ -26,7 +26,13 @@ import {
   samePerson,
   type WorldEntity,
 } from "@clockgrove/domain";
-import { type GameMove, settleTurn, turnView } from "../game-turns.js";
+import {
+  type CharacterChoice,
+  characterSeat,
+  type GameMove,
+  settleTurn,
+  turnView,
+} from "../game-turns.js";
 
 export type { GameMove } from "../game-turns.js";
 
@@ -69,6 +75,7 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly chooseCharacter?: CharacterChoice;
   readonly moves?: readonly GameMove[];
   readonly present?: (who: GamePerson) => boolean;
   readonly departed?: (who: GamePerson, space: string) => boolean;
@@ -157,6 +164,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return held >= (condition.atLeast ?? 0) && held <= (condition.atMost ?? held);
     }
     case "player-in":
+      if (samePerson(player, characterSeat(player.personaId)))
+        return present(player.personaId)?.spaceId === condition.space;
       return world.visitors.some(
         (visitor) => samePerson(visitor, player) && visitor.spaceId === condition.space,
       );
@@ -196,6 +205,7 @@ const plays = (game: OpenGame, person: GamePerson) =>
   game.players.some((player) => samePerson(player, person));
 const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
   !game.sides &&
+  !game.turn?.holder &&
   !stillPlaying(game).some((player) => visitors.some((visitor) => samePerson(visitor, player)));
 /** Whether one more player is enough of them for play to begin. */
 const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>
@@ -391,6 +401,15 @@ export function settleGames(
       score: player.score + (named(player) ? points : 0),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
+    // An act can both finish a turn and win. Nobody is up in a game that ended.
+    const index = facts.findIndex(
+      (fact) => fact.action === "game-turn" && fact.gameId === open.gameId && fact.beginsTurn,
+    );
+    const last = facts[index];
+    if (last?.action === "game-turn") {
+      const { beginsTurn: _notice, ...progress } = last;
+      facts[index] = progress;
+    }
     const table =
       ending === ABANDONED ? undefined : tableAfter(game, games, open, players, tableOf);
     const spaces = world.visitors.flatMap((visitor) =>
@@ -458,8 +477,8 @@ export function settleGames(
           (one, two) =>
             Number(first(two)) - Number(first(one)) || (order(one) < order(two) ? -1 : 1),
         )
-        .slice(0, players.max);
-      if (taken.length >= players.min)
+        .slice(0, players.max - (game.turns?.characters?.length ?? 0));
+      if (taken.length && taken.length + (game.turns?.characters?.length ?? 0) >= players.min)
         record({
           ...gameStarting(game),
           action: "game-start",
@@ -492,9 +511,27 @@ export function settleGames(
     // Its declaration is gone from the pack: nothing can judge it.
     if (!game) continue;
 
+    const characters = game.turns?.characters ?? [];
+    const character = (who: GamePerson) =>
+      characters.some(({ actorId }) => samePerson(who, characterSeat(actorId)));
+    if (current().players.length)
+      for (const { actorId } of characters) {
+        const seat = characterSeat(actorId);
+        if (current().players.some((one) => samePerson(one, seat))) continue;
+        record({
+          action: "game-join",
+          gameId,
+          ...seat,
+          begins: beginsWithOneMore(game, current()),
+        });
+      }
     if (game.turns?.leaveOnExit && game.space && world.departed)
       for (const player of stillPlaying(current()))
-        if (world.departed(player, game.space))
+        if (
+          character(player)
+            ? world.thing(player.personaId)?.spaceId !== game.space
+            : world.departed(player, game.space)
+        )
           record({ action: "game-give-up", gameId, ...personOf(player) });
     for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
     const { since, players } = current();
@@ -509,6 +546,11 @@ export function settleGames(
       end(game, current(), GAVE_UP, game.givingUp, ({ status }) => status === "gave-up");
       continue;
     }
+    // A clock tick must never play an unattended table against itself.
+    if (characters.length && playing.every(character)) {
+      end(game, current(), ABANDONED, unfinished(game), () => false);
+      continue;
+    }
     if (playing.every(({ agrees }) => agrees)) {
       end(game, current(), AGREED, game.agreeing, () => true);
       continue;
@@ -519,12 +561,17 @@ export function settleGames(
         game,
         current(),
         world.moves ?? [],
-        world.present ?? (() => true),
+        (who) => character(who) || (world.present?.(who) ?? true),
         world.wallTime,
         record,
+        world.chooseCharacter,
       );
       if (earned && mayStop && declared.length === 1 && game.start.on === "world")
         world.earnRound?.(earned);
+    }
+    if (characters.length && stillPlaying(current()).every(({ agrees }) => agrees)) {
+      end(game, current(), AGREED, game.agreeing, () => true);
+      continue;
     }
     const holding = (condition: GameCondition) => {
       const open = current();

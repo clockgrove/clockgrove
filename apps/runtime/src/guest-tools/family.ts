@@ -50,6 +50,10 @@ export interface GuestCommand {
   readonly erasable?: (outcome: Fields) => boolean;
   /** The committed outcome's `text`, told even when the look after it fails. */
   readonly told?: (sent: SentCommand) => string;
+  /** The sound cue for an act committed in the space the guest now sees. */
+  readonly performed?: (
+    sent: SentCommand,
+  ) => { kind: "move" | "pickup"; target: string } | undefined;
   /** The committed outcome's `text`, told only with the look and perceptions after it. */
   readonly seen?: (sent: SentCommand, outcome: Fields, look: GuestLook) => string;
 }
@@ -166,6 +170,9 @@ export interface GuestFamily<K extends keyof GuestFamilies = keyof GuestFamilies
   readonly look?: {
     readonly fields?: { readonly [F in keyof GuestLook]?: GuestLookField<GuestLook[F]> };
     readonly actions?: readonly GuestLookActions[];
+    /** Keep details for matching this look to the guest's fresh perceptions. */
+    readonly remember?: (look: GuestLook, seen: Fields) => void;
+    readonly perceptions?: (look: GuestLook, items: Fields[]) => Fields[];
   };
   /** By command type. */
   readonly commands?: Readonly<Record<`visitor.${string}`, GuestCommand>>;

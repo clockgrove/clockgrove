@@ -36,7 +36,7 @@ interface GuestSpeech {
 
 /** The mark on a part of an answer that nobody else here could perceive. */
 const forOnePlayer = (kind: string) =>
-  kind === "whisper" || kind === HOLDING_ALONE ? { private: true as const } : {};
+  kind === "whisper" || kind === "turn" || kind === HOLDING_ALONE ? { private: true as const } : {};
 
 type Perception = { category: string; private?: true } & (
   | { text: string; personId?: string; placeId?: string }

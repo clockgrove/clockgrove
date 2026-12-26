@@ -13,7 +13,7 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's.
+the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 | `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
 | `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
+| `remove` | `personId` | `removed` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?` | `ok` |
 
 - `entry` says who may enter: `anyone` who is in the town, those `invited` (the default), or `one`
@@ -30,6 +31,7 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
   are refused.
 - An invitation is to `play` or to `watch`. A new one replaces the last of its kind, and only its
   digest is stored. Whoever has its words may enter until it is replaced.
+- Only the starter (in a town, the owner) can remove another player by persona id. Removal ends both invitations. Even in an open world the removed player needs a fresh play invitation to return.
 - `rule` is the town owner's. Until it is set, nobody may start a world.
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
@@ -52,11 +54,11 @@ arrival still shows the original selection.
 
 ## Over `/mcp`
 
-Guests use `play_start`, `play_join`, `play_invite` and `play_leave`
+Guests use `play_start`, `play_join`, `play_invite`, `play_remove` and `play_leave`
 ([guest play](mcp/guest-play.md)). The first two answer with a token bound to that world,
 and every `play_*` tool then plays there. The binding is only a hint: the world lets in only someone
 who has entered it. A pass to another app leads back to the town, and `play_join` with the `worldId`
-goes in again. Signed-in callers have `world_start`, `world_enter` and `world_invite`, which take
+goes in again. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 
 ## Who is there

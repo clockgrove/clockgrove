@@ -218,6 +218,8 @@ import { NEWS_BY_TIME } from "./world-news-kinds.js";
 export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
+  /** Only a server-built leave can end another player's membership. */
+  readonly removePlayer?: string;
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
@@ -657,6 +659,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     schemaVersion: 1,
     scope: input.scope,
     epochs: input.epochs,
+    ...(input.removePlayer && { removePlayer: input.removePlayer }),
     command: input.command,
     ...(input.effect === undefined ? {} : { effect: input.effect }),
     principalId,
@@ -2109,6 +2112,46 @@ export class PostgreSqlCommandOwner {
     }
     return { time: null, budget: true };
   }
+  async removePlayer(scope: RuntimeScope, context: TrustedExecutionContext, personId: string) {
+    const { tenantId, worldId, timelineId } = scope;
+    const { routingEpoch } = await this.reader.route(worldAuthorization(context), scope);
+    const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
+    try {
+      const result = await this.submitAt(
+        {
+          scope,
+          removePlayer: personId,
+          epochs: { routingEpoch, authorityEpoch: routingEpoch },
+          command: {
+            schemaVersion: 1,
+            type: "visitor.leave",
+            commandId,
+            target: { version: 1, kind: "world", id: worldId, tenantId, worldId, timelineId },
+            expected: {},
+            issuedAt: nowDate().toISOString(),
+            context: {
+              version: 1,
+              correlationId: context.correlationId,
+              requestId: context.requestId,
+            },
+            attribution: {
+              effectiveActorId: context.personaId ?? context.principalId,
+              causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
+            },
+            payload: { schemaVersion: 1 },
+          },
+        },
+        context,
+        () => BigInt(now()),
+        undefined,
+      );
+      return result.value.status === "committed";
+    } catch (error) {
+      if (error instanceof AuthorizationRefusedError) return false;
+      throw error;
+    }
+  }
+
   private async submitAt(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
@@ -2255,6 +2298,7 @@ export class PostgreSqlCommandOwner {
               run?.policyVersion,
               ownerGeneration,
               this.metrics,
+              input.removePlayer,
             ),
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal),
@@ -3554,6 +3598,8 @@ export class PostgreSqlCommandOwner {
     return {
       ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
       ...(late ? { lateUtilityRun: late } : {}),
+      // Keep a missing route as a durable no-answer, even if a retry finds a configured one.
+      characterModel: this.utility?.character?.(scope, () => admit(this)) ?? (() => undefined),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,

@@ -524,10 +524,15 @@ async function newsSince(
       ...(artifacts && { artifacts }),
       guestEvidence: {
         joined() {},
-        perceived(frame, _sequence, source, _category, _subject, said) {
+        perceived(frame, _sequence, source, category, _subject, said) {
           const { eventId, recordedAt, attribution } = source;
-          if (recordedAt === undefined || attribution === undefined) return;
+          if (recordedAt === undefined) return;
           const happenedAt = new Date(recordedAt);
+          if (category === "turn") {
+            found.push({ eventId, kind: "turn", happenedAt });
+            return;
+          }
+          if (attribution === undefined) return;
           const resident =
             said !== undefined ||
             residents.has(attribution.effectiveActorId) ||

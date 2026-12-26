@@ -43,7 +43,7 @@ export const GAME_ENDINGS_KEPT = 32;
 // package-export
 export const GAME_TABLES_KEPT = 64;
 
-/** One person as the world authenticated them: a persona alone may be several people's. */
+/** A visitor's authenticated identity or an actor's game-only seat. A persona alone is not unique. */
 // package-export
 export interface GamePerson {
   readonly principalId: string;

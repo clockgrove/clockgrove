@@ -407,6 +407,23 @@ BEGIN
       UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
     END IF;
     CONTINUE WHEN played > due.since;
+    -- Recheck the committed game after taking the partition locks. Renew only due
+    -- candidates so long waits cannot occupy every slot of the next sweep.
+    IF EXISTS (
+      SELECT FROM clockgrove.partition_states s
+        JOIN clockgrove.timelines t USING (tenant_id, world_id, timeline_id)
+       WHERE (s.tenant_id, s.world_id) = (due.t, due.w) AND t.state = 'active' AND t.kind <> 'branch'
+         AND jsonb_path_exists(s.document,
+          'strict $[1][*] ? (@[0] == "header")[1][1][*]
+            ? (@[0] == "state")[1][1][*]
+            ? (@[0] == "games")[1][1][*]
+            ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
+            ? (@[0] == "holder")')
+    ) THEN
+      UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
+        WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
+      CONTINUE;
+    END IF;
     INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key)
       SELECT DISTINCT a.tenant_id, a.storage_key FROM clockgrove.artifact_references a
        WHERE a.tenant_id = due.t AND a.world_id = due.w AND a.storage_key IS NOT NULL;

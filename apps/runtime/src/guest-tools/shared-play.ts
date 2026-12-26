@@ -8,11 +8,18 @@ import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
+import { guestRadio, type TurnRadio } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
-import { guestCommands, guestOpening, inOrder, namedParts } from "./listed-families.js";
+import {
+  guestCommands,
+  guestFamilies,
+  guestOpening,
+  inOrder,
+  namedParts,
+} from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
@@ -129,7 +136,10 @@ function commandRefusal(body: unknown): Fields | undefined {
   };
 }
 
-/** Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule). */
+/**
+ * Attempts of one command's exact bytes while the runtime answers 5xx (its retry rule), and of an act
+ * the world outran.
+ */
 const COMMAND_ATTEMPTS = 3;
 /** How long an act waits for a world that is catching up before it answers `pending`. Decision: well inside a client's usual minute. */
 const CATCH_UP_WAIT_MS = 20_000;
@@ -144,12 +154,13 @@ const GUEST_ACTIONS = "/internal/guest-actions";
 export interface Claim {
   /**
    * Stores the command bytes before they are submitted; answers the bytes to submit. `cleared`
-   * keeps them after their text was committed, in place of the marker kept before.
+   * keeps them after their text was committed, in place of the marker kept before. `replaces` are
+   * bytes kept before that the world refused, writing nothing: these take their place.
    */
   keep(
     bytes: string,
     listener?: string,
-    cleared?: boolean,
+    as?: { readonly cleared?: boolean; readonly replaces?: string | undefined },
   ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
   /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
   held(): Promise<void>;
@@ -203,6 +214,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     token?: string,
     body?: unknown,
     ticket?: string,
+    radio?: TurnRadio,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -212,16 +224,27 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    return handler(
-      new Request(`${origin}${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        headers,
-        ...(body !== undefined && {
-          body: file || typeof body === "string" ? body : JSON.stringify(body),
-        }),
-        ...(file && { duplex: "half" }),
-      } as RequestInit),
-    );
+    const request = new Request(`${origin}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers,
+      ...(body !== undefined && {
+        body: file || typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      ...(file && { duplex: "half" }),
+    } as RequestInit);
+    if (radio) guestRadio.set(request, radio);
+    const response = await handler(request);
+    if (
+      response.status === 401 &&
+      message(await parsed(response.clone()))?.reason === "membership-banned"
+    )
+      throw new SharedRefusal({
+        ok: false,
+        status: 403,
+        error: "player-removed",
+        reason: "You were removed from this world.",
+      });
+    return response;
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);
@@ -245,12 +268,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
   }
 
-  async function perceptions(token: string, scope: Fields) {
+  async function perceptions(token: string, scope: Fields, look?: SharedLook) {
     const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
+    let items = list(read.items);
+    if (look)
+      for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
     return {
       perceived: Array.isArray(read.perceived) ? read.perceived.map(String) : [],
       speech: list(read.speech),
-      items: read.items,
+      items,
     };
   }
 
@@ -270,10 +296,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const given = value(seen);
       return given === undefined ? [] : [[name, given] as const];
     });
-    return {
+    const look = {
       ...(Object.fromEntries(shown) as unknown as GuestLook),
       actions: lookActs(seen),
     };
+    for (const family of guestFamilies) family.look?.remember?.(look, seen);
+    return look;
   }
 
   /**
@@ -387,7 +415,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     };
   }
 
-  /** A `visitor.*` command built as the client's `visitorRequest` builds it, answered as an outcome. */
+  /**
+   * A `visitor.*` command built as the client's `visitorRequest` builds it, answered as an outcome.
+   * An act first lives the world up to now, so what falls due since the state it names was read
+   * refuses it. That wrote nothing: it is sent anew from the state there now.
+   */
   async function command(
     token: string,
     scope: Fields,
@@ -396,7 +428,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     listener?: string,
     ticket?: string,
     claim?: Claim,
-  ) {
+    outran: { readonly attempt: number; readonly replaces?: string } = { attempt: 1 },
+  ): Promise<Fields> {
     const type = `visitor.${kind}`;
     const revised = guestCommands.get(type)?.partitionRevision === true;
     // An act that starts from no one state is sent while the world still catches up: its own answer
@@ -433,18 +466,24 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    if (claim === undefined) return submit(token, bytes, listener, ticket);
-    const claimed = await claim.keep(bytes, listener);
+    const claimed = (await claim?.keep(bytes, listener, outran)) ?? { bytes, listener };
     const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
+    if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
+      return command(token, scope, kind, payload, listener, ticket, claim, {
+        attempt: outran.attempt + 1,
+        // Of withheld text only a marker was kept, which gives way by itself.
+        ...(!withheldBytes(claimed.bytes) && { replaces: claimed.bytes }),
+      });
     // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged. Words
     // that can be erased are never kept, so after those the marker stays.
     if (
+      claim !== undefined &&
       (outcome.status === "committed" || outcome.status === "waiting") &&
       claimed.bytes === bytes &&
       withheldBytes(bytes) &&
       !guestCommands.get(type)?.erasable?.(outcome)
     )
-      await claim.keep(bytes, listener, true);
+      await claim.keep(bytes, listener, { cleared: true });
     return outcome;
   }
 
@@ -510,11 +549,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
-      const unread = await perceptions(token, scope);
+      const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
-      return { outcome, look, ...unread };
+      const performed = outcome.placeId === look.place.id ? words?.performed?.(sent) : undefined;
+      return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
     } catch (error) {
       return {
         outcome,
@@ -636,7 +676,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run({
-          async keep(bytes, listener, cleared) {
+          async keep(bytes, listener, { cleared = false, replaces } = {}) {
             // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
             // text is never kept, cleared or not.
             const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
@@ -645,6 +685,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               holder,
               bytes: withheld ? "" : bytes,
               ...(listener !== undefined && { listener }),
+              ...(replaces !== undefined && { replaces }),
             });
             if (row.state !== "run") throw new Superseded(row);
             return {
@@ -873,29 +914,57 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            const clip =
+              name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
             const { result: opened, shown } = opens
               ? await withOpened(context.shared, String(given.token), answered, presents)
               : { result: answered, shown: undefined };
-            const result = spec.tell
-              ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
-              : opened;
+            const result =
+              !clip && spec.tell
+                ? await spec.tell(
+                    context.shared,
+                    String(opened.token ?? given.token),
+                    opened,
+                    fresh,
+                  )
+                : opened;
             const turn = await visitorTurn(context.shared, String(given.token), result, {
-              turnMedia,
+              turnMedia: clip ? "sound" : turnMedia,
+              clip,
               presents,
             });
+            const answer = turn.clip ? { ...result, clip: turn.clip } : result;
             return {
               content: [
-                { type: "text" as const, text: JSON.stringify(result) },
+                { type: "text" as const, text: JSON.stringify(answer) },
                 ...(spec.words?.(result) ?? []).map((text) => ({ type: "text" as const, text })),
                 ...(shown ? [shown] : []),
-                ...turn,
+                ...turn.content,
               ],
-              structuredContent: result,
+              structuredContent: answer,
             };
           } catch (error) {
             if (!(error instanceof SharedRefusal)) throw error;
-            const text = JSON.stringify(error.body);
+            // Entry conceals why an invitation or a return failed. A player
+            // presenting their own old token may still read their removal notice.
+            const token = message(args)?.token;
+            let refusal = error.body;
+            if (
+              typeof token === "string" &&
+              (refusal.error === "guests-not-shared" || refusal.error === "not-invited")
+            ) {
+              try {
+                const scope = await context.shared.scopeOf(token);
+                await context.shared.observe("/v1/runtime/visitors/context", token, scope, {
+                  revision: false,
+                });
+              } catch (notice) {
+                if (notice instanceof SharedRefusal && notice.body.error === "player-removed")
+                  refusal = notice.body;
+              }
+            }
+            const text = JSON.stringify(refusal);
             context.fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }
