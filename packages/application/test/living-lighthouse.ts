@@ -9,8 +9,13 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  canonicalSerialize,
   createDeterministicIdSource,
+  createScheduleQueue,
   createWorldSchedules,
+  DWELL_PRIORITY,
+  DWELL_SCHEDULE_KIND,
+  dwellScheduleId,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   returnBody,
@@ -142,6 +147,8 @@ export async function living(
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
   let state: WorldState = { ...born, ...(trading && { trades: [] }) };
   let acts = 0;
+  /** The remain-in-region schedules of whatever `dwell` named. */
+  let dwelling: ReturnType<typeof createWorldSchedules> = [];
 
   let warningActHash: string | undefined;
   async function act(
@@ -173,18 +180,19 @@ export async function living(
     );
     const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
     let append!: WorldCommandAppend;
+    const decisions = createWorldSchedules(
+      state,
+      pack,
+      createDeterministicIdSource({
+        commandId: decodeOpaqueId("seed", "CommandId"),
+        eventIndex: 0,
+        randomStream: "world",
+      }),
+    );
     const document = {
       state,
       randomState: serializeNamedRandomState(random),
-      schedules: createWorldSchedules(
-        state,
-        pack,
-        createDeterministicIdSource({
-          commandId: decodeOpaqueId("seed", "CommandId"),
-          eventIndex: 0,
-          randomStream: "world",
-        }),
-      ),
+      schedules: createScheduleQueue([...decisions, ...dwelling]),
     };
     await executeWorldCommand(
       {
@@ -263,7 +271,7 @@ export async function living(
               visitorAnchor: anchor,
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
-              players: state.visitors ?? [],
+              players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
               visitorRoles: Object.fromEntries(
                 [...led, ...standing].map((body) => [
                   visitorKey(body),
@@ -295,6 +303,8 @@ export async function living(
       return reduceWorldEvent(at, told.at(-1)!);
     }, state);
     if (append.state) {
+      const kept = new Set(append.state.schedules.map(({ scheduleId }) => scheduleId));
+      dwelling = dwelling.filter(({ id }) => kept.has(id));
       state = decodeStoredPartitionDocument(append.state).state;
       expect(replayed).toEqual(state);
     }
@@ -332,6 +342,16 @@ export async function living(
     act,
     policy,
     state: () => state,
+    critical(who: Player) {
+      state = createWorldState({
+        ...state,
+        visitors: state.visitors!.map((body) =>
+          body.personaId === PLAYERS[who]
+            ? { ...body, needs: { ...body.needs!, health: 0 } }
+            : body,
+        ),
+      });
+    },
     openGame(game: NonNullable<WorldState["games"]>["open"][number]) {
       state = {
         ...state,
@@ -367,6 +387,42 @@ export async function living(
     body: (who: Player) => state.visitors?.find(({ personaId }) => personaId === PLAYERS[who]),
     thing: (id: string) => state.entities.find(({ objectId }) => objectId === id),
     lifts: () => state.lifts,
+    /** Things that have just entered a region they have an hour to stay in. */
+    dwell(...things: string[]) {
+      const { simulationTime: enteredAt, tenantId, worldId, timelineId, partitionId } = state;
+      const [{ frameId, version: frameVersion }] = state.spatialFrames as [
+        WorldState["spatialFrames"][number],
+      ];
+      const durationMs = 3_600_000n;
+      const regionId = "stay";
+      const shape = { kind: "rectangle", min: [-99_999n, -99_999n], max: [99_999n, 99_999n] };
+      const region = { regionId, version: 1, frameId, frameVersion, shape, dwell: { durationMs } };
+      state = createWorldState({ ...state, spatialRegions: [region] } as never);
+      dwelling = things.map((objectId) => {
+        const id = dwellScheduleId(objectId, regionId);
+        const dueAt = enteredAt + durationMs;
+        return {
+          id,
+          tenantId,
+          worldId,
+          timelineId,
+          ownerPartitionId: partitionId,
+          dueAt,
+          priority: DWELL_PRIORITY,
+          tieBreakKey: canonicalSerialize([objectId, regionId]),
+          kind: DWELL_SCHEDULE_KIND,
+          payloadVersion: 1,
+          payload: { schemaVersion: 1, objectId, regionId, regionVersion: 1, enteredAt },
+          idempotencyKey: `${id}:${dueAt}`,
+          catchUpClass: "exact",
+        } as never;
+      });
+    },
+    dwellers: () => dwelling.map(({ payload }) => payload.objectId),
+    /** Puts something in the world that the pack does not. */
+    set(edit: (state: WorldState) => WorldState) {
+      state = createWorldState(edit(state));
+    },
     /** World time goes by, and nothing else. */
     later(ms: bigint) {
       state = createWorldState({ ...state, simulationTime: state.simulationTime + ms } as never);

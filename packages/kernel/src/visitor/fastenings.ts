@@ -11,6 +11,7 @@ import {
 import type { CarryingFact } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
+import { spanCapacity } from "./spans.js";
 
 /**
  * The one rule of fastenings, for every game that has them: what opens one, the force a body
@@ -447,7 +448,13 @@ export function livingDoor(
   exit: string,
 ) {
   if (!policy.fastenings && !state.fastenings?.braces.length) return;
-  return doorHold(policy.fastenings ?? [], policy.spaces, { ...state.fastenings, spaceId }, exit);
+  const braces = state.fastenings?.braces.filter((brace) => !brace.support) ?? [];
+  return doorHold(
+    policy.fastenings ?? [],
+    policy.spaces,
+    { ...state.fastenings, braces, spaceId },
+    exit,
+  );
 }
 export function passageHeld(
   policy: Pick<VisitorMap, "fastenings" | "spaces">,
@@ -455,6 +462,7 @@ export function passageHeld(
   spaceId: string,
   exit: string,
 ) {
+  if (spanCapacity(policy, state, spaceId, exit) === 0) return true;
   const waters = state.elements?.waters;
   const to =
     waters || state.structure

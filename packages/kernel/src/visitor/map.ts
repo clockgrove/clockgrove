@@ -18,6 +18,8 @@ export interface VisitorExit {
   readonly way?: {
     readonly width?: "tight" | "ordinary" | "wide";
     readonly bears?: number;
+    readonly gapMm?: number;
+    readonly covers?: readonly string[];
     readonly climb?: true;
     /** Out of one person's reach: it takes a leg up (together.md). */
     readonly high?: true;

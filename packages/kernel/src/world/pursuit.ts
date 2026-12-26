@@ -36,6 +36,8 @@ interface Signal {
   readonly heard?: ReadonlySet<string>;
   /** The key of another visitor whom the act took out of play: nobody can go after them any more. */
   readonly removed?: string | undefined;
+  /** The visitor died by the act: whoever went after them stops, and nobody starts. */
+  readonly died?: boolean;
 }
 
 /** Only a loose, present thing still screens a visitor. */
@@ -174,6 +176,11 @@ export function pursuitSignals(
     if (last && last.status !== "lost" && last.visitorKey !== signal.visitorKey) {
       if (last.visitorKey !== signal.removed) continue;
       events.push(lost({ ...last, cause: signal.cause }, "trail-ended"));
+    }
+    if (signal.died) {
+      if (last && last.status !== "lost" && last.visitorKey === signal.visitorKey)
+        events.push(lost({ ...last, cause: signal.cause }, "trail-ended"));
+      continue;
     }
     const event = notice(state, map, actor, signal, pursuitMs, last, false, perception);
     if (event) events.push(event);

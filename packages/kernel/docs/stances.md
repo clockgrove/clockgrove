@@ -44,6 +44,13 @@ subject it has no belief on is ordinary talk.
 
 ## What a message says
 
+With models on, Talk asks the actor route once to match the message against numbered subjects and
+claims. It gets only the message, example wordings and claim texts. Even pack IDs can give away the
+answer. Rules check the picks and quoted assertions, discard subjects the character cannot answer
+and use the last assertion per fact. Questions and denials can raise subjects alone. An empty match
+means ordinary talk. The turn fiber keeps the result for retries.
+
+Without a route, budget or valid answer, Talk uses authored wording as the simulator does.
 A message raises a subject when it holds one of the subject's wordings or its claims' wordings.
 Case and punctuation do not matter. It makes a claim when it uses that claim's wording, outside a
 question, unless a "not", "without" or the like comes before it in the same clause. "And", "but" and "because"
@@ -82,6 +89,9 @@ Its ID comes from the conversation and the message, so a retry gives the same an
 - `stance`, what the pack declares, and `gave`, what the character did, which may be `closed`;
 - `reason`: `declared`, `undeclared`, `heard-true` or `heard-false`, with the claim heard;
 - `ends`, `closes` or `opens`, when the answer changed something.
+
+The event’s `hearing` applies to every heard claim. Its `source` is `wording` or `model`, with the
+route’s model name for a model match.
 
 `unanswered` holds what it heard of subjects the reply left out. It never holds the player's own words. Command results and `why` say only who answered. The journal
 keeps the event whole.

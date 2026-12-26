@@ -411,9 +411,10 @@ export function graphOf(
 
 /**
  * The outbox intent of a committed world command: one `world-reactions` dispatch for the whole
- * command (the semantic action), anchored on its first event, with an ID derived from the journal
- * command ID like its event IDs. A command without events dispatches nothing. Anyone may learn what a
- * dispatch says, so it names and counts only the public events, never what a visitor privately sensed.
+ * command (the semantic action), anchored on its first public event, with an ID derived from the
+ * journal command ID like its event IDs. A command without public events dispatches nothing. Anyone
+ * may learn what a dispatch says, so it names and counts only the public events, never what a visitor
+ * privately sensed.
  */
 export function worldReactionDispatches(
   request: JournalExecuteRequest,

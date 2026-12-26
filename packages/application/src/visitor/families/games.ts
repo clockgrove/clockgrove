@@ -9,7 +9,7 @@ import {
   gameActs,
   gameFactOf,
   personOf,
-  visitorKey,
+  samePerson,
 } from "@clockgrove/domain";
 import {
   availableStarts,
@@ -21,6 +21,7 @@ import {
   restoreNamedRandomState,
   serializeNamedRandomState,
   shuffleNamedRandomStream,
+  visitorsOf,
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
@@ -147,6 +148,12 @@ export const gamesFamily: VisitorFamily<"games"> = {
   },
   run(act, { commons }) {
     const { policy, state } = act;
+    // A scoped place may omit co-players, and the active roster excludes the dead.
+    const visitors = act.locked.live?.visitors ?? visitorsOf(state);
+    const account =
+      commons.kind === "game-account"
+        ? state.games?.open.find((game) => game.gameId === commons.gameId)
+        : undefined;
     const decision = decideGame(
       policy.games,
       state.games,
@@ -155,10 +162,15 @@ export const gamesFamily: VisitorFamily<"games"> = {
       act.accountEvidence?.head === act.locked.coveredHeadSequence
         ? {
             ...act.accountEvidence,
-            // Whoever acts is back in play by it.
-            away: (act.locked.players ?? []).filter(
-              (one) => one.steppedOut && visitorKey(one) !== visitorKey(act),
-            ),
+            // Whoever acts is back in play by it. The dead have no say either.
+            away: [
+              ...(act.locked.players ?? []).filter(({ steppedOut }) => steppedOut),
+              ...(account?.players ?? []).filter((player) =>
+                visitors
+                  .using(player.personaId)
+                  .some((body) => body.needs?.diedBy && samePerson(body, player)),
+              ),
+            ].filter((one) => !samePerson(one, act)),
           }
         : undefined,
     );

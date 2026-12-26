@@ -38,7 +38,12 @@ import { takingTime } from "./play-time.js";
 import { policies } from "./policies.list.js";
 import { reads as visitReads } from "./reads.list.js";
 import { appendControl, controlEventId } from "./record.js";
-import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
+import type {
+  InLine,
+  LockedPartitionState,
+  WorldCommandAppend,
+  WorldCommandPorts,
+} from "./types.js";
 import type { VisitSeeds } from "./visit-rule.js";
 
 export { perceptionNames } from "./reads/perception.js";
@@ -53,6 +58,7 @@ export interface Visit {
   readonly from?: SpaceId;
   /** The invitations the act was chosen on, when it rewrites them. */
   readonly invited?: ListedInvitations;
+  readonly inLine?: InLine;
 }
 
 /**
@@ -115,7 +121,7 @@ function actingPlayer(request: JournalExecuteRequest) {
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
   visit: Visit,
-  request: JournalExecuteRequest,
+  asked: JournalExecuteRequest,
   locked: LockedPartitionState,
   attribution: AttributionEnvelope,
   behavior: WorldBehaviorPack,
@@ -132,6 +138,16 @@ export function runVisit(
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;
   const { family } = admitted;
+  const { inLine } = visit;
+  const behind = inLine && "behind" in inLine ? inLine.behind : undefined;
+  // At its turn an act names the revision it is judged on; the journal was asked to expect none.
+  const request =
+    inLine && "turn" in inLine
+      ? {
+          ...asked,
+          command: { ...asked.command, expected: { partitionRevision: state.revision } },
+        }
+      : asked;
   const player = actingPlayer(request);
   const returning =
     !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
@@ -149,7 +165,7 @@ export function runVisit(
   }
   const timed = admitted.carried?.command ?? request.command;
   const workTurn = behavior.policy.utility?.work?.turnMs;
-  const input = { visit, request, locked, state, timed, workTurn, standing: !!standing };
+  const input = { visit, request, locked, state, timed, workTurn, behind, standing: !!standing };
   for (const check of checks) {
     const denial = check(input);
     if (denial) return { ...refused(denial), visitorDenial: "policy-denied" };
@@ -258,6 +274,7 @@ export function runVisit(
     timed,
     run(),
     workTurn,
+    behind,
   );
 }
 
