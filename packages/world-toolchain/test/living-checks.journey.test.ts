@@ -51,9 +51,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const trap = scenario === "trap";
     const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
-    const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario);
-    const loop = ["loop", "repeating", "changing", "elapsed"].includes(scenario);
-    const corridor = ["timed", "disconnected", "environment"].includes(scenario);
+    const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario ?? "");
+    const loop = ["loop", "repeating", "changing", "elapsed"].includes(scenario ?? "");
+    const corridor = ["timed", "disconnected", "environment"].includes(scenario ?? "");
     const cyclic = keeper || loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
       for (const { path } of source.manifest.rules) delete source.resources[path];
@@ -274,17 +274,18 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     result: { complete: false, stopped: "max-positions" },
   });
   await pack(1, "process");
+  const laps = Array.from({ length: 7 }, (_, i) => ({
+    player: 1,
+    kind: "move",
+    exit: i % 2 ? "south" : "north",
+  }));
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "TRAP" },
-    result: {
-      complete: true,
-      lostEnding: "dry",
-      loss: Array.from({ length: 7 }, (_, i) => ({
-        player: 1,
-        kind: "move",
-        exit: i % 2 ? "south" : "north",
-      })),
-    },
+    result: { complete: true, lostEnding: null, loss: laps.slice(0, 4) },
+  });
+  expect(replay(laps)).toMatchObject({
+    refusal: { code: "NOT_WON" },
+    result: { ending: "dry", steps: 7 },
   });
   for (const [scenario, reason] of [
     ["environment", "environment"],
