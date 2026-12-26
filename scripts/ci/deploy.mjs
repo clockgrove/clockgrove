@@ -295,6 +295,28 @@ export function modelGatewaySecrets(config, declarations, env) {
 }
 
 /**
+ * @param {{ mediaSearch?: string }} config
+ * @param {{ environment: string, secrets: { name: string }[] }} declarations
+ * @param {Record<string, string | undefined>} env
+ * @param {{ tenantId: string, worldId: string }} world
+ */
+export function mediaSearchBindings(config, declarations, env, { tenantId, worldId }) {
+  if (!config.mediaSearch) return { vars: {}, secrets: {} };
+  assert(
+    declarations.secrets.some((secret) => secret.name === "MEDIA_SEARCH_KEY"),
+    `mediaSearch needs MEDIA_SEARCH_KEY declared in ${declarations.environment}.secrets.json`,
+  );
+  assert(
+    env.MEDIA_SEARCH_KEY?.trim(),
+    "mediaSearch needs MEDIA_SEARCH_KEY in the deploy environment",
+  );
+  return {
+    vars: { MEDIA_SEARCH: JSON.stringify({ url: config.mediaSearch, tenantId, worldId }) },
+    secrets: { MEDIA_SEARCH_KEY: env.MEDIA_SEARCH_KEY },
+  };
+}
+
+/**
  * The optional OTLP telemetry secrets a deployment publishes: the backend's base URL and its
  * headers in `OTEL_EXPORTER_OTLP_HEADERS` form. An unset GitHub secret arrives empty, so empty is
  * absent. Without them the runtime exports no telemetry and the services qualification fails.
@@ -332,7 +354,7 @@ export function telemetrySecrets(endpoint, headers) {
  * @returns {Record<string, string>}
  */
 export function workerVariables(config, vars, keepVars = false) {
-  const { MEDIA_DESK: _earlier, ...own } = vars ?? {};
+  const { MEDIA_DESK: _earlier, MEDIA_SEARCH: _search, ...own } = vars ?? {};
   return {
     ...own,
     RUNTIME_ORIGIN: `https://${config.domains.runtime}`,
@@ -343,7 +365,7 @@ export function workerVariables(config, vars, keepVars = false) {
     PERSONAL_DETAILS: config.personalDetails ?? "on",
     MODERATION_SHADOW_CONFIG: config.moderationJudge ? JSON.stringify(config.moderationJudge) : "",
     BRING_MEDIA: config.bringing ? JSON.stringify(config.bringing) : "",
-    ...(keepVars ? { MEDIA_DESK: "" } : {}),
+    ...(keepVars ? { MEDIA_DESK: "", MEDIA_SEARCH: "" } : {}),
   };
 }
 
@@ -1097,6 +1119,7 @@ export async function runDeployment() {
     );
     const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
+    const search = mediaSearchBindings(config, declarations, env, pack.world);
     const gateway = modelGatewaySecrets(config, declarations, env);
     // Every missing desk setting or secret, and a look file or sound set the desk would refuse, is
     // named before anything is applied, and the token's reach to Cloudflare Containers is checked.
@@ -1252,6 +1275,7 @@ export async function runDeployment() {
       wrangler.vars = {
         ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
         ...gateway.vars,
+        ...search.vars,
         ...desk?.world.vars,
       };
       if (desk) wrangler.services = [...(wrangler.services ?? []), ...desk.world.services];
@@ -1316,6 +1340,7 @@ export async function runDeployment() {
           demoGatewayKey(config, env),
         ),
         ...gateway.secrets,
+        ...search.secrets,
         ...desk?.world.secrets,
         ...telemetry,
       });

@@ -8,7 +8,11 @@ import { expect, it, onTestFinished } from "vitest";
 import { closeRadioDesks, radioDesk } from "../../media-desk/test/radio-desk.js";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
-const IMAGE = { type: "image", mimeType: "image/svg+xml", data: btoa("<svg/>") };
+const IMAGE = {
+  type: "image",
+  mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC",
+};
 
 it("ends an answer with the turn's picture and clip, or why there is none", async () => {
   await lighthouseWorld(

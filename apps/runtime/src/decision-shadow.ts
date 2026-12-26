@@ -197,6 +197,10 @@ export function turnDecider(
 
 type UtilityScope = Parameters<typeof featureAccounting>[1];
 export interface UtilityDriver {
+  character?(
+    scope: UtilityScope,
+    admit: () => Promise<AdmissionAnswer>,
+  ): NonNullable<WorldCommandPorts["characterModel"]>;
   (
     scope: UtilityScope,
     admit: () => Promise<AdmissionAnswer>,
@@ -218,19 +222,19 @@ export function utilityDriver(
 ): UtilityDriver | undefined {
   const choice = worldModelGateway(keys);
   if (!choice.key && !adapter) return undefined;
-  const driver: UtilityDriver = (scope, admit) => (policy) => {
-    if (!policy.decisionPoints) return undefined;
-    let configured: ReturnType<typeof actorModelConfiguration>;
+  let configured: ReturnType<typeof actorModelConfiguration> | undefined;
+  function configuration() {
     try {
-      configured = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
+      return (configured ??= actorModelConfiguration(keys.WORLD_MODEL_CONFIG));
     } catch {
       return undefined;
     }
-    return liveUtilityRun(policy, (subject, remaining) => {
-      const name = policy.decisionPoints?.points.find(
-        (p) => p.id === subject.record.pointId,
-      )?.modelAlias;
-      const route = aliasesThroughGateway(configured.aliases, choice.name).find(
+  }
+  const character: NonNullable<UtilityDriver["character"]> =
+    (scope, admit) => (actorId, commandId, name, remaining) => {
+      const config = configuration();
+      if (!config) return undefined;
+      const route = aliasesThroughGateway(config.aliases, choice.name).find(
         (entry) => entry.alias === name,
       )?.routes[0];
       if (!name || route?.provider !== choice.provider || route.credential !== choice.credential)
@@ -257,13 +261,23 @@ export function utilityDriver(
         gatewayShadowDecider(gateway, {
           tenantId: scope.tenantId,
           worldId: scope.worldId,
-          actorId: subject.record.actorId,
-          commandId: subject.commandId,
+          actorId,
+          commandId,
         }),
         admit,
       );
+    };
+  const driver: UtilityDriver = (scope, admit) => (policy) => {
+    if (!policy.decisionPoints || !configuration()) return undefined;
+    const select = character(scope, admit);
+    return liveUtilityRun(policy, (subject, remaining) => {
+      const name = policy.decisionPoints?.points.find(
+        (p) => p.id === subject.record.pointId,
+      )?.modelAlias;
+      return name ? select(subject.record.actorId, subject.commandId, name, remaining) : undefined;
     });
   };
+  driver.character = character;
   if (choices)
     // The step's own connection is gone, or in another transaction, by the time a late call asks.
     driver.late = (scope, admit) => (policy, step) => {

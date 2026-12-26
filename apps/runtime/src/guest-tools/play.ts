@@ -80,7 +80,9 @@ async function tell(
     const { actions: _actions, ...look } = seen ?? {};
     return { ...told, ...(seen && { look }), time: world.time, may: { act, undo: UNDO } };
   } catch (error) {
-    // Any failure at all: an act already done must never read as a call that failed.
+    // A kept answer no longer belongs to a player who lost access.
+    if (shared.refusalOf(error)?.error === "player-removed") throw error;
+    // Any other failure: an act already done must never read as a call that failed.
     return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
   }
 }
@@ -180,6 +182,19 @@ definePlayTool({
   properties: { token: text, kind: kind("play", "watch") },
   optional: ["kind"],
   run: sharedRun("invite_to_world"),
+});
+
+definePlayTool<{ token: string; personId: string }>({
+  name: "play_remove",
+  description:
+    "Remove another player by their id in play_look. Only the person who started the world, or the owner in a town, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
+  properties: { token: text, personId: text },
+  run: async ({ required, scopeOf }, { token, personId }) =>
+    required("runtime", "/v1/runtime/private-worlds/remove", token, {
+      version: 1,
+      ...(await scopeOf(token)),
+      personId,
+    }),
 });
 
 definePlayTool<{ token: string; clip?: string; placeId?: string; plot?: Fields }>({

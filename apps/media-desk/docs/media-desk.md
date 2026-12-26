@@ -413,7 +413,9 @@ A world without a look file, or a place its look file doesn't name, gets the pla
 
 ### Same bytes
 
-The picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-media-desk-svg-pictures.md)); pieces are embedded as data URIs. The same record and pieces always give the same bytes.
+For a turn answer, `POST /pictures` also accepts `"format": "png"`. It returns `{ type: "image/png", image, alt, view }` with the same drawing at its original size encoded as base64 PNG. The world requests this for MCP apps that show pictures.
+
+By default the picture is SVG, written by the desk ([ADR](../../../docs/adr/2026-12-23-media-desk-svg-pictures.md)); pieces are embedded as data URIs. The same record and pieces always give the same bytes.
 
 ### Words first
 

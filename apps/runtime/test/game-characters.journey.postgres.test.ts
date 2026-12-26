@@ -1,0 +1,79 @@
+// test-tier: 1
+// test-seconds: 25
+// test-claim: An ordered character waits for the visitor and plays the authored fallback without a model answer.
+// test-reason: Verify installed actor identity, guest play and durable facts through the Worker.
+import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
+
+it("waits for the player before the pilot agrees by fallback", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call, fixture } = await start("characters", true, undefined, {
+    time: "play",
+    policy: {
+      steppedOutBody: "out",
+      games: [
+        {
+          id: "table",
+          name: "Table",
+          about: "Take the hammer.",
+          start: { on: "world" },
+          players: { min: 1, max: 2 },
+          turns: {
+            acts: ["take", "game-agree"],
+            pieces: ["beacon.hammer"],
+            leaveOnExit: false,
+            characters: [
+              {
+                actorId: "beacon.pilot",
+                fallback: "game-agree",
+                model: { alias: "unconfigured", maxCostMicrousd: 1, options: ["game-pass"] },
+              },
+            ],
+            phases: [
+              { id: "orders", rule: "ordered", end: { count: 2 } },
+              { id: "talk", rule: "free", end: { count: 1 } },
+            ],
+          },
+          endings: [
+            {
+              id: "late",
+              name: "Late",
+              how: "Five minutes pass.",
+              says: "Time is up.",
+              when: { is: "elapsed", ms: 300000 },
+              result: "neither",
+              others: "neither",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const { token, world } = (await call("start_world", { entry: "one" })).value;
+  const { worldId } = world;
+  const sql = truthOf(fixture as never);
+  const game = async () => (await call("shared_games", { token })).value.playing[0];
+  const replies = () =>
+    sql(`SELECT string_agg(payload#>>'{fact,action}', ',' ORDER BY partition_sequence)
+    FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,personaId}'='beacon.pilot'`);
+  const opened = await game();
+  expect(opened.turn).toMatchObject({ id: "orders", player: { you: true } });
+  expect(await replies()).toBe("game-join");
+  await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
+  expect((await game()).turn).toMatchObject({ id: "orders", acts: 1, player: { you: true } });
+  expect(await replies()).toBe("game-join");
+  await call("shared_commons", { token, kind: "game-pass", gameId: opened.id });
+  expect(await replies()).toBe("game-join,game-agree,game-pass,game-turn");
+  expect(
+    await sql(`SELECT count(*) FROM clockgrove.command_receipts
+    WHERE target_address->>'worldId'='${worldId}' AND referee_answer ? 'gameCharacters'`),
+  ).toBe("1");
+  const after = await game();
+  expect(after.turn.id).toBe("talk");
+  expect(after.players[1]).toMatchObject({ agrees: true, you: false });
+  await call("shared_commons", { token, kind: "game-give-up", gameId: opened.id });
+  expect((await call("shared_games", { token })).value.ended[0]).toMatchObject({
+    ending: "abandoned",
+  });
+});

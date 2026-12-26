@@ -52,6 +52,7 @@ fixtureIt(
           "world_start",
           "world_enter",
           "world_invite",
+          "play_remove",
           "media_status",
           "media_collect",
           "media_send",

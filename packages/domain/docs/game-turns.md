@@ -2,7 +2,7 @@
 
 The optional `turns` field of a living-world game describes which acts belong to it
 and how players share them. This contract covers pack validation and command enforcement.
-Runtime scheduling follows separately.
+The world alarm wakes for the earliest open deadline, even when time follows play.
 
 ```json
 {
@@ -25,7 +25,9 @@ A named end belongs to `acts`. An ordered turn needs an end, as does a free
 phase that leads to another. A together round gives each player `lengthMs` of
 world time, at most a day. An optional end lets a player finish earlier. The game
 waits for `everyone` or just those `present`. Optional `deadlineMs` measures
-elapsed wall time from opening, including time away.
+elapsed wall time from opening, including time away. At expiry unfinished players pass.
+A late wake closes one round. The next deadline runs from settlement. A paused
+world keeps its deadline until play resumes.
 
 Only the sole game starting with the world in a pack with `time` set to `play`
 can declare `advance` true.
@@ -47,3 +49,29 @@ inside the round. An act must fit. Only closure can earn the whole interval.
 Phases cycle. Journal facts replace current progress at each change.
 
 [word-budget]: # (145)
+
+## Character seats
+
+In a game without sides, reserve seats with `turns.characters`. For example,
+include `game-agree` in `acts` and add this list.
+
+```json
+[{
+  "actorId": "beacon.pilot",
+  "fallback": "game-agree",
+  "model": {"alias": "pilot", "maxCostMicrousd": 500, "options": ["game-pass", "game-agree"]}
+}]
+```
+
+Characters join with the first players, count toward the limits and take their
+places in order. Leave at least one seat for a visitor. On a game move a character
+whose turn allows it passes or agrees to end the game, passing any remainder.
+Passing is always available. Agreement requires the declared act.
+If all visitors give up and characters alone meet the minimum, play ends in abandonment.
+
+Without a model the character plays its fallback. A model can choose only among
+the listed replies. The runtime uses a configured utility route within the
+author's per-call ceiling. If no answer is available or the scene changed, the
+fallback applies when still legal. The journal records the acts for replay.
+
+[word-budget]: # (185)

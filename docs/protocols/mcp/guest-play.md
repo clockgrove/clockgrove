@@ -25,6 +25,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_start {token?, entry?, time?, key?}` | starts, enters a [private world](../private-worlds.md) and gives its `invitation`; repeating `token` and `key` gives the same one; `key` alone gives a token |
 | `play_join {token?, invitation?, worldId?, allowSkip?}` | enters by an [invitation](../../world-and-play.md#invitation) or a `worldId`, or, with neither, joins the town; with a `token` from before, comes back as the same visitor, with an `outcome` only when that return is [`waiting`](#acting) for an earlier act to end; `allowSkip` lets others [skip ahead](../time-with-play.md#waiting) without them |
 | `play_invite {kind?}` | a new invitation, to `play` or to `watch`, in place of the last of its kind |
+| `play_remove {personId}` | the starter (in a town, the owner) puts another player out by the id in `play_look`. They leave their belongings behind as on `play_leave`. Both invitations expire. A new play invitation lets them back in. |
 | `play_look {clip?, placeId?, plot?, turnMedia?, presents?}` | the place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../packages/kernel/docs/commons.md#visitor-plots) |
 | `play_act {words}` or `{action}`, with `key?`, `turnMedia?` and `presents?` | one act, in the player's own [words](../visitor-anchors.md) or as data |
 | `play_recap {}` | where the player is, their games and the last 20 things they perceived |
@@ -35,6 +36,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_undo {}` | takes back the last act where `may.undo` is true; no world allows it yet, so it answers `undo-not-allowed` |
 | `play_leave {stepOut?, peer?, follow?}` | leaves; `play_join` with the same token comes back; with `stepOut`, only [steps out](#stepping-out-while-play-moves-time) |
 | `play_media {uploadId?}`, `play_media_delete`, app-only `play_media_send` | [the player's photos and recordings](../media-desk.md#sending-a-file) |
+| [`shared_media_search {words}`](../media-desk.md#optional-brought-media-index) | suggests visible photos and recordings, best matches first |
 
 [`gazette {day}`](../gazette.md), [`news`](../world-news.md), and `make_pass` and `use_pass`
 ([another app](../private-games/carry-on.md)) go with them.
@@ -90,7 +92,7 @@ recaps, hints and `play_why` consume none of it.
 ## Pictures and sound of a turn
 
 When the player asks for them, pass `turnMedia` (`pictures`, `sound` or `both`) with each `play_look` and
-`play_act` until they say stop; nothing remembers it. `presents` says what the app can show. The [desk](../media-desk.md) draws a picture and makes a radio play from the player's answer. Sound requires
+`play_act` until they say stop; nothing remembers it. `presents` says what the app can show. The [desk](../media-desk.md) draws a picture (description and, where supported, PNG) and makes a radio play from the player's answer. Sound requires
 `voice`. The words never wait for rendering. For a pending `clip`, call `play_look {token, clip, presents?}`
 again until ready. This collects only that player's play without consuming perceptions. Text always carries
 the transcript, with audio for apps presenting sound. A refusal or expired clip gets one line instead.

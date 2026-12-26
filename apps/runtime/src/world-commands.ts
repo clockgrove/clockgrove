@@ -25,6 +25,7 @@ import {
   denyDecision,
   encodeCanonicalNode,
   executeEcologyControl,
+  executeGameDeadline,
   executeMediaWithdrawal,
   executeRuleCommand,
   executeStanceAnswer,
@@ -216,6 +217,8 @@ import { NEWS_BY_TIME } from "./world-news-kinds.js";
 export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
+  /** Only a server-built leave can end another player's membership. */
+  readonly removePlayer?: string;
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
@@ -342,6 +345,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
     command.type === "social.demonstrate" ||
     command.type === "actor.policy-propose" ||
     // A grower answers an offer and withdraws its own only through its own proposal.
+    command.type === "shop.pay" ||
     command.type === "trade.accept" ||
     command.type === "trade.decline" ||
     command.type === "trade.withdraw" ||
@@ -654,6 +658,7 @@ export function worldCommandBytes(input: WorldCommandInput, principalId: string)
     schemaVersion: 1,
     scope: input.scope,
     epochs: input.epochs,
+    ...(input.removePlayer && { removePlayer: input.removePlayer }),
     command: input.command,
     ...(input.effect === undefined ? {} : { effect: input.effect }),
     principalId,
@@ -769,11 +774,18 @@ type ClockRun = Readonly<{
 /** The clock facts an alarm plan reads: the clock owner's row, or a place memory's. */
 type AlarmFacts = Pick<
   ClockOwnerState,
-  "policy" | "horizon" | "nextDueAt" | "continuation" | "simulationTime" | "previewStopped"
+  | "policy"
+  | "horizon"
+  | "gameDeadline"
+  | "nextDueAt"
+  | "continuation"
+  | "simulationTime"
+  | "previewStopped"
 >;
 
 /** An alarm's next time. */
 export interface AlarmPlan {
+  readonly gameDeadline?: bigint;
   readonly policyVersion: bigint;
   readonly nextAlarmAt: number | null;
   readonly previewStopped?: true;
@@ -785,6 +797,15 @@ export interface AlarmPlan {
 
 /** When the native alarm fires next, from the clock facts and the wall time. */
 function alarmPlanOf(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
+  const plan = simulationAlarm(owner, wallTime);
+  const deadline = owner.gameDeadline;
+  if (!owner.policy.running || owner.previewStopped || owner.continuation || deadline == null)
+    return plan;
+  const at = Number(deadline < 8_640_000_000_000_000n ? deadline : 8_640_000_000_000_000n);
+  return { ...plan, gameDeadline: deadline, nextAlarmAt: Math.min(plan.nextAlarmAt ?? at, at) };
+}
+
+function simulationAlarm(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   const { policy, nextDueAt } = owner;
   // Where time moves with play, only what the last act left to live through is ever due: all of it,
   // also the stretch after its last deadline (`livePlayed`).
@@ -2084,6 +2105,46 @@ export class PostgreSqlCommandOwner {
     }
     return { time: null, budget: true };
   }
+  async removePlayer(scope: RuntimeScope, context: TrustedExecutionContext, personId: string) {
+    const { tenantId, worldId, timelineId } = scope;
+    const { routingEpoch } = await this.reader.route(worldAuthorization(context), scope);
+    const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
+    try {
+      const result = await this.submitAt(
+        {
+          scope,
+          removePlayer: personId,
+          epochs: { routingEpoch, authorityEpoch: routingEpoch },
+          command: {
+            schemaVersion: 1,
+            type: "visitor.leave",
+            commandId,
+            target: { version: 1, kind: "world", id: worldId, tenantId, worldId, timelineId },
+            expected: {},
+            issuedAt: nowDate().toISOString(),
+            context: {
+              version: 1,
+              correlationId: context.correlationId,
+              requestId: context.requestId,
+            },
+            attribution: {
+              effectiveActorId: context.personaId ?? context.principalId,
+              causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
+            },
+            payload: { schemaVersion: 1 },
+          },
+        },
+        context,
+        () => BigInt(now()),
+        undefined,
+      );
+      return result.value.status === "committed";
+    } catch (error) {
+      if (error instanceof AuthorizationRefusedError) return false;
+      throw error;
+    }
+  }
+
   private async submitAt(
     input: WorldCommandInput,
     context: TrustedExecutionContext,
@@ -2230,6 +2291,7 @@ export class PostgreSqlCommandOwner {
               run?.policyVersion,
               ownerGeneration,
               this.metrics,
+              input.removePlayer,
             ),
         ...(accountEvidence && { accountEvidence }),
         ...this.behaviorPorts(authorization, input.scope, place?.journal),
@@ -2723,6 +2785,34 @@ export class PostgreSqlCommandOwner {
     const last = result.commands.at(-1)?.value;
     if (result.status === "refused" || (last?.status === "committed" && !last.complete))
       throw new WorldCatchingUpError();
+  }
+
+  /** Run outside place batching after the alarm has re-read the committed clock. */
+  async expireGames(scope: RuntimeScope, owner: ClockOwnerState, ownerGeneration: bigint) {
+    const { authorization, gameDeadline } = owner;
+    if (gameDeadline == null) throw new TypeError("missing game deadline");
+    return executeGameDeadline(
+      {
+        authorization,
+        target: scope,
+        route: { partitionId: owner.partitionId, spaceId: scope.spaceId, streamId: owner.streamId },
+      },
+      owner.revision,
+      gameDeadline,
+      {
+        journal: new PostgreSqlWorldCommandJournal(
+          this.client,
+          this.notifier,
+          {},
+          undefined,
+          { routingEpoch: owner.routingEpoch, authorityEpoch: owner.routingEpoch },
+          owner.policy.version,
+          ownerGeneration,
+          this.metrics,
+        ),
+        ...this.behaviorPorts(authorization, scope),
+      },
+    );
   }
 
   /** One due-work command under the owner's generation and policy version: what the alarm runs. */
@@ -3242,7 +3332,7 @@ export class PostgreSqlCommandOwner {
             ? { ...plan, policyVersion: earliest.policyVersion }
             : earliest,
         );
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
+    const owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, undefined, true);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     read?.(owner);
     return alarmPlanOf(owner, wallTime);
@@ -3501,6 +3591,8 @@ export class PostgreSqlCommandOwner {
     return {
       ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
       ...(late ? { lateUtilityRun: late } : {}),
+      // Keep a missing route as a durable no-answer, even if a retry finds a configured one.
+      characterModel: this.utility?.character?.(scope, () => admit(this)) ?? (() => undefined),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,

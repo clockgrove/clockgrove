@@ -2054,10 +2054,15 @@ export class SpaceDO extends OwnerAdapter {
         await this.keepPace(owner, scope, generation, { journal });
         const next = await owner.clockAlarmPlan(scope, this.now(), generation, journal);
         const due = next.nextAlarmAt === null || next.nextAlarmAt <= clockNow();
-        return due || next.paced || !(await this.rests(owner, scope))
+        return due ||
+          next.paced ||
+          next.gameDeadline !== undefined ||
+          !(await this.rests(owner, scope))
           ? next
           : { ...next, nextAlarmAt: null };
       });
+      // A deadline runs on the exclusive lane, after pending writes have drained.
+      if (plan.gameDeadline !== undefined && plan.gameDeadline <= this.now()) return undefined;
       if (plan.nextAlarmAt !== null && plan.nextAlarmAt <= clockNow())
         await this.inFlight(() =>
           work(measured, { journal, meter: (client) => measured.counted(client), beside }),
@@ -2099,14 +2104,24 @@ export class SpaceDO extends OwnerAdapter {
           place === undefined &&
           (await this.keepPace(owner, scope, generation, undefined, { read }))
         )
-          plan = await owner.clockAlarmPlan(scope, wallTime, generation);
+          plan = await owner.clockAlarmPlan(scope, wallTime, generation, undefined, (clock) => {
+            read = clock;
+          });
+        if (read && plan.gameDeadline !== undefined && plan.gameDeadline <= wallTime) {
+          this.hydrated([await owner.expireGames(scope, read, generation)]);
+          lives = plan.played === true;
+          return [undefined, undefined];
+        }
         if (plan.nextAlarmAt === null || plan.previewStopped) return [undefined, undefined];
         if (plan.played) {
           lives = true;
           return [undefined, undefined];
         }
         if (!plan.paced && (await this.rests(owner, scope))) {
-          resting = { ...plan, nextAlarmAt: null };
+          resting = {
+            ...plan,
+            nextAlarmAt: plan.gameDeadline === undefined ? null : Number(plan.gameDeadline),
+          };
           return [undefined, undefined];
         }
         if (this.catchUpEnabled()) {

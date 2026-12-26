@@ -615,6 +615,8 @@ function commandFieldHint(type: string): string {
   if (type === "object.allow")
     return '"actorId":<your own id>,"objectId":<a thing of yours>,"to":<{"kind":"character","objectId":<their id>} or {"kind":"persona","personaId":<their id>}>,"allowed":<true or false>';
   if (type === "social.wait") return "";
+  if (type === "shop.pay")
+    return '"actorId":<your own id>,"payeeId":<recipient>,"purseId":<your money>,"tillId":<their money>,"purpose":<wages, rent or sale; for sale also supply "stockId", "receiveId" and the posted integer "unitPrice">';
   if (type === "trade.offer") {
     const goods =
       '<{"objectId","kind","quantity"} for some of what it holds, or {"objectId"} for a whole thing>';
@@ -633,6 +635,7 @@ function commandFieldHint(type: string): string {
   if (type === "social.tell")
     return `"recipientId":<actor id>,"subjectId":<object id>,"relation":<${BELIEF_RELATIONS.join(", ")}>,"placeId":<place object id; only with is-at>`;
   const {
+    "shop.pay": _payment,
     "trade.offer": _offer,
     "trade.accept": _accept,
     ...contained

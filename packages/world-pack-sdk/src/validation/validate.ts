@@ -1389,6 +1389,14 @@ export async function validateWorldPackSource(
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
   const games = visitorPolicy?.games;
   games?.forEach((game, i) => {
+    game.turns?.characters?.forEach(({ actorId }, j) => {
+      if (!actorIds.has(actorId))
+        fail(
+          "INVALID_POLICY",
+          `${visitorPolicyLoc}.games[${i}].turns.characters[${j}].actorId`,
+          "expected an actor declared by the pack",
+        );
+    });
     game.turns?.phases.forEach((phase, j) => {
       if (phase.rule !== "together" || !phase.advance) return;
       if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")
@@ -1579,7 +1587,13 @@ export async function validateWorldPackSource(
         .filter((actor) => actor.placement !== null)
         .map((actor) => actor.located.entry.id),
     );
-    for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? [])
+    for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? []) {
+      if (listing.pricing && !placed.has(listing.pricing.inputId))
+        fail(
+          "INVALID_POLICY",
+          `policy.shops.listings.${index}.pricing.inputId`,
+          "expected a placed input",
+        );
       for (const field of ["actorId", "stockId"] as const)
         if (!placed.has(listing[field]))
           fail(
@@ -1587,6 +1601,7 @@ export async function validateWorldPackSource(
             `policy.shops.listings.${index}.${field}`,
             "expected a placed actor",
           );
+    }
     if (structural)
       for (const [index, edge] of structural.catalog.relationships.entries())
         for (const side of ["fromId", "toId"] as const)
@@ -1717,6 +1732,9 @@ export async function validateWorldPackSource(
       [],
       [],
     );
+  const inputs = new Set(
+    behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
+  );
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
   for (const item of actorDefinitions) {
     const resolved = probe(
@@ -1726,6 +1744,11 @@ export async function validateWorldPackSource(
       item.traitRefs,
       item.overrides,
     );
+    if (
+      inputs.has(item.located.entry.id) &&
+      !resourceSchema.safeParse(resolved.state.components["clockgrove.resource"]?.state).success
+    )
+      fail("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
     if (behaviorPolicy?.shops && stock.has(item.located.entry.id)) {
       const resource = resourceSchema.safeParse(
         resolved.state.components["clockgrove.resource"]?.state,

@@ -109,10 +109,17 @@ export async function standInDesk(words: () => string) {
       if (request.url === "/pictures") {
         const { owner, media } = (await signed("media-pass+jwt")) as Record<string, unknown>;
         if (!String(media).split(" ").includes("picture")) throw new Error("not in the pass");
-        const body = (await json(request)) as { answer: unknown };
+        const body = (await json(request)) as { answer: unknown; format?: string };
         const seen = decodePrivateGameAnswer(body.answer);
         drawn.push({ owner: String(owner), answer: seen });
         const alt = seen.look.ok ? `You are in ${seen.look.name}.` : "";
+        if (body.format === "png")
+          return answer(200, {
+            type: "image/png",
+            image:
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4z8AAAAMBAQCc479ZAAAAAElFTkSuQmCC",
+            alt,
+          });
         return answer(200, { type: "image/svg+xml", svg: "<svg/>", alt });
       }
       if (request.url === "/erase") {

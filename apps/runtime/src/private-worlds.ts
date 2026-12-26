@@ -36,6 +36,7 @@ export const PRIVATE_WORLD_ROUTES = {
   "/v1/runtime/private-worlds/start": "start",
   "/v1/runtime/private-worlds/enter": "enter",
   "/v1/runtime/private-worlds/invite": "invite",
+  "/v1/runtime/private-worlds/remove": "remove",
   "/v1/runtime/private-worlds/rule": "rule",
 } as const;
 export type PrivateWorldAction = (typeof PRIVATE_WORLD_ROUTES)[keyof typeof PRIVATE_WORLD_ROUTES];
@@ -52,6 +53,7 @@ export interface PrivateWorldsPort {
     /** How its time runs, where the pack leaves that to the starter; absent, as the pack says. */
     time?: WorldTime,
   ): Promise<EnteredWorld>;
+  remove(scope: RuntimeScope, context: TrustedExecutionContext, personId: string): Promise<boolean>;
   carryover(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -120,6 +122,10 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
+    remove: (scope, context, personId) =>
+      withClient((client) =>
+        new PostgreSqlCommandOwner(client).removePlayer(scope, context, personId),
+      ),
     carryover: (scope, context, gameId, text) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -190,6 +196,7 @@ function newInvitation(): string {
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   carryover: ["gameId", "text"],
   start: ["key", "entry", "time"],
+  remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind"],
   rule: ["worldsPerPerson", "guestIdleDays", "personIdleDays"],
@@ -246,6 +253,11 @@ export async function privateWorldAnswer(
     as: entered.as,
     entry: entered.entry,
   });
+  if (action === "remove") {
+    return (await port.remove(scope, context, words(fields.personId, "personId")))
+      ? answer(200, { removed: true })
+      : refuse(403, "removal-refused", "You cannot remove that player.");
+  }
   if (action === "carryover") {
     const written = await port.carryover(
       scope,
