@@ -52,8 +52,7 @@ it("lives through a private world's rest before anything is read there", async (
       const before = await simulated();
       await town.clock.advance(RESTED_MS);
       // The first alarm notices the rest. On subsequent returns the read beats that alarm.
-      if (index === 0)
-        expect((await town.request("/advance-clock", scope)).status).toBe(200);
+      if (index === 0) expect((await town.request("/advance-clock", scope)).status).toBe(200);
       expect(await simulated()).toBe(before);
       const pending: unknown[] = [];
       const read = async () => {
