@@ -14,7 +14,10 @@ import { type Call, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
 const talk = async (call: Call, token: string, text: string) => {
-  const { outcome } = (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
+  const args = { token, personId: "wick.bettany", text, talkId: crypto.randomUUID() };
+  let { outcome } = (await call("shared_talk", args)).value;
+  while (outcome.status === "pending" && outcome.code === "talk-unanswered")
+    ({ outcome } = (await call("shared_talk", args)).value);
   expect(outcome).toHaveProperty("reply.text");
   return outcome.reply.text;
 };
