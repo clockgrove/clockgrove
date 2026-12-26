@@ -33,12 +33,14 @@ DECLARE
   build text;
   ending_event text;
   fact jsonb;
+  membership text;
+  persona text;
   opts clockgrove.visitor_moderation_settings;
 BEGIN
   IF clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE OR btrim(said)='' OR said IS NULL
     THEN RETURN false; END IF;
-  SELECT k.town_world_id,b.content_hash,e.event_id,e.payload->'fact'
-    INTO source,build,ending_event,fact
+  SELECT k.town_world_id,b.content_hash,e.event_id,e.payload->'fact',m.membership_id,m.persona_id
+    INTO source,build,ending_event,fact,membership,persona
     FROM clockgrove.events e
     JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
     JOIN clockgrove_birth.world_birth_states b USING (tenant_id,world_id,timeline_id)
@@ -51,10 +53,10 @@ BEGIN
       AND NOT (m.roles && ARRAY['actor','world-watcher','world-overseer'])
       AND e.event_type='visitor.commons' AND e.payload #>> '{fact,action}'='game-ended'
       AND e.payload #>> '{fact,gameId}'=instance AND e.payload #>> '{fact,carryover,kind}'='writing'
-      AND e.payload #> '{fact,players}' @> jsonb_build_array(jsonb_build_object(
-        'principalId',person,'worldMembershipId',m.membership_id,'personaId',m.persona_id))
     FOR SHARE OF m,k;
   IF NOT FOUND OR char_length(said) > (fact #>> '{carryover,maxLength}')::integer
+    OR (fact->'players' @> jsonb_build_array(jsonb_build_object(
+      'principalId',person,'worldMembershipId',membership,'personaId',persona))) IS NOT TRUE
     THEN RETURN false; END IF;
 
   -- As in review_visitor_speech, serialize the review cursor and honour a mute even when
