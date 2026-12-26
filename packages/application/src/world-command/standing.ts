@@ -94,7 +94,28 @@ export function withStanding(
     );
     const lifted =
       instruction.kind === "lift" &&
-      step.events.find((event) => event.type === "lift.raised" && event.causationId === cause);
+      step.events.find((event) => {
+        if (event.type !== "lift.raised") return false;
+        if (event.causationId === cause) return true;
+        // An ordinary answer can complete a pending request after the helper becomes able.
+        const lift = borneBy(after.state, personaHolder(personaId), spaceId);
+        if (
+          !lift ||
+          !lift.bearers.some((b) => b.kind === "persona" && b.personaId === instruction.personaId)
+        )
+          return false;
+        const { payload } = semantic(event);
+        if (!isRecord(payload) || payload.objectId !== lift.objectId) return false;
+        return after.state.visitors?.some(
+          (partner) =>
+            partner.spaceId === spaceId &&
+            partner.personaId === instruction.personaId &&
+            computePayloadHash([visitorKey(partner), lift.objectId]) === boundLeader &&
+            (event.attribution.personaId === personaId
+              ? visitorKey(visitorOf(event.attribution)) === key
+              : visitorKey(visitorOf(event.attribution)) === visitorKey(partner)),
+        );
+      });
     const response =
       endings.get(cause) ??
       (mark

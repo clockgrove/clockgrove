@@ -52,9 +52,9 @@ it("raises a joint load once on the agreed player’s request", async () => {
     const release = { kind: "let-go" };
     const count = async () =>
       Number(await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='lift.raised'"));
-    expect((await submit("manual-agreement", { instruction }, null, identity, "visitor.stand")).outcome).toBe(
-      "committed",
-    );
+    expect(
+      (await submit("manual-agreement", { instruction }, null, identity, "visitor.stand")).outcome,
+    ).toBe("committed");
     await sql(
       "UPDATE clockgrove.world_memberships SET roles=ARRAY['member','handsOff'] WHERE principal_id='reader'",
     );
@@ -63,7 +63,12 @@ it("raises a joint load once on the agreed player’s request", async () => {
     await sql(
       "UPDATE clockgrove.world_memberships SET roles=ARRAY['member'] WHERE principal_id='reader'",
     );
-    await act("manual", identity, { kind: "accept", personId: bo.personaId, help: "lift", objectId });
+    await act("manual", identity, {
+      kind: "accept",
+      personId: bo.personaId,
+      help: "lift",
+      objectId,
+    });
     expect(await count()).toBe(1);
     await act("put-down", bo, release);
     await act("after-manual", bo, ask);
