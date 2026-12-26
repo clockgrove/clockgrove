@@ -49,3 +49,29 @@ inside the round. An act must fit. Only closure can earn the whole interval.
 Phases cycle. Journal facts replace current progress at each change.
 
 [word-budget]: # (145)
+
+## Character seats
+
+In a game without sides, reserve seats with `turns.characters`. For example,
+include `game-agree` in `acts` and add this list.
+
+```json
+[{
+  "actorId": "beacon.pilot",
+  "fallback": "game-agree",
+  "model": {"alias": "pilot", "maxCostMicrousd": 500, "options": ["game-pass", "game-agree"]}
+}]
+```
+
+Characters join with the first players, count toward the limits and take their
+places in order. Leave at least one seat for a visitor. On a game move a character
+whose turn allows it passes or agrees to end the game, passing any remainder.
+Passing is always available. Agreement requires the declared act.
+If all visitors give up and characters alone meet the minimum, play ends in abandonment.
+
+Without a model the character plays its fallback. A model can choose only among
+the listed replies. The runtime uses a configured utility route within the
+author's per-call ceiling. If no answer is available or the scene changed, the
+fallback applies when still legal. The journal records the acts for replay.
+
+[word-budget]: # (185)

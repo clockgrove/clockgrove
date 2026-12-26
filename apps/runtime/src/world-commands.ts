@@ -3547,6 +3547,8 @@ export class PostgreSqlCommandOwner {
     return {
       ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
       ...(late ? { lateUtilityRun: late } : {}),
+      // Keep a missing route as a durable no-answer, even if a retry finds a configured one.
+      characterModel: this.utility?.character?.(scope, () => admit(this)) ?? (() => undefined),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
