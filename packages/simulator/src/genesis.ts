@@ -59,6 +59,7 @@ import {
   createWorldSchedules,
   executeWorldKernel,
   initialWorldElements,
+  locateSupports,
   schedulesOfPlace,
   serializeNamedRandomState,
   simulationTimeMs,
@@ -335,15 +336,17 @@ interface SourceFacts {
   readonly waters: Parameters<typeof initialWorldElements>[3];
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
+  readonly structure?: NonNullable<WorldState["structure"]>;
   /** What each character knows how to do as the world begins, by the visitor policy. */
   readonly known: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Reads `knownBy` of the pack's visitor policy, which validation has already parsed. */
+/** Reads initial knowledge, supports and fire settings from the validated visitor policy. */
 function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): Pick<SourceFacts, "known" | "fire" | "waters" | "ties"> {
+): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "ties"> {
+  let structure: WorldState["structure"];
   let fire = false;
   let ties: SourceFacts["ties"];
   let waters: SourceFacts["waters"];
@@ -353,6 +356,7 @@ function readVisitorFacts(
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
     const visitor = parseVisitorPolicy(policy, at);
+    structure = visitor.game?.structure ?? structure;
     fire = visitor.game?.fire === true;
     ties = visitor.fastenings?.flatMap(({ id, on, to, fastened }) =>
       "entityId" in on && to !== undefined ? [{ id, objectId: on.entityId, to, fastened }] : [],
@@ -371,7 +375,7 @@ function readVisitorFacts(
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return { known, fire, waters, ties };
+  return { known, fire, waters, ties, ...(structure && { structure }) };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -678,7 +682,15 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     const knowHow = facts.known.get(entity.objectId);
     return knowHow ? { ...entity, knowHow } : entity;
   });
-  return withSections(pack, facts.known.size > 0 ? { ...state, entities } : state, facts);
+  return withSections(
+    pack,
+    locateSupports(state, {
+      ...state,
+      entities,
+      ...(facts.structure && { structure: facts.structure }),
+    }),
+    facts,
+  );
 }
 
 function entityState(pack: ValidatedWorldPack, ids: WorldIds): WorldState {

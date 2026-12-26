@@ -19,6 +19,7 @@ declare module "../family.js" {
     elements: true;
   }
   interface LookFields {
+    readonly waterLevels: readonly import("@clockgrove/contracts").WaterReading[];
     readonly elementCues: readonly import("@clockgrove/contracts").ElementCue[];
     readonly elements: readonly Reading[];
   }
@@ -34,14 +35,17 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         const dark = visitorDark(policy, view.spaceId, state, observer.senses);
         const senses = visitorBodySenses(policy);
         const observerId = `scene:${visitor.personaId}`;
-        const cues = elementImpressions(state, installedPerceptionPolicy(resources), [], {
+        const impression = elementImpressions(state, installedPerceptionPolicy(resources), [], {
           map: policy,
           observerId,
           spaceId: view.spaceId,
           dark,
           senses,
-        }).get(observerId)?.cues;
-        const ambient = cues?.length ? { elementCues: cues } : {};
+        }).get(observerId);
+        const ambient = {
+          ...(impression?.cues.length && { elementCues: impression.cues }),
+          ...(impression?.waterLevels.length && { waterLevels: impression.waterLevels }),
+        };
         if (dark || !senses.includes("sight")) return ambient;
         const elements: Reading[] = [];
         for (const [id, { held, loose }] of visitorInView(

@@ -19,11 +19,11 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "4.0.119",
-    "@anthropic-ai/sdk": "1.22.0",
+    "@ai-sdk/anthropic": "4.0.125",
+    "@anthropic-ai/sdk": "1.23.0",
     "@openrouter/ai-sdk-provider": "3.1.0",
     "@openrouter/sdk": "1.5.262",
-    "ai": "7.1.4",
+    "ai": "7.1.15",
     "zod": "4.6.7"
   }
 }

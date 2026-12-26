@@ -109,7 +109,13 @@ const thing = (objectId: string, more: object = {}, room = 0) => ({
     coordinates: room === 0 ? [x! + 9n, y!] : [0n, 0n],
   },
   containment: { kind: "object", capacity: 4 },
-  physics: { movable: true, mass: 800, material: "glass", shape: "box", breakable: true },
+  physics: {
+    movable: true,
+    mass: 800,
+    material: objectId === "stone" ? "stone" : "glass",
+    shape: "box",
+    breakable: true,
+  },
   ...more,
 });
 const birth = createWorldState({

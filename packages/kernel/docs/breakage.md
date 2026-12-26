@@ -23,8 +23,19 @@ Reserve room for births. Refuse removal of ecology holders and plants.
 
 ## Reading the result
 
-Apply `withDamage` to a fresh map after naming amounts to expose live facts and pieces.
+`withAmounts` applies `withDamage` after naming amounts to expose live facts and pieces.
 For each recorded break or collapse, `perceiveDamage` takes the record's own identity and the states
 before and after the event. Check both rooms. Keep each witness’s clearest sight or sound once.
 
 [word-budget]: # (53)
+
+## Living commands
+
+Send `visitor.use` with `action` set to a hit or mend, naming `toolId`, `targetId` and, for
+mending, `materialId`. A visible collapse can require confirmation of the same command. The
+initiating event carries the changes. Each break and fall also gets
+its own observation event with the originating cause and light in both rooms. Replay applies
+the recorded changes without consulting today's pack. Genesis reads the pack's
+`game.structure` into the world. Ordinary pickup, drop and container moves settle it.
+
+[word-budget]: # (82)

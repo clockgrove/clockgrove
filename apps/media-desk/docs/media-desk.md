@@ -222,7 +222,7 @@ Facts still to check: the Rekognition price ($0.001 per image, Group 2, first ti
 
 `src/clean.ts` makes a fresh copy from the pixels or the sound itself.
 
-A photo is decoded by sharp 0.35.5, turned upright with `rotate()` (EXIF orientation), converted from its embedded profile (an iPhone's Display P3) to sRGB and read as 8-bit pixels. A new JPEG at quality 85 is built from those pixels alone, with transparency flattened onto white. Nothing else is carried over: EXIF (location, device, time), XMP, IPTC, the colour profile, thumbnails, auxiliary images and edit history are gone. The file name never reaches the desk, because the body is raw bytes.
+A photo is decoded by sharp 0.35.6, turned upright with `rotate()` (EXIF orientation), converted from its embedded profile (an iPhone's Display P3) to sRGB and read as 8-bit pixels. A new JPEG at quality 85 is built from those pixels alone, with transparency flattened onto white. Nothing else is carried over: EXIF (location, device, time), XMP, IPTC, the colour profile, thumbnails, auxiliary images and edit history are gone. The file name never reaches the desk, because the body is raw bytes.
 
 HEIC is decoded by `heic-decode` 2.1.0 (`libheif-js`, WebAssembly), because sharp's prebuilt libvips reads AVIF but not HEVC HEIC. libheif applies the `irot` rotation. sharp reads the header first and refuses an image over 50,000,000 pixels (decision: an iPhone's largest photo is 48 MP). The decoded pixels carry no profile, so the desk wraps them in a PNG with the source profile in an `iCCP` chunk before the sRGB step ([ADR](../../../docs/adr/2026-12-22-media-desk-png-icc-profile.md)).
 

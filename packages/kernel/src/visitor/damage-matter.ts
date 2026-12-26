@@ -85,7 +85,10 @@ export function fragments(
 
 /** Overlay current conditions and pieces on a fresh map, after naming amounts. */
 // package-export
-export function withDamage<Map extends CarryingMap>(policy: Map, state: WorldState): Map {
+export function withDamage<Map extends CarryingMap>(
+  policy: Map,
+  state: Pick<WorldState, "entities">,
+): Map {
   const live: CarryingFact[] = [];
   const items = [];
   for (const thing of state.entities) {
