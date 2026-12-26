@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { access, constants, mkdtemp, rm, statfs } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -33,13 +33,31 @@ const baseline = "clockgrove_baseline";
 // How long a `_build` database may go without its builder's session before a waiter drops it.
 const abandonedAfterMs = 10_000;
 
+/**
+ * Where the run's cluster lives: in memory where there is room, since every test copies a 21 MB
+ * database and drops it, and a disk makes a copy take three times as long. Decision: room is 2 GB,
+ * for 256 MB of WAL and some 80 copies at once; a run holds under 20.
+ */
+async function clusterParent() {
+  const memory = "/dev/shm";
+  try {
+    await access(memory, constants.W_OK);
+    const { bavail, bsize } = await statfs(memory);
+    if (bavail * bsize >= 2 * 1024 ** 3) return memory;
+  } catch {
+    // No such file system here (macOS), or not ours to write.
+  }
+  return os.tmpdir();
+}
+
 /** Vitest global setup: one shared server per run; a nested run uses the one it inherits. */
 export default async function setup() {
   if (process.env[sharedServerVariable]) return;
   // Copies come and go by the hundred and none outlives the run, so nothing is flushed to disk.
   const cluster = await startPostgresCluster({
     maxConnections: 500,
-    settings: ["fsync=off", "synchronous_commit=off", "full_page_writes=off"],
+    settings: ["fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_wal_size=256MB"],
+    parent: await clusterParent(),
   });
   try {
     await psql(

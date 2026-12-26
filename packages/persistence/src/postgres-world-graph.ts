@@ -18,6 +18,7 @@ import {
   type GraphTraversalRefusal,
 } from "@clockgrove/contracts";
 
+import { queryInParts } from "./postgres-statement-parts.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 // The world graph's writer (issue 543, migration 0097). Every row is written by the world's system
@@ -33,7 +34,8 @@ async function project(
   scope: WorldGraphScope,
   batch: WorldGraphBatch,
 ): Promise<number> {
-  const result = await client.query(
+  const result = await queryInParts(
+    client,
     "SELECT clockgrove.project_world_graph($1, $2, $3, $4::jsonb) AS changed",
     [scope.tenantId, scope.worldId, scope.timelineId, JSON.stringify(batch)],
   );
@@ -43,7 +45,8 @@ async function project(
 /**
  * Writes a batch inside the caller's open transaction, the one that commits the causing event: it
  * switches the transaction-local principal and ceiling to the world's system principal for the one
- * statement and restores `restore` after it. Three statements; a failure aborts the transaction,
+ * statement and restores `restore` after it. Three statements, and one for each part of a batch too
+ * long for one (`queryInParts`); a failure aborts the transaction,
  * which also discards the switch.
  */
 export async function writeWorldGraphInTransaction(
