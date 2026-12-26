@@ -153,7 +153,7 @@ export const PINNED = new Map([
 // the relations such a function reaches is listed too.
 export const DYNAMIC = new Map([
   // Issue 2172: puts the rows of the stores `undo_stores()` names back to what `undo_images` holds.
-  ["clockgrove.take_back(jsonb,bool)", "751f13d75f50e4658864e0befb4258f7"],
+  ["clockgrove.take_back(jsonb,bool)", "b79b8cea4b04891353d6be27af60826f"],
   ["clockgrove.undo_stores()", "d7005e5aa7c85bd690582197aebeacfc"],
 ]);
 

@@ -2338,6 +2338,8 @@ DECLARE
   -- triggers would run as the schema's owner.
   firsts clockgrove.undo_images[];
   changed clockgrove.undo_images[];
+  -- The conversations where a turn that is taken back is still being answered.
+  answering text[];
   went bigint;
   state clockgrove.partition_states;
 BEGIN
@@ -2415,21 +2417,24 @@ BEGIN
   END LOOP;
 
   -- A turn still being answered has not touched its conversation yet, which is reached into all the same.
-  changed := ARRAY(SELECT DISTINCT ON (s.session_id) ROW(t, tl, 0, point.xid, 'conversation_sessions',
-      jsonb_build_object('session_id', s.session_id), to_jsonb(s))::clockgrove.undo_images
+  answering := ARRAY(SELECT DISTINCT f.session_id
     FROM clockgrove.undo_points p JOIN clockgrove.conversation_turn_fibers f ON (f.tenant_id, f.timeline_id) = (p.tenant_id, p.timeline_id)
      AND p.principal_id = f.principal_id AND p.command_id = clockgrove.act_of_turn(f)
-    JOIN clockgrove.conversation_sessions s ON (s.tenant_id, s.session_id) = (f.tenant_id, f.session_id)
    WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id
-     AND f.phase NOT IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned')
+     AND f.phase NOT IN ('completed', 'rejected', 'cancelled', 'failed', 'abandoned'));
+  firsts := firsts || ARRAY(SELECT ROW(t, tl, 0, point.xid, 'conversation_sessions',
+      jsonb_build_object('session_id', s.session_id), to_jsonb(s))::clockgrove.undo_images
+    FROM clockgrove.conversation_sessions s WHERE s.tenant_id = t AND s.session_id = ANY (answering)
      AND NOT EXISTS (SELECT FROM unnest(firsts) AS u WHERE u.store = 'conversation_sessions' AND u.row_key ->> 'session_id' = s.session_id));
-  firsts := firsts || changed;
 
   -- A conversation it reaches into is over; its words stay where they are, marked by their entry here.
   -- Its thread goes by the session's own name from now on, so that the next Talk there opens another.
+  -- One its player had archived already is marked too, when words in it are taken back or still being answered.
   WITH ended AS (UPDATE clockgrove.conversation_sessions s SET state = 'archived', updated_at = statement_timestamp()
       FROM unnest(firsts) AS f WHERE f.store = 'conversation_sessions' AND (s.tenant_id, s.session_id) = (t, f.row_key ->> 'session_id')
-       AND s.state = 'active' RETURNING s.session_id, coalesce((f.was ->> 'message_count')::bigint, 0) AS said),
+       AND (s.state = 'active' OR s.state = 'archived' AND (s.session_id = ANY (answering)
+         OR s.message_count > coalesce((f.was ->> 'message_count')::bigint, 0)))
+      RETURNING s.session_id, coalesce((f.was ->> 'message_count')::bigint, 0) AS said),
     freed AS (UPDATE clockgrove.channel_bindings b SET thread_id = b.session_id FROM ended e WHERE (b.tenant_id, b.session_id) = (t, e.session_id))
   INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
     SELECT t, line.world_id, tl, 'conversation_sessions', jsonb_build_object('session_id', e.session_id, 'after_message', e.said), line.line FROM ended e;
@@ -2560,6 +2565,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $
 $$;
 REVOKE ALL ON FUNCTION clockgrove.talk_taken_back(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.talk_taken_back(text,text) TO clockgrove_runtime;
+
+-- Whether an undo ended this conversation: it is not opened again, and no turn there does anything more.
+CREATE FUNCTION clockgrove.conversation_taken_back(t text, tl text, s text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT clockgrove.has_runtime_context(t) AND EXISTS (SELECT FROM clockgrove.taken_back_rows gone
+    WHERE (gone.tenant_id, gone.timeline_id, gone.store) = (t, tl, 'conversation_sessions') AND gone.held ->> 'session_id' = s)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.conversation_taken_back(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.conversation_taken_back(text,text,text) TO clockgrove_runtime;
 
 -- The question open in a world, as its caller may see it: what to agree to, whose act it is about, and
 -- whether it waits for them.
@@ -2919,7 +2933,6 @@ BEGIN
   EXECUTE replace(body, $old$OR NOT clockgrove.runtime_actor_memory_reader(t,w,tl,a) THEN
    RETURN jsonb_build_object('refused','conversation_not_active');$old$, $new$OR NOT clockgrove.runtime_actor_memory_reader(t,w,tl,a)
    -- An undo ended it, and holds the same locks: what a turn there still does belongs to the line left behind.
-   OR EXISTS (SELECT 1 FROM clockgrove.taken_back_rows gone WHERE (gone.tenant_id,gone.timeline_id,gone.store)=(t,tl,'conversation_sessions')
-     AND gone.held->>'session_id'=s) THEN
+   OR clockgrove.conversation_taken_back(t,tl,s) THEN
    RETURN jsonb_build_object('refused','conversation_not_active');$new$);
 END $do$;

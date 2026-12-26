@@ -106,7 +106,8 @@ within the stretch they were set aside in.
   firing set aside runs no command.
 - Guides shared and read in a Talk: `field_guide_operations`. A guide read in a Talk taken back teaches nothing.
 - Conversations: `conversation_sessions`. One the undo reaches into is closed with its words kept, and
-  the next Talk starts afresh. An answer still coming to words that were taken back is never said: the
+  the next Talk starts afresh. It cannot be opened again, and a turn there does nothing more, also when its
+  player had archived it before the undo. An answer still coming to words that were taken back is never said: the
   Talk gets `reply: null`, and so does the same Talk sent again. A prompt put together before an undo is put
   together again before a model reads it.
 - Media: `media_writings`. A moderator still reads the words taken back.

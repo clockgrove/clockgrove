@@ -6,12 +6,16 @@
 //  a post of it was delivered, registered address or none. A preview starts from the rules in play, and a prompt read before
 //  an undo is read again. A turn is part of the words it answers only as the record shows. An undo runs nothing of its
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
+//  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { ConversationParticipant } from "@clockgrove/application";
+import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { type PostgreSqlArtifactStore, PostgreSqlConversationStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
-import { type DatabaseFixture, truthOf } from "./world-fixture.js";
+import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 it("names what an undo does with every store of a world", async () => {
   const doc = await readFile(
@@ -292,6 +296,17 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await waiting("before", "principal-a2");
     const thing = "clockgrove.partition_state_rows WHERE timeline_id = 'timeline-a'";
     const was = await sql(`SELECT value FROM ${thing}`);
+    // An act before it: a turn still being answered, in a conversation archived meanwhile. So is one with no turn.
+    await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+        SELECT 'tenant-a', s, 'principal-a', 'persona-a' FROM unnest(ARRAY['shelved', 'quiet']) AS s;
+      INSERT INTO clockgrove.conversation_sessions (tenant_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id, voice_mode)
+        SELECT ${at}, 'partition-a', 'space-a', s, 'keeper', 'cognitive' FROM unnest(ARRAY['shelved', 'quiet']) AS s`);
+    await bare(`INSERT INTO clockgrove.conversation_turn_fibers (tenant_id, session_id, message_id, world_id, timeline_id,
+        actor_id, principal_id, persona_id, input_artifact_id)
+      VALUES ('tenant-a', 'shelved', 'late', 'world-a', 'timeline-a', 'keeper', 'principal-a', 'persona-a', '')`);
+    await sql(
+      "UPDATE clockgrove.conversation_sessions SET state = 'archived' WHERE session_id IN ('shelved', 'quiet')",
+    );
     await sql(`INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, xid, seen)
       VALUES (${at}, 'principal-a', 'persona-a', 'act', false, pg_current_xact_id(), pg_current_snapshot())`);
     await sql(
@@ -341,5 +356,41 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     expect(early).toBe(`rule-firing:${"a".repeat(64)}`);
     expect(anew).not.toBe(`rule-firing:${"b".repeat(64)}`);
     expect(firings).toEqual([early, command(early), "rejected", anew, command(anew)]);
+
+    // What the late turn would do of a guide, asked as someone else, so that only an undo's answer differs.
+    const share = async () =>
+      JSON.parse(
+        (
+          await sql(`SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'system:world:world-a';
+          SELECT clockgrove.execute_field_guide_operation(${at}, 'space-a', 'keeper', 'shelved', 'late',
+            '{"capability": "guide.read"}', '', '', '{}', '')`)
+        )
+          .split("\n")
+          .at(-1) ?? "",
+      ).refused;
+    // That undo went back to after the turn began, and left it be.
+    expect(await share()).toBe("not_granted");
+    await sql(`SET ROLE clockgrove_runtime; SET app.tenant_id = 'tenant-a'; SET app.principal_id = 'principal-a';
+      SET app.journal_command = '${JSON.stringify(opened)}'; SELECT clockgrove.take_back('{"kind": "undo"}', false)`);
+    expect(await share()).toBe("conversation_not_active");
+    const participant: ConversationParticipant = {
+      tenantId: decodeOpaqueId("tenant-a", "TenantId"),
+      principalId: decodeOpaqueId("principal-a", "PrincipalId"),
+      personaId: decodeOpaqueId("persona-a", "WorldPersonaId"),
+      privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["conversation"] }),
+    };
+    const [tenantId, worldId, timelineId, spaceId] = [
+      "tenant-a",
+      "world-a",
+      "timeline-a",
+      "space-a",
+    ];
+    const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
+    await withClient(fixture.environment, async (client) => {
+      const store = new PostgreSqlConversationStore(client, {} as PostgreSqlArtifactStore);
+      const open = (id: string) => store.archive(participant, scope, id, false);
+      await expect(open("shelved")).rejects.toMatchObject({ code: "conversation_not_active" });
+      expect(await open("quiet")).toMatchObject({ state: "active" });
+    });
   });
 }, 60_000);
