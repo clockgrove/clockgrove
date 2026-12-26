@@ -57,6 +57,11 @@ const nodeOnly = (pack: LoadedPack) =>
   checkScenarios(pack, new ResourceLedger(), { workers: false });
 
 describe("conformance negative controls", () => {
+  it("passes a pack whose recording keeps totals", { timeout: TIMEOUT }, async () => {
+    const { reports } = await nodeOnly(await packWith("totals-pack", { summarised: true }));
+    expect(reports).toHaveLength(1);
+  });
+
   it(
     "fails a mismatched reference, naming the run and part, and keeps both outputs for review",
     async () => {
