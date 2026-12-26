@@ -1,9 +1,10 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import path from "node:path";
+import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
-import { eventClient } from "./guest-shared-world.js";
+import { eventClient, type guestScope, poster } from "./guest-shared-world.js";
 import { recordedResponse } from "./referee-scenarios.js";
 import { judgeResponse, type Verdicts } from "./reply-judge.js";
 
@@ -110,3 +111,42 @@ export type Call = (
   name: string,
   args?: Record<string, unknown>,
 ) => Promise<{ error: boolean; value: any }>;
+
+/** The world's owner starts its clock, which then runs on its own. */
+export function resumeClock(
+  world: LocalWorldReady,
+  scope: Awaited<ReturnType<typeof guestScope>>,
+): Promise<Response> {
+  const commandId = crypto.randomUUID();
+  const { spaceId: _space, ...target } = scope as typeof world.scope;
+  const command = {
+    schemaVersion: 1,
+    commandId,
+    type: "ResumeWorld",
+    target: { version: 1, ...target, kind: "world", id: target.worldId },
+    expected: {},
+    issuedAt: new Date().toISOString(),
+    context: { version: 1, correlationId: commandId, requestId: commandId },
+    attribution: { effectiveActorId: world.owner.principalId, causalRootActionId: commandId },
+    payload: { schemaVersion: 1 },
+  };
+  const [routingEpoch, authorityEpoch] = ["1", "1"];
+  const resume = { schemaVersion: 1, ...scope, routingEpoch, authorityEpoch };
+  return poster(world.origin)(
+    "/v1/runtime/commands",
+    { ...resume, command: encodeCanonicalNode(command) },
+    world.owner.credential,
+  );
+}
+
+/** What came of an act: at once, or once it no longer waits for the player's earlier one. */
+export async function settled(call: Call, token: string, outcome: any): Promise<any> {
+  // An act of a minute keeps the next one waiting that long.
+  const deadline = Date.now() + 90_000;
+  for (let now = outcome; ; ) {
+    if (now.status !== "waiting" || Date.now() > deadline) return now;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const { look } = (await call("shared_wait", { token })).value;
+    now = look.acts.find(({ id }: { id: string }) => id === outcome.id);
+  }
+}

@@ -1,0 +1,137 @@
+// test-tier: 1
+// test-seconds: 45
+// test-claim: In a town whose clock runs, a guest's act that waits for their earlier one is answered at
+//  once, outlives a restart, and is done once, in order, and told of in their look; one that no longer
+//  makes sense at its start is refused there and changes nothing.
+// test-reason: A waiting act is a promise the guest's client, the place's owner and the database share.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { BrowserScope } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import {
+  decodeVisitorCommandResult,
+  type VisitorAction,
+  visitorRequest,
+} from "../../../packages/client/src/index.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import {
+  bundleLocalWorker,
+  type LocalDatabaseFixture,
+  type LocalWorldReady,
+} from "../local/world.js";
+import { guestScope, poster } from "./guest-shared-world.js";
+import { type Call, resumeClock, STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { truthOf } from "./world-fixture.js";
+
+const TURN = 300_000;
+
+it("answers an act that waits at once, and does it once at its turn", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "waiting-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(
+      fixture,
+      bundleLocalWorker(directory),
+      wickerfold,
+      path.join(directory, "g"),
+    );
+    const sql = truthOf(fixture);
+    const done = () =>
+      sql(`SELECT coalesce(string_agg(payload#>>'{fact,action}', ' ' ORDER BY partition_sequence), '')
+        FROM clockgrove.events WHERE event_type='visitor.commons'`);
+    let token = "";
+    const plot = async (call: Call, kind: string, args: object = {}) =>
+      (await call("shared_commons", { token, kind, plotId: STILE, ...args })).value.outcome;
+
+    const send = async (world: LocalWorldReady, body: unknown) => {
+      const answer = await poster(world.origin)("/v1/runtime/commands", body, token);
+      return decodeVisitorCommandResult(await answer.json(), undefined, answer.status);
+    };
+
+    const asked = await serve("provision", async (world, call) => {
+      token = (await call("shared_join")).value.token;
+      const scope = await guestScope(world.origin, token);
+      expect((await resumeClock(world, scope)).status).toBe(200);
+      const claimed = await plot(call, "plot-claim");
+      expect(claimed.status).toBe("committed");
+
+      // The claim takes a minute of the town's time, as long as the client's default limit.
+      const sent = Date.now();
+      const context = await poster(world.origin)(
+        "/v1/runtime/visitors/context",
+        { version: 1, ...scope },
+        token,
+      );
+      const water = { kind: "commons", action: { kind: "plot-water", plotId: STILE, quantity: 1 } };
+      const { commandId, body } = visitorRequest(
+        scope as unknown as BrowserScope,
+        await context.json(),
+        water as unknown as VisitorAction,
+      );
+      const first = await send(world, body);
+      const second = await plot(call, "plot-release");
+      const third = await plot(call, "plot-fill", { sourceObjectId: "wick.well", quantity: 1 });
+      expect(Date.now() - sent).toBeLessThan(20_000);
+      const doing = { act: "plot-claim", until: claimed.nextFreeAt };
+      expect(first).toEqual({
+        ...{ status: "waiting", commandId, act: "plot-water", doing, ahead: 0 },
+        startsAt: claimed.nextFreeAt,
+        startsInMs: expect.any(Number),
+      });
+      expect(second).toMatchObject({
+        ...{ status: "waiting", act: "plot-release", doing, ahead: 1 },
+        startsAt: String(BigInt(claimed.nextFreeAt) + BigInt(TURN)),
+        text: expect.stringMatching(/still busy .*plot claim.* start in about \d+ seconds/u),
+      });
+      // Letting the bed go takes no time.
+      expect(third).toMatchObject({ act: "plot-fill", ahead: 2, startsAt: second.startsAt });
+      // The same command again is the same act, in the same place.
+      expect(await send(world, body)).toMatchObject({ commandId, ahead: 0 });
+      const said = (await call("shared_say", { token, text: "Lovely day." })).value;
+      expect(said.outcome.status).toBe("committed");
+      expect(said.look.acts).toMatchObject([
+        { id: commandId, act: "plot-water", status: "waiting", startsAt: claimed.nextFreeAt },
+        { id: second.id, act: "plot-release", status: "waiting", startsAt: second.startsAt },
+        { id: third.id, act: "plot-fill", status: "waiting", startsAt: third.startsAt },
+      ]);
+      expect(await done()).toBe("plot-claim");
+      return { body, commandId, third, scope };
+    });
+
+    // Nobody asks again: the place's next owner finds the acts and gives them their turns.
+    await serve("resume", async (world, call) => {
+      const pass = async (spanMs: number) => {
+        const { pathname } = new URL(world.clock.advance);
+        const body = { ...asked.scope, spanMs };
+        const passed = await poster(world.origin)(pathname, body, world.owner.credential);
+        expect(await passed.json()).toMatchObject({ complete: true });
+      };
+      const acts = async () => (await call("shared_wait", { token })).value.look.acts;
+      await pass(60_000);
+      await expect.poll(done, { timeout: 30_000 }).toBe("plot-claim plot-water");
+      expect((await acts())[1].status).toBe("waiting");
+      await pass(TURN);
+      await expect
+        .poll(async () => (await acts())[2].status, { timeout: 30_000 })
+        .not.toBe("waiting");
+      expect(await acts()).toEqual([
+        expect.objectContaining({ id: asked.commandId, status: "committed" }),
+        expect.objectContaining({ act: "plot-release", status: "committed" }),
+        // Its bed was let go by the time it could start.
+        {
+          id: asked.third.id,
+          act: "plot-fill",
+          status: "refused",
+          code: expect.any(String),
+          reason: expect.stringMatching(/\w/u),
+        },
+      ]);
+      expect(await send(world, asked.body)).toMatchObject({ status: "committed" });
+      expect(await done()).toBe("plot-claim plot-water plot-release");
+    });
+  });
+}, 180_000);
