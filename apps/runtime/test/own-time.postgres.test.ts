@@ -42,27 +42,28 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
   manifest.expectedSeedProjectionHash = preview.value.actual;
   await writeFile(path, JSON.stringify(manifest));
   await runNativeWorldOwnerJourney(pack, async (owner) => {
-    const send = async (key: string, type: string, fields = {}) => {
+    const command = async (key: string, type: string, fields = {}) => {
       const response = await owner.submit({
         ...advanceCommand(owner.world, key, 0n, null),
         type,
         payload: { schemaVersion: 1, ...fields },
       });
       if (response.status !== 200) throw new Error(key + " " + JSON.stringify(response.body));
-      if (type === "ResumeWorld") return;
-      return decodeVisitorReceipt(response.body);
+      return response.body;
     };
+    const send = async (key: string, type: string, fields = {}) =>
+      decodeVisitorReceipt(await command(key, type, fields));
     const plot = (key: string, kind: string, fields = {}) =>
       send(key, "visitor.commons", { action: { kind, plotId: STILE, ...fields } });
     await send("join", "visitor.join");
     await plot("claim", "plot-claim");
     await configureAutonomousOwner(owner, BigInt(Date.now()), 4, false);
-    await send("start", "ResumeWorld");
+    await command("start", "ResumeWorld");
     const harvests = Array.from({ length: 100 }, (_, i) =>
       plot("pick-" + i, "plot-harvest", { quantity: 1 }),
     );
     const all = Promise.all(harvests);
-    const first = (await Promise.race(harvests))!;
+    const first = await Promise.race(harvests);
     expect(BigInt(first.nextFreeAt!) - BigInt(first.simulationTime)).toBe(20n);
     expect(
       (await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope })).status,
@@ -77,9 +78,7 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
       ),
     ).toBe("1");
     await configureAutonomousOwner(owner, undefined, 4, false);
-    const results = (await all)
-      .map((answer) => answer!)
-      .sort((a, b) => Number(a.simulationTime) - Number(b.simulationTime));
+    const results = (await all).sort((a, b) => Number(a.simulationTime) - Number(b.simulationTime));
     for (const [i, answer] of results.entries()) {
       expect(BigInt(answer.nextFreeAt!) - BigInt(answer.simulationTime)).toBe(20n);
       if (i)

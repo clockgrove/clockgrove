@@ -74,6 +74,7 @@ import {
   type UnshownCommit,
   VISITOR_TRANSITION,
   VISITOR_WAIT,
+  VisitorBusyError,
   type WakeTriagePolicy,
   type WorldCommandResult,
   WorldGenesisDefectError,
@@ -1840,6 +1841,8 @@ export class SpaceDO extends OwnerAdapter {
       try {
         return await owner.submit(input, context, () => this.now(), generation, place);
       } catch (error) {
+        // This attempt will return at its turn. It has no refusal to settle.
+        if (error instanceof VisitorBusyError) throw error;
         if (!(error instanceof WorldCatchingUpError)) {
           // Refused acts, too, go before the clock's work, so each of them looks at the pace.
           await this.keepPace(owner, scope, generation, place).catch(() => false);
@@ -2899,8 +2902,8 @@ export class SpaceDO extends OwnerAdapter {
   /** Whether this owner knows of all the time still to live through: a new one, or one that failed, asks the record. */
   private playedKnown = false;
   /** Whether this world's time moves with play, which its birth settled; known once `playedKnown` is. */
-  private readonly acts = new ActQueue(() => this.now());
   private movesWithPlay = false;
+  private readonly acts = new ActQueue(() => this.now());
 
   /**
    * Lives through the time a player's act took, after whatever an earlier act left. It runs on by

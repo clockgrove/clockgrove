@@ -14,6 +14,7 @@ const MAX_PENDING = 100;
 /** Only the order of still-connected requests lives here. PostgreSQL owns every busy end. */
 export class ActQueue {
   private readonly players = new Map<string, { tail: Promise<void>; pending: number }>();
+  private controls = 0;
   private readonly wake = new Set<() => void>();
 
   constructor(private readonly now: () => bigint) {}
@@ -25,7 +26,10 @@ export class ActQueue {
   ): Promise<T> {
     if (!isVisitorCommand(command.type)) {
       const result = await submit();
-      if (isClockCommand(command.type)) for (const wake of this.wake) wake();
+      if (isClockCommand(command.type) || command.type === "world.advance") {
+        this.controls++;
+        for (const wake of this.wake) wake();
+      }
       return result;
     }
     const kind = visitorActKind(command.type, command.payload);
@@ -44,11 +48,13 @@ export class ActQueue {
   }
 
   private async atTurn<T>(submit: () => Promise<T>): Promise<T> {
-    for (;;)
+    for (;;) {
+      const before = this.controls;
       try {
         return await submit();
       } catch (error) {
         if (!(error instanceof VisitorBusyError)) throw error;
+        if (before !== this.controls) continue;
         // A speed change can move this estimate. Always earn and check the time again.
         const delay = wallMsUntil(error.policy, error.until, this.now());
         if (!error.policy.running || delay > 0n)
@@ -65,5 +71,6 @@ export class ActQueue {
             this.wake.add(wake);
           });
       }
+    }
   }
 }

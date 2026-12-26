@@ -357,4 +357,6 @@ world time under the command lock. The clock records busy ends with the act. Aft
 disconnect, retry the same command ID to recover its answer or submit it again.
 
 Watering, harvesting, clearing, planting, filling and trading take the resident work turn
-where declared. Other acts use [visitor lengths](time-with-play.md#what-an-act-takes).
+where declared. Reading takes no time. Other acts use [visitor lengths](time-with-play.md#what-an-act-takes).
+
+[word-budget]: # (130)
