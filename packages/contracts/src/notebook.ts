@@ -48,7 +48,7 @@ interface Noted {
 
 /** A told thing is only what someone said: nothing here says whether it is true. */
 export type NotebookEntry =
-  | (Noted & { readonly kind: "perceived" })
+  | (Noted & { readonly kind: "perceived"; readonly heard?: true })
   | (Noted & {
       readonly kind: "told";
       readonly by: NotebookTeller;
@@ -107,7 +107,7 @@ function entry(value: unknown, path: string): NotebookEntry {
   exactKeys(
     input,
     ["kind", "eventId", "at", "text", "about", ...(told ? ["by"] : [])],
-    ["private", ...(told ? ["said", "sources"] : [])],
+    ["private", ...(told ? ["said", "sources"] : ["heard"])],
     path,
   );
   if (input.private !== undefined && input.private !== true)
@@ -119,7 +119,11 @@ function entry(value: unknown, path: string): NotebookEntry {
     about: freeze(array(input.about, `${path}.about`, subject)),
     ...(input.private === true && { private: true }),
   };
-  if (!told) return freeze({ kind: "perceived", ...noted });
+  if (!told) {
+    if (input.heard !== undefined && input.heard !== true)
+      throw new ContractDecodeError(`${path}.heard`, "expected true");
+    return freeze({ kind: "perceived", ...noted, ...(input.heard === true && { heard: true as const }) });
+  }
   const said = optional(input, "said", string, path);
   const given = optional(input, "sources", sources, path);
   return freeze({
