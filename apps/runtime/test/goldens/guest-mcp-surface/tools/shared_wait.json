@@ -1,6 +1,6 @@
 {
   "name": "shared_wait",
-  "description": "Wait, doing nothing. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
+  "description": "Wait, doing nothing. The look's `acts` say how your acts that waited turned out. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call.",
   "inputSchema": {
     "type": "object",
     "properties": {

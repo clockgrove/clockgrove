@@ -105,6 +105,7 @@ CREATE TEMP TABLE attack_surface (
 INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'member_feed_cursors', 'insert_update'),
   ('clockgrove', 'owner_placements', 'insert_update'),
+  ('clockgrove', 'waiting_acts', 'dml'),
   ('clockgrove', 'tenants', 'dml'),
   ('clockgrove', 'tenant_principals', 'dml'),
   ('clockgrove', 'worlds', 'dml'),
@@ -436,7 +437,7 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.media_desk_items',
+        'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_desk_items',
         'clockgrove.media_desk_consents', 'clockgrove.media_desk_tickets'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
@@ -873,7 +874,7 @@ BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
         IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
-                      'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors', 'clockgrove.owner_placements')
+                      'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;

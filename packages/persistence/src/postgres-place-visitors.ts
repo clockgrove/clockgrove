@@ -145,8 +145,11 @@ export class PlaceVisitors {
     return [...this.#players(), ...named.filter((body) => !isPlaced(body) && !body.steppedOut)];
   }
 
+  /** Whoever is in play or only stepped out. The dead take no room and nobody waits for their yes. */
   #players() {
-    return this.world.visitors.all().filter((body) => isPlaced(body) || body.steppedOut);
+    return this.world.visitors
+      .all()
+      .filter((body) => (isPlaced(body) || body.steppedOut) && !body.needs?.diedBy);
   }
 
   /** Every visitor who has a place now: one who left the world hears nothing and takes no room. */

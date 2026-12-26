@@ -727,6 +727,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (
             (request.command.type === "visitor.commons" ||
               request.command.type === "visitor.use" ||
+              request.command.type === "visitor.care" ||
               request.command.type === "visitor.tear" ||
               request.command.type === "visitor.try" ||
               request.command.type === "visitor.referee") &&

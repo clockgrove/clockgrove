@@ -1,0 +1,70 @@
+import { refereeWord } from "../private-game-view.js";
+import { guestFamilies } from "./listed-families.js";
+import { type Fields, list, message } from "./schema.js";
+
+/** A player reads the world's words, never how it rules (a referee, its model or budget). */
+export function plain(code: unknown, reason: unknown) {
+  return (
+    refereeWord(code) ??
+    (typeof reason === "string" && /\b(referee|budget|model)s?\b/iu.test(reason)
+      ? refereeWord("referee-unavailable")
+      : reason)
+  );
+}
+
+/** What a committed command says of its act; one whose `status` is refused is the whole answer. */
+export function committedOutcome(value: Fields, events: readonly Fields[]): Fields {
+  const said: Fields = Object.assign(
+    {
+      ...(value.others !== undefined && {
+        others: value.others,
+        clockChanges: value.clockChanges,
+      }),
+      ...(value.steppedOutBy !== undefined && { steppedOutBy: value.steppedOutBy }),
+    },
+    ...guestFamilies.map((family) => family.answered?.({ value, events, plain })),
+  );
+  return said.status === "refused"
+    ? said
+    : {
+        status: "committed",
+        placeId: value.visitorSpaceId,
+        ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+        ...said,
+      };
+}
+
+/** An act that waits for an earlier one of the player's, in words and as data. */
+export function waitingOutcome(id: unknown, { status: _status, ...waiting }: Fields): Fields {
+  const { act, someoneElse } = message(waiting.doing) ?? {};
+  const doing = typeof act === "string" ? ` (${act.replaceAll("-", " ")})` : "";
+  const busy = someoneElse
+    ? `Someone this is done with is still busy${doing}.`
+    : `You are still busy with an earlier act${doing}.`;
+  const { startsInMs: wait } = waiting;
+  const when =
+    typeof wait === "number"
+      ? `can start in about ${Math.max(1, Math.ceil(wait / 1000))} seconds`
+      : "can start once time runs here again";
+  return {
+    status: "waiting",
+    id,
+    ...waiting,
+    text: `${busy} This waits its turn and ${when}. It will be done then, once, without asking again; \`acts\` in a later look or wait says how it turned out.`,
+  };
+}
+
+/** One of a look's `acts`, told as its call would have been had it not waited. */
+export function lookedAct({ commandId: id, act, status, value, events, ...rest }: Fields): Fields {
+  if (status === "committed")
+    return { id, act, ...committedOutcome(message(value) ?? {}, list(events)) };
+  if (status !== "refused") return { id, act, status, ...rest };
+  return {
+    id,
+    act,
+    status,
+    code: rest.code,
+    reason: plain(rest.code, rest.reason),
+    ...(rest.code === "confirmation-required" && { confirm: id }),
+  };
+}
