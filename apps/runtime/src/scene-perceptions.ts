@@ -46,9 +46,8 @@ import {
 } from "@clockgrove/domain";
 import {
   CANDIDATE_SOURCES,
-  RESOLVER_VERSION,
-  elementImpressions,
   commonsVisitorMap,
+  elementImpressions,
   emptyVisitorSenses,
   FACT_SENSES,
   isBroughtArchetype,
@@ -63,6 +62,7 @@ import {
   perceptionPolicyOf,
   placeAfter,
   placeBefore,
+  RESOLVER_VERSION,
   resolveAnchoredPerception,
   resolveAudience,
   resolveVisitorSoundAudience,
@@ -1386,16 +1386,32 @@ export async function readScenePerceptions(
     }
     if (kernelEvent?.type === "elements.changed") {
       const impression = elementImpressions(at, policy, kernelEvent.payload.changes, {
-        observerId,spaceId,senses:await bodySensesOf(),dark:!!dark,
+        observerId,
+        spaceId,
+        senses: await bodySensesOf(),
+        dark: !!dark,
       }).get(observerId);
       if (!impression) continue;
-      const {modality,detailLevel,reasonCode,cues} = impression;
-      await emit(event.partitionSequence,event,modality,{
-        protocolVersion:1,type:"perception",cursor:position(event.partitionSequence),
-        modality,simulationTime:kernelEvent.simulationTime,spaceId,resolverVersion:RESOLVER_VERSION,
-        reasonCode,detailLevel,
-        description:detailLevel === "full" ? cues.map(cue=>elementDescriptions[cue]).join(" ") :
-          describePerception(visitors,{type:kernelEvent.type,modality,spaceId,detailLevel}),
+      const { modality, detailLevel, reasonCode, cues } = impression;
+      await emit(event.partitionSequence, event, modality, {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        modality,
+        simulationTime: kernelEvent.simulationTime,
+        spaceId,
+        resolverVersion: RESOLVER_VERSION,
+        reasonCode,
+        detailLevel,
+        description:
+          detailLevel === "full"
+            ? cues.map((cue) => elementDescriptions[cue]).join(" ")
+            : describePerception(visitors, {
+                type: kernelEvent.type,
+                modality,
+                spaceId,
+                detailLevel,
+              }),
       });
       continue;
     }

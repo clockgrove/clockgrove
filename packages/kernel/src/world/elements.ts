@@ -66,10 +66,24 @@ export function initialWorldElements(
   const rules = elementRules(source);
   if (!rules) {
     // A flooded room can be heard even when the pack tracks no individual things.
-    const water = new Map((source.facts ?? []).flatMap(({subject,fact,value}) =>
-      fact === "water" && (value === "shallow" || value === "deep") ? [[subject,value] as const] : []));
+    const water = new Map(
+      (source.facts ?? []).flatMap(({ subject, fact, value }) =>
+        fact === "water" && (value === "shallow" || value === "deep")
+          ? [[subject, value] as const]
+          : [],
+      ),
+    );
     if (!water.size) return;
-    return { integratedAt, intervalMs, fire: source.game?.fire === true, water: [...water], covered: [], fuels: [], things: {}, spilled: [] };
+    return {
+      integratedAt,
+      intervalMs,
+      fire: source.game?.fire === true,
+      water: [...water],
+      covered: [],
+      fuels: [],
+      things: {},
+      spilled: [],
+    };
   }
   return {
     ...rules.start,

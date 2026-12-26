@@ -39,18 +39,16 @@ const schema = z.strictObject({
   fire: z.boolean(),
   covered: z.array(id),
   water: z.array(z.tuple([id, id])),
-  fuels: z
-    .array(
-      z.strictObject({
-        id,
-        material: z.enum(ELEMENT_CLASSES.map((entry) => entry.name)).optional(),
-        capacity: amount.optional(),
-        sealed: z.array(z.enum(["heat", "wetness", "contents"])),
-        declared: z.boolean(),
-        unburnable: z.boolean(),
-      }),
-    )
-,
+  fuels: z.array(
+    z.strictObject({
+      id,
+      material: z.enum(ELEMENT_CLASSES.map((entry) => entry.name)).optional(),
+      capacity: amount.optional(),
+      sealed: z.array(z.enum(["heat", "wetness", "contents"])),
+      declared: z.boolean(),
+      unburnable: z.boolean(),
+    }),
+  ),
   things: z.record(
     id,
     z.strictObject({
@@ -67,7 +65,11 @@ const schema = z.strictObject({
   spilled: z.array(z.strictObject({ spaceId: id, substance: z.enum(FACT_POURABLES), amount })),
 });
 function validate(value: WorldElements) {
-  if (!schema.safeParse(value).success || (!value.fuels.length && !value.water.some(([,depth]) => depth === "deep" || depth === "shallow")))
+  if (
+    !schema.safeParse(value).success ||
+    (!value.fuels.length &&
+      !value.water.some(([, depth]) => depth === "deep" || depth === "shallow"))
+  )
     throw new DomainValidationError("state.elements", "invalid material state");
   const seen = new Set<string>();
   for (const fuel of value.fuels) {

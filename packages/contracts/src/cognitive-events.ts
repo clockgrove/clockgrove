@@ -201,7 +201,14 @@ export interface PerceivedEvent {
   readonly recognizedId?: string;
 }
 
-const ELEMENT_CUES = ["firelight","smoke","smoke-smell","crackling","floodwater","splashing"] as const;
+const ELEMENT_CUES = [
+  "firelight",
+  "smoke",
+  "smoke-smell",
+  "crackling",
+  "floodwater",
+  "splashing",
+] as const;
 export type ElementCue = (typeof ELEMENT_CUES)[number];
 
 /** The version-2 payload of `PerceptionRecorded`. */
@@ -284,8 +291,12 @@ function decodePerceived(
   const actorIds =
     input.actorIds === undefined ? undefined : array(input.actorIds, `${path}.actorIds`, string);
   const targetId = optional(input, "targetId", string, path);
-  const elementCues = input.elementCues === undefined ? undefined :
-    array(input.elementCues, `${path}.elementCues`, (item, at) => literal(item, ELEMENT_CUES, at));
+  const elementCues =
+    input.elementCues === undefined
+      ? undefined
+      : array(input.elementCues, `${path}.elementCues`, (item, at) =>
+          literal(item, ELEMENT_CUES, at),
+        );
   const recognizedId = optional(input, "recognizedId", string, path);
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
@@ -294,7 +305,7 @@ function decodePerceived(
     ...(actorId === undefined ? {} : { actorId }),
     ...(actorIds === undefined ? {} : { actorIds }),
     ...(targetId === undefined ? {} : { targetId }),
-    ...(elementCues && {elementCues}),
+    ...(elementCues && { elementCues }),
     ...(recognizedId === undefined ? {} : { recognizedId }),
   });
 }

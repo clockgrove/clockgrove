@@ -26,7 +26,10 @@ const fire = [
   ["smell", "smoke-smell"],
   ["sound", "crackling"],
 ] as const;
-const water = [["sight", "floodwater"], ["sound", "splashing"]] as const;
+const water = [
+  ["sight", "floodwater"],
+  ["sound", "splashing"],
+] as const;
 
 /** Each source has its own range and occlusions. Only combine cues after resolving them.
  * A single journal event can give one observer only one perception, even in a room full of fires. */
@@ -37,42 +40,89 @@ export function elementImpressions(
   changes: readonly ElementChange[],
   listener?: Listener,
 ) {
-  const result = new Map<string,Impression>();
-  const {elements} = state;
+  const result = new Map<string, Impression>();
+  const { elements } = state;
   if (!elements) return result;
-  function add(observerId:string, spaceId:string, reasonCode:AudienceInclusionReason, detailLevel:DetailLevel, modality:Sense, cues:readonly ElementCue[]) {
+  function add(
+    observerId: string,
+    spaceId: string,
+    reasonCode: AudienceInclusionReason,
+    detailLevel: DetailLevel,
+    modality: Sense,
+    cues: readonly ElementCue[],
+  ) {
     const previous = result.get(observerId);
     if (!previous || (previous.detailLevel === "reduced" && detailLevel === "full")) {
-      result.set(observerId,{spaceId,reasonCode,detailLevel,modality,cues:detailLevel === "full" ? [...cues] : []});
-    } else if(detailLevel === "full") {
-      for(const cue of cues) if(!previous.cues.includes(cue)) previous.cues.push(cue);
+      result.set(observerId, {
+        spaceId,
+        reasonCode,
+        detailLevel,
+        modality,
+        cues: detailLevel === "full" ? [...cues] : [],
+      });
+    } else if (detailLevel === "full") {
+      for (const cue of cues) if (!previous.cues.includes(cue)) previous.cues.push(cue);
     }
   }
-  function sense(spaceId:string, subject:string|undefined, signals:typeof fire|typeof water) {
+  function sense(
+    spaceId: string,
+    subject: string | undefined,
+    signals: typeof fire | typeof water,
+  ) {
     const exits = policy?.soundExits;
-    const soundNeighbors = new Set(exits && Object.hasOwn(exits,spaceId) ? exits[spaceId] : []);
-    for (const [modality,...cues] of signals) {
+    const soundNeighbors = new Set(exits && Object.hasOwn(exits, spaceId) ? exits[spaceId] : []);
+    for (const [modality, ...cues] of signals) {
       if (listener) {
-        if (listener.spaceId !== spaceId && (modality !== "sound" || !soundNeighbors.has(listener.spaceId))) continue;
-        if (!listener.senses.includes(modality === "sound" ? "hearing" : modality) || (modality === "sight" && listener.dark)) continue;
+        if (
+          listener.spaceId !== spaceId &&
+          (modality !== "sound" || !soundNeighbors.has(listener.spaceId))
+        )
+          continue;
+        if (
+          !listener.senses.includes(modality === "sound" ? "hearing" : modality) ||
+          (modality === "sight" && listener.dark)
+        )
+          continue;
         if (!policy) {
-          add(listener.observerId,spaceId,"space-contents","full",modality,cues);
+          add(listener.observerId, spaceId, "space-contents", "full", modality, cues);
           continue;
         }
       }
       if (!policy) continue;
-      for (const reason of resolveElementAudience(state,policy.policy,spaceId,subject,modality,{soundNeighbors,...(listener && {listener})})) {
+      for (const reason of resolveElementAudience(
+        state,
+        policy.policy,
+        spaceId,
+        subject,
+        modality,
+        { soundNeighbors, ...(listener && { listener }) },
+      )) {
         if (listener && reason.observerId !== listener.observerId) continue;
         const code = reason.sources[0];
-        if (code && reason.detailLevel !== "none") add(reason.observerId,reason.heardIn ?? spaceId,code,reason.detailLevel,modality,cues);
+        if (code && reason.detailLevel !== "none")
+          add(
+            reason.observerId,
+            reason.heardIn ?? spaceId,
+            code,
+            reason.detailLevel,
+            modality,
+            cues,
+          );
       }
     }
   }
-  const consumed = new Set(changes.flatMap(change => change.kind === "burned" ? [change.objectId] : []));
-  if (elements.fire) for (const entity of state.entities) {
-    if (exposed(entity) && (elements.things[entity.objectId]?.heat === "burning" || consumed.has(entity.objectId)))
-      sense(entity.spaceId,entity.objectId,fire);
-  }
-  for(const [spaceId,depth] of elements.water) if(depth === "deep" || depth === "shallow") sense(spaceId,undefined,water);
+  const consumed = new Set(
+    changes.flatMap((change) => (change.kind === "burned" ? [change.objectId] : [])),
+  );
+  if (elements.fire)
+    for (const entity of state.entities) {
+      if (
+        exposed(entity) &&
+        (elements.things[entity.objectId]?.heat === "burning" || consumed.has(entity.objectId))
+      )
+        sense(entity.spaceId, entity.objectId, fire);
+    }
+  for (const [spaceId, depth] of elements.water)
+    if (depth === "deep" || depth === "shallow") sense(spaceId, undefined, water);
   return result;
 }

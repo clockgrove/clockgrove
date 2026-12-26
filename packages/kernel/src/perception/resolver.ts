@@ -708,7 +708,8 @@ function resolve(
     }
   }
   // Subscribing to a world's events brings no visitor's sound from out of earshot.
-  if (!visitorSound && !ambient) for (const id of policy.subscribers) add(id, "explicit-subscriber");
+  if (!visitorSound && !ambient)
+    for (const id of policy.subscribers) add(id, "explicit-subscriber");
 
   const neighbors = options.soundNeighbors;
   const waysTo = (spaceId: string): number =>
@@ -796,10 +797,12 @@ function resolve(
     const primary = named[0]!;
     const observer = byId.get(id)!;
     const participant = named.includes("direct-target") || named.includes("event-actor");
-    const distanceFree = !ambient && named.some(
-      (source) =>
-        source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
-    );
+    const distanceFree =
+      !ambient &&
+      named.some(
+        (source) =>
+          source !== "space-contents" && source !== "nearby-peer" && source !== "ancestor-space",
+      );
     const remote =
       neighbors !== undefined &&
       !telling &&
@@ -950,12 +953,30 @@ export function resolveElementAudience(
 ): readonly AudienceReason[] {
   const origin = subjectId ?? "scene:water-origin";
   try {
-    return resolve({
-      type: "elements.changed", eventId: "elements.changed", sourceRevision: state.revision,
-      actorId: null, targetId: null, subjectId: origin, spaceId, modality, regionIds: [],
-    }, perceptionStateAtEvent(state), policy, {
-      ...options, ...(subjectId === undefined && {anchor:{observerId:origin,spaceId}}),
-    }).reasons.filter(reason => reason.observerKind === "actor" && reason.observerId !== origin && reason.outcome === "included");
+    return resolve(
+      {
+        type: "elements.changed",
+        eventId: "elements.changed",
+        sourceRevision: state.revision,
+        actorId: null,
+        targetId: null,
+        subjectId: origin,
+        spaceId,
+        modality,
+        regionIds: [],
+      },
+      perceptionStateAtEvent(state),
+      policy,
+      {
+        ...options,
+        ...(subjectId === undefined && { anchor: { observerId: origin, spaceId } }),
+      },
+    ).reasons.filter(
+      (reason) =>
+        reason.observerKind === "actor" &&
+        reason.observerId !== origin &&
+        reason.outcome === "included",
+    );
   } catch (error) {
     if (isRefusalSignal(error)) return [];
     throw error;

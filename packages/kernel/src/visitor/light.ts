@@ -28,7 +28,12 @@ export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSe
   const spaces: SpaceId[] = [];
   for (const entity of state.entities) {
     visit();
-    if ((op(burning.has(entity.objectId)) || state.elements?.things[entity.objectId]?.heat === "burning") && exposed(entity)) spaces.push(entity.spaceId);
+    if (
+      (op(burning.has(entity.objectId)) ||
+        state.elements?.things[entity.objectId]?.heat === "burning") &&
+      exposed(entity)
+    )
+      spaces.push(entity.spaceId);
   }
   return spaces;
 }

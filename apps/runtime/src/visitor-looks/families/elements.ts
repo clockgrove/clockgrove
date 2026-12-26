@@ -1,12 +1,14 @@
 import type { ThingElements } from "@clockgrove/domain";
 import {
-  elementImpressions,visitorBodySenses,visitorDark,
+  elementImpressions,
+  visitorBodySenses,
+  visitorDark,
   visitorHandle,
   visitorInView,
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import {installedPerceptionPolicy} from "../../scene-perceptions.js";
+import { installedPerceptionPolicy } from "../../scene-perceptions.js";
 import type { LookFamily } from "../family.js";
 
 type Reading = Pick<ThingElements, "heat" | "wetness" | "ash" | "holds" | "amount"> & {
@@ -29,11 +31,16 @@ export const elementsLookFamily: LookFamily<"elements"> = {
       order: 71,
       show({ state, view, resources, visitor, sight: { policy, possessions, observer } }) {
         if (!state.elements) return {};
-        const dark = visitorDark(policy,view.spaceId,state,observer.senses);
+        const dark = visitorDark(policy, view.spaceId, state, observer.senses);
         const senses = visitorBodySenses(policy);
         const observerId = `scene:${visitor.personaId}`;
-        const cues = elementImpressions(state,installedPerceptionPolicy(resources),[],{observerId,spaceId:view.spaceId,dark,senses}).get(observerId)?.cues;
-        const ambient = cues?.length ? {elementCues:cues} : {};
+        const cues = elementImpressions(state, installedPerceptionPolicy(resources), [], {
+          observerId,
+          spaceId: view.spaceId,
+          dark,
+          senses,
+        }).get(observerId)?.cues;
+        const ambient = cues?.length ? { elementCues: cues } : {};
         if (dark || !senses.includes("sight")) return ambient;
         const elements: Reading[] = [];
         for (const [id, { held, loose }] of visitorInView(
@@ -57,7 +64,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
             ...(holds && { holds, amount: amount! }),
           });
         }
-        return elements.length ? { ...ambient,elements } : ambient;
+        return elements.length ? { ...ambient, elements } : ambient;
       },
     },
   ],
