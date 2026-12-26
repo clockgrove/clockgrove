@@ -13,10 +13,21 @@ type Branch = { position: Position; route: Step[]; parents: Set<Branch> };
 
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries, scores and turns.
-function positionParts({ document }: Position) {
+function positionParts({ document, clock }: Position) {
   const { simulationTime, revision, visitors, entities, ...state } = document.state;
+  // A solo player always starts the next act at now. With another player,
+  // the same move can overlap an earlier act and leave a decision pending.
+  const shared = visitors && visitors.length > 1 && clock.shared;
   return {
     state,
+    ...(shared && {
+      shared: {
+        start: shared.start - simulationTime,
+        busy: shared.busy
+          .map(({ personaId, until }) => ({ personaId, until: until - simulationTime }))
+          .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
+      },
+    }),
     entities: entities.map(({ needs, ...entity }) =>
       needs
         ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }

@@ -53,7 +53,7 @@ a losing or stranded route in `loss` (with `lostEnding` when terminal), and winn
 A trap or missing goal fails the check. The search traces wins backwards to find traps,
 including rooms where play can continue forever. Equivalent positions count once when time
 cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
-state, including the age of each needs update. Only known time-independent rules and state can merge. Water, processes,
+state, including the age of each needs update. With several players, the overlap window and each player’s busy time must also match relative to the play clock. Only known time-independent rules and state can merge. Water, processes,
 environment, elapsed conditions and unfamiliar state or rules keep histories distinct.
 `--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
