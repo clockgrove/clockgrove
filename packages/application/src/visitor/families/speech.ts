@@ -233,7 +233,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
       { ...witnessed, ...(recipient !== undefined ? presentRecipient : {}) },
       kept,
     );
-    if (kept) return act.perceiveEvents(kept.changed, append);
+    if (kept) return act.perceiveEvents(append);
     if (witnessed.kind === "whisper" && character === undefined) return append;
     return perceivedSpeech(act, witnessed, append);
   },

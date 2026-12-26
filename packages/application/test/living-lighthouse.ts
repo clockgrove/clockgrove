@@ -94,6 +94,15 @@ export const PERCEPTION = {
   },
 };
 
+/** A game's question, and the record and notebook an answer to it is held against. */
+export const QUESTION = [{ ask: "Who came?", event: "joined", answer: "person" }] as const;
+export const ACCOUNT = {
+  head: 0n,
+  claims: QUESTION,
+  learned: ["seen"],
+  record: [{ answer: "bo", causes: ["seen"] }],
+};
+
 /** The lighthouse as a living world, which `edit` changes; a player joins with their first act. */
 export async function living(
   edit: ((policy: Policy) => object) | Awaited<ReturnType<typeof lighthouseSource>>,
@@ -103,6 +112,7 @@ export async function living(
   perception: object = PERCEPTION,
   /** Whose things are, by the pack's word. */
   ownership?: OwnershipPolicy,
+  trading = false,
 ) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
@@ -116,13 +126,20 @@ export async function living(
   const { spaces } = validated.value;
   if (typeof edit !== "function") facts = [...(validated.value.facts ?? [])];
   const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
-  const pack = { ...declared, policy: { ...declared.policy, ...(ownership && { ownership }) } };
+  const pack = {
+    ...declared,
+    policy: {
+      ...declared.policy,
+      ...(ownership && { ownership }),
+      ...(trading && { trading: { schemaVersion: 1 as const } }),
+    },
+  };
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, []);
   // What a character was born knowing is stored apart, so it is no part of what an act leaves.
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
-  let state: WorldState = born;
+  let state: WorldState = { ...born, ...(trading && { trades: [] }) };
   let acts = 0;
 
   let warningActHash: string | undefined;
@@ -203,6 +220,7 @@ export async function living(
           spaceDefinitions: spaces,
           facts,
         },
+        accountEvidence: ACCOUNT,
         perception: { policyFor: async () => perception },
         behavior: {
           behaviorFor: async () => pack,
@@ -237,6 +255,7 @@ export async function living(
               visitorAnchor: anchor,
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
+              players: state.visitors ?? [],
               visitorRoles: Object.fromEntries(
                 [...led, ...standing].map((body) => [
                   visitorKey(body),
@@ -282,6 +301,7 @@ export async function living(
       clock: append.clockPolicy,
       code: result.refusal?.code,
       told,
+      append,
       types: append.events.map((event) => event.type),
       /** The world's revision each of them says the act it is about left. */
       atRevisions: (append.perceptions?.perceptions ?? []).map(
@@ -310,6 +330,10 @@ export async function living(
         games: { started: [{ game: game.game, count: 1 }], open: [game], ended: [], tables: [] },
       };
     },
+    offer(offer: object) {
+      const trades = [{ ...offer, deadline: state.simulationTime + 1_000_000n }];
+      state = createWorldState({ ...state, trades } as never);
+    },
     stepOut(leader?: Player) {
       state = stepOutBody(
         state,
@@ -322,6 +346,12 @@ export async function living(
     back() {
       state = returnBody(state, this.body("bo")!);
     },
+    /** Whoever went after a visitor has forgotten them. */
+    forget() {
+      const { pursuits: _, ...rest } = state;
+      state = rest;
+    },
+    trail: () => state.pursuits?.[0],
     now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */

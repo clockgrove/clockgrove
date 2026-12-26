@@ -38,6 +38,11 @@ import {
 import { visitorTargetDenial } from "../reach.js";
 
 /** What a visitor asks of an amount ([amounts](../../../../domain/docs/amounts.md)). */
+export { prepareClash } from "../clash.js";
+export type ClashAction = {
+  readonly kind: "amount-clash";
+  readonly id: string;
+};
 export type VisitorAmountAction =
   | { readonly kind: "amount-divide"; readonly objectId: string; readonly quantity: number }
   | { readonly kind: "amount-join"; readonly objectId: string; readonly withObjectId: string }
@@ -258,6 +263,7 @@ declare module "../family.js" {
 export const amountsFamily: VisitorFamily<"amounts"> = {
   id: "amounts",
   lengths: {
+    "amount-clash": 10_000,
     "amount-divide": 10_000,
     "amount-join": 10_000,
     "amount-single": 10_000,

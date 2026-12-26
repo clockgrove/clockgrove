@@ -43,6 +43,11 @@ export type VisitorSenseFact =
   | Discovery
   | Crossing
   | {
+      readonly kind: "hid";
+      readonly personaId: WorldPersonaId;
+      readonly objectId: ObjectId;
+    }
+  | {
       readonly kind: "light-changed";
       readonly personaId: WorldPersonaId;
       readonly objectId: ObjectId;

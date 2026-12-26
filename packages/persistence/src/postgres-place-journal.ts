@@ -638,7 +638,12 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
         return alone();
       const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
-      const asked = PlaceVisitors.asked(request, caller, visitorPolicy, passes);
+      const asked = PlaceVisitors.asked(
+        request,
+        caller,
+        visitorPolicy,
+        passes || (caller !== undefined && memory.clockPolicy.time === "play"),
+      );
       const learners = learning === undefined ? [] : dueLearners(memory.locked, learning.actorIds);
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
