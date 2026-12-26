@@ -54,6 +54,8 @@ export function checkActRules(
 export interface SettlingRound {
   /** Its game's named rules still judge the act, and its turns do not: every other game's do. */
   readonly gameId: string;
+  /** What its phase calls the order, whatever else the game's acts could call it. */
+  readonly kind: string;
   /** The open games, their turns as the orders settled before this one left them. */
   readonly open: readonly OpenGame[];
 }
@@ -123,7 +125,8 @@ export function playingGame(
       ) {
         const who =
           open.players.find((one) => samePerson(one, act)) ?? (settles ? left(act) : undefined);
-        const failure = addressed && named && who && byRule(game, open, who, named);
+        const called = settles ? settling.kind : named;
+        const failure = addressed && called && who && byRule(game, open, who, called);
         if (failure) return failure;
         judged.add(open.gameId);
         continue;

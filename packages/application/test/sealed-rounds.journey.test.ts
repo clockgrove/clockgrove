@@ -109,6 +109,7 @@ const news = ({ events }: { events: readonly { payload?: unknown }[] }) =>
     return fact?.news ? [fact.news] : [];
   });
 const north = { type: "visitor.move", payload: { exit: "north" } };
+const south = { type: "visitor.move", payload: { exit: "south" } };
 
 it("tells nobody a planted order until its round settles, and then its player alone", async () => {
   const planted = "beacon.planted-secret";
@@ -541,6 +542,82 @@ it("keeps a settled order to its own game's named rules, and agreeing to stop as
   expect(view("ada").lastRound!.outcomes).toMatchObject([
     { result: "refused", why: "Move refused by rule axe-take." },
     { result: "done" },
+  ]);
+});
+
+it("names an order as its phase does, whatever else the game's acts could call it", async () => {
+  const rule = { id: "axe-first", act: "take", when: { is: "player-holds", thing: AXE } };
+  const { world, clock, give, view, holder } = await table(night, never, ["ada", "bo"], {
+    game: { actRules: [rule] },
+    turns: { acts: ["pickup", "drop", "take", "move"] },
+  });
+  await give("ada", [take(HAMMER)]);
+  await give("bo", []);
+  await world.alarm(clock, NOW);
+  expect(holder(HAMMER)).toBeUndefined();
+  expect(view("ada").lastRound!.outcomes).toMatchObject([
+    { kind: "take", result: "refused", why: "Move refused by rule axe-first." },
+  ]);
+});
+
+it("puts whoever an order takes out of another game's space out of that game for the next", async () => {
+  const settled = async (phases: object[], orders: object[], min = 1) => {
+    const room = {
+      ...{ ...chess, space: "beacon.hall", players: { min, max: 3 } },
+      turns: { ...chess.turns, acts: ["take", "drop", "move"], leaveOnExit: true, phases },
+    };
+    const phase = { ...night, orders: { ...night.orders, most: 3 } };
+    const { world, clock, give, view } = await table(phase, never, ["ada", "bo"], {
+      ...{ others: [room], turns: { pieces: ["beacon.lamp"] } },
+    });
+    await give("ada", orders);
+    await give("bo", []);
+    await world.alarm(clock, NOW);
+    const { open, ended } = world.state().games!;
+    return {
+      ended,
+      results: view("ada").lastRound!.outcomes.map(({ result }) => result),
+      why: view("ada").lastRound!.outcomes.at(-1)!.why,
+      room: open.find(({ game }) => game === "chess"),
+    };
+  };
+  const long = [{ id: "go", rule: "ordered", end: { count: 3 } }];
+  const status = ["gave-up", "playing"];
+  const left = await settled(long, [take(AXE), north, drop(AXE)]);
+  expect(left.results).toEqual(["done", "done", "refused"]);
+  expect(left.why).toBe("Only players may act on this game's pieces.");
+  expect(left.room!.players.map((one) => one.status)).toEqual(status);
+  expect(left.room!.turn).toMatchObject({ holder: { personaId: PLAYERS.bo } });
+  // Coming back does not undo it.
+  const back = await settled(long, [north, south, take(AXE)]);
+  expect(back.results).toEqual(["done", "done", "refused"]);
+  expect(back.room!.players.map((one) => one.status)).toEqual(status);
+  // What was done before leaving still counts: it ended the first phase.
+  const phases = [
+    { id: "first", rule: "free", end: { act: "take" } },
+    { id: "second", rule: "ordered", end: { count: 1 } },
+  ];
+  const kept = await settled(phases, [take(AXE), north]);
+  expect(kept.room!.turn).toMatchObject({ phase: "second", holder: { personaId: PLAYERS.bo } });
+  // A game left with too few is over, so its pieces are free again.
+  const ended = await settled(long, [take(AXE), north, drop(AXE)], 2);
+  expect(ended.results).toEqual(["done", "done", "done"]);
+  expect(ended.room).toBeUndefined();
+  expect(ended.ended).toMatchObject([{ game: "chess", ending: "gave-up" }]);
+});
+
+it("settles all of a round whose own player leaves its space, and then goes on without them", async () => {
+  const { world, clock, give } = await table(night, never, ["ada", "bo"], {
+    ...{ game: { space: "beacon.hall" }, turns: { leaveOnExit: true } },
+  });
+  await give("ada", [north, south]);
+  await give("bo", [take(AXE)]);
+  await world.alarm(clock, NOW);
+  const [open] = world.state().games!.open;
+  expect(open!.players.map((one) => one.status)).toEqual(["gave-up", "playing"]);
+  expect(open!.turn).toMatchObject({ round: 2, waits: true, seats: [{ personaId: PLAYERS.bo }] });
+  expect(open!.told!.map(({ outcomes }) => outcomes.map(({ result }) => result))).toEqual([
+    ["done"],
   ]);
 });
 

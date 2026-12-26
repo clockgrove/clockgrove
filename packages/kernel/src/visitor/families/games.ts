@@ -1,10 +1,8 @@
 import {
   ABANDONED,
   type AccountEvidence,
-  AGREED,
   applyGameFact,
   entityIsActive,
-  GAVE_UP,
   type GameCondition,
   type GameDeclaration,
   type GameEnding,
@@ -32,9 +30,11 @@ import {
   type CharacterChoice,
   characterSeat,
   type GameMove,
+  quitting,
   settleMoves,
   settleTurn,
   turnView,
+  unfinished,
 } from "../game-turns.js";
 import { closeLateRound, lastRound } from "../sealed-rounds.js";
 
@@ -407,13 +407,6 @@ export function decideGame(
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
 
-const unfinished = (game: GameDeclaration): GameOutcome => ({
-  name: "Abandoned",
-  says: `${game.name} was left unfinished.`,
-  result: "neither",
-  others: "neither",
-});
-
 /** The table with this key, wherever it is kept; `undefined` when nobody has added to one. */
 export type FindTable = (key: string) => GameTable | undefined;
 
@@ -596,39 +589,31 @@ export function settleGames(
         });
       }
     closeLateRound(current(), world.wallTime, record);
+    const moves = world.moves?.filter((move) => move.gameId === gameId) ?? [];
+    // Whoever left between two of the moves leaves in their place among them, if any are settled below.
+    const inPlace = !roundClosed(current()) && current().since !== undefined;
+    const went = (who: GamePerson) => moves.some((move) => move.leaves && samePerson(move, who));
+    if (!inPlace)
+      for (const player of stillPlaying(current()).filter(went))
+        record({ action: "game-give-up", gameId, ...personOf(player) });
     if (game.turns?.leaveOnExit && game.space && world.departed)
       for (const player of stillPlaying(current()))
         if (
-          character(player)
+          !went(player) &&
+          (character(player)
             ? world.thing(player.personaId)?.spaceId !== game.space
-            : world.departed(player, game.space)
+            : world.departed(player, game.space))
         )
           record({ action: "game-give-up", gameId, ...personOf(player) });
     for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
     // What a closed round holds is settled first, though its players have left or agreed to stop since.
     if (roundClosed(current())) continue;
-    const { since, players } = current();
-    // One that started with the world waits for whoever comes.
-    if (!players.length) {
-      if (current().sides && !current().invited.length)
-        end(game, current(), ABANDONED, unfinished(game), () => false);
-      continue;
-    }
-    const playing = stillPlaying(current());
-    if (!current().sides && playing.length < (since === undefined ? 1 : game.players.min)) {
-      end(game, current(), GAVE_UP, game.givingUp, ({ status }) => status === "gave-up");
-      continue;
-    }
-    // A clock tick must never play an unattended table against itself.
-    if (characters.length && playing.every(character)) {
-      end(game, current(), ABANDONED, unfinished(game), () => false);
-      continue;
-    }
-    if (playing.every(({ agrees }) => agrees)) {
-      end(game, current(), AGREED, game.agreeing, () => true);
-      continue;
-    }
-    if (since === undefined) continue;
+    const quit = () => {
+      const how = quitting(game, current());
+      if (how) end(game, current(), how.ending, how.outcome, how.named);
+      return how !== undefined || !current().players.length;
+    };
+    if (quit() || current().since === undefined) continue;
     if (game.turns) {
       const turning = [
         (who: GamePerson) => character(who) || (world.present?.(who) ?? true),
@@ -638,7 +623,6 @@ export function settleGames(
           !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
         world.chooseCharacter,
       ] as const;
-      const moves = world.moves?.filter((move) => move.gameId === gameId) ?? [];
       const earned =
         world.inOrder && moves.length
           ? settleMoves(game, current(), moves, world.time, ...turning)
@@ -646,10 +630,8 @@ export function settleGames(
       if (earned && mayStop && declared.length === 1 && game.start.on === "world")
         world.earnRound?.(earned);
     }
-    if (characters.length && stillPlaying(current()).every(({ agrees }) => agrees)) {
-      end(game, current(), AGREED, game.agreeing, () => true);
-      continue;
-    }
+    // A character may have agreed to stop, or a player left between two of the moves.
+    if (game.turns && quit()) continue;
     const holding = (condition: GameCondition) => {
       const open = current();
       const dealt = asksForPiece(condition);
@@ -665,7 +647,7 @@ export function settleGames(
           record({ action: "game-points", ...personOf(player), gameId, points: id, worth });
     for (const ending of game.endings) {
       const named = holding(ending.when);
-      if (named.length < (ending.who === "all" ? playing.length : 1)) continue;
+      if (named.length < (ending.who === "all" ? stillPlaying(current()).length : 1)) continue;
       end(
         game,
         current(),

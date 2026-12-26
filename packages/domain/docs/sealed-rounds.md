@@ -53,7 +53,8 @@ The world's own `world.game-deadline` command settles a closed round in one comm
 order, then everyone's second. Within one of these steps, kinds go in their declared order, and players in
 the order they joined. Each order is tried alone on the state the step began with: two that change
 one thing, lock, place, offer or another's body conflict. Those that remain are done as their players' own acts, under every rule an act obeys
-(the game's `actRules`, and other games' turns, which each order moves on for the next), and one that no longer can be done is refused. When orders arrived never counts. A lot is a hash of the
+(the game's `actRules`, under the kind its phase gives the order, and other games' turns, which each order moves on for the next), and one that no longer can be done is refused.
+An order that takes a player out of the `space` of a game with `leaveOnExit` ends their part in it before the next order; what they did there before still counts. When orders arrived never counts. A lot is a hash of the
 game, round, step and everything given, so the same orders on the same state settle alike.
 
 A tied vote, equal highest bids or the same pick are conflicts too. What was chosen is kept for the

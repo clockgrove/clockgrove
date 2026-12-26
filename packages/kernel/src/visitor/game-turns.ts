@@ -1,7 +1,11 @@
 import {
+  ABANDONED,
+  AGREED,
   applyGameFact,
+  GAVE_UP,
   type GameDeclaration,
   type GameFact,
+  type GameOutcome,
   type GamePerson,
   type GamePlayer,
   type GamesState,
@@ -22,6 +26,7 @@ export type CharacterChoice = (
 ) => string | undefined;
 
 // A game identity only. It has no visitor body, credential or world grant.
+// package-export
 export function characterSeat(actorId: string): GamePerson {
   return {
     principalId: "game-character",
@@ -35,6 +40,44 @@ export interface GameMove extends GamePerson {
   readonly kind: string;
   readonly duration: number;
   readonly together: boolean;
+  /** No act: whoever it names left the game's space between the moves around it, and so the game. */
+  readonly leaves?: true;
+}
+
+export const unfinished = (game: GameDeclaration): GameOutcome => ({
+  name: "Abandoned",
+  says: `${game.name} was left unfinished.`,
+  result: "neither",
+  others: "neither",
+});
+
+interface Quitting {
+  readonly ending: string;
+  readonly outcome: GameOutcome;
+  readonly named: (player: GamePlayer) => boolean;
+}
+
+/** How a game ends whose players have left it or agreed to stop, or `undefined` while it goes on. */
+export function quitting(game: GameDeclaration, open: OpenGame): Quitting | undefined {
+  const { players, sides, since, invited } = open;
+  const left = { ending: ABANDONED, outcome: unfinished(game), named: () => false };
+  // One that started with the world waits for whoever comes.
+  if (!players.length) return sides && !invited.length ? left : undefined;
+  const playing = players.filter(({ status }) => status === "playing");
+  if (!sides && playing.length < (since === undefined ? 1 : game.players.min))
+    return {
+      ending: GAVE_UP,
+      outcome: game.givingUp,
+      named: ({ status }) => status === "gave-up",
+    };
+  const characters = game.turns?.characters ?? [];
+  const character = (who: GamePerson) =>
+    characters.some(({ actorId }) => samePerson(who, characterSeat(actorId)));
+  // A clock tick must never play an unattended table against itself.
+  if (characters.length && playing.every(character)) return left;
+  if (playing.every(({ agrees }) => agrees))
+    return { ending: AGREED, outcome: game.agreeing, named: () => true };
+  return undefined;
 }
 
 export function turnView(
@@ -210,7 +253,8 @@ export function settleTurn(
 /**
  * Settles `moves` one after another, each on what the one before it left, so a turn that one ends is
  * the next player's for the move after it. One `game-turn` tells where they leave the game: nobody is
- * told of a turn that was over before anyone could take it.
+ * told of a turn that was over before anyone could take it. Whoever leaves between two moves keeps
+ * what they had done, and is out of the game for the rest; a game that ends so settles no further.
  */
 export function settleMoves(
   game: GameDeclaration,
@@ -226,31 +270,47 @@ export function settleMoves(
   const facts: GameFact[] = [];
   let now = open;
   let earned = 0;
-  for (const move of moves)
-    earned += settleTurn(
-      game,
-      now,
-      [move],
-      present,
-      wallTime,
-      (fact) => {
-        const only = { started: [], open: [now], ended: [], tables: [] };
-        now = applyGameFact(only, fact, time).open[0]!;
-        facts.push(fact);
-      },
-      canAgree,
-      choose,
-    );
+  const keep = (fact: GameFact) => {
+    const only = { started: [], open: [now], ended: [], tables: [] };
+    now = applyGameFact(only, fact, time).open[0]!;
+    facts.push(fact);
+  };
+  const settle = (made: readonly GameMove[]) => {
+    earned += settleTurn(game, now, made, present, wallTime, keep, canAgree, choose);
+  };
+  // A sealed round asks whoever follows its leavers, or goes on to the next phase, once for them all.
+  let asks = gamePhase(game, open)?.rule === "sealed";
+  let over = false;
+  for (const move of moves) {
+    if (move.leaves) {
+      if (!now.players.some((one) => one.status === "playing" && samePerson(one, move))) continue;
+      keep({ action: "game-give-up", gameId: now.gameId, ...personOf(move) });
+      over = quitting(game, now) !== undefined;
+      if (over) break;
+      asks = gamePhase(game, now)?.rule === "sealed";
+      if (asks) continue;
+    }
+    settle(move.leaves ? [] : [move]);
+  }
+  if (asks && !over) settle([]);
   const last = facts.findLast(({ action }) => action === "game-turn");
+  // Everyone hears of a round that opened, though a leaver's successor was asked right after.
+  const opened = facts.some((fact) => fact.action === "game-turn" && fact.news === "opened");
   const began = facts.some((fact) => fact.action === "game-turn" && fact.beginsTurn);
   for (const fact of facts)
     if (fact.action !== "game-turn") record(fact);
-    else if (fact === last)
-      record({ ...fact, ...(began && fact.turn.holder && { beginsTurn: true as const }) });
+    else if (fact === last) {
+      const { to, ...told } = fact;
+      record({
+        ...told,
+        ...(opened ? { news: "opened" as const } : to && { to }),
+        ...(began && fact.turn.holder && { beginsTurn: true as const }),
+      });
+    }
   return earned;
 }
 
-/** The open games as `moves` leave their turns, for judging the move after them. */
+/** The games still open as `moves` leave them and their turns, for judging the move after them. */
 // package-export
 export function afterMoves(
   declared: readonly GameDeclaration[],
@@ -260,10 +320,10 @@ export function afterMoves(
   present: (who: GamePerson) => boolean,
   wallTime: (() => bigint) | undefined,
 ): readonly OpenGame[] {
-  return open.map((one) => {
+  return open.flatMap((one) => {
     const mine = moves.filter(({ gameId }) => gameId === one.gameId);
     const game = mine.length && declared.find(({ id }) => id === one.game);
-    if (!game) return one;
+    if (!game) return [one];
     const isCharacter = (who: GamePerson) =>
       game.turns?.characters?.some(({ actorId }) => samePerson(who, characterSeat(actorId)));
     let games = { started: [], open: [one], ended: [], tables: [] } as GamesState;
@@ -280,6 +340,8 @@ export function afterMoves(
       },
       () => false,
     );
-    return games.open[0]!;
+    const [left] = games.open;
+    // What a closed round holds is settled before its game can end.
+    return !one.turn?.closed && quitting(game, left!) ? [] : [left!];
   });
 }

@@ -4,6 +4,8 @@ import {
   applySealedFact,
   borneBy,
   createWorldState,
+  findEntity,
+  type GameDeclaration,
   type GameFact,
   type GamePerson,
   type OpenGame,
@@ -18,8 +20,10 @@ import {
 } from "@clockgrove/domain";
 import {
   afterMoves,
+  characterSeat,
   clashed,
   type roundDue as Due,
+  type GameMove,
   isPlaced,
   roundDue,
   roundLot,
@@ -88,6 +92,45 @@ function changedThings(before: WorldState, after: WorldState, who: GamePerson) {
   );
 }
 
+/** Who an act took out of the space of a game that players leave by leaving it. */
+function departures(
+  declared: readonly GameDeclaration[],
+  open: readonly OpenGame[],
+  before: WorldState,
+  after: WorldState,
+): readonly GameMove[] {
+  const [was, is] = [before, after].map((state) => {
+    const visitors = visitorsOf(state);
+    return (who: GamePerson) => {
+      if (samePerson(who, characterSeat(who.personaId)))
+        return { spaceId: findEntity(state.entities, who.personaId)?.spaceId };
+      const body = visitors.body(personOf(who) as VisitorIdentity);
+      return { spaceId: body?.spaceId, out: body?.steppedOut !== undefined };
+    };
+  }) as [Whereabouts, Whereabouts];
+  return open.flatMap(({ gameId, game: id, players }) => {
+    const game = declared.find((one) => one.id === id);
+    if (!game?.turns?.leaveOnExit || !game.space) return [];
+    return players
+      .filter(
+        (one) =>
+          one.status === "playing" &&
+          was(one).spaceId === game.space &&
+          is(one).spaceId !== game.space &&
+          !is(one).out,
+      )
+      .map((one) => ({
+        ...personOf(one),
+        gameId,
+        kind: "game-give-up",
+        duration: 0,
+        together: false,
+        leaves: true as const,
+      }));
+  });
+}
+type Whereabouts = (who: GamePerson) => { readonly spaceId?: unknown; readonly out?: boolean };
+
 const clippedReason = (append: WorldCommandAppend) => {
   const { refusal } = append.stableResult as { readonly refusal?: { readonly reason?: unknown } };
   const { reason } = refusal ?? {};
@@ -141,7 +184,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
     for (const { who, outcome } of choice?.outcomes ?? []) outcomes.get(keyOf(who))!.push(outcome);
 
     /** Does one order on the state as it now is, or says why it cannot be done. */
-    const attempt = (who: SealedGiven, order: ReturnType<typeof orderAct>) => {
+    const attempt = (who: SealedGiven, order: ReturnType<typeof orderAct>, kind: string) => {
       const visitors = visitorsOf(after.state);
       const body = visitors.body(personOf(who) as VisitorIdentity);
       const roles = locked.visitorRoles?.[keyOf(who)];
@@ -156,7 +199,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         roles,
         act: order,
         cause,
-        settling: { gameId: open.gameId, open: turns },
+        settling: { gameId: open.gameId, kind, open: turns },
       });
       return done.outcome === "committed" && done.after
         ? { done, after: done.after }
@@ -192,7 +235,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
       // Each is tried alone on what the step began with: two that change one thing clash.
       if (claims.length > 1)
         for (const claim of claims) {
-          const tried = attempt(claim.who, claim.order);
+          const tried = attempt(claim.who, claim.order, claim.kind);
           if (tried.after) claim.things = changedThings(after.state, tried.after.state, claim.who);
         }
       const lot = roundLot(open, given, at + 1);
@@ -205,14 +248,22 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
             tell(claim.who, { kind, result: "clashed", why });
             continue;
           }
-          const tried = attempt(claim.who, claim.order);
+          const tried = attempt(claim.who, claim.order, kind);
           if (!tried.done) {
             tell(claim.who, { kind, result: "refused", why: tried.why });
             continue;
           }
-          acts.push(tried.done);
+          // Whoever it takes out of a game's space has left that game before the act counts in it.
+          const gone = departures(
+            installed.policy.games ?? [],
+            turns,
+            after.state,
+            tried.after.state,
+          );
+          const gameMoves = [...gone, ...(tried.done.gameMoves ?? [])];
+          acts.push({ ...tried.done, gameMoves });
           after = tried.after;
-          if (tried.done.gameMoves) turns = turned();
+          if (gameMoves.length) turns = turned();
           // Whoever goes after the player does so for the act, not for the round.
           for (const event of tried.done.events)
             events.push(
