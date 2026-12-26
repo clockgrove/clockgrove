@@ -3897,11 +3897,12 @@ function dueBefore(
 /**
  * Decision: 8 overdue due-work steps run inline before a client command. Each step is one
  * transaction, the same one the alarm runs, so 8 bounds the extra latency to a few hundred
- * milliseconds. Normally none are overdue because the alarm keeps up; more means the world is far
- * behind, and the command is refused while the alarm and catch-up path drain it. A lazy boundary
+ * milliseconds. Normally none are overdue because the alarm keeps up; more means the place slows to
+ * where its work has reached and the command goes on there (`submitPaced`, issue 1971) or, after a gap
+ * or at the slowest speed, is refused while the alarm and catch-up path drain it. A lazy boundary
  * advance that exceeds its event budget refuses the same way. Measured by the Wave 3 load curves
  * (issue 851; docs/runbooks/runtime.md "Runtime budgets and load curves"): a command after 6 minutes of
- * sleep ran 7 steps in 280 to 462 ms, and after 8 minutes it was refused after 8 (280 to 419 ms).
+ * sleep ran 7 steps in 280 to 462 ms, and after 8 minutes it met the limit after 8 (280 to 419 ms).
  */
 export const OVERDUE_DEADLINE_LIMIT = 8;
 
@@ -3930,10 +3931,10 @@ export const HINT_PASS_DEADLINE_MS = 30_000;
  * step is not started when the time spent plus the slowest step so far would pass it. The
  * headroom keeps the measured outcomes on the host that measured them: 7 steps plus even the
  * slowest possible eighth (at most 462 + 462 ms) fit, so a command after 6 minutes of sleep still
- * runs and one after 8 minutes is refused by `OVERDUE_DEADLINE_LIMIT`. A slower host can be refused
- * by this budget after fewer steps, which the load curves accept. A world ten times
- * larger, whose steps take ten times longer, is refused as catching up after a step or two instead
- * of spending the deadline.
+ * runs and one after 8 minutes meets `OVERDUE_DEADLINE_LIMIT`. A slower host can meet
+ * this budget after fewer steps, which the load curves accept. A world ten times
+ * larger, whose steps take ten times longer, stops after a step or two instead of spending the
+ * deadline.
  * The bound is not the budget alone: the first step always runs (nothing estimates it), and a
  * step may be slower than every step before it. A command's catch-up therefore ends within the
  * budget plus one step, and a world whose single step outlasts the budget runs exactly one step

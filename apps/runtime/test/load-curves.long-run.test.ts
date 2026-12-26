@@ -358,7 +358,8 @@ describe("Wave 3 load curves through the native owner (qualify:wave3:load-curves
           }
           distance.delayMs = 0;
 
-          // A client command after a sleep runs the overdue due work inline, up to the limit.
+          // A client command after a sleep runs the overdue due work inline, up to the limit. One that
+          // meets more slows its place to where the work has reached (issue 1971) and goes on there.
           const overdueInline = [];
           for (const sleepMs of OVERDUE_SLEEPS) {
             await reset();
@@ -371,15 +372,21 @@ describe("Wave 3 load curves through the native owner (qualify:wave3:load-curves
                 "SELECT count(*) FROM clockgrove.command_receipts WHERE command_id LIKE 'trusted:advance:%'",
               ),
             );
+            const points = await drain(primary.scope);
+            const slowed = points.filter(
+              ({ name, label }) => name === "place_speed" && label === "slowed",
+            ).length;
             const code = (body as { error?: string }).error ?? null;
             // At most the limit's steps run first. A refused command stopped at the step limit or,
             // on a slower host, earlier at the latency budget (`CATCH_UP_BUDGET_MS`); it still ran one.
-            expect(steps).toBeLessThanOrEqual(OVERDUE_DEADLINE_LIMIT);
+            // A place slows once here and starts again at its next deadline, the world's next minute:
+            // that one deadline's step comes before the command, and no other falls due with it.
+            expect(slowed).toBeLessThanOrEqual(1);
+            expect(steps).toBeLessThanOrEqual(OVERDUE_DEADLINE_LIMIT + slowed);
             if (status !== 200) {
               expect(code).toBe("world_catching_up");
               expect(steps).toBeGreaterThanOrEqual(1);
             }
-            const points = await drain(primary.scope);
             overdueInline.push({ sleepMs: Number(sleepMs), status, code, steps, points });
           }
 
