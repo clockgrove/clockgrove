@@ -158,6 +158,7 @@ export type LearningRecordList = "beliefs" | "episodes" | "consolidations" | "de
 export interface PlanContext {
   /** Private birth recording needs the journal drafts and restart values behind comparisons. */
   readonly opening?: {
+    omit?(ruleId: string): boolean;
     beforeKernelCall(): void;
     cognitive(call: number, commandId: string, draft: CognitiveEventDraft): void;
     resume(values: Readonly<Rec>): void;
@@ -1864,6 +1865,10 @@ export function createPlanExecution(
       // at most the evaluator's own RULE_MAX_FIRINGS commands; the rest are suppressed.
       if (treeCommands >= treeBudget) {
         record({ commandId: null, disposition: "suppressed", reason: "budget" });
+        continue;
+      }
+      if (ctx.opening?.omit?.(firing.ruleId)) {
+        record({ commandId: null, disposition: "suppressed", reason: "opening-alternative" });
         continue;
       }
       treeCommands += 1;

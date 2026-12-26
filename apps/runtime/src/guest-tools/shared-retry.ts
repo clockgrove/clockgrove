@@ -46,7 +46,9 @@ export async function sharedRetry(shared: SharedPlay, token: string, retry: stri
   } catch {
     throw new SharedRefusal(INVALID_RETRY);
   }
-  const context = await shared.observe("/v1/runtime/visitors/context", token, scope);
+  const context = await shared.observe("/v1/runtime/visitors/context", token, scope, {
+    revision: false,
+  });
   const attribution = message(sent?.attribution);
   const target = message(sent?.target);
   if (

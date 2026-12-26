@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebStream } from "node:stream/web";
 import { type Desk, MAX_BYTES, type PassHolder } from "./desk.js";
+import { notebookBoard } from "./picture/board.js";
 import type { Paintings, Pictures, Sounds, WhyStrips } from "./picture/index.js";
 import type { Radio } from "./radio/play.js";
 import { REFUSAL_STATUS, type Refusal } from "./refusals.js";
@@ -296,6 +297,13 @@ export function createDeskServer(
     if (!passHolder) return;
     const body = await turnBody(request, response, passHolder);
     if (!body) return;
+    if ("notebook" in body) {
+      if (passHolder.holder.startsWith("game:"))
+        return send(response, 403, { error: "media-not-allowed" });
+      const board = notebookBoard(body, pictures.look);
+      if (!board) return send(response, 400, { error: "invalid-answer" });
+      return send(response, 200, { type: "image/svg+xml", ...board });
+    }
     const made = pictures.picture(body.answer, body.before, body.seen);
     if (made === "invalid") return send(response, 400, { error: "invalid-answer" });
     if (made === "nothing") return send(response, 422, { error: "nothing-to-show" });

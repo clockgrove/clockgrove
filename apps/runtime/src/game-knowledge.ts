@@ -14,7 +14,7 @@ import {
   decodeOpaqueId,
   decodePerceptionRecorded,
 } from "@clockgrove/contracts";
-import { reduceWorldEvent, type WorldEvent, type WorldState } from "@clockgrove/domain";
+import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { type gamesView, perceptionPolicyOf } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -23,6 +23,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { type Evidence, gameFacts } from "./game-facts.js";
+import { type OpeningRecord, openingComparison } from "./opening-comparison.js";
 import { sceneHistory } from "./scene-perception-history.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { behaviorPolicy } from "./visitor-plot.js";
@@ -91,10 +92,7 @@ async function evidenceOf(
     }
   });
   if (!opening) return { evidence };
-  const record = plainValue(decodeCanonicalDocument(opening)) as {
-    startState: WorldState;
-    run: { events: (WorldEvent & { eventId: string })[] };
-  };
+  const record = plainValue(decodeCanonicalDocument(opening)) as OpeningRecord;
   return { evidence, record };
 }
 
@@ -121,7 +119,7 @@ export async function recordedGameFacts(
     }
     arrival = before;
   }
-  return { facts, arrival };
+  return { facts, arrival, record };
 }
 
 /** Only the caller's seats returned by gamesView can unlock this projection. */
@@ -147,14 +145,8 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
         value: decodeResource(content, path),
       })),
   );
-  const { facts } = await recordedGameFacts(
-    client,
-    visitor,
-    owner,
-    head,
-    policy,
-    behaviorPolicy(resources)?.stances,
-  );
+  const stances = behaviorPolicy(resources)?.stances;
+  const { facts, record } = await recordedGameFacts(client, visitor, owner, head, policy, stances);
   const accounts = new Map<string, Account>();
   let previous: WorldState | undefined;
   let beforeArrival = true;
@@ -182,11 +174,25 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
       accounts.set(end.gameId, facts.view(after));
     if (!wanted.size) break;
   }
+  const opening =
+    accounts.size && record?.alternatives?.length
+      ? openingComparison(record, policy, stances)
+      : undefined;
   return {
     ...games,
     ended: games.ended.map((game) => {
       const knowledge = accounts.get(game.id);
-      return knowledge ? { ...game, knowledge } : game;
+      if (!knowledge) return game;
+      if (!opening) return { ...game, knowledge };
+      const lines = opening.alternatives.map(({ id, firstDifference }) =>
+        firstDifference
+          ? `${id} first differs at ${firstDifference.simulationTime} ms.`
+          : `${id} changes nothing.`,
+      );
+      return {
+        ...game,
+        knowledge: { ...knowledge, opening, words: [knowledge.words, ...lines].join("\n") },
+      };
     }),
   };
 }
