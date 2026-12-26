@@ -139,7 +139,7 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           });
           expect(ambiguous.value.outcome).toMatchObject({
             status: "refused",
-            code: "unknown-target",
+            code: "unavailable",
           });
         }
         await take("bellwater.stone");

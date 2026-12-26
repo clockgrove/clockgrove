@@ -160,6 +160,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return perceivingActs(act, append, putDown?.next ?? state);
     }
     const moved = transition?.kind === "moved" ? transition : undefined;
+    const inventory = moved ? visitorInventory(locked.holdings?.possessions ?? [], personaId) : [];
     if (moved) {
       const requirement = act.policy.spaces
         .find(({ id }) => id === moved.fromSpaceId)
@@ -169,7 +170,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         const satisfied =
           needed === "opened"
             ? state.entities.find(({ objectId }) => objectId === entityId)?.useCondition?.opened
-            : visitorInventory(locked.holdings?.possessions ?? [], personaId).some(
+            : inventory.some(
                 (id) => id === entityId && (needed === "held" || act.senses.burning.includes(id)),
               );
         if (!satisfied)
@@ -182,7 +183,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
     if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
       return carryTogether(act, moved);
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
-    if (moved && visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
+    if (moved && inventory.length > 0) {
       const held = heldBy(act);
       if (!held.ok) return held.refusal;
       const crossed = movePossessions(act, held, spaceId, moved.exit);

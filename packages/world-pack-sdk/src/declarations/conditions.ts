@@ -39,6 +39,13 @@ interface StateCondition {
   readonly reason: string;
 }
 
+function conditionReason(value: unknown, path: string) {
+  const reason = text(value, path, "INVALID_POLICY");
+  if (reason.includes("\0") || /\p{Cs}/u.test(reason))
+    fail("INVALID_POLICY", path, "jsonb holds no NUL or unpaired surrogate");
+  return reason;
+}
+
 function stateConditions(
   value: unknown,
   path: string,
@@ -72,9 +79,6 @@ function stateConditions(
       : undefined;
     if (soundId && !soundIds.has(soundId))
       fail("INVALID_POLICY", `${at}.soundId`, "expected a listed standing sound");
-    const reason = text(row.reason, `${at}.reason`, "INVALID_POLICY");
-    if (reason.includes("\0") || /\p{Cs}/u.test(reason))
-      fail("INVALID_POLICY", `${at}.reason`, "jsonb holds no NUL or unpaired surrogate");
     return {
       entityId,
       state,
@@ -83,7 +87,7 @@ function stateConditions(
         : {}),
       ...(Object.hasOwn(row, "dark") ? { dark: flag(row.dark, `${at}.dark`) } : {}),
       ...(soundId && { soundId }),
-      reason,
+      reason: conditionReason(row.reason, `${at}.reason`),
     };
   });
 }
@@ -96,11 +100,11 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
         const row = exact(value, ["entityId", "state", "reason"], [], path, "INVALID_POLICY");
         const state = row.state;
         if (state !== "held" && state !== "burning" && state !== "opened")
-          return fail("INVALID_POLICY", path + ".state", "expected held, burning or opened");
+          return fail("INVALID_POLICY", `${path}.state`, "expected held, burning or opened");
         return {
           state,
-          entityId: text(row.entityId, path + ".entityId", "INVALID_POLICY"),
-          reason: text(row.reason, path + ".reason", "INVALID_POLICY"),
+          entityId: text(row.entityId, `${path}.entityId`, "INVALID_POLICY"),
+          reason: conditionReason(row.reason, `${path}.reason`),
         };
       },
     },
