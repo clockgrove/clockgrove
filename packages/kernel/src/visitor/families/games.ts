@@ -550,6 +550,7 @@ export function gamesView(
       .filter(({ open }) => plays(open, person))
       .map(({ open, game }) => {
         const table = runningTable(games, gameTableKey(game.id, open.players), tableOf);
+        const sideId = open.sides && stillPlaying(open).find(is)?.sideId;
         return {
           id: open.gameId,
           game: about(game),
@@ -557,12 +558,13 @@ export function gamesView(
           players: open.players.map(({ awarded: _awarded, activeAt: _activeAt, ...player }) =>
             named(player),
           ),
-          invited: open.invited.map(named),
+          invited: open.invited.filter((seat) => !open.sides || (sideId !== undefined && seat.sideId === sideId)).map(named),
           ...(open.sides && {
-            sides: open.sides.map(({ id, name, capacity, departure }) => ({
+            sides: open.sides.map(({ id, name, capacity, departure, holds }) => ({
               id,
               name,
               capacity,
+              ...(sideId === id && { holds }),
               ...(departure && {
                 departure: { player: nameOf(departure.personaId), effect: departure.effect },
               }),
