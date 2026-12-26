@@ -67,7 +67,12 @@ export function playingGame(
         return { code: "not-playing", reason: "Only players may act on this game's pieces." };
       if (!pass && !named)
         return { code: "not-allowed", reason: "That is not a declared act for this piece." };
-      if (open.turn?.deadline !== undefined && wallTime && wallTime() >= BigInt(open.turn.deadline))
+      if (
+        act.locked.clockPolicy?.running !== false &&
+        open.turn?.deadline !== undefined &&
+        wallTime &&
+        wallTime() >= BigInt(open.turn.deadline)
+      )
         return { code: "out-of-turn", reason: "The deadline for this round has passed." };
       const duration = visitorActLength(act.policy, kind);
       const denial = turnRefusal(game, open, act, duration);
