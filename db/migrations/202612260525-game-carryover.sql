@@ -1,5 +1,4 @@
--- One erasable inscription per committed ending. Retired writings remain readable by worlds
--- that received them until the source world is erased, just like other player writing.
+-- One publication per ending. Receiving worlds own their copies independently.
 CREATE TABLE clockgrove.game_writings (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -38,6 +37,7 @@ DECLARE
   opts clockgrove.visitor_moderation_settings;
 BEGIN
   IF clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE OR btrim(said)='' OR said IS NULL
+    OR EXISTS (SELECT FROM clockgrove.world_mode(t,w,tl,s) WHERE mode IN ('read_only','paused'))
     THEN RETURN false; END IF;
   SELECT k.town_world_id,b.content_hash,e.event_id,e.payload->'fact',m.membership_id,m.persona_id
     INTO source,build,ending_event,fact,membership,persona
@@ -92,12 +92,13 @@ REVOKE ALL ON FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,te
 GRANT EXECUTE ON FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,text) TO clockgrove_runtime;
 
 -- open_world sets the town once, in the birth transaction. A retry never selects again.
-ALTER TABLE clockgrove_birth.kept_worlds ADD COLUMN game_writings text[] NOT NULL DEFAULT '{}';
+ALTER TABLE clockgrove_birth.kept_worlds ADD COLUMN game_writings jsonb[] NOT NULL DEFAULT '{}';
 CREATE FUNCTION clockgrove.freeze_game_writings() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
   NEW.game_writings := ARRAY(
-    SELECT g.event_id FROM clockgrove.game_writings g
+    SELECT jsonb_build_object('destination',g.destination,'words',g.words)
+    FROM clockgrove.game_writings g
     JOIN clockgrove_birth.world_birth_states b ON b.tenant_id=g.tenant_id AND b.content_hash=g.pack_hash
     WHERE g.tenant_id=NEW.tenant_id AND g.town=NEW.town_world_id AND b.world_id=NEW.world_id AND g.recent
     ORDER BY g.ordinal
@@ -111,10 +112,9 @@ CREATE TRIGGER game_writings_at_birth BEFORE UPDATE OF town_world_id ON clockgro
 
 CREATE FUNCTION clockgrove.read_game_writings(t text,w text,tl text,s text,place text)
 RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT g.words FROM clockgrove_birth.kept_worlds k
-  CROSS JOIN LATERAL unnest(k.game_writings) WITH ORDINALITY AS input(id,n)
-  JOIN clockgrove.game_writings g ON g.tenant_id=k.tenant_id AND g.event_id=input.id
-  WHERE k.tenant_id=t AND k.world_id=w AND g.destination=place
+  SELECT input.writing->>'words' FROM clockgrove_birth.kept_worlds k
+  CROSS JOIN LATERAL unnest(k.game_writings) WITH ORDINALITY AS input(writing,n)
+  WHERE k.tenant_id=t AND k.world_id=w AND input.writing->>'destination'=place
     AND clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.runtime_space_caller(t,w,tl,s)
   ORDER BY input.n
 $$;

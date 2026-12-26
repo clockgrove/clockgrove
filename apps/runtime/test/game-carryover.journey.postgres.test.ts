@@ -86,6 +86,18 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
     expect((await write(first, "outsider")).status).toBe(409);
     expect((await write(first, { name: "secret" }, PERSON)).status).toBe(400);
     expect((await write(first, "123456789", PERSON)).status).toBe(409);
+    for (const [scope, mode] of [
+      [first.scope, "read_only"],
+      [town.scope, "paused"],
+    ] as const) {
+      await town.sql(`INSERT INTO clockgrove.world_modes
+        (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+        VALUES ('${tenantId}','${scope.worldId}','${scope.timelineId}','${scope.spaceId}','${mode}','principal-runtime')`);
+      expect((await write(first, "held", PERSON)).status).toBe(409);
+      await town.sql(
+        `DELETE FROM clockgrove.world_modes WHERE tenant_id='${tenantId}' AND world_id='${scope.worldId}'`,
+      );
+    }
     const shared = await write(first, "Lamp 🕯️!", PERSON);
     expect(shared.status, JSON.stringify(shared.body)).toBe(200);
     expect((await write(first, "again", PERSON)).status).toBe(409);
@@ -110,6 +122,12 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
     await fourth.act("visitor.join", {}, PERSON);
     expect(await look(fourth)).toContain("Written here: “Upstairs”");
     expect(await town.sql("SELECT count(*) FROM clockgrove.game_writings")).toBe("2");
+    await town.sql(`BEGIN;
+      UPDATE clockgrove_birth.kept_worlds SET expiring=true
+      WHERE tenant_id='${tenantId}' AND world_id='${first.scope.worldId}';
+      SELECT clockgrove.delete_kept_worlds('${tenantId}',ARRAY['${first.scope.worldId}']);
+      COMMIT`);
+    expect(await town.sql("SELECT words FROM clockgrove.game_writings")).toBe("Upstairs");
     const replay = await expectHistoryReplayInert({ ...town, scope: second.scope });
     expect(replay.eventsApplied).toBeGreaterThan(0);
     expect(await look(await start("second"))).toEqual(before);

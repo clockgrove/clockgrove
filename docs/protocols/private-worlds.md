@@ -40,14 +40,14 @@ After a [declared ending](../../packages/world-pack-sdk/docs/visitors.md#games),
 player a choice. To decline, send nothing. To share with strangers, post the finished game's
 instance id (such as `game-1`) and the player's words, even if the ending stopped the clock.
 Only the first consenting participant can leave a writing. The usual visitor writing screens,
-moderator queue and mute apply. A missing offer, an ineligible writer, a second submission or
+moderator queue and mute apply. A paused or read-only town or private world refuses publication. A missing offer, an ineligible writer, a second submission or
 text beyond the offer's limit gets 409 `writing-refused`.
 
 A new private world records the most recent writings for each ending from its town and pack
 content hash, oldest first. Visitor looks and scene descriptions show them in the declared
-space. The birth stores ending event ids. Reopening the world or replaying an arrival reads
-that selection even after newer games finish. As with other player writing, expiry of the source
-world erases its words. Nothing takes their place in a recorded selection.
+space. Each birth stores the words and destination until that world expires. Expiry of the
+source removes the writing from future births. Reopening a receiving world or replaying an
+arrival still shows the original selection.
 
 ## Over `/mcp`
 
