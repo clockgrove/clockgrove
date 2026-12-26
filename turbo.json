@@ -142,7 +142,12 @@
       "outputs": []
     },
     "@clockgrove/runtime#check": {
-      "dependsOn": ["transit", "@clockgrove/client#transit", "@clockgrove/media-desk#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/client#transit",
+        "@clockgrove/media-desk#transit",
+        "clockgrove#transit"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
