@@ -205,6 +205,8 @@ export interface ElementWorld {
   readonly mass: (id: string) => number | undefined;
   /** The visitor who holds a thing or last carried it. */
   readonly placedBy: (id: string) => string | undefined;
+  /** Living worlds recheck even an anonymous author's fire, including at burnout. */
+  readonly fireWithheld?: (id: string, setter: string | undefined) => boolean;
   /** Whether another visitor claimed the thing and has not let `by` damage it. */
   readonly spared: (id: string, by: string) => boolean;
   /**
@@ -431,6 +433,7 @@ export function stepElements(
     if (!hot || !rules.materials.has(act.targetId) || draft[act.targetId]?.ash)
       return { ok: false, code: "no-effect" };
     const lit = burning(draft[act.targetId]);
+    if (world.fireWithheld?.(act.targetId, world.actor)) return { ok: false, code: "upholds" };
     scorch(rules, draft, act.targetId, world.actor, changes);
     if (!lit && burning(draft[act.targetId]) && upheld(act.targetId, world.actor))
       return { ok: false, code: "upholds" };
@@ -516,15 +519,26 @@ export function stepElements(
   };
   // Fires that burned before this turn and still do: one the act lit spreads from next turn on.
   const alight = (id: string) => burning(before.things[world.pieces.get(id) ?? id]);
-  const fires = rules.fire
-    ? rules.tracked.filter(
-        (id) => where.has(id) && alight(id) && burning(draft[id]) && survives(id),
-      )
-    : [];
+  const setter = (fire: string) => draft[fire]!.by ?? world.placedBy(fire);
   const spared = (id: string, ...parties: (string | undefined)[]) =>
     parties.some((by) => by !== undefined && world.spared(id, by));
-  /** Who set a fire going: whoever lit it, or else carried it where it is. */
-  const setter = (fire: string) => draft[fire]!.by ?? world.placedBy(fire);
+  const withheld = (id: string, fire: string) => {
+    const carrier = world.placedBy(fire);
+    const by = draft[fire]!.by;
+    return world.fireWithheld
+      ? world.fireWithheld(id, by ?? carrier) || (by !== undefined && spared(id, carrier))
+      : spared(id, by, carrier);
+  };
+  const fires = rules.fire
+    ? rules.tracked.filter(
+        (id) =>
+          where.has(id) &&
+          alight(id) &&
+          burning(draft[id]) &&
+          survives(id) &&
+          (!world.fireWithheld || !withheld(id, id)),
+      )
+    : [];
   for (const id of rules.tracked) {
     const at = where.get(id);
     const thing = draft[id];
@@ -557,9 +571,7 @@ export function stepElements(
     }
     const near = fires.filter(
       (other) =>
-        other !== id &&
-        where.get(other)!.spaceId === at.spaceId &&
-        !spared(id, placer, draft[other]!.by, world.placedBy(other)),
+        other !== id && where.get(other)!.spaceId === at.spaceId && !kept && !withheld(id, other),
     );
     const touched = near.find((other) => touching(at, where.get(other)!, id, other));
     if (touched !== undefined) {

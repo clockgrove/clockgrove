@@ -1,9 +1,14 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { borneBy, personaHolder, visitorKey, type WorldBehaviorPack } from "@clockgrove/domain";
-import { firstRousing, sensesOf, standingResponse, visitorsOf } from "@clockgrove/kernel";
+import {
+  firstRousing,
+  followBinding,
+  sensesOf,
+  standingResponse,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
-import { computePayloadHash } from "../journal-verification.js";
 import { plainValue } from "../partition-state.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
@@ -43,7 +48,7 @@ export function withStanding(
   const privateResponses: string[] = [];
   const caller = request.command.attribution;
   const { rousing } = installed.policy;
-  const mark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
+  const firstMark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
   const crossings = step.events
     .filter((e) => e.type === VISITOR_TRANSITION)
     .map((e) => ({ event: e, way: decodeVisitorTransition(e) }));
@@ -74,7 +79,7 @@ export function withStanding(
       crossings.find(
         ({ event, way }) =>
           event.attribution.personaId === instruction.personaId &&
-          computePayloadHash(visitorKey(visitorOf(event.attribution))) === boundLeader &&
+          followBinding(visitorOf(event.attribution)) === boundLeader &&
           way.kind === "moved" &&
           way.fromSpaceId === spaceId,
       );
@@ -92,6 +97,7 @@ export function withStanding(
         payload.worldMembershipId === worldMembershipId &&
         payload.personaId === personaId,
     );
+    const mark = body.steppedOut?.cause === cause ? undefined : firstMark;
     const response =
       endings.get(cause) ??
       (mark
