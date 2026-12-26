@@ -42,7 +42,7 @@ export function visitorSince(
 }
 
 /** Decision: as many visits to one place as are looked back at for what the caller saw of it. */
-const VISITS = 3;
+const VISITS = 16;
 
 /**
  * The caller's last visits to `spaceId` that began after `after` and no later than `through`, newest

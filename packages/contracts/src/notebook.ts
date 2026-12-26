@@ -62,9 +62,9 @@ export interface NotebookPage {
   readonly version: 1;
   /** Oldest first. */
   readonly entries: readonly NotebookEntry[];
-  /** There may be entries before these: ask again with it as `before`. */
+  /** There may be entries before these: ask again with it, as it is, as `before`. */
   readonly earlier?: string;
-  /** Part of the record this page covers could not be replayed now, so entries may be missing from it. */
+  /** Part of the record this page covers could not be replayed now, so entries, sources or place names may be missing. */
   readonly partial?: true;
 }
 

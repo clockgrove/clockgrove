@@ -1,6 +1,6 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import type { NotebookQuery, readNotebook } from "../../notebook.js";
+import { type NotebookQuery, notebookPlace, type readNotebook } from "../../notebook.js";
 import type { RuntimeScope } from "../../types.js";
 import { type RouteGroup, route } from "../group.js";
 import { visitorRead } from "../visitor-read.js";
@@ -45,15 +45,12 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
                 (typeof about !== "string" || !about.trim() || about.length > 256)
               )
                 throw new ContractDecodeError("about", "expected an id or name");
-              // As the last page's `earlier` gave it: a place in the journal, within a bigint.
-              if (
-                before !== undefined &&
-                (typeof before !== "string" || !/^\d{1,18}$/u.test(before))
-              )
+              const place = typeof before === "string" ? notebookPlace(before) : undefined;
+              if (before !== undefined && !place)
                 throw new ContractDecodeError("before", "expected the `earlier` of a page");
               const answer = await read(scope, context, {
                 ...(about !== undefined && { about: about.trim() }),
-                ...(before !== undefined && { before: BigInt(before) }),
+                ...(place && { before: place }),
               });
               return { answer, ok: !("ok" in answer) };
             },

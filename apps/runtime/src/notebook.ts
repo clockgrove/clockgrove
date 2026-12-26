@@ -65,12 +65,29 @@ const ENTRIES = 100;
 export interface NotebookQuery {
   /** The id or name of a person, place or thing. */
   readonly about?: string;
-  /** Only entries of events before this one: a page's `earlier`. */
-  readonly before?: bigint;
+  /** Only entries before this place: a page's `earlier`. */
+  readonly before?: NotebookPlace;
+}
+
+/** A place between a notebook's entries, as `earlier` gives it: `42`, or `42.7` within one event's entries. */
+export interface NotebookPlace {
+  /** Entries of the events before this one are before it. */
+  readonly sequence: bigint;
+  /** Of the last such event's entries, only so many are: when they are too many for one page. */
+  readonly entries?: number;
+}
+
+/** The place `earlier` gave, or undefined when it can't have given it. */
+export function notebookPlace(earlier: string): NotebookPlace | undefined {
+  const [, sequence, entries] = /^(\d{1,18})(?:\.(\d{1,9}))?$/u.exec(earlier) ?? [];
+  if (sequence === undefined) return undefined;
+  return { sequence: BigInt(sequence), ...(entries && { entries: Number(entries) }) };
 }
 
 interface Written {
   readonly sequence: bigint;
+  /** How many entries of the same event come before it, whatever was asked about. */
+  readonly nth?: number;
   readonly entry: NotebookEntry;
   /** The sources given in it, before it is known whether the player heard all of each. */
   readonly given?: readonly JournaledSource[];
@@ -437,6 +454,8 @@ export async function readNotebook(
   const start = since - 1n;
   /** What an earlier stretch showed them, looked up once a page; nothing once `glances` is spent. */
   const glances: ReplayBudget = { left: REPLAYED };
+  /** Whether something of this page was not found because an earlier stretch could not be replayed. */
+  let missed = false;
   const glanced = new Map<string, Promise<Shown>>();
   const glance = (from: bigint, through = from) => {
     const key = `${from}-${through}`;
@@ -453,7 +472,11 @@ export async function readNotebook(
     const all = new Set(heard);
     if (elsewhere.length > 0)
       for (const [id, sequence] of await eventPlaces(client, caller, place, elsewhere, start))
-        if (sequence <= after && (await glance(sequence)).heard.has(id)) all.add(id);
+        if (sequence <= after) {
+          const { heard, gap } = await glance(sequence);
+          if (heard.has(id)) all.add(id);
+          missed ||= gap;
+        }
     return written.map((one): Written => {
       const { sequence, entry, given } = one;
       const whole = given?.filter(({ saidIn = [] }) => saidIn.every((id) => all.has(id)));
@@ -471,7 +494,8 @@ export async function readNotebook(
     const names = new Map<string, string>();
     for (const id of new Set(
       written.flatMap(({ entry }) => entry.about.filter(dark).map((one) => one.id)),
-    ))
+    )) {
+      let gap = false;
       for (const { from, through } of await visitorVisits(
         client,
         caller,
@@ -481,12 +505,16 @@ export async function readNotebook(
         after,
       )) {
         // Mostly they saw it on coming in; otherwise it may have been lit while they stood there.
-        const name =
-          (await glance(from)).rooms.get(id) ?? (await glance(from, through)).rooms.get(id);
+        const arrival = await glance(from);
+        const visit = arrival.rooms.has(id) ? arrival : await glance(from, through);
+        const name = visit.rooms.get(id);
+        gap ||= visit.gap;
         if (name === undefined) continue;
         names.set(id, name);
         break;
       }
+      missed ||= gap && !names.has(id);
+    }
     if (names.size === 0) return written;
     const seen = (one: NotebookSubject) =>
       dark(one) ? { ...one, name: names.get(one.id) ?? one.name } : one;
@@ -495,7 +523,7 @@ export async function readNotebook(
     );
   };
 
-  /** Every entry of the events after `after`, through `through`, the oldest first. */
+  /** Every entry of the events after `after`, through `through` and before `before`, the oldest first. */
   const read = async (after: bigint, through: bigint, replay: ReplayBudget) => {
     known.begin();
     const shown = await show(after, through, replay);
@@ -507,16 +535,28 @@ export async function readNotebook(
     const written = await placesSeen([...heard, ...answers], after);
     const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === about);
     const concerns = about === undefined ? () => true : known.concerns(about, seen);
+    const counts = new Map<bigint, number>();
     return {
       gap: shown.gap,
-      written: written
-        .filter(({ entry }) => concerns(entry))
-        .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0)),
+      written: [...written]
+        .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
+        .map((one) => {
+          const nth = counts.get(one.sequence) ?? 0;
+          counts.set(one.sequence, nth + 1);
+          return { ...one, nth };
+        })
+        .filter(
+          ({ sequence, nth, entry }) =>
+            (before?.entries === undefined ||
+              sequence !== before.sequence - 1n ||
+              nth < before.entries) &&
+            concerns(entry),
+        ),
     };
   };
 
   const replay: ReplayBudget = { left: REPLAYED };
-  let through = before !== undefined && before <= head ? before - 1n : head;
+  let through = before !== undefined && before.sequence <= head ? before.sequence - 1n : head;
   let written: readonly Written[] = [];
   let partial = false;
   for (let window = 0; window < WINDOWS && through >= start && !written.length; window++) {
@@ -530,16 +570,22 @@ export async function readNotebook(
     through = after;
     if (after === start) break;
   }
-  // One event's entries stay together, on the earlier page when they don't all fit on this one.
+  // One event's entries stay together, on the earlier page when they don't all fit on this one. Those of
+  // an event with more than a page of them (declines all stand at the last event) are split.
   const cut = written.at(-ENTRIES - 1)?.sequence;
+  let split: number | undefined;
   if (cut !== undefined) {
-    written = written.filter(({ sequence }) => sequence > cut);
+    const whole = written.filter(({ sequence }) => sequence > cut);
+    written = whole.length > 0 ? whole : written.slice(-ENTRIES);
+    if (whole.length === 0) split = written[0]!.nth;
     through = cut;
   }
+  const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
   return {
     version: 1,
     entries: written.map(({ entry }) => entry),
-    ...(through > start && { earlier: (through + 1n).toString() }),
-    ...(partial && { partial: true }),
+    // Declines may stand where the notebook starts, with no event after it.
+    ...((through > start || cut !== undefined) && { earlier }),
+    ...((partial || missed) && { partial: true }),
   };
 }

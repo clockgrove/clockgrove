@@ -15,8 +15,9 @@ own credential. The client SDK's `readNotebook` and the guest tool
 ```
 
 - `entries` are oldest first, at most 100, and the first page is the latest.
-- `earlier` is there when there may be entries before these. Pass it as `before`, also when the page is empty.
-- `partial` is `true` when some of the record behind the page is too long to replay now, so entries may be missing.
+- `earlier` is there when there may be entries before these. Pass it as `before`, as it is, also when the page is empty.
+- `partial` is `true` when some of the record behind the page is too long to replay now, so entries, sources or place names
+  may be missing.
 - `about` is the id or name of a person, place or thing. It keeps the entries about it and those whose
   words name it.
 
