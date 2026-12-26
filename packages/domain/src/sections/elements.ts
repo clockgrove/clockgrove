@@ -38,6 +38,7 @@ declare module "../world.js" {
 const id = z.string().min(1);
 const amount = z.int().positive();
 const schema = z.strictObject({
+  ties: z.array(z.strictObject({ id, objectId: id, to: id, fastened: z.boolean() })).optional(),
   masses: z.array(z.tuple([id, z.int().nonnegative()])).optional(),
   waters: z
     .array(
@@ -149,7 +150,7 @@ export const elementsSection: WorldSection<"elements"> = {
           input,
           ["integratedAt", "intervalMs", "fire", "covered", "water", "fuels", "things", "spilled"],
           path,
-          ["waters", "masses"],
+          ["waters", "masses", "ties"],
         );
         return {
           ...record,

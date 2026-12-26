@@ -15,6 +15,13 @@ it("seeds the sluice and the rain gauge from the visitor pack", async () => {
     ...policy,
     fastenings: [
       {
+        id: "chain",
+        kind: "chain",
+        on: { entityId: "beacon.chair" },
+        to: "beacon.desk",
+        withstands: 50,
+      },
+      {
         id: "sluice",
         kind: "latch",
         on: { spaceId: "beacon.hall", exit: "north" },
@@ -38,6 +45,7 @@ it("seeds the sluice and the rain gauge from the visitor pack", async () => {
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
   expect(seeded.value.bundle.state.elements).toMatchObject({
+    ties: [{ id: "chain", objectId: "beacon.chair", to: "beacon.desk", fastened: true }],
     water: [["beacon.tower", "deep"]],
     waters: [
       {

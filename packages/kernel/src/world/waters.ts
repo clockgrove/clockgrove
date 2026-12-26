@@ -9,9 +9,13 @@ import {
 } from "@clockgrove/domain";
 import { active, containmentPath, entitiesById } from "./things.js";
 
+function fastened(state: WorldState, id: string, initial: boolean) {
+  const latches = state.fastenings?.latches;
+  return latches && Object.hasOwn(latches, id) ? latches[id] === "fastened" : initial;
+}
+
 export function advanceWaters(state: WorldState, elements: WorldElements) {
   if (!elements.waters) return elements;
-  const latches = state.fastenings?.latches;
   return withWaterBodies(
     elements,
     elements.waters.map((body) => {
@@ -19,9 +23,7 @@ export function advanceWaters(state: WorldState, elements: WorldElements) {
       const { driver } = body;
       const rising =
         typeof driver === "object"
-          ? latches && Object.hasOwn(latches, driver.fasteningId)
-            ? latches[driver.fasteningId] !== "fastened"
-            : !driver.fastened
+          ? !fastened(state, driver.fasteningId, driver.fastened)
           : driver === "rain"
             ? state.weather.rainIntensity > 0
             : driver === "rise";
@@ -40,6 +42,14 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
   const levels = new Map(elements.waters.map((b) => [b.spaceId, b.level]));
   const masses = new Map(elements.masses);
   const entities = entitiesById(state.entities);
+  // A tie within the same load moves with it. A tie across loads restrains both ends.
+  const tied = new Set<string>();
+  for (const tie of elements.ties ?? []) {
+    if (!fastened(state, tie.id, tie.fastened)) continue;
+    const from = containmentPath(entities, tie.objectId).at(-1)!;
+    const to = containmentPath(entities, tie.to).at(-1)!;
+    if (from !== to) tied.add(from).add(to);
+  }
   const loads = new Map<string, number>();
   for (const entity of state.entities) {
     if (!active(entity)) continue;
@@ -62,6 +72,8 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
       !entity ||
       !active(entity) ||
       hasCharacter(entity) ||
+      entity.physics?.movable === false ||
+      tied.has(id) ||
       entity.heldBy ||
       isBorne(state, id) ||
       entity.containment?.containerId ||

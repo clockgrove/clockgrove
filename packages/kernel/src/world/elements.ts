@@ -64,13 +64,14 @@ export function initialWorldElements(
   integratedAt: bigint,
   intervalMs: bigint,
   waters?: WorldElements["waters"],
+  ties?: WorldElements["ties"],
 ): WorldElements | undefined {
   const base = compileElements(source, integratedAt, intervalMs, !!waters);
   if (!base || !waters) return base;
   const masses = (source.facts ?? []).flatMap((f) =>
     f.fact === "mass" && typeof f.value === "number" ? [[f.subject, f.value] as const] : [],
   );
-  return withWaterBodies({ ...base, masses }, waters);
+  return withWaterBodies({ ...base, masses, ...(ties?.length && { ties }) }, waters);
 }
 
 function compileElements(

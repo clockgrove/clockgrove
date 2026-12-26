@@ -191,19 +191,55 @@ it("opens the mill sluice and crosses three marks", async () => {
     ),
   });
   expect(height(loaded)).toBeUndefined();
+  const balanced = createWorldState({
+    ...loaded,
+    elements: {
+      ...loaded.elements!,
+      masses: [
+        [board, 101],
+        ["sack", 101],
+      ],
+    },
+  });
+  expect(height(balanced)).toBe(3);
+  const fixed = createWorldState({
+    ...start.state,
+    elements: {
+      ...start.state.elements!,
+      masses: balanced.elements!.masses!,
+      waters: elements.waters!.map((w) => ({ ...w, deepAt: w.spaceId === spaceId ? 1 : w.deepAt })),
+    },
+    entities: [
+      ...balanced.entities.map((e) =>
+        e.objectId === board
+          ? {
+              ...e,
+              physics: {
+                movable: false,
+                shape: "box" as const,
+                material: "pine",
+                mass: 101,
+                breakable: true,
+              },
+            }
+          : e,
+      ),
+      miller,
+    ],
+  });
+  const flooded = runChain({ ...start, state: fixed }, "fixed", 1000n);
+  expect(height(flooded.world.state)).toBeUndefined();
+  expect(flooded.world.state.elements?.things.board?.wetness).toBe("soaked");
+  expect(flooded.world.state.elements?.things.sack?.wetness).toBe("soaked");
   expect(
-    height(
-      createWorldState({
-        ...loaded,
-        elements: {
-          ...loaded.elements!,
-          masses: [
-            ["board", 101],
-            ["sack", 101],
-          ],
-        },
-      }),
-    ),
+    flooded.events.flatMap((e) => (e.type === "elements.changed" ? e.payload.changes : [])),
+  ).toContainEqual({ kind: "put-out", objectId: "sack", by: "water" });
+  const tie = { id: "chain", objectId: "sack", to: "post", fastened: true };
+  const tied = createWorldState({ ...balanced, elements: { ...balanced.elements!, ties: [tie] } });
+  expect(height(tied)).toBeUndefined();
+  expect(height({ ...tied, fastenings: { latches: { chain: "open" }, braces: [] } })).toBe(3);
+  expect(
+    height({ ...balanced, elements: { ...balanced.elements!, ties: [{ ...tie, to: board }] } }),
   ).toBe(3);
   const picked = decideVisitorMobility(map, { state: third.state, possessions: [] }, visitor, {
     kind: "pickup",

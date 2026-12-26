@@ -108,6 +108,12 @@ export function withWaterBodies(
 /** Compiled at genesis. Only the changing readings travel in interval events. */
 export interface WorldElements extends Elements {
   readonly waters?: readonly WaterBody[];
+  readonly ties?: readonly {
+    readonly id: string;
+    readonly objectId: string;
+    readonly to: string;
+    readonly fastened: boolean;
+  }[];
   readonly masses?: readonly (readonly [string, number])[];
   readonly integratedAt: bigint;
   readonly intervalMs: bigint;

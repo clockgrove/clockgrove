@@ -81,7 +81,9 @@ body. At its boundary sample the new weather or current latch before applying
 immersion. The interval event records every resulting ordinal in declaration
 order. Replay advances the counters and restores depth from those readings.
 
-A loose wood or wax object rides at the current mark with its contents. Its
+A loose wood or wax object rides at the current mark with its contents.
+Immovable physics or a fastened tie from any part of the load to something
+outside it keeps the load down. A tie inside the load does not. Its
 own mass in grams is its cargo allowance. Without a known mass it supports
 only an empty load. Unweighed cargo or unconverted measures sink it.
 Carrying or putting it down changes its height immediately. Existing movement
