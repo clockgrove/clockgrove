@@ -574,5 +574,6 @@ declare module "../family.js" {
 
 export const orderingFamily: VisitorFamily<"ordering"> = {
   id: "ordering",
+  timeless: ["order", "question", "detain", "hear"],
   lengths: { order: 0, question: 0, detain: 0, hear: 0 },
 };

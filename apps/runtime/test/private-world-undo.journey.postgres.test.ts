@@ -188,15 +188,17 @@ async function restoredRows(sql: (query: string) => Promise<string>) {
       return `SELECT '${store} ' || (to_jsonb(x) - '{${MOVES_ON[store] ?? ""}}'::text[])::text FROM clockgrove.${store} x WHERE ${of}`;
     });
     // What passes and what is said is perceived after it is done; many other acts nobody perceives.
-    const idle = `SELECT NOT EXISTS (SELECT FROM clockgrove.consolidation_jobs
+    const idle = `NOT EXISTS (SELECT FROM clockgrove.consolidation_jobs
       WHERE timeline_id = '${timelineId}' AND state IN ('requested', 'manifested', 'decided'))
       AND NOT EXISTS (SELECT FROM clockgrove.perception_cursors c JOIN clockgrove.events e
           USING (tenant_id, timeline_id, partition_id)
         WHERE c.timeline_id = '${timelineId}' AND e.partition_sequence > c.covered_sequence
           AND (e.event_type = 'VisitorSpeech' OR e.command_id LIKE '%trusted:advance:%'))`;
+    // Asked with the rows, in one statement: work that ends between two would leave its rows half done.
+    all.push(`SELECT 'idle ' || (${idle})`);
     for (let was = ""; ; ) {
       const now = await sql(all.join(" UNION ALL "));
-      if (now === was && (await sql(idle)) === "t")
+      if (now === was && now.split("\n").includes("idle true"))
         return now.replace(REVISION, "").split("\n").sort();
       was = now;
       await new Promise((done) => setTimeout(done, 500));

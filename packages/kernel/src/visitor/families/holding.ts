@@ -305,5 +305,6 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   id: "holding",
   // `play` is the kind of playing a thing's media, which takes time, so playing a piece has its own.
   // `show` is already the kind of showing a character something, and takes none either.
+  timeless: ["lay", "draw-card", "pass", "play-piece"],
   lengths: { lay: 0, "draw-card": 0, pass: 0, "play-piece": 0 },
 };
