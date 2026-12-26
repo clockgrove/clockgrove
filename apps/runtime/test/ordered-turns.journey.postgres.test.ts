@@ -13,7 +13,7 @@ import {
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { type Call, serving } from "./wickerfold-world.js";
+import { type Call, controlClock, serving } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
 const piece = "beacon.hammer";
@@ -71,6 +71,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
     const serve = serving(fixture, script, pack, join(dir, "games"));
     const sql = truthOf(fixture);
     const saved = await serve("provision", async (_world, call) => {
+      expect((await controlClock(_world, { ..._world.scope }, "ResumeWorld")).ok).toBe(true);
       const enter = async () => (await call("shared_join")).value;
       const a = await enter(),
         b = await enter(),
