@@ -822,7 +822,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       ...("takesNoTime" in settled && { takesNoTime: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
-    if (lifecycle.length && act.perception) return act.perceiveEvents(next, append);
+    if (lifecycle.length && act.perception) return act.perceiveEvents(append);
     const recorded = {
       payload,
       eventId: act.eventId,

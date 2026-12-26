@@ -52,6 +52,7 @@ export type BirthSectionName =
   | "boundaryExchanges"
   | "surfaces"
   | "structuralRelationships"
+  | "structure"
   | "plots"
   | "claims"
   | "trades";
@@ -141,6 +142,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
   "boundaryExchanges",
   "surfaces",
   "structuralRelationships",
+  "structure",
   "plots",
   "claims",
   "trades",
@@ -163,6 +165,7 @@ const SECTIONS: readonly BirthSectionName[] = [
   "boundaryExchanges",
   "surfaces",
   "structuralRelationships",
+  "structure",
   "plots",
   "claims",
   "trades",

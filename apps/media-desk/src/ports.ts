@@ -163,13 +163,14 @@ export interface Maker {
 /**
  * One sound in a mix: `file` names its bytes and `start` is in seconds. A sound part's `name` is
  * the fact it stands for; a speech part's `speaker` and `words` are its line. `pan` is −1 (left)
- * to 1 (right); `distanceM` from 1, which halves the level at 2.
+ * to 1 (right), independent of the front/back or vertical cue. `distanceM` from 1, which halves the level at 2.
  */
 export type MixPart = {
   readonly id: string;
   readonly file: string;
   readonly start: number;
   readonly pan?: number;
+  readonly direction?: "front" | "back" | "above" | "below";
   readonly distanceM?: number;
 } & (
   | { readonly role: "bed" | "effect"; readonly name: string }

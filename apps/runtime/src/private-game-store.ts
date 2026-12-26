@@ -544,6 +544,15 @@ export function openGameStore(db: GameSql, now: () => number) {
   );
   // A world's values hold bigints, which only the canonical node's JSON keeps.
   const rowText = (value: unknown) => JSON.stringify(encodeCanonicalNode(value));
+  // MCP presentation belongs to a membership. Keep it separate from the
+  // simulator's rows so a preference never rewrites or replays the journal.
+  const turnMedia = "mcp.turn-media";
+  const preference = first(`
+    SELECT r.value FROM games g
+    JOIN game_members m ON m.game_id = g.id AND m.viewer = ?
+    LEFT JOIN game_rows r ON r.game_id = g.id AND r.collection = ? AND r.row_key = m.viewer
+    WHERE g.id = ? AND g.expires_at > ?
+  `);
   function putRows(id: string, rows: GameRows) {
     for (const [table, key, value] of rows.all()) putRow(id, table, key, rowText(value));
   }
@@ -862,6 +871,27 @@ export function openGameStore(db: GameSql, now: () => number) {
     },
     /** The member's view of the saved record, read as `peek` reads its journal. */
     peekRecord,
+    turnPreferences(id: string, viewer: string, changes?: { pictures?: boolean; sound?: boolean }) {
+      const read = (time: number) => {
+        const row = preference(viewer, turnMedia, id, time);
+        if (!row) return;
+        const both = row.value === rowText("both");
+        const pictures = changes?.pictures ?? (both || row.value === rowText("pictures"));
+        const sound = changes?.sound ?? (both || row.value === rowText("sound"));
+        if (changes) {
+          if (!pictures && !sound) dropRow(id, turnMedia, viewer);
+          else
+            putRow(
+              id,
+              turnMedia,
+              viewer,
+              rowText(pictures ? (sound ? "both" : "pictures") : "sound"),
+            );
+        }
+        return { pictures, sound };
+      };
+      return changes ? access(read) : read(now());
+    },
     observe(id: string, owner: string, after: number | null) {
       const row = peekGame(id, owner, now());
       if (typeof row?.state !== "string") return undefined;
@@ -1173,6 +1203,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           )
             throw new Error("Game changed inside its transaction");
           forgetMember(id, departed);
+          dropRow(id, turnMedia, departed);
           forgetNews(id, departed);
           forgetSignals(id, departed);
         }

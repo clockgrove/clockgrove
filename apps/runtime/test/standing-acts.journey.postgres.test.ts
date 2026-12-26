@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Visitors follow, search and wait under current membership, with replayable causes and pack interruptions.
+//  An arrival that ends a wait and is dealt a hand tells the newcomer of neither.
 import { executeWorldCommand, verifyPartitionReplay } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
@@ -196,5 +197,60 @@ it("ends before the next search on a pack's rousing event", async () => {
         )
       ).trim(),
     ).toBe("The hour strikes.");
+  });
+});
+
+it("keeps both a wait it ended and the hand it dealt out of an arrival's receipt", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture);
+    const { sql, submit, identity, target, route, authorization, visitors } = world;
+    const pieces = ["moth", "lamp", "tide", "gull"].map((id) => ({ id, name: id }));
+    const holdings = [{ id: "hand", stream: "weather", pieces, deal: 2, outside: "count" }];
+    Object.assign(visitors, { policy: { ...visitors.policy, holdings } });
+    const bo = {
+      principalId: decodeOpaqueId("bo", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("bo-persona", "WorldPersonaId"),
+    };
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','bo');
+ INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+ SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','bo-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+    await submit("join");
+    const wait = { instruction: { kind: "wait", perception: "arrival" } };
+    await submit("watch", wait, null, identity, "visitor.stand");
+    const arrival = await submit("bo-here", undefined, null, bo);
+    expect(arrival.events.map(({ type }) => type)).toEqual(["VisitorTransition"]);
+    const written = `FROM clockgrove.events WHERE event_id LIKE 'bo-here:%'`;
+    expect(
+      JSON.parse(
+        await sql(
+          `SELECT json_agg(json_build_array(event_type,privacy_class) ORDER BY partition_sequence) ${written}`,
+        ),
+      ),
+    ).toEqual([
+      ["VisitorTransition", "public_scene"],
+      ["visitor.standing", "public_scene"],
+      ["visitor.holding", "operator_evidence"],
+    ]);
+    expect(
+      JSON.parse(
+        await sql(
+          "SELECT result->'events' FROM clockgrove.command_receipts WHERE command_id='bo-here'",
+        ),
+      ),
+    ).toMatchObject([{ type: "VisitorTransition" }]);
+    await withClient(fixture.environment, async (client: PostgreSqlClient) => {
+      const verifier = {
+        ...authorization,
+        principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+      };
+      const replay = await verifyPartitionReplay(
+        verifier,
+        { ...target, ...route },
+        "exact",
+        perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), verifier),
+      );
+      expect(replay.mismatches).toEqual([]);
+    });
   });
 });

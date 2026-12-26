@@ -18,16 +18,20 @@ import {
   isAuthoringCommandType,
   type ReplySource,
   type SpaceId,
+  withStances,
 } from "@clockgrove/contracts";
 import {
   type AuthoringDefinitions,
   DomainValidationError,
+  guardedSubjects,
+  hearSubjects,
   LEARNED_REF_PREFIX,
   type LearnedCognition,
   type NamedRandomState,
   positionAt,
   type RuleDefinition,
   replayWorldEvents,
+  type StancesAnswered,
   scriptedConversationAnswer,
   type WorldBehaviorPack,
   type WorldEvent,
@@ -72,6 +76,7 @@ import {
   ruleCommandPayload,
   ruleFiringId,
   type ScheduledItem,
+  STANCE_ANSWER,
   serializeNamedRandomState,
   type WorldCommand,
   type WorldKernelInput,
@@ -385,6 +390,12 @@ export interface PlanSnapshot {
 
 /** A single-writer execution session; supplied steps have already been decoded. */
 export interface PlanExecution {
+  /** What the actor's stances answer, run as its own act; undefined when the words raise none. */
+  stanceAnswer(
+    actor: string,
+    text: string,
+    from?: string,
+  ): Promise<{ readonly text: string; readonly sources?: readonly ReplySource[] } | undefined>;
   /**
    * Answer from the retained actor-relative cognition without adding a scenario step, or with the
    * line `authored` for the actor.
@@ -653,6 +664,50 @@ export function createPlanExecution(
     if (given.sources !== undefined) lastSaid.set(key, given.sources);
     return given;
   }
+  /** What an actor's disclosure policy and its stances now keep out of its answers. */
+  const disclosureOf = (actorId: string) =>
+    withStances(
+      ctx.disclosure?.actors.find((actor) => actor.actorId === actorId),
+      actorId,
+      guardedSubjects(behavior?.policy.stances, state.stances, actorId),
+    );
+  /** The last thing an actor's stances had it answer. */
+  let stanceAnswered: StancesAnswered | undefined;
+  /** An actor's answer by its stances, as the act a hosted turn runs; undefined when none is raised. */
+  async function answerByStance(
+    step: AskStep,
+    at: string,
+    mode?: ScenarioAnswer["mode"],
+  ): Promise<ScenarioAnswer | undefined> {
+    const heard = hearSubjects(behavior?.policy.stances, step.actor, step.question);
+    if (heard === undefined) return undefined;
+    const personaId = step.from ?? "someone";
+    const principalId =
+      state.visitors?.find((visitor) => visitor.personaId === personaId)?.principalId ?? personaId;
+    const by = decodeAttributionEnvelope({ ...attribution, effectiveActorId: step.actor });
+    const payload = {
+      schemaVersion: 1,
+      speaker: { principalId, personaId },
+      subjects: heard.subjects,
+      claims: heard.claims,
+      together: false,
+      silent: false,
+    };
+    const command = makeCommand(idFor(`answer:${step.key}`), STANCE_ANSWER, payload, by);
+    const expected = state.revision;
+    endpointBase = state;
+    carried = undefined;
+    stanceAnswered = undefined;
+    const outcome = await runChain(command, at, by);
+    entry(step, "answer", 0, command, STANCE_ANSWER, 1, payload, expected, outcome);
+    const said = stanceAnswered as StancesAnswered | undefined;
+    if (said === undefined)
+      return refuse("INVALID_STEP", `${at}.actor`, "the character cannot answer now");
+    await runCarried(at);
+    const lines = said.answers.map((one) => one.said.words).join(" ");
+    return answered(step, () => authoredAnswer(step, lines, mode), mode);
+  }
+  let talks = 0;
   const beliefHistory: BeliefHistoryRevision[] = [];
   const latestBeliefs = new Map<string, BeliefRevisedPayload>();
   let learned =
@@ -1397,7 +1452,7 @@ export function createPlanExecution(
           );
     if (along === undefined) return { rooms: [] };
     return {
-      rooms: characterRooms(map, map.spaceDefinitions),
+      rooms: characterRooms(map, map.spaceDefinitions, state),
       ...(along.length > 0 && { along }),
     };
   }
@@ -1433,6 +1488,10 @@ export function createPlanExecution(
         revision: state.revision,
         state,
       },
+      ...(ctx.visitorMap &&
+        (ctx.visitorMap.fastenings || state.fastenings?.braces.length) && {
+          passages: ctx.visitorMap,
+        }),
       input: { kind: "command", command },
       simulationTime: state.simulationTime,
       attribution: by,
@@ -1537,6 +1596,7 @@ export function createPlanExecution(
     for (const event of result.events) {
       if (!summarised) rawEvents.push(event);
       const type = event.type;
+      if (event.type === "social.answered") stanceAnswered = event.payload;
       eventCounts.set(type, (eventCounts.get(type) ?? 0) + 1);
       const version = event.schemaVersion;
       const record: Rec = plain({
@@ -1903,6 +1963,15 @@ export function createPlanExecution(
           `${at}.actor`,
           "an absent or dead actor cannot answer a question",
         );
+      const stance =
+        target.conversationMode === "canonical"
+          ? undefined
+          : await answerByStance(step, at, target.conversationMode ?? "cognitive");
+      if (stance !== undefined) {
+        answers.push(stance);
+        questions.get(step.actor)?.delete(step.key);
+        return;
+      }
       const scripted = scriptedConversationAnswer(target?.scriptedConversationLines, step.question);
       if (scripted !== undefined && target?.conversationMode !== "canonical") {
         const mode = target?.conversationMode ?? "cognitive";
@@ -1937,7 +2006,7 @@ export function createPlanExecution(
       const pending = questions.get(step.actor);
       const question = pending?.get(step.key);
       if (question === undefined) throw new TypeError("the scenario question was not prepared");
-      const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === step.actor);
+      const disclosure = disclosureOf(step.actor);
       answers.push(
         answered(step, () =>
           question.answer(
@@ -2358,6 +2427,27 @@ export function createPlanExecution(
     busy = true;
   };
   return {
+    async stanceAnswer(actor, question, from) {
+      enter();
+      try {
+        if (hearSubjects(behavior?.policy.stances, actor, question) === undefined) return undefined;
+        talks += 1;
+        stepEvents = [];
+        const step: AskStep = {
+          kind: "ask",
+          key: `talk-${talks}`,
+          actor,
+          question,
+          ...(from === undefined ? {} : { from }),
+        };
+        const answer = await answerByStance(step, `talk[${talks}]`);
+        return (
+          answer && { text: answer.answer, ...(answer.sources && { sources: answer.sources }) }
+        );
+      } finally {
+        busy = false;
+      }
+    },
     async scriptedQuestion(actor, text, from, authored) {
       enter();
       try {
@@ -2372,7 +2462,7 @@ export function createPlanExecution(
           const { answer, sources } = answered(asked, () => authoredAnswer(asked, authored));
           return { text: answer, ...(sources && { sources }) };
         }
-        const disclosure = ctx.disclosure?.actors.find(({ actorId }) => actorId === actor);
+        const disclosure = disclosureOf(actor);
         if (
           disclosure?.retrievalScopes !== undefined &&
           !disclosure.retrievalScopes.includes("actor")

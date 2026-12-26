@@ -131,6 +131,8 @@ export interface WorldKernelInput
   readonly asMember?: true;
   /** The installed rooms and their open exits, given to a `character.go`. */
   readonly rooms?: readonly CharacterRoom[];
+  /** The exits a promised crossing or errand must still be able to take when it falls due. */
+  readonly passages?: Pick<VisitorMap, "spaces" | "fastenings">;
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];
   /** What the acts of people read of the installed visitor policy, given to a character's that need it. */
@@ -144,6 +146,10 @@ export interface WorldKernelInput
   readonly outOfReach?: OutOfReach;
   /** What the step reads beside the world for the orders under way; absent, there is nothing to say. */
   readonly orderFacts?: OrderFacts;
+  readonly search?: {
+    readonly map: InstalledMap;
+    readonly perception?: import("../cognition/perceptions.js").WorldPerceptionPolicy | undefined;
+  };
 }
 
 /** What a caller keeps beside the world that a step of an order meets, as it is when the step runs. */

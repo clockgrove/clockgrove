@@ -1,0 +1,20 @@
+{
+  "order": 90,
+  "description": "; or, with a piece in your look's `holding` that only you can see, show it to one person here (`pieceId`, `personId`), pass it to them, or play it for all here to know",
+  "kinds": [
+    "show",
+    "pass",
+    "play"
+  ],
+  "needed": {
+    "pieceId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "personId": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "optional": {}
+}

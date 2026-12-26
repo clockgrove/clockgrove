@@ -10,6 +10,7 @@ import {
   Experimental_DecisionRefusalError,
   embed,
   experimental_decide,
+  type JSONValue,
   jsonSchema,
   Output,
   streamText,
@@ -328,7 +329,10 @@ function observedDecisionModel(
  * The principal's safety identifier in each vendor's own field. Vercel AI Gateway passes the
  * provider keys through to the provider it routes to; OpenRouter takes only its own `user`.
  */
-function safetyProviderOptions(provider: ProviderKind, id: string | undefined) {
+function safetyProviderOptions(
+  provider: ProviderKind,
+  id: string | undefined,
+): { providerOptions?: Record<string, Record<string, JSONValue>> } {
   if (id === undefined) return {};
   if (provider === "openrouter") return { providerOptions: { openrouter: { user: id } } };
   const anthropic = { metadata: { userId: id } };

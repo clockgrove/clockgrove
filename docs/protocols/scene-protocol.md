@@ -225,6 +225,20 @@ Visitor text, identities and receipts remain private.
 
 [word-budget]: # (178)
 
+### Opening history
+
+For a [private world](private-worlds.md#before-arrival), Why accepts the birth command or
+a world-scoped opening event ID. With observation and inspection grants and both
+`public_scene` and `operator_evidence` access, the answer carries
+`privacyClass: "operator_evidence"` and an `opening` array. The receipt belongs to the birth.
+
+Each record gives `eventId`, `type`, decimal-string `simulationTime` and kernel `call` index.
+Optional `actor`, `target` and `root` identify participants and causal root. A `rule` gives
+`id`, `commandId`, `trigger`, `key` and, for event or perception triggers, the source event
+ID in `source`. Opening history never accompanies a counterfactual, public Why or flashback.
+
+[word-budget]: # (94)
+
 ### Private cognition
 
 `{ref, kind, actorId, targetObjectId, value}` identifies a distinct `belief` or `memory`, its projected holder, target object and integer value.
@@ -232,7 +246,7 @@ Visitor text, identities and receipts remain private.
 `POST /v1/runtime/why` accepts `counterfactualPreviewTimelineId`. An authorized author gets
 `privacyClass: "private_cognition"` and `counterfactual` with evaluator, selection, hashed `actual` and
 `hypothetical` outcomes. Outcomes name entity-selection actions, `abstained`, `invalidated`, or
-only when the receipt records its binding and both outcomes. Other reads return public Why. Neither creates an evaluation receipt.
+only when the receipt records its binding and both outcomes. Unauthorized comparisons are omitted. Neither creates an evaluation receipt.
 
 `POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
 `draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft. Public traces omit personality match features.
@@ -375,6 +389,7 @@ their authorized view. Controls lack projection revisions.
 - `perception`: opaque `cursor`, `resolverVersion`, inclusion `reasonCode`, `modality`,
   `detailLevel`, observer’s `spaceId`, `simulationTime` (SDK bigint), nonblank English
   `description` (4096 UTF-16 units maximum). Only `full` permits `actorId`, `targetId`,
+  `waterLevels` (one `{level, description}` per fully sensed moving body, zero for dry),
   [`speech`](perception-feed.md) or [`media`](perception-feed.md#found-media). `reduced` describes modality alone.
   Supplementary characters count as two UTF-16 units.
 - `perception_gap` signals truncation before ordered replay from the latest 128 journal events.
@@ -386,9 +401,9 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
-HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md).
+HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md), [`readNotebook`](notebook.md).
 
-[word-budget]: # (148)
+[word-budget]: # (149)
 
 ### Recovery and disconnect
 

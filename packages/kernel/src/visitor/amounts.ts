@@ -20,6 +20,7 @@ import {
 } from "@clockgrove/domain";
 import { divideAmount } from "../world/amount-rules.js";
 import { canCount } from "./body-senses.js";
+import { withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
 import {
   bodyOf,
@@ -88,7 +89,7 @@ function heapItem(
   };
 }
 
-type SeenMaps = { lit?: VisitorMap; dark?: VisitorMap };
+type SeenMaps = { lit?: CarryingMap; dark?: CarryingMap };
 const heapMaps = new WeakMap<readonly WorldEntity[], WeakMap<VisitorMap, SeenMaps>>();
 
 /**
@@ -98,12 +99,12 @@ const heapMaps = new WeakMap<readonly WorldEntity[], WeakMap<VisitorMap, SeenMap
  * whose body can count them: in the dark a name may be of a thing nobody there has touched.
  */
 export function withAmounts(
-  policy: VisitorMap,
+  policy: CarryingMap,
   amounts: AmountsPolicy | undefined,
   { entities }: Pick<WorldState, "entities">,
   lit = true,
-): VisitorMap {
-  if (amounts === undefined) return policy;
+): CarryingMap {
+  if (amounts === undefined) return withDamage(policy, { entities });
   // One map per state and pack, so what is indexed of it is found again by the same act or look.
   const maps = heapMaps.get(entities) ?? new WeakMap<VisitorMap, SeenMaps>();
   heapMaps.set(entities, maps);
@@ -116,7 +117,7 @@ export function withAmounts(
     const kind = entity.made ? amountKind({ amounts }, entity.resource?.kind) : undefined;
     return kind ? [heapItem(kind, entity, lit && canCount(policy, entity, lit))] : [];
   });
-  const map = { ...policy, amounts, ...(heaps.length > 0 && { heaps }) };
+  const map = withDamage({ ...policy, amounts, ...(heaps.length > 0 && { heaps }) }, { entities });
   seen[light] = map;
   return map;
 }
@@ -242,10 +243,26 @@ export type VisitorAmountDecision =
 
 /** Applies a recorded change of amounts by a visitor; revision and time stay as they were. */
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
-  const { tradeId, passes = [] } = fact;
+  const { tradeId, passes = [], clash } = fact;
+  if (clash) {
+    for (const { objectId, kind, quantity } of [clash.left, clash.right]) {
+      const group = state.entities.find((e) => e.objectId === objectId);
+      if (
+        !group?.resource ||
+        group.spaceId !== clash.spaceId ||
+        group.resource.quantity <= quantity
+      )
+        throw new DomainValidationError("fact.clash", "expected surviving group at the clash");
+      state = changeAmounts(state, {
+        type: "amount.settled",
+        payload: { objectId: group.objectId, kind, quantity, change: "use", short: 0 },
+      });
+    }
+  }
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
   const next = passes.reduce(applyOwnershipPass, changed);
   if (tradeId === undefined) return createWorldState(next);
+  // Trades by hand were once recorded so, and replay as they were settled.
   if (!state.trades?.some((open) => open.tradeId === tradeId))
     throw new DomainValidationError("fact.tradeId", "unknown offer");
   return createWorldState({

@@ -1,0 +1,17 @@
+schema_version: "1.0"
+name: text
+tags: [loading]
+runs: 1
+execution:
+  prompt: >-
+    Help me make a Clockgrove world I can play entirely in words. I'd like to run a mountain inn.
+  max_turns: 3
+  timeout_seconds: 120
+  allowed_tools: [Skill]
+graders:
+  - name: make-a-world
+    type: tool_used
+    tool: Skill
+    input_match: make-a-world
+    arm: both
+    min: 1

@@ -54,6 +54,9 @@ export interface VisitorAct {
   readonly attribution: AttributionEnvelope;
   /** The id of the act's first event. */
   readonly eventId: EventId;
+  /** The id of the act's event at `index`, in the order the act is recorded. */
+  eventAt(index: number): EventId;
+  readonly accountEvidence?: WorldCommandPorts["accountEvidence"];
   readonly referee: WorldCommandPorts["referee"];
   readonly perception: ActPerception | undefined;
   /** The acts every family offers in a scene. */
@@ -66,7 +69,7 @@ export interface VisitorAct {
     run(): WorldCommandAppend;
   };
   /** What residents perceived of world events the act caused, such as a death. */
-  perceiveEvents(after: WorldState, append: WorldCommandAppend): WorldCommandAppend;
+  perceiveEvents(append: WorldCommandAppend): WorldCommandAppend;
 }
 
 /**
@@ -74,6 +77,11 @@ export interface VisitorAct {
  * them. The command is refused, and the visitor's authority decision stays an `allow`.
  */
 const ANSWERS: ReadonlySet<string> = new Set([
+  "fastened",
+  "not-fastened",
+  "fastening-unchanged",
+  "broken",
+  "apart",
   "declined",
   "will-not-climb",
   "not-led",
@@ -96,6 +104,36 @@ export function refused({
   readonly reason: string;
 }): WorldCommandAppend {
   return refusedAt("payload", code, reason);
+}
+
+/** Codes of a refusal that is the character's own no, said to whoever asked. */
+const OWN_NO: ReadonlySet<string> = new Set(["declined", "will-not-climb", "not-known"]);
+
+/**
+ * An act that `characterId`, named as its visitor named them, was free to answer and declined. The act
+ * changed nothing, so no event has their words: its receipt keeps who said them and after which event,
+ * which a player's notebook reads. It is never part of the visitor's answer.
+ */
+export function answeredNo(
+  { locked: { document, coveredHeadSequence }, spaceId }: Pick<VisitorAct, "locked" | "spaceId">,
+  characterId: string,
+  refusal: { readonly code: string; readonly reason: string },
+  own = OWN_NO.has(refusal.code),
+): WorldCommandAppend {
+  const append = refused(refusal);
+  if (!own) return append;
+  return {
+    ...append,
+    projectionDelta: {
+      answered: {
+        characterId,
+        reason: refusal.reason,
+        spaceId,
+        after: coveredHeadSequence.toString(),
+        simulationTime: document.state.simulationTime.toString(),
+      },
+    },
+  };
 }
 
 /** A refusal that names the part of the command it is about. */

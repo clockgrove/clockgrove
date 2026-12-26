@@ -428,10 +428,12 @@ BEGIN
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
     'receiptVersion', 2, 'value', p_request->'stableResult', 'events',
-    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses') THEN committed_events ELSE (
+    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses')
+              AND NOT committed_events @> '[{"type": "visitor.holding"}]' THEN committed_events ELSE (
       SELECT coalesce(jsonb_agg(event ORDER BY ordinal), '[]'::jsonb)
         FROM jsonb_array_elements(committed_events) WITH ORDINALITY AS visible(event, ordinal)
-       WHERE (v_visitor_decision IS NULL OR event->>'type' NOT IN ('visitor.sense','visitor.hearing'))
+       WHERE (event->>'type' NOT IN ('visitor.sense','visitor.hearing','visitor.holding')
+           OR v_visitor_decision IS NULL AND NOT committed_events @> '[{"type": "visitor.holding"}]')
          AND NOT (coalesce(p_request->'privateResponses', '[]'::jsonb) ? (event->>'eventId'))
     ) END,
     'projectionDelta', p_request->'projectionDelta'
@@ -1043,7 +1045,7 @@ BEGIN
      GROUP BY act.by, act.evidence
   LOOP
     PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_caller->>'by']);
-    -- What a visitor sensed or heard is private evidence, appended under that ceiling alone.
+    -- What a visitor sensed, heard or holds unseen is private evidence, appended under that ceiling alone.
     IF v_caller->'evidence' = 'true'::jsonb THEN
       PERFORM set_config('app.privacy_ceiling',
         '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}', true);
@@ -1107,13 +1109,14 @@ BEGIN
   ), gathered AS (
     SELECT n, jsonb_agg(canonical_event ORDER BY k) AS events,
            jsonb_agg(canonical_event ORDER BY k)
-             FILTER (WHERE draft->>'type' NOT IN ('visitor.sense', 'visitor.hearing')) AS visible,
+             FILTER (WHERE draft->>'type' NOT IN ('visitor.sense', 'visitor.hearing', 'visitor.holding')) AS visible,
+           bool_or(draft->>'type' = 'visitor.holding') AS deals,
            array_agg(draft->>'eventId' ORDER BY k) AS ids
       FROM built GROUP BY n
   ), decided AS MATERIALIZED (
     SELECT act.*, coalesce(gathered.ids, '{}') AS ids,
       jsonb_build_object('receiptVersion', 2, 'value', item->'stableResult',
-        'events', coalesce(CASE WHEN visits THEN gathered.visible ELSE gathered.events END, '[]'::jsonb),
+        'events', coalesce(CASE WHEN visits OR gathered.deals THEN gathered.visible ELSE gathered.events END, '[]'::jsonb),
         'projectionDelta', item->'projectionDelta')
       || CASE WHEN outcome = 'rejected' THEN '{"outcome": "rejected"}'::jsonb ELSE '{}'::jsonb END AS result
       FROM act LEFT JOIN gathered USING (n)
@@ -1303,13 +1306,31 @@ BEGIN
     PERFORM set_config('app.privacy_ceiling', p_writes#>>ARRAY['callers', v_caller#>>'{}', 'ownerCeiling'], true),
             set_config('app.world_step', v_world, true),
             set_config('app.world_step_timeline', v_timeline, true);
+    -- A capture is written as its difference from an earlier one, which must be here as it was then.
+    IF EXISTS (
+      SELECT 1 FROM json_to_recordset(p_captures) AS item(by integer, prior_command_id text,
+             prior_draft_index integer, prior_hash text, links integer)
+       WHERE item.by = (v_caller#>>'{}')::integer AND item.prior_hash IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM clockgrove.decision_utility_inputs AS prior
+            WHERE prior.tenant_id = v_tenant AND prior.command_id = item.prior_command_id
+              AND prior.draft_index = item.prior_draft_index AND prior.timeline_id = v_timeline
+              AND prior.partition_id = v_partition AND prior.input_hash = item.prior_hash
+              AND prior.links = item.links - 1)
+    ) THEN
+      RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
+        DETAIL = jsonb_build_object('revision', v_state.revision::text)::text;
+    END IF;
     INSERT INTO clockgrove.decision_utility_inputs
       (tenant_id, timeline_id, partition_id, command_id, draft_index, principal_id,
-       authority_decision_id, document, input_hash)
+       authority_decision_id, document, input_hash, prior_command_id, prior_draft_index,
+       links)
     SELECT v_tenant, v_timeline, v_partition, item.command_id, item.draft_index,
-           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash
+           clockgrove.runtime_principal_id(), item.decision_id, item.document, item.hash,
+           item.prior_command_id, item.prior_draft_index, item.links
       FROM json_to_recordset(p_captures) AS item(by integer, command_id text,
-           decision_id text, draft_index integer, document json, hash text)
+           decision_id text, draft_index integer, document json, hash text,
+           prior_command_id text, prior_draft_index integer, links integer)
      WHERE item.by = (v_caller#>>'{}')::integer;
     INSERT INTO clockgrove.decision_cognition_reads
       (tenant_id, timeline_id, partition_id, command_id, draft_index, object_id, simulation_time,
@@ -2245,6 +2266,8 @@ ALTER TABLE ONLY clockgrove.streams
 ALTER TABLE ONLY clockgrove.streams
     ADD CONSTRAINT streams_tenant_id_world_id_timeline_id_partition_id_space_i_key UNIQUE (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id);
 
+CREATE INDEX command_receipts_answered_idx ON clockgrove.command_receipts USING btree (tenant_id, committed_at) WHERE ((status = 'rejected'::text) AND ((result -> 'projectionDelta'::text) ? 'answered'::text));
+
 CREATE INDEX event_dispatches_pending_idx ON clockgrove.event_dispatches USING btree (channel, status, next_attempt_at);
 
 CREATE INDEX event_dispatches_unconsumed_world_reactions ON clockgrove.event_dispatches USING btree (tenant_id, world_id, timeline_id, space_id, created_at) WHERE ((channel = 'world-reactions'::text) AND (consumed_at IS NULL));
@@ -2258,6 +2281,8 @@ CREATE INDEX events_birth_receipt_lookup ON clockgrove.events USING btree (tenan
 CREATE INDEX events_causation_idx ON clockgrove.events USING btree (tenant_id, causation_id) WHERE (causation_id IS NOT NULL);
 
 CREATE INDEX events_presence_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(attribution->>'personaId'),partition_sequence DESC) WHERE event_type='VisitorTransition';
+
+CREATE INDEX events_sources_said_idx ON clockgrove.events USING btree (tenant_id, timeline_id, partition_id, principal_id, partition_sequence) WHERE ((event_type = 'VisitorSpeech'::text) AND (payload ? 'sources'::text));
 
 CREATE INDEX events_mobility_idx ON clockgrove.events (tenant_id,timeline_id,partition_id,(payload#>>'{action,objectId}'),partition_sequence DESC) WHERE event_type='visitor.mobility';
 
@@ -2778,7 +2803,8 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;
 
--- Recovery alone also reads what a visitor found: a row of the state it compares by hash (issue 2170).
+-- Recovery alone also reads what a visitor found (issue 2170) and holds unseen (issue 2184): parts of
+-- the state it compares by hash.
 CREATE FUNCTION clockgrove.recovery_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -2791,7 +2817,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     WITH ORDINALITY AS r(position_head, position_entry, position_order)
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
     AND e.event_id = r.position_entry->>'eventId'
-    AND e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered'
+    AND (e.event_type = 'visitor.holding'
+      OR e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered')
   ORDER BY r.position_order
 $$;
 REVOKE ALL ON FUNCTION clockgrove.recovery_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;

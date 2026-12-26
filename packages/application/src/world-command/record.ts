@@ -7,7 +7,7 @@ import {
   type SimTimeMs,
   type SpaceId,
 } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { HoldingFact, WorldEntity, WorldState } from "@clockgrove/domain";
 import {
   type ThingLookup,
   thingsOf,
@@ -30,8 +30,11 @@ import {
 import { encodePartitionState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_MOBILITY } from "../visitor/events.js";
+import { followed } from "../visitor/causing.js";
+import type { DamageNotice } from "../visitor/damage.js";
+import { VISITOR_HOLDING, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import type { Movement, PutDown } from "../visitor/mobility.js";
+import { type PursuitAct, pursuitEvents } from "../visitor/pursuit.js";
 import { recordsFacts, recordVisitorFacts } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
@@ -61,22 +64,36 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 
 /** What an appended control event carries besides its own payload. */
 export interface ControlRecord {
+  readonly pursuit?: PursuitAct;
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
   readonly visitorSpaceId?: SpaceId | undefined;
   readonly simulationTime?: SimTimeMs;
   /** What moved with the act, as its own event. */
   readonly movement?: Movement;
+  readonly notices?: readonly DamageNotice[];
+  readonly sound?: import("@clockgrove/kernel").HeardVisitorSound & {
+    kind: "noise";
+    forcing: true;
+    spaceId: SpaceId;
+    carries: number;
+    lengthMs: number;
+  };
   /** What the visitor put down first, one event for each; `changed` holds the state it left. */
   readonly putDown?: PutDown;
   /** What came into or left someone's hands by the act, one event for each after its own. */
   readonly hands?: PutDown;
   /** The senses the act is settled with: what its visitor finds, and who hears a change. */
   readonly settlement?: Omit<Settlement, "firstEventIndex">;
+  /** What became of a piece held unseen, as a private event after all the others. */
+  readonly holding?: HoldingFact;
   /** World events the act caused, such as a death. */
   readonly lifecycle?: readonly WorldSemanticEvent[];
+  /** The world's events that follow from the state it left, such as the end of an offer it undid. */
+  readonly following?: (after: WorldState) => readonly WorldSemanticEvent[];
   /** The state the act left, when more than `movement` changed the world. */
   readonly changed?: WorldState;
+  readonly randomState?: string;
   /** The schedules the act left, when it ended some. */
   readonly remaining?: LockedPartitionState["document"]["schedules"];
   readonly returning?: boolean;
@@ -129,7 +146,7 @@ export function appendControl(
       payload,
     });
   putDown?.payloads.forEach(journalMobility);
-  if (payload !== null)
+  const journalAct = (type: string, payload: object) =>
     events.push({
       ...envelope,
       schemaVersion: 2,
@@ -139,6 +156,8 @@ export function appendControl(
       payloadHash: computePayloadHash(payload),
       payload,
     });
+  if (payload !== null) journalAct(type, payload);
+  if (record.sound) journalAct("visitor.sound", record.sound);
   if (movement) journalMobility(movement.payload);
   hands?.payloads.forEach(journalMobility);
   const jointPersonas = new Set<string>();
@@ -152,7 +171,24 @@ export function appendControl(
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
   }
-  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
+  for (const notice of record.notices ?? []) {
+    const payload = {
+      notice,
+      targetId: notice.change.objectId,
+      spaceId: notice.change.spaceId,
+      use: notice.change.how,
+    };
+    events.push({
+      ...envelope,
+      schemaVersion: 2,
+      eventId: nextEventId(),
+      type: VISITOR_USE,
+      causationId: decodeOpaqueId(notice.change.cause, "CausationId"),
+      privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
+      payloadHash: computePayloadHash(payload),
+      payload,
+    });
+  }
   // Replay must restore the body before a move. Allocate the marker last so the act
   // keeps its original event ids, including the cause cited by later order steps.
   if (record.returning) {
@@ -167,15 +203,6 @@ export function appendControl(
       payload,
     });
   }
-  // The public receipt must not reveal how many other visitors heard the act.
-  const eventCount = events.length;
-  const sensory =
-    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + eventCount });
-  if (sensory) {
-    if (!sensory.ok) return refused(sensory);
-    for (const draft of sensory.events) events.push({ ...envelope, ...draft });
-  }
-  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   // The events say what became of the visitor and what they changed, live as in a replay. What the act
   // used up was let go and is gone from the state it made, so nothing holds it there.
   const recorded = (state: WorldState) => {
@@ -192,18 +219,54 @@ export function appendControl(
       )
       .reduce(recordVisitorFacts, state);
   };
-  const made = changed ?? movement?.next;
-  const next = made && recorded(made);
+  let made = changed ?? movement?.next;
+  const following = made ? (record.following?.(recorded(made)) ?? []) : [];
+  for (const event of following)
+    events.push(draftOf(request, event.attribution, event, offset + events.length, following));
+  if (made && following.length > 0) made = followed(made, following);
+  // The public receipt must not reveal who went after the visitor, or how many others heard the act.
+  const eventCount = events.length;
+  const hunt = record.pursuit;
+  const basis = made ?? hunt?.state;
+  let next = basis && recorded(basis);
+  const pursue = () => {
+    if (!hunt || !next || !events.length) return;
+    const reactions = pursuitEvents(hunt, next, events);
+    for (const event of reactions)
+      events.push(draftOf(request, event.attribution, event, offset + events.length, reactions));
+    if (reactions.length) next = followed(next, reactions);
+  };
+  // A reaction to the act reads its public events, which come before all private ones.
+  if (eventCount > 0) pursue();
+  const open = events.length;
+  const sensory =
+    settlement && settleVisitorSenses({ ...settlement, firstEventIndex: offset + open });
+  if (sensory) {
+    if (!sensory.ok) return refused(sensory);
+    for (const draft of sensory.events) events.push({ ...envelope, ...draft });
+  }
+  if (record.holding) events.push(holdingEvent(request, events, simulationTime, record.holding));
+  if (next) next = events.slice(open).reduce(recordVisitorFacts, next);
+  if (eventCount === 0) pursue();
+  // What the world does of itself after an act is close the life of whoever died by it, and only
+  // `lifecycle` holds a death. An offer that merely lapses (`following`) asks for no reaction.
+  const dispatches = lifecycle.length ? worldReactionDispatches(request, events) : undefined;
+  verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
   const mobility = (movement ?? hands ?? putDown)?.evidence;
   const live = next
-    ? locked.live?.move(next, remaining)
+    ? locked.live?.move(next, remaining, record.randomState)
     : events.some(({ type }) => recordsFacts(type))
       ? locked.live?.record(recorded)
       : locked.live?.unchanged();
   const after = live
     ? undefined
     : next
-      ? { ...locked.document, state: next, ...(remaining && { schedules: remaining }) }
+      ? {
+          ...locked.document,
+          state: next,
+          ...(record.randomState && { randomState: record.randomState }),
+          ...(remaining && { schedules: remaining }),
+        }
       : { ...locked.document, state: recorded(locked.document.state) };
   const state = live?.state ?? encodePartitionState(after!);
   return {
@@ -250,6 +313,54 @@ export function appendControl(
         : null,
   };
 }
+
+/** One more event of `request`'s command after `before`, on its route and under its decision. */
+export function followingEvent(
+  { command, route, authorityDecision }: JournalExecuteRequest,
+  before: readonly JournalEventDraft[],
+  type: string,
+  payload: object,
+  {
+    simulationTime,
+    policyVersions = {},
+    privacyClass = KERNEL_EVENT_PRIVACY_CLASS,
+  }: Pick<JournalEventDraft, "simulationTime"> &
+    Partial<Pick<JournalEventDraft, "policyVersions" | "privacyClass">>,
+): JournalEventDraft {
+  if (route === undefined) throw new TypeError("a world command always has a route");
+  const { principalId } = command.attribution;
+  const ruleFiringId = before[0]?.ruleFiringId;
+  return {
+    ...route,
+    schemaVersion: 2,
+    eventId: decodeOpaqueId(`${command.commandId}:event:${before.length}`, "EventId"),
+    type,
+    simulationTime,
+    correlationId: command.context.correlationId,
+    attribution: {
+      ...command.attribution,
+      authorityDecisionId: authorityDecision.authorityDecisionId,
+    },
+    ...(principalId !== undefined && { principalId }),
+    ...(ruleFiringId && { ruleFiringId }),
+    policyVersions,
+    privacyClass,
+    payloadHash: computePayloadHash(payload),
+    payload,
+  };
+}
+
+/** The private event that says what became of a piece, or of a whole hand of them. */
+export const holdingEvent = (
+  request: JournalExecuteRequest,
+  before: readonly JournalEventDraft[],
+  simulationTime: SimTimeMs,
+  fact: HoldingFact,
+) =>
+  followingEvent(request, before, VISITOR_HOLDING, fact, {
+    simulationTime,
+    privacyClass: "operator_evidence",
+  });
 
 /** The thing a kernel event is about: whoever moved, acted or changed. */
 export function eventSubject({ type, payload }: WorldSemanticEvent): ObjectId | undefined {
@@ -301,13 +412,15 @@ export function graphOf(
 /**
  * The outbox intent of a committed world command: one `world-reactions` dispatch for the whole
  * command (the semantic action), anchored on its first event, with an ID derived from the journal
- * command ID like its event IDs. A command without events dispatches nothing.
+ * command ID like its event IDs. A command without events dispatches nothing. Anyone may learn what a
+ * dispatch says, so it names and counts only the public events, never what a visitor privately sensed.
  */
 export function worldReactionDispatches(
   request: JournalExecuteRequest,
   events: readonly JournalEventDraft[],
 ): readonly JournalDispatchIntent[] {
-  const first = events[0];
+  const open = events.filter(({ privacyClass }) => privacyClass === KERNEL_EVENT_PRIVACY_CLASS);
+  const first = open[0];
   if (first === undefined) return [];
   return [
     {
@@ -315,7 +428,7 @@ export function worldReactionDispatches(
       eventId: first.eventId,
       channel: "world-reactions",
       privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
-      payload: { eventId: first.eventId, eventCount: events.length },
+      payload: { eventId: first.eventId, eventCount: open.length },
     },
   ];
 }
@@ -341,7 +454,13 @@ export function draftOf(
   });
   let causationId: JournalEventDraft["causationId"] =
     firing?.perceivedEventId && decodeOpaqueId(firing.perceivedEventId, "CausationId");
-  if (event.type === "social.demonstrated") {
+  if (
+    event.type === "pursuit.tracked" ||
+    event.type === "pursuit.found" ||
+    event.type === "pursuit.lost"
+  ) {
+    causationId = decodeOpaqueId(event.payload.cause, "CausationId");
+  } else if (event.type === "social.demonstrated") {
     const physicalIndex = batch.findIndex(
       (source) =>
         source.type === "resource.consumed" &&
@@ -370,7 +489,7 @@ export function draftOf(
   }
   return {
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${index}`, "EventId"),
+    eventId: controlEventId(request, index),
     type: event.type,
     ...route,
     simulationTime: event.simulationTime,

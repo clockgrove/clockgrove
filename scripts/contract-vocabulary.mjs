@@ -1,7 +1,9 @@
 // The browser-protocol vocabulary pin.
 // The shared contract shapes, closed vocabularies and scene-vocabulary digest are the engine's own
 // public surface, so `pnpm check` holds them whatever client reads them.
+
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import {
   contractSources,
   reviewedVocabularyDigest,
@@ -15,7 +17,7 @@ import {
 export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   for (const [name, source] of Object.entries(sources)) {
     // No augmentation or namespace merges fields into a contract from outside its declaration.
-    const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+    const file = parseSource(`packages/contracts/src/${name}`, source);
     if (file.statements.some((node) => ts.isModuleDeclaration(node)))
       throw new Error(`${name}: contract module augmentation or namespace forbidden`);
   }
@@ -24,11 +26,9 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     throw new Error(
       `successor scene vocabulary changed: digest ${digest}; describe the change in ${SCENE_SPEC}, where it is reviewed`,
     );
-  const ast = ts.createSourceFile(
-    "browser-protocol.ts",
+  const ast = parseSource(
+    "packages/contracts/src/browser-protocol.ts",
     sources["browser-protocol.ts"] ?? "",
-    ts.ScriptTarget.Latest,
-    true,
   );
   const shapes = {
     BrowserScope: {
@@ -274,6 +274,17 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       toolId: "ObjectId",
       targetId: "ObjectId",
     },
+    OpeningCause: {
+      eventId: "EventId",
+      type: "string",
+      simulationTime: "string",
+      call: "number",
+      "actor?": "string",
+      "target?": "string",
+      "root?": "string",
+      "rule?":
+        "{ readonly id: string; readonly commandId: string; readonly trigger: string; readonly key: string; readonly source?: EventId; }",
+    },
     RecordedWhyBase: {
       grounding: "AnswerGrounding",
       version: "1",
@@ -350,7 +361,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     PublicVisitorReferee:
       '{ readonly eventId: EventId; readonly reason: string; readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI decision" } } & ( | { readonly changed: false; readonly code?: (typeof refereeRefusalCodes)[number] } | { readonly changed: true; readonly reason: typeof discoveryReason; readonly mark?: never; readonly confirmed?: never } | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true } | { readonly changed: true; readonly mark?: never; readonly lost: { readonly kind: string; readonly quantity: number }; readonly confirmed?: true } )',
     RecordedWhy:
-      'RecordedWhyBase & ( | { readonly privacyClass: "public_scene"; readonly counterfactual?: never } | { readonly privacyClass: "private_cognition"; readonly counterfactual: RecordedCounterfactualWhy } )',
+      'RecordedWhyBase & ( | { readonly privacyClass: "public_scene"; readonly counterfactual?: never } | { readonly privacyClass: "operator_evidence"; readonly opening: readonly OpeningCause[]; readonly counterfactual?: never } | { readonly privacyClass: "private_cognition"; readonly counterfactual: RecordedCounterfactualWhy } )',
     PolicyWhyOutcome: "(typeof POLICY_WHY_OUTCOMES)[number]",
     RecordedWhyEntry:
       "| { readonly commandId: CommandId } | { readonly eventId: EventId } | { readonly scheduleId: string; readonly idempotencyKey: string }",
@@ -542,6 +553,7 @@ export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
     ],
     ["field after extends", widened("SelectionPhysical"), violated("SelectionPhysical")],
     ["field on history", widened("SelectionHistory"), violated("SelectionHistory")],
+    ["field on an opening cause", widened("OpeningCause"), violated("OpeningCause")],
     ["field on a trace", widened("PublicDecisionTrace"), violated("PublicDecisionTrace")],
     [
       "field on private Why",

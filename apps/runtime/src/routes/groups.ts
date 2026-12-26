@@ -18,6 +18,7 @@ export * from "./groups/media.js";
 export * from "./groups/models.js";
 export * from "./groups/news.js";
 export * from "./groups/noop.js";
+export * from "./groups/notebook.js";
 export * from "./groups/observing.js";
 export * from "./groups/operating.js";
 export * from "./groups/perceiving.js";

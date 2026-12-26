@@ -1,3 +1,4 @@
+import { gameActFields } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
 import { visitorFamilies } from "./registered.js";
 
@@ -12,13 +13,14 @@ for (const { id, lengths } of visitorFamilies())
 // package-export
 export const VISITOR_ACT_KINDS: readonly string[] = Object.freeze([...defaults.keys()].sort());
 
-/** Talk, sending a character on an errand and what is said of it, answering one thing with another, sounds, showing, looking closely and a game's acts, which take no time in any world. */
+/** Talk, sending a character on an errand and what is said of it, answering one thing with another, sounds, showing, passing or playing a piece held unseen, looking closely and a game's acts, which take no time in any world. */
 const TIMELESS: ReadonlySet<string> = new Set([
   "answer",
   "ask",
   "detain",
   "emote",
   "examine",
+  ...Object.keys(gameActFields),
   "game-agree",
   "game-give-up",
   "game-invite",
@@ -27,6 +29,8 @@ const TIMELESS: ReadonlySet<string> = new Set([
   "hear",
   "listen",
   "order",
+  "pass",
+  "play-piece",
   "question",
   "reply",
   "say",

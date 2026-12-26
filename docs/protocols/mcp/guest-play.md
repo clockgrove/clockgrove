@@ -15,6 +15,8 @@ Later tools take `{gameId,token}`. Reads preserve turn/journal. Hide app-only tw
   `withdraw_invitation`, `remove_visitor`; anyone `leave_game`.
 - `make_pass {token,gameId?}`, then [elsewhere](../private-games/carry-on.md)
   `use_pass {pass,endOld?}`, like `join_game` or `shared_join`.
+- `turn_media {pictures?,sound?}` sets [turn media](../private-games/media.md#turn-pictures-and-sound-in-mcp).
+  Pass `presents` on each `look` and `act`.
 - `game_media`/`game_media_send`/`game_media_bring`/`game_media_delete`:
   [media](../private-games/media.md); then `act` `bring {item}`/`play {objectId}`.
 - `news {on?,kinds?,timeZone?,quietHours?,limit?,handle?}` sets a

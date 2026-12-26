@@ -5,9 +5,11 @@ import {
   CanonicalNodeError,
   commonsReceipt,
   computePayloadHash,
+  damageReceipt,
   decodeVisitorTransition,
   encodeCanonicalNode,
   examinedReceipt,
+  fasteningReceipt,
   freeTextRefusal,
   type HeldWords,
   type IdentityLinkPort,
@@ -18,6 +20,7 @@ import {
   JournalRouteNotFoundError,
   mediaReceipt,
   PartitionStateIntegrityError,
+  READ_HOLDINGS,
   type RuntimeAuthorizationDenial,
   type RuntimeLogEvent,
   type RuntimeLogger,
@@ -33,7 +36,9 @@ import {
   VISITOR_BRING,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_FASTENING,
   VISITOR_HEARING,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -53,7 +58,7 @@ import {
   type WorldCommandResult,
   WorldContinuationPendingError,
   WRITING_LENGTH,
-  withoutActBelief,
+  withoutBeliefs,
   withoutGames,
 } from "@clockgrove/application";
 import {
@@ -141,7 +146,13 @@ import {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type { UseCondition, WorldState } from "@clockgrove/domain";
-import { ALOUD_LINE, currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
+import {
+  ALOUD_LINE,
+  currentTrace,
+  freshTraceId,
+  type ResidentLines,
+  withTrace,
+} from "@clockgrove/persistence";
 import type { ActivationOwners } from "./activation-routes.js";
 import type { CanonicalRuntimeStateSource } from "./canonical-state.js";
 import { nowDate } from "./clock.js";
@@ -165,8 +176,10 @@ import {
   guestTalkId,
   guestThread,
   guestTurnContext,
+  linesClaiming,
   moderationReason,
   residentAct,
+  sourcesSaid,
   spokenLines,
   UNHEARD_REASON,
 } from "./guest-talk.js";
@@ -242,6 +255,7 @@ import type { ClientViewInput } from "./view-trace.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
   type ActScreening,
+  assertReadsHoldings,
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
   generatedId,
@@ -412,6 +426,13 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     ): Promise<ReadonlySet<string>>;
     /** The line a resident's author wrote for when it has no other answer. */
     plainLine?(scope: RuntimeScope, context: TrustedContext, actorId: string): Promise<string>;
+    /** What a resident said to the caller aloud before the caller's own line `said`, and which lines made `claims`. */
+    saidBefore?(
+      context: TrustedContext,
+      said: WorldCommandResult["events"][number],
+      actorId: string,
+      claims: readonly string[],
+    ): Promise<ResidentLines>;
     /** Prepares a command the server builds, in one connection (`PostgreSqlCommandOwner`). */
     prepareBuilt?(
       scope: RuntimeScope,
@@ -1060,9 +1081,12 @@ export class RuntimeWorker {
       const privateRetry =
         prepared.stored !== undefined &&
         (visitorMovedTime || privateVisitorReceipt(prepared.stored));
+      // An owner's read is asked afresh each time, and `prepare` looks up no answer to it: who may not
+      // ask it now is refused, and told nothing of a read before it.
+      const readsHoldings = input.command.type === READ_HOLDINGS;
       if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
-      if (!prepared.ready) return refusal(note, "world_not_ready", 409);
+      if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
       const grant = options.grant ?? worldCommandGrant(input);
       try {
@@ -1086,6 +1110,8 @@ export class RuntimeWorker {
           error instanceof AuthorizationRefusedError &&
           error.denial !== undefined &&
           !privateRetry &&
+          // Recording the denial would answer with the receipt of the caller's own earlier read.
+          !readsHoldings &&
           options.recordDenial !== false &&
           // A denied receipt would keep the sensitive text, or text the personal-details judge has
           // not seen (heard or only the sender's); such a caller gets the plain refusal.
@@ -1125,6 +1151,10 @@ export class RuntimeWorker {
         throw new AuthorizationRefusedError("world persona required");
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
+      if (readsHoldings) {
+        assertReadsHoldings(context);
+        if (!prepared.ready) return refusal(note, "world_not_ready", 409);
+      }
       note.authorization = "authorized";
       if (decoded.sensitive !== undefined) {
         const refused = await this.sensitiveText(
@@ -1139,8 +1169,12 @@ export class RuntimeWorker {
       if (decoded.refused !== undefined) return refusal(note, decoded.refused, 409);
       if (prepared.stored !== undefined) {
         authorizeVisitorReceipt(prepared.stored, context);
-        // The world may still be living through the time the act took: its owner answers once it has.
-        const stored = visitorMovedTime ? await bindings.submit(input, context) : prepared.stored;
+        // Only play time needs the owner to finish living through an act. A town clock
+        // recorded the busy end at commit, so a retry can answer ahead of queued work.
+        const { value } = prepared.stored;
+        const advancesPlay =
+          visitorMovedTime && !(value.status === "committed" && value.nextFreeAt !== undefined);
+        const stored = advancesPlay ? await bindings.submit(input, context) : prepared.stored;
         return answer(stored, "replayed", decoded.prepared?.storedPersonaId, context);
       }
       // Operators can control the clock and rule execution in any world mode.
@@ -1149,6 +1183,7 @@ export class RuntimeWorker {
         (prepared.mode.mode === "read_only" || prepared.mode.mode === "paused") &&
         input.clockCommand === undefined &&
         !isRuleControlCommand(input.command.type) &&
+        !readsHoldings &&
         options.modeExempt !== true
       ) {
         note.code = "world_mode_refused";
@@ -1448,9 +1483,7 @@ export class RuntimeWorker {
           ...body,
         });
       if (said !== undefined) {
-        const spoken = said.events.find(
-          ({ type }) => type === (sound ? VISITOR_SOUND : VISITOR_SPEECH),
-        );
+        const spoken = ownEvent(said.events);
         const heard = (spoken?.payload as { witnesses?: unknown } | undefined)?.witnesses;
         if (!Array.isArray(heard) || !heard.includes(actorId))
           return answered({ reply: null, reason: "They did not hear you." });
@@ -1520,11 +1553,35 @@ export class RuntimeWorker {
         how,
         ...(parts && { parts }),
       }));
+      const given = sourcesSaid(lines, known);
+      const asked = said && ownEvent(said.events);
+      const answersFor = given.flatMap((all) =>
+        all.flatMap((one) => (one.before ? one.claim : [])),
+      );
+      const before =
+        asked && answersFor.length > 0
+          ? await this.bindings.worldCommands?.saidBefore?.(context, asked, actorId, answersFor)
+          : undefined;
+      const spokenIn: (string | undefined)[] = [];
       for (const [index, text] of lines.entries()) {
         // A retry whose words are heard later answers them under its own command.
         const suffix = said === undefined ? "plain" : `${ALOUD_LINE}${index}`;
-        const spoken = await line(suffix, VISITOR_ANSWER, { actorId, text });
-        if (!(spoken instanceof Response)) continue;
+        // A source is journaled with every other line it was said in, or, if one can't be named, not.
+        const journaled = given[index]!.flatMap(({ lines: others, before: earlier, ...source }) => {
+          const claimed = earlier ? before && linesClaiming(source.claim, before) : [];
+          const saidIn = [...(claimed ?? []), ...others.map((at) => spokenIn[at])];
+          if (!claimed || saidIn.includes(undefined)) return [];
+          return [{ ...source, ...(saidIn.length > 0 && { saidIn }) }];
+        });
+        const spoken = await line(suffix, VISITOR_ANSWER, {
+          actorId,
+          text,
+          ...(journaled.length > 0 && { sources: journaled }),
+        });
+        if (!(spoken instanceof Response)) {
+          spokenIn.push(ownEvent(spoken.events)?.eventId);
+          continue;
+        }
         // With no line of the guest's own, this is the first word of a guest the world refuses.
         if (spoken.status >= 500 || said === undefined) return spoken;
         // The resident left or died while it was answering.
@@ -2032,6 +2089,20 @@ interface BuiltVisitorCommand {
   readonly writing?: HeldWords | undefined;
 }
 
+/** What visitors hear, sense and hold unseen, and who goes after them: no answer to a command carries it. */
+const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
+  VISITOR_HEARING,
+  VISITOR_HOLDING,
+  VISITOR_SENSE,
+  "pursuit.found",
+  "pursuit.lost",
+  "pursuit.tracked",
+]);
+
+/** The event of the act itself, after the marker of a player who came back into play with it. */
+const ownEvent = <Event extends { readonly type: string }>(events: readonly Event[]) =>
+  events.find(({ type }) => type !== "visitor.standing");
+
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(
   note: RequestNote,
@@ -2044,8 +2115,8 @@ function worldResult(
   const visible = {
     ...result,
     events: withoutGames(result.events, visitor?.type)
-      .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
-      .map(withoutActBelief),
+      .filter(({ type }) => !HIDDEN_EVENTS.has(type))
+      .map(withoutBeliefs),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
   return jsonResponse(encodeCanonicalNode(receipt), worldResultStatus(result));
@@ -2060,6 +2131,13 @@ function withoutLead<Transition extends { readonly condition?: UseCondition }>({
   const { lead: _lead, ...seen } = condition;
   return { ...transition, ...(Object.keys(seen).length > 0 && { condition: seen }) };
 }
+
+/** The numbers left out between an act's events would say how many private ones stand there. */
+const withoutPlace = ({
+  streamSequence: _stream,
+  partitionSequence: _partition,
+  ...event
+}: WorldCommandResult["events"][number]) => event;
 
 function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
@@ -2076,6 +2154,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     if (event.type === VISITOR_SPEECH) return speechReceipt(event);
     if (event.type === VISITOR_MEDIA) return mediaReceipt(event);
     if (event.type === VISITOR_COMMONS) return commonsReceipt(event);
+    if (event.type === VISITOR_FASTENING) return fasteningReceipt(event);
     if (event.type === VISITOR_SOUND) return soundReceipt(event);
     if (event.type === VISITOR_EXAMINED) return examinedReceipt(event);
     if (event.type === VISITOR_MOBILITY) {
@@ -2086,6 +2165,29 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     // A successful use records resolved object IDs. Return the visitor's public operands.
     if (event.type === VISITOR_USE || event.type === VISITOR_REFEREE) {
       if (event.type === VISITOR_USE) {
+        // Physical observations may follow any act. Their source and prior pose are private.
+        if ("notice" in (event.payload as object)) return damageReceipt(event);
+        if ("damage" in (event.payload as object)) {
+          const { action } = command.payload as {
+            action?: { kind: string; toolId: string; targetId: string; materialId?: string };
+          };
+          if (!action) return damageReceipt(event);
+          const { kind, toolId, targetId, materialId } = action;
+          const payload = {
+            kind,
+            use: kind,
+            toolId,
+            targetId,
+            ...(materialId && { materialId }),
+            ...((event.payload as VisitorUsePayload).confirmed && { confirmed: true }),
+          };
+          return {
+            ...event,
+            policyVersions: {},
+            payload,
+            payloadHash: computePayloadHash(payload),
+          };
+        }
         if (command.type === VISITOR_TEAR) {
           const { deed: _deed, ...torn } = event.payload as VisitorUsePayload;
           const { target: targetId } = command.payload as { target: string };
@@ -2121,7 +2223,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
   });
   if (result.value.status === "committed" && result.value.refereeTargetId) {
     const { refereeTargetId: _target, ...value } = result.value;
-    return { ...result, value, events };
+    return { ...result, value, events: events.map(withoutPlace) };
   }
-  return { ...result, events };
+  return { ...result, events: events.map(withoutPlace) };
 }

@@ -69,6 +69,7 @@ import type { ContainmentEventData } from "./events/containment-events.js";
 import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
+import { bracesAfter } from "./fastenings.js";
 import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import { validateOrdersAt } from "./orders.js";
@@ -131,6 +132,7 @@ import {
   type SurfaceRainSettlement,
 } from "./surface.js";
 import { type UtilityEventData } from "./utility/utility.js";
+import { applyVitals, type PlayerVitals } from "./visitor-body.js";
 import { isWorkAction, type WorkActionKind } from "./work.js";
 
 /** First physical-behavior capability; this is not the complete World Pack manifest. */
@@ -265,6 +267,7 @@ export interface DecisionTrace {
 }
 
 export interface WorldEventScope {
+  readonly playerVitals?: readonly PlayerVitals[];
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
   readonly timelineId: TimelineId;
@@ -893,7 +896,8 @@ function ownChanged(
  * `before` is not checked again. Anything that fails, or that this cannot tell, goes to
  * `createWorldState`, so a refusal is the one a whole check gives.
  */
-function nextWorldState(before: WorldState, candidate: WorldState): WorldState {
+function nextWorldState(before: WorldState, reduced: WorldState): WorldState {
+  const candidate = bracesAfter(before, reduced);
   if (!validatedOwnedStates.has(before) || !canonicalOwnedStates.has(before))
     return createWorldState(candidate);
   const own = ownChanged(before.entities, candidate.entities);
@@ -1028,6 +1032,27 @@ export function reducePlaceEvent(
 ): WorldState {
   validateWorldState(state);
   const advanced = liftsAfter({ ...state, ...advancedBy(state, event) }, event);
+  if (event.playerVitals !== undefined) {
+    const next = reducePhysicalEvent(state, event, advanced, elsewhere);
+    return nextWorldState(next, {
+      ...next,
+      visitors: applyVitals(
+        next.visitors ?? [],
+        event.playerVitals,
+        state.simulationTime,
+        event.simulationTime,
+      ),
+    });
+  }
+  return reducePhysicalEvent(state, event, advanced, elsewhere);
+}
+
+function reducePhysicalEvent(
+  state: WorldState,
+  event: WorldEvent,
+  advanced: WorldState,
+  elsewhere: Elsewhere,
+): WorldState {
   const reduce = SECTION_REDUCERS.get(event.type);
   if (reduce !== undefined)
     return nextWorldState(

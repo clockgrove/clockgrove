@@ -419,8 +419,12 @@ it.each(["committed", "refused"] as const)(
     });
     clock.pace.mockResolvedValue(committed("slowed"));
     // Writing on a thing runs alone, so the journal holds no clock after it.
+    // Independent players can all enter the mailbox while the first write is blocked.
     const acts = ["first", "second", "third"].map((id) =>
-      owner.submitWorldCommand(visitorAct("visitor.write", id, { schemaVersion: 1 }), context),
+      owner.submitWorldCommand(
+        visitorAct("visitor.write", id, { schemaVersion: 1 }),
+        constructTrustedExecutionContext({ ...context, personaId: id }),
+      ),
     );
     await vi.waitFor(() => expect(owner["mailbox"].state().depth).toBe(3));
     queued.resolve();

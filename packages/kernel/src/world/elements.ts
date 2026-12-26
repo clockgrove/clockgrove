@@ -10,6 +10,7 @@ import {
   type WorldElements,
   type WorldState,
   withheldFrom,
+  withWaterBodies,
 } from "@clockgrove/domain";
 import {
   type ElementAct,
@@ -19,9 +20,9 @@ import {
   stepElements,
   type Where,
 } from "../elements.js";
-
 import { sharedWorld } from "./ownership.js";
 import { active, containmentPath, entitiesById } from "./things.js";
+import { floatingLevels } from "./waters.js";
 
 /** Reach and consent are checked by the acting family. An act consumes no exposure interval. */
 export function actOnElements(
@@ -62,9 +63,45 @@ export function initialWorldElements(
   source: Parameters<typeof elementRules>[0],
   integratedAt: bigint,
   intervalMs: bigint,
+  waters?: WorldElements["waters"],
+  ties?: WorldElements["ties"],
+): WorldElements | undefined {
+  const base = compileElements(source, integratedAt, intervalMs, !!waters);
+  if (!base || !waters) return base;
+  const masses = (source.facts ?? []).flatMap((f) =>
+    f.fact === "mass" && typeof f.value === "number" ? [[f.subject, f.value] as const] : [],
+  );
+  return withWaterBodies({ ...base, masses, ...(ties?.length && { ties }) }, waters);
+}
+
+function compileElements(
+  source: Parameters<typeof elementRules>[0],
+  integratedAt: bigint,
+  intervalMs: bigint,
+  dynamic: boolean,
 ): WorldElements | undefined {
   const rules = elementRules(source);
-  if (!rules) return;
+  if (!rules) {
+    // A flooded room can be heard even when the pack tracks no individual things.
+    const water = new Map(
+      (source.facts ?? []).flatMap(({ subject, fact, value }) =>
+        fact === "water" && (value === "shallow" || value === "deep")
+          ? [[subject, value] as const]
+          : [],
+      ),
+    );
+    if (!dynamic && !water.size) return;
+    return {
+      integratedAt,
+      intervalMs,
+      fire: source.game?.fire === true,
+      water: [...water],
+      covered: [],
+      fuels: [],
+      things: {},
+      spilled: [],
+    };
+  }
   return {
     ...rules.start,
     integratedAt,
@@ -97,6 +134,7 @@ export function worldElementRules(value: WorldElements): ElementRules {
     unburnable: new Set(fuels.filter((f) => f.unburnable).map((f) => f.id)),
     sky: new Map(value.covered.map((id) => [id, "covered"])),
     water: new Map(value.water),
+    ...(value.waters && { movingWater: new Set(value.waters.map((b) => b.spaceId)) }),
     start: { things: value.things, spilled: value.spilled },
   };
 }
@@ -106,19 +144,6 @@ export function elementScene(
   policy: WorldBehaviorPolicy,
   actor?: Holder,
 ): ElementWorld {
-  const entities = entitiesById(state.entities);
-  const where = new Map<string, Where>();
-  for (const { id } of state.elements?.fuels ?? []) {
-    const entity = entities.get(id);
-    if (!entity || !active(entity) || hasCharacter(entity)) continue;
-    const container = entity.containment?.containerId;
-    const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
-    where.set(id, {
-      spaceId: outer.spaceId,
-      ...(container && { container }),
-      ...(outer.heldBy && { holder: holderKey(outer.heldBy) }),
-    });
-  }
   const shared = sharedWorld(state);
   const spared = (id: string, by?: string) => {
     if (!shared) return false;
@@ -129,10 +154,34 @@ export function elementScene(
         : null;
     return withheldFrom(state, policy.ownership, id, who) !== undefined;
   };
+  return materialScene(state, actor ? holderKey(actor) : "", spared, floatingLevels(state, policy));
+}
+
+/** Replay already has the resolved act and its authorization. */
+export function materialScene(
+  state: WorldState,
+  actor: string,
+  spared: (id: string, by?: string) => boolean,
+  floating?: ReadonlyMap<string, number>,
+): ElementWorld {
+  const entities = entitiesById(state.entities);
+  const where = new Map<string, Where>();
+  for (const { id } of state.elements?.fuels ?? []) {
+    const entity = entities.get(id);
+    if (!entity || !active(entity) || hasCharacter(entity)) continue;
+    const container = entity.containment?.containerId;
+    const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
+    where.set(id, {
+      spaceId: outer.spaceId,
+      ...(floating?.has(outer.objectId) && { floatingAt: floating.get(outer.objectId)! }),
+      ...(container && { container }),
+      ...(outer.heldBy && { holder: holderKey(outer.heldBy) }),
+    });
+  }
   return {
     where,
     was: where,
-    actor: actor ? holderKey(actor) : "",
+    actor,
     broken: new Set(),
     pieces: new Map(),
     mass: (id) => entities.get(id)?.physics?.mass,

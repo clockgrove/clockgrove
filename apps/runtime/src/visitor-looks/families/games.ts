@@ -1,10 +1,15 @@
-import { forgottenTables, gamesView } from "@clockgrove/kernel";
+import { forgottenTables, gamesView, lookAsVisitor } from "@clockgrove/kernel";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
+import { withGameWritings } from "../../game-carryover.js";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
     games: true;
+  }
+  interface LookFields {
+    /** The visible room description including any writing received at birth. */
+    readonly description: string;
   }
   interface LookReads {
     /** The world's games as this visitor may read them (`shared_games`). */
@@ -14,6 +19,24 @@ declare module "../family.js" {
 
 export const gamesLookFamily: LookFamily<"games"> = {
   id: "games",
+  looks: [
+    {
+      order: 90,
+      async show({ client, authorization, visitor, sight, state }) {
+        const map = await withGameWritings(
+          client,
+          authorization,
+          visitor,
+          sight.policy,
+          sight.anchor,
+        );
+        if (map === sight.policy) return {};
+        // Let the same sight rules hide the inscriptions with the rest of the room.
+        const room = lookAsVisitor(map, sight.anchor, state, sight.possessions, sight.observer);
+        return room.ok ? { description: room.description } : {};
+      },
+    },
+  ],
   reads: {
     async visitorGames({ client, authorization, installed, state, visitor, person }) {
       const { games } = installed.policy;

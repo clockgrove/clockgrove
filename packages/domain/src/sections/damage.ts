@@ -66,6 +66,7 @@ const damage = z
     piece: z
       .strictObject({
         from: event,
+        origin: event.optional(),
         name: z.string().min(1),
         description: z.string().min(1),
         depth: z.int().positive(),

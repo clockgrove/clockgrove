@@ -5,10 +5,12 @@
 // module like the rest, so their other files are held to it; only the scripts' session and evaluation
 // configs (scripts/*.vitest.config.ts), which no CI test run uses, do not.
 // `pnpm check` runs this through scripts/check-boundaries.mjs.
+
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
 import {
   root as checkout,
@@ -45,7 +47,7 @@ export function configLimitProblems(files) {
   const problems = [];
   for (const [file, source] of files) {
     if (!CONFIG.test(file) || UNLIMITED.test(file)) continue;
-    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const tree = parseSource(file, source);
     const constants = new Map();
     const loads = (element) =>
       (ts.isIdentifier(element) ? (constants.get(element.text) ?? "") : element.getText()).includes(

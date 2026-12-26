@@ -173,7 +173,8 @@ RETURNS SETOF jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_c
   SELECT jsonb_build_object(
     'id',r.review_id::text,'eventId',r.event_id,'speaker',r.speaker,'targets',r.targets,
     -- Empty once the thing it was written on is erased.
-    'text',CASE WHEN e.event_type='visitor.written' THEN coalesce((SELECT words FROM clockgrove.media_writings
+    'text',CASE WHEN e.event_type='visitor.commons' THEN coalesce((SELECT words FROM clockgrove.game_writings
+      WHERE (tenant_id,event_id)=(t,r.event_id)),'') WHEN e.event_type='visitor.written' THEN coalesce((SELECT words FROM clockgrove.media_writings
       WHERE (tenant_id,world_id,writing_id)=(t,w,e.payload->>'writingId')),'') ELSE e.payload->>'text' END,'flagged',r.flagged,'action',a.action,'moderator',a.moderator,
     'context',ARRAY(SELECT prior.line FROM (
       SELECT c.payload->>'text' AS line,c.partition_sequence

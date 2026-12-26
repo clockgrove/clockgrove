@@ -18,8 +18,8 @@ cd my-world
 npm run check
 ```
 
-Edit `pack/` and run `npm run check` again to rebuild and replay. Serve `web/` with a static
-server to play. To tell a different story, change the [brief](https://github.com/clockgrove/clockgrove/blob/main/packages/simulator/docs/world-brief.md)
+Edit `pack/` and run `npm run check` again to rebuild and replay. Run `node .clockgrove/replay-world.mjs --serve`
+and open the printed local address to play. To tell a different story, change the [brief](https://github.com/clockgrove/clockgrove/blob/main/packages/simulator/docs/world-brief.md)
 and create a world in a fresh directory.
 
 ## What's in the box
@@ -42,8 +42,8 @@ make-a-world-install --harness codex
 ```
 
 Start Codex and ask `$make-a-world` to turn your idea or picture into a world.
-For Copilot, choose `--harness copilot` and use `/make-a-world`. For Claude Code, choose
-`--harness claude`, launch `claude --plugin-dir "$PWD/.clockgrove/make-a-world/plugin"`
+For Copilot, choose `--harness copilot-cli` and use `/make-a-world`. For Claude Code, choose
+`--harness claude-code`, launch `claude --plugin-dir "$PWD/.clockgrove/make-a-world/plugin"`
 and use `/make-a-world:make-a-world`. Keep the global installation in place so the skill can
 find its tools. Installation refuses to overwrite an existing skill.
 

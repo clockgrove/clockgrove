@@ -11,7 +11,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
-import { overBudget } from "../../scripts/check-doc-budgets.mjs";
 import { affectedTests, testPackages } from "../../scripts/ci/affected.mjs";
 import { assertCommitOnMain } from "../../scripts/ci/candidate-on-main.mjs";
 import { canonicalCommands } from "../../scripts/ci/canonical-commands.mjs";
@@ -134,6 +133,7 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
     for (const name of [
       "scripts/ci/npm-release.mjs",
       "scripts/ci/deploy-digest.mjs",
+      "scripts/boundary-run.mjs",
       "scripts/contract-drift.mjs",
       "scripts/feature-lists.mjs",
       "scripts/check-test-budget.mjs",
@@ -912,7 +912,10 @@ it("license check evaluates SPDX OR, AND, precedence and WITH, and refuses garbl
       "GPL-2.0 WITH Classpath-exception-2.0 OR MIT",
       "MIT WITH LLVM-exception",
       "(MIT OR ISC",
-      "MIT or ISC",
+      "MIT or GPL-2.0",
+      "MIT and GPL-2.0",
+      "MIT with LLVM-exception",
+      "MIT Or ISC",
       "MIT ISC",
       "SEE LICENSE IN LICENSE.md",
     ].map(verdict),
@@ -921,6 +924,9 @@ it("license check evaluates SPDX OR, AND, precedence and WITH, and refuses garbl
     "refused",
     "refused",
     "allowed",
+    "allowed",
+    "refused",
+    "refused",
     "allowed",
     "refused",
     "refused",
@@ -1235,7 +1241,10 @@ it("native recovery expects the runtime tools the lockfile installs, not an earl
     wrangler: locked("wrangler"),
     miniflare: locked("miniflare"),
     workerdPackage: workerd,
-    workerd: execFileSync(path.join(root, binary), ["--version"], { encoding: "utf8" }).trim(),
+    // Its first line; the lines after it name the V8 inside that same workerd.
+    workerd: execFileSync(path.join(root, binary), ["--version"], { encoding: "utf8" }).split(
+      "\n",
+    )[0],
   };
   expect(installedNativeTools()).toEqual(installed);
   const candidate = { clean: true, commit: "a".repeat(40), tree: "b".repeat(40) };
@@ -1405,9 +1414,3 @@ it("writes the Wave 0 manifest once with a sha256sum-readable digest", () =>
     });
     expect((await readFile(file)).equals(bytes)).toBe(true);
   }));
-
-// Word budgets: each document with a `[word-budget]` line stays within it, counted as `wc -w` counts.
-// `pnpm check` runs the same check first (scripts/check-doc-budgets.mjs).
-it("every doc with a word budget stays within its word budget", () => {
-  expect(overBudget(root)).toEqual([]);
-});

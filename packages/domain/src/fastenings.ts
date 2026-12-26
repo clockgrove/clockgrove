@@ -1,5 +1,10 @@
 // package-export: *
 
+import { entityIsActive } from "./ecology/ecology.js";
+import { findEntity } from "./entity-list.js";
+import { isBorne } from "./people.js";
+import type { WorldState } from "./world.js";
+
 /** What holds a door, a passage, a container's lid, or a thing to another thing. */
 export const FASTENING_KINDS = ["lock", "latch", "bar", "wedge", "chain", "nail"] as const;
 export type FasteningKind = (typeof FASTENING_KINDS)[number];
@@ -68,4 +73,33 @@ export function pairedExit(
   )
     return returns[0]!.name;
   return undefined;
+}
+
+/** A brace must still stand free at the passage after the act settles. */
+export function canBraceAt(state: WorldState, objectId: string, spaceId: string) {
+  const thing = findEntity(state.entities, objectId);
+  return (
+    !!thing &&
+    entityIsActive(thing) &&
+    thing.spaceId === spaceId &&
+    thing.heldBy === undefined &&
+    thing.containment?.containerId === undefined &&
+    !isBorne(state, thing.objectId)
+  );
+}
+
+/** Displacing a brace ends it permanently, even if the thing returns to the same room. */
+export function bracesAfter(before: WorldState, next: WorldState): WorldState {
+  const facts = next.fastenings;
+  if (!facts?.braces.length || (before.entities === next.entities && before.lifts === next.lifts))
+    return next;
+  const braces = facts.braces.filter(
+    ({ objectId, spaceId }) =>
+      canBraceAt(next, objectId, spaceId) ||
+      // A place reduction sees the world's braces but only the things loaded for this event.
+      (!findEntity(next.entities, objectId) && !findEntity(before.entities, objectId)),
+  );
+  return braces.length === facts.braces.length
+    ? next
+    : { ...next, fastenings: { ...facts, braces } };
 }

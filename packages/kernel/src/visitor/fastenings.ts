@@ -1,7 +1,14 @@
 // package-export: *
 
-import { type Fastening, returnExit, type PassageMap as Spaces } from "@clockgrove/domain";
+import {
+  type Fastening,
+  returnExit,
+  type PassageMap as Spaces,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
 import type { CarryingFact } from "./loads.js";
+import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 
 /**
@@ -406,4 +413,91 @@ export function forceFastening(
     ...(fastened && { fasteningId: hold.fastening!.id }),
     displaced: hold.far,
   } as const;
+}
+
+/** The map as this world's lids and ties leave it for sight, reach and handling. */
+export function withFastenings<Map extends VisitorMap>(policy: Map, state: WorldState): Map {
+  if (!policy.fastenings || !policy.mobility) return policy;
+  const lids = [],
+    ties = [];
+  for (const item of policy.fastenings) {
+    if (!("entityId" in item.on)) continue;
+    const objectId = item.on.entityId;
+    const open = fasteningCondition(state.fastenings ?? {}, item) !== "fastened";
+    if (item.to === undefined) lids.push({ objectId, open });
+    else if (!open) ties.push({ objectId, to: item.to });
+  }
+  return { ...policy, mobility: { ...policy.mobility, lids, ties } };
+}
+
+/** Whether a fastened tie joins the thing, or what it holds, to something that would stay behind. */
+export function tiedToAnother(policy: VisitorMap, state: WorldState, id: string): boolean {
+  if (!policy.fastenings) return false;
+  const along: ReadonlySet<string> = withContents(state.entities, [id]);
+  return (withFastenings(policy, state).mobility?.ties ?? []).some(
+    ({ objectId, to }) => along.has(objectId) !== along.has(to),
+  );
+}
+
+export function livingDoor(
+  policy: Pick<VisitorMap, "fastenings" | "spaces">,
+  state: WorldState,
+  spaceId: string,
+  exit: string,
+) {
+  if (!policy.fastenings && !state.fastenings?.braces.length) return;
+  return doorHold(policy.fastenings ?? [], policy.spaces, { ...state.fastenings, spaceId }, exit);
+}
+export function passageHeld(
+  policy: Pick<VisitorMap, "fastenings" | "spaces">,
+  state: WorldState,
+  spaceId: string,
+  exit: string,
+) {
+  const waters = state.elements?.waters;
+  if (waters) {
+    const to = policy.spaces.find((s) => s.id === spaceId)?.exits.find((e) => e.name === exit)?.to;
+    const back = returnExit(policy.spaces, spaceId, exit);
+    if (
+      waters.some((body) =>
+        body.closes?.some(
+          (c) =>
+            body.level > c.above &&
+            ((body.spaceId === spaceId && c.exit === exit) ||
+              (body.spaceId === to && c.exit === back)),
+        ),
+      )
+    )
+      return true;
+  }
+  const hold = livingDoor(policy, state, spaceId, exit);
+  return hold !== undefined && holdsFast(hold);
+}
+export function describeHold(hold: FasteningHold | undefined, subject: string) {
+  if (!hold) return "";
+  const words =
+    hold.fastening && hold.condition
+      ? " " +
+        conditionWords(
+          hold.fastening,
+          hold.condition,
+          subject,
+          hold.fastening.to && "another thing",
+        )
+      : "";
+  return words + (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "");
+}
+
+/** A deferred crossing remembers its destination. Check the doors again at departure. */
+export function destinationHeld(
+  policy: Pick<VisitorMap, "spaces" | "fastenings"> | undefined,
+  state: WorldState,
+  from: string | undefined,
+  to: string,
+) {
+  if (!policy || !from) return false;
+  const ways = policy.spaces
+    .find((room) => room.id === from)
+    ?.exits.filter((exit) => exit.to === to && !exit.way?.high && !exit.way?.steady);
+  return !!ways?.length && ways.every((exit) => passageHeld(policy, state, from, exit.name));
 }

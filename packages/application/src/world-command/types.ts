@@ -18,8 +18,11 @@ import {
   type WorldId,
 } from "@clockgrove/contracts";
 import {
+  type AccountEvidence,
   type GameTable,
+  type HoldingFact,
   MAX_SCRIPTED_ENTRIES,
+  type PrivateHoldings,
   type VisitorBody,
   type WorldBehaviorPack,
   type WorldEntity,
@@ -27,6 +30,7 @@ import {
 import type {
   BeliefPolicy,
   GameTry,
+  HoldingsRead,
   RelationshipPolicy,
   UtilityDecisionResolution,
   VisitorRoles,
@@ -193,6 +197,13 @@ export interface StoredLearnedCognition {
   readonly episodes: readonly EpisodeRecordedPayload[];
 }
 
+/** The pieces held unseen after an act dealt and put away some, how, and the random streams then. */
+export interface Dealt {
+  readonly held: PrivateHoldings | undefined;
+  readonly facts: readonly HoldingFact[];
+  readonly randomState: string;
+}
+
 /** What the one kernel call decided: append its events and new state, or commit a rejected receipt. */
 export interface WorldCommandAppend {
   /** Players who performed a joint physical act, as decided by the kernel. */
@@ -218,6 +229,8 @@ export interface WorldCommandAppend {
   readonly state?: EncodedPartitionState;
   /** `state` before it was encoded, when the act ran on no live world. */
   readonly after?: PartitionStateDocument;
+  /** What the act has dealt so far, for its games to ask of, not yet in `state` or `events`. */
+  readonly dealt?: Dealt;
   /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
   readonly tried?: { readonly fact: GameTry; readonly at: SimTimeMs };
   /**
@@ -358,6 +371,7 @@ export interface LateChoiceStep {
 }
 
 export interface WorldCommandPorts {
+  readonly accountEvidence?: AccountEvidence;
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,
   ) => UtilityPick | undefined;
@@ -450,6 +464,8 @@ export type WorldCommandValue =
       status: "committed";
       /** The kernel revision after the command: the partition revision the client sees. */
       revision: string;
+      /** End of the player's current act on an independently running clock, in simulation ms. */
+      nextFreeAt?: string;
       simulationTime: string;
       complete: boolean;
       eventCount: number;
@@ -463,6 +479,8 @@ export type WorldCommandValue =
       sounds?: readonly string[];
       soundChanges?: SenseResult["changes"];
       clockPolicy?: TimelineClockPolicy;
+      /** What the world's owner asked to read (`ReadHoldings`): every hand held unseen. Never stored. */
+      holdings?: HoldingsRead;
       /** When a wait ended, once the world has lived through it, and what roused the player. */
       waited?: Readonly<{
         simulationTime: string;

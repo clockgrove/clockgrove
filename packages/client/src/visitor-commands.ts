@@ -15,10 +15,13 @@ import {
 
 export interface VisitorReceipt {
   readonly status: "committed";
+  /** Absent while the other players have yet to agree. */
+  readonly accountHeld?: boolean;
   readonly commandId: CommandId;
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
   readonly simulationTime: string;
+  readonly nextFreeAt?: string;
   readonly complete: boolean;
   readonly others?: readonly { personaId: string; steppedOut?: "live" | "follow" | "out" }[];
   readonly clockChanges?: readonly { act: string; elapsedMs: string }[];
@@ -33,6 +36,9 @@ export interface VisitorReceipt {
   readonly stateHash: string;
   /** What a character asked to act answered; a no is a refusal with code `declined`. */
   readonly answer?: VisitorAnswer;
+  /** The thing fell as the visitor tried to brace the passage. */
+  readonly fallen?: true;
+  readonly fastening?: "fastened" | "open" | "held" | "forced";
   /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
 }
@@ -212,8 +218,15 @@ export function decodeVisitorCommandResult(
   ) {
     if (value.allowSkip !== undefined && typeof value.allowSkip !== "boolean")
       throw new ContractDecodeError("allowSkip", "expected a boolean");
+    // The act of whoever comes back into play follows the record of their return.
+    const act = Array.isArray(result.events)
+      ? result.events.find(({ type }) => type === "visitor.commons")
+      : undefined;
+    const fact = act?.payload?.fact;
     return {
       status: "committed",
+      ...(fact?.action === "game-account" &&
+        typeof fact.held === "boolean" && { accountHeld: fact.held }),
       ...(value.allowSkip !== undefined && { allowSkip: value.allowSkip }),
       ...playReport(value),
       ...(value.steppedOutBy !== undefined && {
@@ -229,9 +242,17 @@ export function decodeVisitorCommandResult(
       visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
       revision: decimal(value.revision, "revision"),
       simulationTime: decimal(value.simulationTime, "simulationTime"),
+      ...(value.nextFreeAt !== undefined && {
+        nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
+      }),
       complete: value.complete,
       eventCount: nonNegativeInteger(value.eventCount, "eventCount"),
       stateHash: string(value.stateHash, "stateHash"),
+      ...(value.fallen === true && { fallen: true }),
+      ...((value.fastening === "fastened" ||
+        value.fastening === "open" ||
+        value.fastening === "held" ||
+        value.fastening === "forced") && { fastening: value.fastening }),
       ...(value.answer !== undefined && { answer: decodeAnswer(value.answer) }),
       ...(value.examined !== undefined && { examined: decodeExamined(value.examined) }),
     };
@@ -280,6 +301,17 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | {
+      kind: "commons";
+      action: {
+        kind: "game-account";
+        gameId: string;
+        answers: readonly { answer: string; citation: string }[];
+      };
+    }
+  | { kind: "fasten" | "unfasten"; target: string }
+  | { kind: "force"; target: string; toolId?: string }
+  | { kind: "brace"; objectId: string; exit: string }
   | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
   | { kind: "join"; allowSkip?: boolean }
   | { kind: "wait"; allowSkip: boolean }
@@ -321,6 +353,11 @@ export type VisitorAction =
 
 /** The acts that name the partition revision they were decided on. */
 const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
+  "commons",
+  "fasten",
+  "unfasten",
+  "force",
+  "brace",
   "move",
   "use",
   "mobility",

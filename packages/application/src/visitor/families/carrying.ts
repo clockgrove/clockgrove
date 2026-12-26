@@ -1,8 +1,9 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { personaHolder } from "@clockgrove/domain";
+import { findEntity, personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
+import { damageReceipt } from "../damage.js";
 import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -78,12 +79,17 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
             ),
           ),
         ];
-      return loose && movable.has(entity.archetypeId.split("@")[0]!)
+      return loose && (entity.damage?.piece || movable.has(entity.archetypeId.split("@")[0]!))
         ? [carry("pickup", "pick up")]
         : [];
     });
   },
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+
+  // A lost support can affect another room.
+  reads({ payload }, { world }) {
+    const kind = actionOf(payload)?.kind;
+    return world.structure && kind !== "give" ? undefined : { named: textsIn(payload) };
+  },
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
@@ -105,17 +111,42 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   },
   replay: { [VISITOR_MOBILITY]: replayMobility },
   // For every family that records a move.
+  receipt: damageReceipt,
   recover: recoverActs,
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodeCarrying(actionOf(payload));
+      if (
+        action.kind === "drop" &&
+        !findEntity(state.entities, action.objectId) &&
+        (payload as { damage?: unknown }).damage
+      )
+        return state;
       const holder =
         action.kind === "drop"
           ? null
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      return passingFacts(holderFacts(state, action.objectId, holder), payload);
+      const next = passingFacts(holderFacts(state, action.objectId, holder), payload);
+      if (
+        action.kind !== "drop" ||
+        !isRecord(payload) ||
+        typeof payload.bracedAt !== "string" ||
+        typeof payload.spaceId !== "string"
+      )
+        return next;
+      const { latches = {}, braces = [] } = next.fastenings ?? {};
+      return {
+        ...next,
+        fastenings: {
+          latches,
+          braces: [
+            ...braces,
+            { objectId: action.objectId, spaceId: payload.spaceId, exit: payload.bracedAt },
+          ],
+        },
+      };
     },
   },
 };

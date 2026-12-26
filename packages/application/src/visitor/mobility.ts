@@ -7,6 +7,8 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  bracesAfter,
+  canBraceAt,
   createWorldState,
   goneTo,
   type Holder,
@@ -23,8 +25,10 @@ import {
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
+  moveWithDamage,
   neededUntilNow,
   type Possession,
+  settleSupports,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -36,7 +40,9 @@ import {
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
+import { holderFacts } from "./bodies.js";
 import { causedEvents } from "./causing.js";
+import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
@@ -83,6 +89,9 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly prior?: readonly unknown[];
+  readonly damage?: readonly unknown[];
+  readonly bracedAt?: string;
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
@@ -122,7 +131,17 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  { installed, state, senses, personaId, request, behavior, standingRoles }: VisitorAct,
+  {
+    installed,
+    state,
+    senses,
+    personaId,
+    request,
+    behavior,
+    standingRoles,
+    eventId,
+    locked,
+  }: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
@@ -150,36 +169,52 @@ export function movePossessions(
       bodyOf(policy, VISITOR_BODY_KIND),
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
-  const result = decideVisitorMobility(
+  const visitor = {
+    spaceId,
+    personaId,
+    senses,
+    roles: standingRoles ?? inputs.roles,
+    presentPersonas: holdings.presentPersonas,
+  };
+  const current = { state, possessions: holdings.possessions };
+  const { movement: result, damage: settled } = moveWithDamage(
     policy,
-    { state, possessions: holdings.possessions },
-    {
-      spaceId,
-      personaId,
-      senses,
-      roles: standingRoles ?? inputs.roles,
-      presentPersonas: holdings.presentPersonas,
-    },
+    current,
+    visitor,
     resolved,
+    eventId,
+    () => locked.live?.document.state ?? state,
   );
   const evidence = { kind: resolved.kind, objectIds: result.objectIds, versions: result.versions };
   if (!result.ok) return { ...result, evidence };
-  const next = createWorldState({ ...result.state, revision: state.revision + 1n });
+  if (settled && !settled.ok) return { ...settled, evidence };
+  const effects = settled?.effects;
+  const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });
+  const notices = effects ? damageNotices(policy, state, next, effects.changes, senses) : [];
+  const broken =
+    resolved.kind === "drop" &&
+    notices.find(({ change }) => change.objectId === resolved.objectId && change.to === "broken");
   const giver = { kind: "persona", personaId } as const;
   const passes = giftPasses(state, behavior.policy, giver, resolved);
   return {
     ok: true as const,
     evidence,
+    ...(notices.length && { notices }),
     ...(laden && { laden: true as const }),
     next,
     inventory: publicVisitorInventory(
       installed.policy,
-      { state: next, possessions: result.possessions },
+      { state: next, possessions: (settled ?? result).possessions },
       resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
       { personaId, senses },
     ),
     payload: {
       action: resolved,
+      ...(broken && { prior: broken.prior }),
+      ...(effects &&
+        (effects.changes.length || settled?.state.structure !== state.structure) && {
+          damage: recordedDamage(effects),
+        }),
       ...(passes.length > 0 && { passes }),
       witnesses: resolved.kind === "crossSpace" ? [] : mobilityWitnesses(state, spaceId),
       spaceId,
@@ -308,16 +343,46 @@ export function refusedMovement(
 }
 
 /** Moves one thing within the visitor's room and records it. */
-export function moveThing(act: VisitorAct, held: Held, action: LocalAction): WorldCommandAppend {
+export function moveThing(
+  act: VisitorAct,
+  held: Held,
+  action: LocalAction,
+  bracedAt?: string,
+): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
-  const movement = { ...moved, payload: { ...moved.payload, ...acts } };
+  // Holder facts are applied from the journal after movement. Check the released thing.
+  const braced =
+    bracedAt !== undefined &&
+    !moved.payload.prior &&
+    canBraceAt(
+      holderFacts(moved.next, action.objectId, null),
+      action.objectId,
+      moved.payload.spaceId,
+    );
+  const fell =
+    bracedAt !== undefined &&
+    moved.notices?.some(
+      ({ change }) => change.objectId === action.objectId && change.to === "fallen",
+    );
+  const movement = {
+    ...moved,
+    payload: {
+      ...moved.payload,
+      ...acts,
+      ...(braced && { bracedAt }),
+    },
+  };
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
+    ...(moved.notices && { notices: moved.notices }),
+    ...(fell && { receipt: { fallen: true } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
-  return perceivingActs(act, append, movement.next);
+  return moved.notices?.length
+    ? act.perceiveEvents(append)
+    : perceivingActs(act, append, movement.next);
 }
 
 /** Apply only the recorded physical effects. Who holds the thing is one of the event's facts. */
@@ -350,10 +415,37 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     };
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
+  const movedState = bracesAfter(state, { ...state, entities });
   return createWorldState({
-    ...state,
-    entities,
+    ...(event.damage ? applyDamage(state, movedState, event.damage) : movedState),
     revision: state.revision + 1n,
     simulationTime: BigInt(event.simulationTime) as WorldState["simulationTime"],
   });
+}
+/** The first fall carries the physical delta once, after the act which caused it. */
+export function afterSupportChange(
+  act: VisitorAct,
+  state: WorldState,
+  possessions = act.current.possessions,
+  cause = act.eventId,
+) {
+  const unchanged = { ok: true, state, notices: [] as DamageNotice[] } as const;
+  if (!state.structure?.length) return unchanged;
+  const map = handsMap(act.installed);
+  const result = settleSupports(
+    map,
+    act.current,
+    {
+      ...act,
+      roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
+      presentPersonas: act.locked.holdings?.presentPersonas ?? [],
+    },
+    { state, possessions },
+    cause,
+  );
+  if (!result.ok) return result;
+  if (!result.changes.length) return unchanged;
+  const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
+  notices[0] = { ...notices[0]!, cascade: recordedDamage(result.effects) };
+  return { ok: true, state: result.state, notices } as const;
 }

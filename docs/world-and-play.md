@@ -109,6 +109,7 @@ doesn't link here.
 - [docs/protocols/mcp/visitor-events.md](protocols/mcp/visitor-events.md): telling a player what happens, and when a game ends
 - [docs/protocols/mcp/writes.md](protocols/mcp/writes.md): who approves a Talk turn's write
 - [docs/protocols/media-desk.md](protocols/media-desk.md): sound for private games and shared-space turns
+- [docs/protocols/notebook.md](protocols/notebook.md): what a player perceived and was told
 - [docs/protocols/perception-feed.md](protocols/perception-feed.md): who is here, and when a visitor counts as away
 - [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included
 - [docs/protocols/preview.md](protocols/preview.md): a stopped preview's clock
@@ -175,6 +176,7 @@ doesn't link here.
 - [packages/domain/docs/lifecycle.md](../packages/domain/docs/lifecycle.md): ages, seasons and lifespans
 - [packages/domain/docs/people.md](../packages/domain/docs/people.md): when someone who worked is rested
 - [packages/domain/docs/plots.md](../packages/domain/docs/plots.md): growth settled up to now
+- [packages/domain/docs/private-holdings.md](../packages/domain/docs/private-holdings.md): hands and roles only their holder knows
 - [packages/domain/docs/rules.md](../packages/domain/docs/rules.md): a trigger that fires on a schedule
 - [packages/domain/docs/spatial.md](../packages/domain/docs/spatial.md): staying in a place for a set time
 - [packages/domain/docs/surfaces.md](../packages/domain/docs/surfaces.md): marks that heal with time

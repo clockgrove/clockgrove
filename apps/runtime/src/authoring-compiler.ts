@@ -23,17 +23,52 @@ export const AUTHORING_COMPILER_VERSION = "world-changeset@1";
 // it nests to any depth, and a structured-output schema can be neither recursive nor untyped.
 export const AUTHORING_COMPILER_OUTPUT = z.strictObject({ changeset: z.string() });
 
+/** What of a world's state a model may be shown. A part not named here, such as a new one, is left out. */
+const SHOWN = [
+  "schemaVersion",
+  "tenantId",
+  "worldId",
+  "timelineId",
+  "partitionId",
+  "revision",
+  "simulationTime",
+  "weather",
+  "spatialFrames",
+  "spatialRegions",
+  "anchorGraphs",
+  "entities",
+  "assetBindings",
+  "boundaryExchanges",
+  "claims",
+  "commons",
+  "confrontations",
+  "ecology",
+  "elements",
+  "environment",
+  "fastenings",
+  "lifecycle",
+  "lifts",
+  "orders",
+  "plots",
+  "processes",
+  "promises",
+  "structuralRelationships",
+  "structure",
+  "successorPolicy",
+  "surfaces",
+  "trades",
+  "wellbeing",
+] as const satisfies readonly (keyof WorldState)[];
+
 /**
  * The world as an author may show it to a model: not who visits it, what each of them found, what is
- * in whose hands, who plays or talks with whom, or who a plot, room or promise names. A proposal is
- * still validated against the world whole.
+ * in whose hands, who plays or talks with whom, who goes after them, or who a plot, room or promise
+ * names. A proposal is still validated against the world whole.
  */
-export function authoringView({
-  visitors = [],
-  games: _games,
-  exchanges: _exchanges,
-  ...world
-}: WorldState): WorldState {
+export function authoringView({ visitors = [], ...state }: WorldState): WorldState {
+  const world = Object.fromEntries(
+    SHOWN.flatMap((part) => (state[part] === undefined ? [] : [[part, state[part]]])),
+  ) as unknown as WorldState;
   const people = new Set<unknown>(
     visitors.flatMap((one) => [one.principalId, one.worldMembershipId, one.personaId]),
   );

@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  beforeDamage,
   broughtNeedsLight,
   type CanonicalNode,
   CLOCK_POLICY_CHANGED,
@@ -18,12 +19,14 @@ import {
   type StoredEvent,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
   withBrought,
 } from "@clockgrove/application";
 import type {
+  JournaledSource,
   PrincipalId,
   SceneConnectionAttachment,
   SceneCueKind,
@@ -36,7 +39,14 @@ import type {
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
+  characterHolder,
+  clashOf,
+  decodeHoldingFact,
   fixedPoint,
+  type Holder,
+  heldToHeat,
+  personaHolder,
+  samePerson,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -44,10 +54,14 @@ import {
 import {
   CANDIDATE_SOURCES,
   commonsVisitorMap,
+  elementImpressions,
   emptyVisitorSenses,
+  FACT_SENSES,
+  holdingPiece,
   isBroughtArchetype,
   lookAsVisitor,
   mediaModality,
+  orderReport,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
   type PerceptionAnchor,
@@ -56,6 +70,7 @@ import {
   perceptionPolicyOf,
   placeAfter,
   placeBefore,
+  RESOLVER_VERSION,
   resolveAnchoredPerception,
   resolveAudience,
   resolveVisitorSoundAudience,
@@ -95,12 +110,14 @@ import {
   type VisitorPolicy,
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
+import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { sceneHistory } from "./scene-perception-history.js";
+import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
+import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
 import { behaviorPolicyOf } from "./visitors.js";
 import {
   assertWorldCommandContext,
@@ -190,6 +207,14 @@ const captions: Record<SceneCueKind, string> = {
   emote: "You see a gesture.",
   hover_hint: "You notice a hint.",
   animation_transition: "You see movement.",
+};
+
+const elementDescriptions = {
+  firelight: "Flames cast a flickering light.",
+  smoke: "You smell smoke.",
+  crackling: "You hear fire crackling.",
+  floodwater: "Water covers the ground.",
+  splashing: "You hear water splashing.",
 };
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
@@ -318,7 +343,7 @@ function describeSound(
     readonly dark: boolean;
   },
 ) {
-  const { doing } = VISITOR_SOUNDS[sound.kind];
+  const doing = sound.forcing ? "forcing something" : VISITOR_SOUNDS[sound.kind].doing;
   const { spaceId } = anchor;
   if (sound.spaceId !== spaceId) {
     if (!visitors) return undefined;
@@ -359,6 +384,83 @@ function describeSound(
   return {
     maker: makerId,
     text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+  } as const;
+}
+
+/** The categories of a perception of pieces held unseen: what anyone there perceives, or one alone. */
+const HOLDING = "holding";
+export const HOLDING_ALONE = "holding-alone";
+
+/** The scene protocol's limit on a caption, in UTF-16 units. */
+const CAPTION_LIMIT = 4096;
+
+/** What a holder is told of a deal: each piece by name, or as many as a caption has room for. */
+function dealtCaption(names: readonly string[]): string {
+  for (let named = names.length; ; named--) {
+    const rest = names.length - named;
+    const listed = [...names.slice(0, named), ...(rest > 0 ? [`${rest} more`] : [])];
+    const all = [listed.slice(0, -1).join(", "), listed.at(-1)].filter(Boolean).join(" and ");
+    const text = `You are dealt ${all}.`;
+    if (text.length <= CAPTION_LIMIT || named === 0) return text;
+  }
+}
+
+/**
+ * What one visitor at `spaceId` may know of a private `visitor.holding` event: a piece by its name only
+ * where it was dealt, shown or passed to them, or played. `undefined` where it is none of theirs.
+ */
+function describeHolding(
+  payload: unknown,
+  reader: Parameters<typeof samePerson>[0],
+  spaceId: SpaceId,
+  policy: VisitorMap | undefined,
+) {
+  const fact = decodeHoldingFact(payload);
+  const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
+  if (fact.action === "returned" || fact.action === "cleared") return undefined;
+  const own = samePerson(fact.by, reader);
+  if (fact.action === "dealt") {
+    const pieces = fact.pieces.map(the);
+    return own && pieces.length
+      ? ({
+          own: false,
+          alone: true,
+          modality: "sight",
+          text: dealtCaption(pieces),
+          people: [],
+        } as const)
+      : undefined;
+  }
+  if (fact.spaceId !== spaceId) return undefined;
+  // Everyone the words name but whoever reads them.
+  const people = ("to" in fact ? [fact.by, fact.to] : [fact.by])
+    .filter((one) => !samePerson(one, reader))
+    .map((one) => personaHolder(one.personaId as WorldPersonaId));
+  const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  if (fact.action === "played")
+    return {
+      own,
+      alone: false,
+      modality: "sound",
+      text: `${who} played ${the(fact.piece)}.`,
+      people,
+    } as const;
+  const did = fact.action === "shown" ? "showed" : fact.action;
+  if (samePerson(fact.to, reader))
+    return {
+      own: false,
+      alone: true,
+      modality: "sight",
+      text: `${who} ${did} you ${the(fact.piece)}.`,
+      people,
+    } as const;
+  const to = publicVisitor(fact.to.personaId as WorldPersonaId).name;
+  return {
+    own,
+    alone: own,
+    modality: "sight",
+    text: `${who} ${did} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
+    people,
   } as const;
 }
 
@@ -426,7 +528,7 @@ export interface TransitionSubject {
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
 export type PerceivedSource = { readonly eventId: string } & Partial<
-  Pick<StoredEvent, "causationId" | "principalId" | "recordedAt" | "attribution">
+  Pick<StoredEvent, "type" | "causationId" | "principalId" | "recordedAt" | "attribution">
 >;
 
 /** What a resident said aloud, and its name. */
@@ -434,6 +536,7 @@ export interface ResidentLine {
   readonly id: string;
   readonly name: string;
   readonly text: string;
+  readonly sources?: readonly JournaledSource[];
 }
 
 type SceneVisitor = VisitorObserver & { readonly policy: VisitorPolicy };
@@ -539,6 +642,18 @@ export async function readScenePerceptions(
     readonly absent?: true;
     /** A resident's words the reader heard: their frame carries them only in its description. */
     readonly onResidentSpeech?: (cursor: string, actorId: string, text: string) => void;
+    /**
+     * A player's notebook reads what they perceived from `after` through this event, only while they
+     * have a place in the world. It takes in what they did with others, and each place they came into.
+     */
+    readonly notebook?: {
+      readonly through: bigint;
+      readonly replay: ReplayBudget;
+      /** `sees`: whether their body has sight, without which a room is only what stands in it. */
+      arrived(event: StoredEvent, room: SceneSpaceDescription, sees: boolean): void;
+      /** They stood in a place that was not dark to them. */
+      stoodIn(spaceId: SpaceId): void;
+    };
     readonly guestEvidence?: {
       joined(sequence: bigint): void;
       perceived(
@@ -548,13 +663,17 @@ export async function readScenePerceptions(
         category: string,
         subject?: TransitionSubject,
         said?: ResidentLine,
+        /** The others its words name as taking part. */
+        people?: readonly Holder[],
       ): void;
     };
   },
 ): Promise<SceneFeedResult> {
   const { audience } = attachment;
   const { worldMembershipId, personaId, principalId, tenantId } = context;
-  assertWorldCommandContext(context, audience, OBSERVE_GRANT);
+  // Whoever acts in a preview is given there only the right to act, and their notebook is read by it.
+  const acting = request.notebook !== undefined && audience.timelineId.startsWith("branch:");
+  assertWorldCommandContext(context, audience, acting ? undefined : OBSERVE_GRANT);
   if (
     principalId !== attachment.principalId ||
     !context.privacyCeiling.allowedCategories.includes("public_scene")
@@ -737,7 +856,13 @@ export async function readScenePerceptions(
       state,
       spaceId,
       visitors &&
-        commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
+        (await withGameWritings(
+          client,
+          authorization,
+          scope,
+          commonsVisitorMap(visitors, state.commons, personaId, state.simulationTime, spaceId),
+          spaceId,
+        )),
       possessions,
       behavior,
       visitor,
@@ -761,16 +886,17 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
-  let sighted: Promise<boolean> | undefined;
-  /** Whether the pack gives its visitors' bodies sight: asked only once there is something to see. */
-  const sees = () => {
-    sighted ??= visitors
+  let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
+  /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
+  const bodySensesOf = () => {
+    bodySenses ??= visitors
       ? reader
           .installedFacts(authorization, audience, installed)
-          .then((facts) => visitorBodySenses({ facts }).includes("sight"))
-      : Promise.resolve(true);
-    return sighted;
+          .then((facts) => visitorBodySenses({ facts }))
+      : Promise.resolve(FACT_SENSES);
+    return bodySenses;
   };
+  const sees = async () => (await bodySensesOf()).includes("sight");
   // Only the guest read needs journal references. Keep them out of the scene wire format.
   async function emit(
     sequence: bigint,
@@ -779,10 +905,11 @@ export async function readScenePerceptions(
     frame: ScenePerception,
     subject?: TransitionSubject,
     said?: ResidentLine,
+    people?: readonly Holder[],
   ) {
     if (frame.modality === "sight" && !(await sees())) return;
     frames.push(frame);
-    request.guestEvidence?.perceived(frame, sequence, source, category, subject, said);
+    request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
   const finish = () => ({ cursor, start: { cursor, state }, frames });
   const requested = request.after === undefined ? request.cursor : position(request.after);
@@ -799,6 +926,7 @@ export async function readScenePerceptions(
     frames.push(gap);
     after = floor;
   }
+  const last = request.notebook?.through ?? head;
   const observerId = `scene:${personaId}`;
   const hearings: {
     eventId: string;
@@ -819,8 +947,8 @@ export async function readScenePerceptions(
     if (sequence <= previous) continue;
     if (request.after === undefined && hearings.length > SCENE_FEED_WINDOW) break;
     const why = ` Why? ${change.act} (${change.cause}).`;
-    const suffix = why.length < 4096 ? why : ` Why? ${change.act}.`;
-    const available = 4096 - suffix.length;
+    const suffix = why.length < CAPTION_LIMIT ? why : ` Why? ${change.act}.`;
+    const available = CAPTION_LIMIT - suffix.length;
     const text =
       change.text.length <= available
         ? change.text
@@ -830,7 +958,8 @@ export async function readScenePerceptions(
       sequence,
       simulationTime,
       spaceId,
-      description: text + suffix,
+      // A notebook says what was heard; the command behind it is no part of that.
+      description: request.notebook ? text : text + suffix,
     });
   }
   // Merge private evidence with public events before advancing the socket cursor.
@@ -860,15 +989,16 @@ export async function readScenePerceptions(
     scope,
     stored.packContentHash,
     after,
-    head,
+    last,
     {
       ...request,
       ...(after === previous ? {} : { cursor: position(after) }),
+      ...(request.notebook && { replay: request.notebook.replay }),
     },
   )) {
     if (!entry) {
       if (!frames.length) frames.push(gap);
-      await hearThrough(head);
+      await hearThrough(last);
       return finish();
     }
     const { event, kernelEvent, state: at } = entry;
@@ -881,9 +1011,11 @@ export async function readScenePerceptions(
     const spaceId = anchorIn(at);
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
+    if (request.notebook && !placeIn(at)) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
+    if (!dark) request.notebook?.stoodIn(spaceId);
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
       const { kind, text, speakerActorId } = speech;
@@ -915,7 +1047,12 @@ export async function readScenePerceptions(
             actorId: speakerActorId,
           },
           undefined,
-          { id: speakerActorId, name: name ?? "Someone here", text },
+          {
+            id: speakerActorId,
+            name: name ?? "Someone here",
+            text,
+            ...(speech.sources && { sources: speech.sources }),
+          },
         );
         continue;
       }
@@ -974,23 +1111,112 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (event.type === VISITOR_COMMONS) {
-      // An ending is told aloud where its game was played; its own players hear it like anyone there.
-      const ending = gameEndingOf(event.payload);
-      if (!ending?.spaces.includes(spaceId)) continue;
-      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
-      await emit(event.partitionSequence, event, "game", {
+    const contact =
+      kernelEvent?.type === "elements.changed"
+        ? kernelEvent.payload.changes
+        : event.type === VISITOR_COMMONS
+          ? heldToHeat(event.payload)
+          : undefined;
+    if (contact !== undefined) {
+      const impression = elementImpressions(at, policy, contact, {
+        map: visitors,
+        observerId,
+        spaceId,
+        senses: await bodySensesOf(),
+        dark: !!dark,
+      }).get(observerId);
+      if (!impression) continue;
+      const { modality, detailLevel, reasonCode, cues, waterLevels } = impression;
+      const words = [
+        ...cues.map((cue) => elementDescriptions[cue]),
+        ...waterLevels.map((reading) => reading.description),
+      ].join(" ");
+      await emit(event.partitionSequence, event, modality, {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
+        modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        resolverVersion: RESOLVER_VERSION,
+        reasonCode,
+        detailLevel,
+        ...(waterLevels.length && { waterLevels }),
+        description:
+          detailLevel === "full"
+            ? words.length <= 4096
+              ? words
+              : "The water is at level " + waterLevels[0]!.level + "."
+            : describePerception(visitors, {
+                type: event.type,
+                modality,
+                spaceId,
+                detailLevel,
+              }),
+      });
+      continue;
+    }
+    if (event.type === VISITOR_COMMONS) {
+      // An ending is told aloud where its game was played; its own players hear it like anyone there.
+      const ending = gameEndingOf(event.payload);
+      const clash = clashOf(event.payload);
+      const description =
+        clash?.spaceId === spaceId
+          ? clash.says
+          : ending?.spaces.includes(spaceId)
+            ? ending.says
+            : undefined;
+      if (!description) continue;
+      // A clash can also be seen where the sound does not reach.
+      const heard = !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound");
+      if (
+        !heard &&
+        (!clash || dark || !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+      )
+        continue;
+      await emit(event.partitionSequence, event, clash ? "clash" : "game", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: clash ? "visitor-clash@1" : "visitor-game@1",
         reasonCode: "space-contents",
-        modality: "sound",
+        modality: heard ? "sound" : "sight",
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: ending.says,
+        description,
       });
+      continue;
+    }
+    if (event.type === VISITOR_HOLDING) {
+      const told = describeHolding(event.payload, identity, spaceId, visitors);
+      // A shared guest is told of their own act by its answer.
+      if (!told || (told.own && request.after !== undefined)) continue;
+      // Whoever is dealt, shown or passed a piece has it in hand, whatever the light.
+      if (!told.alone) {
+        if (dark && told.modality === "sight") continue;
+        if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, told.modality)) continue;
+      }
+      await emit(
+        event.partitionSequence,
+        event,
+        told.alone ? HOLDING_ALONE : HOLDING,
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-holding@1",
+          reasonCode: told.alone ? "direct-target" : "space-contents",
+          modality: told.modality,
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: told.text,
+        },
+        undefined,
+        undefined,
+        told.people,
+      );
       continue;
     }
     if (event.type === VISITOR_MEDIA) {
@@ -1123,6 +1349,22 @@ export async function readScenePerceptions(
       if (ownVisit) {
         if (decodeVisitorTransition(event).kind === "joined")
           request.guestEvidence?.joined(event.partitionSequence);
+        if (request.notebook) {
+          // As their own look tells it, which knows what a body in this world senses.
+          const policy = visitors && { ...visitors, bodySenses: await bodySensesOf() };
+          const map =
+            policy && commonsVisitorMap(policy, at.commons, personaId, at.simulationTime, spaceId);
+          const held = await holdingsIn(at);
+          const room = describeRoom(
+            at,
+            spaceId,
+            map && (await withGameWritings(client, authorization, scope, map, spaceId)),
+            held,
+            undefined,
+            visitor,
+          );
+          if (room) request.notebook.arrived(event, room, await sees());
+        }
       } else if (
         (request.after !== undefined || request.onVisibleTransition) &&
         event.attribution.personaId &&
@@ -1194,10 +1436,43 @@ export async function readScenePerceptions(
       });
       continue;
     }
+    if (request.notebook && visitors && kernelEvent?.type === "order.reported") {
+      // Whoever gave the order hears it from whoever brings it, or reads it in a letter.
+      const { orderId } = kernelEvent.payload;
+      const order = at.orders?.find((one) => one.orderId === orderId);
+      if (order?.personaId !== personaId) continue;
+      const { characterId, carrierId, word } = order;
+      const tellerId = word === "letter" ? characterId : carrierId;
+      const name = visitors.entities.find(({ id }) => id === tellerId)?.name ?? "Someone here";
+      const text = orderReport(visitors, order);
+      await emit(
+        event.partitionSequence,
+        event,
+        "order",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "order@1",
+          reasonCode: "direct-target",
+          modality: "social",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: text,
+          actorId: tellerId,
+        },
+        undefined,
+        { id: tellerId, name, text },
+        [characterHolder(carrierId), characterHolder(characterId)],
+      );
+      continue;
+    }
     if (isTogether(kernelEvent)) {
       // A guest's answer to its own act already tells it what came of it.
       if (
         request.after !== undefined &&
+        !request.notebook &&
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId
@@ -1219,7 +1494,7 @@ export async function readScenePerceptions(
         here: (id) => at.entities.some((one) => one.objectId === id && one.spaceId === spaceId),
       });
       if (!line) continue;
-      const { text, modality } = line;
+      const { text, modality, people } = line;
       const bears =
         "bearers" in kernelEvent.payload &&
         kernelEvent.payload.bearers.some(
@@ -1234,18 +1509,51 @@ export async function readScenePerceptions(
         continue;
       const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
       const targetId = objectId && (map ? shown(objectId)?.id : objectId);
-      await emit(event.partitionSequence, event, "together", {
+      await emit(
+        event.partitionSequence,
+        event,
+        "together",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "together@1",
+          reasonCode: modality === "social" ? "direct-target" : "space-contents",
+          modality,
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: text,
+          ...(targetId && { targetId }),
+        },
+        undefined,
+        undefined,
+        people,
+      );
+      continue;
+    }
+    if (kernelEvent?.type === "trade.lapsed") {
+      const map = visitors ?? visitor?.policy;
+      const behavior = behaviorPolicyOf(resources.map(({ value }) => value));
+      const description = describeTradeLapse(kernelEvent.payload, personaId, (side) =>
+        tradeSideWords(side, behavior, (id) => {
+          const item = map?.entities.find((one) => one.id === id);
+          const shown = item && visitorItem(map!, visitor, item, true);
+          return shown && ("article" in shown ? `${shown.article} ${shown.name}` : shown.name);
+        }),
+      );
+      if (description === undefined) continue;
+      await emit(event.partitionSequence, event, "trade", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
-        resolverVersion: "together@1",
-        reasonCode: modality === "social" ? "direct-target" : "space-contents",
-        modality,
+        resolverVersion: "trade-lapse@1",
+        reasonCode: "direct-target",
+        modality: "social",
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: text,
-        ...(targetId && { targetId }),
+        description,
       });
       continue;
     }
@@ -1301,13 +1609,35 @@ export async function readScenePerceptions(
       if (!act || own) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
-      const heard = resolveAnchoredPerception(
-        at,
-        { eventId, commandId, targetId, spaceId: actedAt },
-        policy,
-        anchor,
-        visitor,
+      const { notice } = act;
+      const prior = notice && beforeDamage(at, notice);
+      const sides =
+        notice && prior
+          ? [
+              ...(notice.change.to !== "fallen" || notice.origin !== actedAt
+                ? [{ state: prior, room: notice.origin, lit: notice.originLit }]
+                : []),
+              ...(notice.change.to === "fallen"
+                ? [{ state: at, room: actedAt, lit: notice.lit }]
+                : []),
+            ]
+          : [{ state: at, room: actedAt, lit: false }];
+      const sight = notice && (await sees());
+      const candidates = sides.flatMap(({ state, room, lit }) =>
+        (["sight", "sound"] as const).flatMap((modality) => {
+          if (modality === "sight" && !(sight && lit)) return [];
+          const result = resolveAnchoredPerception(
+            state,
+            { eventId, commandId, targetId, spaceId: room, modality },
+            policy,
+            anchor,
+            // Anonymous damage sight uses the recorded light, not the room after the fall.
+            modality === "sight" ? undefined : visitor,
+          );
+          return result ? [result] : [];
+        }),
       );
+      const heard = candidates.find((item) => item.detailLevel === "full") ?? candidates[0];
       const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
       if (!heard || !reasonCode) continue;
       const { modality, detailLevel, simulationTime, resolverVersion } = heard;
@@ -1323,9 +1653,13 @@ export async function readScenePerceptions(
         reasonCode,
         detailLevel,
         description:
-          detailLevel === "full"
-            ? captions.sound
-            : describePerception(visitors, { ...heard, type: event.type }),
+          modality === "sight" && notice
+            ? notice.change.to === "fallen"
+              ? "Something falls."
+              : "Something breaks."
+            : detailLevel === "full"
+              ? captions.sound
+              : describePerception(visitors, { ...heard, type: event.type }),
       });
       continue;
     }
@@ -1374,7 +1708,7 @@ export async function readScenePerceptions(
     if (added.length) {
       // The caption gives way to the words said and to what came of the event.
       const suffix = ` ${added.join(" ")}`;
-      const available = 4096 - suffix.length;
+      const available = CAPTION_LIMIT - suffix.length;
       if (description.length > available)
         description = `${description
           .slice(0, available - 1)
@@ -1390,6 +1724,6 @@ export async function readScenePerceptions(
       ...(sensed.targetId === undefined ? {} : { targetId: sensed.targetId }),
     });
   }
-  await hearThrough(head);
+  await hearThrough(last);
   return finish();
 }

@@ -10,10 +10,12 @@ import {
   isVisitorSoundKind,
   perceiveVisitorSpeech,
   type SpeechSource,
+  screenedByCover,
   VISITOR_SOUNDS,
   type VisitorSoundKind,
   visitorDark,
   visitorSoundReach,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -44,6 +46,7 @@ interface Sound {
 
 /** A sound as the journal holds it: who heard it was settled when it was made. */
 export interface VisitorSound extends Sound, HeardVisitorSound {
+  readonly forcing?: true;
   readonly spaceId: SpaceId;
   /** How many ways out it carried. */
   readonly carries: number;
@@ -82,12 +85,13 @@ function decodeSound(value: unknown): Sound | undefined {
 export function decodeVisitorSound(event: unknown): VisitorSound {
   const { payload, payloadHash } = (event ?? {}) as { payload?: unknown; payloadHash?: unknown };
   if (isRecord(payload) && computePayloadHash(payload) === payloadHash) {
-    const { spaceId, carries, lengthMs, witnesses, saw, faint, ...rest } = payload;
+    const { spaceId, carries, lengthMs, witnesses, saw, faint, forcing, ...rest } = payload;
     const sound = decodeSound(rest);
     if (sound && Number.isSafeInteger(carries) && Number.isSafeInteger(lengthMs))
       if (Array.isArray(faint) && faint.every(isRecord))
         return {
           ...sound,
+          ...(forcing === true && { forcing }),
           spaceId: decodeOpaqueId(spaceId, "SpaceId"),
           carries: carries as number,
           lengthMs: lengthMs as number,
@@ -259,7 +263,9 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         state,
         spaceId,
         personaId,
-        dark: visitorDark(policy, spaceId, state, act.senses),
+        dark:
+          visitorDark(policy, spaceId, state, act.senses) ||
+          screenedByCover(state, spaceId, visitorsOf(state).body(act)?.coverId),
         map: policy,
         perceivers: act.perception?.policy,
       }),
@@ -270,7 +276,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         ? keepExchanges(act, at.characterId)
         : undefined;
     const append = act.append(VISITOR_SOUND, recorded, kept);
-    if (kept) return act.perceiveEvents(kept.changed, append);
+    if (kept) return act.perceiveEvents(append);
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(
         state,

@@ -17,13 +17,14 @@ import {
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
+  afterSupportChange,
   frameOf,
   giftPasses,
   installedMap,
@@ -283,6 +284,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     });
   },
   reads({ payload }, { policy, anchor, personaId, world }) {
+    if (world.structure) return;
     const named = textsIn(payload);
     const exit = isRecord(payload.action) && payload.action.exit;
     if (typeof exit !== "string" || anchor === undefined) return { named };
@@ -308,7 +310,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
-    if (!decided.ok) return refused(decided);
+    if (!decided.ok) return answeredNo(act, asked.characterId, decided);
     if (decided.outcome === "later") {
       const promise: WorldPromise = {
         promiseId: commandId,
@@ -359,7 +361,13 @@ export const askingFamily: VisitorFamily<"asking"> = {
         },
       });
     }
-    const next = createWorldState({ ...decided.state, revision: state.revision + 1n });
+    const result = afterSupportChange(
+      act,
+      decided.state,
+      decided.outcome === "used" ? act.current.possessions : decided.possessions,
+    );
+    if (!result.ok) return refused(result);
+    const next = createWorldState({ ...result.state, revision: state.revision + 1n });
     const person = characterHolder(characterId);
     const stamp = {
       asked: characterId,
@@ -375,13 +383,14 @@ export const askingFamily: VisitorFamily<"asking"> = {
         {
           settlement: { ...settling(act), action: { kind: "ask", after: next } },
           changed: next,
+          notices: result.notices,
           receipt: {
             ...receipt,
             ...(decided.transition.lost && { lost: decided.transition.lost }),
           },
         },
       );
-      return perceivingUse(act, append, next);
+      return result.notices.length ? act.perceiveEvents(append) : perceivingUse(act, append, next);
     }
     const { action, possessions } = decided;
     const evidence = {
@@ -420,6 +429,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const doing = named.asked.kind === "take" ? worked(act, person) : act;
     const append = doing.append(VISITOR_TRANSITION, null, {
       ...settled,
+      notices: result.notices,
       ...(action.kind === "crossSpace" &&
         endExchanges(act, settled.movement.next, {
           gone: settled.movement.payload.objectIds,
@@ -428,6 +438,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
       settlement: { ...settling(act), action: { kind: "ask", after: settled.movement.next } },
       receipt,
     });
-    return perceivingActs(act, append, settled.movement.next);
+    return result.notices.length
+      ? act.perceiveEvents(append)
+      : perceivingActs(act, append, settled.movement.next);
   },
 };

@@ -65,6 +65,21 @@ an out-of-envelope measurement, which stays reportable.
 
 [word-budget]: # (132)
 
+## Private holdings
+
+`ReadHoldings` accepts `{ schemaVersion: 1 }` in the same command envelope and requires
+the world's owner (role `owner`, never an actor or system identity) with `runtime:world-inspect` and the
+`operator_evidence` ceiling. Its result's `value.holdings` lists every deck of
+[private holdings](../../packages/domain/docs/private-holdings.md) with its hands and pile, by piece
+`id` and `name`. It settles no game or hand, commits one `HoldingsRead` event naming who read
+them, and works while the world is paused. The receipt keeps the revision read, never the holdings.
+
+Every request, a repeated one too, is authorized before any stored answer is looked up; a refusal is not
+stored. A repeat reads the holdings afresh and commits its own `HoldingsRead` under a new
+command ID; the answer has that reading's revision and event.
+
+[word-budget]: # (127)
+
 ## Timeline clock controls
 
 These use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
@@ -344,3 +359,19 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
 [word-budget]: # (173)
+
+## A player's time in a running town
+
+A timed visitor act takes effect at its start. Its committed answer and shared play outcome
+give `nextFreeAt` in decimal simulation milliseconds. Talk takes no time and reports any
+remaining busy end. Reads and talk bypass the queue.
+
+The space owner orders outstanding timed calls per player, up to a burst of 100. Further
+calls get the mailbox's retry response. Each start checks the previous end against earned
+world time under the command lock. The clock records busy ends with the act. After a
+disconnect, retry the same command ID to recover its answer or submit it again.
+
+Watering, harvesting, clearing, planting, filling and trading take the resident work turn
+where declared. Reading takes no time. Other acts use [visitor lengths](time-with-play.md#what-an-act-takes).
+
+[word-budget]: # (130)

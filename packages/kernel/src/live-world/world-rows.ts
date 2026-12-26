@@ -387,6 +387,8 @@ export interface PlaceSeeds {
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
    */
   readonly timed?: true;
+  /** A visitor can notice exposed flames outside their own room. */
+  readonly flames?: true;
   /** Component ids: the things that hold them are read as `things` are. */
   readonly components?: readonly string[];
   /** Asset binding ids: the things they bind are read as `referenced` are. */
@@ -832,12 +834,16 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "plot.seeds-gathered",
   "trade.offered",
   "trade.settled",
+  "trade.lapsed",
   "trade.declined",
   "trade.withdrawn",
   "process.command-attempted",
   "confrontation.started",
   "confrontation.opened",
   "confrontation.resolved",
+  "pursuit.found",
+  "pursuit.lost",
+  "pursuit.tracked",
   "order.given",
   "order.moved",
   "order.told",
@@ -959,6 +965,23 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
+  // What a settlement moves by hand it names itself; everything else of an offer is in the header.
+  if (event.type === "trade.settled" && event.payload.moves !== undefined) {
+    const { changes, hands } = event.payload.moves;
+    return {
+      things: ids([
+        ...hands.map(({ objectId }) => objectId),
+        ...changes.flatMap(({ payload: moved }) =>
+          "fromObjectId" in moved
+            ? [moved.fromObjectId, "toObjectId" in moved && moved.toObjectId]
+            : [],
+        ),
+      ]),
+      // A visitor stops wearing what they hand over.
+      personas: ids([payload.offererPersonaId]),
+      referenced,
+    };
+  }
   // Whoever carries an order goes with all they hold too; a thing they put down is inside them.
   if (event.type.startsWith("order."))
     return {
@@ -1189,8 +1212,12 @@ export class LiveWorld implements LiveRows<WorldState> {
    * Changes fields of the state that belong to no thing, which their owner has validated, after an act
    * and beside it. Writes the header row alone.
    */
-  amend(fields: Pick<WorldState, "games" | "revision" | "simulationTime">): void {
-    this.#onHeader(() => fields);
+  amend(
+    fields: Partial<Pick<WorldState, "games" | "revision" | "simulationTime">> & {
+      readonly privateHoldings?: WorldState["privateHoldings"] | undefined;
+    },
+  ): void {
+    this.#onHeader(() => fields as Partial<WorldState>);
   }
 
   /** Changes the header row's own fields, reading and writing that row alone. */
@@ -1200,10 +1227,15 @@ export class LiveWorld implements LiveRows<WorldState> {
       const held = decodeHeader(transaction.read(WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
       const header: WorldHeader = Object.freeze({
         ...held,
-        state: Object.freeze({
-          ...held.state,
-          ...change(held.state as unknown as WorldState),
-        }),
+        // A field changed to nothing is gone, as from a state put together without it.
+        state: Object.freeze(
+          Object.fromEntries(
+            Object.entries({
+              ...held.state,
+              ...change(held.state as unknown as WorldState),
+            }).filter(([, value]) => value !== undefined),
+          ),
+        ) as typeof held.state,
       });
       transaction.write(WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header);
       return this.#staged(transaction, StateVersion.under(header)).commit();
@@ -1293,11 +1325,12 @@ export class LiveWorld implements LiveRows<WorldState> {
   }
 
   /**
-   * Applies one journaled event. `time.advanced` reads and writes the header alone. One that reads
+   * Applies one journaled event. Without player vitals, `time.advanced` needs only the header. An event that reads
    * only the header and the things it names (`REPLAYED_ON_A_PLACE`) runs on their place and writes
    * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
   replay(event: WorldEvent): RowAccessReport {
+    if (event.playerVitals) return this.adopt(reduceWorldEvent(this.state, event));
     if (event.type === "time.advanced")
       return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))
@@ -1483,8 +1516,28 @@ export class LiveWorld implements LiveRows<WorldState> {
     // portal (the sides of a guarded anchor graph), wherever they are.
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
+    const elements = (header.state as Partial<WorldState>).elements;
+    if (seeds.flames && !seeds.timed) {
+      if (elements?.fire)
+        for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
+    }
+    const pursued = new Set<string>();
     if (seeds.timed === true) {
-      for (const fuel of (header.state as Partial<WorldState>).elements?.fuels ?? []) want(fuel.id);
+      for (const trail of (header.state as Partial<WorldState>).pursuits ?? []) {
+        if (trail.nextAt === null) continue;
+        want(trail.objectId);
+        pursued.add(trail.personaId);
+        for (const body of this.visitors.using(trail.personaId))
+          if (body.coverId) want(body.coverId);
+      }
+      if (pursued.size) {
+        for (const { objectId } of this.visitors.held()) want(objectId);
+        for (const id of this.visitors.burning()) want(id);
+      }
+      for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
+      // A lamp can reveal floodwater even when no actor is due to decide there.
+      if (elements?.waters || elements?.water.length)
+        for (const id of this.#indexes.keys("burning", "burning")) want(id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())
         if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")
@@ -1525,7 +1578,7 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const key of this.#indexes.keys("dead", "dead"))
           rows.set(key, transaction.read(collection.table, key));
       else if (collection.of === "persona")
-        for (const persona of seeds.personas ?? [])
+        for (const persona of [...(seeds.personas ?? []), ...pursued])
           for (const key of this.#indexes.keys("persona", persona))
             rows.set(key, transaction.read(collection.table, key));
       else

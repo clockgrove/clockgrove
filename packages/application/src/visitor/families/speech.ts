@@ -1,5 +1,6 @@
 import {
   ContractDecodeError,
+  decodeJournaledSources,
   decodeOpaqueId,
   type ObjectId,
   type WorldPersonaId,
@@ -83,13 +84,19 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
   const { kind, text } = payload;
   if ((kind === "say" || kind === "emote") && Object.keys(payload).length === 4)
     return { kind, text, spaceId, witnesses };
-  if (kind === "say" && "speakerActorId" in payload && Object.keys(payload).length === 5)
+  const sourced = "sources" in payload;
+  if (
+    kind === "say" &&
+    "speakerActorId" in payload &&
+    Object.keys(payload).length === (sourced ? 6 : 5)
+  )
     return {
       kind,
       text,
       spaceId,
       witnesses,
       speakerActorId: decodeOpaqueId(payload.speakerActorId, "ObjectId"),
+      ...(sourced && { sources: decodeJournaledSources(payload.sources) }),
     };
   const unheard = "recipientUnheard" in payload;
   if (
@@ -148,9 +155,10 @@ export const speechFamily: VisitorFamily<"speech"> = {
     const whispers = kind === "whisper";
     const answers = type === VISITOR_ANSWER;
     const addresses = type === "visitor.say" && "actorId" in payload;
+    const sourced = answers && "sources" in payload;
     if (
       !validSpeechText(text) ||
-      Object.keys(payload).length !== (whispers || answers || addresses ? 3 : 2)
+      Object.keys(payload).length !== (whispers || answers || addresses ? 3 : 2) + Number(sourced)
     )
       return undefined;
     const speech: Speech = {
@@ -158,6 +166,9 @@ export const speechFamily: VisitorFamily<"speech"> = {
       text,
       ...(whispers ? speechRecipient(payload.recipient) : {}),
       ...(answers && { speakerActorId: decodeOpaqueId(payload.actorId, "ObjectId") }),
+      ...(sourced && {
+        sources: decodeJournaledSources(payload.sources, "command.payload.sources"),
+      }),
     };
     return joined({
       speech,
@@ -222,7 +233,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
       { ...witnessed, ...(recipient !== undefined ? presentRecipient : {}) },
       kept,
     );
-    if (kept) return act.perceiveEvents(kept.changed, append);
+    if (kept) return act.perceiveEvents(append);
     if (witnessed.kind === "whisper" && character === undefined) return append;
     return perceivedSpeech(act, witnessed, append);
   },

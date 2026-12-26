@@ -23,6 +23,7 @@ export * from "./postgres-approved-effects.js";
 export * from "./postgres-artifacts.js";
 export * from "./postgres-authoring-workflows.js";
 export * from "./postgres-branch-inspection-schedule.js";
+export { readUtilityInput } from "./postgres-capture-chain.js";
 export * from "./postgres-catch-up-workflows.js";
 export * from "./postgres-changeset-applications.js";
 export * from "./postgres-clock-admissions.js";
@@ -56,6 +57,7 @@ export * from "./postgres-moderation-retention.js";
 export * from "./postgres-moderation-review.js";
 export * from "./postgres-moderation-sanctions.js";
 export * from "./postgres-moderation-shadow.js";
+export * from "./postgres-notebook.js";
 export * from "./postgres-object-history.js";
 export * from "./postgres-owner-placements.js";
 export * from "./postgres-partition-cognition.js";
@@ -81,6 +83,7 @@ export * from "./postgres-runs.js";
 export * from "./postgres-runtime-operations.js";
 export * from "./postgres-schedules.js";
 export * from "./postgres-snapshots.js";
+export { MAX_STATEMENT_BYTES } from "./postgres-statement-parts.js";
 export * from "./postgres-summary-events.js";
 export * from "./postgres-timeline-branches.js";
 export * from "./postgres-timeline-forks.js";
@@ -114,8 +117,8 @@ export {
   sweepForgottenMedia,
   type VisitorHeard,
   visitorBrought,
+  visitorEvidenceEvents,
   visitorHeard,
-  visitorSenseEvents,
   visitorWitnessed,
   withdrawnThings,
 } from "./postgres-visitors.js";

@@ -7,7 +7,7 @@ import {
 import { compareUtf16 } from "@clockgrove/domain";
 import { worldRegistryIdentity } from "@clockgrove/kernel";
 import { CLOCK_POLICY_CHANGED } from "./timeline-clock.js";
-import { VISITOR_HEARING, VISITOR_SENSE } from "./visitor/events.js";
+import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
 import { VISITOR_EVENT_TYPES } from "./visitor/registered.js";
 
 export const WORLD_GENESIS_CREATED = "WorldGenesisCreated";
@@ -15,6 +15,8 @@ export const WORLD_SEED_COMMAND_APPLIED = "WorldSeedCommandApplied";
 export const WORLD_PROJECTION_VERIFIED = "WorldProjectionVerified";
 export const WORLD_READY = "WorldReady";
 export const RULE_CONTROL_CHANGED = "RuleControlChanged";
+/** The world's owner read what its visitors hold unseen; the event says who and when, never what. */
+export const HOLDINGS_READ = "HoldingsRead";
 export const RUNTIME_NO_OP_ACCEPTED = "RuntimeNoOpAccepted";
 export const DECISION_SHADOW_RECORDED = "DecisionShadowRecorded";
 
@@ -47,6 +49,7 @@ export const JOURNAL_EVENT_REGISTRY = createEventTypeRegistry([
     "ModerationShadowRecorded",
     CLOCK_POLICY_CHANGED,
     RULE_CONTROL_CHANGED,
+    HOLDINGS_READ,
     ...VISITOR_EVENT_TYPES,
     ...WORLD_KERNEL_EVENT_TYPES,
   ].map((type) => ({ type, schemaVersion: 2 })),
@@ -66,7 +69,10 @@ export const JOURNAL_EVENT_TYPES: readonly string[] = Object.freeze(
         .map((entry) => entry.type)
         .filter(
           (type) =>
-            !isCognitiveEventType(type) && type !== VISITOR_SENSE && type !== VISITOR_HEARING,
+            !isCognitiveEventType(type) &&
+            type !== VISITOR_SENSE &&
+            type !== VISITOR_HEARING &&
+            type !== VISITOR_HOLDING,
         ),
     ),
   ].sort(compareUtf16),

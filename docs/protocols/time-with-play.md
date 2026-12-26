@@ -30,13 +30,13 @@ world, since nobody plays in it.
 Each kind of act has a length. The defaults are the `lengths` of each
 [family of act](../../packages/kernel/docs/visitor-families.md), and a pack's
 [`actLengths`](../../packages/world-pack-sdk/docs/visitors.md#act-lengths-and-what-rouses-a-player)
-changes them, except for talk, [orders](../../packages/kernel/docs/orders.md), sounds, showing, listening, touching, looking closely at a thing and
+changes them, except for talk, [orders](../../packages/kernel/docs/orders.md), sounds, showing, listening, touching, looking closely at a thing, [private pieces](../../packages/domain/docs/private-holdings.md) and
 a game's acts, which never take time.
 
 | What | Takes |
 | --- | --- |
 | Looking around, `why`, a recap, a notebook, a hint | Nothing, and leaves nothing on the record |
-| Saying, asking, whispering, answering, sending a character on an errand, questioning or detaining one, hearing word, saying no to a lift, making a sound, showing, listening, touching, looking closely at a thing, joining, leaving, keeping or giving up a claim, starting or leaving a game | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
+| Saying, asking, whispering, answering, sending a character on an errand, questioning or detaining one, hearing word, saying no to a lift, making a sound, showing, listening, touching, looking closely at a thing, joining, leaving, keeping or giving up a claim, starting or leaving a game, showing, passing or playing a [private piece](../../packages/domain/docs/private-holdings.md) | Nothing. Whoever could perceive it does; what a close look finds stays the visitor's own |
 | Any other accepted act | Its length: by default 10 s for handling a thing or an amount, alone or together, 1 min for most, 3 min for watering, 1 h for building |
 | A try that was ruled on and changed nothing | Its length |
 | Words that became another act, or an act sent with a [test of skill](../../packages/domain/docs/games.md) | That act's length only, however the test went |
@@ -110,4 +110,5 @@ one still under way when the answers are sent. One step's calls are made one aft
 Every move of the clock is a `ClockPolicyChanged` event with the whole new policy, in the transaction
 that moved it: `reason` names the command, `simulationAnchor` is where the clock now stands, and `wait`
 is the wait under way or ended, with what roused the player. The last one is the clock. Wall time is in
-none of the arithmetic.
+none of the arithmetic. An act's own is `<commandId>:event:clock`, so its number says nothing of the
+private events before it.

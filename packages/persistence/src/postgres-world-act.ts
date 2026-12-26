@@ -26,7 +26,8 @@ export interface WorldActQuestion {
   readonly correlationId?: RuntimeAuthorizationContext["correlationId"];
   /** The caller's external identity: with it, `standing` is answered (issue 1970). */
   readonly externalIdentityId?: string;
-  readonly commandId: CommandId;
+  /** Absent, no receipt is looked up: the act's own answer waits until its caller is authorized. */
+  readonly commandId?: CommandId;
   /** The act's accepted bytes: only a receipt that decided exactly these is answered. */
   readonly commandBytes?: Uint8Array;
   /** A command this one needs committed first (a refund's grant): its receipt is answered too. */
@@ -102,7 +103,7 @@ export async function askForWorldAct<TResult>(
       scope.spaceId,
       principalId,
       question.externalIdentityId ?? null,
-      commandId,
+      commandId ?? null,
       question.commandBytes ?? null,
       question.neededCommandId ?? null,
       question.correlationId ?? null,
@@ -217,7 +218,8 @@ async function askApart<TResult>(
   };
   const needed =
     neededCommandId === undefined ? undefined : await receiptOfCommand(neededCommandId);
-  const receipt = await receiptOfCommand(commandId, question.commandBytes);
+  const receipt =
+    commandId === undefined ? undefined : await receiptOfCommand(commandId, question.commandBytes);
   const decided = receipt !== undefined && "outcome" in receipt;
   return {
     tenantMember,

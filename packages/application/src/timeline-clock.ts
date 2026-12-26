@@ -333,7 +333,7 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     ("wait" in value && !("time" in value)) ||
     ("reports" in value && !("time" in value)) ||
     ("skip" in value && !("time" in value)) ||
-    ("shared" in value && (!("time" in value) || "wait" in value)) ||
+    ("shared" in value && "wait" in value) ||
     !("version" in value) ||
     typeof value.version !== "bigint" ||
     value.version < 0n ||
@@ -386,7 +386,12 @@ export function decodeTimelineClockPolicy(value: unknown): TimelineClockPolicy {
     ...("reports" in value ? { reports: decodeReports(value.reports) } : {}),
     ...("skip" in value ? { skip: decodeSkip(value.skip, value.simulationAnchor) } : {}),
     ...("shared" in value
-      ? { shared: decodeSharedTime(value.shared, value.simulationAnchor) }
+      ? {
+          shared: decodeSharedTime(
+            value.shared,
+            "time" in value ? value.simulationAnchor : undefined,
+          ),
+        }
       : {}),
     ...("wait" in value ? { wait: decodeClockWait(value.wait) } : {}),
   };
@@ -621,6 +626,7 @@ export function transitionTimelineClockPolicy(
   const { pace: _pace, slowed: _slowed, shared: _closed, ...held } = policy;
   const next: TimelineClockPolicy = {
     ...held,
+    ...(policy.time !== "play" && policy.shared && { shared: policy.shared }),
     version: policy.version + 1n,
     running:
       command.type === "ResumeWorld" ||

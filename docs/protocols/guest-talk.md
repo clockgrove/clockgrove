@@ -4,7 +4,8 @@
 talk with a resident aloud. Its words are an ordinary `visitor.say`, under the same moderation and
 personal-details checks. The resident then takes one Talk turn in a session it shares with that
 guest alone. Its answer is journaled as `VisitorSpeech` with `speakerActorId`, so whoever could hear
-either line perceives it, and residents remember it. The resident
+either line perceives it, and residents remember it. Its `sources` are
+those said aloud. The resident
 [stays](../../packages/kernel/docs/characters.md#exchanges) until the talk is done. Only this route submits that `visitor.answer`.
 
 The resident is told that anyone near can hear. An `x-correlation-id` not in the
@@ -26,6 +27,9 @@ Past a usage budget, with models off or on any other refusal, `reply.text` is th
 [`unavailable`](../../packages/world-pack-sdk/docs/visitors.md) line and the guest is told no cause.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
+Words that raise a subject the resident's pack [declares and it knows of](../../packages/kernel/docs/stances.md)
+get its author's line, models on or off.
+
 A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines,
 and by where it was heard. This holds for a member's Talk too.
 
@@ -38,4 +42,4 @@ the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed
 visitor a description that names the resident. A member's Talk stays
 [private](conversations.md#talk-and-say).
 
-[word-budget]: # (380)
+[word-budget]: # (385)

@@ -12,12 +12,13 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`, the private world's.
+the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
 | `start` | `key`, `entry?`, `time?` | `world` (its scope), `as`, `entry`, `invitation` |
 | `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
+| `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?` | `ok` |
 
@@ -32,6 +33,21 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
 doesn't say why, or `not-yours`.
+
+## Leaving a writing
+
+After a [declared ending](../../packages/world-pack-sdk/docs/visitors.md#games), offer the
+player a choice. To decline, send nothing. To share with strangers, post the finished game's
+instance id (such as `game-1`) and the player's words, even if the ending stopped the clock.
+Only the first consenting participant can leave a writing. The usual visitor writing screens,
+moderator queue and mute apply. A paused or read-only town or private world refuses publication. A missing offer, an ineligible writer, a second submission or
+text beyond the offer's limit gets 409 `writing-refused`.
+
+A new private world records the most recent writings for each ending from its town and pack
+content hash, oldest first. Visitor looks and scene descriptions show them in the declared
+space. Each birth stores the words and destination until that world expires. Expiry of the
+source removes the writing from future births. Reopening a receiving world or replaying an
+arrival still shows the original selection.
 
 ## Over `/mcp`
 
@@ -86,3 +102,17 @@ These are set for the town and hold in every world started from it:
 - A town that is [paused or restricted](usage.md#world-modes) is so in its private worlds. One of them
   may also have a mode alone; then what either mode refuses is refused.
 - Moderation terms are copied when a world starts and whenever the town's change.
+
+## Before arrival
+
+When the installed pack has an [opening run](kept-worlds.md), the owner's journal window
+containing `WorldGenesisCreated` includes `opening` beside the events. Each source has the
+same world-specific event ID that characters remember, a time, kernel call and event type.
+Rule effects include the recorded firing's command, rule and trigger. These sources have
+no player journal sequence.
+
+Use that birth command or an opening event ID with Why. The receipt is the private birth's.
+The additional history requires `runtime:world-inspect` and `operator_evidence` alongside
+ordinary scene access. The causal inspector also accepts the source event ID. Character research gets only public Why for the birth, even when the speaker can inspect the opening.
+Flashback, visitor perceptions and guest reads begin at arrival. A visitor can ask a witness in Talk
+under that character's ordinary recall and disclosure policy.

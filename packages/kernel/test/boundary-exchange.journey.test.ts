@@ -295,6 +295,7 @@ it("exports and trades away a third's goods only with their yes", async () => {
           ...{ tradeId: "swap", actorId: "subject", toActorId: "peer", receiveObjectId: "jug" },
           give: { objectId: "sack", kind: "food", quantity: 1 },
           want: { objectId: "can", kind: "water", quantity: 1 },
+          deadline: 1n << 40n,
         },
       ],
       entities: plain.state.entities.map((entity) =>
