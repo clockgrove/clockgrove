@@ -50,13 +50,13 @@ it("follows, searches and waits only while allowed, and records what roused the 
     await submit("down", "south", null, bo);
     expect((await facts()).slice(1)).toEqual([
       ["VisitorTransition", "reader", "walk:event:0", "beacon.gallery", null],
-      ["visitor.standing", "reader", "walk:event:0", null, "Footsteps south."],
+      ["VisitorTransition", "reader", "walk:event:0", "beacon.hall", null],
     ]);
     await stand("search", { kind: "task", task: "listen" });
     await advance("first", 1000n);
     await advance("second", 2000n);
     expect((await facts()).slice(3)).toEqual(
-      Array(2).fill(["VisitorSpeech", "reader", "search:event:0", "beacon.gallery", null]),
+      Array(2).fill(["VisitorSpeech", "reader", "search:event:0", "beacon.hall", null]),
     );
     await stand("rest", { kind: "until", time: "4000" });
     await advance("early", 3000n);
@@ -69,12 +69,11 @@ it("follows, searches and waits only while allowed, and records what roused the 
       null,
       "The time you waited for has come.",
     ]);
-    await submit("back", "north", null, bo);
     await stand("again", follow);
     await sql(
       "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",
     );
-    await submit("higher", "up", null, bo);
+    await submit("higher", "north", null, bo);
     expect((await facts()).slice(6)).toEqual([
       ["visitor.standing", "reader", "again:event:0", null, "You can no longer act here."],
     ]);
@@ -92,4 +91,14 @@ it("follows, searches and waits only while allowed, and records what roused the 
       expect(replay.mismatches).toEqual([]);
     });
   });
+});
+
+it("ends before the next search on a pack's rousing event",async()=>{
+ await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
+ const {submit,sql,identity}=await visitorFixture(fixture,"standing");
+ await submit("join");
+ await submit("watch",{instruction:{kind:"task",task:"touch"}},null,identity,"visitor.stand");
+ await submit("tick",{targetTime:1000n,maxInputs:64,maxEvents:256},null,identity,"world.advance");
+ expect((await sql("SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='watch:event:0'")).trim()).toBe("The hour strikes.");
+ });
 });

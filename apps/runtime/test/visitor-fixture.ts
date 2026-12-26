@@ -326,7 +326,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const bytes = encodeResource({
       ...visitors,
-      rousing: [{ event: "VisitorTransition", when: { exit: "south" }, text: "Footsteps south." }],
+      rousing: [{ event: "time.advanced", text: "The hour strikes." }],
     });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =

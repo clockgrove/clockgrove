@@ -2,7 +2,6 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   borneBy,
   personaHolder,
-  type VisitorBody,
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
