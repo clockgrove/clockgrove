@@ -5,6 +5,7 @@ import {
   visitorKey,
 } from "@clockgrove/domain";
 import { visitorsOf, withBody } from "@clockgrove/kernel";
+import { computePayloadHash } from "../../journal-verification.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
@@ -27,6 +28,7 @@ export const standingFamily: VisitorFamily<"standing"> = {
   },
   offers: () => [],
   run(act, { instruction }) {
+    let leader: string | undefined;
     if (instruction.kind === "follow") {
       const here = act.locked.visitorListeners?.filter(
         (v) =>
@@ -36,6 +38,8 @@ export const standingFamily: VisitorFamily<"standing"> = {
       );
       if (here?.length !== 1)
         return refused({ code: "policy-denied", reason: "Name one other player here." });
+      // Bind a shared persona to the particular player here, without publishing their membership.
+      leader = computePayloadHash(visitorKey(here[0]!));
     }
     if (instruction.kind === "until" && BigInt(instruction.time) <= act.state.simulationTime)
       return refused({ code: "policy-denied", reason: "Choose a time still to come." });
@@ -45,7 +49,7 @@ export const standingFamily: VisitorFamily<"standing"> = {
         "visitor.standing",
         instruction.kind === "stop"
           ? { cause, ended: "You stopped.", by: cause }
-          : { cause, instruction },
+          : { cause, instruction, ...(leader && { leader }) },
       ),
       takesNoTime: true,
     };

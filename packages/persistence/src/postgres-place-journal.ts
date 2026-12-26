@@ -620,10 +620,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         return alone();
       if (memory.embeddedCognition) return alone();
       // Recheck the memberships of standing visitors under the command lock.
-      if (
-        memory.live.visitors.all().some((body) => body.standing && "instruction" in body.standing)
-      )
-        return alone();
+      if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)

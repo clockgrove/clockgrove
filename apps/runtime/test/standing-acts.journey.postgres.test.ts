@@ -1,29 +1,46 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Visitors follow, search and wait under current membership, with replayable causes and pack interruptions.
-import { executeWorldCommand,verifyPartitionReplay } from "@clockgrove/application";
+import { executeWorldCommand, verifyPartitionReplay } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal,PostgreSqlArtifactStore, type PostgreSqlClient } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  type PostgreSqlClient,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import { advanceCommand,commandRequest,type DatabaseFixture, withClient } from "./world-fixture.js";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  withClient,
+} from "./world-fixture.js";
 
-function clock(fixture:DatabaseFixture, {provisioned,visitors}:Awaited<ReturnType<typeof visitorFixture>>){
- return async(key:string,targetTime:bigint)=>{
- const command=advanceCommand(provisioned.world,key,targetTime,null);
- const result=await withClient(fixture.environment,client=>executeWorldCommand(commandRequest(provisioned,command),{journal:new PostgreSqlWorldCommandJournal(client),behavior:{...provisioned.behavior,visitorPolicyFor:async()=>visitors.policy}}));
- expect(result.value).not.toHaveProperty("refusal");
- expect(result.outcome).toBe("committed");
- };
+function clock(
+  fixture: DatabaseFixture,
+  { provisioned, visitors }: Awaited<ReturnType<typeof visitorFixture>>,
+) {
+  return async (key: string, targetTime: bigint) => {
+    const command = advanceCommand(provisioned.world, key, targetTime, null);
+    const result = await withClient(fixture.environment, (client) =>
+      executeWorldCommand(commandRequest(provisioned, command), {
+        journal: new PostgreSqlWorldCommandJournal(client),
+        behavior: { ...provisioned.behavior, visitorPolicyFor: async () => visitors.policy },
+      }),
+    );
+    expect(result.value).not.toHaveProperty("refusal");
+    expect(result.outcome).toBe("committed");
+  };
 }
 
 it("follows, searches and waits only while allowed, and records what roused the player", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const world=await visitorFixture(fixture);
- const {sql,submit,identity,target,route,authorization}=world;
+    const world = await visitorFixture(fixture);
+    const { sql, submit, identity, target, route, authorization } = world;
     const bo = {
       principalId: decodeOpaqueId("bo", "PrincipalId"),
       worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
@@ -37,8 +54,8 @@ it("follows, searches and waits only while allowed, and records what roused the 
         "committed",
       );
     };
-    const start=BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
- const advance=(key:string,elapsed:bigint)=>clock(fixture,world)(key,start+elapsed);
+    const start = BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
+    const advance = (key: string, elapsed: bigint) => clock(fixture, world)(key, start + elapsed);
     const facts = async () =>
       JSON.parse(
         await sql(
@@ -65,7 +82,7 @@ it("follows, searches and waits only while allowed, and records what roused the 
     expect((await facts()).slice(3)).toEqual(
       Array(2).fill(["VisitorSpeech", "reader", "search:event:0", "beacon.hall", null]),
     );
-    await stand("rest", { kind: "until", time: String(start+4000n) });
+    await stand("rest", { kind: "until", time: String(start + 4000n) });
     await advance("early", 3000n);
     expect(await facts()).toHaveLength(5);
     await advance("due", 4000n);
@@ -100,13 +117,28 @@ it("follows, searches and waits only while allowed, and records what roused the 
   });
 });
 
-it("ends before the next search on a pack's rousing event",async()=>{
- await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
- const world=await visitorFixture(fixture,"standing");
- const {submit,sql,identity}=world;
- await submit("join");
- await submit("watch",{instruction:{kind:"task",task:"touch"}},null,identity,"visitor.stand");
- await clock(fixture,world)("tick",BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"))+1000n);
- expect((await sql("SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='watch:event:0'")).trim()).toBe("The hour strikes.");
- });
+it("ends before the next search on a pack's rousing event", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "standing");
+    const { submit, sql, identity } = world;
+    await submit("join");
+    await submit(
+      "watch",
+      { instruction: { kind: "task", task: "touch" } },
+      null,
+      identity,
+      "visitor.stand",
+    );
+    await clock(fixture, world)(
+      "tick",
+      BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states")) + 1000n,
+    );
+    expect(
+      (
+        await sql(
+          "SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='watch:event:0'",
+        )
+      ).trim(),
+    ).toBe("The hour strikes.");
+  });
 });

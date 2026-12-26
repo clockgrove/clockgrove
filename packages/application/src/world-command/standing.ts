@@ -1,19 +1,17 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  borneBy,
-  personaHolder,
-  visitorKey,
-  type WorldBehaviorPack,
-} from "@clockgrove/domain";
+import { borneBy, personaHolder, visitorKey, type WorldBehaviorPack } from "@clockgrove/domain";
 import { firstRousing, sensesOf, standingResponse, visitorsOf } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
+import { computePayloadHash } from "../journal-verification.js";
 import { plainValue } from "../partition-state.js";
+import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_HEARING, VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
+import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
 import { appendControl } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 import { runVisit } from "./visit.js";
@@ -47,7 +45,13 @@ export function withStanding(
   const crossings = step.events
     .filter((e) => e.type === VISITOR_TRANSITION)
     .map((e) => ({ event: e, way: decodeVisitorTransition(e) }));
-  const time = step.state.simulationTime;
+  const previous = locked.continuation?.record.standing;
+  const from = previous?.from ?? began;
+  const endings = new Map(previous?.endings.map((item) => [item.cause, item]));
+  const time = step.events.reduce(
+    (latest, event) => (event.simulationTime > latest ? event.simulationTime : latest),
+    step.state.simulationTime,
+  );
   for (const original of active) {
     const visitors = visitorsOf(after.state);
     const body = visitors.body(original);
@@ -62,11 +66,13 @@ export function withStanding(
     const { principalId, worldMembershipId, personaId, spaceId } = body;
     const key = visitorKey(body);
     const roles = locked.visitorRoles[key];
+    const boundLeader = body.standing.leader;
     const leader =
       instruction.kind === "follow" &&
       crossings.find(
         ({ event, way }) =>
           event.attribution.personaId === instruction.personaId &&
+          computePayloadHash(visitorKey(visitorOf(event.attribution))) === boundLeader &&
           way.kind === "moved" &&
           way.fromSpaceId === spaceId,
       );
@@ -82,18 +88,34 @@ export function withStanding(
         payload.worldMembershipId === worldMembershipId &&
         payload.personaId === personaId,
     );
-    const response = mark
-      ? { ended: mark.text }
-      : !roles
-        ? { ended: "You can no longer act here." }
-        : standingResponse(instruction, {
-            time,
-            elapsed: time > began,
-            arrival: !!arrival,
-            sound: !!sound,
-            ...(leader && leader.way.kind === "moved" && { exit: leader.way.exit }),
-          });
+    const response =
+      endings.get(cause) ??
+      (mark
+        ? { ended: mark.text }
+        : !roles
+          ? { ended: "You can no longer act here." }
+          : standingResponse(instruction, {
+              time,
+              elapsed: time > from,
+              arrival: !!arrival,
+              sound: !!sound,
+              ...(leader && leader.way.kind === "moved" && { exit: leader.way.exit }),
+            }));
     if (!response) continue;
+    const by =
+      endings.get(cause)?.by ??
+      mark?.event.eventId ??
+      (instruction.kind === "wait"
+        ? instruction.perception === "sound"
+          ? sound?.eventId
+          : arrival?.event.eventId
+        : undefined) ??
+      request.command.commandId;
+    // A continuation is bound to the kernel state. Settle only after its final chunk.
+    if (step.continuation) {
+      if (response.ended !== undefined) endings.set(cause, { cause, ended: response.ended, by });
+      continue;
+    }
     const attribution = {
       principalId,
       worldMembershipId,
@@ -111,14 +133,7 @@ export function withStanding(
         {
           cause,
           ended,
-          by:
-            mark?.event.eventId ??
-            (instruction.kind === "wait"
-              ? instruction.perception === "sound"
-                ? sound?.eventId
-                : arrival?.event.eventId
-              : undefined) ??
-            request.command.commandId,
+          by,
         },
         {},
         events.length,
@@ -185,6 +200,14 @@ export function withStanding(
     for (const event of result.events)
       events.push({ ...event, causationId: decodeOpaqueId(cause, "CausationId") });
   }
+  if (step.continuation)
+    return {
+      ...step,
+      continuation: encodeWorldContinuation({
+        ...decodeWorldContinuation(step.continuation),
+        standing: { from, endings: [...endings.values()] },
+      }),
+    };
   if (events.length === step.events.length) return step;
   return {
     ...step,
