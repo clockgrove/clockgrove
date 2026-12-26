@@ -130,6 +130,8 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
   expect(out.elements.things.rag?.burnt).toBe(1);
   expect(out.elements.spilled).toEqual([{ spaceId: "zone", substance: "water", amount: 3 }]);
   before = out.elements;
-  expect(advance(5000n)).toMatchObject({changes: [{kind:"put-out", objectId:"rag", by:"rain"}]});
-  expect(before.things.stick).toEqual({wetness:"soaked", heat:"charred"});
+  expect(advance(5000n)).toMatchObject({
+    changes: [{ kind: "put-out", objectId: "rag", by: "rain" }],
+  });
+  expect(before.things.stick).toEqual({ wetness: "soaked", heat: "charred" });
 });
