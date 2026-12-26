@@ -34,7 +34,8 @@ function payment(
     !active(payee) ||
     payee.movement?.status === "active" ||
     payee.spaceId !== payer.spaceId ||
-    payee.locationId !== payer.locationId || (payer.locationId===undefined && !samePose(payer,payee))
+    payee.locationId !== payer.locationId ||
+    (payer.locationId === undefined && !samePose(payer, payee))
   )
     return "payload.payeeId";
 
@@ -56,7 +57,8 @@ function payment(
       const pile = find(id);
       if (
         !pile ||
-        !active(pile) || pile.spaceId!==payer?.spaceId ||
+        !active(pile) ||
+        pile.spaceId !== payer?.spaceId ||
         pile.useCondition?.consumed ||
         pile.needs ||
         state.ecology?.plants.some((row) => row.objectId === id)
@@ -73,7 +75,8 @@ function payment(
           id === fromObjectId &&
           !pile.containment?.containerId &&
           pile.spaceId === payee?.spaceId &&
-          pile.locationId === payee?.locationId && (pile.locationId!==undefined || (payee && samePose(pile,payee)))
+          pile.locationId === payee?.locationId &&
+          (pile.locationId !== undefined || (payee && samePose(pile, payee)))
         )
       )
         return undefined;

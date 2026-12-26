@@ -3,14 +3,14 @@
 // test-claim: Sales exchange stock for money in one replayable event, wages and rent use the same accounts.
 import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import {LiveWorld} from "../src/index.js";
+import { LiveWorld } from "../src/index.js";
 import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { advanceInput, type EnvironmentWorld } from "./environment.scenario.js";
 import { shop } from "./shop.scenario.js";
 
 const sale = { purpose: "sale", quantity: 2, unitPrice: 9, stockId: "stock", receiveId: "basket" };
-function pay(world: EnvironmentWorld, terms: object, actor = "buyer",live?:LiveWorld) {
+function pay(world: EnvironmentWorld, terms: object, actor = "buyer", live?: LiveWorld) {
   const id = "payment-" + world.state.revision;
   const input = containmentInput(
     advanceInput(world, id, world.state.simulationTime),
@@ -34,7 +34,7 @@ function pay(world: EnvironmentWorld, terms: object, actor = "buyer",live?:LiveW
       attribution,
       input: { ...input.input, command: { ...input.input.command, attribution: intent } },
     } as unknown as WorldKernelInput,
-    { mode: "test",...(live && {live}) },
+    { mode: "test", ...(live && { live }) },
   );
 }
 function balances(state: WorldState) {
@@ -49,9 +49,9 @@ it("settles sales, wages and rent once and replays both sides", async () => {
     [{ purpose: "wages", quantity: 5 }, [1, 2, 7, 23]],
     [{ purpose: "rent", quantity: 7 }, [1, 2, 0, 30]],
   ] as const) {
-    const live=LiveWorld.from(world.state);
- const replayed=LiveWorld.from(world.state);
- const outcome = pay(world, terms,"buyer",live);
+    const live = LiveWorld.from(world.state);
+    const replayed = LiveWorld.from(world.state);
+    const outcome = pay(world, terms, "buyer", live);
     if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
     const { events, state, schedules } = outcome.result;
     expect(events).toMatchObject([
@@ -61,7 +61,7 @@ it("settles sales, wages and rent once and replays both sides", async () => {
       },
     ]);
     expect(events.reduce(reduceWorldEvent, world.state)).toEqual(state);
-    for(const event of events)replayed.replay(event);
+    for (const event of events) replayed.replay(event);
     expect(balances(replayed.state)).toEqual(expected);
     expect(balances(live.state)).toEqual(expected);
     expect(balances(state)).toEqual(expected);

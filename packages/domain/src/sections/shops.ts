@@ -20,7 +20,7 @@ const pricing = z
     inputId: id,
     lowAt: materialQuantitySchema,
     replacementCost: positive,
-    beliefRef: id.refine(ref=>ref.startsWith("scripted:")),
+    beliefRef: id.refine((ref) => ref.startsWith("scripted:")),
     premium: positive,
     reason: id,
   })
