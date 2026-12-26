@@ -1,7 +1,12 @@
 // package-export: *
 
 import type { Elements, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
-import { type ElementAct, type ElementRules, type ElementWorld, stepElements } from "../elements.js";
+import {
+  type ElementAct,
+  type ElementRules,
+  type ElementWorld,
+  stepElements,
+} from "../elements.js";
 
 /** Reach and consent are checked by the acting family. An act consumes no exposure interval. */
 export function actOnElements(
@@ -33,6 +38,6 @@ export function advanceElements(
   return stepElements(rules, before, world, undefined, {
     rain,
     sun: !rain && !chill && state.environment?.lightBand === "bright",
-    ...(chill && {chill}),
+    ...(chill && { chill }),
   });
 }

@@ -74,4 +74,3 @@ export type ElementChange =
       /** A liquid soaks in; grain lies where it fell. */
       readonly soaked: boolean;
     };
-

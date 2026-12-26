@@ -1,6 +1,15 @@
 // package-export: *
 
-import { FACT_WETNESS as WET, type ElementClass, type ElementChange, type Elements, type Heat, type Pourable, type ThingElements, type Wetness } from "@clockgrove/domain";
+import {
+  type ElementChange,
+  type ElementClass,
+  type Elements,
+  type Heat,
+  type Pourable,
+  type ThingElements,
+  FACT_WETNESS as WET,
+  type Wetness,
+} from "@clockgrove/domain";
 
 /** How each class takes water: soaks it up, takes it slowly, or sheds it. */
 const SOAKING: Readonly<Record<ElementClass, "absorbent" | "porous" | "shedding">> = {
@@ -50,10 +59,10 @@ export interface Where {
 }
 
 interface ElementFact {
- readonly subject: string;
- readonly fact: string;
- readonly status: string;
- readonly value?: string | number | readonly string[];
+  readonly subject: string;
+  readonly fact: string;
+  readonly status: string;
+  readonly value?: string | number | readonly string[];
 }
 
 function value(facts: readonly ElementFact[], subject: string, fact: string) {
@@ -69,7 +78,10 @@ export function elementRules(
   policy: {
     readonly entities: readonly { readonly id: string }[];
     readonly facts?: readonly ElementFact[];
-    readonly elementClasses?: readonly {readonly material: string; readonly class?: ElementClass}[];
+    readonly elementClasses?: readonly {
+      readonly material: string;
+      readonly class?: ElementClass;
+    }[];
     readonly game?: { readonly fire?: true };
   },
   bodies: ReadonlySet<string> = new Set(),
@@ -525,7 +537,9 @@ export function stepElements(
     if (!kept && chill) {
       const heat = draft[id]!.heat;
       if (heat === "hot" || heat === "warm" || (heat === "cold" && chill === "freezing"))
-        set(rules, draft, id, {heat: heat === "hot" ? "warm" : heat === "warm" ? "cold" : "frozen"});
+        set(rules, draft, id, {
+          heat: heat === "hot" ? "warm" : heat === "warm" ? "cold" : "frozen",
+        });
     }
     const near = fires.filter(
       (other) =>
@@ -573,4 +587,3 @@ function warm(rules: ElementRules, draft: Draft, id: string) {
   if (heat === "frozen" || heat === "cold")
     set(rules, draft, id, { heat: heat === "frozen" ? "cold" : "warm" });
 }
-

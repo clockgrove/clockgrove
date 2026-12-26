@@ -1,9 +1,18 @@
-import type {Elements, Heat, Wetness} from "@clockgrove/domain";
-import type {ElementAct, ElementRefusal, ElementRules, Where} from "@clockgrove/kernel";
-import type {PlainFactValue} from "@clockgrove/world-pack-sdk";
+import type { Elements, Heat, Wetness } from "@clockgrove/domain";
+import type { ElementAct, ElementRefusal, ElementRules, Where } from "@clockgrove/kernel";
+import type { PlainFactValue } from "@clockgrove/world-pack-sdk";
 
-export type {ElementChange, Elements, ThingElements} from "@clockgrove/domain";
-export {type BurnedThing, breakElements, type ElementAct, type ElementRefusal, type ElementWorld, elementRules, stepElements, type Where} from "@clockgrove/kernel";
+export type { ElementChange, Elements, ThingElements } from "@clockgrove/domain";
+export {
+  type BurnedThing,
+  breakElements,
+  type ElementAct,
+  type ElementRefusal,
+  type ElementWorld,
+  elementRules,
+  stepElements,
+  type Where,
+} from "@clockgrove/kernel";
 
 /** A pour or hold the elements turn down, in words naming the thing and what it was aimed at. */
 export function elementRefusalReason(
@@ -115,7 +124,9 @@ export function fireCues(
   if (!rules.fire) return [];
   const burningPlaces = new Set(
     rules.tracked.flatMap((id) =>
-      elements.things[id]?.heat === "burning" && !elements.things[id]?.ash && where.has(id) ? [where.get(id)!.spaceId] : [],
+      elements.things[id]?.heat === "burning" && !elements.things[id]?.ash && where.has(id)
+        ? [where.get(id)!.spaceId]
+        : [],
     ),
   );
   if (!burningPlaces.size) return [];
