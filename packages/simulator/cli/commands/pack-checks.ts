@@ -1,5 +1,6 @@
 import { buildWorldPack, decodeResource, WorldPackError } from "@clockgrove/world-pack-sdk";
 import { runScenario, seedGenesis, verifyGenesisBundle } from "../../src/index.js";
+import { declaresOpening, recordOpening } from "../../src/opening-run.js";
 import { ARTIFACT_REF_FIELDS, type PackArtifact } from "../artifact.js";
 import type { Refusal } from "../envelope.js";
 import { type SdkSource, sdkSource } from "../pack-source.js";
@@ -109,13 +110,28 @@ export async function checkIntegrity(
   return { check: passed(name, null, { bundleHash: file.bundleHash }), rebuilt };
 }
 
-async function checkSeed(rebuilt: Rebuilt): Promise<CheckResult> {
+async function checkSeed(
+  rebuilt: Rebuilt,
+  openingRunHash: string | undefined,
+): Promise<CheckResult> {
   const name = "seed-genesis";
   const input = { artifact: rebuilt.artifact, source: rebuilt.source };
   const seeded = await seedGenesis(input, ports);
   if (!seeded.ok) return failedCheck(name, null, seeded.error);
   const verified = await verifyGenesisBundle({ bundle: seeded.value.bytes, ...input }, ports);
   if (!verified.ok) return failedCheck(name, null, verified.error);
+  let expected: string | undefined;
+  if (declaresOpening(input.source)) {
+    const opening = await recordOpening(input.source, seeded.value, ports);
+    if (!opening.ok) return failedCheck(name, null, opening.error);
+    expected = await ports.sha256(opening.value);
+  }
+  if (expected !== openingRunHash)
+    return failedCheck(name, null, {
+      code: "OPENING_MISMATCH",
+      path: "openingRunHash",
+      message: "opening record differs from the run rebuilt from source",
+    });
   return passed(name, null, { bundleHash: verified.value.bundleHash });
 }
 
@@ -195,7 +211,7 @@ export async function runPackChecks(file: PackArtifact): Promise<CheckResult[]> 
       );
     return checks;
   }
-  checks.push(await checkSeed(rebuilt));
+  checks.push(await checkSeed(rebuilt, file.openingRunHash));
   const goldens = new Map(file.goldens.map((golden) => [golden.name, golden.bytes]));
   for (const scenario of file.scenarios)
     checks.push(...(await checkScenario(rebuilt, scenario, goldens.get(scenario.name))));
