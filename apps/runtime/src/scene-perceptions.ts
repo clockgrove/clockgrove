@@ -74,6 +74,7 @@ import {
   resolveAnchoredPerception,
   resolveAudience,
   resolveVisitorSoundAudience,
+  roomAcoustics,
   sensesOf,
   sha256Hex,
   usesVisitorSenses,
@@ -246,15 +247,7 @@ function senseSubject(
     policy.policy,
     {
       anchor,
-      ...(policy.soundExits === undefined
-        ? {}
-        : {
-            soundNeighbors: new Set(
-              Object.hasOwn(policy.soundExits, target.spaceId)
-                ? policy.soundExits[target.spaceId]
-                : [],
-            ),
-          }),
+      ...roomAcoustics(policy, target.spaceId, state),
     },
   );
 }
