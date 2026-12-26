@@ -318,3 +318,79 @@ export function plainMap(view: View): string {
 export function draw(view: View, look: Look | undefined): string {
   return (look === undefined ? undefined : styled(view, look)) ?? plainMap(view);
 }
+
+const THREADS = {
+  Saw: "none",
+  Heard: "8 4",
+  Told: "12 4 2 4",
+  "Told · Guessed": "2 5",
+};
+
+export interface Thread {
+  readonly source: keyof typeof THREADS;
+  readonly pins: readonly { name: string; piece: Piece | undefined }[];
+  readonly notes: readonly string[];
+}
+
+/** One narrow roll, so the source stays at reading size even with a full page of entries. */
+export function drawBoard(title: string, threads: readonly Thread[], revealed?: string): string {
+  const body = [label(16, 30, title, "start", 22)];
+  const images = new Map<Piece, string>();
+  let y = 48;
+  // At 320px wide allow 10px per monospace cell, with room for the spine and right margin.
+  function write(words: string, x = 24) {
+    const columns = Math.floor((310 - x) / 10);
+    for (const paragraph of words.split("\n")) {
+      const chars = Array.from(paragraph);
+      for (let start = 0; start < chars.length; ) {
+        let end = Math.min(start + columns, chars.length);
+        if (end < chars.length) {
+          const space = chars.slice(start, end).lastIndexOf(" ");
+          if (space > 0) end = start + space;
+        }
+        const line = chars.slice(start, end).join("");
+        body.push(
+          `<text x="${x}" y="${y + 16}" font-family="monospace" font-size="16" fill="#111111">${xmlText(line)}</text>`,
+        );
+        y += 22;
+        start = chars[end] === " " ? end + 1 : end;
+      }
+    }
+  }
+  const top = y;
+  for (const { source, pins, notes } of threads) {
+    body.push(
+      `<line x1="10" x2="90" y1="${y + 10}" y2="${y + 10}" stroke="#111111" stroke-width="4" stroke-dasharray="${THREADS[source]}"/>`,
+      label(100, y + 16, source, "start", 18),
+    );
+    y += 28;
+    for (const { name, piece } of pins) {
+      const row = y;
+      if (piece) {
+        // Embed a piece once even if every entry names it.
+        let id = images.get(piece);
+        if (!id) {
+          id = `pin${images.size}`;
+          images.set(piece, id);
+          body.push(
+            `<defs><image id="${id}" width="60" height="32" href="data:${piece.type};base64,${base64(piece.bytes)}"/></defs>`,
+          );
+        }
+        body.push(`<use href="#${id}" x="20" y="${y}"/>`);
+      }
+      y += 4;
+      write(name, piece ? 88 : 24);
+      y = Math.max(row + 36, y + 4);
+    }
+    for (const note of notes) write(note);
+    y += 16;
+  }
+  if (threads.length)
+    body.unshift(`<rect x="9" y="${top + 10}" width="2" height="${y - top - 26}" fill="#555555"/>`);
+  if (revealed) {
+    body.push(label(16, y + 20, "What really happened", "start", 22));
+    y += 32;
+    write(revealed);
+  }
+  return svg(320, y + 12, body);
+}
