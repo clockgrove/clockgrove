@@ -628,6 +628,7 @@ const WORDS_SERVICE = {
 export async function mediaNotice(
   view: BringingView | undefined,
   expires?: true,
+  searchable = false,
 ): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
@@ -647,6 +648,14 @@ export async function mediaNotice(
       ...(photo ? PHOTO_SERVICES : []),
       ...(sound ? SOUND_SERVICES : []),
       ...(photo || sound ? [WORDS_SERVICE] : []),
+      ...(searchable
+        ? [
+            {
+              service: "GroveIndex and the search model the owner chooses",
+              does: "indexes the checked words of things you bring so visitors can find things they could see. Deleting also removes the indexed words and times on synchronization.",
+            },
+          ]
+        : []),
     ],
     deleting: [
       ...(expires
@@ -1042,6 +1051,7 @@ export interface DeskAccess {
 
 /** The world's media desk: its signer, its store of items and the desk's erase route. */
 export interface MediaDeskPort extends DeskAccess {
+  searchable?(scope: RuntimeScope): boolean;
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;
   /** The pack's bringing rules as the deployment's cap lowers them; undefined, none. */
@@ -1785,7 +1795,7 @@ export async function answerMedia(
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
     const bringing = await port.bringing(scope, context);
-    const notice = await mediaNotice(bringing, port.expires);
+    const notice = await mediaNotice(bringing, port.expires, port.searchable?.(scope));
     if (route === "consent") {
       if (input.agree === false)
         await port.uploads((store) => store.withdraw(authorization, scope));
@@ -1812,7 +1822,7 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // Nothing is taken before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view, port.expires);
+    const notice = await mediaNotice(view, port.expires, port.searchable?.(scope));
     const agreed = await port.uploads((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return notTaken("media_consent_needed");
     // Only a kind the world's bringing rules let members bring is taken, and the world's request
