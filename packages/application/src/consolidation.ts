@@ -40,6 +40,7 @@ import {
   freezeConsolidationManifest,
   sha256Hex,
 } from "@clockgrove/kernel";
+import { withoutPlayerVitals } from "./belief-privacy.js";
 import { decodeCanonicalNode } from "./canonical-node.js";
 import type { ShadowDecider } from "./decision-shadow.js";
 import type { JournalExecuteRequest } from "./journal.js";
@@ -801,12 +802,15 @@ async function decideStep(ports: ConsolidationPorts, job: ConsolidationJobRecord
           manifest.audience === undefined
             ? payloads
             : new Map(
-                [...stored].map(([id, source]) => [
-                  id,
-                  source.familyFacts === undefined
-                    ? source.payload
-                    : { payload: source.payload, familyFacts: source.familyFacts },
-                ]),
+                [...stored].map(([id, source]) => {
+                  const payload = withoutPlayerVitals(source.payload);
+                  return [
+                    id,
+                    source.familyFacts === undefined
+                      ? payload
+                      : { payload, familyFacts: source.familyFacts },
+                  ] as const;
+                }),
               ),
       });
     } catch {
