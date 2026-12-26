@@ -1,6 +1,7 @@
 // test-tier: 1
 // test-seconds: 40
 // test-claim: A sealed round waits for days with nobody there and does nothing meanwhile, outlives a restart and the idle limit of its world, reminds whoever still owes orders, settles at its own deadline, and leaves a history that replays to the same state.
+//  Once it has settled, taking back the orders that closed it asks whoever else had given some, and names nobody who only gave orders in secret.
 // test-reason: The place's alarm, its storage across a restart and the database's expiry of idle worlds are what keep a round.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -89,6 +90,38 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     // The world's object, moved by its id too, starts again by its name.
     await town.stop();
     await town.start();
+    // The owner gives orders in secret, which hold off an undo of what was said before and are named to nobody.
+    const say = (credential?: string) => committed("visitor.say", { text: "Ready?" }, credential);
+    const order = (credential?: string) =>
+      committed("visitor.commons", { action: { ...action, round: 2 } }, credential);
+    const undo = async (action: object, credential?: string, status?: number) => {
+      const { body } = await world.command("visitor.commons", { action }, credential, status);
+      return JSON.stringify(body);
+    };
+    const asked = async () => {
+      const answer = await undo({ kind: "undo" }, PERSON, 409);
+      expect(answer).toContain("agreement-needed");
+      return {
+        named: /"waiting",(\["array",.*?\]\])/u.exec(answer)?.[1],
+        undoId: /"undoId",\["string","([^"]+)"/u.exec(answer)?.[1],
+      };
+    };
+    await say(PERSON);
+    await order();
+    expect(await asked()).toMatchObject({ named: '["array",[]]' });
+    await say();
+    expect((await asked()).named).toContain("persona-");
+    // PERSON closes the round. Its settling did the owner's orders too, so the owner has to agree.
+    await order(PERSON);
+    await expect.poll(news, { timeout: 30_000 }).toBe("opened,asked,reminder,opened,opened");
+    const { named, undoId } = await asked();
+    expect(named).toBe('["array",[]]');
+    expect(await undo({ kind: "undo-agree", undoId })).toContain('"undone"');
+    expect(await games()).toMatchObject({ turn: { round: 2, given: 1, of: 2, done: false } });
+    // Given again, it settles again.
+    await order(PERSON);
+    await expect.poll(async () => (await games()).turn.round, { timeout: 30_000 }).toBe(3);
+
     // Once its players have given the game up, nothing waits, and the idle world goes.
     for (const credential of [PERSON, undefined])
       await committed(

@@ -26,8 +26,11 @@ CREATE TABLE clockgrove.undo_points (
   principal_id text NOT NULL,
   persona_id text,
   command_id text,
-  -- Coming and going needs its player's agreement to be taken back, and is no act to take back.
+  -- Coming and going, and what a round did for its player, need their agreement to be taken back, and are no
+  -- act to take back.
   entry boolean NOT NULL,
+  -- Orders of a sealed round: that this player gave any is theirs alone to know.
+  secret boolean DEFAULT false NOT NULL,
   xid xid8 NOT NULL,
   seen pg_snapshot NOT NULL,
   acted_at timestamptz DEFAULT statement_timestamp() NOT NULL,
@@ -542,9 +545,10 @@ BEGIN
         AND p.persona_id IS NOT DISTINCT FROM persona) THEN
     RETURN NULL;
   END IF;
-  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, xid, seen)
+  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, secret, xid, seen)
     VALUES (line.tenant_id, line.world_id, line.timeline_id, who, persona, acted,
-      coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false), pg_current_xact_id(), pg_current_snapshot());
+      coalesce(said ~ '\["type",\["string","visitor\.(join|leave)"\]\]', false),
+      coalesce(said ~ '\["kind",\["string","game-(orders|choose|withdraw)"\]\]', false), pg_current_xact_id(), pg_current_snapshot());
   SELECT count(*) INTO points FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (line.tenant_id, line.timeline_id);
   -- A hundred acts back, twice what issue 2172 asks for; trimmed a few at a time.
   IF points = 1 OR points > 110 THEN PERFORM clockgrove.trim_undo(line.tenant_id, line.timeline_id, 100); END IF;
@@ -555,6 +559,25 @@ CREATE TRIGGER authority_decisions_undo_point AFTER INSERT ON clockgrove.authori
   FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_undo_point();
 CREATE TRIGGER conversation_turn_fibers_undo_point AFTER INSERT ON clockgrove.conversation_turn_fibers
   FOR EACH ROW EXECUTE FUNCTION clockgrove.mark_undo_point();
+
+-- Settling a sealed round does what each player had ordered as an act of their own, by the world's command. So
+-- whoever had given something must agree before the round goes back. A player never learns who that was.
+CREATE FUNCTION clockgrove.mark_settled_orders() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF NOT jsonb_path_exists(NEW.payload, '$.told.outcomes[*] ? (@.result != "none")')
+    OR NOT EXISTS (SELECT FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (NEW.tenant_id, NEW.timeline_id)) THEN
+    RETURN NULL;
+  END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || NEW.tenant_id || '/' || NEW.timeline_id, 2172));
+  INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, persona_id, command_id, entry, secret, xid, seen)
+    VALUES (NEW.tenant_id, NEW.world_id, NEW.timeline_id, NEW.payload #>> '{told,principalId}', NEW.payload #>> '{told,personaId}',
+      NEW.command_id, true, true, pg_current_xact_id(), pg_current_snapshot());
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.mark_settled_orders() FROM PUBLIC;
+CREATE TRIGGER events_settled_orders_undo_point AFTER INSERT ON clockgrove.journal_events
+  FOR EACH ROW WHEN (NEW.event_type = 'visitor.holding' AND NEW.payload ->> 'action' = 'round-told') EXECUTE FUNCTION clockgrove.mark_settled_orders();
 
 -- An act that was refused changed nothing, so there is nothing of it to take back.
 CREATE FUNCTION clockgrove.drop_undo_point() RETURNS trigger
@@ -785,8 +808,8 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.renew_firings(text,text,timestamptz,bigint) FROM PUBLIC;
 
 -- Restores the world of the open command to just before its caller's last act, or says why not:
--- `refused` is a code, and `waiting` names the players who have yet to agree. The caller then writes
--- the undo as an event. `p_action` is the act's: undo, undo-agree or undo-decline; `p_running`, whether
+-- `refused` is a code, and `waiting` names the players who have yet to agree, but for any who only gave
+-- orders in secret. The caller then writes the undo as an event. `p_action` is the act's: undo, undo-agree or undo-decline; `p_running`, whether
 -- time runs on its own.
 CREATE FUNCTION clockgrove.take_back(p_action jsonb, p_running boolean) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
@@ -845,7 +868,9 @@ BEGIN
   END IF;
   -- A yes covers what had been done when it was said: whoever has acted since must say it again.
   asked.agreed := asked.agreed || jsonb_build_object(who, latest);
-  SELECT jsonb_agg(DISTINCT coalesce(p.persona_id, p.principal_id)) INTO waiting FROM clockgrove.undo_points p
+  -- One who has only given orders in secret is waited for, and not named.
+  SELECT CASE WHEN count(*) > 0 THEN coalesce(jsonb_agg(DISTINCT coalesce(p.persona_id, p.principal_id)) FILTER (WHERE NOT p.secret), '[]') END
+    INTO waiting FROM clockgrove.undo_points p
    WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id
      AND p.point_id > coalesce((asked.agreed ->> p.principal_id)::bigint, 0);
   IF waiting IS NOT NULL THEN
@@ -859,7 +884,8 @@ BEGIN
     RETURN '{"refused": "previewed"}';
   END IF;
 
-  SELECT jsonb_build_object('acts', count(*), 'players', jsonb_agg(DISTINCT p.persona_id)) INTO taken
+  SELECT jsonb_build_object('acts', count(*), 'players', jsonb_agg(DISTINCT p.persona_id)
+      FILTER (WHERE NOT p.secret OR p.point_id = point.point_id)) INTO taken
     FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id AND NOT p.entry;
   PERFORM set_config('app.taking_back', pg_current_xact_id()::text, true);
   PERFORM 1 FROM clockgrove.timeline_partitions h WHERE (h.tenant_id, h.timeline_id) = (t, tl) ORDER BY h.partition_id FOR UPDATE;
