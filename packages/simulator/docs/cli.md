@@ -92,7 +92,7 @@ document:
 
 ```text
 { kind: "clockgrove.pack-artifact", version: 1,
-  artifact: WorldPackArtifactRef,
+  artifact: WorldPackArtifactRef, openingRunHash?: <sha256>,
   source: { manifest: <base64>, resources: { <manifest path>: <base64> } },
   scenarios: [{ name, bytes: <base64> }], goldens: [{ name, bytes: <base64> }],
   bundleHash }
@@ -103,6 +103,24 @@ bytes. Nothing in it is of the pack's `media/` files, not even a hash: the build
 committed, in name order; a golden is the scenario's reference file of hashes, not its bundle.
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
+
+[word-budget]: # (155)
+
+### Recording an opening run
+
+With an [opening duration](../../world-pack-sdk/docs/opening-run.md), `pack build` seeds the pinned
+world and advances it on the live kernel without a model or visitor. The scenario advance limit
+also bounds total kernel calls including rule firings and look-ahead. An incomplete advance or
+replay disagreement fails the build.
+
+The build replaces `opening-run.json` beside the manifest. Keep it private with the pack.
+Its canonical bytes hold the genesis bundle hash, artifact reference, duration, full run,
+restart data and actor cognitive events with sources. Directory installs detect corruption
+using a checksum over all other canonical fields. The artifact stores only the file’s
+SHA-256 as `openingRunHash`. Rebuild after pack changes. Before installing, run
+`pack check`. It repeats the advance and rejects missing or byte-different records.
+The artifact's
+`pack test` repeats the advance and checks the digest under `seed-genesis`.
 
 [word-budget]: # (150)
 

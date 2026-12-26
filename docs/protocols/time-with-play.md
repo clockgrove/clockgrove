@@ -1,7 +1,7 @@
 # Time that moves with play
 
 In a world whose [time](../world-and-play.md#time) moves with play, the clock stands still until a
-player acts, and then moves by the length of the act. The world lives through that time as a town
+player acts, and then moves by the part of the act beyond the present. The world lives through that time as a town
 does: the same due work, in the same order, with rules, routines, weather and growth. After a night
 it holds the events and state of a town that lived through the same night with the same acts.
 
@@ -41,6 +41,15 @@ a game's acts, which never take time.
 | A try that was ruled on and changed nothing | Its length |
 | Words that became another act, or an act sent with a [test of skill](../../packages/domain/docs/games.md) | That act's length only, however the test went |
 | A refusal, or an answer that it can't be done here or wasn't understood | Nothing |
+
+The world judges and records every act at the present. For the clock alone, its start is the
+later of the start of the last act that moved time and the time its player was free. Raising,
+carrying or setting down a shared load uses the latest free time among the players bearing it
+and spends that time for each of them. Nobody waits for a player to take a turn.
+
+The clock advances only to an end beyond the present. Even an act that fits entirely inside
+the current interval records a new policy with the same anchor. Its `shared` field keeps the
+interval start and the busy ends still ahead of that start. A wait closes the interval.
 
 The act and the clock's move are one transaction. The answer comes once the world has lived through
 the time, which the world's owner does by itself. Past 20 s the answer is 503 `world_catching_up`, and

@@ -82,7 +82,8 @@
         "start_world",
         "enter_world",
         "invite_to_world",
-        "shared_leave"
+        "shared_leave",
+        "shared_sequence"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -464,7 +465,8 @@
         "start_world",
         "enter_world",
         "invite_to_world",
-        "shared_leave"
+        "shared_leave",
+        "shared_sequence"
       ]
     }
   }
