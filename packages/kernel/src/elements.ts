@@ -47,12 +47,14 @@ export interface ElementRules {
   /** Things the game's rules protect, or whose `condition` or `mass` is sealed: never catch fire. */
   readonly unburnable: ReadonlySet<string>;
   readonly sky: ReadonlyMap<string, string>;
+  readonly movingWater?: ReadonlySet<string>;
   readonly water: ReadonlyMap<string, string>;
   readonly start: Elements;
 }
 
 /** Where a thing is now: its place, its container and the person carrying it. */
 export interface Where {
+  readonly floatingAt?: number;
   readonly spaceId: string;
   readonly container?: string;
   readonly holder?: string;
@@ -507,8 +509,15 @@ export function stepElements(
     const chill = outside && exposure !== "turn" ? exposure.chill : undefined;
     const water = rules.water.get(at.spaceId);
     const immersed =
-      water === "deep" || (water === "shallow" && at.holder === undefined && exposed);
-    return { rain, sun, chill, immersed, water };
+      at.floatingAt === undefined &&
+      (water === "deep" || (water === "shallow" && at.holder === undefined && exposed));
+    return {
+      rain,
+      sun: sun && !(immersed && rules.movingWater?.has(at.spaceId)),
+      chill,
+      immersed,
+      water,
+    };
   };
   // At a world boundary water quenches before any heat travels, in either tracking order.
   // The turn game takes its source list before the weather acts.

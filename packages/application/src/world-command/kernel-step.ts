@@ -303,7 +303,9 @@ export function runKernel(
         state.lifts,
       ),
       ...(placementPolicy &&
-        (placementPolicy.fastenings || state.fastenings?.braces.length) && {
+        (placementPolicy.fastenings ||
+          state.fastenings?.braces.length ||
+          state.elements?.waters) && {
           passages: placementPolicy,
         }),
       ...orderFacts(state, locked, placementPolicy),
