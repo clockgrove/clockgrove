@@ -3,16 +3,9 @@
 // test-claim: Installed groups clash on declared facts, with consent, disclosed seeded odds and local news
 
 import { replayVisitorEvent } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { restoreNamedRandomState, visitorsOf } from "@clockgrove/kernel";
-import {
-  type PostgreSqlClient,
-  PostgreSqlPlaceJournal,
-  PostgreSqlWorldOwnerReader,
-  presentVisitors,
-} from "@clockgrove/persistence";
-import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
+import { restoreNamedRandomState } from "@clockgrove/kernel";
+import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";

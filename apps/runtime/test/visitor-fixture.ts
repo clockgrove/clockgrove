@@ -182,6 +182,8 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         { ...pair, id: "protected", right: { ...right, objectId: "beacon.chair" } },
       ],
     );
+    source.manifest.expectedSeedProjectionHash =
+      "82fc026a0d5688e404ef3a370e3b92ff1960a01ed08a62d0f72f1d2e9b56075f";
     source.manifest.randomStreams.push({
       ...source.manifest.randomStreams[0],
       name: "clash",
