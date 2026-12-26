@@ -13,6 +13,7 @@ import { writePack } from "../../../packages/simulator/test/fixtures/winnability
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
+import expected from "./living-cave.golden.json" with { type: "json" };
 import { serving } from "./wickerfold-world.js";
 
 const records = join(
@@ -20,9 +21,15 @@ const records = join(
   "../../../packages/world-toolchain/test/playtest-records/before",
 );
 type Act = { kind: "move"; exit: string } | { kind: "pickup" | "deposit"; objectId: string };
-const { livingAction: actionOf }: { livingAction: (action: Act) => object } = await import(
+const { livingAction }: { livingAction: (action: Act) => object | undefined } = await import(
   new URL("../../../packages/world-toolchain/src/golden.mjs", import.meta.url).href
 );
+function actionOf(action: Act) {
+  const translated = livingAction(action);
+  if (!translated) throw new Error("Unsupported recorded action");
+  return translated;
+}
+
 it("wins every recorded cave journey and lets either player move time", async ({
   onTestFinished,
 }) => {
@@ -60,9 +67,8 @@ it("wins every recorded cave journey and lets either player move time", async ({
       const win = { result: "win", score: 1 };
       const files = await readdir(records);
       expect(files).toHaveLength(3);
-      let first:string|undefined;
       for (const file of files.sort()) {
-        const { calls,won } = JSON.parse(await readFile(join(records, file), "utf8"));
+        const { calls, won } = JSON.parse(await readFile(join(records, file), "utf8"));
         expect(won).toBe(true);
         expect(calls.map((c: { name: string }) => c.name)).toEqual([
           "start_game",
@@ -73,34 +79,26 @@ it("wins every recorded cave journey and lets either player move time", async ({
           "act",
           "act",
         ]);
-        const started=await play("play_start",undefined,calls[0].input);
-        const {token}=started;
-        const seen=await play("play_look",token);
-        const told=({look,perceived,time,may}:typeof started)=>({look,perceived,time,undo:may.undo});
-        const transcript=[told(started),told(seen)];
+        const started = await play("play_start", undefined, calls[0].input);
+        const { token } = started;
+        const seen = await play("play_look", token);
+        const told = ({ look, perceived, time, may }: typeof started) => ({
+          look,
+          perceived,
+          time,
+          undo: may.undo,
+        });
+        const transcript = [told(started), told(seen)];
         expect(seen.look).toMatchObject({
           place: { id: "cave.hut" },
           elements: [{ id: "cave.lantern", heat: "burning" }],
         });
-        const places = [];
         for (const { input } of calls.slice(2)) {
           const answer = await act(token, actionOf(input.action));
 
           transcript.push(told(answer));
-          places.push([answer.look.place.id, answer.look.inventory]);
         }
-        const text=JSON.stringify(transcript,null,2)+"\n";
-        if(first===undefined){
-          await expect(text).toMatchFileSnapshot("./living-cave.golden.json");
-          first=text;
-        }else expect(text).toBe(first);
-        expect(places).toEqual([
-          ["cave.hut", ["cave.key"]],
-          ["cave.mouth", ["cave.key"]],
-          ["cave.mouth", ["cave.key", "cave.stone"]],
-          ["cave.hut", ["cave.key", "cave.stone"]],
-          ["cave.hut", ["cave.key"]],
-        ]);
+        expect(transcript, file).toEqual(expected);
         expect((await play("play_games", token)).ended).toMatchObject([
           { ending: "home", says: "The stone sings in the hut.", players: [win] },
         ]);

@@ -115,8 +115,25 @@ export async function caveFixture() {
         },
       ],
     },
-    standingSounds:[{id:"hum",entityId:stone,radius:1,description:"A low hum.",stopped:"The hum stops.",returned:"The hum returns."}],
-    fastenings:[{id:"gate",kind:"lock",on:{spaceId:"cave.stairs",exit:"ledge"},keyId:"cave.key",withstands:60}],
+    standingSounds: [
+      {
+        id: "hum",
+        entityId: stone,
+        radius: 1,
+        description: "A low hum.",
+        stopped: "The hum stops.",
+        returned: "The hum returns.",
+      },
+    ],
+    fastenings: [
+      {
+        id: "gate",
+        kind: "lock",
+        on: { spaceId: "cave.stairs", exit: "ledge" },
+        keyId: "cave.key",
+        withstands: 60,
+      },
+    ],
     game: { fire: true },
     games: [
       {
