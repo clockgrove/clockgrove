@@ -186,7 +186,10 @@ export function ownerOf(
     if (games) {
       const side =
         sideHolding(games, "entity", on) ??
-        (thing.partOf ? sideHolding(games, "entity", thing.partOf) : undefined);
+        (thing.partOf ? sideHolding(games, "entity", thing.partOf) : undefined) ??
+        (thing.damage?.piece
+          ? sideHolding(games, "entity", thing.damage.piece.origin ?? thing.damage.piece.from)
+          : undefined);
       if (side) return { owner: side, by: "pack", on };
     }
     if (thing.ownership !== undefined) return { ...thing.ownership, on };

@@ -107,20 +107,22 @@ Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, p
 ## Playing on sides
 
 For [side games](../../world-pack-sdk/docs/game-sides.md), use `sideId` on `game-start` or
-`game-invite` to choose a side. The starter defaults to the first. Invitations default to an
-available side with the fewest players and outstanding invitations, breaking ties in pack order.
+`game-invite` to choose a side. Default to the first side for starts and the least occupied available side for invitations, counting offers and breaking ties in pack order.
 Joining takes the invited side. Filling its last seat cancels outstanding invitations to it.
-The last player can invite a successor to their own full side before leaving if its rule
-is `invite`. Joining must wait for the vacancy.
+On an `invite` side the last player can invite a successor before vacating their seat.
 
-A qualifying player earns the ending result and ending points for everyone on their side.
+Qualifiers earn ending results and points for their side.
 Ordinary score awards stay individual. The minimum starts play. Giving up frees a seat even
-after play starts. Leaving the world temporarily keeps the seat. These games keep their
-place even when nobody is present.
+after play starts. Temporary absence keeps the seat. An empty game ends as `abandoned`
+unless someone still has an invitation.
 
-The start fact records the sides. Each side in the players' games view reports its latest
-departure, naming the player and effect. With members remaining, play continues. Otherwise
+A side game can set `abandonAfterMs` to a positive whole number of simulation milliseconds.
+On settlement the acting player's seat renews first. Anyone inactive for that interval
+since joining or last acting abandons their seat, even if their body remains present.
+Without this setting only giving up abandons a seat.
+
+Players see each side’s latest departure and its effect. With members remaining, play continues. Otherwise
 `hold` closes the side, `invite` lets a player invite a replacement visitor (human or AI),
-and `dissolve` closes the side and releases its title. Dissolving every side ends the game.
+and `dissolve` closes the side and releases its title.
 
 [word-budget]: # (214)

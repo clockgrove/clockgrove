@@ -45,9 +45,10 @@ const invite = (personaId: string, sideId: string) => ({
   sideId,
 });
 const strike = { use: swing.use, targetId: swing.targetId, toolId: swing.toolId };
-async function play(kind = "invite", solo = false) {
+async function play(kind = "invite", solo = false, waiting = false, timed = false) {
   const declared = {
     id: "climb",
+    ...(timed && { abandonAfterMs: 1 }),
     name: "Climb",
     about: "Reach the gallery.",
     players: solo ? { min: 1, max: 1 } : { min: 3, max: 3 },
@@ -152,7 +153,7 @@ async function play(kind = "invite", solo = false) {
   for (const name of ["ada", "bo", "cam", "dee"])
     expect((await send("visitor.join", {}, name)).outcome).toBe("committed");
   expect((await commons({ kind: "game-start", game: "climb" })).outcome).toBe("committed");
-  if (!solo)
+  if (!solo && !waiting)
     for (const [name, side] of [
       ["bo", "north"],
       ["cam", "south"],
@@ -189,7 +190,7 @@ it("shares side holdings and awards the qualifying player's whole side", async (
     } as never);
     expect(denied?.owner).toEqual(personaId === "cam" ? title : undefined);
   }
-  const build = (personaId: string) =>
+  const build = (personaId: string, keep = false) =>
     decideCommons(
       {
         ...policy,
@@ -202,12 +203,31 @@ it("shares side holdings and awards the qualifying player's whole side", async (
           recipes: [],
           settings: [],
           quorum: 2,
+          claims: { standing: "clears", lapse: { afterMs: 5000, warnMs: 1000, tending: ["keep"] } },
         },
       },
-      undefined,
+      keep
+        ? {
+            owners: [{ spaceId: "beacon.hall", personaIds: ["cam"] }],
+            rooms: [],
+            consumed: [],
+            objects: [],
+            settings: [],
+            proposals: [],
+            made: 0,
+            proposed: 0,
+          }
+        : undefined,
       { personaId, roles: ["builder"], spaceId: "beacon.hall", games: state.games! },
-      { kind: "build", name: "Home", description: "A house.", exit: "in", returnExit: "out" },
+      keep
+        ? { kind: "keep" }
+        : { kind: "build", name: "Home", description: "A house.", exit: "in", returnExit: "out" },
     );
+  expect(build("cam", true)).toMatchObject({
+    ok: true,
+    fact: { action: "keep", term: { afterMs: 5000 } },
+  });
+  expect(build("bo", true)).toMatchObject({ ok: false, code: "not-owner" });
   expect(build("cam")).toMatchObject({ ok: false, code: "not-owner" });
   expect(build("bo")).toMatchObject({
     ok: true,
@@ -276,5 +296,28 @@ it("lets the last player arrange succession without lending a full seat", async 
   expect((await commons(leave)).outcome).toBe("committed");
   expect((await commons(join, "dee")).outcome).toBe("committed");
   expect((await send("visitor.use", strike, "dee")).outcome).toBe("committed");
+  replay();
+});
+
+it("releases an empty game even if a side never filled", async () => {
+  for (const kind of ["invite", "hold", "dissolve"]) {
+    const { commons, live, replay } = await play(kind, false, true);
+    await commons(leave);
+    expect(live.head.games?.open).toEqual([]);
+    expect(live.head.games?.ended[0]?.ending).toBe("abandoned");
+    expect(sideHolding(live.head.games, "place", "beacon.hall")).toBeUndefined();
+    expect((await commons({ kind: "game-start", game: "climb" }, "bo")).outcome).toBe("committed");
+    replay();
+  }
+});
+
+it("renews the acting player and opens an inactive player's side for replacement", async () => {
+  const { send, commons, live, replay } = await play("invite", false, false, true);
+  expect((await send("visitor.use", strike, "bo")).outcome).toBe("committed");
+  const open = live.head.games?.open[0];
+  expect(open?.players.map((player) => player.personaId)).toEqual(["bo"]);
+  expect(open?.sides?.[1]?.departure).toEqual({ personaId: "cam", effect: "hold" });
+  expect((await commons(invite("dee", "north"), "bo")).outcome).toBe("committed");
+  expect((await commons(join, "dee")).outcome).toBe("committed");
   replay();
 });

@@ -54,6 +54,7 @@ export type GameTry = Extract<GameFact, { readonly action: "game-try" }>;
 
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
+  readonly actor?: GamePerson;
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -291,7 +292,7 @@ export function settleGames(
   declared: readonly GameDeclaration[],
   before: GamesState | undefined,
   world: GameWorld,
-  { from, arrived, happened, mayStop }: GameHappenings,
+  { from, arrived, happened, mayStop, actor }: GameHappenings,
   tableOf: FindTable,
 ): { readonly games: GamesState | undefined; readonly facts: readonly GameFact[] } {
   const facts: GameFact[] = [];
@@ -406,10 +407,19 @@ export function settleGames(
     const game = declared.find(({ id }) => id === current().game);
     // Its declaration is gone from the pack: nothing can judge it.
     if (!game) continue;
+    if (current().sides && game.abandonAfterMs !== undefined) {
+      for (const player of current().players) {
+        if (player.activeAt === world.time) continue;
+        if (player.activeAt === undefined || (actor && samePerson(actor, player)))
+          record({ action: "game-active", ...personOf(player), gameId });
+        else if (world.time - player.activeAt >= BigInt(game.abandonAfterMs))
+          record({ action: "game-inactive", ...personOf(player), gameId });
+      }
+    }
     const { since, players } = current();
     // One that started with the world waits for whoever comes.
     if (!players.length) {
-      if (current().sides?.every((side) => side.departure?.effect === "dissolve"))
+      if (current().sides && !current().invited.length)
         end(game, current(), ABANDONED, unfinished(game), () => false);
       continue;
     }

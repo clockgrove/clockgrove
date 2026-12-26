@@ -152,8 +152,6 @@ function decide(
   };
   if ((action.kind === "release" || action.kind === "share") && held(action.spaceId))
     return refuse("not-owner", "That place belongs to a side.");
-  if (action.kind === "keep" && held(actor.spaceId))
-    return refuse("not-owner", "A side's place needs no tending.");
   if (action.kind === "build" && held(actor.spaceId) && !owns(actor.spaceId))
     return refuse("not-owner", "That place belongs to another side.");
   switch (action.kind) {
@@ -170,7 +168,8 @@ function decide(
     }
     case "keep": {
       const { spaceId } = actor;
-      if (!owns(spaceId)) return notOwner(policy, commons, spaceId);
+      if (!ownersOf(commons, spaceId).includes(personaId))
+        return notOwner(policy, commons, spaceId);
       return { action: "keep", personaId, spaceId };
     }
     case "release": {

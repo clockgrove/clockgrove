@@ -96,6 +96,7 @@ export interface GameSide {
 
 export interface GameDeclaration {
   readonly sides?: readonly GameSide[];
+  readonly abandonAfterMs?: number;
   readonly id: string;
   readonly name: string;
   readonly about: string;
@@ -228,6 +229,7 @@ export function onGameSide(
 }
 
 export interface GamePlayer extends GameSeat {
+  readonly activeAt?: bigint;
   readonly status: "playing" | "gave-up";
   /** They agree to stop. */
   readonly agrees: boolean;
@@ -320,7 +322,10 @@ export type GameFact =
       readonly gameId: string;
       readonly begins: boolean;
     })
-  | (GamePerson & { readonly action: "game-give-up" | "game-agree"; readonly gameId: string })
+  | (GamePerson & {
+      readonly action: "game-give-up" | "game-agree" | "game-active" | "game-inactive";
+      readonly gameId: string;
+    })
   /** A claim by this player's client: it says how their try went, and the pack what that causes. */
   | (GamePerson & {
       readonly action: "game-try";
@@ -439,6 +444,7 @@ const gamesSchema = z.strictObject({
         players: distinct(
           z.strictObject({
             ...seatFields,
+            activeAt: z.bigint().min(0n).optional(),
             status: z.enum(["playing", "gave-up"]),
             agrees: z.boolean(),
             score: points,
@@ -490,6 +496,8 @@ const factSchema = z.discriminatedUnion("action", [
     sideId: id.optional(),
     begins: z.boolean(),
   }),
+  z.strictObject({ action: z.literal("game-active"), ...person }),
+  z.strictObject({ action: z.literal("game-inactive"), ...person }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
   z.strictObject({ action: z.literal("game-agree"), ...person }),
   z.strictObject({
@@ -540,10 +548,10 @@ export function decodeGameTable(value: unknown): GameTable {
 
 const NO_GAMES: GamesState = Object.freeze({ started: [], open: [], ended: [], tables: [] });
 
-function player(person: GameSeat): GamePlayer {
+function player(person: GameSeat, time: bigint): GamePlayer {
   return {
     ...personOf(person),
-    ...(person.sideId && { sideId: person.sideId }),
+    ...(person.sideId && { sideId: person.sideId, activeAt: time }),
     status: "playing",
     agrees: false,
     score: 0,
@@ -579,7 +587,7 @@ export function applyGameFact(
           ...(fact.begins && { since: time }),
           ...(fact.from !== undefined && { from: BigInt(fact.from) }),
           ...(fact.sides && { sides: fact.sides }),
-          players: fact.players.map(player),
+          players: fact.players.map((seat) => player(seat, time)),
           invited: [],
         },
       ],
@@ -623,7 +631,7 @@ export function applyGameFact(
     )
       return refuse("sideId", "no invited seat");
     return changed({
-      players: [...open.players, player(fact)],
+      players: [...open.players, player(fact, time)],
       invited: open.invited.filter(
         (one) =>
           !samePerson(one, fact) &&
@@ -646,6 +654,9 @@ export function applyGameFact(
           ...fact.invited,
         ],
       });
+    case "game-active":
+      return became({ activeAt: time });
+    case "game-inactive":
     case "game-give-up":
       if (open.sides) {
         const players = open.players.filter((one) => one !== playing);
