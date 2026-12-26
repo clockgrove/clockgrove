@@ -55,7 +55,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
         const game = declared.find(({ id }) => id === open.game);
         return [
           ...(game ? enter({ kind: "game-join", gameId }, gameChoices(game, open)) : []),
-          ...(["game-give-up", "game-agree"] as const).flatMap((kind) =>
+          ...(["game-pass", "game-give-up", "game-agree"] as const).flatMap((kind) =>
             may({ kind, gameId }) ? [{ kind, gameId }] : [],
           ),
           // Whom to invite is the player's to choose, when there is anyone they could.
