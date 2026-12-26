@@ -102,6 +102,8 @@ export interface GameReader {
   readonly thing: (value: unknown, path: string) => string;
   readonly spaces: ReadonlySet<string>;
   readonly things: ReadonlySet<string>;
+  /** The private pieces dealt to the players of a game, by the game's id. */
+  readonly pieces: (game: string) => ReadonlySet<string>;
   readonly eventRefersToThings: (type: string) => boolean;
 }
 // package-export

@@ -55,6 +55,10 @@ push implies live physics. A painted stack or a baked clip of its fall does not.
 implied ID, even when unavailable. Run `node <skill>/scripts/capabilities.mjs plan [id ...]`
 with those IDs only. With none, run `plan` without arguments and add nothing.
 
+For rain at night, select `weather-and-time-of-day` for the scene’s rain intensity, light
+and clock. To show the rain and changing daylight, also select `weather` for fog and rain
+effects and `time-of-day` for changing daylight and moving shadows.
+
 For each result, name its component, requirements and what three.js and Godot each do with
 which library in your working plan. Check licences. Keep the explanation to the person in
 play terms. For each `unsupported` entry, say immediately that the behaviour is known but

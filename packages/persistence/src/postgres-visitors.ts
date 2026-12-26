@@ -529,7 +529,8 @@ export async function readGameTable(
 
 /**
  * Whether an act under `policy` reads where every visitor is: to tell who hears it, to judge the
- * world's games, or, for a join, whether the world has room, or, for a wait, whether they are alone.
+ * world's games, to deal its pieces, or, for a join, whether the world has room, or, for a wait,
+ * whether they are alone.
  */
 export function readsEveryone(
   policy: InstalledVisitorPolicy["policy"] | undefined,
@@ -538,6 +539,7 @@ export function readsEveryone(
   return Boolean(
     policy?.standingSounds?.length ||
       policy?.games?.length ||
+      policy?.holdings?.length ||
       type === VISITOR_WAIT ||
       type === "visitor.stand" ||
       (type === "visitor.join" && policy?.maximumPlayers !== undefined),
@@ -741,10 +743,11 @@ export function visitorHeard(
 }
 
 /**
- * The events of a range that say what visitors found, lit and put out, for a server that folds the
- * place's state out of the public record. They are private evidence: only the state goes on.
+ * The events of a range that say what visitors found, lit and put out, and what they hold unseen, for a
+ * server that folds the place's state out of the public record. They are private evidence: only the
+ * state goes on, and to each visitor what is theirs.
  */
-export function visitorSenseEvents(
+export function visitorEvidenceEvents(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope,
@@ -754,7 +757,7 @@ export function visitorSenseEvents(
     const { rows } = await withVisitorEvidence(client, authorization, () =>
       client.query(
         `SELECT event_bytes AS bytes FROM clockgrove.events
-          WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND event_type='visitor.sense'
+          WHERE tenant_id=$1 AND timeline_id=$2 AND partition_id=$3 AND event_type IN ('visitor.sense','visitor.holding')
             AND partition_sequence BETWEEN $4 AND $5 ORDER BY partition_sequence`,
         [
           scope.tenantId,

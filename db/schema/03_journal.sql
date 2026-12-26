@@ -428,10 +428,12 @@ BEGIN
   -- Persist the complete stable response and the decision reference before the caller commits.
   committed_result := jsonb_build_object(
     'receiptVersion', 2, 'value', p_request->'stableResult', 'events',
-    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses') THEN committed_events ELSE (
+    CASE WHEN v_visitor_decision IS NULL AND NOT (p_request ? 'privateResponses')
+              AND NOT committed_events @> '[{"type": "visitor.holding"}]' THEN committed_events ELSE (
       SELECT coalesce(jsonb_agg(event ORDER BY ordinal), '[]'::jsonb)
         FROM jsonb_array_elements(committed_events) WITH ORDINALITY AS visible(event, ordinal)
-       WHERE (v_visitor_decision IS NULL OR event->>'type' NOT IN ('visitor.sense','visitor.hearing'))
+       WHERE (event->>'type' NOT IN ('visitor.sense','visitor.hearing','visitor.holding')
+           OR v_visitor_decision IS NULL AND NOT committed_events @> '[{"type": "visitor.holding"}]')
          AND NOT (coalesce(p_request->'privateResponses', '[]'::jsonb) ? (event->>'eventId'))
     ) END,
     'projectionDelta', p_request->'projectionDelta'
@@ -1043,7 +1045,7 @@ BEGIN
      GROUP BY act.by, act.evidence
   LOOP
     PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', v_caller->>'by']);
-    -- What a visitor sensed or heard is private evidence, appended under that ceiling alone.
+    -- What a visitor sensed, heard or holds unseen is private evidence, appended under that ceiling alone.
     IF v_caller->'evidence' = 'true'::jsonb THEN
       PERFORM set_config('app.privacy_ceiling',
         '{"version":1,"allowedCategories":["public_scene","operator_evidence"]}', true);
@@ -1107,13 +1109,14 @@ BEGIN
   ), gathered AS (
     SELECT n, jsonb_agg(canonical_event ORDER BY k) AS events,
            jsonb_agg(canonical_event ORDER BY k)
-             FILTER (WHERE draft->>'type' NOT IN ('visitor.sense', 'visitor.hearing')) AS visible,
+             FILTER (WHERE draft->>'type' NOT IN ('visitor.sense', 'visitor.hearing', 'visitor.holding')) AS visible,
+           bool_or(draft->>'type' = 'visitor.holding') AS deals,
            array_agg(draft->>'eventId' ORDER BY k) AS ids
       FROM built GROUP BY n
   ), decided AS MATERIALIZED (
     SELECT act.*, coalesce(gathered.ids, '{}') AS ids,
       jsonb_build_object('receiptVersion', 2, 'value', item->'stableResult',
-        'events', coalesce(CASE WHEN visits THEN gathered.visible ELSE gathered.events END, '[]'::jsonb),
+        'events', coalesce(CASE WHEN visits OR gathered.deals THEN gathered.visible ELSE gathered.events END, '[]'::jsonb),
         'projectionDelta', item->'projectionDelta')
       || CASE WHEN outcome = 'rejected' THEN '{"outcome": "rejected"}'::jsonb ELSE '{}'::jsonb END AS result
       FROM act LEFT JOIN gathered USING (n)
@@ -2800,7 +2803,8 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.perception_replay_positions(text,text,text,text,bigint,bigint) TO clockgrove_runtime;
 
--- Recovery alone also reads what a visitor found: a row of the state it compares by hash (issue 2170).
+-- Recovery alone also reads what a visitor found (issue 2170) and holds unseen (issue 2184): parts of
+-- the state it compares by hash.
 CREATE FUNCTION clockgrove.recovery_replay_positions(t text, w text, tl text, p text, first_sequence bigint, last_sequence bigint)
 RETURNS TABLE(head text, entry jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -2813,7 +2817,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     WITH ORDINALITY AS r(position_head, position_entry, position_order)
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
     AND e.event_id = r.position_entry->>'eventId'
-    AND e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered'
+    AND (e.event_type = 'visitor.holding'
+      OR e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered')
   ORDER BY r.position_order
 $$;
 REVOKE ALL ON FUNCTION clockgrove.recovery_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;

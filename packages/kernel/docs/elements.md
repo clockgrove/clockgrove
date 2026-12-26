@@ -72,3 +72,21 @@ cues. A visitor's look lists current `elementCues` and scene replay describes
 the event through the visitor's available senses. Without a perception policy
 a visitor senses fire through one open way as in the turn game, and hears
 splashing through one open way. No cue names a fuel, its owner or its setter.
+
+## Moving water
+
+Genesis keeps [water marks](../../world-pack-sdk/docs/waters.md) and the initial
+sluice setting with the material rules. Each exposure advances a counter per
+body. At its boundary sample the new weather or current latch before applying
+immersion. The interval event records every resulting ordinal in declaration
+order. Replay advances the counters and restores depth from those readings.
+
+A loose wood or wax object rides at the current mark with its contents.
+Immovable physics or a fastened tie from any part of the load to something
+outside it keeps the load down. A tie inside the load does not. Its
+own mass in grams is its cargo allowance. Without a known mass it supports
+only an empty load. Unweighed cargo or unconverted measures sink it.
+Carrying or putting it down changes its height immediately. Existing movement
+and ownership checks still apply. Immersion takes precedence over sunshine.
+Bodies receive no new harm. Above a way's last open mark both faces close
+until the water recedes.

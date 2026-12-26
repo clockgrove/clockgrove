@@ -22,7 +22,7 @@
     "@aws-sdk/lib-storage": "3.1195.0",
     "@aws-sdk/s3-request-presigner": "3.1195.0",
     "@clockgrove/application": "workspace:*",
-    "@clockgrove/assetgrove-make": "1.4.0",
+    "@clockgrove/assetgrove-make": "1.6.0",
     "@clockgrove/client": "workspace:*",
     "@clockgrove/grovestore": "1.2.0",
     "@clockgrove/model-gateway": "workspace:*",

@@ -19,7 +19,8 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
   policy: {
     games: {
       order: 160,
-      read: (value, at, { spaceIds, entityIds }) => parseGames(value, at, spaceIds, entityIds),
+      read: (value, at, { spaceIds, entityIds, policy }) =>
+        parseGames(value, at, spaceIds, entityIds, policy.holdings),
     },
   },
 };

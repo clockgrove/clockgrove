@@ -328,6 +328,8 @@ interface ScriptedSeeds {
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
   readonly fire: boolean;
+  readonly ties: Parameters<typeof initialWorldElements>[4];
+  readonly waters: Parameters<typeof initialWorldElements>[3];
   readonly scripted: ScriptedSeeds | undefined;
   readonly actorLoc: ReadonlyMap<string, string>;
   readonly structure?: NonNullable<WorldState["structure"]>;
@@ -339,9 +341,11 @@ interface SourceFacts {
 function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): Pick<SourceFacts, "known" | "fire" | "structure"> {
+): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "ties"> {
   let structure: WorldState["structure"];
   let fire = false;
+  let ties: SourceFacts["ties"];
+  let waters: SourceFacts["waters"];
   const known = new Map<string, readonly string[]>();
   policies.forEach(({ path }, index) => {
     const policy = decodeResource(resources[path]!, path);
@@ -350,10 +354,24 @@ function readVisitorFacts(
     const visitor = parseVisitorPolicy(policy, at);
     structure = visitor.game?.structure ?? structure;
     fire = visitor.game?.fire === true;
+    ties = visitor.fastenings?.flatMap(({ id, on, to, fastened }) =>
+      "entityId" in on && to !== undefined ? [{ id, objectId: on.entityId, to, fastened }] : [],
+    );
+    waters = visitor.waters?.map(({ driver, ...body }) => ({
+      ...body,
+      phase: 0,
+      driver:
+        typeof driver === "string"
+          ? driver
+          : {
+              ...driver,
+              fastened: visitor.fastenings!.find((f) => f.id === driver.fasteningId)!.fastened,
+            },
+    }));
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return { known, fire, ...(structure && { structure }) };
+  return { known, fire, waters, ties, ...(structure && { structure }) };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -463,6 +481,8 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     },
     epoch,
     policy.decisionIntervalMs,
+    facts.waters,
+    facts.ties,
   );
   if (elements) extras.elements = elements;
   if (policy.confrontations !== undefined) {

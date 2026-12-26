@@ -1,6 +1,7 @@
 [
   {
     "id": "live-physics",
+    "behaviours": ["rigid-body-physics"],
     "name": "Live physics",
     "description": "Bodies respond to forces and collisions during play, so the result depends on what the player does.",
     "component": "clockgrove.physics",
@@ -26,19 +27,26 @@
   },
   {
     "id": "weather-and-time-of-day",
-    "name": "Weather and time of day",
+    "behaviours": [
+      "scene-day-phase",
+      "scene-light",
+      "scene-time-of-day",
+      "scene-rain-intensity",
+      "scene-temperature-band"
+    ],
+    "name": "Scene reports for weather, light and time of day",
     "description": "The scene reports the world's current phase, light, time within its day, rain intensity and temperature band as the pack's schedule advances.",
     "component": "policy.environment",
     "clients": {
       "three.js": {
         "library": "three.js",
         "licence": "MIT",
-        "handling": "Read scene weather and its environment for the pack's clock and conditions. Lighting and precipitation effects are separate."
+        "handling": "Read scene weather and its environment for the pack's clock and conditions. Fog, falling rain, changing daylight and moving shadows are not yet supported."
       },
       "Godot": {
         "library": "Godot",
         "licence": "MIT",
-        "handling": "Read scene weather and its environment for the pack's clock and conditions. Sky and particle effects are separate."
+        "handling": "Read scene weather and its environment for the pack's clock and conditions. Fog, falling rain, changing daylight and moving shadows are not yet supported."
       }
     },
     "requirements": [
@@ -50,9 +58,10 @@
   },
   {
     "id": "weather",
-    "name": "Weather",
-    "description": "Changing atmospheric conditions affect what players see as they move through the world.",
-    "component": "Weather",
+    "behaviours": ["render-fog", "render-rain"],
+    "name": "Fog and rain effects",
+    "description": "Draw fog and falling rain as conditions change.",
+    "component": "FogAndRainEffects",
     "clients": {
       "three.js": {
         "library": "three.js",
@@ -70,9 +79,10 @@
   },
   {
     "id": "time-of-day",
-    "name": "Time of day",
-    "description": "Daylight and shadows shift as world time advances.",
-    "component": "DaylightCycle",
+    "behaviours": ["render-daylight", "render-moving-shadows"],
+    "name": "Changing daylight and moving shadows",
+    "description": "Change sky colour and move shadows as the sun moves across the sky.",
+    "component": "DaylightRendering",
     "clients": {
       "three.js": {
         "library": "three.js",
@@ -90,6 +100,7 @@
   },
   {
     "id": "navigation",
+    "behaviours": ["movement-routing"],
     "name": "Navigation",
     "description": "The world plans a walking route around declared blockers or refuses an unreachable destination. Clients follow the committed waypoints.",
     "component": "clockgrove.obstacle",
@@ -115,6 +126,7 @@
   },
   {
     "id": "effects",
+    "behaviours": ["bind-scene-effect"],
     "name": "Visual effects",
     "description": "Bind a visual effect asset to a positioned scene cue.",
     "component": "manifest.cueBindings[].effect",
@@ -135,6 +147,7 @@
   },
   {
     "id": "spatial-audio",
+    "behaviours": ["bind-scene-sound"],
     "name": "Spatial audio",
     "description": "Bind a sound asset to a positioned scene cue.",
     "component": "manifest.cueBindings[].sound",

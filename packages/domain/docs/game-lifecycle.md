@@ -6,7 +6,7 @@ The pack declares how each game starts, when players earn points and which endin
 
 ## When they are decided
 
-After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, in the pack's order: starts, then points, then endings. What follows is written with the
+After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, new hands dealt, in the pack's order: starts, then points, then endings. What follows is written with the
 act or not at all. The first ending that holds ends the game. Time alone is noticed when the clock next
 moves, so an ending on elapsed time falls at that act, not between two.
 

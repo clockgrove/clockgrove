@@ -8,11 +8,10 @@ import {
   standingSoundHeard,
   usesVisitorSenses,
   type VisitorSenses,
-  visitorDark,
 } from "@clockgrove/kernel";
-import { presentVisitors, type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
-import { seesVisitorsAt } from "../../scene-perceptions.js";
+import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import type { LookFamily } from "../family.js";
+import { peopleHere } from "../people.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -80,19 +79,9 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
   looks: [
     {
       order: 10,
-      async show({ client, authorization, visitor, state, resources, person, ...look }) {
-        const { view, guest, sight } = look;
-        // Only a shared guest's look lists who is here: a signed-in visitor's look keeps its
-        // existing shape and never names another visitor's persona. The guest sees them only as a
-        // scene observer would: not in the dark, and with the perception policy's full sight.
-        if (
-          !guest ||
-          visitorDark(sight.policy, view.spaceId, state, sight.observer.senses) ||
-          !seesVisitorsAt(state, resources, view.spaceId, visitor.personaId)
-        )
-          return {};
-        const people = await presentVisitors(client, authorization, visitor, sight.beside);
-        return people.length > 0 ? { people: people.map(person) } : {};
+      async show(look) {
+        const people = await peopleHere(look);
+        return people.length > 0 ? { people: people.map(look.person) } : {};
       },
     },
     { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },

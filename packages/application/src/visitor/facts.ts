@@ -17,14 +17,18 @@ import { handMoves, type Movement } from "./mobility.js";
 
 /**
  * Records a decided `visitor.commons` act: the state it leaves, one revision on, and `fact`, what the
- * journal keeps of it.
+ * journal keeps of it, with the private event `record` holds. Residents
+ * perceive the act's events where `perceive` says so.
  */
 export function recordFact(
   act: VisitorAct,
   decision:
     | { readonly ok: false; readonly code: string; readonly reason: string }
     | { readonly ok: true; readonly state: WorldState; readonly fact: object },
-  perceive = false,
+  {
+    perceive = false,
+    ...record
+  }: Pick<ControlRecord, "holding"> & { readonly perceive?: boolean } = {},
 ): WorldCommandAppend {
   // The journal records a commons refusal as a policy denial; the caller gets its own code.
   if (!decision.ok) return { ...refused(decision), visitorDenial: "policy-denied" };
@@ -36,7 +40,7 @@ export function recordFact(
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
     },
-    { changed: next },
+    { ...record, changed: next },
   );
   return perceive ? act.perceiveEvents(next, append) : append;
 }

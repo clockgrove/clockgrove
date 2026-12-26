@@ -20,6 +20,7 @@ import {
   JournalRouteNotFoundError,
   mediaReceipt,
   PartitionStateIntegrityError,
+  READ_HOLDINGS,
   type RuntimeAuthorizationDenial,
   type RuntimeLogEvent,
   type RuntimeLogger,
@@ -37,6 +38,7 @@ import {
   VISITOR_EXAMINED,
   VISITOR_FASTENING,
   VISITOR_HEARING,
+  VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -253,6 +255,7 @@ import type { ClientViewInput } from "./view-trace.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
   type ActScreening,
+  assertReadsHoldings,
   authorizeVisitorReceipt,
   decodeWorldCommandInput,
   generatedId,
@@ -1078,9 +1081,12 @@ export class RuntimeWorker {
       const privateRetry =
         prepared.stored !== undefined &&
         (visitorMovedTime || privateVisitorReceipt(prepared.stored));
+      // An owner's read is asked afresh each time, and `prepare` looks up no answer to it: who may not
+      // ask it now is refused, and told nothing of a read before it.
+      const readsHoldings = input.command.type === READ_HOLDINGS;
       if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
-      if (!prepared.ready) return refusal(note, "world_not_ready", 409);
+      if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
       const grant = options.grant ?? worldCommandGrant(input);
       try {
@@ -1104,6 +1110,8 @@ export class RuntimeWorker {
           error instanceof AuthorizationRefusedError &&
           error.denial !== undefined &&
           !privateRetry &&
+          // Recording the denial would answer with the receipt of the caller's own earlier read.
+          !readsHoldings &&
           options.recordDenial !== false &&
           // A denied receipt would keep the sensitive text, or text the personal-details judge has
           // not seen (heard or only the sender's); such a caller gets the plain refusal.
@@ -1143,6 +1151,10 @@ export class RuntimeWorker {
         throw new AuthorizationRefusedError("world persona required");
       if (options.grant === PURCHASE_GRANT && !mayHoldPurchaseGrant(context))
         throw new AuthorizationRefusedError("an actor or system identity never grants a purchase");
+      if (readsHoldings) {
+        assertReadsHoldings(context);
+        if (!prepared.ready) return refusal(note, "world_not_ready", 409);
+      }
       note.authorization = "authorized";
       if (decoded.sensitive !== undefined) {
         const refused = await this.sensitiveText(
@@ -1171,6 +1183,7 @@ export class RuntimeWorker {
         (prepared.mode.mode === "read_only" || prepared.mode.mode === "paused") &&
         input.clockCommand === undefined &&
         !isRuleControlCommand(input.command.type) &&
+        !readsHoldings &&
         options.modeExempt !== true
       ) {
         note.code = "world_mode_refused";
@@ -2075,6 +2088,13 @@ interface BuiltVisitorCommand {
   readonly writing?: HeldWords | undefined;
 }
 
+/** What visitors hear, sense and hold unseen: no answer to a command carries it. */
+const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
+  VISITOR_HEARING,
+  VISITOR_HOLDING,
+  VISITOR_SENSE,
+]);
+
 /** A world command's committed or rejected receipt, new or (`replayed`) stored. */
 function worldResult(
   note: RequestNote,
@@ -2087,7 +2107,7 @@ function worldResult(
   const visible = {
     ...result,
     events: withoutGames(result.events, visitor?.type)
-      .filter(({ type }) => type !== VISITOR_HEARING && type !== VISITOR_SENSE)
+      .filter(({ type }) => !HIDDEN_EVENTS.has(type))
       .map(withoutActBelief),
   };
   const receipt = visitor ? visitorReceipt(visible, visitor) : visible;
