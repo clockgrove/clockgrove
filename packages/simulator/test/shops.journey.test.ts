@@ -47,7 +47,11 @@ it("prices a resident's seeded stock in shells", async () => {
 
   await expect(shop([listing], "brass")).rejects.toThrow("policy.shops.money");
   await expect(shop([listing], "shell", false)).rejects.toThrow("policy.shops.money");
-  for (const unitPrice of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+  for (const unitPrice of [1.5, Number.MAX_SAFE_INTEGER + 1])
+    await expect(shop([{ ...listing, unitPrice }])).rejects.toThrow(
+      "resource numbers must be safe integers",
+    );
+  for (const unitPrice of [0, -1])
     await expect(shop([{ ...listing, unitPrice }])).rejects.toThrow("listings.0.unitPrice");
   await expect(shop([listing, { ...listing, actorId: "sec.child" }])).rejects.toThrow(
     "listings.1.stockId",
