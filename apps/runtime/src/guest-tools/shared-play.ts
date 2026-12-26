@@ -890,7 +890,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       !spec.appOnly && {
         step: {
           schema: object({ tool: kind(name), ...fields }, optional),
-          run: async (context, args) => (await invoke(context, args)).answered,
+          run: async (context, args) =>
+            withPassage(context.shared, String(args.token), (await invoke(context, args)).answered),
         },
       }),
     register: (context) =>
@@ -921,12 +922,12 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
-            const { result: opened, shown } = opens
-              ? await withOpened(context.shared, String(given.token), answered, presents)
-              : {
-                  result: await withPassage(context.shared, String(given.token), answered),
-                  shown: undefined,
-                };
+            const passed = await withPassage(context.shared, String(given.token), answered);
+            // Whoever goes to another place played nothing.
+            const { result: opened, shown } =
+              opens && passed === answered
+                ? await withOpened(context.shared, String(given.token), answered, presents)
+                : { result: passed, shown: undefined };
             const result =
               !clip && spec.tell
                 ? await spec.tell(

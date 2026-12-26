@@ -113,7 +113,7 @@ export function actFor(
     after.state,
     sensesOf(visitors, body),
     perception,
-    visitors.shared(),
+    locked.sharedWorld === true || visitors.shared(),
     { visitor: body, offset, roles, ...(settling && { settling }) },
   );
 }

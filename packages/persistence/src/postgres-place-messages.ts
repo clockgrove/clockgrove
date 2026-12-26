@@ -3,14 +3,8 @@ import type {
   RuntimeAuthorizationContext,
   WorldPartitionScope,
 } from "@clockgrove/application";
-import {
-  crossingPlayer,
-  isForOtherPlaces,
-  PLACE_MESSAGE_EVENTS,
-  refusedDeparture,
-} from "@clockgrove/application";
+import { isForOtherPlaces, PLACE_MESSAGE_EVENTS, refusedDeparture } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { readMemberships } from "./postgres-place-elsewhere.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
@@ -26,8 +20,6 @@ export interface PlaceEvents {
   readonly events: readonly {
     readonly event: RecordedPlaceEvent;
     readonly departed?: RecordedPlaceEvent;
-    /** Why the traveller may no longer come in: the player who goes has lost their membership there. */
-    readonly refuse?: string;
   }[];
   /** There are more inputs: the next read goes on after this one. */
   readonly after?: bigint;
@@ -99,8 +91,7 @@ export function readPlaceEvents(
     // A place's own speed and where play took its time are no other place's.
     const own = found.rows.map(placeEvent).filter(isForOtherPlaces);
     const crossings = own.filter(({ type }) => type.startsWith("place."));
-    const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent; refuse?: string }[] =
-      [];
+    const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent }[] = [];
     const inputs = own.filter(({ type }) => !type.startsWith("place."));
     let next: bigint | undefined;
     if (inputs.length > 0) {
@@ -149,13 +140,6 @@ export function readPlaceEvents(
       }
     }
     for (const event of crossings) {
-      const as = crossingPlayer(event);
-      if (as !== undefined) {
-        const theirs = await readMemberships(client, scope, as.principalId);
-        const member = theirs.some((one) => one.worldMembershipId === as.worldMembershipId);
-        events.push({ event, ...(!member && { refuse: "place.no-membership" }) });
-        continue;
-      }
       if (event.type !== "place.refused") {
         events.push({ event });
         continue;

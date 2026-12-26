@@ -77,6 +77,7 @@ import {
   thingPairs,
 } from "./changes.js";
 import {
+  PlacesUnreadError,
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
@@ -195,6 +196,13 @@ export function runKernel(
   const { place } = headOf(locked);
   const behavior = packOfPlace(installed, headOf(locked));
   const message = places?.message;
+  let crossing = message && "crossing" in message ? message.crossing : undefined;
+  // Whether a player who comes may still act here is asked, and held, in the transaction that takes
+  // them in.
+  if (message?.kind === "arrive" && message.crossing.departure.player !== undefined) {
+    if (locked.admitsPlayer === undefined) throw new PlacesUnreadError();
+    if (!locked.admitsPlayer) crossing = { ...message.crossing, refuse: "place.no-membership" };
+  }
   if (place && !place.first && !message && request.command.type === "world.weather.set")
     return WORLD_INPUT_ELSEWHERE;
   const otherRooms =
@@ -334,7 +342,7 @@ export function runKernel(
       ...(firing?.perceivedEventId && { byCharacter: true }),
       ...(asMember && { asMember: true }),
       ...(otherRooms && { otherRooms }),
-      ...(message && "crossing" in message && { crossing: message.crossing }),
+      ...(crossing && { crossing }),
       ...(placementPolicy &&
         firing?.spaces && {
           rooms: characterRooms(
@@ -420,7 +428,7 @@ export function runKernel(
       live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
     state = live && seeds ? live.place(seeds) : basis.state();
     const senses = locked.visitorSenses ?? emptyVisitorSenses;
-    const shared = (live?.visitors ?? visitorsOf(state)).shared();
+    const shared = locked.sharedWorld === true || (live?.visitors ?? visitorsOf(state)).shared();
     return runVisit(
       visit,
       request,
@@ -505,14 +513,14 @@ export function runKernel(
     locked.utilityAnswer !== undefined
       ? replayUtilityCommand(committedInput, locked.utilityAnswer, run)
       : run(committedInput);
-  if (!outcome.ok && message && "crossing" in message) {
+  if (!outcome.ok && message && crossing) {
     const { code, check } = outcome.error;
     // The place cannot hold who has come, so it says so and they go back. Whoever goes back has a
     // place there.
     if (message.kind === "arrive")
       outcome = run({
         ...committedInput,
-        crossing: { ...message.crossing, refuse: String(check ?? code) },
+        crossing: { ...crossing, refuse: String(check ?? code) },
       });
   }
   if (!outcome.ok) {

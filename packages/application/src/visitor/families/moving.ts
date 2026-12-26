@@ -198,6 +198,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       },
       {
         ...settled,
+        // What they bring from there is because of how they left it.
+        ...(last && { causationId: decodeOpaqueId(last.placedBy, "CausationId") }),
         ...(moved &&
           endExchanges(act, movement?.next ?? state, {
             leaves: true,

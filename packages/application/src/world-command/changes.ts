@@ -116,11 +116,16 @@ export function goneTogether(
       const bodies = new Set<string>([...(objectId ? [objectId] : []), ...along]);
       for (const entity of cargo.entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
-      // What a character holds goes with it, whoever handed it over; nothing is sent out of a player's hands.
-      const players = cargo.entities.filter(({ heldBy }) => heldBy?.kind === "persona");
+      // What a character holds goes with it, whoever handed it over. Nothing is sent out of the hands
+      // of a player, or of a character who stays.
+      const going = new Set<string>(cargo.entities.map(({ objectId: id }) => id));
+      const taken = cargo.entities.filter(
+        ({ heldBy }) =>
+          heldBy !== undefined && !(heldBy.kind === "character" && going.has(heldBy.objectId)),
+      );
       const kept = withContents(
         cargo.entities,
-        players.map(({ objectId: id }) => id),
+        taken.map(({ objectId: id }) => id),
       );
       for (const { objectId: id } of cargo.entities) if (!kept.has(id)) gone.add(id);
     } else if (event.type === "trade.settled") {

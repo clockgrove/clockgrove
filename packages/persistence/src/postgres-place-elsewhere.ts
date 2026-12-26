@@ -1,4 +1,5 @@
 import {
+  crossingPlayer,
   decodeCanonicalNode,
   type ElsewhereInWorld,
   isPlaced,
@@ -11,7 +12,10 @@ import { record, text } from "./postgres-world-command.js";
 
 type Timeline = Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">;
 
-/** The rooms of a world a person may play in, for that person's own act or the world's owner. */
+/**
+ * The rooms of a world a person may play in, for that person's own act or a step of the world. Their
+ * memberships are locked until the transaction ends, so none is lost before what rests on it commits.
+ */
 export async function readMemberships(
   client: PostgreSqlClient,
   { tenantId, worldId, timelineId }: Timeline,
@@ -29,6 +33,52 @@ export async function readMemberships(
       personaId: decodeOpaqueId(text(row, "persona_id"), "WorldPersonaId"),
     };
   });
+}
+
+/**
+ * Whether the player a `place.arrive` brings may still act here, by the very membership and persona
+ * they come as; `undefined` when it brings none.
+ */
+export async function readArrivalAdmitted(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: Timeline,
+  arrival: unknown,
+): Promise<boolean | undefined> {
+  const { departureEventId } = record(arrival, "arrival");
+  const { rows } = await client.query(
+    `SELECT event_type, payload FROM clockgrove.events
+      WHERE (tenant_id, world_id, timeline_id, event_id) = ($1, $2, $3, $4)`,
+    [tenantId, worldId, timelineId, departureEventId],
+  );
+  const departure = record(rows[0], "departure");
+  const as = crossingPlayer({ type: text(departure, "event_type"), payload: departure.payload });
+  if (as === undefined) return undefined;
+  const theirs = await readMemberships(client, { tenantId, worldId, timelineId }, as.principalId);
+  return theirs.some(
+    (one) => one.worldMembershipId === as.worldMembershipId && one.personaId === as.personaId,
+  );
+}
+
+/**
+ * Whether two different players have ever been in a world of many places. Everyone enters by the first,
+ * which keeps a row for each of them wherever they went since, so it alone is asked.
+ */
+export async function readSharedWorld(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: Timeline,
+): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT count(DISTINCT field#>>'{1,1}') > 1 AS shared
+       FROM clockgrove.partition_state_rows AS body
+      CROSS JOIN LATERAL jsonb_array_elements(body.value->1) AS field
+      WHERE body.tenant_id = $1 AND body.timeline_id = $3 AND body.collection = 'visitor'
+        AND field->>0 = 'principalId' AND body.partition_id = (
+          SELECT partition_id FROM clockgrove.partition_states
+           WHERE (tenant_id, world_id, timeline_id) = ($1, $2, $3)
+           ORDER BY space_id COLLATE "C" LIMIT 1)`,
+    [tenantId, worldId, timelineId],
+  );
+  return record(rows[0], "shared world").shared === true;
 }
 
 /** Where a person is in a world of many places, and its other players, whom `partitionId` cannot see. */
@@ -91,7 +141,10 @@ export class PlayerElsewhereError extends Error {
   constructor(
     /** The room that names the other place. */
     readonly at: SpaceId,
-    readonly personaId: VisitorBody["personaId"],
+    /** Whom to remove, whichever persona a room there knows them by. */
+    readonly principalId: VisitorBody["principalId"],
+    /** The rooms there whose membership may name them: the place's own, then the one they act by. */
+    readonly rooms: ElsewhereInWorld["memberships"],
   ) {
     super("the player is in another place");
   }

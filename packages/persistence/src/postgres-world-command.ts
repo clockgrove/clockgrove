@@ -87,8 +87,10 @@ import {
 } from "./postgres-partition-cognition.js";
 import {
   PlayerElsewhereError,
+  readArrivalAdmitted,
   readMemberships,
   readPlayersElsewhere,
+  readSharedWorld,
 } from "./postgres-place-elsewhere.js";
 import {
   type PlaceCaller,
@@ -331,6 +333,14 @@ function encodeAppend(
 /** Decision: the passes that write behind an act are few, so an undo that lost to five meets something else. */
 const UNDO_RETRIES = 5;
 
+/** Whom a leave takes out of the world for good. */
+export interface PlayerRemoval {
+  /** The name the room the request asks for knows them by. */
+  readonly personaId: string;
+  /** Who that must be, once another room has said. */
+  readonly principalId?: string;
+}
+
 /**
  * PostgreSQL adapter for world commands: one bounded transaction holding `clockgrove.begin_command`,
  * the reads of the locked schedule rows and continuation, the caller's synchronous step and
@@ -347,7 +357,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly clockPolicyVersion?: bigint,
     private readonly ownerGeneration?: bigint,
     private readonly metrics: RuntimeMetrics = NO_METRICS,
-    private readonly removePlayer?: string,
+    private readonly removePlayer?: PlayerRemoval,
   ) {}
 
   async recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown) {
@@ -483,12 +493,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               timelineId,
               // Both are members of the room the request named.
               request.authorizedSpaceId ?? request.route.spaceId,
-              this.removePlayer,
+              this.removePlayer?.personaId,
               departing,
             ],
           );
           const player = (result.rows[0] as { player: string | null }).player;
-          if (!player) throw new AuthorizationRefusedError("removal refused");
+          const { principalId } = this.removePlayer ?? {};
+          if (!player || (principalId !== undefined && player !== principalId))
+            throw new AuthorizationRefusedError("removal refused");
           return player;
         };
         const removing = this.removePlayer ? await removal(null) : undefined;
@@ -845,7 +857,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           if (removing) {
             // The whole person is removed, by whichever name of theirs the room that was asked for knows.
             const theirs = visiting.players?.filter((p) => p.principalId === removing);
-            const departing = theirs?.find((p) => p.personaId === this.removePlayer) ?? theirs?.[0];
+            const departing =
+              theirs?.find((p) => p.personaId === this.removePlayer?.personaId) ?? theirs?.[0];
             // Their body and what it carries can be taken out only where they are, and whoever is in no
             // place only where players come in, so nobody joins meanwhile.
             const home = locked.document.state.place;
@@ -855,7 +868,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 place,
                 removing,
               );
-              if (at && last) throw new PlayerElsewhereError(at, last.personaId);
+              if (at && last) {
+                const members = await readMemberships(this.client, place, removing);
+                throw new PlayerElsewhereError(at, last.principalId, [
+                  ...members.filter(({ spaceId }) => spaceId === at),
+                  ...members.filter((one) => one.worldMembershipId === last.worldMembershipId),
+                ]);
+              }
               if (present || !home.first) throw new AuthorizationRefusedError("removal refused");
             }
             // A voluntary leave ends presence only. An absent member still holds
@@ -874,6 +893,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   memberships: await readMemberships(this.client, place, caller.principalId),
                 }
               : undefined;
+          const { place: division } = locked.document.state;
+          const admitsPlayer =
+            division && type === "place.arrive"
+              ? await readArrivalAdmitted(this.client, place, request.command.payload)
+              : undefined;
+          const sharedWorld =
+            division !== undefined &&
+            !division.first &&
+            !visitorsOf(locked.document.state).shared() &&
+            (await readSharedWorld(this.client, place));
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
           let warningActHash: string | undefined;
@@ -942,6 +971,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   : {}),
                 ...visiting,
                 ...(elsewhere && { elsewhere }),
+                ...(admitsPlayer !== undefined && { admitsPlayer }),
+                ...(sharedWorld && { sharedWorld }),
                 // One who came in after the point is not in the world it went back to, and agreed from here.
                 ...(back?.aggregate !== undefined && {
                   visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,

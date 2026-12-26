@@ -40,7 +40,8 @@ export interface WorldVisitors {
   readonly all: () => readonly VisitorBody[];
   /** Whether a visitor has an active instruction. */
   readonly instructed?: () => boolean;
-  /** Whether two different players have ever been here: until then no one's consent is asked. */
+  /** Whether two different players have ever been here: until then no one's consent is asked. A place
+   * of a divided world may know only some of them (`withSharedWorld`). */
   readonly shared: () => boolean;
   /** Everything held, in ID order. */
   readonly held: () => readonly Possession[];

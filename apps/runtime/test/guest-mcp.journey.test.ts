@@ -975,17 +975,25 @@ it("gives a guest who goes to another place of the world a token that plays ther
     minted.push([request.headers.get("authorization"), await request.json()]);
     return Response.json({ token: "tower-token" }, { status: 201 });
   });
-  const gone = await call("shared_go", { token: "guest-token", exit: "up" });
-  expect(gone).toMatchObject({
-    ...{ token: "tower-token", unobserved: { error: "on-the-way" } },
-    outcome: {
-      status: "committed",
-      crossing,
-      text: expect.stringMatching(/^You are on your way/u),
-    },
-  });
+  const token = "guest-token";
+  const on = { token: "tower-token", unobserved: { error: "on-the-way" } };
+  const text = expect.stringMatching(/^You are on your way/u);
+  const outcome = { status: "committed", crossing, text };
   const { worldId, timelineId } = SCOPE;
-  expect(minted).toEqual([["Bearer guest-token", { world: { worldId, timelineId, ...crossing } }]]);
+  // Nothing is looked at with the token of the place they left; `may` is read where they are going.
+  for (const [name, args, read] of [
+    ["shared_go", { exit: "up" }, []],
+    ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "look"]],
+  ] as const) {
+    expect(await call(name, { token, ...args }), name).toMatchObject({ ...on, outcome });
+    expect(reads.splice(0)).toEqual(read.map((path) => `/v1/runtime/visitors/${path}`));
+    expect(minted.splice(0)).toEqual([
+      ["Bearer guest-token", { world: { worldId, timelineId, ...crossing } }],
+    ]);
+  }
+  const acts = [{ tool: "shared_go", exit: "up" }];
+  const { results } = await call("shared_sequence", { token, acts });
+  expect(results).toMatchObject([{ ...on, outcome }]);
   expect(reads).toEqual([]);
 });
 

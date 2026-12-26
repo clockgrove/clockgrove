@@ -9,6 +9,7 @@ import {
   learningOn,
   perceptionIdOf,
   pursuersOf,
+  withSharedWorld,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
@@ -59,6 +60,7 @@ import type {
   WorldCommandPorts,
   WorldCommandRequest,
   WorldCommandResult,
+  WorldCommandStep,
   WorldCommandValue,
 } from "./types.js";
 import { visitorAnswer, withdrawGone } from "./visit.js";
@@ -245,7 +247,7 @@ export async function runWorldCommand(
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
-      (locked) => {
+      inItsWorld((locked) => {
         decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
@@ -476,7 +478,7 @@ export async function runWorldCommand(
         return folded.failure === undefined
           ? append
           : { ...append, learnedReadFailure: folded.failure };
-      },
+      }),
       learning,
       changesetId,
       request.previewStep,
@@ -524,6 +526,12 @@ export async function runWorldCommand(
     events: result.events,
   };
 }
+
+/** `step`, told of the players who have been in the world's other places, whose consent it may need. */
+const inItsWorld =
+  (step: WorldCommandStep): WorldCommandStep =>
+  (locked) =>
+    withSharedWorld(locked.sharedWorld === true, () => step(locked));
 
 type FoldedLearned = Readonly<{ cognition?: LearnedCognition; failure?: LearnedReadFailure }>;
 

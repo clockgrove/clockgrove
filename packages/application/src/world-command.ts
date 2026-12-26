@@ -78,6 +78,7 @@ export {
   placeMessages,
   type RecordedPlaceEvent,
   refusedDeparture,
+  rejoinCause,
 } from "./world-command/place-message.js";
 export { namesNothing, VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";

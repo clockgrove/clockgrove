@@ -702,12 +702,38 @@ it("takes a player with all they carry to another place, once, and back", async 
         WHERE collection = 'visitor' AND field->>0 = 'needs'`),
     ).map((needs: never) => decodeCanonicalNode(needs));
     expect(is).toEqual(was);
+    // That is because of how they left, which is read first and is the answer to why.
+    const [out, joined] = [`act-${acts - 1}`, `act-${acts}`];
+    const back = await inspectEvent(
+      played.provisioned.authorization,
+      decodeOpaqueId(`${joined}:event:0`, "EventId"),
+      {
+        transactions: new PostgreSqlPersistenceTransactionPort(played.client),
+        events: played.reader,
+      },
+      { scope: played.scopeOf(room(0)) },
+    );
+    expect(back.event.causationId).toBe(`${out}:event:0`);
+    expect(back.parentEvents).toMatchObject([{ commandId: out }]);
+    const order = readingOrder(await played.records()).map(({ commandId }) => commandId as string);
+    expect(order.indexOf(out)).toBeLessThan(order.indexOf(joined));
 
-    // Whoever loses their membership on the way there goes back, to act where they still may.
-    for (const _ of [1, 2]) await did(0, "move", { exit: "on" });
+    await did(0, "move", { exit: "on" });
+    // Nobody goes where they could then do nothing, for want of leave to see what is public there.
+    const ceiling = (category: string) =>
+      sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling = jsonb_set(privacy_ceiling,
+          '{allowedCategories,0}', '"${category}"') WHERE space_id = '${room(2)}'`);
+    await ceiling("conversation");
+    expect(await act(0, "move", { exit: "on" })).toMatchObject(there);
+    await ceiling("public_scene");
+    await did(0, "move", { exit: "on" });
+    // Whoever loses their membership on the way there goes back, to act where they still may: also
+    // when the message had been read by then.
+    const [last] = await messages(`act-${acts}`);
     await sql(
       `UPDATE clockgrove.world_memberships SET revoked_at = now() WHERE space_id = '${room(2)}'`,
     );
+    await answer(last!.scope, last!.message);
     await deliver();
     const turned = (await events("place.returned")).at(0)!;
     expect(turned).toMatchObject({ place: room(0), payload: { check: "place.no-membership" } });
@@ -743,6 +769,11 @@ it("takes a player out of the world wherever they walked to, and what they gave 
     await act(0, "join", {});
     await act(0, "mobility", { action: { kind: "pickup", objectId: coin(0) } });
     await act(0, "mobility", { action: { kind: "give", objectId: coin(0), recipient } });
+    // What a character holds goes nowhere without them.
+    const alone = { ...depart(0, 2), objectId: coin(0) };
+    const refused = (await played.act(0, "alone", "place.depart", alone)).value;
+    expect(refused).toMatchObject({ status: "refused" });
+    expect((await where())[coin(0)]).toBe(room(0));
     await done(played.act(0, "sent", "place.depart", depart(0, 2)));
     await deliver();
     expect((await where())[coin(0)]).toBe(room(2));
@@ -768,6 +799,65 @@ it("takes a player out of the world wherever they walked to, and what they gave 
     await deliver();
     for (const [mismatches] of await played.replay(await played.records()))
       expect(mismatches).toEqual([]);
+  });
+}, 60_000);
+
+it("removes whom the keeper names, though another goes by their persona where they stand", async () => {
+  const visitors = { ...walking.visitors, entrySpaceId: room(1) };
+  await play({ ...walking, visitors }, async (played) => {
+    const { provisioned, scopeOf, sql } = played;
+    await using live = await liveRuntime(played);
+    const { tenantId, worldId } = scopeOf(room(0));
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+        VALUES ('${tenantId}', '${worldId}', '${provisioned.authorization.principalId}', false);
+      INSERT INTO clockgrove.tenant_principals
+        VALUES ('${tenantId}', 'other'), ('${tenantId}', 'third')`);
+    for (const index of [0, 1, 2]) await live.join(room(index), `keeper-${index}`, guest);
+    await live.join(room(1), "other-1", guest, "other");
+    await live.join(room(2), "other-2", guest, "other");
+    await live.join(room(0), "third-0", guest, "third");
+    await sql(`UPDATE clockgrove.world_memberships SET persona_id = 'other-1-persona'
+      WHERE principal_id = 'third'`);
+    await done(live.submit(room(1), "in", "visitor.join", {}, undefined, "other"));
+    const [status] = await live.ask("private-worlds/remove", room(2), {
+      personId: "other-2-persona",
+    });
+    const members = await sql(`SELECT json_agg(DISTINCT principal_id) FROM
+      clockgrove.world_memberships WHERE principal_id IN ('other', 'third') AND revoked_at IS NULL`);
+    expect([status, JSON.parse(members)]).toEqual([200, ["third"]]);
+  });
+}, 60_000);
+
+it("asks an owner's yes in every place once two players have been in the world", async () => {
+  const { maximumPlayers: _, ...visitors } = walking.visitors;
+  const entities = [...visitors.entities, { id: coin(2), name: "coin", description: "A coin." }];
+  const owner = { kind: "character", objectId: traveller(2) };
+  const ownership = { schemaVersion: 1, belongings: [{ objectId: coin(2), owner }] };
+  const options = { ...walking, ownership, visitors: { ...visitors, entities } };
+  await play(options, async (played) => {
+    await using live = await liveRuntime(played);
+    await played.sql(`INSERT INTO clockgrove.tenant_principals
+      VALUES ('${played.scopeOf(room(0)).tenantId}', 'other')`);
+    for (const index of [0, 2]) await live.join(room(index), `room-${index}`, guest);
+    await live.join(room(0), "other", guest, "other");
+    let acts = 0;
+    const act = async (index: number, type: string, fields: object) =>
+      live.submit(
+        room(index),
+        `act-${++acts}`,
+        `visitor.${type}`,
+        fields,
+        await played.revisionOf(index),
+      );
+    await done(act(0, "join", {}));
+    for (const _way of [1, 2]) await done(act(0, "move", { exit: "on" }));
+    await played.deliver();
+    // One player alone is asked nothing, and is once another has come in, wherever that one stands.
+    const take = (kind: string) => act(2, "mobility", { action: { kind, objectId: coin(2) } });
+    await done(take("pickup"));
+    await done(take("drop"));
+    await done(live.submit(room(0), "second", "visitor.join", {}, undefined, "other"));
+    expect((await take("pickup")).value).toMatchObject({ refusal: { code: "not-yours" } });
   });
 }, 60_000);
 

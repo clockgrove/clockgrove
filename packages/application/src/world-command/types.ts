@@ -179,6 +179,13 @@ export interface LockedPartitionState {
   readonly nameTaken?: true;
   /** Read for a player's join or move in a world of many places. */
   readonly elsewhere?: ElsewhereInWorld;
+  /**
+   * Whether the player who comes from another place still has the membership they come by, which is
+   * locked until the command ends; absent when nobody of theirs was read of.
+   */
+  readonly admitsPlayer?: boolean;
+  /** Two players have been in the world, though perhaps never both in this place of it. */
+  readonly sharedWorld?: true;
   readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
   readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;

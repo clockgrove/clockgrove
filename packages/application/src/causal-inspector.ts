@@ -34,7 +34,12 @@ import type {
 import type { PartitionSnapshotPorts } from "./snapshots.js";
 import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
 import { visitorReceipt } from "./visitor/registered.js";
-import { answersAnotherPlace, crossingAnswer, type WorldPartitionScope } from "./world-command.js";
+import {
+  answersAnotherPlace,
+  crossingAnswer,
+  rejoinCause,
+  type WorldPartitionScope,
+} from "./world-command.js";
 
 /** The receipt without its event IDs; `result` only when the ceiling admits `public_scene`. */
 export type CommandReceiptView = Omit<CommandReceipt, "committedEventIds">;
@@ -408,6 +413,7 @@ export async function inspectCommand(
     links: {
       parents: linked([
         declaredCause(receipt.attribution?.immediateCauseId),
+        ...shown.map(rejoinCause),
         ...schedules.filter((row) => row.completedBy === commandId).map((row) => row.scheduledBy),
       ]),
       children: linked([
@@ -460,9 +466,12 @@ export async function inspectEvent(
 
 /** Whether `linked`, a command `command` names as cause or consequence, is in another place. */
 export const linksElsewhere = (
-  { receipt }: Pick<CausalCommandView, "receipt">,
+  { receipt, events }: Pick<CausalCommandView, "receipt" | "events">,
   linked: CommandId,
-): boolean => answersAnotherPlace(receipt.commandId) || answersAnotherPlace(linked);
+): boolean =>
+  answersAnotherPlace(receipt.commandId) ||
+  answersAnotherPlace(linked) ||
+  events.some((event) => rejoinCause(event) === linked);
 
 /** Project an event and the command links readable in its timeline's history. */
 export async function causalEventView(

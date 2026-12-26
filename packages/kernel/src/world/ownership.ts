@@ -30,6 +30,7 @@ import type { WorldKernelInput } from "./input.js";
 /** Whether two different players have ever been in the world: until then, no one's consent is asked. */
 export function sharedWorld({ visitors = [] }: Pick<WorldState, "visitors">): boolean {
   return (
+    executing.sharedWorld ||
     executing.place?.elsewhere.shared === true ||
     visitors.some(({ principalId }) => principalId !== visitors[0]!.principalId)
   );
