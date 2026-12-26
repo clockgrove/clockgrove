@@ -1,12 +1,15 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import {
   decideHolding,
+  decideTable,
   type HoldingAction,
   holdingPiece,
   perceiveVisitorSpeech,
+  type TableAction,
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
+import { checkActRules } from "../../world-command/game-turns.js";
 import { holdingFacts, visitorOf } from "../bodies.js";
 import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -16,18 +19,22 @@ import { atRecordedTime } from "../recorded.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    holding: { readonly commons: HoldingAction };
+    holding: { readonly commons: HoldingAction | TableAction };
   }
 }
 
-const HOLDING_ACTION_FIELDS: Readonly<Record<HoldingAction["kind"], readonly string[]>> = {
+const HOLDING_ACTION_FIELDS: Readonly<
+  Record<(HoldingAction | TableAction)["kind"], readonly string[]>
+> = {
+  lay: ["gameId", "holdingId", "pileId", "pieceIds"],
+  "draw-card": ["gameId", "holdingId", "pileId"],
   show: ["pieceId", "personId"],
   pass: ["pieceId", "personId"],
   play: ["pieceId"],
 };
 
 /**
- * What everyone may know of the act. Only a play says which piece it was; who held it, and what was
+ * What everyone may know of the act. Only a public play names pieces; who held it, and what was
  * shown or passed, is in the private `visitor.holding` event beside it.
  */
 type PublicAct =
@@ -53,10 +60,13 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
-    const commons = decodeAction<HoldingAction>(
+    const commons = decodeAction<HoldingAction | TableAction>(
       HOLDING_ACTION_FIELDS,
       payload.action,
-      (_field, value) => typeof value === "string",
+      (field, value) =>
+        field === "pieceIds"
+          ? Array.isArray(value) && value.every((id) => typeof id === "string")
+          : typeof value === "string",
     );
     return commons && joined({ commons });
   },
@@ -66,10 +76,47 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   reads: () => ({}),
   run(act, { commons }) {
     const { policy, state, spaceId, locked } = act;
+    if (commons.kind === "lay" || commons.kind === "draw-card") {
+      const decision = decideTable(
+        state.privateHoldings,
+        policy.holdings,
+        state.games,
+        policy.games,
+        visitorOf(act),
+        spaceId,
+        commons,
+      );
+      if (!decision.ok) return recordFact(act, decision);
+      const { game, open, player, fact } = decision;
+      const rule = checkActRules(
+        act,
+        game,
+        open,
+        player,
+        commons.kind,
+        fact.pile,
+        fact.action === "laid" ? fact.pieces : undefined,
+      );
+      if (rule) return recordFact(act, { ok: false, ...rule });
+      const visible = fact.action === "laid" && fact.face === "up";
+      const says =
+        fact.action === "drew"
+          ? "A visitor drew a piece."
+          : visible
+            ? `A visitor laid ${fact.pieces.map((id) => holdingPiece(policy.holdings, fact, id).name).join(", ")} face up.`
+            : "A visitor laid pieces face down.";
+      const append = recordFact(
+        act,
+        { ok: true, state, fact: { action: "play", says, spaceId } },
+        { holding: fact },
+      );
+      return visible && act.perception ? { ...append, perceptions: act.perception } : append;
+    }
     const decision = decideHolding(
       state.privateHoldings,
       { ...visitorOf(act), spaceId, visitors: locked.visitorListeners ?? [] },
       commons,
+      policy.holdings,
     );
     if (!decision.ok) return recordFact(act, decision);
     const { fact } = decision;

@@ -1,6 +1,7 @@
 import {
   applyHoldingFact,
   deckOf,
+  type GameDeclaration,
   type GamePerson,
   type GamesState,
   type HeldDeck,
@@ -8,6 +9,7 @@ import {
   type HoldingFact,
   type HoldingPiece,
   handIn,
+  MAX_HOLDING_PIECES,
   type OpenGame,
   type PrivateHoldings,
   personOf,
@@ -25,6 +27,15 @@ declare module "../family.js" {
 export type HoldingAction =
   | { readonly kind: "show" | "pass"; readonly pieceId: string; readonly personId: string }
   | { readonly kind: "play"; readonly pieceId: string };
+
+export type TableAction = {
+  readonly gameId: string;
+  readonly holdingId: string;
+  readonly pileId: string;
+} & (
+  | { readonly kind: "lay"; readonly pieceIds: readonly string[] }
+  | { readonly kind: "draw-card" }
+);
 
 type Declared = readonly HoldingDeclaration[] | undefined;
 type Moved = Extract<HoldingFact, { readonly action: "shown" | "passed" | "played" }>;
@@ -118,6 +129,54 @@ export const piecesAsked =
 
 const no = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
 
+/** A game hand is the authority for exactly one deck, including when empty. */
+export function decideTable(
+  held: PrivateHoldings | undefined,
+  declared: Declared,
+  games: GamesState | undefined,
+  declarations: readonly GameDeclaration[] | undefined,
+  who: GamePerson,
+  spaceId: string,
+  action: TableAction,
+) {
+  const { holdingId: holding, gameId, pileId: pile } = action;
+  const open = games?.open.find((one) => one.gameId === gameId);
+  const game = declarations?.find((one) => one.id === open?.game);
+  const player = open?.players.find((one) => one.status === "playing" && samePerson(one, who));
+  const deck = deckOf(held, holding, gameId);
+  const hand = handIn(deck, who);
+  const piles = declared?.find((one) => one.id === holding && one.game === open?.game)?.piles;
+  if (!open || !game || !player || !deck || !hand || !piles)
+    return no("not-playing", "Only players may use this deck.");
+  if (game.turns && !game.turns.acts.includes(action.kind))
+    return no("not-allowed", "That act is not allowed in this game.");
+  const target = piles.find((one) => one.id === pile);
+  const base = { holding, gameId, pile, by: personOf(who), spaceId };
+  if (action.kind === "draw-card") {
+    if (!target && pile !== "draw") return no("no-pile", "No such pile.");
+    const piece =
+      pile === "draw" ? deck.pile[0] : deck.table?.find((card) => card.pile === pile)?.piece;
+    if (!piece) return no("empty-pile", "That pile is empty.");
+    return { ok: true, game, open, player, fact: { ...base, action: "drew", piece } } as const;
+  }
+  if (!target) return no("no-pile", "No such table pile.");
+  const pieces = action.pieceIds;
+  if (
+    !pieces.length ||
+    pieces.length > MAX_HOLDING_PIECES ||
+    new Set(pieces).size !== pieces.length ||
+    pieces.some((id) => !hand.pieces.includes(id))
+  )
+    return no("not-held", "You do not hold those pieces.");
+  return {
+    ok: true,
+    game,
+    open,
+    player,
+    fact: { ...base, action: "laid", pieces, face: target.face },
+  } as const;
+}
+
 /** Whether a visitor may do `action` with a piece, and what is recorded of it. */
 export function decideHolding(
   held: PrivateHoldings | undefined,
@@ -126,6 +185,7 @@ export function decideHolding(
     readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
   },
   action: HoldingAction,
+  declared?: Declared,
 ): ReturnType<typeof no> | { readonly ok: true; readonly fact: Moved } {
   const { spaceId } = who;
   const by = personOf(who);
@@ -135,6 +195,8 @@ export function decideHolding(
   if (!deck) return no("not-held", "You hold no such piece.");
   const { holding, gameId } = deck;
   const fact = { holding, ...(gameId !== undefined && { gameId }), by, piece, spaceId };
+  if (action.kind === "play" && declared?.some((one) => one.id === holding && one.piles))
+    return no("table-play", "Lay these pieces on a pile.");
   if (action.kind === "play") return { ok: true, fact: { action: "played", ...fact } };
   // As a whisper's listener, they are whoever alone here goes by the persona.
   const [other, ...more] = who.visitors.filter(
@@ -181,6 +243,32 @@ export function holdingView(
     const count = hands.reduce((sum, { pieces }) => sum + pieces.length, 0);
     return hands.length ? [{ id: one.personaId, name: one.name, count }] : [];
   });
+  const tables = own.flatMap(({ deck }) => {
+    const piles = declared?.find((one) => one.id === deck.holding)?.piles;
+    if (!piles || !deck.gameId) return [];
+    return [
+      {
+        gameId: deck.gameId,
+        holdingId: deck.holding,
+        piles: [
+          { id: "draw", face: "down", count: deck.pile.length },
+          ...piles.map(({ id, face }) => {
+            const cards = deck.table?.filter((card) => card.pile === id) ?? [];
+            return {
+              id,
+              face,
+              count: cards.length,
+              ...(face === "up" && {
+                pieces: cards
+                  .filter((card) => card.face === "up")
+                  .map((card) => holdingPiece(declared, deck, card.piece)),
+              }),
+            };
+          }),
+        ],
+      },
+    ];
+  });
   if (!own.length && !others.length) return undefined;
   return {
     pieces: own.flatMap(({ deck, hand }) =>
@@ -189,6 +277,7 @@ export function holdingView(
         private: true as const,
       })),
     ),
+    ...(tables.length && { tables }),
     ...(others.length > 0 && { others }),
   };
 }
@@ -206,6 +295,7 @@ export const holdingsRead = (declared: Declared, held: PrivateHoldings | undefin
       ...(deck.gameId !== undefined && { gameId: deck.gameId }),
       hands: deck.hands.map((hand) => ({ ...personOf(hand), pieces: named(hand.pieces) })),
       pile: named(deck.pile),
+      ...(deck.table && { table: deck.table }),
     };
   });
 
@@ -215,5 +305,5 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   id: "holding",
   // `play` is the kind of playing a thing's media, which takes time, so playing a piece has its own.
   // `show` is already the kind of showing a character something, and takes none either.
-  lengths: { pass: 0, "play-piece": 0 },
+  lengths: { lay: 0, "draw-card": 0, pass: 0, "play-piece": 0 },
 };
