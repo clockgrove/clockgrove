@@ -87,6 +87,8 @@ export interface BirthRandomStreamRow {
 
 /** The post-seed world, split into the rows the store keeps. */
 export interface BirthState {
+  /** Live sections produced after seeding, stored only on the shared pack birth. */
+  readonly openingSections?: CanonicalNode;
   readonly birthVersion: number;
   readonly stateSchemaVersion: number;
   readonly statePartitionId: string;
@@ -300,8 +302,10 @@ export function splitBirthState(input: SplitBirthStateInput): BirthState {
     birthVersion: BIRTH_VERSION,
     stateSchemaVersion: state.schemaVersion,
     statePartitionId: state.partitionId,
+    ...(Object.keys(liveSections).length > 0 && {
+      openingSections: encodeCanonicalNode(liveSections),
+    }),
     scalars: encodeCanonicalNode({
-      ...liveSections,
       tenantId: state.tenantId,
       worldId: state.worldId,
       timelineId: state.timelineId,
@@ -422,7 +426,12 @@ export function reconstructBirthState(
   const scalars = decodeCanonicalNode(birth.scalars);
   if (!isRecord(scalars))
     refuse("INVALID_BIRTH_STATE", "scalars", "stored scalars are not a record");
+  const extra =
+    birth.openingSections === undefined ? {} : decodeCanonicalNode(birth.openingSections);
+  if (!isRecord(extra) || Object.keys(extra).some((key) => STATE_KEYS.has(key)))
+    refuse("INVALID_BIRTH_STATE", "openingSections", "invalid opening sections");
   const state: Record<string, unknown> = {
+    ...extra,
     ...scalars,
     schemaVersion: birth.stateSchemaVersion,
     partitionId: birth.statePartitionId,

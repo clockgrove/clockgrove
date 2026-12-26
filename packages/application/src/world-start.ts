@@ -106,8 +106,8 @@ export function renameBirth(
 /** Prepares a seeded birth for `startWorld`, refusing one its stored rows would not reproduce. */
 function checkedRows(genesis: GenesisBirth, decode: DecodeResource, opening = false) {
   const birth = splitBirthState({
-    opening,
     ...genesis,
+    opening,
     cognitiveSeeds: genesis.cognitiveSeeds.map(({ id, version, sha256 }) => ({
       seedId: id,
       seedVersion: version,
@@ -178,7 +178,7 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
   const genesisEventId = lifecycleEventId(genesisCommandId);
   const graph = projectGenesis(reconstructBirthState(birth, seeds, decode), {
     eventId: genesisEventId,
-    simulationTime: arrival.state.simulationTime,
+    simulationTime: opening === undefined ? genesis.clock.epoch : arrival.state.simulationTime,
   });
   const minted = mintedIds(genesis, arrival);
   const cited = JSON.stringify(graph).replaceAll(genesisEventId, "").match(MINTED);
@@ -408,8 +408,8 @@ function clockBornWith(clock: GenesisClockPolicy, time: WorldTime | undefined): 
 }
 
 /**
- * Starts one person's own world from a pack: the same first state and events as `provisionWorld`
- * gives that pack, under IDs of its own that derive from the tenant and the case.
+ * Starts one person's own world at the pack's arrival state (genesis without an opening),
+ * under IDs of its own that derive from the tenant and the case.
  */
 export function startWorld(
   request: StartWorldRequest,

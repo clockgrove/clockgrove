@@ -5,15 +5,17 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  JOURNAL_EVENT_REGISTRY,
+  JournalRangeReader,
   provisionWorld,
-  reconstructBirthState,
-  reconstructSeedProjectionHash,
+  replayBirth,
+  replayPartition,
   startWorld,
   storedPackBirth,
-  worldStateHash,
 } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
+  PostgreSqlJournalRangeSource,
   PostgreSqlKeptWorldStore,
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
@@ -84,12 +86,33 @@ it("starts two private worlds after one strike and replays each from arrival", a
           ),
         ).toBe("0");
         for (const born of [first, second]) {
-          const stored = await store.readBirth({ authorization, ...born });
-          const { birth: rows, seedResources } = stored;
-          expect(reconstructSeedProjectionHash(rows, seedResources, decodeResource)).toBe(
-            rows.seedProjectionHash,
+          const [partitionId, head] = (
+            await truth(
+              `SELECT partition_id || ' ' || head_sequence FROM clockgrove.timeline_partitions WHERE world_id='${born.worldId}'`,
+            )
+          ).split(" ");
+          const scope = {
+            tenantId: authorization.tenantId,
+            worldId: decodeOpaqueId(born.worldId, "WorldId"),
+            timelineId: decodeOpaqueId(born.timelineId, "TimelineId"),
+            partitionId: decodeOpaqueId(partitionId, "PartitionId"),
+          };
+          const ports = {
+            events: new JournalRangeReader(
+              new PostgreSqlJournalRangeSource(client, authorization),
+              JOURNAL_EVENT_REGISTRY,
+            ),
+            birth: store,
+            decodeResource,
+          };
+          const initial = await replayBirth(authorization, scope, ports);
+          const { state, stateHash, eventsApplied } = await replayPartition(
+            scope,
+            initial,
+            BigInt(head!),
+            ports,
           );
-          const state = reconstructBirthState(rows, seedResources, decodeResource);
+          expect(eventsApplied).toBe(0);
           expect(state).toMatchObject({
             worldId: born.worldId,
             timelineId: born.timelineId,
@@ -104,7 +127,7 @@ it("starts two private worlds after one strike and replays each from arrival", a
             await truth(
               `SELECT simulation_time || ' ' || state_hash FROM clockgrove.partition_states WHERE world_id='${born.worldId}'`,
             ),
-          ).toBe(`6000 ${worldStateHash(state)}`);
+          ).toBe(`6000 ${stateHash}`);
           expect(
             await truth(
               `SELECT bool_and(simulation_time = 6000 AND event_type <> 'resource.transferred') FROM clockgrove.events WHERE world_id='${born.worldId}'`,
