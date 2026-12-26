@@ -6,7 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
-import { decodeVisitorReceipt } from "../../../packages/client/src/index.js";
+import {
+  decodeVisitorCommandResult,
+  decodeVisitorReceipt,
+  type VisitorReceipt,
+} from "../../../packages/client/src/index.js";
 import { loadPack } from "../../../packages/simulator/test/conformance/pack-source.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { STILE, wickerfold } from "./wickerfold-world.js";
@@ -60,7 +64,8 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
         type,
         payload: { schemaVersion: 1, ...fields },
       });
-      if (response.status !== 200) throw new Error(key + " " + JSON.stringify(response.body));
+      if (response.status !== 200 && response.status !== 202)
+        throw new Error(key + " " + JSON.stringify(response.body));
       return response.body;
     };
     const send = async (key: string, type: string, fields = {}) =>
@@ -71,12 +76,20 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
     await plot("claim", "plot-claim");
     await configureAutonomousOwner(owner, BigInt(Date.now()), 4, false);
     await command("start", "ResumeWorld");
-    const harvests = Array.from({ length: 100 }, (_, i) =>
-      plot("pick-" + i, "plot-harvest", { quantity: 1 }),
-    );
+    const pick = async (key: string) =>
+      decodeVisitorCommandResult(
+        await command(key, "visitor.commons", {
+          action: { kind: "plot-harvest", plotId: STILE, quantity: 1 },
+        }),
+      );
+    const done = (answer: Awaited<ReturnType<typeof pick>>) => {
+      if (answer.status !== "committed") throw new Error(answer.status);
+      return answer;
+    };
+    const harvests = Array.from({ length: 100 }, (_, i) => pick("pick-" + i));
     const whileBusy = async () => {
-      const first = await Promise.race(harvests);
-      expect(await plot(first.commandId, "plot-harvest", { quantity: 1 })).toEqual(first);
+      const first = await Promise.any(harvests.map(async (answer) => done(await answer)));
+      expect(await pick(first.commandId)).toEqual(first);
       expect(BigInt(first.nextFreeAt!) - BigInt(first.simulationTime)).toBe(20n);
       expect(
         (await owner.request("/v1/runtime/visitors/look", { version: 1, ...owner.scope })).status,
@@ -92,7 +105,14 @@ it("paces a hundred simultaneous harvests at the resident turn without holding l
       ).toBe("1");
       await configureAutonomousOwner(owner, undefined, 4, false);
     };
-    const [results] = await Promise.all([Promise.all(harvests), whileBusy()]);
+    await Promise.all([Promise.all(harvests), whileBusy()]);
+    const results: VisitorReceipt[] = [];
+    // Asked again under its own id, a harvest that waited says when it was done.
+    for (let i = 0; i < 100; ) {
+      const answer = await pick("pick-" + i);
+      if (answer.status === "committed") i = results.push(answer);
+      else await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     results.sort((a, b) => Number(a.simulationTime) - Number(b.simulationTime));
     for (const [i, answer] of results.entries()) {
       expect(BigInt(answer.nextFreeAt!) - BigInt(answer.simulationTime)).toBe(20n);

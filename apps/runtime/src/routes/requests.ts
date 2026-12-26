@@ -176,6 +176,7 @@ export function failure(
 }
 
 export function worldResultStatus(result: WorldCommandResult): number {
+  if (result.outcome === "waiting") return 202;
   return result.outcome === "committed" ? 200 : result.value.status === "denied" ? 403 : 409;
 }
 

@@ -122,6 +122,7 @@ export {
   visitorWitnessed,
   withdrawnThings,
 } from "./postgres-visitors.js";
+export * from "./postgres-waiting-acts.js";
 export * from "./postgres-wake-triage.js";
 export * from "./postgres-world-act.js";
 export * from "./postgres-world-command.js";

@@ -78,7 +78,8 @@ that need not.
 
 A use on a group records `lost: {kind, quantity}`, not a condition: `strike` and `pry` take what a blow
 does, and `consume` one. The group is never marked or broken. Consuming the last records both, and it
-stays, empty, even if made.
+stays, empty, even if made. A `hit` instead [breaks or cracks one](../../kernel/docs/breakage.md#groups-and-stores).
+A cracked unit, or one mended heavier, joins no others and takes no more.
 
 [word-budget]: # (150)
 

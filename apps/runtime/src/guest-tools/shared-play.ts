@@ -7,7 +7,6 @@ import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
-import { refereeWord } from "../private-game-view.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
@@ -21,6 +20,7 @@ import {
   namedParts,
 } from "./listed-families.js";
 import type { ShownFile } from "./opened-file.js";
+import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
 import { placeActions } from "./place-actions.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import {
@@ -103,16 +103,6 @@ export const NOT_SHARED = {
   error: "guests-not-shared",
   reason: "This world does not let guests join its shared space.",
 };
-
-/** A player reads the world's words, never how it rules (a referee, its model or budget). */
-function plain(code: unknown, reason: unknown) {
-  return (
-    refereeWord(code) ??
-    (typeof reason === "string" && /\b(referee|budget|model)s?\b/iu.test(reason)
-      ? refereeWord("referee-unavailable")
-      : reason)
-  );
-}
 
 /** A command result's canonical body, or undefined for any other answer. */
 function canonical(body: unknown): Fields | undefined {
@@ -270,7 +260,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   async function lookAt(token: string, scope: Fields, placeId?: string): Promise<SharedLook> {
-    const seen = await observe("/v1/runtime/visitors/look", token, scope);
+    const looked = await observe("/v1/runtime/visitors/look", token, scope);
+    const seen = Array.isArray(looked.acts)
+      ? { ...looked, acts: list(looked.acts).map(lookedAct) }
+      : looked;
     if (placeId !== undefined && placeId !== seen.spaceId)
       throw new SharedRefusal({
         ok: false,
@@ -356,27 +349,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
-    if (value?.status === "committed") {
-      const committed = { value, events: list(result?.events), plain };
-      const said: Fields = Object.assign(
-        {
-          ...(value.others !== undefined && {
-            others: value.others,
-            clockChanges: value.clockChanges,
-          }),
-          ...(value.steppedOutBy !== undefined && { steppedOutBy: value.steppedOutBy }),
-        },
-        ...guestFamilies.map((family) => family.answered?.(committed)),
-      );
-      return said.status === "refused"
-        ? said
-        : {
-            status: "committed",
-            placeId: value.visitorSpaceId,
-            ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
-            ...said,
-          };
-    }
+    if (value?.status === "committed") return committedOutcome(value, list(result?.events));
+    if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
     if (declined) return declined;
     if (message(body)?.error === "place_overloaded" && !uncertain) {
@@ -466,7 +440,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // Committed, its text was cleared: a lost holder's successor may now resubmit it unchanged. Words
     // that can be erased are never kept, so after those the marker stays.
     if (
-      outcome.status === "committed" &&
+      (outcome.status === "committed" || outcome.status === "waiting") &&
       claimed.bytes === bytes &&
       withheldBytes(bytes) &&
       !guestCommands.get(type)?.erasable?.(outcome)
@@ -690,8 +664,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       await step({ step: "release", holder }).catch(() => undefined);
       throw error;
     }
-    // A pending outcome is not yet answered: its repeat resubmits the kept bytes.
-    if (message(result.outcome)?.status === "pending") {
+    // A pending outcome, or an act that waits, is not yet answered: its repeat resubmits the kept bytes.
+    const status = message(result.outcome)?.status;
+    if (status === "pending" || status === "waiting") {
       await step({ step: "release", holder }).catch(() => undefined);
       return result;
     }
