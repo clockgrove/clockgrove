@@ -77,3 +77,9 @@ In a game with [fastenings](../../../packages/simulator/docs/private-game.md#fas
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 
 [word-budget]: # (975)
+
+A successful `move`, `pickup`, `put`, `light` or `extinguish` can give the actor
+`performed: {kind, target}` on that answer alone. The target is the exit or the
+thing’s handle at the time of the act. A refusal or failed test gives no cue.
+Remote standing sounds and their changes carry `distanceM` from the listener’s
+hearing for mixing. No source identifier or path accompanies it.

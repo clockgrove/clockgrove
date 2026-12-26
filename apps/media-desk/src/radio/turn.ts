@@ -11,6 +11,7 @@ export interface TurnLine {
   readonly change?: {
     readonly sound?: string;
     /** The exit it was heard through; absent when it is where the visitor is. */
+    readonly distanceM?: number;
     readonly exit?: string;
     readonly kind: "sound-stopped" | "sound-returned";
   };
@@ -29,6 +30,8 @@ export interface HeardTurn {
   readonly earlier: readonly HeardSound[];
   /** The visitor came here from another place this turn. */
   readonly moved: boolean;
+  readonly fromDark: boolean;
+  readonly performed: PrivateGameAnswer["performed"];
   /** Something that fastens a way or a thing in view opened or shut this turn. */
   readonly door: boolean;
   /** Things put down this turn that lie on the floor in view now. */
@@ -86,19 +89,20 @@ const DARK_PLACE = { name: "Darkness", description: "It is too dark to see." };
 
 type Heard = Pick<
   NonNullable<PrivateGameAnswer["heardSince"]>[number],
-  "text" | "kind" | "sound" | "exit" | "position"
+  "text" | "kind" | "sound" | "exit" | "distanceM" | "position"
 >;
 
 /** Sound changes as lines, in the order they were heard. */
 const changeLines = (changes: readonly Heard[]): TurnLine[] =>
   [...changes]
     .sort((a, b) => a.position - b.position)
-    .map(({ text, kind, sound, exit }) => ({
+    .map(({ text, kind, sound, exit, distanceM }) => ({
       text,
       change: {
         kind,
         ...(sound === undefined ? {} : { sound }),
         ...(exit === undefined ? {} : { exit }),
+        ...(distanceM === undefined ? {} : { distanceM }),
       },
     }));
 
@@ -135,6 +139,9 @@ function gameTurn(
     lines.push(...changeLines(answer.changes ?? []));
     if (answer.skill !== undefined) lines.push({ text: answer.skill.words });
   }
+  const performed =
+    answer.refusal || answer.skill?.happens === false ? undefined : answer.performed;
+  const fromDark = before?.light === DARK;
   const stayed = view.since?.from === undefined;
   const was = new Map((before?.fastenings ?? []).map((entry) => [entry.target, entry.condition]));
   // A thing put in or on another did not fall on the floor.
@@ -150,7 +157,14 @@ function gameTurn(
     heard: answer.heard ?? [],
     earlier: before?.heard ?? [],
     // A light lit or put out changes the name a dark place is given, not where the visitor is.
-    moved: !stayed && answer.light !== DARK && before?.light !== DARK,
+    performed,
+    fromDark,
+    moved:
+      !answer.refusal &&
+      (performed?.kind === "move" ||
+        (!stayed &&
+          ((answer.moves !== undefined && before?.moves !== undefined) ||
+            (answer.light !== DARK && !fromDark)))),
     door:
       stayed &&
       (answer.fastenings ?? []).some(
@@ -174,7 +188,8 @@ function worldTurn(
 ): HeardTurn | "nothing" {
   const { place } = turn;
   if (place.name.trim() === "") return "nothing";
-  const moved = before !== undefined && before.place.id !== place.id;
+  const moved =
+    turn.performed?.kind === "move" || (before !== undefined && before.place.id !== place.id);
   return {
     moment: ["world", turn, before],
     place: place.name,
@@ -188,6 +203,9 @@ function worldTurn(
     heard: turn.heard,
     earlier: before?.heard ?? [],
     moved,
+    performed: turn.performed,
+    fromDark:
+      before?.place.name === DARK_PLACE.name && before.place.description === DARK_PLACE.description,
     door: false,
     dropped:
       before === undefined || moved

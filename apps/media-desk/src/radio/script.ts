@@ -10,6 +10,7 @@ export interface ScriptLine extends SpeechLine {
   /** A standing sound this line tells stopping or starting, as `heard` names and places it. */
   readonly change?: {
     readonly sound: string;
+    readonly distanceM?: number;
     readonly exit?: string;
     readonly kind: "sound-stopped" | "sound-returned";
   };
@@ -47,8 +48,12 @@ function piecesOf(words: string, most: number): string[] {
 }
 
 /** How a voice says a line: its delivery and, in the dark, what the dark adds to it. */
-function deliveryOf(voice: LookVoice, dark: boolean): string | undefined {
-  const said = [voice.delivery, dark ? voice.dark : undefined].filter((part) => part !== undefined);
+function deliveryOf(voice: LookVoice, dark: boolean, stopped: boolean): string | undefined {
+  const said = [
+    voice.delivery,
+    dark ? voice.dark : undefined,
+    stopped ? voice.stopped : undefined,
+  ].filter((part) => part !== undefined);
   return said.length === 0 ? undefined : said.join(", ");
 }
 
@@ -63,7 +68,7 @@ export function scriptOf(turn: HeardTurn, radio: LookRadio): ScriptLine[] {
         ? radio.narrator
         : (radio.voices.get(speaker.name) ??
           (speaker.kind === "visitor" ? radio.visitor : radio.inhabitant));
-    const delivery = deliveryOf(voice, turn.dark);
+    const delivery = deliveryOf(voice, turn.dark, change?.kind === "sound-stopped");
     const most = delivery === undefined ? MAX_LINE_CHARS : MAX_DELIVERED_CHARS;
     return piecesOf(text, most).map((words, piece) => ({
       speaker: speaker?.name ?? NARRATOR,

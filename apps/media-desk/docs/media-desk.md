@@ -503,11 +503,17 @@ With sound on, each [turn](../../../docs/world-and-play.md#words-with-no-special
 | `places`, optional | By the place's name: `ambience`, the key of its own sound, and `floor`, what its floor is made of. |
 | `things`, optional | What each thing is made of, by its id. |
 | `sounds`, optional | The sound key of each standing sound, by the words it is heard as (`heard[].sound`). |
+| `acts`, optional | Sound keys by act then thing handle, for example `{"pickup":{"stone":"scrape"},"light":{"lamp":"strike"},"extinguish":{"lamp":"hiss"},"put":{"stone":"clink"}}`. Putting on and in both use `put`. |
+| `ways`, optional | Sound keys by exit, for example `{"climb":"rungs"}`. The sound replaces footsteps. |
+
+The desk uses only the successful act on this answer. In shared space pass `command: { action, result }` on the SDK's `WorldTurn` for a move or mobility pickup. Only a committed result in this space counts. An unmapped act adds no request. A move involving darkness uses plain footsteps unless its known way has a sound. Darkness selects no place sound or floor.
 
 A voice is one of two forms:
 
 - a style, one of `alloy`, `echo`, `fable`, `onyx`, `nova` and `shimmer` (`VOICE_STYLES`): the stock voices Assetgrove binds to `openai/tts-1` on the Vercel gateway;
-- a stock voice by its model, `{ "model", "voice", "delivery"?, "dark"? }`. The models and their voices (`STOCK_VOICES`, `src/radio/voices.ts`) are `google/gemini-3.8-flash-tts` with `Charon`, `Kore`, `Puck` and `Zephyr`, which takes a delivery, and `openai/tts-1` with the six styles, which takes none.
+- a stock voice by its model, `{ "model", "voice", "delivery"?, "dark"?, "stopped"? }`. The models and their voices (`STOCK_VOICES`, `src/radio/voices.ts`) are `google/gemini-3.8-flash-tts` with `Charon`, `Kore`, `Puck` and `Zephyr`, which takes a delivery, and `openai/tts-1` with the six styles, which takes none.
+
+On a line telling a standing sound stopping, the narrator can add `stopped` after the ordinary and dark deliveries. Each part allows 500 characters and together with comma separators they must fit the speech model’s 1,024 characters.
 
 `delivery` says in plain words how the voice speaks, and `dark` what a line spoken in the dark adds to it, each up to 500 characters:
 
@@ -531,7 +537,7 @@ In the dark that narrator speaks as "a weathered storyteller by a fire, low and 
 `wantsOf` (`src/radio/play.ts`) takes, from the turn alone:
 
 - the place's own sound (`places.<name>.ambience`), under everything;
-- each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle) and at twice the distance (6 dB quieter) from another place. Two sources described alike are told apart by their exits; alike from one side, they are one sound until the last of them stops;
+- each standing sound the answer's `heard` names, panned by the exit it comes through (east right, west left, the diagonals half way, others in the middle). North, south, up and down stay centered until #2370. The transcript keeps the direction in words. Assetgrove mixes at 1 m locally plus 1 m per way out on the listener’s hearing route. Two sources described alike are told apart by their exits; alike from one side, they are one sound until the last of them stops;
 - when each is heard, from the turn's changes in order, read back from what is heard now: it plays until each line that tells it stopping and from each line that tells it starting, also when the visitor moved that turn or it changed several times between two looks. Where the changes from one side don't add up, the visitor or the source moved between them, and the sound is followed as one from where it is heard now. One no longer heard, with no line telling when it went, is left out from its last start on;
 - footsteps on the floor when the visitor arrives from another place (not when a light lit or put out only changes a dark place's name), a door when a fastening in view changed, and, for each thing put down, `drop.<material>.<floor>`: fewer of it are carried than before, and it lies on the floor only now. A thing put in or on another did not fall, and has none. A group's things share one handle, so one put down beside another of its group can't be told from the one already there, and has none either.
 

@@ -894,6 +894,7 @@ export interface SoundExplanation {
   readonly sound?: string;
   /** The exit it was heard through, as `heard` gives it; absent when it is in the hearer's room. */
   readonly exit?: string;
+  readonly distanceM?: number;
 }
 
 /** One position of a game's shared world, with each visitor's place in it. */
@@ -1101,6 +1102,11 @@ export interface GameAnswer extends Guest {
    * which place. Caves and expeditions, which always name the place, omit it.
    */
   readonly moves?: number;
+  /** Only on the acting visitor's successful answer, by the handle used before the act. */
+  readonly performed?: {
+    readonly kind: "move" | "pickup" | "put" | "light" | "extinguish";
+    readonly target: string;
+  };
   readonly score: number;
   readonly maximumScore?: number;
   readonly rank?: string;
@@ -1662,6 +1668,18 @@ function caveSession(
       }
       if (action.kind === "try") return { ...cave.read(), refusal: noSkillTest };
       const answer = cave.act(action, decisions, rebind);
+      if (!answer.refusal) {
+        switch (action.kind) {
+          case "move":
+            return { ...answer, performed: { kind: action.kind, target: action.exit } };
+          case "pickup":
+          case "put":
+            return { ...answer, performed: { kind: action.kind, target: action.objectId } };
+          case "light":
+          case "extinguish":
+            return { ...answer, performed: { kind: action.kind, target: action.target } };
+        }
+      }
       if (action.kind !== "referee") return answer;
       const menu = referee(action);
       const refusal = !menu.ok
@@ -7531,6 +7549,21 @@ export function createPrivateGameWorld(
         { before: before.state, after: state },
       );
     }
+    // A failed skill test has no deed. Resolve the handle while the old light still holds.
+    function performedBy(deed: WitnessedDeed, action: GameAction): GameAnswer["performed"] {
+      switch (deed.kind) {
+        case "move":
+          return action.kind === "move" ? { kind: "move", target: action.exit } : undefined;
+        case "pickup":
+        case "put":
+        case "light":
+        case "extinguish":
+          return { kind: deed.kind, target: publicId(deed.objectId) };
+        default:
+          return undefined;
+      }
+    }
+
     function act(input: GameAction) {
       if (departed) return read(gone());
       const result = decide(input);
@@ -7542,6 +7575,7 @@ export function createPrivateGameWorld(
           journal.push({ kind: "warned", action: plain, ...(together() && { by: guestId }) });
         return read(explained(input, result));
       }
+      const performed = performedBy(result.deed, result.action);
       const { cause, changes } = play(result);
       const { at } = ownJournal(journal, guestId);
       const own = changes.map((change) => ({
@@ -7550,7 +7584,11 @@ export function createPrivateGameWorld(
         position: at(change.position)!,
       }));
       const said = read(undefined, result.found, own, result.ruling, result.speech);
-      const answer = result.media ? { ...said, media: result.media } : said;
+      const answer = {
+        ...said,
+        ...(performed && { performed }),
+        ...(result.media && { media: result.media }),
+      };
       if (!("skill" in result)) return remember(cause, answer);
       const { by: _, ...skill } = result.skill;
       const { happens, words } = result.outcome;
@@ -7670,7 +7708,7 @@ export function createPrivateGameWorld(
         }
         for (const hearing of hearingsOf(cause, before, placed, state, senses)) {
           const position = journal.push({ kind: "hearing", cause, hearing });
-          const { sound, exit } = standingSoundHeard(
+          const { sound, exit, distanceM } = standingSoundHeard(
             policy,
             hearing.soundId,
             hearing.spaceId,
@@ -7683,6 +7721,7 @@ export function createPrivateGameWorld(
             act: kind,
             position,
             sound,
+            ...(distanceM === undefined ? {} : { distanceM }),
             ...(exit === undefined ? {} : { exit }),
           };
           const listener = members.find((member) => member.personaId === hearing.personaId)!;
