@@ -62,6 +62,7 @@ it("wins every recorded cave journey and lets either player move time",async({on
  const then=performance.now();
  const answer=await act(token,actionOf(input.action));
  if(!places.length)console.info("Cave start and pickup ms",start,performance.now()-then);
+ if(!places.length) console.info("OBS",JSON.stringify(answer.look).slice(0,1400));
  places.push(answer.look.place.id);
  }
  expect(places).toEqual(["cave.hut","cave.mouth","cave.mouth","cave.hut","cave.hut"]);

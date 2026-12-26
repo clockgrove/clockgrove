@@ -8,12 +8,15 @@ import {editVisitorPolicy} from "./fixtures/winnability.js";
 export async function caveFixture(){
  const {source}=await loadPack(join(import.meta.dirname,"fixtures/expedition"));
  const {manifest,resources}=source;
- manifest.id="fixture.singing-stone";
+ const type="clockgrove.containment";
+ manifest.components.push({type,version:1});
  const read=(path:string)=>decodeResource(resources[path]!,path) as Json;
  async function change(path:string,value:Json){
  resources[path]=encodeResource(value);
  return sha256Hex(resources[path]!);
  }
+ const portable="archetypes/portable.json";
+ manifest.archetypes[0].sha256=await change(portable,{...read(portable),components:{[type]:{type,version:1,state:{kind:"object",capacity:1}}}});
  const clock="policies/clock.json";
  manifest.policies.find((p:Json)=>p.path===clock).sha256=await change(clock,{...read(clock),time:"play"});
  const behavior="policies/behavior.json";
@@ -37,7 +40,7 @@ export async function caveFixture(){
  spaces:policy.spaces.map(room=>room.id==="cave.ledge"?{...room,dark:true}:room),
  entities:manifest.actors.map(({id}:Json)=>{
  const name=id===stone?"singing stone":id==="cave.slate"?"grey stone":id.slice(5);
- return {id,name,description:name};
+ return {id,name,description:id.slice(5)};
  }),
  mobility:{archetypes:[{id:"cave.portable",mobility:"world"}],acceptsGifts:[],bindings:[{policyId:"cave-carry",policyVersion:"1",scopeType:"world",scopeId:manifest.id,rules:{pickup:"allow",drop:"allow",give:"allow",moveWithinSpace:"allow",crossSpace:"allow",placeInContainer:"allow",removeFromContainer:"allow"}}]},
  game:{fire:true},
