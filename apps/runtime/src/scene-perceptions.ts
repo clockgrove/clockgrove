@@ -1020,14 +1020,20 @@ export async function readScenePerceptions(
             ? ending.says
             : undefined;
       if (!description) continue;
-      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sound")) continue;
-      await emit(event.partitionSequence, event, "game", {
+      // A clash can also be seen where the sound does not reach.
+      const heard = !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound");
+      if (
+        !heard &&
+        (!clash || dark || !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+      )
+        continue;
+      await emit(event.partitionSequence, event, clash ? "clash" : "game", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
+        resolverVersion: clash ? "visitor-clash@1" : "visitor-game@1",
         reasonCode: "space-contents",
-        modality: "sound",
+        modality: heard ? "sound" : "sight",
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",

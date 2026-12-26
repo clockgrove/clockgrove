@@ -122,4 +122,6 @@ to the left if negative, otherwise to the right, still leaving one survivor. Omi
 for no draw.
 
 The receipt gives both losses with pressure, protection and the extra loss flag. Those who
-hear the clash learn the losses. Others can hear a witness tell it by ordinary speech.
+see or hear the clash learn the losses. Others can hear a witness tell it by ordinary speech.
+
+[word-budget]: # (235)

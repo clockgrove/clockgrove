@@ -270,7 +270,9 @@ const result = z
 
 /** A clash is heard as amounts lost, without revealing strengths or tactical facts. */
 export function clashOf(payload: unknown) {
-  const fact = parseVisitorAmountFact((payload as { fact?: unknown } | null)?.fact);
+  const raw = (payload as { fact?: { clash?: unknown } } | null)?.fact;
+  if (!raw?.clash) return undefined;
+  const fact = parseVisitorAmountFact(raw);
   const fight = fact?.clash;
   if (!fight) return undefined;
   const { left, right, spaceId } = fight;
