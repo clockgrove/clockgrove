@@ -76,7 +76,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           {
             id: "drain",
             principalId: "steward",
-            firstAtMs: 400000n,
+            firstAtMs: 500000n,
             periodMs: 86400000n,
             command: {
               type: "amount.settle",
@@ -281,7 +281,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
   }));
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "TRAP" },
-    result: { complete: true, lostEnding: null, loss: laps.slice(0, 4) },
+    result: { complete: true, lostEnding: null, loss: laps.slice(0, 6) },
   });
   expect(replay(laps)).toMatchObject({
     refusal: { code: "NOT_WON" },
