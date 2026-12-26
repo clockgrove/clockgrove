@@ -8,11 +8,15 @@ import {
   type GameDeclaration,
   type GameEnding,
   type GameFact,
+  type GameOptionAction,
   type GameOutcome,
   type GamePerson,
   type GamePlayer,
   type GamesState,
   type GameTable,
+  gameActs,
+  gameOptions,
+  gameStarting,
   gameTableKey,
   MAX_GAME_INVITED,
   type OpenGame,
@@ -30,6 +34,7 @@ declare module "../family.js" {
 
 /** What a player does about a game, beside playing it. */
 export type GameAction =
+  | GameOptionAction
   | { readonly kind: "game-start"; readonly sideId?: string; readonly game: string }
   | {
       readonly kind: "game-invite";
@@ -38,6 +43,9 @@ export type GameAction =
       readonly personaId: string;
     }
   | { readonly kind: "game-join" | "game-give-up" | "game-agree"; readonly gameId: string };
+
+const isOptionAction = (action: GameAction): action is GameOptionAction =>
+  gameActs.some((act) => act.kind === action.kind);
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
@@ -207,7 +215,7 @@ export function decideGame(
         action: "game-start",
         gameId: nextGameId(games),
         game: game.id,
-        ...(game.sides && { sides: game.sides }),
+        ...gameStarting(game),
         players: [side ? { ...person, sideId: side.id } : person],
         begins: game.players.min <= 1,
       },
@@ -231,8 +239,16 @@ export function decideGame(
       fact: { action: "game-join", ...invitation, gameId, begins: beginsWithOneMore(game, open) },
     };
   }
+
   const member = stillPlaying(open).find((player) => samePerson(player, person));
   if (!member) return no("not-playing", "You are not playing this game.");
+  const kind = action.kind;
+  if (isOptionAction(action)) {
+    return (
+      gameActs.find((act) => act.kind === kind)?.decide(game, open, member, action) ??
+      no("not-allowed", "You may not play this game.")
+    );
+  }
   if (action.kind !== "game-invite")
     return { ok: true, fact: { action: action.kind, ...person, gameId } };
   const named = visitors.filter(({ personaId }) => personaId === action.personaId);
@@ -351,6 +367,7 @@ export function settleGames(
     if (start.on === "world") {
       if (!games?.started.some((one) => one.game === game.id))
         record({
+          ...gameStarting(game),
           action: "game-start",
           gameId: nextGameId(games),
           game: game.id,
@@ -393,6 +410,7 @@ export function settleGames(
         .slice(0, players.max);
       if (taken.length >= players.min)
         record({
+          ...gameStarting(game),
           action: "game-start",
           gameId: nextGameId(games),
           game: game.id,
@@ -416,15 +434,8 @@ export function settleGames(
     const game = declared.find(({ id }) => id === current().game);
     // Its declaration is gone from the pack: nothing can judge it.
     if (!game) continue;
-    if (current().sides && game.abandonAfterMs !== undefined) {
-      for (const player of current().players) {
-        if (player.activeAt === world.time) continue;
-        if (player.activeAt === undefined || (actor && samePerson(actor, player)))
-          record({ action: "game-active", ...personOf(player), gameId });
-        else if (world.time - player.activeAt >= BigInt(game.abandonAfterMs))
-          record({ action: "game-inactive", ...personOf(player), gameId });
-      }
-    }
+
+    for (const option of gameOptions) option.settle?.(game, current(), world.time, actor, record);
     const { since, players } = current();
     // One that started with the world waits for whoever comes.
     if (!players.length) {
@@ -644,6 +655,7 @@ export function gamesView(
 export const gamesFamily: VisitorFamily<"games"> = {
   id: "games",
   lengths: {
+    ...Object.fromEntries(gameActs.map(({ kind }) => [kind, 0])),
     "game-start": 0,
     "game-invite": 0,
     "game-join": 0,
