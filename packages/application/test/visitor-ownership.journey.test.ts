@@ -547,7 +547,14 @@ it("settles an away stall at the posted price after its owner leaves", async () 
       ...birth,
       entities: [
         ...birth.entities.map((row) =>
-          row.objectId === "logs" ? { ...row, resource: { kind: "log", quantity: 2 } } : row,
+          // Stock and till survive being put down, unlike the town's glassware.
+          row.objectId === "logs" || row.objectId === "coins"
+            ? {
+                ...row,
+                physics: { ...row.physics, material: "oak", breakable: false },
+                ...(row.objectId === "logs" && { resource: { kind: "log", quantity: 2 } }),
+              }
+            : row,
         ),
         thing(receiveId, { resource: { kind: "log", quantity: 7 } }),
       ],
