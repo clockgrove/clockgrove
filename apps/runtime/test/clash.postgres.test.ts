@@ -2,7 +2,7 @@
 // test-seconds: 10
 // test-claim: Installed groups clash on declared facts, with consent, disclosed seeded odds and local news
 
-import { replayVisitorEvent } from "@clockgrove/application";
+import { perceivePage, physicalSources, replayVisitorEvent } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { restoreNamedRandomState } from "@clockgrove/kernel";
@@ -141,6 +141,46 @@ it("settles a clash after disclosing the odds and tells those in earshot", async
         after.state.entities.find((e) => e.objectId === "beacon.hammer")?.resource?.quantity,
       ).toBe(7);
       expect(done.events.reduce(replayVisitorEvent, before.state)).toEqual(after.state);
+      const { perceptions } = perceivePage(
+        before.state,
+        physicalSources(done.events),
+        {
+          policyVersion: "beacon.witness@1",
+          actors: ["beacon.master"],
+          modality: "sight",
+          modalities: {},
+          policy: {
+            version: 3,
+            access: [],
+            attention: [],
+            viewers: [],
+            subscribers: [],
+            occlusions: [],
+            modalities: [
+              { modality: "sight", range: 20000 },
+              { modality: "sound", range: 20000 },
+            ],
+          },
+        },
+        { seekingFood: false },
+      );
+      const sourceEventId = done.events[0]!.eventId;
+      expect(perceptions.map(({ draft }) => draft)).toMatchObject([
+        {
+          type: "PerceptionRecorded",
+          actorId: "beacon.master",
+          payload: { sourceEventId, modality: "sight", detailLevel: "full" },
+        },
+        {
+          type: "EpisodeRecorded",
+          actorId: "beacon.master",
+          payload: {
+            sourceEventId,
+            label: "direct",
+            perceptionIds: [perceptions[0]?.draft.eventId],
+          },
+        },
+      ]);
       expect((await watch(reader, { after: head })).frames).toContainEqual(
         expect.objectContaining({
           description: "Two groups clash. The first loses 3 (guard), the second 7 (rider).",
