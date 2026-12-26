@@ -82,8 +82,8 @@ Only the world's system principal, `system:world:<world>`, writes graph rows, th
   (`WorldCommandAppend.graph`). The journal writes them after `append_command`, switching the
   transaction-local principal and ceiling for that statement and restoring the caller's
   (`writeWorldGraphInTransaction`). Provisioning writes birth placement in the genesis
-  transaction; [kept worlds](kept-worlds.md), when first asked. A command projecting nothing runs no extra
-  statement; one projecting runs three.
+  transaction; [kept worlds](kept-worlds.md), when first asked. Projecting nothing runs no extra
+  statement; otherwise three, more over 1 MiB.
 - **The rebuild** (`rebuildWorldGraph`), as the same principal. It projects birth placement, then
   reads every partition's events through `JournalRangeReader` in pages of 2,000, partitions in ID
   order, writing each page before reading the next. It returns a `cursor` (each partition's next

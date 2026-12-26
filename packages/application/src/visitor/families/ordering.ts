@@ -22,7 +22,7 @@ import {
   wordWaits,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../../world-command/types.js";
-import { heldBy, refused, type VisitorAct } from "../act.js";
+import { answeredNo, heldBy, refused, type VisitorAct } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { VISITOR_TRANSITION } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -185,7 +185,11 @@ export const orderingFamily: VisitorFamily<"ordering"> = {
         ordering.order,
         commandId,
       );
-      if (!decided.ok) return refused(decided);
+      // Of a place they know no way to, it is they who say so.
+      if (!decided.ok)
+        return decided.code === "unknown-space"
+          ? answeredNo(act, characterId, decided, true)
+          : answeredNo(act, characterId, decided);
       const { order, says } = decided;
       return told(
         act,
@@ -197,7 +201,7 @@ export const orderingFamily: VisitorFamily<"ordering"> = {
       ordering.kind === "question"
         ? decideQuestion(policy, state, visitorOf(act), objectId)
         : decideDetention(policy, state, visitorOf(act), objectId);
-    if (!decided.ok) return refused(decided);
+    if (!decided.ok) return answeredNo(act, characterId, decided);
     const { order, says } = decided;
     const about = { orderId: order.orderId, objectId, spaceId };
     if ("reported" in decided && decided.reported)

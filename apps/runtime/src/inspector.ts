@@ -29,6 +29,7 @@ import {
   type RuntimeAuthorizationDenial,
   slowedSpells,
   slowestSpeedPercent,
+  WORLD_GENESIS_CREATED,
 } from "@clockgrove/application";
 import {
   type CommandId,
@@ -41,6 +42,7 @@ import {
   decodePublicVisitorReferee,
   decodePublicVisitorUse,
   type EventId,
+  type OpeningCause,
   type PrincipalId,
   type PublicCausalEntry,
   type PublicOrderStep,
@@ -83,6 +85,7 @@ import {
 import { now } from "./clock.js";
 import { type DatabaseDistance, databaseDistance } from "./database-distance.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
+import { openingCauses } from "./opening-causes.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
 import type { RuntimeInitializationDisposition, RuntimeLocalState, RuntimeScope } from "./types.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
@@ -120,7 +123,9 @@ export type CausalEntryInput = (
   readonly counterfactualPreviewTimelineId?: TimelineId;
 };
 
-export type CausalEntryView = CausalCommandView | CausalEventView | CausalScheduleView;
+export type CausalEntryView = (CausalCommandView | CausalEventView | CausalScheduleView) & {
+  readonly opening?: readonly OpeningCause[];
+};
 
 /** The entry's audit identity: its command, event ID, or `[scheduleId, idempotencyKey]` (0033). */
 export function entryIdentity(input: CausalEntryInput): string {
@@ -369,6 +374,14 @@ export class PostgreSqlCausalInspector {
     await this.authorize(input, context, INSPECT_GRANT, "operator_evidence");
     const authorization = worldAuthorization(context);
     return this.read<CausalEntryView>(input, authorization, async (reader, ports, options) => {
+      if ("eventId" in input && input.eventId.startsWith(`opening:${input.scope.worldId}:`)) {
+        const birth = await openingCauses(this.client, reader, input.scope, input.eventId);
+        if (birth)
+          return {
+            ...(await inspectCommand(reader, birth.commandId, ports, options)),
+            opening: birth.opening,
+          };
+      }
       const view = await (async () => {
         const cut = await this.branches?.readHistoryCut(reader, input.scope);
         if (!cut || !this.branches) {
@@ -409,9 +422,14 @@ export class PostgreSqlCausalInspector {
         if (!event) throw new InspectedEventNotFoundError(input.eventId);
         return causalEventView(event, command, loadLinked);
       })();
-      if (!authorization.privacyCeiling.allowedCategories.includes("conversation")) return view;
       const command = "receipt" in view ? view : view.entry === "event" ? view.command : undefined;
       if (!command) return view;
+      if (command.events.some((e) => e.type === WORLD_GENESIS_CREATED)) {
+        const birth = await openingCauses(this.client, reader, input.scope);
+        if (birth && birth.commandId === command.receipt.commandId)
+          return { ...view, opening: birth.opening };
+      }
+      if (!authorization.privacyCeiling.allowedCategories.includes("conversation")) return view;
       const receipts = await withClientTransaction(this.client, { authorization }, async () => {
         const rows = await this.client.query(
           `SELECT receipt,retry_count,last_retry_at FROM clockgrove.deliveries
@@ -469,8 +487,16 @@ export class PostgreSqlCausalInspector {
   async recordedWhy(
     input: CausalEntryInput,
     context: TrustedExecutionContext,
+    // Character research can carry an operator's grants but writes conversation evidence.
+    options?: { readonly includeOpening: true },
   ): Promise<RecordedWhy> {
-    const { why } = await this.flashbackEvidence(input, context, this.branches);
+    const { why, opening } = await this.whyEvidence(
+      input,
+      context,
+      this.branches,
+      options?.includeOpening === true,
+    );
+    if (opening) return { ...why, privacyClass: "operator_evidence", opening };
     const preview = input.counterfactualPreviewTimelineId;
     if (
       !preview ||
@@ -553,8 +579,24 @@ export class PostgreSqlCausalInspector {
     input: CausalEntryInput,
     context: TrustedExecutionContext,
     branches?: Pick<PostgreSqlBranchTimelines, "readHistoryCut">,
-  ): Promise<{ readonly why: RecordedWhy; readonly events: CausalCommandView["events"] }> {
+  ): Promise<{
+    readonly why: Extract<RecordedWhy, { privacyClass: "public_scene" }>;
+    readonly events: CausalCommandView["events"];
+  }> {
+    return this.whyEvidence(input, context, branches, false);
+  }
+
+  private async whyEvidence(
+    input: CausalEntryInput,
+    context: TrustedExecutionContext,
+    branches: Pick<PostgreSqlBranchTimelines, "readHistoryCut"> | undefined,
+    includeOpening: boolean,
+  ) {
     await this.authorize(input, context, OBSERVE_GRANT);
+    const operator =
+      context.grants.some((grant) => grant === INSPECT_GRANT) &&
+      context.privacyCeiling.allowedCategories.includes("operator_evidence");
+    let opening: readonly OpeningCause[] | undefined;
     const narrowed = narrowTrustedExecutionContext(context, {
       ...context,
       privacyCeiling: {
@@ -569,9 +611,27 @@ export class PostgreSqlCausalInspector {
     // Audit the requested branch. Inherited IDs must belong to the pinned public prefix, including
     // every linked command exposed by Why. Parent schedule rows are mutable after the fork.
     const load = (target: CausalChainInput | { scope: RuntimeScope; eventId: EventId }) =>
-      this.read(target, authorization, (reader, ports) =>
-        commandAtCut(this.client, reader, ports, target.scope, target, cut),
-      );
+      this.read(target, authorization, async (reader, ports) => {
+        const inspect = (entry: CommandEntry) =>
+          commandAtCut(this.client, reader, ports, target.scope, entry, cut);
+        // Only the requested entry may resolve to an opening. Linked commands and
+        // flashbacks stay on the public journal, even for an operator.
+        if (!includeOpening || !operator || cut || target !== input) return inspect(target);
+        const full = worldAuthorization(context);
+        if ("eventId" in target && target.eventId.startsWith(`opening:${target.scope.worldId}:`)) {
+          const birth = await openingCauses(this.client, full, target.scope, target.eventId);
+          if (birth) {
+            opening = birth.opening;
+            return inspect({ commandId: birth.commandId });
+          }
+        }
+        const view = await inspect(target);
+        if (view.events.some((e) => e.type === WORLD_GENESIS_CREATED)) {
+          const birth = await openingCauses(this.client, full, target.scope);
+          if (birth && birth.commandId === view.receipt.commandId) opening = birth.opening;
+        }
+        return view;
+      });
     const linked = (target: CausalChainInput) => load(target);
     let command: CausalCommandView;
     let entry: PublicCausalEntry;
@@ -622,12 +682,12 @@ export class PostgreSqlCausalInspector {
           command,
           linked,
           input.includeResourceCauses === true,
-          context.grants.some((grant) => grant === INSPECT_GRANT) &&
-            context.privacyCeiling.allowedCategories.includes("operator_evidence"),
+          operator,
         )),
         entry,
       },
       events: command.events,
+      opening,
     };
   }
 
@@ -892,7 +952,7 @@ export async function publicRecordedWhy(
   includeResourceCauses = false,
   /** Whether the reader may follow the order the command gave. */
   includeOrderSteps = false,
-): Promise<RecordedWhy> {
+): Promise<Extract<RecordedWhy, { privacyClass: "public_scene" }>> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const useEvent = view.events.find(
     (event) =>

@@ -304,6 +304,12 @@ export async function living(
     act,
     policy,
     state: () => state,
+    openGame(game: NonNullable<WorldState["games"]>["open"][number]) {
+      state = {
+        ...state,
+        games: { started: [{ game: game.game, count: 1 }], open: [game], ended: [], tables: [] },
+      };
+    },
     stepOut(leader?: Player) {
       state = stepOutBody(
         state,

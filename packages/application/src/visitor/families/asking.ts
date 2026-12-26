@@ -17,7 +17,7 @@ import {
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { heldBy, refused, settling, type VisitorAct } from "../act.js";
+import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
@@ -310,7 +310,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
-    if (!decided.ok) return refused(decided);
+    if (!decided.ok) return answeredNo(act, asked.characterId, decided);
     if (decided.outcome === "later") {
       const promise: WorldPromise = {
         promiseId: commandId,

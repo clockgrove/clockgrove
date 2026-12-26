@@ -15,6 +15,7 @@ export * from "./flashback.js";
 export * from "./ids.js";
 export * from "./media.js";
 export * from "./narrator.js";
+export * from "./notebook.js";
 export * from "./offers.js";
 export * from "./owner-controls.js";
 export * from "./reply-sources.js";

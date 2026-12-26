@@ -1,6 +1,7 @@
 // The lists of source files a program needs, made from the files themselves and never committed
 // (issue 2301), so that two features that each add a file merge side by side:
 //
+// - checks, reads and policies beside world-command/visit.ts run in the order their files require;
 // - `families.list.ts` beside each `families/` directory of visitor act exports every file in it;
 // - `index.list.ts` in packages/domain/src and packages/kernel/src exports what each module there
 //   says the package exports, in a comment of its own (packages/domain/docs/sections.md):
@@ -82,10 +83,57 @@ const modules = (directory) =>
     .map((name) => name.split(path.sep).join("/"))
     .filter((name) => name.endsWith(".ts") && !LIST.test(name));
 
+const VISITS = "packages/application/src/world-command";
+
+/** A rule's filename names it within its kind. Take the alphabetically first ready rule. */
+function visitList(root, kind, type) {
+  const directory = path.join(root, VISITS, kind);
+  const names = modules(directory)
+    .sort(byText)
+    .map((file) => {
+      if (!/^[a-z][a-z0-9-]*\.ts$/u.test(file))
+        throw new Error(`${kind}: invalid rule file ${file}`);
+      return file.slice(0, -3);
+    });
+  const needs = new Map(names.map((name) => [name, new Set()]));
+  for (const name of names) {
+    const text = readFileSync(path.join(directory, `${name}.ts`), "utf8");
+    for (const [line] of text.matchAll(/^ *\/\/ *visit-.*$/gmu)) {
+      const [, order, peer] =
+        /^\/\/ visit-(before|after): ([a-z][a-z0-9-]*)$/u.exec(line.trim()) ?? [];
+      if (!peer || !needs.has(peer)) throw new Error(`${kind}/${name}: invalid dependency ${line}`);
+      if (order === "before") needs.get(peer).add(name);
+      else needs.get(name).add(peer);
+    }
+  }
+  const ordered = [];
+  while (needs.size) {
+    const ready = names.find((name) => needs.get(name)?.size === 0);
+    if (!ready) throw new Error(`${kind}: cyclic visit rules: ${[...needs.keys()].join(", ")}`);
+    ordered.push(ready);
+    needs.delete(ready);
+    for (const peers of needs.values()) peers.delete(ready);
+  }
+  const local = (name) => `rule_${name.replaceAll("-", "_")}`;
+  return (
+    HEADER +
+    `import type { ${type} } from "./visit-rule.js";\n` +
+    ordered.map((name) => `import ${local(name)} from "./${kind}/${name}.js";\n`).join("") +
+    `export const ${kind}: readonly ${type}[] = [${ordered.map(local).join(", ")}];\n`
+  );
+}
+
 /** Every list of the checkout at `root`, by its path: of a copy without the apps, the packages' lists. */
 export function sourceLists(root) {
   const lists = new Map();
   const held = (directory) => existsSync(path.join(root, directory));
+  if (held(VISITS))
+    for (const [kind, type] of Object.entries({
+      checks: "VisitCheck",
+      reads: "VisitRead",
+      policies: "VisitPolicy",
+    }))
+      lists.set(`${VISITS}/${kind}.list.ts`, visitList(root, kind, type));
   for (const directory of FAMILY_ROOTS.filter(held))
     lists.set(
       `${directory}/families.list.ts`,

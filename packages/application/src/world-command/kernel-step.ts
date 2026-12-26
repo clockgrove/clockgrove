@@ -291,7 +291,7 @@ export function runKernel(
       ...(firing?.perceivedEventId && { byCharacter: true }),
       ...(asMember && { asMember: true }),
       ...(placementPolicy &&
-        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces) }),
+        firing?.spaces && { rooms: characterRooms(placementPolicy, firing.spaces, state) }),
       ...outOfReach(
         behavior.policy.utility?.wants,
         (id) =>
@@ -302,6 +302,10 @@ export function runKernel(
         placementPolicy,
         state.lifts,
       ),
+      ...(placementPolicy &&
+        (placementPolicy.fastenings || state.fastenings?.braces.length) && {
+          passages: placementPolicy,
+        }),
       ...orderFacts(state, locked, placementPolicy),
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.

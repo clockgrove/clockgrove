@@ -122,6 +122,17 @@ export function parseGames(
     if (!spaces.has(known)) fail(CODE, at, "expected a listed visitor space");
     return known;
   };
+  function carryover(value: unknown, at: string): NonNullable<GameEnding["carryover"]> {
+    const fields = record(value, at, ["kind", "space", "maxLength", "keep"]);
+    // Match visitor.write's limits for reading the writings together in a perception.
+    return {
+      kind: oneOf(fields.kind, `${at}.kind`, ["writing"]),
+      space: space(fields.space, `${at}.space`),
+      maxLength: whole(fields.maxLength, `${at}.maxLength`, 1, 280),
+      keep: whole(fields.keep, `${at}.keep`, 1, 5),
+    };
+  }
+
   const thing = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
     if (!things.has(known)) fail(CODE, at, "expected a listed visitor entity");
@@ -332,7 +343,7 @@ export function parseGames(
       item,
       at,
       ["id", "name", "about", "players", "start", "endings"],
-      ["atOnce", "space", "score", "sides", "tests", "givingUp", "agreeing"],
+      ["atOnce", "space", "score", "sides", "abandonAfterMs", "tests", "givingUp", "agreeing"],
     );
     const name = told(raw.name, `${at}.name`);
     const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
@@ -370,6 +381,8 @@ export function parseGames(
 
     const sides =
       raw.sides === undefined ? undefined : each(raw.sides, `${at}.sides`, max, readSide);
+    if (raw.abandonAfterMs !== undefined && !sides)
+      fail(CODE, `${at}.abandonAfterMs`, "expected a game with sides");
     if (sides) {
       if (start.on !== "players")
         fail(CODE, `${at}.sides`, "expected a game that players start and invite others to");
@@ -444,7 +457,7 @@ export function parseGames(
           one,
           inner,
           ["id", "name", "how", "says", "when", "result"],
-          ["who", "others", "points", "world"],
+          ["who", "others", "points", "world", "carryover"],
         );
         const id = text(input.id, `${inner}.id`, CODE);
         if ([GAVE_UP, AGREED, ABANDONED].includes(id))
@@ -462,6 +475,9 @@ export function parseGames(
           others: result(input.others, `${inner}.others`, "neither"),
           ...(input.points !== undefined && {
             points: whole(input.points, `${inner}.points`, 1, MAX_GAME_WORTH),
+          }),
+          ...(input.carryover !== undefined && {
+            carryover: carryover(input.carryover, `${inner}.carryover`),
           }),
           ...world(input.world, `${inner}.world`),
         };
@@ -481,6 +497,9 @@ export function parseGames(
       ...(raw.space !== undefined && { space: space(raw.space, `${at}.space`) }),
       ...(score && { score }),
       ...(sides && { sides }),
+      ...(raw.abandonAfterMs !== undefined && {
+        abandonAfterMs: whole(raw.abandonAfterMs, `${at}.abandonAfterMs`, 1),
+      }),
       ...(tests && { tests }),
       endings,
       givingUp: outcome(raw, "givingUp", at, {

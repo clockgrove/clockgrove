@@ -5,15 +5,7 @@ import type {
   WorldBehaviorPack,
   WorldState,
 } from "@clockgrove/domain";
-import {
-  liftingPersonas,
-  type PlaceSeeds,
-  type VisitorSenses,
-  visitorDark,
-  visitorStops,
-  withAmounts,
-  withOwners,
-} from "@clockgrove/kernel";
+import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.list.js";
@@ -25,21 +17,21 @@ import type {
   VisitorPayload,
 } from "../visitor/family.js";
 import type { ListedInvitations } from "../visitor/offers.js";
-import { textsIn } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
+import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { commandPerceptions } from "./perceive.js";
 import { takingTime } from "./play-time.js";
+import { policies } from "./policies.list.js";
+import { reads as visitReads } from "./reads.list.js";
 import { appendControl, controlEventId } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend, WorldCommandPorts } from "./types.js";
+import type { VisitSeeds } from "./visit-rule.js";
 
-/** Everything a world's perception policy names: whoever perceives, and what its rules are about. */
-export function perceptionNames({ actors, policy }: WorldPerceptionPolicy): Iterable<string> {
-  return textsIn([actors, policy]);
-}
+export { perceptionNames } from "./reads/perception.js";
 
 /** A visitor's admitted act, as the kernel step is handed it. */
 export interface Visit {
@@ -79,42 +71,27 @@ export function visitorPlace(
     family: admitted.family,
     command: request.command,
   };
-  const reads = family.reads?.(
-    { type, payload: payload as VisitorPayload },
-    { policy, anchor, personaId, world, behavior },
-  );
+  const input = { policy, anchor, personaId, world, behavior };
+  const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
-  const spaces = [anchor ?? policy.entrySpaceId, ...(reads.spaces ?? [])];
   const named = new Set<string>(reads.named);
-  const referenced = new Set<string>();
-  const receivers = new Set(named).add(personaId);
-  // Whoever lifts with others bears a share of it beside what they hold.
-  const lifting = liftingPersonas(world);
-  for (const persona of lifting) receivers.add(persona);
-  // Where each thing being lifted is says whether who goes away lets go of it.
-  for (const { objectId } of world.lifts ?? []) referenced.add(objectId);
-  for (const { objectId, holder } of locked.holdings?.possessions ?? [])
-    if (receivers.has(holder.kind === "persona" ? holder.personaId : holder.objectId))
-      named.add(objectId);
-  for (const id of locked.visitorSenses?.burning ?? []) referenced.add(id);
-  for (const { entityId } of policy.standingSounds ?? [])
-    if (entityId !== undefined) referenced.add(entityId);
-  if (perceiver) for (const name of perceptionNames(perceiver)) referenced.add(name);
-  const stops = reads.stops ? visitorStops(behavior, locked.document.schedules) : {};
-  for (const id of stops.referenced ?? []) referenced.add(id);
-  return {
-    ...stops,
-    spaces,
-    things: reads.things ?? [],
-    named: [...named],
-    referenced: [...referenced],
-    personas: [personaId, ...(reads.personas ?? []), ...lifting],
+  const context = { ...input, locked, perceiver, stops: reads.stops === true };
+  const place: VisitSeeds = {
+    spaces: [...(reads.spaces ?? [])],
+    things: [...(reads.things ?? [])],
+    personas: [...(reads.personas ?? [])],
+    named,
+    referenced: new Set(),
+    receivers: new Set(named),
   };
+  for (const read of visitReads) read(context, place);
+  const { receivers: _, referenced, ...seeds } = place;
+  return { ...seeds, named: [...named], referenced: [...referenced] };
 }
 
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
-  { admitted, installed, referee, from, invited }: Visit,
+  visit: Visit,
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
   attribution: AttributionEnvelope,
@@ -126,27 +103,14 @@ export function runVisit(
   shared: boolean,
   standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
 ): WorldCommandAppend {
+  const { admitted, installed, referee } = visit;
   const { family } = admitted;
-  if (from !== undefined && locked.visitorAnchor && locked.visitorAnchor !== from)
-    return {
-      ...refused({
-        code: "scene-changed",
-        reason: "You have moved on since you said that. Say it again if you still mean it.",
-      }),
-      visitorDenial: "policy-denied",
-    };
-  if (invited) {
-    const room = state.commons?.rooms.find(({ spaceId }) => spaceId === invited.spaceId);
-    // Both lists are sorted, as the room keeps them.
-    if ((room?.admitted ?? []).join("\0") !== invited.personaIds.join("\0"))
-      return {
-        ...refused({
-          code: "scene-changed",
-          reason:
-            "Who is invited there has changed since you said that. Say it again if you still mean it.",
-        }),
-        visitorDenial: "policy-denied",
-      };
+  const timed = admitted.carried?.command ?? request.command;
+  const workTurn = behavior.policy.utility?.work?.turnMs;
+  const input = { visit, request, locked, state, timed, workTurn, standing: !!standing };
+  for (const check of checks) {
+    const denial = check(input);
+    if (denial) return { ...refused(denial), visitorDenial: "policy-denied" };
   }
   const anchor = locked.visitorAnchor ?? null;
   const decided = admitted.decide(anchor, { state, senses });
@@ -154,16 +118,17 @@ export function runVisit(
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
-  // What acts divided off or made is named and handled like the pack's own things.
   const actAt = (spaceId: SpaceId): VisitorAct => {
-    const lit = !visitorDark(installed.policy, spaceId, state, senses);
-    const named = withAmounts(
-      installed.facts ? { ...installed.policy, facts: installed.facts } : installed.policy,
-      behavior.policy.amounts,
-      state,
-      lit,
-    );
-    const policy = withOwners(named, behavior.policy.ownership, shared);
+    const actor = {
+      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
+      personaId: standing?.visitor.personaId ?? inputs.personaId!,
+      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+    };
+    const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
+    let policy: VisitorAct["policy"] & Pick<InstalledVisitorPolicy, "facts"> = installed.facts
+      ? { ...installed.policy, facts: installed.facts }
+      : installed.policy;
+    for (const apply of policies) policy = apply(policy, context);
     return {
       request,
       locked,
@@ -174,9 +139,7 @@ export function runVisit(
       current: { state, possessions: locked.holdings?.possessions ?? [] },
       senses,
       spaceId,
-      principalId: standing?.visitor.principalId ?? request.authorization.principalId,
-      personaId: standing?.visitor.personaId ?? inputs.personaId!,
-      worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
+      ...actor,
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
@@ -219,8 +182,9 @@ export function runVisit(
     installed.policy,
     state.simulationTime,
     // An act that carries another takes as long as that one.
-    carried?.command ?? request.command,
+    timed,
     family.run(sent, decided),
+    workTurn,
   );
 }
 

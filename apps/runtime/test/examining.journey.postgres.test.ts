@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 115
+// test-seconds: 33.3
 // test-claim: Looking closely tells the same plain facts of a thing in a town and in a private world
 //  of its pack, by sense, know-how and state alone, and whoever sees the player sees them look.
 // test-reason: One answer crosses the pack's installed facts, two worlds' databases and the guest's tools.
@@ -86,7 +86,7 @@ const lighthouse = async (
   });
 type Guest = { readonly token: string; readonly personaId: string };
 
-it("tells the same plain facts in a town and in a private world of its pack", {
+it.concurrent("tells the same plain facts in a town and in a private world of its pack", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   const { call } = await lighthouse(onTestFinished);
@@ -185,7 +185,7 @@ it("tells the same plain facts in a town and in a private world of its pack", {
   expect(await play(mine, friend)).toEqual(inTown);
 });
 
-it("is seen by whoever could see the player, characters included, and takes no time", {
+it.concurrent("is seen by whoever could see the player, characters included, and takes no time", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   const running = await lighthouse(
@@ -299,7 +299,7 @@ it("is seen by whoever could see the player, characters included, and takes no t
   await replays();
 });
 
-it("tells a body that only hears nothing by sight, in the answer or the look beside it", {
+it.concurrent("tells a body that only hears nothing by sight, in the answer or the look beside it", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   const hears = FACTS.map((each) =>
@@ -350,7 +350,7 @@ it("tells a body that only hears nothing by sight, in the answer or the look bes
   expect(items.filter(({ category }: { category: string }) => category === "examine")).toEqual([]);
 });
 
-it("names what was divided off alike, one or two, to a body that cannot count it", {
+it.concurrent("names what was divided off alike, one or two, to a body that cannot count it", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   const hears = FACTS.map((each) =>
@@ -399,7 +399,7 @@ it("names what was divided off alike, one or two, to a body that cannot count it
   expect(unseen!.said).not.toMatch(/17/u);
 });
 
-it("counts a pile found by touch under its handle, and not once the light shows only its group", {
+it.concurrent("counts a pile found by touch under its handle, and not once the light shows only its group", {
   timeout: 240_000,
 }, async ({ onTestFinished }) => {
   let handle = "";

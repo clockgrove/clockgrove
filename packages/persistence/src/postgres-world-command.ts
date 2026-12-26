@@ -84,6 +84,7 @@ import {
 } from "./postgres-place-visitors.js";
 import { assertPreviewRunActive } from "./postgres-preview-runs.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import { queryInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   afterWorldCommandCommit,
@@ -386,6 +387,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     let written: WorldCommandAppend | undefined;
     let unshown: UnshownCommit | undefined;
     let learnedFailure: LearnedReadFailure | undefined;
+    /** Once the command commits: its last captured input is what the next is written against. */
+    let captured: (() => void) | undefined;
     const family = commandFamily(request.command);
     try {
       const completed = await withClientTransaction(this.client, {}, async () => {
@@ -805,7 +808,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
           if (stage === "after-kernel") throw new WorldCommandFaultInjectedError(stage);
           if (stepped.outcome === "committed")
-            await insertDecisionCognitionReads(
+            captured = await insertDecisionCognitionReads(
               this.client,
               key,
               writer,
@@ -872,12 +875,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (request.writing !== undefined && append.outcome === "committed")
           await holdMediaWriting(this.client, request, request.writing);
         const appendCommand = () =>
-          this.client.query(`SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`, [
-            encodeAppend(request, append, () =>
-              decodeStateRows(record(opened.aggregate, "partition state").rows),
-            ),
-            appendStage,
-          ]);
+          queryInParts(
+            this.client,
+            `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
+            [
+              encodeAppend(request, append, () =>
+                decodeStateRows(record(opened.aggregate, "partition state").rows),
+              ),
+              appendStage,
+            ],
+          );
         const appended = writesVisitorEvidence(append.events)
           ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
           : await appendCommand();
@@ -927,6 +934,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         });
       if (mapped === error && idleExceeded) throw new JournalTimeoutError("idle");
       throw mapped;
+    }
+    if (captured !== undefined) {
+      const remember = captured;
+      await afterWorldCommandCommit(this.client, async () => remember());
     }
     const point = {
       tenantId: request.authorization.tenantId,

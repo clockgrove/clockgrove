@@ -188,6 +188,7 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly elementCues?: readonly ElementCue[];
   readonly simulationTime: number;
   readonly spaceId: string;
   readonly regionIds: readonly string[];
@@ -199,6 +200,9 @@ export interface PerceivedEvent {
   /** Only at `reduced` detail: whose sound it was, when the actor knows that sound. */
   readonly recognizedId?: string;
 }
+
+const ELEMENT_CUES = ["firelight", "smoke", "crackling", "floodwater", "splashing"] as const;
+export type ElementCue = (typeof ELEMENT_CUES)[number];
 
 /** The version-2 payload of `PerceptionRecorded`. */
 export interface PerceptionRecordedPayload {
@@ -273,13 +277,19 @@ function decodePerceived(
   exactKeys(
     input,
     ["simulationTime", "spaceId", "regionIds"],
-    detailLevel === "full" ? ["actorId", "actorIds", "targetId"] : ["recognizedId"],
+    detailLevel === "full" ? ["actorId", "actorIds", "targetId", "elementCues"] : ["recognizedId"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
   const actorIds =
     input.actorIds === undefined ? undefined : array(input.actorIds, `${path}.actorIds`, string);
   const targetId = optional(input, "targetId", string, path);
+  const elementCues =
+    input.elementCues === undefined
+      ? undefined
+      : array(input.elementCues, `${path}.elementCues`, (item, at) =>
+          literal(item, ELEMENT_CUES, at),
+        );
   const recognizedId = optional(input, "recognizedId", string, path);
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
@@ -288,6 +298,7 @@ function decodePerceived(
     ...(actorId === undefined ? {} : { actorId }),
     ...(actorIds === undefined ? {} : { actorIds }),
     ...(targetId === undefined ? {} : { targetId }),
+    ...(elementCues && { elementCues }),
     ...(recognizedId === undefined ? {} : { recognizedId }),
   });
 }

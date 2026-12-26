@@ -228,6 +228,49 @@ it("leads nobody where a role of theirs keeps what they bear from going", async 
   expect(world.body("ada")).toMatchObject({ spaceId: "beacon.hall" });
 });
 
+it("leaves an agreed lift pending when another member with the helper’s persona holds the chest", async () => {
+  const world = await living(lifting, CARRIED);
+  await world.join("ada");
+  await world.join("bo");
+  const objectId = "beacon.chest";
+  world.openGame({
+    gameId: "valleys-1",
+    game: "valleys",
+    invited: [],
+    sides: [
+      {
+        id: "north",
+        name: "North",
+        capacity: 2,
+        holds: { things: [objectId] },
+        onAbandon: { kind: "hold" },
+      },
+    ],
+    players: [
+      {
+        principalId: "other",
+        worldMembershipId: "other-member",
+        personaId: PLAYERS.bo,
+        sideId: "north",
+        status: "playing",
+        agrees: false,
+        score: 0,
+        awarded: [],
+      },
+    ],
+  });
+  expect(
+    (
+      await world.act("bo", "visitor.stand", {
+        instruction: { kind: "lift", personaId: PLAYERS.ada, objectId },
+      })
+    ).types,
+  ).toEqual(["visitor.standing"]);
+  expect((await world.play(LIFT_PLAYTEST.ask)).types).toEqual(["lift.asked"]);
+  expect(world.lifts()).toMatchObject([{ up: false }]);
+  expect(await world.play(LIFT_PLAYTEST.accept)).toMatchObject({ code: "not-yours", types: [] });
+});
+
 it("takes up another's thing between several only by a yes to them all that stands when it goes up", async () => {
   const objectId = "beacon.chest";
   const owner = { kind: "persona", personaId: PLAYERS.bo } as never;
