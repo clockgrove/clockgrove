@@ -44,10 +44,12 @@ import {
 } from "../../world-pack-sdk/src/index.js";
 import {
   changesWorld,
+  createTimelineClockPolicy,
   decodeStoredPartitionDocument,
   executeWorldCommand,
   LivePartition,
   replayVisitorEvent,
+  type TimelineClockPolicy,
   visitorsJudged,
   type WorldCommandAppend,
 } from "../src/index.js";
@@ -132,7 +134,12 @@ async function living(
   let state: WorldState = born;
   let acts = 0;
 
-  async function act(who: Player | "beacon.pilot", type: string, payload: object) {
+  async function act(
+    who: Player | "beacon.pilot",
+    type: string,
+    payload: object,
+    clockPolicy?: TimelineClockPolicy,
+  ) {
     const byCharacter = who === "beacon.pilot";
     const persona = byCharacter ? "nobody" : PLAYERS[who];
     const identity = {
@@ -223,6 +230,7 @@ async function living(
             } as never;
             const led = visitorsJudged(command, state.lifts, visitorsOf(state));
             append = step({
+              clockPolicy,
               document,
               live,
               schedules: document.schedules,
@@ -266,6 +274,7 @@ async function living(
     const result = append.stableResult as { refusal?: { code: string; reason: string } };
     return {
       ...result,
+      clock: append.clockPolicy,
       code: result.refusal?.code,
       told,
       types: append.events.map((event) => event.type),
@@ -288,6 +297,7 @@ async function living(
   }
   return {
     act,
+    now: () => state.simulationTime,
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */
     play: ([who, action]: readonly [Player, GameAction]) => act(who, ...sent(action)),
@@ -329,6 +339,38 @@ const lifting = (policy: Policy) => ({
   entities: policy.entities.map((entity) =>
     entity.id === "beacon.pilot" ? { ...entity, manner: { heeds: ["lift", "teach"] } } : entity,
   ),
+});
+
+it("charges both bearers from when the other bearer is free", async () => {
+  const world = await living(lifting, CARRIED);
+  for (const who of ["ada", "bo"] as const) await world.join(who);
+  await world.play(LIFT_PLAYTEST.ask);
+  await world.play(LIFT_PLAYTEST.accept);
+  const start = world.now();
+  world.later(60000n);
+  const now = world.now();
+  const genesis = {
+    epoch: start,
+    wallEpoch: "1970-01-01T00:00:00.000Z",
+    simulationMillisecondsPerWallMillisecond: 1,
+    decisionIntervalMs: 100n,
+    time: "play" as const,
+  };
+  const { clock } = await world.act(
+    "ada",
+    "visitor.move",
+    { exit: "north" },
+    {
+      ...createTimelineClockPolicy(genesis, now, 0n),
+      shared: { start, busy: [{ personaId: PLAYERS.bo, until: now }] },
+    },
+  );
+  const until = now + 60000n;
+  expect(clock?.simulationAnchor).toBe(until);
+  expect(clock?.shared).toEqual({
+    start: now,
+    busy: [PLAYERS.bo, PLAYERS.ada].map((personaId) => ({ personaId, until })),
+  });
 });
 
 it("plays the recorded lift on the living path: two carry a chest as one until either lets go", async () => {
