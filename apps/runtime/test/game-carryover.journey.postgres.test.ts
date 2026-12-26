@@ -4,12 +4,15 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import { PostgreSqlVisitorModeration } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import {
   lighthouseSource,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { PERSON, privateWorld, startPrivateWorld } from "./private-world-fixture.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("freezes voluntary moderated game writings at birth", async ({ onTestFinished }) => {
@@ -45,9 +48,20 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
   await runNativeWorldOwnerJourney(directory, async (town) => {
     const first = await startPrivateWorld(town, true);
     const { tenantId } = town.scope;
-    await town.sql(`UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=4 WHERE tenant_id='${tenantId}';
-    INSERT INTO clockgrove.visitor_moderation_settings(tenant_id,world_id,terms)
-    VALUES ('${tenantId}','${first.scope.worldId}','{lamp}')`);
+    await town.sql(
+      `UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=4 WHERE tenant_id='${tenantId}'`,
+    );
+    const moderator = {
+      tenantId: decodeOpaqueId(tenantId, "TenantId"),
+      principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+      privacyCeiling: decodePrivacyCeiling({
+        version: 1,
+        allowedCategories: ["public_scene", "conversation", "operator_evidence"],
+      }),
+    };
+    await town.withSqlClient((client) =>
+      new PostgreSqlVisitorModeration(client).configure(moderator, town.scope.worldId, ["lamp"]),
+    );
     type Game = Awaited<ReturnType<typeof privateWorld>>;
     const start = async (key: string) => {
       const result = await town.request(
@@ -73,11 +87,12 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
     const shared = await write(first, "Lamp 🕯️!", PERSON);
     expect(shared.status, JSON.stringify(shared.body)).toBe(200);
     expect((await write(first, "again", PERSON)).status).toBe(409);
-    expect(
-      await town.sql(
-        `SELECT speaker||'/'||flagged FROM clockgrove.visitor_reviews WHERE world_id='${first.scope.worldId}'`,
-      ),
-    ).toBe("principal-outsider/true");
+    const reviews = await town.withSqlClient((client) =>
+      new PostgreSqlVisitorModeration(client).queue(moderator, first.scope.worldId),
+    );
+    expect(reviews).toMatchObject([
+      { speaker: "principal-outsider", text: "Lamp 🕯️!", flagged: true, targets: [] },
+    ]);
     expect(await look(first)).not.toContain("Written here:");
     const second = await start("second");
     await second.act("visitor.join", {}, PERSON);
@@ -93,6 +108,8 @@ it("freezes voluntary moderated game writings at birth", async ({ onTestFinished
     await fourth.act("visitor.join", {}, PERSON);
     expect(await look(fourth)).toContain("Written here: “Upstairs”");
     expect(await town.sql("SELECT count(*) FROM clockgrove.game_writings")).toBe("2");
+    const replay = await expectHistoryReplayInert({ ...town, scope: second.scope });
+    expect(replay.eventsApplied).toBeGreaterThan(0);
     expect(await look(await start("second"))).toEqual(before);
   });
 });
