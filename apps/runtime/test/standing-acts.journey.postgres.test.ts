@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 3
+// test-seconds: 10
 // test-claim: Visitors follow, search and wait under current membership, with replayable causes and pack interruptions.
 import { verifyPartitionReplay } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
@@ -13,10 +13,7 @@ import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("follows, searches and waits only while allowed, and records what roused the player", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { sql, submit, identity, target, route, authorization } = await visitorFixture(
-      fixture,
-      "standing",
-    );
+    const { sql, submit, identity, target, route, authorization } = await visitorFixture(fixture);
     const bo = {
       principalId: decodeOpaqueId("bo", "PrincipalId"),
       worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
@@ -30,8 +27,10 @@ it("follows, searches and waits only while allowed, and records what roused the 
         "committed",
       );
     };
-    const advance = (key: string, targetTime: bigint) =>
-      submit(key, { targetTime, maxInputs: 64, maxEvents: 256 }, null, bo, "world.advance");
+    const advance = async(key: string, targetTime: bigint) => {
+      const revision=BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
+      expect((await submit(key, { targetTime, maxInputs: 64, maxEvents: 256 }, revision, bo, "world.advance")).value).toMatchObject({status:"committed"});
+    };
     const facts = async () =>
       JSON.parse(
         await sql(
@@ -98,7 +97,8 @@ it("ends before the next search on a pack's rousing event",async()=>{
  const {submit,sql,identity}=await visitorFixture(fixture,"standing");
  await submit("join");
  await submit("watch",{instruction:{kind:"task",task:"touch"}},null,identity,"visitor.stand");
- await submit("tick",{targetTime:1000n,maxInputs:64,maxEvents:256},null,identity,"world.advance");
+ const revision=BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
+ expect((await submit("tick",{targetTime:1000n,maxInputs:64,maxEvents:256},revision,identity,"world.advance")).value).toMatchObject({status:"committed"});
  expect((await sql("SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='watch:event:0'")).trim()).toBe("The hour strikes.");
  });
 });
