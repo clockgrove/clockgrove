@@ -5604,7 +5604,7 @@ export function createPrivateGameWorld(
           const target = findCarrier(input.objectId);
           if (!target.ok) return target;
           const { objectId } = target;
-          if (input.kind === "board") {
+          if (!("exit" in input)) {
             if (aboard?.has(guestId) || visitor.shared.length)
               return unchanged("busy", "Leave your ride or let go first.");
             if (passengers(aboard, objectId).length >= Number(factOf(objectId, "seats")?.value))

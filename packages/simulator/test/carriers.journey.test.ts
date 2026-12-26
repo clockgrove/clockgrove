@@ -92,7 +92,7 @@ function play(session: PlayableGameSession, act: GameAction) {
 }
 const snapshot = (session: PlayableGameSession) => ordinarySnapshot(session.snapshot());
 it("draws a loaded cart through three places and tips it to block the fourth", async () => {
-  const { leader, join } = await road("pull");
+  const { leader, join, world, issuer } = await road("pull");
   const riders = [join(), join(), join()];
   const passenger = riders[0]!;
   play(leader, { kind: "claim", objectId: cart });
@@ -102,20 +102,21 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   for (const rider of riders) play(rider, { kind: "board", objectId: cart });
   expect(leader.act({ kind: "board", objectId: cart }).refusal?.code).toBe("too-much");
   const draw = { kind: "pull", objectId: cart, exit: "north" } as const;
-  const before = leader.read().turn;
+  const before = leader.standing().turns;
   expect(leader.act(draw).refusal?.code).toBe("too-much");
+  expect(leader.standing().turns).toBe(before);
   for (const traveller of [leader, ...riders])
-    expect(snapshot(traveller)).toMatchObject({ turn: before, spaceId: "beacon.hall" });
+    expect(snapshot(traveller).spaceId).toBe("beacon.hall");
   play(passenger, { kind: "drop", objectId: hammer });
   play(leader, { kind: "pickup", objectId: hammer });
   for (const [exit, place] of [
     ["north", "beacon.gallery"],
     ["up", "beacon.tower"],
   ] as const) {
-    const turn = leader.read().turn;
+    const turn = leader.standing().turns;
     play(leader, { ...draw, exit });
-    for (const traveller of [leader, ...riders])
-      expect(snapshot(traveller)).toMatchObject({ turn: turn + 1, spaceId: place });
+    expect(leader.standing().turns).toBe(turn + 1);
+    for (const traveller of [leader, ...riders]) expect(snapshot(traveller).spaceId).toBe(place);
     const entity = (id: string) => snapshot(leader).state.entities.find((e) => e.objectId === id);
     expect(entity(cart)?.spaceId).toBe(place);
     expect(entity(load)).toMatchObject({ spaceId: place, containment: { containerId: cart } });
@@ -126,6 +127,8 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   const tip = { kind: "tip", objectId: cart, exit: "out" } as const;
   expect(passenger.act(tip).refusal?.code).toBe("not-yours");
   play(leader, tip);
+  const resumed = world.resume(issuer, leader.snapshot().journal);
+  expect(snapshot(resumed.visitor("guest-3")!).spaceId).toBe("beacon.tower");
   const walk = { kind: "move", exit: "out" } as const;
   expect(passenger.act(walk).refusal?.code).toBe("fastened");
   expect(leader.act({ ...draw, exit: "down" }).refusal?.code).toBe("barred");
