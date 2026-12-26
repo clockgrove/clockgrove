@@ -163,7 +163,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     );
     // Every command line must start with a prerequisite, a package bin or the private wrapper.
     const executables = ["node", "npm", "git", "cd", "clockgrove", ...Object.keys(manifest.bin)];
-    for (const [, name] of examples.matchAll(/`([\w-]+) [^`]+`/gu)) {
+    for (const [, name] of examples.matchAll(/`([a-z][\w-]*) [^`]+`/gu)) {
       if (name === "offer-trigger") continue; // session helper syntax
       expect(executables).toContain(name);
     }
@@ -205,10 +205,12 @@ it("packed plugin installs each harness layout with real bundled tools and prese
         expect(JSON.parse(probe.stdout).refusal.code, command).toBe("MISSING_OPTION");
       }
     }
-    for (const [, script] of examples.matchAll(/node <skill>\/(scripts\/[\w-]+\.mjs)/gu))
+    for (const [, script] of examples.matchAll(/node <skill>\/(\S+\.mjs)/gu))
       await access(path.join(skill, script!));
+    expect(examples.match(/`assetgrove-prices [^`]+`/gu)).toEqual(["`assetgrove-prices --json`"]);
     const help = bin("create-clockgrove", ["--help"]);
     for (const [, args] of examples.matchAll(/(?:`|^)create-clockgrove ([^`\n]+)/gmu)) {
+      expect(args!.startsWith("--") || args!.split(" ")[0] === "publish", args).toBe(true);
       for (const word of args!
         .split(" ")
         .filter((word) => word.startsWith("--") || word === "publish"))
@@ -290,6 +292,8 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       );
       for (const name of ["create-clockgrove", "assetgrove", "assetgrove-prices", "clockgrove"]) {
         expect(tools[name]).toHaveLength(1);
+        if (name !== "clockgrove")
+          expect(tools[name][0]).toBe(path.join(installed, manifest.bin[name]));
       }
       expect(tools.clockgrove).toEqual([path.join(installed, "bin/clockgrove.mjs")]);
       expect(run(tools.assetgrove[0], ["--help"])).toContain("init");

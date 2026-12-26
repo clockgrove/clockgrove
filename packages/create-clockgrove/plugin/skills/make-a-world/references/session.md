@@ -47,13 +47,10 @@ the same bounds as `offer`. In particular, `offer-trigger placeholder-art` recor
 when `pictures.used` is already true and the person has not accepted paid work. Run it in the
 placeholder-replacement reply, then present its returned offer without beginning paid setup.
 
-An offer is ignored when the person moves on without using it. Each identity gets one initial
-presentation and one reminder at the next occurrence of the same kind of trigger, even in the
-same session; then no more unsolicited presentations. A used capability gets no reminder.
-The other trigger kinds also recur: another placeholder replacement, missing-sound request,
-backup need or multi-step change can trigger the one reminder. Merely beginning another reply
-or session does not trigger a reminder; wait for the person to move on and that kind of event
-to happen again. The `first-play` argument names the play trigger kind, including later plays.
+To avoid nagging, offer each capability once and remind once only if the person moves
+on without using it and the same trigger occurs again. That can happen in the same
+session. Starting another session or reply is never a trigger. The `first-play` trigger
+includes later successful plays. Never offer a used capability again.
 If triggers coincide, pick the one that best serves the immediate goal.
 One reply may present at most one offer, including reminders. Name the benefit first:
 

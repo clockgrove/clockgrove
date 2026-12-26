@@ -32,13 +32,14 @@ it changes look consent and replaces the browser handoff.
    `assetgrove bible preview --look <file> --style-preset cozy-storybook --json`.
 4. **Build locally.** Check Node 24+, npm, Git, Git LFS and Chromium. Run
    `create-clockgrove --brief <file> --look <file> --dir <world-name> --author <name> --harness <claude-code|codex|copilot-cli>`
-   with the same harness as the installer. Use their Git identity or suggest their display
+   with the installer’s ID for Claude Code, Codex or Copilot respectively. Use their Git identity or suggest their display
    name for the local placeholder email. Leave out `--github` so the world stays private.
    The scaffold checks readiness offline, builds and replays the quest before committing.
    Address only `ready.now` blockers or actual failures because first play needs no account,
    key, optional download or money.
 5. **Save the start.** In the new Git root run `node <skill>/scripts/session.mjs start`.
-   If a picture informed the look, immediately run `node <skill>/scripts/session.mjs use pictures` and persist its local
+   If a picture informed the look, immediately run
+   `node <skill>/scripts/session.mjs use pictures` so it won’t be offered again. Persist its local
    marks before any further image command. Keep the authored `look.json` and commit it with
    the record. For every edit, review the staged diff and commit only intended world files.
    Leave a clean tracked tree. Keep secrets, settings, personal terminal history and reference
@@ -77,8 +78,9 @@ arrow keys to walk to the lantern.” The port can change on each run.
 ## Resume or change a world
 
 Before advising or changing anything, read the [session record and rules](references/session.md),
-saved play notes and [requests](references/requests.md). Start the session from the Git root.
-Run `node <skill>/scripts/session.mjs begin-reply` before each subsequent reply to clear the previous offer slot. Plan again
+saved play notes and [requests](references/requests.md). Run `node <skill>/scripts/session.mjs start` from the Git root.
+Run `node <skill>/scripts/session.mjs begin-reply` before each subsequent reply
+to clear the previous offer slot. Plan again
 before revising play. For a program that resumes guest games read [storytellers](references/storytellers.md).
 
 ## Plan runtime capabilities
