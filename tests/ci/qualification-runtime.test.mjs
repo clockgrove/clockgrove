@@ -1,12 +1,12 @@
 // test-tier: 0
-// test-seconds: 2
+// test-seconds: 3
 // test-claim: Nightly runtime shares partition the full suite and only complete candidate receipts qualify.
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
-import { digest, readPassingReceipt, root } from "../../scripts/ci/evidence.mjs";
+import { collectEvidence, digest, readPassingReceipt, root } from "../../scripts/ci/evidence.mjs";
 import { collectRuntime, nightlyShares } from "../../scripts/ci/qualification-runtime.mjs";
 
 const command = ["pnpm", "run", "test:runtime"];
@@ -86,6 +86,13 @@ it("collects one runtime receipt and refuses missing, failed or foreign shares",
       "test-runtime.result.json",
     ]);
     const receipt = await readPassingReceipt(output, "test-runtime", candidate, command);
+    const manifest = await collectEvidence(output, {
+      provider: "local",
+      runId: null,
+      runAttempt: null,
+    });
+    expect(manifest.tests).toEqual([receipt]);
+    expect(manifest.extensions.missingCommands).not.toContain("test:runtime");
     expect(receipt.startedAt).toBe("2026-12-26T00:01:00.000Z");
     expect(receipt.completedAt).toBe("2026-12-26T00:13:00.000Z");
     const log = await readFile(path.join(output, "test-runtime.log"), "utf8");

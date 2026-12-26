@@ -44,10 +44,15 @@ Tier 0 and tier 1 files a PR edits block its merge. Tier 0, on pull requests: ch
 - `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; it reports recorded seconds over budget.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
 - Quality's three `runtime` shares run `test:runtime`'s database files related to the change (`change-checks.mjs runtime-files <base>`) plus edited tier 1 files; the package's `test` runs the rest; `runtime.yml` runs all post-merge.
-- Nightly Qualification runs all of `test:runtime` across three standard runners. Vitest balances files by recorded seconds. Each share has 30 minutes. `qualification-commands` verifies all three receipts against the candidate and combines them into one `test-runtime` result before Wave 0.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)).
 
 [word-budget]: # (280)
+
+### Nightly runtime tests
+
+Qualification runs all of `test:runtime` across three standard runners. Vitest balances files by recorded seconds. Each share has 30 minutes. The `qualification-commands` job verifies all three receipts against the candidate and combines them into one `test-runtime` result before Wave 0.
+
+[word-budget]: # (45)
 
 ### Timing artifacts
 
