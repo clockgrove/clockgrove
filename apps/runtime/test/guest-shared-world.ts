@@ -115,6 +115,7 @@ export async function startWorld(
     facts?: readonly object[];
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
+    behavior?: object;
     /** What those things can be made into. */
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
@@ -154,7 +155,7 @@ export async function startWorld(
         ...(decisionIntervalMs !== undefined && { decisionIntervalMs }),
       });
     }
-    if (dayLengthMs !== undefined || decisionIntervalMs !== undefined) {
+    if (extra.behavior || dayLengthMs !== undefined || decisionIntervalMs !== undefined) {
       const path = "policies/behavior.json";
       const behavior = decodeResource(resources[path]!, path) as {
         policy: {
@@ -162,6 +163,7 @@ export async function startWorld(
           environment: { dayLengthMs: bigint; phases: { startMs: bigint }[] };
         };
       };
+      Object.assign(behavior.policy, extra.behavior);
       if (decisionIntervalMs !== undefined) behavior.policy.decisionIntervalMs = decisionIntervalMs;
       if (dayLengthMs !== undefined) {
         const { environment } = behavior.policy;
