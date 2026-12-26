@@ -137,7 +137,7 @@ export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetyp
   const id = archetypeId.split("@")[0]!;
   return (
     mobility?.archetypes.find((entry) => entry.id === id)?.mobility ??
-    (isBroughtArchetype(archetypeId) ? "world" : "anchored")
+    (isBroughtArchetype(archetypeId) || archetypeId === "clockgrove.piece@1" ? "world" : "anchored")
   );
 }
 
