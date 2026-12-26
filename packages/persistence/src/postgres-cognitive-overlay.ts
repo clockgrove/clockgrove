@@ -26,3 +26,22 @@ export const COGNITIVE_OVERLAY_CTE = `
      WHERE event.tenant_id = $1 AND event.world_id = $2
        AND event.actor_sequence <= head.actor_sequence
   )`;
+
+/**
+ * The rows of `cognitive_overlay` whose event ID is in the SQL array `ids`, as `named_events`. Each is found by primary
+ * key and judged after: given the world or actor too, the planner may read their whole stream instead.
+ */
+export const namedCognitiveEventsCte = (ids: string) => `${COGNITIVE_OVERLAY_CTE},
+  named AS MATERIALIZED (
+    SELECT * FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = ANY (${ids})
+  ),
+  named_events AS (
+    SELECT named.*, named.actor_sequence
+             + CASE WHEN named.timeline_id = $3 THEN coalesce(head.actor_sequence, 0) ELSE 0 END
+             AS read_sequence
+      FROM named LEFT JOIN cognitive_heads head ON head.actor_id = named.actor_id
+     WHERE named.world_id = $2
+       AND (named.timeline_id = $3
+         OR (named.timeline_id = (SELECT parent_timeline_id FROM cognitive_cut)
+           AND named.actor_sequence <= head.actor_sequence))
+  )`;

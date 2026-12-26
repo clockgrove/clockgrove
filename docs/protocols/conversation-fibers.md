@@ -7,6 +7,8 @@ never duplicates a message, run commit or turn. Routes are in
 [conversations.openapi.json](conversations.openapi.json); sessions and messages in
 [private conversations](conversations.md); runs in [run and step evidence](runs.md).
 
+[word-budget]: # (77)
+
 ## The owner
 
 `ActorAgentDO` (`apps/runtime/src/cloudflare-adapters.ts`) extends `Agent` from the Agents SDK
@@ -29,6 +31,8 @@ portable half is `apps/runtime/src/actor-agent.ts`.
 
 Local storage holds only what can be rebuilt: runtime state, the inbox, recovery metadata and the
 SDK's fiber rows. Losing all of it loses no turn.
+
+[word-budget]: # (193)
 
 ## Phases
 
@@ -67,15 +71,17 @@ without the member's trusted context abandons the attempt; the client's retry ca
 A unique index allows one open turn per session. A different message sent meanwhile answers
 `409 conversation_busy`.
 
+[word-budget]: # (324)
+
 ## Leases, attempts and recovery
 
 Each claim bumps `lease_epoch` and `attempt`. Every checkpoint and the commit are fenced by the epoch
 and the phase the holder last saw. When the fence fails, a cancel or newer claim has overtaken the
 holder, and it stops. A fenced-out commit rolls back, messages included.
 
-Every claim before `finalizing` opens a new run and closes the previous holder's open run as
-`abandoned`, outcome `owner_lost`. If the answer was checkpointed, the new run reuses that artifact
-without calling the model (resume). Otherwise the model runs again (retry). A claim at `finalizing`
+Every claim before `finalizing` opens a new run and closes the previous holder's as
+`abandoned`, outcome `owner_lost`. If the answer was checkpointed, the new run reuses it and any
+decided command's step, calling no model (resume). Otherwise the model reruns (retry). A claim at `finalizing`
 only finalizes and opens no run.
 
 These paths resume a turn:
@@ -101,6 +107,8 @@ context and leaves an interrupted accepted turn open for an authorized retry. A 
 first claim refused after stored-space scene access is revoked terminates the unclaimed input,
 so restoring access cannot execute a refused delivery.
 
+[word-budget]: # (323)
+
 ## Streaming, status and cancel
 
 `/v1/runtime/talk` answers with the receipt when the turn commits. With
@@ -124,6 +132,8 @@ Status and cancel use Talk's authority (`runtime:world-observe`, the `conversati
 persona) and row policy: only the session's participant sees or moves its turns. An unknown message
 answers `404 turn_not_found`.
 
+[word-budget]: # (232)
+
 ## ActorProcess
 
 `ActorProcess` (`packages/contracts/src/turn-fibers.ts`) is the contract for long-lived actor work. A
@@ -144,6 +154,8 @@ budget and a sequence of bounded run segments (`actor_processes`, `actor_process
   process survives restarts and deployments.
 - The only objective is the `fixture-tally` fixture, called only by the native test entry.
 
+[word-budget]: # (182)
+
 ## Proof and fault injection
 
 `apps/runtime/test/turn-fibers.journey.postgres.test.ts` runs the native owner in workerd against
@@ -152,6 +164,8 @@ phase; production has no such hook. It proves: recovery from a crash at every bo
 message stored once; abandoned attempts in the runs; coalesced duplicates; per-session ordering and
 cross-session concurrency; cancel; recovery after lost local storage; the capability hook; and an
 `ActorProcess` that keeps its ID and budget across segments, restarts, lease epochs and a deployment.
+
+[word-budget]: # (86)
 
 ## Sanctions
 
@@ -174,11 +188,15 @@ only suspend, after a reviewer decrypted the flagged exchange (audited `reviewed
 the case's `legal_report_at` for the operator's legal report, even on a suspended principal, once per case. Self-harm cases admit none. Proved in
 `apps/runtime/test/decision-evidence/moderation-sanctions.postgres.test.ts`.
 
+[word-budget]: # (216)
+
 ## Known gaps
 
 Local owner recovery does not qualify hosted delivery, deployment or eviction. An owner that loses all
 local storage needs a later routed call to rebuild its alarm. PostgreSQL keeps its configuration,
 activation decisions and turn checkpoints.
+
+[word-budget]: # (39)
 
 ## Proactive activation
 
@@ -232,6 +250,8 @@ Both allowances renew each fixed Unix-epoch-aligned wall-clock period. Wakes car
 `configurationId`, `causalRoot`, `reason` and `evidence`. The reason identifies a scheduled intention,
 subscription, perception, threshold, heartbeat, tool completion or operator action by ID.
 
+[word-budget]: # (384)
+
 ### Admission
 
 - The causal-root key coalesces deliveries before escalation.
@@ -251,6 +271,8 @@ Inspection answers the configurations, this period's model reservation count, `n
 `period` (`periodMs`, `wakeLimit`, `wakes`, `endsAt`) and `activations`: every pending and deferred
 scheduled receipt, the 64 oldest budget-exhausted deferred event wakes, the 64 oldest other deferred
 ones and the 256 newest settled ones.
+
+[word-budget]: # (195)
 
 ### Event wakes
 
@@ -293,6 +315,8 @@ Perception configurations match the actor's own `PerceptionRecorded` events
 - After a perception pass, the space owner hints actors with an enabled perception configuration
   (`clockgrove.activation_perception_subscribers`). The quiet poll is the backstop.
 
+[word-budget]: # (404)
+
 ### Alarms and ownership
 
 An actor has one activation policy, readable only by the principal that configured it. The owner
@@ -300,6 +324,8 @@ keeps one activation alarm per principal, planned only from the policy that prin
 wake arms its principal's recovery alarm before admission. Another principal's wake is refused
 `activation_not_found`, and its alarm clears. Deferred evidence keeps its causal identity and resumes
 when an operator changes the policy or allowance.
+
+[word-budget]: # (70)
 
 ### The actor's own subscriptions and intentions
 
@@ -340,6 +366,8 @@ For a caller holding `runtime:world-operate`, `/inspect` also answers:
 
 Other callers get neither field.
 
+[word-budget]: # (318)
+
 ### Proactive governed delivery
 
 A configured delivery snapshots its intent into the admitted activation receipt. Coalesced wakes
@@ -351,6 +379,8 @@ Recovery reuses the activation's delivery key and receipt, so nothing is sent or
 `delivery.request` has no default grant for Talk turns. Recipient consent and a reserved budget are
 mandatory. Quiet-hour delays are resumed by actor activation alarms
 ([channels](channels.md#governed-outbound-delivery)).
+
+[word-budget]: # (99)
 
 ## Governed research turns
 
@@ -378,6 +408,8 @@ Streaming adds `{type:"tool",callId,capability,status}` frames, status `queued`,
 `completed` or `failed`. They are disposable progress. A stream that ends in a durable tool wait has
 no terminal frame; a non-streaming caller receives `turn_interrupted`. A client then polls status.
 
+[word-budget]: # (226)
+
 ### Queued and executing progress
 
 `tool_waiting` means a call awaits an outcome, including admission and Queue publication; it does not
@@ -396,6 +428,8 @@ Queue completion commits the effect outcome, then notifies the actor. The actor 
 resumption under the keep-alive and returns, without holding the Queue acknowledgement. So a resumed
 model can queue another read on the same serial consumer without deadlock. Terminal-wait recovery
 and SDK ownership are the backstops.
+
+[word-budget]: # (174)
 
 ## Approval wait checkpoints
 
@@ -419,6 +453,8 @@ durable, cancellable phase with the same call identity and encrypted proposal as
 
 See [governed writes](mcp/writes.md#governed-writes-and-human-controls).
 
+[word-budget]: # (193)
+
 ## Personality in Talk
 
 Cognitive Talk reads the actor's canonical Personality component under the participant's existing
@@ -429,4 +465,4 @@ bounded style in the manifest lets replay reproduce the turn after later compone
 entry consumes the existing token budget; absent Personality adds no entry. Scripted Talk prefixes
 its ordinary answer with the admitted style, deterministically; command proposals are unchanged.
 
-[word-budget]: # (3830)
+[word-budget]: # (95)

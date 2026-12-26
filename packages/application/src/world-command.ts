@@ -26,6 +26,7 @@ import { decodeClockCommand, isClockCommand } from "./timeline-clock.js";
 import {
   TrustedCommandIdRefusedError,
   WorldContinuationPendingError,
+  WorldRousedEarlierError,
 } from "./world-command/errors.js";
 import { type PlaceMessage, placeMessageCommand } from "./world-command/place-message.js";
 import { runWorldCommand } from "./world-command/run.js";
@@ -42,7 +43,7 @@ import {
 import { continuationCommandId, type WorldContinuationRecord } from "./world-continuation.js";
 
 export { installedWorldBehaviorPack } from "./world-command/behavior.js";
-export { readsPossessions } from "./world-command/changes.js";
+export { readsPossessions, visitorsJudged } from "./world-command/changes.js";
 export {
   GamesUnreadError,
   GameTableForgottenError,
@@ -50,12 +51,15 @@ export {
   UtilityPrepared,
   WorldBehaviorMismatchError,
   WorldContinuationPendingError,
+  WorldRousedEarlierError,
   WorldTimeWorkPendingError,
 } from "./world-command/errors.js";
 export { withoutGames } from "./world-command/games.js";
+export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export {
   answersAnotherPlace,
   crossingAnswer,
+  isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
   type PlaceMessage,
   placeMessageCommandId,
@@ -63,6 +67,7 @@ export {
   type RecordedPlaceEvent,
   refusedDeparture,
 } from "./world-command/place-message.js";
+export { visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";
 export { restoreWorldCommandValue } from "./world-command/run.js";
 export {
@@ -73,6 +78,7 @@ export {
 export {
   DUE_WORK_ADVANCE_BUDGET,
   KERNEL_EVENT_PRIVACY_CLASS,
+  type LateChoiceStep,
   LEARNED_READ_LIMIT,
   type LearnedReadFailure,
   type LockedPartitionState,
@@ -657,7 +663,15 @@ export async function advanceDueWork(
       return { status: commands.length === 0 ? "idle" : "advanced", commands };
     }
     try {
-      const result = await runWorldCommand(trustedRequest(request, command), ports);
+      const result = await runWorldCommand(trustedRequest(request, command), ports).catch(
+        (error: unknown) => {
+          // A player waits, and may be roused on the way: the world steps to that moment instead.
+          if (!(error instanceof WorldRousedEarlierError)) throw error;
+          const lazy = pending.nextDueAt === null || pending.nextDueAt > error.at;
+          const sooner = dueWorkAdvanceCommand(request, pending.revision, error.at, budget, lazy);
+          return runWorldCommand(trustedRequest(request, sooner), ports);
+        },
+      );
       commands.push(result);
       if (result.outcome === "rejected") return { status: "refused", commands };
     } catch (error) {

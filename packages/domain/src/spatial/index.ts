@@ -1,3 +1,5 @@
+// package-export: *
+
 export {
   type Anchor,
   type AnchorEdge,

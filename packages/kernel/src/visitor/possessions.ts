@@ -1,16 +1,20 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
+import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { CarryingMap } from "./loads.js";
+import { consentDenial } from "./owning.js";
 
 /** Only inventory roots have a holder. Descendants retain their physical parent. */
+// package-export
 export interface Possession {
   readonly objectId: ObjectId;
   readonly holder: Holder;
 }
 
 /** The caller resolves the route, frame and recipient presence in this timeline. */
+// package-export
 export type MobilityAction =
   | { readonly kind: "pickup"; readonly objectId: ObjectId }
   | { readonly kind: "drop"; readonly objectId: ObjectId }
@@ -50,6 +54,7 @@ interface Binding {
 }
 
 /** Structural subset of the installed visitor policy. */
+// package-export
 export interface VisitorMobility {
   readonly bindings: readonly Binding[];
   readonly archetypes: readonly {
@@ -65,6 +70,7 @@ export interface VisitorMobility {
 }
 
 /** Whether `entity` is a container standing open: its lid's say, else its archetype's. */
+// package-export
 export function containerOpen(mobility: VisitorMobility | undefined, entity: WorldEntity) {
   const container = mobility?.archetypes.find(({ id }) => id === archetype(entity))?.container;
   if (!container) return false;
@@ -74,6 +80,7 @@ export function containerOpen(mobility: VisitorMobility | undefined, entity: Wor
 }
 
 /** Physical state and its matching branch-local inventory projection. */
+// package-export
 export interface MobilityState {
   readonly state: WorldState;
   readonly possessions: readonly Possession[];
@@ -86,6 +93,7 @@ interface SpaceReference {
 
 interface InstalledSpace extends SpaceReference {
   readonly parent: SpaceReference | null;
+  readonly frame?: { readonly frameId: string };
 }
 
 export type InstalledMap = CarryingMap & {
@@ -130,11 +138,12 @@ export function ceilingOf({ mobility }: Pick<InstalledMap, "mobility">, archetyp
   const id = archetypeId.split("@")[0]!;
   return (
     mobility?.archetypes.find((entry) => entry.id === id)?.mobility ??
-    (isBroughtArchetype(archetypeId) ? "world" : "anchored")
+    (isBroughtArchetype(archetypeId) || archetypeId === PIECE_ARCHETYPE ? "world" : "anchored")
   );
 }
 
 /** List directly held objects in stable identity order. */
+// package-export
 export function visitorInventory(possessions: readonly Possession[], personaId: WorldPersonaId) {
   return possessions
     .flatMap(({ objectId, holder }) =>
@@ -168,6 +177,7 @@ function bindingsOf(bindings: readonly Binding[]): BindingIndex {
 }
 
 /** Builds the index of a pack's bindings; `indexVisitorMap` calls it. */
+// package-export
 export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility">): void {
   if (mobility !== undefined) bindingsOf(mobility.bindings);
 }
@@ -272,6 +282,8 @@ export function givingDenial(
   if (denial !== null) return denial;
   if (things.some((entity) => entity.needs || entity.conversationMode))
     return "That object is unavailable here.";
+  const kept = consentDenial(policy, state, giver, ids, { kind: "persona", personaId: recipient });
+  if (kept) return kept.reason;
   return things.some(({ archetypeId }) => ceilingOf(policy, archetypeId) === "anchored")
     ? "That object is fixed in place."
     : undefined;

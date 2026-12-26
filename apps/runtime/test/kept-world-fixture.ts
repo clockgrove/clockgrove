@@ -3,6 +3,7 @@ import {
   type ProvisionedWorld,
   preparePackBirth,
   startWorld,
+  type WorldTime,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type PostgreSqlClient, PostgreSqlKeptWorldStore } from "@clockgrove/persistence";
@@ -42,9 +43,16 @@ export const start = (
   caseId: string,
   person = "person-1",
   guest = false,
+  time?: WorldTime,
 ): Promise<ProvisionedWorld> =>
   startWorld(
-    { authorization: host(pack), caseId, keeper: { personId: person, guest }, pack },
+    {
+      authorization: host(pack),
+      caseId,
+      keeper: { personId: person, guest },
+      pack,
+      ...(time && { time }),
+    },
     new PostgreSqlKeptWorldStore(client),
   );
 

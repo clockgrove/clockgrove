@@ -9,6 +9,7 @@ import {
   checkInfrastructure,
   declaredSecrets,
   deploymentSurface,
+  durableObjectLocationHint,
   readJson,
   requiredSecrets,
   verifyWrangler,
@@ -675,6 +676,14 @@ describe("infrastructure validator", () => {
       change(config);
       expect(() => verifyWrangler(config, manifest, surface, root, file)).toThrow();
     }
+    // One setting picks how owners are created (issue 2072); a world may leave it out.
+    const created = (way: string) => () => {
+      const vars = { ...original.vars, OWNER_CREATION: way };
+      verifyWrangler({ ...structuredClone(original), vars }, manifest, surface, root, file);
+    };
+    expect(created("hint")).not.toThrow();
+    expect(created("worker")).not.toThrow();
+    expect(created("nearest")).toThrow("OWNER_CREATION is worker (the default) or hint");
     // OpenTofu owns the hostname binding: a Wrangler route could take another world's host.
     for (const [key, value] of [
       ["route", "fixture.example.com/*"],
@@ -713,6 +722,20 @@ describe("infrastructure validator", () => {
 });
 
 describe("hosted deploy inputs", () => {
+  it("makes every new bucket beside the database and never replaces one made elsewhere", async () => {
+    const mainTf = await readFile(path.join(root, "infra/opentofu/main.tf"), "utf8");
+    const bucket = /resource "cloudflare_r2_bucket" "artifacts" \{\n([\s\S]*?)\n\}/u.exec(
+      mainTf,
+    )?.[1];
+    expect(bucket).toContain("for_each   = local.cloud ? local.config.resources.buckets : {}");
+    expect(bucket).toMatch(/^ {2}location = local\.storage_hint$/mu);
+    expect(bucket).toMatch(/lifecycle \{\n\s*ignore_changes = \[location\]\n/u);
+    // The same place as the owners' own hint, in every environment's region.
+    const { region } = (await fixture()).resources.database;
+    expect(mainTf).toContain(
+      `storage_hint = local.cloud ? { "${region}" = "${durableObjectLocationHint(region)}" }[local.config.resources.database.region] : null`,
+    );
+  });
   it("keeps state in the account's R2 bucket with no credentials or encryption in the file", async () => {
     const config = await readJson(root, hosted("staging"));
     const backend = stateBackend(staging, config, "clockgrove-staging-state");

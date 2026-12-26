@@ -1,0 +1,38 @@
+{
+  "name": "shared_sleep",
+  "description": "Let time pass, asleep or awake, in a world whose time moves only as you act (`play`). until says when to stop: `morning`, a part of the world's day, or a time as HH:MM. minutes says how long instead. With neither, you wait until something happens. At most a day. What this world marks as rousing stops you early, and `roused` in the outcome says what it was. A held wait returns waitingFor with the other players whose word is needed. To give or withdraw standing permission to skip without you, send allowSkip alone instead of a wait. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "until": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "minutes": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1440
+      },
+      "allowSkip": {
+        "type": "boolean"
+      },
+      "key": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

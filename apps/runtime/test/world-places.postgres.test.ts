@@ -313,6 +313,25 @@ it("records the world's clock and weather in every place, once and in order", as
     expect(
       await played.sql("SELECT count(DISTINCT clock_policy) FROM clockgrove.partition_states"),
     ).toBe("1");
+
+    // A place that cannot keep up slows itself, and is still paused with the world.
+    const slow = played.scopeOf(room(1));
+    const own = async () => (await played.owner.reader.clockOwner(slow))!;
+    const facts = await own();
+    const speed = { speedPercent: 50, placeTime: facts.simulationTime };
+    const generation = await played.owner.clockOwnerGeneration(slow);
+    await done(played.owner.setPlaceSpeed(slow, facts, speed, generation));
+    await deliver();
+    await done(clock(0, "stop", { type: "PauseWorld" }));
+    await deliver();
+    expect((await own()).policy).toMatchObject({ running: false, pace: { speedPercent: 50 } });
+    const clocks = (await events("ClockPolicyChanged")).map(({ place }) => place);
+    expect(clocks.filter((place) => place === room(1))).toHaveLength(3);
+    expect(clocks.filter((place) => place === room(2))).toHaveLength(2);
+    expect(
+      await played.sql(`SELECT count(DISTINCT clock_policy) FROM clockgrove.partition_states
+        WHERE partition_id <> '${played.partitionOf(1)}'`),
+    ).toBe("1");
   });
 }, 60_000);
 

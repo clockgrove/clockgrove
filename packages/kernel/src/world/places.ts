@@ -3,6 +3,7 @@ import {
   type CharacterEventData,
   cargoOf,
   entityIsActive,
+  exchangesBrokenOff,
   heldInPlace,
   isCharacter,
   isCharacterText,
@@ -18,7 +19,7 @@ import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule, upsertSchedule } from "../scheduler.js";
-import type { Scope } from "../scopes.js";
+import { liftingPersonas, type Scope } from "../scopes.js";
 import { waterAt, worldContinuousAt } from "./continuous.js";
 import { thingsInWorld } from "./executing.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
@@ -75,7 +76,13 @@ const strings = (values: readonly unknown[]): readonly string[] =>
 const crossingScope: Scope = (payload, input) => {
   const { crossing } = input;
   if (crossing === undefined)
-    return { things: strings([payload.objectId]), named: strings([payload.objectId]), timed: true };
+    return {
+      things: strings([payload.objectId]),
+      named: strings([payload.objectId]),
+      // Whether a lift holds is asked of where its bearers stand.
+      personas: liftingPersonas(input.partition.state),
+      timed: true,
+    };
   const { departure, refusal } = crossing;
   return { spaces: [refusal === undefined ? departure.toSpaceId : departure.fromSpaceId] };
 };
@@ -105,7 +112,11 @@ export function departTo(
   const held = heldInPlace(policy, state, moving);
   if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
   const traveller = findThing(state, objectId)!;
-  const changes = settleLeaving(context, moving, { objectId, reason });
+  const changes = settleLeaving(
+    context,
+    moving,
+    exchangesBrokenOff(state, moving, { objectId, reason }),
+  );
   const settle = physicalEmitter(context);
   const { simulationTime } = state;
   for (const { objectId: id } of state.ecology?.waterHolders ?? []) {

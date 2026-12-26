@@ -81,22 +81,23 @@ it.skipIf(parent)(
           "SELECT count(*) FROM clockgrove.rule_firings WHERE disposition='committed' AND rule_id LIKE 'beacon.rain-%'",
         ),
       ).toBe("4");
-      const definition = await owner.sql(
-        "SELECT pg_get_functiondef('clockgrove.rule_replay_positions(text,text,text,text,bigint,bigint)'::regprocedure)",
-      );
-      const allowed = [...definition.matchAll(/'([a-z][a-z.-]+)'/g)]
-        .map((match) => match[1])
-        .filter((type) => type?.includes("."))
+      const allowed = (
+        await owner.sql(
+          "SELECT string_agg(event_type, ' ') FROM clockgrove.event_type_uses WHERE use = 'replayed'",
+        )
+      )
+        .split(" ")
         .sort();
       expect(allowed).toEqual(
         [
           ...WORLD_KERNEL_EVENT_TYPES,
+          "VisitorTransition",
           "visitor.brought",
           "visitor.commons",
           "visitor.mobility",
           "visitor.referee",
+          "visitor.standing",
           "visitor.use",
-          "visitor.sense",
           "visitor.withdrawn",
         ].sort(),
       );

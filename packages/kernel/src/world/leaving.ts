@@ -1,10 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import {
-  type CharacterEventData,
-  exchangesBrokenOff,
-  type WorldEntity,
-  type WorldState,
-} from "@clockgrove/domain";
+import { type CharacterEventData, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { RefusalSignal, refusal } from "../execute/refusal.js";
 import { cancelSchedule } from "../scheduler.js";
 import { dwellChanges } from "../spatial/dwell.js";
@@ -37,12 +32,13 @@ export function goesAsOne(state: WorldState, moving: ReadonlySet<string>): boole
 
 /**
  * Ends what `moving` have open where they stand, before they leave it: walks, theirs and those of
- * whoever is walking to something that goes; what the room did to them; and their talks.
+ * whoever is walking to something that goes; what the room did to them; and their talks, which
+ * `talks` ends.
  */
 export function settleLeaving(
   context: WorldContext,
   moving: ReadonlySet<string>,
-  goer: { readonly objectId: ObjectId; readonly reason: string },
+  talks: readonly CharacterEventData[],
 ): QueueChanges {
   const { state, command, input } = context;
   const changes: QueueChanges = { schedules: input.schedules, scheduleMutations: [] };
@@ -75,7 +71,7 @@ export function settleLeaving(
   for (const settled of neededUntilNow(context.workingState(), input.pack.pack.policy, moving))
     physicalEmitter(context)(settled);
   const emit = physicalEmitter(context) as (event: CharacterEventData) => void;
-  exchangesBrokenOff(state, moving, goer).forEach(emit);
+  talks.forEach(emit);
   return changes;
 }
 

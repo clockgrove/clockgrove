@@ -27,6 +27,8 @@ export interface BirthPartition {
 }
 
 export interface GenesisClockPolicy {
+  /** How the pack lets time run; absent means "own" (`clockgrove.clock-policy`). */
+  readonly time?: "own" | "play" | "either";
   readonly epoch: bigint;
   readonly wallEpoch: string;
   readonly simulationMillisecondsPerWallMillisecond: number;
@@ -43,6 +45,7 @@ export interface BirthSeedRef {
 export type BirthSectionName =
   | "environment"
   | "ecology"
+  | "elements"
   | "wellbeing"
   | "lifecycle"
   | "processes"
@@ -85,6 +88,8 @@ export interface BirthRandomStreamRow {
 
 /** The post-seed world, split into the rows the store keeps. */
 export interface BirthState {
+  /** Live sections produced after seeding, stored only on the shared pack birth. */
+  readonly openingSections?: CanonicalNode;
   readonly birthVersion: number;
   readonly stateSchemaVersion: number;
   readonly statePartitionId: string;
@@ -109,6 +114,8 @@ export interface BirthSeedResource extends BirthSeedRef {
 export type DecodeResource = (bytes: Uint8Array, path: string) => unknown;
 
 export interface SplitBirthStateInput {
+  /** An opening may have produced live sections outside the closed genesis inventory. */
+  readonly opening?: boolean;
   readonly state: WorldState;
   readonly schedules: readonly unknown[];
   readonly randomState: string;
@@ -129,6 +136,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
   "weather",
   "environment",
   "ecology",
+  "elements",
   "processes",
   "boundaryExchanges",
   "surfaces",
@@ -148,6 +156,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
 const SECTIONS: readonly BirthSectionName[] = [
   "environment",
   "ecology",
+  "elements",
   "wellbeing",
   "lifecycle",
   "processes",
@@ -169,9 +178,12 @@ function refuse(code: string, path: string, message: string): never {
  */
 export function splitBirthState(input: SplitBirthStateInput): BirthState {
   const { state, partitions } = input;
-  for (const key of Object.keys(state)) {
-    if (!STATE_KEYS.has(key))
+  const liveSections: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(state)) {
+    if (STATE_KEYS.has(key)) continue;
+    if (!input.opening)
       refuse("UNSUPPORTED_STATE_SECTION", `state.${key}`, "no birth rows store this section");
+    liveSections[key] = value;
   }
   if (state.spatialRegions !== undefined && state.spatialRegions.length === 0) {
     refuse(
@@ -293,6 +305,9 @@ export function splitBirthState(input: SplitBirthStateInput): BirthState {
     birthVersion: BIRTH_VERSION,
     stateSchemaVersion: state.schemaVersion,
     statePartitionId: state.partitionId,
+    ...(Object.keys(liveSections).length > 0 && {
+      openingSections: encodeCanonicalNode(liveSections),
+    }),
     scalars: encodeCanonicalNode({
       tenantId: state.tenantId,
       worldId: state.worldId,
@@ -424,7 +439,12 @@ export function reconstructBirthState(
   const scalars = decodeCanonicalNode(birth.scalars);
   if (!isRecord(scalars))
     refuse("INVALID_BIRTH_STATE", "scalars", "stored scalars are not a record");
+  const extra =
+    birth.openingSections === undefined ? {} : decodeCanonicalNode(birth.openingSections);
+  if (!isRecord(extra) || Object.keys(extra).some((key) => STATE_KEYS.has(key)))
+    refuse("INVALID_BIRTH_STATE", "openingSections", "invalid opening sections");
   const state: Record<string, unknown> = {
+    ...extra,
     ...scalars,
     schemaVersion: birth.stateSchemaVersion,
     partitionId: birth.statePartitionId,

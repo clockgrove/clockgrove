@@ -21,15 +21,20 @@ import {
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
 import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED, JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
+import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState, plainValue } from "../partition-state.js";
-import { transitionTimelineClockPolicy } from "../timeline-clock.js";
+import { CLOCK_POLICY_CHANGED, transitionTimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
-import { VISITOR_JOIN, VISITOR_LEAVE, VISITOR_WITHDRAW } from "../visitor/families.js";
+import {
+  VISITOR_JOIN,
+  VISITOR_LEAVE,
+  VISITOR_TRY,
+  VISITOR_WITHDRAW,
+} from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { isVisitorCommand } from "../visitor-command.js";
@@ -40,7 +45,7 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { headOf } from "./record.js";
+import { headOf, worldReactionDispatches } from "./record.js";
 import {
   KERNEL_EVENT_PRIVACY_CLASS,
   type LockedPartitionState,
@@ -80,17 +85,27 @@ export function refusedAfterTheEnd(
  * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
  * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
  * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
- * the world's, never a visitor's.
+ * the world's, never a visitor's; the time a visitor's own act took is theirs. Other players' schedules stay private.
  */
 export function withoutGames<
   Event extends { readonly type: string; readonly payload: unknown; readonly payloadHash: string },
 >(events: readonly Event[], visitorCommand: string | undefined): readonly Event[] {
   const own =
-    visitorCommand === VISITOR_COMMONS
+    visitorCommand === VISITOR_COMMONS || visitorCommand === VISITOR_TRY
       ? events.find(({ type }) => type === VISITOR_COMMONS)
       : undefined;
   return events.flatMap((event) => {
-    if (event.type === CLOCK_POLICY_CHANGED) return visitorCommand === undefined ? [event] : [];
+    if (event.type === CLOCK_POLICY_CHANGED) {
+      if (visitorCommand === undefined) return [event];
+      const change = event.payload;
+      if (!isRecord(change) || change.reason !== visitorCommand) return [];
+      if (change.clockPolicy === undefined) return [event];
+      const policy = decodeCanonicalNode(change.clockPolicy);
+      if (!isRecord(policy) || (!("shared" in policy) && !("skip" in policy))) return [event];
+      const { shared: _shared, skip: _skip, ...visible } = policy;
+      const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
+      return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
+    }
     const fact =
       event.type === VISITOR_COMMONS && isRecord(event.payload)
         ? gameFactOf(event.payload.fact)
@@ -100,7 +115,17 @@ export function withoutGames<
     const { action, gameId } = fact;
     const payload = {
       ...(event.payload as object),
-      fact: { action, gameId, ...(fact.action === "game-start" && { game: fact.game }) },
+      fact: {
+        action,
+        gameId,
+        ...(fact.action === "game-start" && { game: fact.game }),
+        ...(fact.action === "game-try" && {
+          test: fact.test,
+          result: fact.result,
+          happens: fact.happens,
+          source: fact.source,
+        }),
+      },
     };
     return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
   });
@@ -177,9 +202,10 @@ export function withGames(
   mayStop: boolean,
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
+  wallTime?: () => bigint,
 ): WorldCommandAppend {
-  // The state an act left is handed over for its games alone, and goes no further.
-  const { after, ...act } = append;
+  // The state an act left, and a claim made of it, are handed over for its games alone.
+  const { after, tried, ...act } = append;
   const { events, state, rowChanges } = act;
   if (
     !policy?.games?.length ||
@@ -201,11 +227,11 @@ export function withGames(
         games: { from, starts },
       }),
     };
-  if (!events.length && !earlier) return act;
+  if (!events.length && !earlier && !tried) return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
   const thing = live ? (id: string) => live.thing(id) : thingsOf(versionOf(after!.state));
-  const acted = BigInt(events.at(-1)?.simulationTime ?? 0);
+  const acted = BigInt(events.at(-1)?.simulationTime ?? tried?.at ?? 0);
   const time = (acted > state.simulationTime ? acted : state.simulationTime) as SimTimeMs;
   const { visitors, arrived } = visitorsAfter(
     locked,
@@ -219,7 +245,7 @@ export function withGames(
   const settled = settleGames(
     policy.games,
     (live ? live.head : after!.state).games,
-    { time, thing, visitors, holds },
+    { time, thing, visitors, holds, ...(tried && { tried: tried.fact }) },
     {
       from,
       ...(arrived !== undefined && {
@@ -285,6 +311,7 @@ export function withGames(
           { type: "PauseWorld", schemaVersion: 1 },
           time,
           running.wallAnchor,
+          wallTime?.(),
         )
       : undefined;
   if (clockPolicy)
@@ -317,6 +344,10 @@ export function withGames(
     state: next,
     ...(commit && { rowChanges: commit.rowChanges }),
     ...(clockPolicy && { clockPolicy }),
+    // The world's other places stop with the game too.
+    ...(clockPolicy &&
+      headOf(locked).place &&
+      !act.dispatches?.length && { dispatches: worldReactionDispatches(request, all) }),
     stableResult: {
       ...result,
       revision: next.revision.toString(),

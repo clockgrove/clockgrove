@@ -1,3 +1,5 @@
+// package-export: *
+
 export * from "./compare.js";
 export * from "./compile.js";
 export * from "./component.js";

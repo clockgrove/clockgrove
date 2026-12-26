@@ -1,0 +1,70 @@
+import { setTimeout } from "node:timers/promises";
+import { expect } from "vitest";
+
+/** Decision: 500 ms without a message on any connection is a quiet wire; a local query takes under 10. */
+const QUIET_MS = 500;
+
+/** A round trip as PostgreSQL's wire has it: the client's messages up to one `Sync` or `Query`. */
+export interface RoundTrip {
+  readonly connection: number;
+  readonly statement: string;
+}
+
+/**
+ * Reads each connection's frontend messages (PostgreSQL protocol 3.0) as its chunks arrive.
+ * See docs/adr/clockgrove-adr-test-session-reuse.md, "Counting statements".
+ */
+export function wire(trips: RoundTrip[]) {
+  const unread = new Map<number, Buffer>();
+  const started = new Set<number>();
+  const statement = new Map<number, string>();
+  return (connection: number, chunk: Buffer) => {
+    let bytes = Buffer.concat([unread.get(connection) ?? Buffer.alloc(0), chunk]);
+    for (;;) {
+      // The startup message alone has no type before its length.
+      const typed = started.has(connection) ? 1 : 0;
+      if (bytes.length < typed + 4) break;
+      const end = typed + bytes.readInt32BE(typed);
+      if (bytes.length < end) break;
+      const type = typed === 0 ? "startup" : String.fromCharCode(bytes[0] ?? 0);
+      const [first = "", second = ""] = bytes.toString("utf8", typed + 4, end).split("\0");
+      if (type === "P") statement.set(connection, second);
+      if (type === "Q") statement.set(connection, first);
+      if (type === "Q" || type === "S")
+        trips.push({ connection, statement: statement.get(connection) ?? "" });
+      started.add(connection);
+      bytes = bytes.subarray(end);
+    }
+    unread.set(connection, bytes);
+  };
+}
+
+/** One statement on one connection. */
+export const ONCE = {
+  connections: 1,
+  statements: [
+    "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[])",
+  ],
+};
+
+/** What an act sent before the statement that writes it, and `apart` from the connection it is on. */
+export async function before(
+  trips: RoundTrip[],
+  act: () => Promise<void>,
+  writes: string,
+  apart = false,
+) {
+  // The act before this one is answered while work its commit started still asks PostgreSQL.
+  for (let seen = -1; seen !== trips.length; await setTimeout(QUIET_MS)) seen = trips.length;
+  trips.length = 0;
+  await act();
+  const write = trips.findIndex(({ statement }) => statement.includes(writes));
+  expect(write).toBeGreaterThan(-1);
+  const asked = trips
+    .slice(0, write)
+    .filter(({ connection }) => !apart || connection !== trips[write]?.connection);
+  return {
+    connections: new Set(asked.map(({ connection }) => connection)).size,
+    statements: asked.map(({ statement }) => statement.replaceAll(/\s+/gu, " ").trim()),
+  };
+}

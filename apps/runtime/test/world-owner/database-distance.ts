@@ -5,13 +5,20 @@ import { connect, createServer, type Socket } from "node:net";
  * A loopback TCP proxy to the PostgreSQL server on `port` that holds every chunk `delay.delayMs`,
  * read as it arrives, in each direction, in order: a database that far away from its owner (issue
  * 1968, decision of 2026-12-23 21:00, which measured staging's owner at 46 to 75 ms a round trip).
+ * `sent` sees each chunk a client sends, as it arrives, with that client's connection number.
  */
 export async function distantDatabase(
   port: number,
-  delay: { readonly delayMs: number },
+  delay: {
+    readonly delayMs: number;
+    readonly sent?: (connection: number, chunk: Buffer) => void;
+  },
 ): Promise<{ readonly port: number; close(): Promise<void> }> {
   const sockets = new Set<Socket>();
+  let connections = 0;
   const server = createServer((client) => {
+    const connection = ++connections;
+    client.on("data", (chunk: Buffer) => delay.sent?.(connection, chunk));
     const upstream = connect(port, "127.0.0.1");
     for (const socket of [client, upstream]) {
       sockets.add(socket);

@@ -54,19 +54,20 @@ export interface GuestCommand {
   readonly seen?: (sent: SentCommand, outcome: Fields, look: GuestLook) => string;
 }
 
-export interface GuestCommonsAction extends Ordered {
+export interface GuestCommonsAction {
   /** The fields it needs, as the kernel's `CommonsAction` names them. */
   readonly fields: readonly string[];
   readonly optional?: readonly string[];
 }
 
-/** A family's part of the `shared_commons` tool. */
-export interface GuestCommons {
+/** A family's part of the `shared_commons` tool; the families' parts go by `order`. */
+export interface GuestCommons extends Ordered {
+  /** Its acts, in the order clients see them. */
   readonly actions: Readonly<Record<string, GuestCommonsAction>>;
-  /** The schemas of the fields that are not plain text; one family gives each. */
+  /** The schemas of its fields that are not plain text; a field two families take is alike in both. */
   readonly schemas?: Readonly<Record<string, JsonSchemaType>>;
   /** Its part of the tool's one sentence, beginning with the punctuation that joins it. */
-  readonly description: Ordered & { readonly text: string };
+  readonly description: string;
 }
 
 /** A committed command as the runtime answered it. */

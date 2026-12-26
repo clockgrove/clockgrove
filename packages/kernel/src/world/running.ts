@@ -124,6 +124,7 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
+import { advanceElements, elementScene, worldElementRules } from "./elements.js";
 import { handlerTypes, REPEATABLE_MOVING_TYPES, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import type {
@@ -138,6 +139,8 @@ import type {
 } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
+import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
+import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -148,6 +151,8 @@ import { MAX_WORK_EVENTS } from "./work.js";
 
 /** What whoever talks with a character is told when it leaves to do what it promised. */
 const PROMISED_REASON = "I promised to go.";
+/** The same, when it goes on with an order or with word of one. */
+const ERRAND_REASON = "I am on an errand, and must go on.";
 
 export function runWorld(
   context: WorldContext,
@@ -471,6 +476,51 @@ export function runWorld(
       for (const { type, payload } of brokenOff) emit(event(type, promise.deadline, payload));
       emit(event("social.promise-kept", promise.deadline, promise));
       shelterChanged = true;
+    }
+    return true;
+  }
+  /** Every step of an order due at `at`, one that follows another at once too. */
+  function fireOrders(at: SimTimeMs): boolean {
+    for (let due = nextOrder(current(), at); due !== undefined; due = nextOrder(current(), at)) {
+      const now = { ...current(), simulationTime: at };
+      const next = orderStep(now, due, input.orderFacts, policy, mover);
+      const { type, payload: step } = next;
+      const words = orderWords(due, next);
+      const leaving =
+        type === "order.moved"
+          ? livingActorsOf(current()).filter(({ objectId }) =>
+              (step as { moved: readonly ObjectId[] }).moved.includes(objectId),
+            )
+          : [];
+      const brokenOff =
+        type === "order.moved"
+          ? exchangesBrokenOff(
+              current(),
+              new Set((step as { moved: readonly ObjectId[] }).moved),
+              { objectId: step.objectId, reason: ERRAND_REASON },
+              at,
+            )
+          : [];
+      // An arrival is heard at once by a giver who waits there, and words are said, in the same step.
+      const size = leaving.reduce(
+        (sum, actor) => sum + integrationEvents(actor, at),
+        2 + brokenOff.length,
+      );
+      if (context.eventCount() + size > payload.maxEvents) {
+        if (context.eventCount() === 0) invalid("payload.maxEvents");
+        return false;
+      }
+      for (const actor of leaving) integrateActor(actor, at);
+      for (const { type, payload } of brokenOff) emit(event(type, at, payload));
+      if (words) emit(event(words.type, at, words.payload));
+      emit(event(type, at, step));
+      for (const work of orderWork(now, next, input.orderFacts))
+        emit(event(work.type, at, work.payload));
+      shelterChanged = true;
+      const { orderId, objectId, spaceId } = step;
+      const order = current().orders?.find((one) => one.orderId === orderId);
+      if (type === "order.arrived" && order && hearsWord(order, input.orderFacts))
+        emit(event("order.reported", at, { orderId, objectId, spaceId }));
     }
     return true;
   }
@@ -814,6 +864,8 @@ export function runWorld(
       const available = held.get(target.objectId) ?? resource.quantity;
       const quantity = Math.min(utilityPolicy.biteQuantity, available, allocation ?? available);
       if (quantity <= 0) return located;
+      // It may have become another's while the actor walked to it.
+      if (withheldFromCharacter(state, policy, target.objectId, actor.objectId)) return located;
       const food = resource.kind === "food";
       const current = food ? needs.hunger : entry.thirst;
       const drop =
@@ -933,8 +985,17 @@ export function runWorld(
       }),
     };
   }
-  /** Until when `objectId` is held at `at` by an exchange with a player; undefined when by none. */
+  /**
+   * Until when `objectId` is held at `at` by an exchange with a player, or by what it bears with
+   * others, which it stays with; undefined when by neither.
+   */
   function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
+    // As the header says it: who else bears it may stand where this work reads nothing.
+    const bears = current().lifts?.some(
+      ({ up, bearers }) =>
+        up && bearers.some((one) => one.kind === "character" && one.objectId === objectId),
+    );
+    if (bears) return (at + policy.decisionIntervalMs) as SimTimeMs;
     let until: SimTimeMs | undefined;
     for (const exchange of openExchanges(current(), at))
       if (exchange.actorId === objectId && (until === undefined || exchange.until > until))
@@ -1004,7 +1065,13 @@ export function runWorld(
         event(
           "belief.acted",
           at,
-          beliefActAt(current(), currentActorOf(objectId as ObjectId), planId, input.outOfReach),
+          beliefActAt(
+            current(),
+            currentActorOf(objectId as ObjectId),
+            planId,
+            input.outOfReach,
+            policy,
+          ),
         ),
       );
     if (plan.consume !== undefined && plan.relieve !== undefined) {
@@ -2107,6 +2174,7 @@ export function runWorld(
       for (const { deadline } of [...(current().promises ?? []), ...(current().claims ?? [])])
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
+      const orderTime = nextOrder(current(), target)?.nextAt;
       const surfaceDue =
         policy.surfaces === undefined || current().surfaces === undefined
           ? null
@@ -2114,14 +2182,27 @@ export function runWorld(
       const surfaceTime =
         surfaceDue !== null && surfaceDue.time <= target ? surfaceDue.time : undefined;
       // Surface crossings run after the instant's physical causes and before its processes.
-      const physicalHeldTime =
+      const surfaceOrProcess =
         surfaceTime !== undefined && (processTime === undefined || surfaceTime <= processTime)
           ? surfaceTime
           : processTime;
-      const heldTime =
-        deadlineTime !== undefined &&
-        (physicalHeldTime === undefined || deadlineTime < physicalHeldTime)
+      const materials = current().elements;
+      const elementTime =
+        materials && ((materials.integratedAt + materials.intervalMs) as SimTimeMs);
+      const physicalHeldTime =
+        elementTime !== undefined &&
+        elementTime <= target &&
+        (surfaceOrProcess === undefined || elementTime < surfaceOrProcess)
+          ? elementTime
+          : surfaceOrProcess;
+      // At one instant deadlines pass first, then orders go on, and then what is physical runs.
+      const goingTime =
+        deadlineTime !== undefined && (orderTime === undefined || deadlineTime <= orderTime)
           ? deadlineTime
+          : orderTime;
+      const heldTime =
+        goingTime !== undefined && (physicalHeldTime === undefined || goingTime < physicalHeldTime)
+          ? goingTime
           : physicalHeldTime;
       const nextBarrier =
         heldTime !== undefined && (lifeTime === undefined || heldTime < lifeTime)
@@ -2254,12 +2335,15 @@ export function runWorld(
           ? undefined
           : schedules.find((candidate) => candidate.id === drain.dispatched?.scheduleId);
       if (item === undefined) {
-        if (deadlineTime !== undefined && drain.time === deadlineTime) {
+        if (goingTime !== undefined && drain.time === goingTime) {
           const held = current().claims;
-          const fired = firePromises(deadlineTime) && fireClaims(deadlineTime);
+          const fired =
+            goingTime === deadlineTime
+              ? firePromises(goingTime) && fireClaims(goingTime)
+              : fireOrders(goingTime);
           if (current().claims !== held) {
             // A crop may have restarted: its growth, and what others chose of its food, changed.
-            redecideImpossible(deadlineTime);
+            redecideImpossible(goingTime);
             engine = run = buildRun();
           }
           if (!fired) {
@@ -2267,10 +2351,29 @@ export function runWorld(
             break;
           }
           if (shelterChanged) {
-            redecideImpossible(deadlineTime);
+            redecideImpossible(goingTime);
             engine = run = buildRun();
             shelterChanged = false;
           }
+          continue;
+        }
+        // Weather and arrivals at this time have settled. Stop before decisions can move fuel.
+        if (materials && elementTime !== undefined && drain.time === elementTime) {
+          if (context.eventCount() >= payload.maxEvents) {
+            complete = false;
+            break;
+          }
+          const state = current();
+          const step = advanceElements(
+            worldElementRules(materials),
+            materials,
+            elementScene(state, policy),
+            { ...state, simulationTime: elementTime },
+            policy,
+            materials.integratedAt,
+          );
+          if (!step?.ok) invalid("state.elements");
+          emit(event("elements.changed", elementTime, { ...step.elements, changes: step.changes }));
           continue;
         }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {

@@ -99,6 +99,7 @@ type Served = {
   readonly fetch: (request: Request) => Promise<Response>;
   readonly verify: CallerVerifier;
   readonly forgetGone: ForgetGone;
+  readonly pause: (on: boolean) => void;
 };
 
 /**
@@ -109,6 +110,10 @@ type Served = {
 export class PrivateGameHost {
   private served: Promise<Served | Response> | undefined;
   private opened: GameStore | undefined;
+  /** The world the served definition's games belong to, once it has been read. */
+  world:
+    | { readonly tenantId: string; readonly worldId: string; readonly timelineId: string }
+    | undefined;
   private readonly desk: PrivateGameDesk | undefined;
 
   constructor(
@@ -160,12 +165,18 @@ export class PrivateGameHost {
    * time even when no request reaches this definition's object again. An alarm already set no later
    * than that stands; one that fires early sets the next.
    */
-  private async schedule() {
+  async schedule() {
     const next = this.due();
     if (next === undefined) return;
     const alarm = await this.state.storage.getAlarm();
     if (alarm === null || fromPlatform(alarm) > next)
       await this.state.storage.setAlarm(toPlatform(next));
+  }
+
+  /** Ends every long wait while the games move to another object, or lets them wait again. */
+  async pause(on: boolean): Promise<void> {
+    const served = await this.served?.catch(() => undefined);
+    if (served !== undefined && !(served instanceof Response)) served.pause(on);
   }
 
   /**
@@ -200,6 +211,7 @@ export class PrivateGameHost {
     ) as PrivateGameDefinition;
     // The definition's genesis state names the world this game is played in.
     const { tenantId, worldId, timelineId } = definition.state;
+    this.world = { tenantId, worldId, timelineId };
     const games = openPrivateGames({
       scope: { tenantId, worldId, timelineId },
       spaces: [...new Set(definition.policy.spaceDefinitions.map((space) => space.id))],
@@ -229,7 +241,7 @@ export class PrivateGameHost {
       this.talk?.(definition),
     );
     this.store.media.served(digest);
-    return { digest, fetch, verify: verifyToken, forgetGone: games.forgetGone };
+    return { digest, fetch, verify: verifyToken, forgetGone: games.forgetGone, pause: games.pause };
   }
 
   async fetch(request: Request): Promise<Response> {

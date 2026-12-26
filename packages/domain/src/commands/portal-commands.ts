@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { CommandEnvelope, ObjectId } from "@clockgrove/contracts";
 
 import { exactRecord, positiveFixed, text, time } from "../spatial/parse.js";

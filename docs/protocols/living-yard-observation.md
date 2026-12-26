@@ -11,6 +11,8 @@ and scoped authorization. No read grants command authority. The diagnostic socke
 | `runtime:world-inspect` | Operator inspection: causal chain, runtime state, journal. Does not imply observation. |
 | `runtime:world-operate` | Operator mutations such as publication repair and message replay |
 
+[word-budget]: # (95)
+
 ## The living scene
 
 `LivingScene` has exactly `version`, scope, `privacyClass: "public_scene"`, `revision`,
@@ -25,6 +27,8 @@ and scoped authorization. No read grants command authority. The diagnostic socke
 
 `decodeObservationRequest` and `decodeLivingScene` reject unknown fields, unsupported versions,
 non-public classes, ambiguous decimals, duplicate IDs and poses that do not match their frame.
+
+[word-budget]: # (113)
 
 ## Observer world directory
 
@@ -49,6 +53,8 @@ and space, one per space. An empty list means nothing is observable. `decodeWorl
 
 A refusal carries only its code. Each response is logged as `scene_observation_answered`.
 
+[word-budget]: # (187)
+
 ## World readiness
 
 `POST /v1/runtime/world-readiness` says whether an observable world is ready, provisioning or failed.
@@ -67,6 +73,8 @@ Other refusals are the directory's. `decodeWorldReadiness` rejects unknown and m
 read writes nothing and never restarts provisioning. A client re-reads a provisioning world every
 2,000 ms.
 
+[word-budget]: # (127)
+
 ## Observer clock and material feed
 
 Read-only `POST /v1/runtime/world-status` takes `ObservationRequest` and a bearer session with
@@ -78,7 +86,8 @@ directory plus 403 `authorization_refused` and 409 `world_not_ready`.
 unknown or missing fields. `encodeWorldStatus` writes it.
 
 PostgreSQL supplies [the clock](../world-and-play.md#time) as `WorldClock`: partition `simulationTime` (decimal ms), timeline `runState`
-(`running` or `paused`), and `speed` (simulation ms per wall ms). With the pack's `dayLengthMs`,
+(`running` or `paused`), `speed` (simulation ms per wall ms) and, while a
+[slowed place](runtime-world-commands.md#a-place-that-cant-keep-up)'s own speed isn't 100% of that, `placeSpeedPercent`. With the pack's `dayLengthMs`,
 `day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs` is the remainder. The decoder
 enforces those formulas. All three day fields are null without a pack day length.
 
@@ -105,6 +114,8 @@ qualifies only with nonzero collection or evaporation. The reader ranks at most 
 sources below the covered head, scanning 10,000 partition sequences in doubling pages of 100–2,000
 rows (up to nine queries per transaction). Private events never affect ranking or grouping.
 
+[word-budget]: # (331)
+
 ## Past day's material feed
 
 Read-only `POST /v1/runtime/world-day-feed` tells a past day's public story to late clients; it
@@ -120,11 +131,15 @@ Forks read through their cut. A finished day never earns current interest and al
 Authority, ceiling and refusals are `world-status`'s, plus 409 `day_not_reached` (a later day), 409
 `no_day_length` and 400 `invalid_inspection_request` (day 0).
 
+[word-budget]: # (122)
+
 ## Authorized scene stream
 
 The live scene is one WebSocket at `/v1/projection`, opened with a connection ticket. Its wire
 contract is the [scene protocol](scene-protocol.md); delivery and authorization are in
 [realtime projection](realtime-projection.md). `/v1/runtime/scene` answers an HTTP snapshot.
+
+[word-budget]: # (36)
 
 ## Selected public entity
 
@@ -153,6 +168,8 @@ the snapshot's covered head is included.
 Each request scans 100 partition positions, a cost bound, not retention. A page can be empty and
 still have an earlier window. `beforeSequence: null` means no earlier window. A new canonical
 revision invalidates the cursor.
+
+[word-budget]: # (237)
 
 ## Recorded Why
 
@@ -213,6 +230,8 @@ link points at the receiving holder.
 | 500 | `inspection_failed` (including malformed retained evidence) |
 | 503 | `inspector_unavailable` |
 
+[word-budget]: # (476)
+
 ### Journal inspection
 
 `POST /v1/runtime/journal` (`apps/runtime/src/journal-inspector.ts`) takes
@@ -232,6 +251,8 @@ link points at the receiving holder.
 - Authority: `runtime:world-inspect` and `operator_evidence`; audited as subject `journal`. Errors:
   403 `authorization_refused`, 404 `space_not_found`, 429 `inspection_rate_limited`.
 
+[word-budget]: # (157)
+
 ### Client view trace
 
 `POST /v1/runtime/view-trace` takes `ClientViewTraceRequest`: version 1, the four scope IDs and the
@@ -244,6 +265,8 @@ reason per viewer path `space`, `selection`, `conversation` or `operator`) and t
 revision and simulation time. `audience.hash` equals the frames' `audienceHash`. `evidence` labels
 the audience `transient` and the projection `canonical`. Each access is audited as `client-view`
 under the inspector rate limit; codes are Why's plus 409 `world_not_ready`.
+
+[word-budget]: # (107)
 
 ## Flashback
 
@@ -298,6 +321,8 @@ the audit row, sends no command and runs no model.
 `apps/runtime/test/flashback.journey.postgres.test.ts` checks the route against PostgreSQL and
 independent replay.
 
+[word-budget]: # (478)
+
 ### Flashback marks
 
 `POST /v1/runtime/flashback/marks` lists the journaled events that changed a surface zone
@@ -333,6 +358,8 @@ sentence citing the event:
 
 `apps/runtime/test/flashback-marks.journey.postgres.test.ts` checks the list against the journal.
 
+[word-budget]: # (283)
+
 ### Away summaries
 
 POST `/v1/runtime/away-summary` (`readAwaySummary`, scope) returns “Summary of events”, pack-ranked `deterministic-grouping` with Why/flashback citations.
@@ -349,4 +376,4 @@ Only `markSummaryRead` advances member/world/timeline cursors. POST any authoriz
 
 [Ecology observation](ecology-observation.md) reads public weather, resources, vegetation and envelope status.
 
-[word-budget]: # (2860)
+[word-budget]: # (122)

@@ -1,5 +1,5 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { CommandWorld, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import type {
   CarryingFact,
   decideVisitorAction,
@@ -9,6 +9,7 @@ import type {
   WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
+import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import type { VisitorAct } from "./act.js";
 import type { VisitorOffer, VisitorScene } from "./offers.js";
@@ -69,12 +70,19 @@ export interface VisitorCommand {
   readonly personaId: WorldPersonaId;
 }
 
+/** An act the rules allow, as it would be appended (`VisitorAct.append`), with nothing written. */
+export interface JudgedAct {
+  readonly type: string;
+  readonly payload: object | null;
+  readonly record: ControlRecord;
+}
+
 /** Where a visitor stands as their act's reads are gathered. */
 export interface VisitorPlace {
   readonly policy: VisitorMap;
   readonly anchor: SpaceId | undefined;
   readonly personaId: string;
-  readonly world: Pick<WorldState, "commons" | "plots" | "simulationTime" | "trades">;
+  readonly world: CommandWorld;
   readonly behavior: WorldBehaviorPolicy;
 }
 
@@ -111,7 +119,7 @@ export type PerceiveRecorded = (
 
 /**
  * One family of visitor act on the living path: what its commands say, its rules and refusals, and
- * what it records. Its file is `families/<id>.ts`, and `families.ts` lists it.
+ * what it records. Its file is `families/<id>.ts`.
  */
 export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly id: Id;
@@ -121,14 +129,20 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
   readonly commands: readonly string[];
   /** The journal event types it records beside the kernel's own. */
   readonly events: readonly string[];
+  /** Those of `events` whose content perception replay gives, for rules that answer what a character perceives. */
+  readonly perceivedEvents?: readonly string[];
   /** The grant a command of `type` needs, when it isn't `runtime:world-command`. */
   grant?(type: string): string;
-  /** Residents perceive its acts, so a command reads the world's perception policy. */
-  readonly perceived?: true;
+  /** Residents perceive its acts, or those of these commands, which read the world's perception policy. */
+  readonly perceived?: true | readonly string[];
+  /** The perceived commands that read nothing characters have learned, so they do not load it. */
+  readonly unlearned?: readonly string[];
   /** The refusals of `decode`'s decision that the journal names as denials; all, unless given. */
   readonly recordedDenials?: readonly string[];
   /** Reads a command, or `undefined` when it isn't one of this family's. */
   decode(command: VisitorCommand): DecideVisitorAct<VisitorFamilies[Id]> | undefined;
+  /** The ordinary command one of this family's carries, whose act `VisitorAct.carried` is. */
+  carries?(command: Pick<VisitorCommand, "payload">): Pick<VisitorCommand, "type" | "payload">;
   /**
    * The things the act names, read with what they hold, those read with their whole room (`things`),
    * and the spaces it reaches besides the visitor's own, when it reads only those. A family without it, or an answer of `undefined`, reads the world whole.
@@ -141,6 +155,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
         readonly named?: Iterable<string>;
         readonly things?: readonly string[];
         readonly spaces?: readonly SpaceId[];
+        /** The visitors it is about, by their personas, wherever they stand. */
+        readonly personas?: readonly string[];
         /** Whether it may stop someone's walk in the visitor's space (`visitorStops`). */
         readonly stops?: boolean;
       }

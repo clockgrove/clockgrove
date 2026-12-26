@@ -3,13 +3,13 @@ import type {
   RuntimeAuthorizationContext,
   WorldPartitionScope,
 } from "@clockgrove/application";
-import { PLACE_MESSAGE_EVENTS, refusedDeparture } from "@clockgrove/application";
+import { isForOtherPlaces, PLACE_MESSAGE_EVENTS, refusedDeparture } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 
-/** Decision: the first place's inputs one delivery looks back over, for any a later one overtook. */
+/** Decision: a place's inputs one delivery looks back over, for any a later one overtook. */
 const WORLD_INPUTS_READ = 64;
 
 /** What a committed command recorded that another place answers. */
@@ -84,7 +84,8 @@ export function readPlaceEvents(
       partitionId: decodeOpaqueId(text(row, "partition_id"), "PartitionId"),
       spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
     };
-    const own = found.rows.map(placeEvent);
+    // A place's own speed and where play took its time are no other place's.
+    const own = found.rows.map(placeEvent).filter(isForOtherPlaces);
     const crossings = own.filter(({ type }) => type.startsWith("place."));
     const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent }[] = [];
     if (crossings.length < own.length) {
@@ -93,6 +94,8 @@ export function readPlaceEvents(
            SELECT ${COLUMNS}, event.partition_sequence AS sequence FROM clockgrove.events AS event
             WHERE event.tenant_id = $1 AND event.timeline_id = $2 AND event.partition_id = $3
               AND event.event_type IN ('ClockPolicyChanged', 'weather.changed')
+              AND (event.event_type = 'weather.changed'
+                OR event.payload->>'reason' IN ('PauseWorld', 'ResumeWorld', 'SetClockPolicy'))
               AND event.partition_sequence <= $4::bigint
             ORDER BY event.partition_sequence DESC LIMIT ${WORLD_INPUTS_READ}) AS recent
           WHERE (SELECT count(*) FROM clockgrove.events AS answer

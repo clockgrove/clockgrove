@@ -48,6 +48,9 @@ import type {
   ScheduleMutation,
   SemanticEventDraft,
 } from "../transition.js";
+import type { VisitorRoles } from "../visitor/lifts.js";
+import type { VisitorMap } from "../visitor/map.js";
+import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { CharacterRoom } from "./character.js";
 import type { OtherRoom, PlaceCrossing } from "./places.js";
 
@@ -122,6 +125,11 @@ export interface WorldKernelInput
   readonly witnessedLead?: WitnessedLead;
   /** The act of a character by its own rule: refused unless whoever it is attributed to can act. */
   readonly byCharacter?: true;
+  /**
+   * A person's or a service's own command: the character it names in its attribution gives it no
+   * say over that character's things. Absent for a character's proven proposal and the world's own.
+   */
+  readonly asMember?: true;
   /** The installed rooms and their open exits, given to a `character.go`. */
   readonly rooms?: readonly CharacterRoom[];
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
@@ -130,8 +138,33 @@ export interface WorldKernelInput
   readonly otherRooms?: readonly OtherRoom[];
   /** The recorded departure a `place.arrive` or `place.return` answers. */
   readonly crossing?: PlaceCrossing;
+  /** What the acts of people read of the installed visitor policy, given to a character's that need it. */
+  readonly people?: {
+    readonly policy: InstalledMap;
+    readonly possessions: MobilityState["possessions"];
+    /** The roles of the visitors who lift with a character, or whom it takes along with what they bear. */
+    readonly roles?: VisitorRoles;
+  };
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
+  /** What the step reads beside the world for the orders under way; absent, there is nothing to say. */
+  readonly orderFacts?: OrderFacts;
+}
+
+/** What a caller keeps beside the world that a step of an order meets, as it is when the step runs. */
+export interface OrderFacts {
+  /** Things in the hands of a visitor or a character, by the caller's ledger. */
+  readonly carried: readonly string[];
+  /** The characters whose hands hold any of those. */
+  readonly holding: readonly string[];
+  /** Places sent to that are dark, and the rooms where a flame lights each. */
+  readonly dark: readonly { readonly spaceId: string; readonly litFrom: readonly string[] }[];
+  /** What burns, wherever it is; nothing when no place sent to is dark. */
+  readonly burning: readonly string[];
+  /** Where each visitor is. */
+  readonly present: readonly { readonly personaId: string; readonly spaceId: string }[];
+  /** How work tires those who do it, where the visitor policy says: to fetch a thing is work. */
+  readonly tiredness?: NonNullable<VisitorMap["tiredness"]>;
 }
 
 /** Things no character can take, by a ledger the caller keeps beside the world's containment. */

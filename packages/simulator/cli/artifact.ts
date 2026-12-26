@@ -50,6 +50,7 @@ export function packArtifactDocument(
     kind: PACK_ARTIFACT_KIND,
     version: 1,
     artifact: { ...artifact },
+    ...(files.openingRunHash === undefined ? {} : { openingRunHash: files.openingRunHash }),
     source: {
       manifest: base64(files.manifest),
       resources: byPath(files.resources, base64),
@@ -113,7 +114,9 @@ function namedList(value: unknown): NamedBytes[] {
 /** Reads a decoded document as a pack artifact; anything else is `NOT_PACK_ARTIFACT`. */
 export function readPackArtifact(document: unknown): PackArtifact {
   if (fields(document).kind !== PACK_ARTIFACT_KIND) return malformed();
+  const opening = Object.hasOwn(fields(document), "openingRunHash");
   const root = closedRecord(document, [
+    ...(opening ? ["openingRunHash"] : []),
     "kind",
     "version",
     "artifact",
@@ -137,6 +140,7 @@ export function readPackArtifact(document: unknown): PackArtifact {
       migrationSetHash: text(reference.migrationSetHash),
       buildToolVersion: text(reference.buildToolVersion),
     },
+    ...(opening ? { openingRunHash: text(root.openingRunHash) } : {}),
     manifest: bytes(source.manifest),
     resources: byPath(fields(source.resources), bytes),
     builtAs: text(reference.contentHash),

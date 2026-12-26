@@ -1,8 +1,9 @@
+// package-export: *
+
 import {
   type BeliefRelation,
   type BeliefRevisedPayload,
   type CognitiveEventDraft,
-  DEFAULT_DEED_POLICY,
   type DeedClaim,
   type DeedKind,
   decodeEpisodeRecorded,
@@ -210,7 +211,7 @@ function perceive(
   for (const source of events) {
     const done = agreed.has(source.eventId)
       ? []
-      : deedsOfEvent(state, source.kernelEvent, perception.deeds ?? DEFAULT_DEED_POLICY);
+      : deedsOfEvent(state, source.kernelEvent, perception.ownership);
     const before = state;
     state = replayWorldEvents(state, [source.kernelEvent]);
     if (source.kernelEvent.type === "lifecycle.died")
@@ -343,8 +344,8 @@ export function perceiveVisitorDeed(
 }
 
 /**
- * A visitor's say, emote, whisper or sound as its recorded observers took it in: detail of the room
- * they stood in, with no actor or target, at `state`'s time.
+ * A visitor's say, emote, whisper, sound or examination as its recorded observers took it in: detail
+ * of the room they stood in, with no actor and only an examined thing as target, at `state`'s time.
  */
 export function perceiveVisitorSpeech(
   state: WorldState,

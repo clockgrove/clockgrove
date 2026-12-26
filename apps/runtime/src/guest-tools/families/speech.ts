@@ -28,7 +28,14 @@ function answered(talkId: string, resident: Fields, answer: Fields): Fields {
   return {
     status: "committed",
     talkId,
-    reply: reply ? { speaker: resident, text: reply.text } : null,
+    reply: reply
+      ? {
+          speaker: resident,
+          text: reply.text,
+          // How they know each thing they said about the world.
+          ...(reply.sources !== undefined && { sources: reply.sources }),
+        }
+      : null,
     ...(answer.code !== undefined && { code: answer.code }),
     ...(answer.reason !== undefined && { reason: answer.reason }),
     ...(answer.act !== undefined && { act: answer.act }),

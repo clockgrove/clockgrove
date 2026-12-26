@@ -21,6 +21,8 @@ interface BeliefActScoring {
   readonly base: Readonly<Record<string, bigint>>;
   readonly sameFrame: (place: WorldEntity) => boolean;
   readonly perceived: (place: WorldEntity) => boolean;
+  /** Whether taking the thing would take what is someone else's without their yes. */
+  readonly anothers: (thingId: string) => boolean;
   /** Milliseconds to the place, or undefined when no walk reaches it. */
   readonly travelTo: (place: WorldEntity) => bigint | undefined;
 }
@@ -79,9 +81,11 @@ export function beliefActCandidates(input: BeliefActScoring): readonly BeliefAct
           ? "not-perceived"
           : !usable
             ? "unavailable"
-            : travelMs === undefined
-              ? "unreachable"
-              : undefined;
+            : kind === "take-thing" && input.anothers(want.thingId)
+              ? "anothers"
+              : travelMs === undefined
+                ? "unreachable"
+                : undefined;
       const walk = travelMs ?? 0n;
       made.push({
         ref: belief.ref,

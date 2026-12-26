@@ -1,0 +1,2 @@
+event place.departed 1
+reducer place.departed 1

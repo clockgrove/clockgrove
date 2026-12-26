@@ -6,6 +6,8 @@ export interface PerceptionDescriptionInput {
   readonly detailLevel: "full" | "reduced";
   readonly spaceId: string;
   readonly actorId?: string | null;
+  /** Everyone who did it, when it was one act of several. */
+  readonly actorIds?: readonly string[];
   readonly targetId?: string | null;
 }
 
@@ -46,7 +48,22 @@ const characterPhrases: Readonly<Record<string, string>> = {
   "character.turned": "{actor} turns to {target}.",
   "place.arrived": "{actor} arrives from another place.",
   "place.returned": "{actor} is back.",
+  "lift.carried": "{actor} carry {target} together.",
+  "lift.raised": "{actor} lift {target} together.",
+  "lift.set-down": "{actor} set down {target}.",
+  "order.told": "{actor} tells {target} what they were sent to say.",
+  "order.tried": "{actor} takes {target}.",
 };
+
+/** Several people by name, each visitor the policy does not name as a visitor: "Ada, Jo and a visitor". */
+function together(policy: PerceptionDescriptionPolicy | undefined, ids: readonly string[]): string {
+  const names = ids.flatMap((one) => policy?.entities.find(({ id }) => id === one)?.name ?? []);
+  const visitors = ids.length - names.length;
+  if (visitors > 0) names.push(visitors === 1 ? "a visitor" : `${visitors} visitors`);
+  const last = names.pop()!;
+  const said = names.length === 0 ? last : `${names.join(", ")} and ${last}`;
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
 
 /** Supply the final detail level after applying the reader's privacy ceiling. */
 export function describePerception(
@@ -54,6 +71,7 @@ export function describePerception(
   event: PerceptionDescriptionInput,
 ): string {
   if (event.detailLevel !== "full") return reduced[event.modality];
+  const several = event.actorIds && together(policy, event.actorIds);
   const actor = policy?.entities.find(({ id }) => id === event.actorId);
   const target = policy?.entities.find(({ id }) => id === event.targetId);
   const space = policy?.spaces.find(({ id }) => id === event.spaceId);
@@ -61,7 +79,7 @@ export function describePerception(
     policy?.eventPhrasing?.find(({ type }) => type === event.type)?.text ??
     (Object.hasOwn(characterPhrases, event.type) ? characterPhrases[event.type] : undefined);
   const fields: Record<string, string> = {
-    actor: actor?.name ?? "Someone",
+    actor: several ?? actor?.name ?? "Someone",
     target: target?.name ?? "something",
     space: space?.name ?? "somewhere",
     actorDescription: actor?.description ?? "Someone",

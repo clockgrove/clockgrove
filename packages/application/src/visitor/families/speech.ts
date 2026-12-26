@@ -7,7 +7,6 @@ import {
 import {
   perceiveVisitorSpeech,
   type Speech,
-  type SpeechSource,
   type VisitorSpeech,
   validSpeechText,
   witnessedSpeech,
@@ -15,19 +14,20 @@ import {
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { refusedAt, withPerceptions } from "../act.js";
+import { refusedAt } from "../act.js";
+import { VISITOR_SPEECH } from "../events.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { type Named, offer, type VisitorOffer } from "../offers.js";
 import { joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
+import { perceivedSpeech, visitorSpeechSource } from "../speaking.js";
 import { characterPresent, witnessIds } from "../transitions.js";
 
 export { validSpeechText, witnessedSpeech } from "@clockgrove/kernel";
 
 /** A resident's spoken answer to a visitor; only the runtime's guest talk route builds one. */
 export const VISITOR_ANSWER = "visitor.answer";
-export const VISITOR_SPEECH = "VisitorSpeech";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -135,40 +135,11 @@ export function speechReceipt(event: StoredEvent): StoredEvent {
   return { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
 
-/**
- * Who perceives a visitor's say, emote or whisper to a character: each recorded witness, by ear for a say
- * and by eye otherwise, and a character whisper's recipient by ear unless it is recorded unheard. A
- * whisper to a persona has none.
- */
-export function visitorSpeechSource(
-  speech: {
-    readonly kind: string;
-    readonly spaceId: string;
-    readonly witnesses: readonly string[];
-    readonly recipientActorId?: string;
-    readonly recipientUnheard?: true;
-  },
-  eventId: string,
-  commandId: string,
-): SpeechSource {
-  const modality = speech.kind === "say" ? "sound" : "sight";
-  const recipient = speech.recipientActorId;
-  // A persona whisper records no witnesses; a character whisper's witnesses are onlookers.
-  const observers: SpeechSource["observers"][number][] = speech.witnesses.map((observerId) => ({
-    observerId,
-    modality,
-    reasonCode: "space-contents",
-  }));
-  // An unheard recipient caught no words; it is among the witnesses when it saw the whisper.
-  if (recipient !== undefined && speech.recipientUnheard !== true)
-    observers.unshift({ observerId: recipient, modality: "sound", reasonCode: "direct-target" });
-  return { eventId, commandId, spaceId: speech.spaceId, observers };
-}
-
 export const speechFamily: VisitorFamily<"speech"> = {
   id: "speech",
   commands: Object.keys(KINDS),
   events: [VISITOR_SPEECH],
+  perceivedEvents: [VISITOR_SPEECH],
   perceived: true,
   recordedDenials: [],
   decode({ type, payload }) {
@@ -230,7 +201,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
   reads: ({ type, payload }) =>
     type === VISITOR_ANSWER ? undefined : { stops: type === "visitor.say" && "actorId" in payload },
   run(act, { speech, addressedId }) {
-    const { state, spaceId, personaId, commandId } = act;
+    const { state, spaceId, personaId } = act;
     const presentRecipient = act.locked.holdings?.presentRecipient;
     const recipient = speech.recipientPersonaId;
     const character = speech.recipientActorId ?? speech.speakerActorId;
@@ -253,14 +224,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
     );
     if (kept) return act.perceiveEvents(kept.changed, append);
     if (witnessed.kind === "whisper" && character === undefined) return append;
-    return withPerceptions(act, append, state, (policy, options) =>
-      perceiveVisitorSpeech(
-        state,
-        visitorSpeechSource(witnessed, append.events[0]!.eventId, commandId),
-        policy,
-        options,
-      ),
-    );
+    return perceivedSpeech(act, witnessed, append);
   },
   recover(event) {
     const source = visitorSpeechSource(decodeVisitorSpeech(event), event.eventId, event.commandId);

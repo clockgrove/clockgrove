@@ -1,8 +1,12 @@
+// package-export: *
+
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   advanceWorldClock,
+  carriedAlong,
   createWorldState,
   type Elsewhere,
+  PRIVATE_STATE_FIELDS,
   physicalWorldState,
   reducePlaceEvent,
   reduceWorldEvent,
@@ -247,16 +251,13 @@ export function* worldRows(state: WorldState): Generator<Row> {
     for (const [key, item] of items) yield [table, key, item];
 }
 
-/** The members of a state's header that are private cognition, outside its state hash. */
-const PRIVATE_MEMBERS = ["scriptedCognition", "confrontationMemories"] as const;
-
 /** A header row's value without the private members `physicalWorldState` leaves out. */
 function physicalHeader(value: unknown): unknown {
   if (!isRecord(value) || !isRecord(value.state)) return value;
   const state = value.state;
-  if (!PRIVATE_MEMBERS.some((member) => Object.hasOwn(state, member))) return value;
+  if (!PRIVATE_STATE_FIELDS.some((member) => Object.hasOwn(state, member))) return value;
   const physical: Record<string, unknown> = { ...state };
-  for (const member of PRIVATE_MEMBERS) delete physical[member];
+  for (const member of PRIVATE_STATE_FIELDS) delete physical[member];
   return { ...value, state: physical };
 }
 
@@ -763,13 +764,16 @@ function isSubsequence(keys: readonly string[], items: readonly (readonly [strin
 
 /**
  * Events whose reducer reads only the things they name, those things' place and the header, which
- * holds the clock, the weather, its environment, the surface zones, promises, trades, plots,
+ * holds the clock, the weather, its environment, the surface zones, promises, orders, trades, plots,
  * claims, the commons, processes and confrontations; a birth also asks what the world holds elsewhere. The edits an
  * author makes to the world itself are not among them.
  */
 const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "object.settled",
   "object.retired",
+  "object.restored",
+  "ownership.passed",
+  "ownership.allowed",
   "location.changed",
   "needs.changed",
   "needs.relieved",
@@ -834,6 +838,14 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "confrontation.started",
   "confrontation.opened",
   "confrontation.resolved",
+  "order.given",
+  "order.moved",
+  "order.told",
+  "order.tried",
+  "order.held",
+  "order.stopped",
+  "order.arrived",
+  "order.reported",
   "character.turned",
   "character.called",
   "character.left",
@@ -844,6 +856,13 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "place.returned",
   "exchange.opened",
   "exchange.ended",
+  "person.learned",
+  "person.worked",
+  "lift.asked",
+  "lift.answered",
+  "lift.raised",
+  "lift.carried",
+  "lift.set-down",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -861,6 +880,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "surface.carried-drained",
   "surface.repaired",
   "weather.changed",
+  "elements.changed",
   "weather.transitioned",
 ]);
 
@@ -910,7 +930,10 @@ const HEADER_ONLY: ReadonlySet<string> = new Set([
 
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
 const asksOnly = (type: string): boolean =>
-  type.startsWith("social.") || type.startsWith("exchange.") || HEADER_ONLY.has(type);
+  type.startsWith("social.") ||
+  type.startsWith("lift.") ||
+  type.startsWith("exchange.") ||
+  HEADER_ONLY.has(type);
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
@@ -940,6 +963,15 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     crosses ? payload.portalId : undefined,
     isRecord(action) ? action.targetObjectId : undefined,
   ]);
+  // Whoever carries an order goes with all they hold too; a thing they put down is inside them.
+  if (event.type.startsWith("order."))
+    return {
+      named: ids([
+        payload.objectId,
+        payload.targetId,
+        ...(Array.isArray(payload.moved) ? payload.moved : []),
+      ]),
+    };
   // Someone who does what they promised goes with all they carry, to a bare spot in another room.
   if (event.type === "social.promise-kept" && event.payload.task !== undefined)
     return { named: taskThings(event.payload) };
@@ -953,6 +985,20 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   if (event.type === "place.returned")
     return { spaces: event.payload.cargo.entities.slice(0, 1).map(({ spaceId }) => spaceId) };
   if (event.type === "place.refused") return {};
+  // Those who bear something go with it, and all they hold; a visitor among them by their persona.
+  if (event.type === "lift.carried")
+    return {
+      named: carriedAlong(event.payload),
+      personas: event.payload.bearers.flatMap((one) =>
+        one.kind === "persona" ? [one.personaId] : [],
+      ),
+    };
+  if (event.type === "person.learned" || event.type === "person.worked") {
+    const { person } = event.payload;
+    return person.kind === "persona"
+      ? { personas: [person.personaId] }
+      : { named: [person.objectId] };
+  }
   return asksOnly(event.type) ? { referenced: [...things, ...referenced] } : { things, referenced };
 }
 
@@ -1189,6 +1235,8 @@ export class LiveWorld implements LiveRows<WorldState> {
     using: (personaId) => this.#indexes.keys("persona", personaId).sort().map(this.#body),
     standing: (spaceId) => this.#indexes.keys("room", spaceId).sort().map(this.#body),
     all: () => this.#indexes.keys("visitor", "visitor").sort().map(this.#body),
+    instructed: () => this.#indexes.has("instructed", "active"),
+    shared: () => this.#indexes.values("player") > 1,
     held: () => this.#possessions(this.#indexes.keys("held", "held")),
     heldBy: (holders) =>
       this.#possessions([...new Set(holders)].flatMap((id) => this.#indexes.keys("hands", id))),
@@ -1447,6 +1495,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
     if (seeds.timed === true) {
+      for (const fuel of (header.state as Partial<WorldState>).elements?.fuels ?? []) want(fuel.id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())
         if (isRecord(movement) && movement.status === "active" && typeof spaceId === "string")
@@ -1531,6 +1580,9 @@ export class LiveWorld implements LiveRows<WorldState> {
           this.#rows.count("asset-binding") -
           itemsAt(state, WORLD_ROW_COLLECTIONS.find(({ table }) => table === "asset-binding")!)
             .length,
+        get shared(): boolean {
+          return indexes.values("player") > 1;
+        },
         get made(): number {
           let here = 0;
           for (const { made } of things.values()) if (made === true) here += 1;

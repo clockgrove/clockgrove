@@ -5,6 +5,8 @@ catalog (`{type, version}[]`) and returns a deeply frozen, normalized `RuleDefin
 and total. Every refusal throws `RuleValidationError`, a `DomainValidationError` with `code` and
 `path` (message `<path>: <message>`). `RULE_SCHEMA_VERSION` is `1`.
 
+[word-budget]: # (45)
+
 ## Fields
 
 | Field | Contract |
@@ -21,6 +23,8 @@ and total. Every refusal throws `RuleValidationError`, a `DomainValidationError`
 A rule has at most 256 expression nodes across bindings, condition and payloads. Expressions nest at
 most 16 levels; a root is level 1.
 
+[word-budget]: # (128)
+
 ## Triggers
 
 Every trigger supplies `at` (integer), a [simulation time](../../../docs/world-and-play.md#time).
@@ -31,15 +35,18 @@ Every trigger supplies `at` (integer), a [simulation time](../../../docs/world-a
 | `schedule` | `{kind, everyMs, offsetMs}`, `0n < everyMs <= 2^53`, `0n <= offsetMs < everyMs` | `occurrence` (integer) |
 | `threshold` | `{kind, objectId \| null, quantity, direction: "rising" \| "falling", value}`, `value` a bigint from `-2^53` to `2^53` | `subject` (string), `value` (integer) |
 | `geofence` | `{kind, regionId, transition: "entered" \| "left", objectId \| null}` | `subject` (string) |
-| `perception` | `{kind, characterId, sense, eventType, aboutId \| null}` | none |
+| `perception` | `{kind, characterId, sense, eventType, aboutId \| null, act?}` | none |
 
 Threshold `quantity` is one of `needs.hunger`, `needs.wetness`, `resource.quantity`,
 `thing.burning` (1 while the thing burns, else 0),
 `thing.held` (1 while someone holds it, else 0).
 
-A `perception` trigger fires when the character perceives such an event by that sense (`sight`, `sound`
-and the other perception modalities). `eventType` is one of `PERCEPTION_RULE_EVENT_TYPES`. Its commands
+A `perception` trigger fires when the character perceives such an event by that sense (a perception
+modality). `eventType` is one of `PERCEPTION_RULE_EVENT_TYPES`. Its commands
 run as the character ([characters](../../kernel/docs/characters.md)).
+[`act`](../../kernel/docs/visitor-acts.md) waits for one act of a visitor alone.
+
+[word-budget]: # (177)
 
 ## Expressions
 
@@ -52,6 +59,8 @@ expression's type.
 - `add`, `sub`, `min`, `max`: integers to integer. `lt`, `le`, `gt`, `ge`: integers to boolean.
 - `eq`, `ne`: two operands of one type, to boolean.
 - `and`, `or` `{left, right}` and `not` `{operand}`: booleans to boolean.
+
+[word-budget]: # (89)
 
 ## Refusal paths
 
@@ -71,4 +80,4 @@ expression's type.
 - An uncatalogued command: `rule.intents[i].commandType`.
 - Too many nodes or too deep: the first node past the bound.
 
-[word-budget]: # (560)
+[word-budget]: # (121)

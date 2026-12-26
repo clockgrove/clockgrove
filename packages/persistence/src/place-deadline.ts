@@ -8,17 +8,39 @@ export function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
 }
 
 /**
- * The earliest deadline among the state's processes, promises and claims: what PostgreSQL derives
- * from the stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
+ * The earliest deadline among the state's processes, promises, claims, orders and materials: what PostgreSQL
+ * derives from the stored document as `partition_states.next_process_due_at` (`clockgrove.world_process_deadline`).
  */
 export function processDeadline({
   processes,
   promises,
   claims,
+  orders,
+  elements,
 }: LivePartition["head"]): bigint | null {
+  const exposure = elements && elements.integratedAt + elements.intervalMs;
   return leastDue([
+    exposure !== undefined && exposure <= 0x7fff_ffff_ffff_ffffn ? exposure : null,
     ...(processes ?? []).map(({ nextAt }) => nextAt),
     ...(promises ?? []).map(({ deadline }) => deadline),
     ...(claims ?? []).map(({ deadline }) => deadline),
+    ...(orders ?? []).map(({ nextAt }) => nextAt),
   ]);
 }
+
+/**
+ * Whether a command may pass the next step of an order, given when the earliest falls due: the step
+ * then reads what visitors hold, what burns and where each visitor is.
+ */
+export function passesOrder(
+  nextAt: bigint | null | undefined,
+  { type, payload }: { readonly type: string; readonly payload: unknown },
+): boolean {
+  if (nextAt === null || nextAt === undefined || type.startsWith("visitor.")) return false;
+  const { targetTime } = (payload ?? {}) as { readonly targetTime?: unknown };
+  return typeof targetTime !== "bigint" || nextAt <= targetTime;
+}
+
+/** When the next step of an order falls due, from a partition's own orders. */
+export const nextStepAt = (orders: LivePartition["head"]["orders"] = []): bigint | null =>
+  leastDue(orders.map(({ nextAt }) => nextAt));

@@ -44,7 +44,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
       };
       const first = await post("/v1/runtime/talk", turn);
       expect(first.status).toBe(200);
-      expect(decodeTalkReceipt(first.body).reply.text).toBe("Scripted route recovered.");
+      expect(decodeTalkReceipt(first.body).reply.text).toBe("Good morning to you.");
       // The decision's content-free row lands after the turn answers (`waitUntil`).
       const calls = async () => [
         await owner.sql(`SELECT count(*) FROM clockgrove.feature_model_calls

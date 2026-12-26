@@ -101,9 +101,10 @@ export {
   visitorStanding,
   visitorView,
 } from "./visitor/bodies.js";
+export { visitorActsDone } from "./visitor/deeds.js";
 export * from "./visitor/events.js";
 export { commonsReceipt } from "./visitor/facts.js";
-export * from "./visitor/families.js";
+export * from "./visitor/families.list.js";
 export {
   publicVisitorInventory,
   type VisitorHoldings,
@@ -120,6 +121,9 @@ export {
   changesWorld,
   recordVisitorFacts,
   replayVisitorEvent,
+  VISITOR_FACT_TYPES,
+  VISITOR_PERCEIVED_TYPES,
+  VISITOR_REPLAYED_TYPES,
 } from "./visitor/registered.js";
 export * from "./visitor/senses.js";
 export {

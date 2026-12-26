@@ -1,9 +1,36 @@
+// package-export: *
+
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { sha256Hex } from "./sha256.js";
 
 /** What an ending is for one player. */
 export type GameResult = "win" | "loss" | "neither";
+
+/** How a test of skill went, as the player's own client says. No other result can be claimed. */
+export const TRY_RESULTS = ["good", "fair", "poor"] as const;
+export type TryResult = (typeof TRY_RESULTS)[number];
+
+/** A visitor's own act a test of skill can cover, and one they did, in the same words. */
+export type TestedAct =
+  | { readonly kind: "moved"; readonly spaceId: string }
+  | { readonly kind: "pickup" | "drop"; readonly objectId: string }
+  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
+  | { readonly kind: "use"; readonly use: string; readonly targetId: string }
+  | { readonly kind: "sensed"; readonly sense: string };
+
+/** What a claimed result may cause: whether the act happens, and the words the player is told. */
+export interface TryOutcome {
+  readonly happens: boolean;
+  readonly words: string;
+}
+
+/** A test of skill: the act it covers, what the player does, and the range of what a claim causes. */
+export type GameTest = Readonly<Record<TryResult, TryOutcome>> & {
+  readonly id: string;
+  readonly act: TestedAct;
+  readonly does: string;
+};
 
 /** Something true or false of the world, or of the world and one player of the game. */
 export type GameCondition =
@@ -24,6 +51,8 @@ export type GameCondition =
   | { readonly is: "player-holds"; readonly thing: string }
   | { readonly is: "score"; readonly atLeast: number }
   | { readonly is: "elapsed"; readonly ms: number }
+  /** Of the act just done alone: the player's client claimed this result of the test for it. */
+  | { readonly is: "tried"; readonly test: string; readonly result: TryResult }
   | { readonly is: "all" | "any"; readonly of: readonly GameCondition[] }
   | { readonly is: "not"; readonly of: GameCondition };
 
@@ -48,7 +77,25 @@ export interface GameEnding extends GameOutcome {
   readonly points?: number;
 }
 
+/** A group of players with a common holding in one game. */
+export interface GameSide {
+  readonly id: string;
+  readonly name: string;
+  /** One for an individual player, more for a group. */
+  readonly capacity: number;
+  readonly holds: {
+    readonly things?: readonly string[];
+    readonly places?: readonly string[];
+    readonly people?: readonly string[];
+  };
+  /** The rule when the last member leaves. */
+  readonly onAbandon:
+    | { readonly kind: "hold" | "invite" }
+    | { readonly kind: "dissolve"; readonly property: "release" };
+}
+
 export interface GameDeclaration {
+  readonly sides?: readonly GameSide[];
   readonly id: string;
   readonly name: string;
   readonly about: string;
@@ -77,6 +124,8 @@ export interface GameDeclaration {
     /** The score carries over games between the same players until one has the points, or the games are played. */
     readonly carry?: { readonly points: number } | { readonly games: number };
   };
+  /** What its players' clients may settle; only in a game that players start and invite others to. */
+  readonly tests?: readonly GameTest[];
   readonly endings: readonly GameEnding[];
   readonly givingUp: GameOutcome;
   readonly agreeing: GameOutcome;
@@ -88,6 +137,8 @@ export const MAX_GAMES_AT_ONCE = 8;
 export const MAX_GAME_PLAYERS = 16;
 export const MAX_GAME_ENDINGS = 16;
 export const MAX_GAME_POINTS = 32;
+/** A decision of issue 2185: as many as the points that may name them. */
+export const MAX_GAME_TESTS = MAX_GAME_POINTS;
 /** The most conditions one game may nest and list in all its points and endings. */
 export const MAX_GAME_CONDITIONS = 128;
 /** The most points one award, ending or carried score may be worth. */
@@ -215,6 +266,16 @@ export type GameFact =
       readonly begins: boolean;
     })
   | (GamePerson & { readonly action: "game-give-up" | "game-agree"; readonly gameId: string })
+  /** A claim by this player's client: it says how their try went, and the pack what that causes. */
+  | (GamePerson & {
+      readonly action: "game-try";
+      readonly gameId: string;
+      readonly test: string;
+      readonly result: TryResult;
+      /** Whether the act took place, as the pack has it for this result. */
+      readonly happens: boolean;
+      readonly source: "client";
+    })
   | (GamePerson & {
       readonly action: "game-points";
       readonly gameId: string;
@@ -320,6 +381,14 @@ const factSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("game-join"), ...person, begins: z.boolean() }),
   z.strictObject({ action: z.literal("game-give-up"), ...person }),
   z.strictObject({ action: z.literal("game-agree"), ...person }),
+  z.strictObject({
+    action: z.literal("game-try"),
+    ...person,
+    test: id,
+    result: z.enum(TRY_RESULTS),
+    happens: z.boolean(),
+    source: z.literal("client"),
+  }),
   z.strictObject({ action: z.literal("game-points"), ...person, points: id, worth: points }),
   z.strictObject({
     action: z.literal("game-ended"),
@@ -451,6 +520,9 @@ export function applyGameFact(
       return became({ status: "gave-up", agrees: false });
     case "game-agree":
       return became({ agrees: true });
+    case "game-try":
+      // A claim is kept by the journal alone: what it caused are the events beside it.
+      return games;
     case "game-points":
       return became({
         score: playing.score + fact.worth,

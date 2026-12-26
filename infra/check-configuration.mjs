@@ -157,7 +157,12 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   ])
     assert(surface.exports.has(name), `${name} must be exported`);
   assert.equal(new Set(config.workflows.map(({ name }) => name)).size, config.workflows.length);
-  assert.deepEqual(Object.keys(config.vars).sort(), [...surface.manifest.variables].sort());
+  const { OWNER_CREATION: ownerCreation, ...vars } = config.vars;
+  assert.deepEqual(Object.keys(vars).sort(), [...surface.manifest.variables].sort());
+  assert(
+    ownerCreation === undefined || ["worker", "hint"].includes(ownerCreation),
+    `${configPath}: OWNER_CREATION is worker (the default) or hint, how new Durable Objects are created (docs/runbooks/runtime.md#where-owners-run)`,
+  );
   // The deploy adds the Worker's one rate-limiting binding at publication, with a namespace derived
   // from the (world, environment) pair (requestLimitBinding, scripts/ci/deployment-authority.mjs),
   // as it adds Hyperdrive's id; a committed file declares none.

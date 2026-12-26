@@ -1,4 +1,4 @@
-import { WORLD_ENTRIES } from "@clockgrove/application";
+import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { MAX_RUN_SEARCH_PAGE, type PrincipalId, RUN_STATUSES } from "@clockgrove/contracts";
 import {
   fromJsonSchema,
@@ -196,7 +196,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
     ...operationScope,
     action: {
       type: "string",
-      enum: ["repair-publication", "replay-message", "reconcile-publication"],
+      enum: ["repair-publication", "replay-message", "reconcile-publication", "replace-owner"],
     },
     messageId: id,
   }),
@@ -207,6 +207,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
       ...scoped,
       key: { type: "string", minLength: 1, maxLength: 256 },
       entry: { type: "string", enum: [...WORLD_ENTRIES] },
+      time: { type: "string", enum: [...WORLD_TIMES] },
     },
     [...Object.keys(scoped), "key"],
   ),
@@ -220,9 +221,9 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   changeset_prepare: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
   changeset_apply: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
   world_start:
-    "Start a world of your own from the pack of the town the scope names. The same key answers the same world. The answer's `world` is its scope for every other tool, and `invitation` lets others in to play.",
+    "Start a world of your own from the pack of the town the scope names. The same key answers the same world. `time`, where the pack leaves it to you, is `own` (it runs by itself) or `play` (it moves only as you act). The answer's `world` is its scope for every other tool, and `invitation` lets others in to play.",
   world_enter:
-    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town.",
+    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town. On a play invitation, ask the player skipQuestion and pass their answer as allowSkip on visitor.join.",
   world_invite:
     "Make a new invitation to the private world the scope names, to play or only to watch, in place of the last of that kind.",
 };
@@ -379,7 +380,7 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
-      events: (visitorEvent) =>
+      events: (call) =>
         worldMcpEvents(
           application,
           credential,
@@ -391,7 +392,7 @@ export async function handleWorldMcpRequest(
               }
             : undefined,
           subscriber && { ...subscriber, readBody: boundedWorldMcpBody },
-          visitorEvent,
+          call,
         ),
       ...(webhook && { webhook }),
       poll: true,
@@ -399,6 +400,13 @@ export async function handleWorldMcpRequest(
         "Successful world reads carry `debugger`, a path into the world debugger on the origin serving this MCP endpoint. The debugger is owner-only and opens after signing in.",
     },
   );
+}
+
+/** The request an events extension is built for: its method and, for one event, what it names. */
+export interface EventsCall {
+  readonly method: string;
+  readonly name: unknown;
+  readonly arguments: unknown;
 }
 
 /**
@@ -418,7 +426,7 @@ export async function answerStatelessMcp(
     readonly webhook?: true | ((request: Request) => Promise<Response>);
     /** Serves the world's MCP Apps; only with it are the resource methods answered. */
     readonly apps?: ServerExtension | undefined;
-    readonly events?: (visitorEvent: boolean) => EventsExtension;
+    readonly events?: (call: EventsCall) => EventsExtension;
   },
 ): Promise<Response> {
   try {
@@ -426,8 +434,10 @@ export async function answerStatelessMcp(
     if (typeof input !== "object" || input === null || Array.isArray(input))
       return refusal(400, "invalid_request_body");
 
-    const eventName = (input as { params?: { name?: unknown } }).params?.name;
+    const { method, params } = input as { method?: unknown; params?: Record<string, unknown> };
+    const eventName = params?.name;
     const visitorEvent = typeof eventName === "string" && eventName.startsWith("visitor.");
+    const call = { method: String(method), name: eventName, arguments: params?.arguments };
     const guestVisitor = info.name === "clockgrove-world-guest" && visitorEvent;
     if (
       !visitorEvent &&
@@ -475,10 +485,7 @@ export async function answerStatelessMcp(
           {
             instructions: info.instructions,
             ...((events || info.apps) && {
-              extensions: [
-                ...(events ? [events(visitorEvent)] : []),
-                ...(info.apps ? [info.apps] : []),
-              ],
+              extensions: [...(events ? [events(call)] : []), ...(info.apps ? [info.apps] : [])],
             }),
           },
         );

@@ -8,20 +8,27 @@ import {
   perceptionIdOf,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
-import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED, RULE_CONTROL_CHANGED } from "../event-registry.js";
+import { isTrustedId } from "../authority-decision.js";
+import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
+import { RULE_CONTROL_CHANGED } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
-import { encodeUtilityDecisions } from "../replay.js";
+import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
 import { BranchRefusedError } from "../timeline-branches.js";
 import {
+  CLOCK_POLICY_CHANGED,
   type ClockCommand,
+  clockChange,
   decodeTimelineClockPolicy,
+  followedClockPolicy,
+  isWorldClockControl,
+  SET_PLACE_SPEED,
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
-import { RefereePrepared, withBrought } from "../visitor/families.js";
+import { RefereePrepared, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
+import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
   TrustedCommandIdRefusedError,
@@ -32,10 +39,12 @@ import { refusedAfterTheEnd, withGames } from "./games.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf } from "./record.js";
+import { withStanding } from "./standing.js";
 import type {
   LearnedReadFailure,
   LockedPartitionState,
   StoredLearnedCognition,
+  UtilityPick,
   WorldCommandAppend,
   WorldCommandPorts,
   WorldCommandRequest,
@@ -62,6 +71,13 @@ export async function runWorldCommand(
     authorityDecision.outcome === "allow" && isVisitorCommand(command.type)
       ? admitVisitorAct(request, ports.visitors)
       : undefined;
+  // Whether residents perceive what the visitor does by this command. An act that carries another is
+  // perceived as that one is.
+  const {
+    family,
+    command: { type },
+  } = visit?.carried ?? { family: visit?.family, command };
+  const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const behavior =
     authorityDecision.outcome === "allow" &&
@@ -75,10 +91,11 @@ export async function runWorldCommand(
           timelineId: command.target.timelineId,
         })
       : undefined;
+  const goes = behavior !== undefined && actsAmongPeople(command.type);
   const { placeMessage } = request;
-  const goes = behavior !== undefined && command.type === "character.go";
   const leaves =
-    behavior?.policy?.places !== undefined && (goes || command.type === "place.depart");
+    behavior?.policy?.places !== undefined &&
+    (command.type === "character.go" || command.type === "place.depart");
   const spaces = goes || leaves ? await ports.behavior.spacesFor?.() : undefined;
   const facts = goes ? await ports.behavior.visitorFactsFor?.() : undefined;
   const worldScope = {
@@ -101,9 +118,7 @@ export async function runWorldCommand(
       ? ports.behavior.visitorPolicyFor
       : undefined;
   const perceives =
-    behavior === undefined
-      ? games
-      : visit === undefined || visit.family.perceived || games?.games?.length;
+    behavior === undefined ? games : visit === undefined || seen || games?.games?.length;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
   const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
   const beliefs =
@@ -123,7 +138,9 @@ export async function runWorldCommand(
   // A decision reads its actor's learned cognition only in a world whose declared actors learn: one
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const learners =
-    behavior === undefined || beliefs === undefined || (visit && !visit.family.perceived)
+    behavior === undefined ||
+    beliefs === undefined ||
+    (visit && (!seen || family?.unlearned?.includes(type)))
       ? []
       : (perception?.actors ?? []).filter((id) => learningOn(beliefs, id));
   const journalRequest: JournalExecuteRequest = {
@@ -139,6 +156,8 @@ export async function runWorldCommand(
         ? null
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
+    ...(request.writing && { writing: request.writing }),
+    ...(request.byActor && { byActor: true }),
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
@@ -170,14 +189,28 @@ export async function runWorldCommand(
           ...(lead ? { lead } : {}),
         }
       : undefined;
-  const pick =
-    ports.utilityRun && ports.journal.recordUtilityAnswer && behavior?.policy.utility
-      ? ports.utilityRun(behavior.policy.utility)
-      : undefined;
+  let pick: UtilityPick | undefined;
+  const pickFor = ({ clockPolicy }: LockedPartitionState) => {
+    const { journal } = ports;
+    const utility = behavior?.policy.utility;
+    if (!utility || !journal.recordUtilityAnswer) return pick;
+    if (clockPolicy?.time !== "play") pick ??= ports.utilityRun?.(utility);
+    else if (journal.recordedUtilityDecisions)
+      pick ??= ports.lateUtilityRun?.(utility, {
+        commandId: command.commandId,
+        recordedBy: async (commandId) => {
+          const recorded = await journal.recordedUtilityDecisions?.(journalRequest, commandId);
+          return recorded ? decodeUtilityDecisions(recorded) : undefined;
+        },
+      });
+    return pick;
+  };
+  let decided: unknown;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
       (locked) => {
+        decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
           (!locked.physicalBranch || !locked.branchAuthoringAuthorized)
@@ -192,7 +225,16 @@ export async function runWorldCommand(
           throw new GamesUnreadError();
         const began = headOf(locked).simulationTime;
         const settled = (step: WorldCommandAppend) =>
-          withGames(journalRequest, locked, step, games, mayStop, perceived, began);
+          withGames(
+            journalRequest,
+            locked,
+            step,
+            games,
+            mayStop,
+            perceived,
+            began,
+            request.trustedWallTime ?? ports.wallTime,
+          );
         const anchor = locked.visitorAnchor;
         if (visit) {
           if (anchor === undefined || !ports.visitors)
@@ -207,7 +249,9 @@ export async function runWorldCommand(
         if (placeMessage?.kind === "clock")
           return settled(followClock(journalRequest, placeMessage, locked));
         if (request.clockCommand !== undefined) {
-          if (place && !place.first) return WORLD_INPUT_ELSEWHERE;
+          // How fast a place's own time runs is its owner's to set; the world's clock is the first's.
+          if (place && !place.first && request.clockCommand.type !== SET_PLACE_SPEED)
+            return WORLD_INPUT_ELSEWHERE;
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");
           return settled(
@@ -217,6 +261,13 @@ export async function runWorldCommand(
         if (ruleControl !== undefined) {
           return settled(appendControl(journalRequest, locked, RULE_CONTROL_CHANGED, ruleControl));
         }
+        // The world's own due work lives through what an act took; no client may send a trusted ID.
+        if (
+          command.type === "world.advance" &&
+          locked.clockPolicy?.time === "play" &&
+          !isTrustedId(command.commandId)
+        )
+          return MOVES_WITH_PLAY;
         if (goneThing !== undefined)
           return settled(withdrawGone(journalRequest, locked, goneThing));
         if (behavior === undefined) throw new TypeError("a denied command never runs the kernel");
@@ -226,13 +277,19 @@ export async function runWorldCommand(
             : foldLearned(learning.actorIds, locked.learned, beliefs);
         const over = refusedAfterTheEnd(journalRequest, locked);
         if (over) return over;
+        const visitors =
+          ports.visitors ?? (installed && { policy: installed, contentHash: behavior.contentHash });
+        const equipped =
+          visitors && locked.brought?.length
+            ? { ...visitors, policy: withBrought(visitors.policy, locked.brought) }
+            : visitors;
         const step = runKernel(
           journalRequest,
           behavior,
           kernel,
           locked,
           request.runAt,
-          visit === undefined || visit.family.perceived ? perceived : undefined,
+          visit === undefined || seen ? perceived : undefined,
           folded.cognition,
           request.ruleFiringId && {
             id: request.ruleFiringId,
@@ -245,25 +302,22 @@ export async function runWorldCommand(
           request.previewPrefix,
           request.previewStartRevision,
           request.previewRoots,
-          visit && anchor !== undefined && ports.visitors
+          visit && anchor !== undefined && equipped
             ? {
                 admitted: visit,
-                installed: locked.brought?.length
-                  ? {
-                      ...ports.visitors,
-                      policy: withBrought(ports.visitors.policy, locked.brought),
-                    }
-                  : ports.visitors,
+                installed: equipped,
                 referee: ports.referee,
                 ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
                 ...(request.visitorInvited && { invited: request.visitorInvited }),
               }
             : undefined,
           placementPolicy,
-          pick,
+          pickFor(locked),
           { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
-        const append = settled(step);
+        const append = settled(
+          equipped ? withStanding(journalRequest, locked, step, behavior, equipped, began) : step,
+        );
         if (request.previewStep && append.continuation) {
           return {
             outcome: "rejected",
@@ -309,6 +363,8 @@ export async function runWorldCommand(
     return runWorldCommand(request, ports, ruleControl, changesetId, goneThing, {
       policy: await ports.behavior.visitorPolicyFor?.(),
     });
+  if (decided !== undefined && result.outcome !== "rejected")
+    await pick?.recorded?.(decodeUtilityDecisions(decided));
   return {
     commandId: command.commandId,
     outcome: result.outcome === "rejected" ? "rejected" : "committed",
@@ -355,6 +411,22 @@ export function restoreWorldCommandValue(value: unknown): WorldCommandValue {
   }
 }
 
+/** Only what a player does moves such a world's time: a clock control or an advance is refused. */
+const MOVES_WITH_PLAY: WorldCommandAppend = {
+  outcome: "rejected",
+  events: [],
+  projectionDelta: null,
+  stableResult: {
+    status: "refused",
+    refusal: {
+      code: "precondition-failed",
+      path: "type",
+      check: "clock.moves-with-play",
+      reason: "Time here moves only with what the player does.",
+    },
+  },
+};
+
 function runClock(
   request: JournalExecuteRequest,
   control: ClockCommand,
@@ -363,6 +435,7 @@ function runClock(
 ): WorldCommandAppend {
   if (locked.clockPolicy === undefined)
     throw new PartitionStateIntegrityError("malformed-document");
+  if (locked.clockPolicy.time === "play") return MOVES_WITH_PLAY;
   const clockPolicy = transitionTimelineClockPolicy(
     locked.clockPolicy,
     control,
@@ -373,34 +446,28 @@ function runClock(
     request,
     locked,
     CLOCK_POLICY_CHANGED,
+    clockChange(request.command.type, locked.clockPolicy, clockPolicy),
     {
-      reason: request.command.type,
-      previousVersion: locked.clockPolicy.version.toString(),
-      clockPolicy: encodeCanonicalNode(clockPolicy),
+      clockPolicy,
+      announced: headOf(locked).place !== undefined && isWorldClockControl(request.command.type),
     },
-    { clockPolicy, announced: headOf(locked).place?.first === true },
   );
 }
 
-/** Records the first place's clock in another: the same policy, unless a later one is here already. */
+/** Records the world's clock as another place changed it. This place keeps its own speed. */
 function followClock(
   request: JournalExecuteRequest,
-  { clockPolicy, eventId }: Extract<PlaceMessage, { kind: "clock" }>,
+  { clockPolicy: world, eventId }: Extract<PlaceMessage, { kind: "clock" }>,
   locked: LockedPartitionState,
 ): WorldCommandAppend {
   if (locked.clockPolicy === undefined)
     throw new PartitionStateIntegrityError("malformed-document");
-  if (locked.clockPolicy.version >= clockPolicy.version)
-    return appendControl(request, locked, CLOCK_POLICY_CHANGED, null);
+  const clockPolicy = followedClockPolicy(locked.clockPolicy, world, headOf(locked).simulationTime);
   return appendControl(
     request,
     locked,
     CLOCK_POLICY_CHANGED,
-    {
-      reason: request.command.type,
-      previousVersion: locked.clockPolicy.version.toString(),
-      clockPolicy: encodeCanonicalNode(clockPolicy),
-    },
+    clockChange(request.command.type, locked.clockPolicy, clockPolicy),
     { clockPolicy, causationId: decodeOpaqueId(eventId, "CausationId") },
   );
 }

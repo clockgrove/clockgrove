@@ -109,7 +109,7 @@ it("authorizes durable living-hall observations, redacts failures and logs reads
       ).toEqual([
         {
           event: "scene_observation_answered",
-          schemaVersion: 10,
+          schemaVersion: 11,
           status: 401,
           authorization: "unauthenticated",
           outcome: "refused",
@@ -118,7 +118,7 @@ it("authorizes durable living-hall observations, redacts failures and logs reads
         },
         {
           event: "scene_observation_answered",
-          schemaVersion: 10,
+          schemaVersion: 11,
           status: 401,
           authorization: "unauthenticated",
           outcome: "refused",
@@ -127,7 +127,7 @@ it("authorizes durable living-hall observations, redacts failures and logs reads
         },
         {
           event: "scene_observation_answered",
-          schemaVersion: 10,
+          schemaVersion: 11,
           status: 403,
           authorization: "denied",
           outcome: "refused",
@@ -136,7 +136,7 @@ it("authorizes durable living-hall observations, redacts failures and logs reads
         },
         {
           event: "scene_observation_answered",
-          schemaVersion: 10,
+          schemaVersion: 11,
           status: 200,
           authorization: "authorized",
           outcome: "read",
@@ -189,7 +189,7 @@ it("authorizes durable living-hall observations, redacts failures and logs reads
       ).toEqual([
         {
           event: "scene_observation_failed",
-          schemaVersion: 10,
+          schemaVersion: 11,
           commandId: undefined,
           correlationId: "correlation-hall-read",
           failureClass: "internal",
@@ -199,7 +199,7 @@ it("authorizes durable living-hall observations, redacts failures and logs reads
         },
         {
           event: "scene_observation_answered",
-          schemaVersion: 10,
+          schemaVersion: 11,
           commandId: undefined,
           correlationId: "correlation-hall-read",
           failureClass: "internal",
@@ -239,7 +239,10 @@ it("an actor's prompt lists what it perceives on the canonical read, named first
       HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
     } as RuntimeEnvironment;
     const route = "vercel-ai-gateway/claude-opus-5.5";
-    const answer = { kind: "reply" as const, chunks: ['{"reply":"Yes.","command":null}'] };
+    const answer = {
+      kind: "reply" as const,
+      chunks: ['{"reply":[{"text":"Good day."}],"command":null}'],
+    };
     const provider = new ScriptedModelProvider({
       [route]: [answer, answer, answer].map((reply) => ({
         ...reply,

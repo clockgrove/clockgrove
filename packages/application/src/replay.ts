@@ -20,17 +20,23 @@ export function encodeUtilityDecisions(decisions: readonly UtilityDecisionResolu
   );
 }
 
+/** The decisions a receipt keeps, in the order they were taken. */
+export function decodeUtilityDecisions(encoded: unknown) {
+  const decisions = decodeCanonicalNode(encoded) as readonly Pick<
+    UtilityDecisionResolution,
+    "record"
+  >[];
+  if (!Array.isArray(decisions)) throw new Error("Missing utility decisions");
+  return decisions;
+}
+
 /** Replay the receipt's ordered menus, including a terminal trial deferred by the event limit. */
 export function replayUtilityCommand(
   input: WorldKernelInput,
   encoded: unknown,
   kernel: (input: WorldKernelInput) => WorldKernelOutcome = executeWorldKernel,
 ) {
-  const decisions = decodeCanonicalNode(encoded) as readonly Pick<
-    UtilityDecisionResolution,
-    "record"
-  >[];
-  if (!Array.isArray(decisions)) throw new Error("Missing utility decisions");
+  const decisions = decodeUtilityDecisions(encoded);
   const outcome = kernel({ ...input, utilityAnswers: decisions.map((item) => item.record) });
   // A different scored subject can offer identical keys. Bind the trace and dispatch order too.
   if (

@@ -1,6 +1,7 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  clockRunsOnItsOwn,
   decodeCanonicalNode,
   installedWorldBehaviorPack,
   JOURNAL_EVENT_REGISTRY,
@@ -10,6 +11,7 @@ import {
   joinPartitionCognition,
   type PartitionScope,
   PartitionStateIntegrityError,
+  placeSpeedPercent,
   type RuntimeAuthorizationContext,
   type StoredEvent,
   shownWithout,
@@ -681,8 +683,11 @@ export class PostgreSqlWorldStatusReader {
       revision: stored.revision.toString(),
       clock: {
         simulationTime: time.toString(),
-        runState: clock.running ? "running" : "paused",
+        runState: clockRunsOnItsOwn(clock) ? "running" : "paused",
         speed: clock.simulationMillisecondsPerWallMillisecond,
+        ...(placeSpeedPercent(clock) === 100
+          ? {}
+          : { placeSpeedPercent: placeSpeedPercent(clock) }),
         dayLengthMs: dayLength === undefined ? null : dayLength.toString(),
         day: dayLength === undefined ? null : (time / dayLength + 1n).toString(),
         timeOfDayMs: dayLength === undefined ? null : (time % dayLength).toString(),

@@ -1,5 +1,6 @@
 import {
   actorDecodeOptions,
+  CLOCK_POLICY_CHANGED,
   changesWorld,
   computePayloadHash,
   decodeCanonicalNode,
@@ -13,9 +14,11 @@ import {
   type RuntimeAuthorizationContext,
   replayBirth,
   replayVisitorEvent,
+  SET_PLACE_SPEED,
   type StoredEvent,
   snapshotCompatibility,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
   VISITOR_MEDIA,
   VISITOR_REFEREE,
   VISITOR_SENSE,
@@ -174,12 +177,17 @@ export async function* sceneHistory(
   onComplete?.(state);
 }
 
-/** Whether a visitor's public act may itself be perceived; the rest only change the state. */
+/**
+ * Whether a visitor's public act, or a change of the place's own speed, may itself be perceived; the
+ * rest only change the state.
+ */
 const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
   type === VISITOR_SOUND ||
+  type === VISITOR_EXAMINED ||
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
+  (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
   (type === VISITOR_COMMONS && gameEndingOf(payload) !== undefined) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

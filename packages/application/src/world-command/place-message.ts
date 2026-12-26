@@ -10,16 +10,20 @@ import { type PlaceDeclaration, type PlaceEventData, placeOfSpace } from "@clock
 import { canonicalBytes, type PlaceCrossing, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
 import { decodeCanonicalNode } from "../canonical-node.js";
-import { CLOCK_POLICY_CHANGED } from "../event-registry.js";
 import type { StoredEvent } from "../journal-reader.js";
-import { decodeTimelineClockPolicy, type TimelineClockPolicy } from "../timeline-clock.js";
+import {
+  CLOCK_POLICY_CHANGED,
+  decodeTimelineClockPolicy,
+  isWorldClockControl,
+  type TimelineClockPolicy,
+} from "../timeline-clock.js";
 import { homeOf } from "../world-places.js";
 import { TRUSTED_COMMAND_ISSUED_AT, type WorldCommandRequest } from "./types.js";
 
 // What one place of a world records because of what another recorded
 // ([places](../../../../docs/protocols/places.md)).
 
-/** Events that another place answers. Only the first place's clock and weather are for the others. */
+/** Events that another place answers. Of the clock's changes only the world's own are for others. */
 export const PLACE_MESSAGE_EVENTS = Object.freeze([
   "place.departed",
   "place.refused",
@@ -37,6 +41,14 @@ export interface RecordedPlaceEvent {
   readonly payload: unknown;
   readonly rootActionId: AttributionEnvelope["causalRootActionId"];
 }
+
+/** Whether an event of `PLACE_MESSAGE_EVENTS` is for others: of the clock's, only the world's are. */
+export const isForOtherPlaces = ({
+  type,
+  payload,
+}: Pick<RecordedPlaceEvent, "type" | "payload">): boolean =>
+  type !== CLOCK_POLICY_CHANGED ||
+  isWorldClockControl((payload as { readonly reason: unknown }).reason);
 
 /** One event for one place, which answers it once. */
 export type PlaceMessage = Readonly<{
@@ -135,15 +147,16 @@ export function placeMessages(
       },
     ];
   }
-  if (from !== places[0]) return [];
-  const others = places.slice(1).map(to);
+  const others = places.filter((place) => place !== from).map(to);
   if (event.type === CLOCK_POLICY_CHANGED) {
+    // The first place's controls, or the end of a game, which stops the world wherever it was played.
+    if (!isForOtherPlaces(event)) return [];
     const clockPolicy = decodeTimelineClockPolicy(
       decodeCanonicalNode((event.payload as { readonly clockPolicy: unknown }).clockPolicy),
     );
     return others.map((other) => ({ ...other, kind: "clock", clockPolicy }));
   }
-  if (event.type === "weather.changed") {
+  if (event.type === "weather.changed" && from === places[0]) {
     const { payload } = kernelEventOf<{ payload: { rainIntensity: number } }>(event);
     return others.map((other) => ({
       ...other,

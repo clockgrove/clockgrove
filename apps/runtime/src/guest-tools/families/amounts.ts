@@ -36,18 +36,20 @@ export const amountsGuestFamily: GuestFamily<"amounts"> = {
     },
   },
   commons: {
+    order: 40,
     actions: {
-      "amount-divide": { order: 210, fields: ["objectId", "quantity"] },
-      "amount-join": { order: 220, fields: ["objectId", "withObjectId"] },
-      "amount-single": { order: 230, fields: ["objectId"] },
-      "amount-give": { order: 240, fields: ["objectId", "quantity", "to"] },
-      "amount-make": { order: 250, fields: ["recipeId", "times"] },
+      "amount-divide": { fields: ["objectId", "quantity"] },
+      "amount-join": { fields: ["objectId", "withObjectId"] },
+      "amount-single": { fields: ["objectId"] },
+      "amount-give": { fields: ["objectId", "quantity", "to"] },
+      "amount-make": { fields: ["recipeId", "times"] },
     },
-    schemas: { times: { type: "integer", minimum: 1 } },
-    description: {
-      order: 40,
-      text: "; or handle what comes in amounts, such as logs or sheep, in your hands or lying loose here (`objectId`): divide some off, join one amount with another, single one out as an individual, give some to someone here, or make a thing `makes` lists from what you hold",
+    schemas: {
+      quantity: { type: "integer", minimum: 1 },
+      times: { type: "integer", minimum: 1 },
     },
+    description:
+      "; or handle what comes in amounts, such as logs or sheep, in your hands or lying loose here (`objectId`): divide some off, join one amount with another, single one out as an individual, give some to someone here, or make a thing `makes` lists from what you hold",
   },
   answered: ({ value }) => (typeof value.made === "string" ? { thingId: value.made } : undefined),
 };

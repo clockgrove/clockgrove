@@ -75,7 +75,7 @@ function released() {
   };
 }
 const adapterCall = (port: string, step: number, outcome: string) => ({
-  schemaVersion: 10,
+  schemaVersion: 11,
   level: outcome === "succeeded" ? "info" : "warn",
   event: "capability_adapter_called",
   runId: "run-fixture",

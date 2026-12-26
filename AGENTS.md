@@ -2,6 +2,8 @@
 
 Start from the Documentation map and read only the contract for the package or subsystem you touch. For product and runtime authority, read `README.md` and `docs/clockgrove-documentation-index.md`. Resolve conflicts in the index's authority order; never pick the convenient document.
 
+[word-budget]: # (42)
+
 ## Documentation map
 
 - A package's own contracts are the files in `packages/<package>/docs/`, one per subsystem: pick by file name and first lines. The lines below name documents kept elsewhere.
@@ -9,7 +11,7 @@ Start from the Documentation map and read only the contract for the package or s
 - `packages/contracts`: [shared contracts](docs/protocols/shared-contracts.md), [private cognitive events](docs/protocols/cognitive-events.md), [consolidation](docs/protocols/consolidation.md), [compiled skills](docs/protocols/learning.md), [world changesets](docs/protocols/changesets.md), [world graph](docs/protocols/world-graph.md).
 - `packages/application`: [capabilities and grants](docs/protocols/capabilities.md), [remote MCP installation](docs/protocols/mcp.md), [decision shadow](docs/protocols/decision-shadow.md), [personal-details](docs/protocols/personal-details.md).
 - `packages/persistence`: [database runbook](docs/runbooks/database.md).
-- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private games](docs/protocols/private-games.md), [kept worlds](docs/protocols/kept-worlds.md), [places](docs/protocols/places.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [sensitive text](docs/protocols/sensitive-text.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on a live world](docs/protocols/rules.md).
+- `apps/runtime`: [README](apps/runtime/README.md), [runtime runbook](docs/runbooks/runtime.md), [private games](docs/protocols/private-games.md), [kept worlds](docs/protocols/kept-worlds.md), [places](docs/protocols/places.md), [runtime world commands](docs/protocols/runtime-world-commands.md), [sensitive text](docs/protocols/sensitive-text.md), [world observation](docs/protocols/living-yard-observation.md), [gazette](docs/protocols/gazette.md), [journal and replay](docs/runbooks/journal-replay.md), [infrastructure](docs/runbooks/infrastructure.md), [rules on live worlds](docs/protocols/rules.md).
 - `apps/media-desk`: [world side](docs/protocols/media-desk.md), [deploy](docs/runbooks/media-desk-deploy.md).
 - Conversations and runs: [conversations](docs/protocols/conversations.md), [turn fibers](docs/protocols/conversation-fibers.md), [runs](docs/protocols/runs.md), [context assembly](docs/protocols/context-assembly.md), [channels](docs/protocols/channels.md).
 - Game targets: [engine-neutral contract](docs/protocols/game-target.md), [web template](templates/game-target/README.md).
@@ -18,12 +20,16 @@ Start from the Documentation map and read only the contract for the package or s
 - Usage: [usage events](docs/protocols/usage.md).
 - Source ingestion: [context ingestion](docs/protocols/context-ingestion.md), [captured observations](docs/protocols/captured-observations.md).
 
+[word-budget]: # (142)
+
 ## Documentation conventions
 
 - A new or extended subsystem contract goes in `packages/<package>/docs/<subsystem>.md`, not the package README.
 - A new subsystem document is listed nowhere else; its first lines say what it covers.
 - Package READMEs are short human overviews of at most about 150 lines. They change only for user-facing usage.
 - Cross-package protocol contracts live under `docs/protocols/`.
+
+[word-budget]: # (59)
 
 ## Product and capability boundaries
 
@@ -35,11 +41,15 @@ Start from the Documentation map and read only the contract for the package or s
 - Copilot Memory and agent-session history are derived context. Rebuild consequential state from the repository and GitHub.
 - Keep the clean-room and publication boundary in `CONTRIBUTING.md`: no private source, credentials, unpublished operational history or unrelated proprietary artifacts.
 
+[word-budget]: # (147)
+
 ## Dependencies
 
 - **Use an existing SDK or library before writing your own.** For a protocol, file format, codec or provider API, look first for the official SDK, then a maintained library with a compatible licence.
 - **Write it yourself only when nothing fits:** no library exists, its licence does not fit, it brings an unwanted install script or native binary, or the output must be byte-for-byte deterministic. Record the exception as an ADR in `docs/adr/`: what you looked at and why it didn't fit.
 - **Name the choice in the pull request:** the SDK or library, or the recorded exception. Reviewers treat unrecorded hand-written protocol, format or codec code as a finding.
+
+[word-budget]: # (113)
 
 ## Delivery record
 
@@ -51,6 +61,8 @@ Start from the Documentation map and read only the contract for the package or s
 - Every open issue has exactly one priority: `P0` for urgent security or data loss, duplicate effects or stranded work; `P1` for current critical-path work or incorrect behavior with a workaround; `P2` for minor, optional or deferred work. Work Items inherit their Objective's priority. Verify it after creation; keep an existing one unless evidence supports a change. Priority changes no queue order or dependency.
 - Never edit a package's `version`; the [release run](docs/runbooks/release.md) sets it. Tests read versions from manifests.
 - Pendulum's one workflow is `.github/workflows/pendulum.yml`. Add no other tool-orchestration workflow, vendored tool code or tool secret.
+
+[word-budget]: # (254)
 
 ## Validation and completion
 
@@ -69,6 +81,8 @@ Start from the Documentation map and read only the contract for the package or s
 - Keep implemented, integrated, locally accepted and fully qualified evidence distinct in GitHub. A checkpoint is not a release.
 - A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
 
+[word-budget]: # (472)
+
 <!-- BEGIN:turborepo-agent-rules -->
 
 # This is NOT the Turborepo you know
@@ -80,4 +94,4 @@ Read `docs/README.md` inside that installed package first, then read the relevan
 This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
 <!-- END:turborepo-agent-rules -->
 
-[word-budget]: # (1505)
+[word-budget]: # (276)

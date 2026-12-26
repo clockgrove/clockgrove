@@ -170,6 +170,17 @@ async function guesses(owner: NativeWorldOwner) {
   // In the live world it answers with the guess, goes there at its next decision, and is wrong.
   const { reply } = await talk(live, KEEPER, "ask", "Is it at the hollow?");
   expect(reply.text).toContain(`belief ${DISH} is-at ${HOLLOW} (active, confidence 3900)`);
+  // It names both beliefs it came from, one of them faded since and the other told, and no more.
+  const source = reply.grounding?.sources?.find(({ claim }) =>
+    claim.includes(`${DISH} is-at ${HOLLOW}`),
+  );
+  expect(source?.how).toEqual({
+    way: "guessed",
+    from: [
+      { text: `${DISH} relieves-hunger ${KEEPER}`, how: { way: "saw" } },
+      { text: `${HOLLOW} shelters ${KEEPER}`, how: { way: "told", tellerId: COMPANION } },
+    ],
+  });
   const at = START + 86_460_000n;
   const bounds = { maxInputs: 1024, maxEvents: 4096 };
   const advanced = await owner.submit(advanceCommand(owner.world, "next-day", at, null, bounds));

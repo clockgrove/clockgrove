@@ -1,10 +1,12 @@
 // test-tier: 0
 // test-seconds: 0.5
 // test-claim: A character that goes into a room of another place ends its walk and its talk, takes
-//   what it holds, and is nowhere until that place records it; a room no way leads to refuses it
+//   what it holds, as wet and tired as they were, and is nowhere until that place records it; a room
+//   no way leads to refuses it, and so does a lift several people hold up
 
 import type { EventId, ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import {
+  characterHolder,
   createWorldState,
   openExchanges,
   type PlaceDeparture,
@@ -32,6 +34,7 @@ it("sends a character that walks on into another place out of this one", async (
   const base = await spatialFixture([
     mover(GOER, [0n, 0n], { ...talker, ...holds(1) }),
     mover("lamp", [0n, 0n], holds(1, GOER)),
+    mover("beam", [0n, 0n], holds(1)),
     mover("stayer", [0n, 0n], talker),
   ]);
   const step = (
@@ -66,8 +69,26 @@ it("sends a character that walks on into another place out of this one", async (
     if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
     return outcome.result;
   };
+  /** Things that take water, each soaked. */
+  const soaked = (...ids: string[]) => ({
+    integratedAt: base.partition.state.simulationTime,
+    intervalMs: 60_000n,
+    fire: false,
+    covered: [],
+    water: [],
+    spilled: [],
+    fuels: ids.map((id) => ({ id, sealed: [], declared: true, unburnable: false })),
+    things: Object.fromEntries(
+      ids.map((id) => [id, { wetness: "soaked" as const, heat: "cold" as const }]),
+    ),
+  });
+  const tiredUntil = (base.partition.state.simulationTime + 5_000n) as SimTimeMs;
   const here = createWorldState({
     ...base.partition.state,
+    entities: base.partition.state.entities.map((entity) =>
+      entity.objectId === GOER ? { ...entity, tiredUntil } : entity,
+    ),
+    elements: soaked("lamp"),
     place: { placeId: "inside", first: true },
     exchanges: [{ actorId: GOER, personaId: "player", until: 60_000n as SimTimeMs }],
   });
@@ -100,8 +121,9 @@ it("sends a character that walks on into another place out of this one", async (
     "character.left",
     "place.departed",
   ]);
-  expect(left.state.entities.map(({ objectId }) => objectId)).toEqual(["stayer"]);
+  expect(left.state.entities.map(({ objectId }) => objectId)).toEqual(["beam", "stayer"]);
   expect(openExchanges(left.state)).toEqual([]);
+  expect(left.state.elements).toMatchObject({ fuels: [], things: {} });
 
   // The other place, which has a room of its own there, records them with what they hold.
   const departure = left.events.at(-1)!.payload as unknown as PlaceDeparture;
@@ -114,6 +136,7 @@ it("sends a character that walks on into another place out of this one", async (
       frame.frameId === GROUND ? [frame, { ...frame, frameId: YARD }] : [frame],
     ),
     entities: [],
+    elements: soaked(),
   });
   const crossing = { departureEventId, departedAt: here.simulationTime, departure };
   const came = done(step(there, "place.arrive", { departureEventId }, { crossing }));
@@ -127,9 +150,25 @@ it("sends a character that walks on into another place out of this one", async (
     [GOER, "yard", undefined],
     ["lamp", "yard", undefined],
   ]);
+  expect(came.state.elements).toEqual(soaked("lamp"));
+  const later = (came.state.simulationTime - here.simulationTime) as bigint;
+  expect(came.state.entities[0]!.tiredUntil).toBe(tiredUntil + later);
   // Told a second time, this place finds them already here and turns nobody away twice.
   const again = done(step(came.state, "place.arrive", { departureEventId }, { crossing }));
   expect(again.events).toMatchObject([
     { type: "place.refused", payload: { check: "place.already-here" } },
   ]);
+
+  // Nobody takes away what others are holding up.
+  const bearers = [GOER, "stayer" as ObjectId].map(characterHolder);
+  const lifting = createWorldState({
+    ...here,
+    lifts: [{ objectId: "beam" as ObjectId, people: 2, bearers, asked: [], up: true }],
+  });
+  const depart = { objectId: "beam", toSpaceId: "yard", reason: "To the yard." };
+  expect(step(here, "place.depart", depart, { otherRooms: [yard] }).ok).toBe(true);
+  expect(step(lifting, "place.depart", depart, { otherRooms: [yard] })).toMatchObject({
+    ok: false,
+    error: { path: "payload.objectId" },
+  });
 });

@@ -1,0 +1,2 @@
+event object.created 1
+reducer object.created 1

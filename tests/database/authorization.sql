@@ -104,6 +104,7 @@ CREATE TEMP TABLE attack_surface (
 );
 INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'member_feed_cursors', 'insert_update'),
+  ('clockgrove', 'owner_placements', 'insert_update'),
   ('clockgrove', 'tenants', 'dml'),
   ('clockgrove', 'tenant_principals', 'dml'),
   ('clockgrove', 'worlds', 'dml'),
@@ -114,6 +115,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'authority_decisions', 'journal_append'),
   ('clockgrove', 'events', 'journal_append'),
   ('clockgrove', 'cognitive_events', 'journal_append'),
+  ('clockgrove', 'cognitive_event_types', 'none'),
+  ('clockgrove', 'event_type_uses', 'none'),
   ('clockgrove', 'field_guide_operations', 'none'),
   ('clockgrove', 'perception_cursors', 'insert_update'),
   ('clockgrove', 'actor_beliefs', 'insert_update'),
@@ -197,6 +200,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_forgettings', 'none'),
   ('clockgrove', 'media_writings', 'none'),
   ('clockgrove', 'member_news', 'none'),
+  ('clockgrove', 'member_news_addresses', 'none'),
+  ('clockgrove', 'member_news_places', 'none'),
   ('clockgrove', 'member_news_signals', 'none'),
   ('clockgrove', 'media_forgotten_runs', 'none'),
   ('clockgrove', 'actor_activation_policies', 'participant'),
@@ -430,7 +435,7 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.member_feed_cursors', 'clockgrove.media_desk_items',
+        'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.media_desk_items',
         'clockgrove.media_desk_consents', 'clockgrove.media_desk_tickets'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
@@ -867,7 +872,7 @@ BEGIN
         EXECUTE format('UPDATE %s SET tenant_id = %L', target, foreign_tenant);
         GET DIAGNOSTICS affected = ROW_COUNT;
         IF target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.graph_edges',
-                      'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors')
+                      'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors', 'clockgrove.owner_placements')
            AND affected = 0 THEN
           RAISE EXCEPTION 'no world-principal row reachable' USING ERRCODE = 'insufficient_privilege';
         END IF;
@@ -937,7 +942,7 @@ BEGIN
       -- These tables have rows from the original fixture, but none from the hostile fixture.
       IF target IN ('clockgrove.actor_beliefs', 'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.graph_nodes',
                     'clockgrove.graph_edges', 'clockgrove.graph_evidence', 'clockgrove.rule_firings',
-                    'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors')
+                    'clockgrove.rule_pass_cursors', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements')
          AND context.tenant_id <> 'tenant-a' THEN
         expected := 0;
       ELSIF target IN ('clockgrove.graph_nodes', 'clockgrove.graph_edges') THEN
@@ -957,6 +962,8 @@ BEGIN
             EXECUTE format('UPDATE %s SET valid_to = valid_to', target);
           ELSIF target = 'clockgrove.member_feed_cursors' THEN
             EXECUTE format('UPDATE %s SET journal_position = journal_position', target);
+          ELSIF target = 'clockgrove.owner_placements' THEN
+            EXECUTE format('UPDATE %s SET seat = seat', target);
           ELSIF target = 'clockgrove.rule_firings' THEN
             EXECUTE format('UPDATE %s SET settled_at = settled_at', target);
           ELSE
@@ -966,7 +973,7 @@ BEGIN
           -- UPDATE of these tables is restricted to the world's system principal.
           IF affected <> (CASE WHEN target IN ('clockgrove.perception_cursors', 'clockgrove.actor_beliefs',
                                                'clockgrove.actor_relationships', 'clockgrove.graph_edges', 'clockgrove.consolidation_jobs',
-                                               'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors')
+                                               'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors', 'clockgrove.owner_placements')
                             THEN 0 ELSE expected END) THEN
             RAISE EXCEPTION 'blind UPDATE of % as % reached % rows, expected %',
               target, context::text, affected, expected;
@@ -1311,6 +1318,107 @@ BEGIN
 END;
 $$;
 COMMIT;
+
+-- What an act asks before its place (issue 2051): as the runtime role and under the asker's own row
+-- security, for the runtime role alone. Each call here is its own transaction, as the Worker sends it.
+-- `answers_world_acts` only marks that a database has the function: nobody runs it.
+DO $$
+DECLARE
+  asked record;
+  stranger text;
+BEGIN
+  FOR asked IN SELECT * FROM (VALUES
+    ('clockgrove.prepare_world_act(text,text,text,text,text,text,text,bytea,text,text,text,text[])'::regprocedure, 'clockgrove_runtime'),
+    ('clockgrove.answers_world_acts()'::regprocedure, NULL)
+  ) AS functions(signature, runs) LOOP
+    SELECT string_agg(rolname, ', ') INTO stranger FROM pg_roles
+     WHERE rolname LIKE 'clockgrove\_%' AND NOT rolsuper AND rolname <> 'clockgrove_migrator'
+       AND has_function_privilege(oid, asked.signature, 'EXECUTE') <> (rolname IS NOT DISTINCT FROM asked.runs);
+    IF stranger IS NOT NULL OR EXISTS (SELECT 1 FROM pg_proc, aclexplode(coalesce(proacl, acldefault('f', proowner))) AS acl
+         WHERE oid = asked.signature AND (acl.grantee = 0 OR prosecdef)) THEN
+      RAISE EXCEPTION '% runs for or as another role than %: %', asked.signature,
+        coalesce(asked.runs, 'its owner'), coalesce(stranger, 'PUBLIC or its owner');
+    END IF;
+  END LOOP;
+END;
+$$;
+CREATE TEMP TABLE act_answers (asked text, answer jsonb);
+INSERT INTO act_answers SELECT 'own', to_jsonb(a) FROM clockgrove.prepare_world_act(
+  'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL, NULL, 'asked', 'judge-own', '{}') a;
+DO $$
+BEGIN
+  IF coalesce(current_setting('app.tenant_id', true), '') || coalesce(current_setting('app.principal_id', true), '')
+       || coalesce(current_setting('app.privacy_ceiling', true), '') <> '' OR current_setting('application_name') = 'asked' THEN
+    RAISE EXCEPTION 'prepare_world_act left its caller installed after its own transaction';
+  END IF;
+END;
+$$;
+INSERT INTO act_answers
+SELECT asked, to_jsonb(a) FROM (VALUES
+  ('another tenant''s member', 'tenant-b', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL, 'command-a'),
+  ('nobody', 'tenant-a', 'world-a', 'timeline-a', 'space-a', NULL, 'identity-a', 'command-a', NULL, 'command-a'),
+  ('no tenant', NULL, 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', NULL, 'command-a'),
+  ('another tenant''s world', 'tenant-a', 'world-b', 'timeline-b', 'space-b', 'principal-a', 'identity-a', 'command-b', NULL, 'command-b'),
+  ('another''s identity', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-b', 'command-a', NULL, NULL),
+  ('a needed command', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-none', NULL, 'command-a'),
+  ('other bytes', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-a', '\x00'::bytea, NULL),
+  ('a judged act', 'tenant-a', 'world-a', 'timeline-a', 'space-a', 'principal-a', 'identity-a', 'command-none', NULL, NULL)
+) AS question(asked, t, w, tl, s, p, e, c, b, n)
+CROSS JOIN LATERAL clockgrove.prepare_world_act(t, w, tl, s, p, e, c, b, n, NULL,
+  CASE WHEN asked NOT IN ('a needed command', 'other bytes') THEN 'judge-' || asked END, NULL) a;
+-- The pack a caller is given is its own world's, whole or by kind, and a stranger is given none.
+INSERT INTO act_answers
+SELECT 'pack ' || p, to_jsonb(cardinality(a.resource_contents))
+  FROM (VALUES ('principal-a'), ('principal-b')) AS caller(p)
+ CROSS JOIN LATERAL clockgrove.prepare_world_act(
+   'tenant-a', 'world-a', 'timeline-a', 'space-a', p, NULL, 'command-none', NULL, NULL, NULL, NULL, '{}') a;
+BEGIN;
+SELECT pg_temp.act_as('tenant-a', 'principal-a');
+DO $$
+DECLARE
+  resources bigint := (SELECT count(*) FROM clockgrove_birth.pack_installations
+    JOIN clockgrove_birth.pack_artifact_resources USING (tenant_id, pack_id, pack_version) WHERE world_id = 'world-a');
+BEGIN
+  PERFORM clockgrove.settle_space_usage('tenant-a', 'world-a', 'timeline-a', 'space-a', 'personal_details', 'judge-a judged act', 0, 0, 0);
+  IF resources = 0 OR (SELECT jsonb_object_agg(asked, answer) FROM act_answers WHERE asked LIKE 'pack %')
+       IS DISTINCT FROM jsonb_build_object('pack principal-a', resources, 'pack principal-b', NULL) THEN
+    RAISE EXCEPTION 'prepare_world_act gave a pack to a stranger, or not all of it to its world';
+  END IF;
+END;
+$$;
+COMMIT;
+DO $$
+DECLARE
+  seen record;
+  own jsonb := (SELECT jsonb_strip_nulls(answer) FROM act_answers WHERE asked = 'own');
+  -- What an act without an answer of its own is told: its place, and never another's receipt.
+  undecided jsonb := (SELECT jsonb_strip_nulls(answer) - 'routing_epoch' - 'revision' FROM act_answers WHERE asked = 'other bytes');
+  bytes jsonb := to_jsonb(convert_to('command-a', 'UTF8'));
+BEGIN
+  IF own->>'standing' !~ '^[0-9a-f]{64}$' OR own - 'standing' - 'result' - 'attribution' <> jsonb_build_object(
+       'tenant_member', true, 'status', 'committed', 'command_bytes', bytes) THEN
+    RAISE EXCEPTION 'prepare_world_act did not answer the caller''s own decided act alone: %', own;
+  END IF;
+  IF undecided IS DISTINCT FROM jsonb_build_object('tenant_member', true, 'standing', own->'standing',
+       'ready', true, 'mode', 'active', 'timeline_kind', 'live',
+       'partition_id', 'partition-a', 'space_id', 'space-a', 'stream_id', 'stream-a') THEN
+    RAISE EXCEPTION 'prepare_world_act did not place the caller''s own act: %', undecided;
+  END IF;
+  FOR seen IN SELECT asked, jsonb_strip_nulls(answer) - 'routing_epoch' - 'revision' AS answer
+                FROM act_answers WHERE asked NOT IN ('own', 'other bytes') AND asked NOT LIKE 'pack %' LOOP
+    IF seen.answer IS DISTINCT FROM (CASE seen.asked
+         WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active"}'::jsonb
+         WHEN 'another''s identity' THEN own - 'standing'
+         WHEN 'a judged act' THEN undecided || jsonb_build_object('admission',
+           jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a'))
+         WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
+         ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN
+      RAISE EXCEPTION 'prepare_world_act told % more than row security does: %', seen.asked, seen.answer;
+    END IF;
+  END LOOP;
+END;
+$$;
+DROP TABLE act_answers;
 
 -- Clock policy inherits the physical state's forced tenant RLS and exact privileges. The trusted
 -- ready-scope resolver is deliberately unavailable to all external identity and read-only roles.

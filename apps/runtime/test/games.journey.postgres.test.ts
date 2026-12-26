@@ -1,7 +1,8 @@
 // test-tier: 1
 // test-seconds: 50
 // test-claim: In one town a game is won, one lost, one given up and one agreed to end, two at once
-//  apart; a grower remembers an ending, a score carries over, and only a private world stops.
+//  apart; a grower remembers an ending, a score carries over, only a private world stops, and a
+//  client's claim of a test of skill comes to the same in a town and in a private world.
 // test-reason: An ending is one fact from the guest's act through the database to a character's memory.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -96,6 +97,28 @@ const GAMES = [
     start: { on: "event", type: "ClockPolicyChanged" },
     endings: [ending("noon", { is: "elapsed", ms: 1000 * HOUR }, "neither")],
   },
+  {
+    id: "climb",
+    name: "Climb",
+    about: "Up the steep side.",
+    players: { min: 1, max: 2 },
+    start: { on: "players" },
+    score: {
+      name: "Style",
+      points: [{ id: "clean", worth: 2, when: { is: "tried", test: "climb", result: "good" } }],
+    },
+    tests: [
+      {
+        id: "climb",
+        act: { kind: "moved", spaceId: HILL },
+        does: "Climb the hill.",
+        good: { happens: true, words: "Up in one go." },
+        fair: { happens: true, words: "Up at last." },
+        poor: { happens: false, words: "You slip back." },
+      },
+    ],
+    endings: [ending("up", at(HILL), "win")],
+  },
 ];
 
 /** Wickerfold with a hill and `GAMES`, written under `directory`. */
@@ -142,7 +165,17 @@ async function gamesPack(directory: string) {
 }
 
 const same = { status: "replayed", matchesLive: true };
-const KNOWS = "I heard how it ended.";
+/** A model that words the race's ending from the memory that holds it. */
+function answer(_asked: string, prompt: string) {
+  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
+  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
+    untrusted: { key?: string; text: string }[];
+  };
+  const source = untrusted.find(({ key, text }) => key && text.includes(HILLTOP))?.key;
+  return source === undefined
+    ? { reply: [{ text: "What race?" }], command: null }
+    : { reply: [{ text: HILLTOP, source }], command: null };
+}
 type Guest = { readonly token: string; readonly personaId: string };
 
 /** Serves the town of `gamesPack` for `play`, with what its guests do there. */
@@ -152,10 +185,7 @@ async function town(
 ) {
   const directory = await mkdtemp(path.join(tmpdir(), "games-"));
   finished(() => rm(directory, { recursive: true, force: true }));
-  const model = await growersModel(
-    (_asked, prompt) => ({ reply: prompt.includes(HILLTOP) ? KNOWS : "What race?", command: null }),
-    finished,
-  );
+  const model = await growersModel(answer, finished);
   const workerScript = bundleLocalWorker(directory);
   const pack = await gamesPack(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -175,6 +205,31 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
   const games = async (who: Guest) => (await call("shared_games", { token: who.token })).value;
   const go = async (who: Guest, exit: string) =>
     (await call("shared_go", { token: who.token, exit })).value.outcome;
+  /** Climbs the hill, poorly and then well, by the client's own word: each answer, and what is kept. */
+  const climbed = async (who: Guest) => {
+    expect(await act(who, "game-start", { game: "climb" })).toBe("committed");
+    const { id: gameId, tests } = (await games(who)).playing.at(-1);
+    const answers: unknown[] = [];
+    for (const result of ["poor", "good"]) {
+      const args = { token: who.token, gameId, result, act: "go", exit: "hill" };
+      const { outcome, look } = (await call("shared_try", args)).value;
+      answers.push([outcome, look.place.id]);
+    }
+    await go(who, "back");
+    const { worldId } = await guestScope(world.origin, who.token);
+    const kept = await sql(`SELECT json_agg(payload->'fact' ORDER BY partition_sequence)
+          FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,gameId}'='${gameId}'
+          AND payload#>>'{fact,personaId}'='${who.personaId}'`);
+    const facts = JSON.parse(kept).map(
+      ({
+        principalId: _p,
+        worldMembershipId: _m,
+        personaId: _i,
+        ...fact
+      }: Record<string, unknown>) => fact,
+    );
+    return { tests, answers, facts };
+  };
   const say = async (who: Guest) =>
     (await call("shared_say", { token: who.token, text: "Well played." })).value.outcome;
   const perceived = async (who: Guest): Promise<string[]> =>
@@ -212,6 +267,7 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     games,
     go,
     say,
+    climbed,
     perceived,
     played,
   };
@@ -306,7 +362,16 @@ it.concurrent(
           AND c.actor_id='wick.bettany' AND e.payload->'fact'->>'says'='${HILLTOP}'`);
       await expect.poll(remembered, { timeout: 30_000, interval: 200 }).toBe("1");
       const asked = { token: c.token, personId: "wick.bettany", text: "How did the race go?" };
-      expect((await call("shared_talk", asked)).value.outcome.reply.text).toBe(KNOWS);
+      expect((await call("shared_talk", asked)).value.outcome.reply).toMatchObject({
+        text: `${HILLTOP} I heard it and did not see who it was.`,
+        sources: [
+          {
+            claim: HILLTOP,
+            words: "I heard it and did not see who it was",
+            how: { way: "heard", unknownWho: true },
+          },
+        ],
+      });
 
       // Given up, and then agreed: the second race of the first two closes their season.
       expect(await act(d, "game-give-up", { gameId: "game-3" })).toBe("committed");
@@ -364,8 +429,12 @@ it.concurrent(
     timeout: 300_000,
   },
   ({ expect, onTestFinished }) =>
-    town(onTestFinished, async ({ world, post, call, join, games, played }) => {
+    town(onTestFinished, async ({ world, post, call, join, games, climbed, played }) => {
       const early = await join();
+      const inTown = await climbed(early);
+      const apart = (await call("start_world", {})).value;
+      await call("shared_join", { token: apart.token });
+      expect(await climbed(apart)).toEqual(inTown);
       const scope = await guestScope(world.origin, early.token);
       // Its owner starts the town's clock, which a private world then follows.
       const commandId = crypto.randomUUID();
@@ -396,6 +465,19 @@ it.concurrent(
       ]);
       const mine = (await call("start_world", {})).value;
       await call("shared_join", { token: mine.token });
+      const tried = { action: "game-try", gameId: "game-2", test: "climb", source: "client" };
+      expect(inTown).toMatchObject({
+        tests: [{ id: "climb", does: "Climb the hill." }],
+        answers: [
+          [{ status: "committed", text: "You slip back.", skill: { happens: false } }, GREEN],
+          [{ status: "committed", text: "Up in one go.", skill: { happens: true } }, HILL],
+        ],
+        facts: [
+          { ...tried, result: "poor", happens: false },
+          { ...tried, result: "good", happens: true },
+          { action: "game-points", points: "clean", worth: 2 },
+        ],
+      });
       const paused = expect.stringContaining('["running", ["boolean", false]]');
       const stopped = { status: "refused", code: "world-over" };
       expect(await played(mine)).toMatchObject(["watered", "game-1", paused, stopped, same]);

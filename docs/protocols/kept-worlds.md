@@ -8,15 +8,28 @@ Code: `packages/application/src/world-start.ts`, `packages/persistence/src/postg
 ## Birth
 
 `preparePackBirth` takes a seeded pack once. `startWorld` then bears a world in one transaction, for a
-case ID the caller names. It has the first state and events `provisionWorld` gives that pack, under
-IDs of its own, which derive from the tenant and the case (`renameBirth`). Only the IDs the genesis
-minted are replaced, never text of the pack that looks like one. The same case answers with
-the same world; with another person or pack it is refused.
+case ID the caller names. Without an opening it has the first state and events `provisionWorld`
+gives that pack. Each world has IDs of its own, derived from the tenant and case (`renameBirth`).
+The replacement set includes genesis IDs and generated schedule IDs still present at arrival.
+The same case answers with the same world. Another person or pack is refused.
 
 A birth takes 13 round trips, whatever the pack's size and whether or not it has private cognition.
 The first birth of a pack version takes two more, to store the pack's resources, birth state and
 birth graph (`clockgrove_birth.pack_births`). Every world of that version shares them.
 `node scripts/measure-births.mjs [births] [pack]` measures time and bytes.
+
+For a pack declaring an opening run, install the checked directory with its private
+`opening-run.json`. Changing the seed requires a new build. Installation verifies the
+record against the seeded bundle and retains its canonical text in the immutable pack
+artifact alongside the declarations. The town still seeds at genesis. Only the town birth
+reader loads this history for private starts. The authoring catalog excludes it.
+
+For a private start, verify the stored seed projection first. With an opening, use its
+final physical state, remaining schedule queue and random streams for both the live
+partition and the shared replay baseline. Birth events and the initial graph describe
+arrival time. The pack clock keeps its original epoch. Only generated identities are
+renamed. Scripted cognition still comes from the original seed resources. The opening's
+events stay in the shared record, outside the visitor's partition journal.
 
 Two things are not made at birth:
 

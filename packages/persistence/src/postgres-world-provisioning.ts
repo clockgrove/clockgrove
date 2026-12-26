@@ -125,6 +125,7 @@ function sectionName(value: string): BirthSectionName {
   if (
     value === "environment" ||
     value === "ecology" ||
+    value === "elements" ||
     value === "wellbeing" ||
     value === "lifecycle" ||
     value === "processes" ||
@@ -659,7 +660,12 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       [...pack, json(birth.seedRefs)],
     );
     return {
-      birth: { ...birth, seedProjectionHash: text(header, "seed_projection_hash") },
+      birth: {
+        ...birth,
+        // The starter's choice of clock is the world's own, not its pack's.
+        clockPolicy: node(header, "clock_policy"),
+        seedProjectionHash: text(header, "seed_projection_hash"),
+      },
       seedResources: resources.rows.map(seedResource),
       ...(await this.placesPolicy(tenantId, header)),
     };

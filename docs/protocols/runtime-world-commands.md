@@ -4,6 +4,8 @@
 to the SpaceDO of the addressed [place](places.md). PostgreSQL owns commit authority.
 Native memory and SQLite hold only recoverable projection state.
 
+[word-budget]: # (35)
+
 ## Request
 
 Send a Bearer session credential and a strict JSON envelope:
@@ -19,6 +21,8 @@ Target the outer world scope. Unknown fields and `trusted:` command IDs are refu
 Caller attribution and context confer no authority. Only authorized proposals speak
 as the conversation's actor: `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes and [visitor-bound trades](../../packages/domain/docs/trades.md#visitor-offers) are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
+
+[word-budget]: # (101)
 
 ## Route names and epochs
 
@@ -41,6 +45,8 @@ vectors pin the derivation. Full policy: [runtime runbook](../runbooks/runtime.m
   command or catch-up. The bump must wake every ready partition or record the maintainer's
   acceptance of that stall.
 
+[word-budget]: # (179)
+
 ## Rule controls
 
 `DisableRule` and `EnableRule` accept `{ schemaVersion: 1, ruleId? }` in the same command envelope.
@@ -57,16 +63,18 @@ For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology
 pass its declared `controls[measure]` rule ID. The switch neither changes the envelope nor repairs
 an out-of-envelope measurement, which stays reportable.
 
+[word-budget]: # (132)
+
 ## Timeline clock controls
 
-These command types use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
+These use the same `CommandEnvelope` transport, encoded with `encodeCanonicalNode`
 (bigints included):
 
 | Command type | Payload |
 | --- | --- |
 | `PauseWorld` | `{ schemaVersion: 1 }` |
 | `ResumeWorld` | `{ schemaVersion: 1 }` |
-| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs, forkPauseBoundMs? }` |
+| `SetClockPolicy` | `{ schemaVersion: 1, simulationMillisecondsPerWallMillisecond, catchUpCapMs, forkPauseBoundMs?, slowestSpeedPercent? }` |
 
 | Field | Range |
 | --- | --- |
@@ -80,8 +88,8 @@ as physical commands. They need committed world participation and `runtime:world
 `runtime:world-command` alone is refused `runtime-grant-missing`.
 
 The policy (`TimelineClockPolicy`) has `schemaVersion`, `version`, `running`, `simulationAnchor`,
-`wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs` and
-optional `forkPauseBoundMs`. Anchors and cap are bigint milliseconds. While running, the earned
+`wallAnchor` (server Unix time), `simulationMillisecondsPerWallMillisecond`, `catchUpCapMs`,
+optional `forkPauseBoundMs`, `slowestSpeedPercent`, `pace` and `slowed` ([slowed places](#a-place-that-cant-keep-up)), `time` and `wait` ([time with play](time-with-play.md)). Anchors and cap are bigint milliseconds. While running, the earned
 target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsPerWallMillisecond`.
 
 - A ready world starts paused, with the speed of its `GenesisClockPolicy` and a cap of 86,400,000
@@ -97,10 +105,10 @@ target is `simulationAnchor + max(0, now - wallAnchor) * simulationMillisecondsP
 - A paused policy admits nothing. Viewer presence never changes speed.
 
 `ResumeWorld` changes the clock's running state; it is not the continuation-resume operation, which
-runs another chunk of an accepted command.
+runs an accepted command's next chunk.
 
 Clock commands atomically commit a receipt, authority decision, `ClockPolicyChanged` event and the
-new policy. They leave the world hash, kernel revision, schedule queue and random state unchanged. An
+new policy. World hash, kernel revision, schedule queue and random state are unchanged. An
 exact retry returns the stored result. The policy version fences autonomous commits, so a superseded
 version cannot commit. Corrupt stored policy is `durable_state_corrupt`.
 
@@ -108,6 +116,32 @@ Autonomous advance needs no live client session. It acts as the world's system p
 `system:world:<worldId>`, created with the world and never a member, with no roles, grants or
 persona. Its commands keep the `clockgrove:due-work` effective actor. A successful resume reconciles
 the SpaceDO alarm.
+
+[word-budget]: # (439)
+
+### A place that can't keep up
+
+A place whose earliest due work, or oldest waiting act, is more than 2 s late, and still is 2 s
+later, runs its own time slower than the world's clock
+(`apps/runtime/src/place-pace.ts`); an act that meets more than 8 due steps slows it at once. Each step
+halves the speed, down to the policy's `slowestSpeedPercent` (1 to 100, default 10; 100 never slows).
+Its time goes on from where its work has reached, so nothing is skipped. After each 5 s of keeping up the speed
+doubles; then it runs at 125% until it meets the world's clock. Work a minute late is
+a gap, left to [durable catch-up](../runbooks/runtime.md#durable-sleeping-world-catch-up).
+
+The world's system principal records each change as `SetPlaceSpeed`, which no transport accepts: a
+`ClockPolicyChanged` event with the whole policy, so replay reads it. The policy's `pace`
+(`speedPercent`, `simulationAnchor`, `wallAnchor`) is the place's own line; earned time is the lesser
+of it and the clock's. `slowed` counts the spells. Where [time moves with play](time-with-play.md) a place never slows. Each place has its own owner and policy, so
+none slows another, and an act arriving from elsewhere is recorded at the place's own time.
+
+Everyone in the place perceives the change, whatever they can see or hear. A look carries
+`pace: { speedPercent, says }` and `WorldStatus.clock` `placeSpeedPercent`, while it isn't 100.
+
+Waiting acts start before waiting clock work, in the order they came. At the slowest speed, for as
+long as it is still behind, new acts are refused `503 place_overloaded`; clock and rule controls are not.
+
+[word-budget]: # (263)
 
 ### Client commands run at earned time
 
@@ -135,6 +169,8 @@ plant growth integrated to earned time, never written.
 refused `unknown-command-version`. `world.advance`'s optional `lazy: true` skips
 integrating actors and plants.
 
+[word-budget]: # (236)
+
 ## Authority and readiness
 
 | Command | Grant |
@@ -160,6 +196,8 @@ Why cites `object.settled`, recording the authenticated persona or, absent one, 
 Tenant nonmembers receive no world data or readiness. Until ready, members receive
 `409 {"error":"world_not_ready"}`.
 
+[word-budget]: # (151)
+
 ### Who is asking, remembered
 
 An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) remembers who is asking in
@@ -169,12 +207,27 @@ databases, issuer settings and keys, and token. An entry lives until the earlier
 expiry and 30 seconds; an isolate keeps at most 1,000. A provider refusing every token remembers
 nothing.
 
-Each act's `prepare` reads the caller's `clockgrove.caller_membership_stamp`: the scope's
+Each act reads the caller's `clockgrove.caller_membership_stamp`: the scope's
 membership (on a branch, the live one its fork inherits), timeline, readiness, identity link,
 principal and workspace membership, each row with its `xmin`, so a stamp never comes back. Facts
 serve only the same stamp; otherwise the act resolves afresh and maps a remembered identity again,
 so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
 runs. Refusals are never remembered; a check that cannot be made refuses, as before.
+
+[word-budget]: # (161)
+
+### What an act asks first
+
+Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
+order: non-member, stored answer, not ready, authorization, mode. A stored answer is read without the
+questions after it. A refund's call also reads its grant's receipt. A visitor's text adds what its
+screening needs, used only once the caller is authorized: the pack's own values for a sensitive-looking
+detail, and the [judge's](personal-details.md) world and admission, released if the act is refused first.
+What the judge records waits until the act is answered. Only a place not found, or a branch's before its
+first write, is looked up again. A call that fails refuses the act; only a database not yet upgraded to
+have the function is asked question by question.
+
+[word-budget]: # (129)
 
 ## Result and retry identity
 
@@ -197,6 +250,7 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |
 | 500 | `world_command_failed` (+ cause, to an operator) | Server failure; commit outcome may be unknown |
 | 503 | `owner_unavailable`, `database_unavailable` | Owner or PostgreSQL unreachable; commit outcome may be unknown |
+| 503 | `place_overloaded` (+ `retryAfterSeconds`) | [Too far behind](#a-place-that-cant-keep-up) at its slowest speed; nothing ran |
 | 503 | `owner_mailbox_full` (+ `retryAfterSeconds`) | Owner mailbox full; nothing ran |
 | 503 | `owner_mailbox_expired` (+ `retryAfterSeconds`) | Deadline passed while waiting; nothing ran |
 | 503 | `owner_mailbox_timeout` (+ `retryAfterSeconds`) | Deadline passed after the command started; it may still commit |
@@ -213,10 +267,12 @@ unknown space gets the same denial as for a known one.
 
 A success follows the PostgreSQL commit of receipt, authority decision, events, partition state and
 schedule changes. Receipt identity includes the command and both epoch preconditions. The SpaceDO
-runs admitted work through one FIFO mailbox
+runs admitted work through one mailbox
 ([physical owner mailbox](../runbooks/runtime.md#physical-owner-mailbox)); PostgreSQL assigns
 canonical order at commit. Each persistence invocation owns one PostgreSQL connection and releases it
 on success, failure and cancellation.
+
+[word-budget]: # (454)
 
 ## Autonomous alarm bounds
 
@@ -252,6 +308,8 @@ bounds and fences. The per-partition link is updated in place. Scheduled reconci
 accepted runs even after native retries are exhausted
 ([durable catch-up](../runbooks/runtime.md#durable-sleeping-world-catch-up)).
 
+[word-budget]: # (284)
+
 ## Continuation and recovery
 
 Committed `value.complete: false` can require further chunks. Only trusted owners resume with
@@ -259,6 +317,8 @@ application-minted chunk IDs. Clients cannot supply IDs or continuation state.
 
 After restart or local-storage loss, the journal restores partition state, schedules and random
 state. Hash mismatches halt recovery with a server integrity failure.
+
+[word-budget]: # (49)
 
 ## Local qualification
 
@@ -283,4 +343,4 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (2372)
+[word-budget]: # (173)

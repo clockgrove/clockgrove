@@ -1,0 +1,2 @@
+event order.arrived 1
+reducer order.arrived 1

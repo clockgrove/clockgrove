@@ -738,6 +738,8 @@ export interface Elsewhere {
   readonly holds: (objectId: string) => boolean;
   /** Whether a record outside the part names this id anywhere in it. */
   readonly names: (objectId: string) => boolean;
+  /** Whether two different players have ever been in the whole world. */
+  readonly shared: boolean;
   /** Whether an individual outside the part has this name. */
   readonly individual: (name: string) => boolean;
 }
@@ -745,6 +747,7 @@ export const NOTHING_ELSEWHERE: Elsewhere = Object.freeze({
   things: 0,
   assetBindings: 0,
   made: 0,
+  shared: false,
   holds: () => false,
   names: () => false,
   individual: () => false,

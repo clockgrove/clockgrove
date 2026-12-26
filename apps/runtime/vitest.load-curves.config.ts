@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
+import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
+
+writeSourceLists();
 
 // `pnpm run qualify:wave3:load-curves` (scripts/ci/qualify-wave3-load-curves.mjs): the Wave 3 load
 // curves, alone on the host, so no other suite shares the CPU or PostgreSQL while they are measured.

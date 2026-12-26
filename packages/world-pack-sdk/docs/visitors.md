@@ -142,6 +142,45 @@ nonblank, and extra fields are refused. Guests read the edition through the `gaz
 tool on the world's `/mcp` ([gazette protocol](../../../docs/protocols/gazette.md)).
 Without the field, the edition uses a plain default built from the world's name.
 
+## Act lengths and what rouses a player
+
+These matter in a world whose time moves with play
+([time that moves with play](../../../docs/protocols/time-with-play.md)), and nowhere else.
+
+```json
+{
+  "actLengths": { "plot-water": 120000, "move": 30000 },
+  "rousing": [
+    {
+      "event": "weather.changed",
+      "text": "Rain wakes you.",
+      "when": { "rainIntensity": 10000 }
+    }
+  ]
+}
+```
+
+`actLengths` changes how long a kind of act takes, in milliseconds of the world's time, from 0 to a
+day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 marks: the event that
+ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
+holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
+[orders](../../kernel/docs/orders.md), sounds, showing, listening, touching, looking closely or a game's acts, which never take time.
+
+### Stepping out
+
+`steppedOutBody` selects what happens to a player’s body while they are away.
+
+- `"live"` (default) keeps the body in play with its current instructions.
+- `"out"` removes the body from its room and ends its instructions. It cannot act, perceive
+  or be targeted. It lets go of lifts and drops things in place unless another body using
+  the same persona still holds them there. It returns to that room empty-handed.
+- `"follow"` follows the other player named at departure through ordinary exits, subject to
+  the follower’s own permissions. If no other player in the room is named, the body stays
+  live. Rousing events leave automatic following in force. Returning ends this order and
+  keeps the room reached.
+
+Stepping out never gives permission to skip time.
+
 ## Darkness and discovery
 
 Set `dark: true` on a space to block sight without a burning light. Its optional
@@ -303,7 +342,7 @@ holds depends on its hands, its strength and each thing's mass and size, read fr
 [plain facts](facts.md). Omit it and visitors carry as before. Any other value refuses with
 `INVALID_POLICY` at `.carrying`.
 
-An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
+An exit may add `way: {width?, bears?, climb?, high?, steady?, minutes?}`:
 
 - `width` is `tight`, `ordinary` (the default) or `wide`.
 - `bears` is the positive integer grams the way takes.
@@ -311,6 +350,8 @@ An exit may add `way: {width?, bears?, climb?, high?, steady?}`:
 - `high: true` marks a way out of one person's reach. It takes a leg up from someone there.
 - `steady: true` marks a way that will not hold still for one person, such as a loose ladder.
   Someone must steady it.
+- `minutes` is how many world minutes, 1 to 10,080, the way takes a character sent through it with an
+  [order](../../kernel/docs/orders.md); five when omitted. A player's own move is unchanged.
 
 `high` and `steady` apply in any shared game ([together](../../kernel/docs/together.md)),
 whether or not it carries. The space a `high` or `steady` way leaves must have another way out,
@@ -349,7 +390,7 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 - `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
 - `keeps`: things it never gives up when asked.
-- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give` and `use`. Without it, it
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach` and `lift`. Without it, it
   declines them all.
 
 `wants` and `keeps` name listed entities or mobility archetypes.
@@ -436,6 +477,7 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
   `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
+- `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
 A condition, at most 128 in a game, is one of:
@@ -450,8 +492,21 @@ A condition, at most 128 in a game, is one of:
 | `player-holds` | `thing` | the player has it in hand |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
+| `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
 | `all`, `any` | `of`, a list | every one, or some one, holds |
 | `not` | `of`, one | it does not hold |
+
+### Tests of skill in a game
+
+Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
+[tests of skill](#tests-of-skill), and each result is `{happens, words}`: that is all
+[a claim](../../domain/docs/games.md#tests-of-skill) can cause, with the points that name it as `tried`.
+
+- `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed below, and no two
+  tests cover the same act.
+- The game must start `{on: "players"}`, and its score has no `carry`.
+- `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
+  player whose client runs no test can finish.
 
 ## Single-player game
 
@@ -731,7 +786,7 @@ Faults refuse the pack with `INVALID_POLICY` at the field.
 
 ### Know-how
 
-People grow by what they learn, never by levels. An ordinary game can list 1
+People grow by what they learn, never by levels. A world or an ordinary game can list 1
 to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
 characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
 use of a thing that only someone with this know-how can perform. The pack's
@@ -739,7 +794,8 @@ use of a thing that only someone with this know-how can perform. The pack's
 at all. A use two kinds open takes both, and a referee's mark takes what a
 strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
 optional `workedOutBy` is an event, written like a point's `when`, that teaches
-it to whoever does it.
+it to whoever does it; in a living world it is a use. Optional `knownBy` lists the characters who
+know it when a living world begins. [People](../../domain/docs/people.md) says how it is taught there.
 
 ```json
 {
@@ -757,6 +813,10 @@ attribute or know-how can be bought: a purchase grants only a thing
 ([usage events](../../../docs/protocols/usage.md#purchase-grants)).
 
 ### Tiredness
+
+A living world takes `"tiredness": { "limit": 3, "restMs": 3600000 }`. Each act of work needs
+`restMs` more [world milliseconds](../../../docs/world-and-play.md#time) of rest, at most a week, and
+none may bring anyone past `limit` acts ([people](../../domain/docs/people.md#tiredness)).
 
 An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
 limit from 1 to 8, and optional `warm`, a list of places of this policy where

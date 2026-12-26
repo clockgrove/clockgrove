@@ -5,6 +5,8 @@ The package root exports `createComponentRegistry`, `createDefinitionRegistry`,
 schemas and state types, and the registry and definition types. Field and codec contracts are in
 [component composition](component-composition.md) and the [component catalog](component-catalog.md).
 
+[word-budget]: # (40)
+
 ## Initial registry
 
 `createInitialComponentRegistry()` registers all thirteen catalog descriptors at version 1. It keeps
@@ -18,6 +20,8 @@ recursively pinned traits, whole-component instance replacements, then timeline 
 Two traits writing one component must write identical versioned values, or a declared resolution
 must name the writer. No reference floats to a latest version; there is no JSON Patch and no
 implicit migration. Bigints cross codecs as canonical decimal text.
+
+[word-budget]: # (121)
 
 ## World adapter
 
@@ -55,4 +59,4 @@ Pack build and migrations belong to the world-pack SDK
 simulator ([genesis](../../simulator/docs/genesis.md)). Movement and lifecycle are kernel systems
 ([spatial movement](../../kernel/docs/spatial-movement.md), [lifecycle](../../kernel/docs/lifecycle.md)).
 
-[word-budget]: # (470)
+[word-budget]: # (309)

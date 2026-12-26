@@ -1,3 +1,5 @@
+// package-export: *
+
 import type { EventId, ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import type { AuthoredAssetBinding } from "./changesets/entity.js";
@@ -8,8 +10,11 @@ import type {
   EcologyState,
   EcologyWaterState,
 } from "./ecology/ecology.js";
+import type { ThingElements, WorldElements } from "./elements.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { LifecycleEntry } from "./lifecycle/lifecycle.js";
+import { orderThings, underWay } from "./orders.js";
+import { openLifts } from "./people.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import type { SurfaceCarried } from "./surface.js";
@@ -246,10 +251,13 @@ export function splitIntoPlaces(
       selectedAction?.thingId,
       useCondition?.lead,
     ]);
+  // What holds a building up stands with it.
+  for (const { id, restsOn, joinedTo } of state.structure ?? [])
+    placeNamedBy(`state.structure[${id}]`, [id, restsOn, joinedTo]);
   for (const { frameId, parentFrameId } of state.spatialFrames)
     if (parentFrameId !== undefined && frame(frameId) !== frame(parentFrameId))
       fail(`state.spatialFrames[${frameId}].parentFrameId`, "spans two places");
-  if (state.commons || state.games || state.exchanges)
+  if (state.commons || state.games || state.exchanges || state.orders || state.visitors)
     fail("state", "a world is divided before anyone has played in it");
 
   return places.map((declaration, index) => {
@@ -265,7 +273,8 @@ export function splitIntoPlaces(
     const byThing = ({ objectId }: { readonly objectId: string }) => thing(objectId);
     const entries = state.lifecycle && here(state.lifecycle.entries, byThing);
     const lineage = state.lifecycle?.lineage;
-    const { ecology, surfaces, wellbeing } = state;
+    const { ecology, elements, surfaces, wellbeing } = state;
+    const inSpace = (id: string) => placeOf.get(`space:${id}`);
     const own: WorldState = {
       ...state,
       place: Object.freeze({
@@ -282,7 +291,7 @@ export function splitIntoPlaces(
       ),
       ...held("plots", ({ plotId }: { plotId: string }) => plots.get(plotId)),
       ...held("claims", ({ place, id }: { place: string; id: string }) =>
-        place === "plot" ? plots.get(id) : placeOf.get(`space:${id}`),
+        place === "plot" ? plots.get(id) : place === "thing" ? thing(id) : inSpace(id),
       ),
       ...held("trades", (trade) => placeNamedBy("state.trades", trade)),
       ...held("promises", (promise) => placeNamedBy("state.promises", promise)),
@@ -291,12 +300,26 @@ export function splitIntoPlaces(
       ...held("structuralRelationships", (relation) =>
         placeNamedBy("state.structuralRelationships", relation),
       ),
+      ...held("lifts", byThing),
+      ...held("structure", ({ id }: { id: string }) => thing(id)),
       ...held("assetBindings", ({ subjectId }: { subjectId: string }) => thing(subjectId)),
       ...(wellbeing && { wellbeing: { ...wellbeing, entries: here(wellbeing.entries, byThing) } }),
       ...(surfaces && {
         surfaces: {
           zones: here(surfaces.zones, ({ zoneId }) => zones.get(zoneId)),
           carried: here(surfaces.carried, byThing),
+        },
+      }),
+      ...(elements && {
+        elements: {
+          ...elements,
+          fuels: here(elements.fuels, ({ id }) => thing(id)).sort(byFuel),
+          things: Object.fromEntries(
+            here(Object.entries(elements.things), ([id]) => thing(id)),
+          ) as WorldElements["things"],
+          covered: here(elements.covered, inSpace),
+          water: here(elements.water, ([id]) => inSpace(id)),
+          spilled: here(elements.spilled, ({ spaceId }) => inSpace(spaceId)),
         },
       }),
       ...(ecology && {
@@ -318,15 +341,17 @@ export function splitIntoPlaces(
         },
       }),
     };
-    if (own.spatialRegions?.length === 0)
-      delete (own as { spatialRegions?: unknown }).spatialRegions;
-    if (own.anchorGraphs?.length === 0) delete (own as { anchorGraphs?: unknown }).anchorGraphs;
+    for (const key of ["spatialRegions", "anchorGraphs", "lifts", "structure"] as const)
+      if (own[key]?.length === 0) delete (own as Partial<Record<typeof key, unknown>>)[key];
     return { declaration, state: own };
   });
 }
 
 const byId = (left: { readonly objectId: string }, right: { readonly objectId: string }): number =>
   compare(left.objectId, right.objectId);
+
+const byFuel = (left: { readonly id: string }, right: { readonly id: string }): number =>
+  compare(left.id, right.id);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
@@ -337,9 +362,16 @@ export interface PlaceCargo {
   readonly plants?: readonly EcologyPlantState[];
   readonly waterHolders?: readonly EcologyWaterState[];
   readonly carried?: readonly SurfaceCarried[];
+  /** What the pack says of what they are made of, and how wet, hot or full each is. */
+  readonly elements?: readonly PlaceCargoElement[];
   readonly assetBindings?: readonly AuthoredAssetBinding[];
   /** When each living actor was next to decide. */
   readonly decisions?: readonly { readonly objectId: ObjectId; readonly dueAt: SimTimeMs }[];
+}
+
+export interface PlaceCargoElement {
+  readonly fuel: WorldElements["fuels"][number];
+  readonly state: ThingElements;
 }
 
 export interface PlaceDeparture {
@@ -416,6 +448,10 @@ export function heldInPlace(
     ["promise", state.promises],
     ["encounter", state.confrontations?.filter(({ phase }) => phase !== "win" && phase !== "lose")],
     ["relationship", state.structuralRelationships],
+    ["order", state.orders?.filter(underWay).map(orderThings)],
+    ["lift", openLifts(state).filter(({ up }) => up)],
+    ["claim", state.claims?.filter(({ place }) => place === "thing").map(({ id }) => id)],
+    ["structure", state.structure?.map(({ id }) => id)],
     ["plot", plots?.water],
     // Whoever keeps a plot may go and come back; what grows and is stored there may not.
     ...(plots?.entries ?? []).map((plot) => ["plot", { ...plot, ownerActorId: "" }] as const),
@@ -438,7 +474,7 @@ export function cargoOf(
   moving: ReadonlySet<string>,
   decisions: NonNullable<PlaceCargo["decisions"]>,
 ): PlaceCargo {
-  const { ecology, wellbeing, lifecycle, surfaces, assetBindings } = state;
+  const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   const theirs = <T extends { readonly objectId: string }>(items: readonly T[] | undefined) =>
     items?.filter(({ objectId }) => moving.has(objectId)) ?? [];
   const records = {
@@ -448,6 +484,10 @@ export function cargoOf(
     plants: theirs(ecology?.plants),
     waterHolders: theirs(ecology?.waterHolders),
     carried: theirs(surfaces?.carried),
+    elements:
+      elements?.fuels
+        .filter(({ id }) => moving.has(id))
+        .map((fuel) => ({ fuel, state: elements.things[fuel.id]! })) ?? [],
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
     decisions: theirs(decisions),
   };
@@ -483,9 +523,11 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
       : { [key]: (cargo[key] as readonly unknown[]).map(change as (item: unknown) => unknown) };
   return {
     ...cargo,
-    entities: cargo.entities.map((entity) =>
-      entity.needs === undefined ? entity : { ...entity, needs: integrated(entity.needs) },
-    ),
+    entities: cargo.entities.map((entity) => ({
+      ...entity,
+      ...(entity.needs && { needs: integrated(entity.needs) }),
+      ...(entity.tiredUntil !== undefined && { tiredUntil: on(entity.tiredUntil) }),
+    })),
     ...each("wellbeing", integrated),
     ...each("plants", integrated),
     ...each("waterHolders", integrated),
@@ -531,7 +573,7 @@ function withCargo(
   for (const { objectId } of cargo.entities)
     if (findEntity(state.entities, objectId) !== undefined)
       fail(`${at}.entities`, `${objectId} is already here`);
-  const { ecology, wellbeing, lifecycle, surfaces } = state;
+  const { ecology, elements, wellbeing, lifecycle, surfaces } = state;
   const kept = (records: readonly unknown[] | undefined, held: unknown): void => {
     if (records !== undefined && held === undefined) fail(at, "this place keeps no such record");
   };
@@ -540,6 +582,7 @@ function withCargo(
   kept(cargo.perishables ?? cargo.plants, ecology);
   kept(cargo.waterHolders, ecology?.waterHolders);
   kept(cargo.carried, surfaces);
+  kept(cargo.elements, elements);
   const nextEcology: EcologyState | undefined = ecology && {
     ...ecology,
     perishables: joined(ecology.perishables, cargo.perishables, byId, `${at}.perishables`),
@@ -558,6 +601,22 @@ function withCargo(
       ]),
     ),
     ...(nextEcology && { ecology: nextEcology }),
+    ...(elements &&
+      cargo.elements && {
+        elements: {
+          ...elements,
+          fuels: joined(
+            elements.fuels,
+            cargo.elements.map(({ fuel }) => fuel),
+            byFuel,
+            `${at}.elements`,
+          ),
+          things: {
+            ...elements.things,
+            ...Object.fromEntries(cargo.elements.map(({ fuel, state: one }) => [fuel.id, one])),
+          },
+        },
+      }),
     ...(wellbeing && {
       wellbeing: {
         ...wellbeing,
@@ -617,7 +676,7 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
       if (selectedAction?.targetObjectId === id) changed.set(naming, left);
     }
   }
-  const { ecology, wellbeing, lifecycle, surfaces, assetBindings } = state;
+  const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   let next: WorldState = {
     ...state,
     entities: withEntities(state.entities, changed),
@@ -627,6 +686,15 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
         perishables: stay(ecology.perishables),
         plants: stay(ecology.plants),
         ...(ecology.waterHolders && { waterHolders: stay(ecology.waterHolders) }),
+      },
+    }),
+    ...(elements?.fuels.some(({ id }) => gone.has(id)) && {
+      elements: {
+        ...elements,
+        fuels: elements.fuels.filter(({ id }) => !gone.has(id)),
+        things: Object.fromEntries(
+          Object.entries(elements.things).filter(([id]) => !gone.has(id)),
+        ) as WorldElements["things"],
       },
     }),
     ...(wellbeing && { wellbeing: { ...wellbeing, entries: stay(wellbeing.entries) } }),

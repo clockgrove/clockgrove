@@ -699,11 +699,14 @@ export const WORLD_FEED_CATEGORIES: readonly WorldFeedCategory[] = [
  * The canonical timeline clock. `speed` is simulation ms per wall ms. `dayLengthMs` is the installed
  * pack's environment day length; `day` is floor(simulationTime / dayLengthMs) + 1 and `timeOfDayMs`
  * is simulationTime mod dayLengthMs. All three are null when the pack declares no day length.
+ * `placeSpeedPercent` is the place's own speed in percent of `speed`, present only while it isn't 100:
+ * a place with too much happening slows its time, and then makes it up.
  */
 export interface WorldClock {
   readonly simulationTime: string;
   readonly runState: "running" | "paused";
   readonly speed: number;
+  readonly placeSpeedPercent?: number;
   readonly dayLengthMs: string | null;
   readonly day: string | null;
   readonly timeOfDayMs: string | null;
@@ -753,7 +756,7 @@ function decodeWorldClock(value: unknown): WorldClock {
   exactKeys(
     v,
     ["simulationTime", "runState", "speed", "dayLengthMs", "day", "timeOfDayMs"],
-    [],
+    ["placeSpeedPercent"],
     path,
   );
   const simulationTime = observationUnsigned(v.simulationTime, `${path}.simulationTime`);
@@ -771,6 +774,11 @@ function decodeWorldClock(value: unknown): WorldClock {
     simulationTime,
     runState: literal(v.runState, ["running", "paused"], `${path}.runState`),
     speed: observationPositive(v.speed, `${path}.speed`),
+    ...(v.placeSpeedPercent === undefined
+      ? {}
+      : {
+          placeSpeedPercent: observationPositive(v.placeSpeedPercent, `${path}.placeSpeedPercent`),
+        }),
     dayLengthMs: calendar === null ? null : calendar.toString(),
     day,
     timeOfDayMs,
@@ -1408,6 +1416,7 @@ export type PublicRoutineExclusion =
   | "not-perceived"
   | "believed-unavailable"
   | "unavailable"
+  | "anothers"
   | "unreachable";
 export interface PublicRoutineFeature {
   readonly name: PublicRoutineFeatureName;
@@ -1713,6 +1722,51 @@ export function decodePublicVisitorReferee(value: unknown): PublicVisitorReferee
   return { ...outcome, changed: true, mark: v.mark, ...decodeConfirmation(v, path) };
 }
 
+const orderSteps = [
+  "given",
+  "moved",
+  "told",
+  "tried",
+  "held",
+  "stopped",
+  "arrived",
+  "reported",
+] as const;
+
+/** One step of an order a visitor gave a character, as the journal recorded it. */
+export interface PublicOrderStep {
+  readonly eventId: EventId;
+  readonly step: (typeof orderSteps)[number];
+  /** Who carried the order then, or its word. */
+  readonly objectId: ObjectId;
+  /** Where they were. */
+  readonly spaceId: SpaceId;
+  readonly simulationTime: string;
+  /** What came of the task, on `tried`. */
+  readonly result?: string;
+  /** What kept them from going on, on `held` and `stopped`. */
+  readonly cause?: string;
+}
+
+function decodePublicOrderStep(value: unknown, path: string): PublicOrderStep {
+  const v = record(value, path);
+  exactKeys(
+    v,
+    ["eventId", "step", "objectId", "spaceId", "simulationTime"],
+    ["result", "cause"],
+    path,
+  );
+  return {
+    eventId: decodeOpaqueId(v.eventId, "EventId", `${path}.eventId`),
+    step: literal(v.step, orderSteps, `${path}.step`),
+    objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
+    spaceId: decodeOpaqueId(v.spaceId, "SpaceId", `${path}.spaceId`),
+    simulationTime: observationUnsigned(v.simulationTime, `${path}.simulationTime`),
+    ...(v.result === undefined ? {} : { result: string(v.result, `${path}.result`) }),
+    ...(v.cause === undefined ? {} : { cause: string(v.cause, `${path}.cause`) }),
+  };
+}
+
 interface RecordedWhyBase extends BrowserScope {
   readonly grounding: AnswerGrounding;
   readonly version: 1;
@@ -1726,6 +1780,8 @@ interface RecordedWhyBase extends BrowserScope {
   readonly resourceCauses?: readonly PublicResourceCause[];
   readonly visitorUse?: PublicVisitorUse;
   readonly visitorReferee?: PublicVisitorReferee;
+  /** How far the order this command gave got, and where it stopped. */
+  readonly orderSteps?: readonly PublicOrderStep[];
   readonly schedules: readonly PublicScheduledAction[];
   readonly links: PublicCausalLinks;
   /** Present when the caller may read that event; its command is one of `links.parents`. */
@@ -1877,6 +1933,7 @@ export function decodePublicRoutineExclusion(
     value !== "not-perceived" &&
     value !== "believed-unavailable" &&
     value !== "unavailable" &&
+    value !== "anothers" &&
     value !== "unreachable"
   )
     throw new ContractDecodeError(path, "unknown public routine exclusion");
@@ -1968,6 +2025,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "resourceCauses",
       "visitorUse",
       "visitorReferee",
+      "orderSteps",
       "channel",
       "counterfactual",
       "perceivedCause",
@@ -2026,7 +2084,17 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
   const visitorUse = v.visitorUse === undefined ? undefined : decodePublicVisitorUse(v.visitorUse);
   const visitorReferee =
     v.visitorReferee === undefined ? undefined : decodePublicVisitorReferee(v.visitorReferee);
-  for (const [field, outcome] of Object.entries({ visitorUse, visitorReferee })) {
+  const steps =
+    v.orderSteps === undefined
+      ? undefined
+      : array(v.orderSteps, "why.orderSteps", (step, index) =>
+          decodePublicOrderStep(step, `why.orderSteps[${index}]`),
+        );
+  for (const [field, outcome] of [
+    ["visitorUse", visitorUse],
+    ["visitorReferee", visitorReferee],
+    ...(steps ?? []).map((step) => ["orderSteps", step] as const),
+  ] as const) {
     if (
       outcome &&
       !grounding.citations.some(
@@ -2045,6 +2113,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
     grounding,
     ...(visitorUse && { visitorUse }),
     ...(visitorReferee && { visitorReferee }),
+    ...(steps && { orderSteps: steps }),
     entry,
     commandId: decodeOpaqueId(v.commandId, "CommandId"),
     schedules,

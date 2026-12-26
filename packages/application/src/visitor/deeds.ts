@@ -1,12 +1,13 @@
-import { DEFAULT_DEED_POLICY, type ObjectId } from "@clockgrove/contracts";
-import type { AmountChange, VisitorAmountFact, WorldState } from "@clockgrove/domain";
+import type { ObjectId } from "@clockgrove/contracts";
+import type { AmountChange, PerceivedAct, VisitorAmountFact, WorldState } from "@clockgrove/domain";
 import {
+  type ActDone,
   containerOpen,
   type DoneDeed,
   heldByCharacter,
   isSomeone,
   type MobilityAction,
-  ownerOfThing,
+  ownerToDoers,
   perceiveVisitorDeed,
   perceiveVisitorUse,
   type RecordedUse,
@@ -23,27 +24,92 @@ import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 type Asked = ObjectId | undefined;
 
 /**
+ * An act with the state its own event left. It is seen by the light of that, as a visitor there sees
+ * it; whose things are, and who has them, is read from the state before.
+ */
+export interface SettledAct extends VisitorAct {
+  readonly after: WorldState;
+}
+
+/**
  * The deed a visitor's act did to what is another's, as the act's own event keeps it: whose the
  * thing is and whether the room was lit are read once, so a replay perceives what was perceived.
  * The doer is the character the event names as `asked`, else its attributed persona.
  */
 export interface RecordedDeed extends Omit<DoneDeed, "doerId"> {
   readonly lit: boolean;
+  /** The amount the thing was divided from, when it is part of one. */
+  readonly partOf?: string;
 }
 
-const at = (act: VisitorAct, id: string) =>
+/** An act that moved a thing and did no deed with it, kept as a deed is but believed of nobody. */
+export interface RecordedAct {
+  readonly act: Exclude<PerceivedAct, DoneDeed["kind"]>;
+  readonly thingId: string;
+  readonly partOf?: string;
+  readonly lit: boolean;
+}
+
+/** What an act's own event says it did: its deeds, and the act itself when that was none. */
+export interface RecordedActs {
+  readonly deeds?: readonly RecordedDeed[];
+  readonly did?: RecordedAct;
+  /** The amount that what the thing went into or came out of was divided from, when it is part of one. */
+  readonly besidePartOf?: string;
+}
+
+const at = (act: SettledAct, id: string) =>
   act.state.entities.find(({ objectId }) => objectId === id);
 
-const recorded = (act: VisitorAct, done: Omit<DoneDeed, "doerId">): RecordedDeed => ({
+/** The light an act on `thingId` left, which it is seen by, and the amount that thing is part of. */
+function circumstances(act: SettledAct, thingId: string | undefined) {
+  const partOf = thingId === undefined ? undefined : at(act, thingId)?.partOf;
+  return {
+    ...(partOf !== undefined && { partOf }),
+    lit: !visitorDark(act.policy, act.spaceId, act.after, act.senses),
+  };
+}
+
+const recorded = (act: SettledAct, done: Omit<DoneDeed, "doerId">): RecordedDeed => ({
   ...done,
-  lit: !visitorDark(act.policy, act.spaceId, act.state, act.senses),
+  ...circumstances(act, done.thingId),
 });
 
-const ownerIn = (act: VisitorAct, thingId: string) =>
-  ownerOfThing(act.state, act.perception?.policy.deeds ?? DEFAULT_DEED_POLICY, thingId);
+/** `deeds`, and `plain` on `thingId` itself when that was none of them, with what lay `beside` it. */
+function actsOf(
+  act: SettledAct,
+  deeds: readonly RecordedDeed[],
+  thingId: string,
+  plain: RecordedAct["act"] | undefined,
+  beside?: string,
+): RecordedActs {
+  const did =
+    plain !== undefined && act.perception && deeds.every(({ inside }) => inside)
+      ? { act: plain, thingId, ...circumstances(act, thingId) }
+      : undefined;
+  if (deeds.length === 0 && !did) return {};
+  const besidePartOf = beside === undefined ? undefined : at(act, beside)?.partOf;
+  return {
+    ...(deeds.length > 0 && { deeds }),
+    ...(did && { did }),
+    ...(besidePartOf !== undefined && { besidePartOf }),
+  };
+}
+
+const doerOf = ({ personaId }: SettledAct, asked: Asked): string => asked ?? personaId;
+
+/**
+ * Whose a thing is to whoever does the act: the doer's own, too, when it is the visitor's who asked
+ * them. What its owner only lets them use is still that owner's, and `allowed`.
+ */
+const ownerIn = (act: SettledAct, thingId: string, asked?: Asked) =>
+  ownerToDoers(act.state, act.behavior.policy.ownership, thingId, doerOf(act, asked), [
+    { kind: "persona", personaId: act.personaId },
+    ...(asked === undefined ? [] : [{ kind: "character", objectId: asked } as const]),
+  ]);
 
 /** Whether the doer has `id` on it: it holds that, or something that is in the end inside. */
-function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked: Asked): boolean {
+function onDoer(act: SettledAct, { holdings }: Held, id: string, asked: Asked): boolean {
   const held = new Set<string>(
     asked === undefined
       ? visitorInventory(holdings.possessions, act.personaId)
@@ -60,13 +126,13 @@ function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked: Asked): 
 
 /** What a use did: broke, forced open or used up another's thing, or struck a person. */
 export function deedOfUse(
-  act: VisitorAct,
+  act: SettledAct,
   { targetId, use, condition, lost }: Pick<RecordedUse, "targetId" | "use" | "condition" | "lost">,
   asked?: Asked,
 ): RecordedDeed | undefined {
   if (!act.perception || targetId === asked) return undefined;
   const target = at(act, targetId);
-  const ownerId = ownerIn(act, targetId);
+  const { ownerId, ...leave } = ownerIn(act, targetId, asked);
   // One who falls in another's flock is a loss to whoever the flock belongs to.
   if (isSomeone(target) && (!lost || ownerId === targetId))
     return recorded(act, { kind: "shoved", ownerId: targetId });
@@ -82,13 +148,13 @@ export function deedOfUse(
         : condition?.consumed && !before?.consumed
           ? "took"
           : undefined;
-  return kind === undefined || ownerId === undefined || ownerId === asked
+  return kind === undefined || ownerId === undefined || ownerId === doerOf(act, asked)
     ? undefined
-    : recorded(act, { kind, ownerId, thingId: targetId, ...someOf(act, targetId, lost) });
+    : recorded(act, { kind, ownerId, ...leave, thingId: targetId, ...someOf(act, targetId, lost) });
 }
 
 /** Marks a deed done to some of an amount, with the rest still there. */
-const someOf = (act: VisitorAct, id: string, units?: { readonly quantity: number }) =>
+const someOf = (act: SettledAct, id: string, units?: { readonly quantity: number }) =>
   units && units.quantity < (at(act, id)?.resource?.quantity ?? 0) ? { part: true as const } : {};
 
 /**
@@ -96,7 +162,7 @@ const someOf = (act: VisitorAct, id: string, units?: { readonly quantity: number
  * and so never given back; to show or lead gives nothing.
  */
 export function deedOfTending(
-  act: VisitorAct,
+  act: SettledAct,
   {
     toolId,
     targetId,
@@ -113,13 +179,13 @@ export function deedOfTending(
  * What changes of amounts did: all of one went in with another, taken, given or put back as a thing
  * that is moved is, and each amount a thing was made from is used up. Dividing moves nothing.
  */
-export function deedsOfAmounts(
-  act: VisitorAct,
+export function actsOfAmounts(
+  act: SettledAct,
   held: Held,
   changes: readonly AmountChange[],
-): readonly RecordedDeed[] {
-  if (!act.perception) return [];
-  return changes.flatMap(({ type, payload }) => {
+): RecordedActs {
+  if (!act.perception) return {};
+  const deeds = changes.flatMap(({ type, payload }) => {
     if (type === "amount.joined")
       return (
         deedOfMove(act, held, { kind: type, into: payload.toObjectId }, payload.fromObjectId) ?? []
@@ -128,22 +194,55 @@ export function deedsOfAmounts(
     return payload.used
       .flatMap((units) => {
         const { objectId: thingId } = units;
-        const ownerId = ownerIn(act, thingId);
-        if (ownerId === undefined) return [];
-        return recorded(act, { kind: "took", ownerId, thingId, ...someOf(act, thingId, units) });
+        const { ownerId, ...leave } = ownerIn(act, thingId);
+        if (ownerId === undefined || ownerId === act.personaId) return [];
+        const some = someOf(act, thingId, units);
+        return recorded(act, { kind: "took", ownerId, ...leave, thingId, ...some });
       })
       .map((deed, nth) => (nth === 0 ? deed : { ...deed, inside: true as const }));
   });
+  const [change] = changes;
+  if (change?.type !== "amount.joined") return actsOf(act, deeds, "", undefined);
+  // All of it went into the visitor's hands or out of them, or else nothing was picked up or put down.
+  const { fromObjectId, toObjectId } = change.payload;
+  const had = onDoer(act, held, fromObjectId, undefined);
+  const has = onDoer(act, held, toObjectId, undefined);
+  const plain = had === has ? undefined : has ? "picked-up" : "put-down";
+  return actsOf(act, deeds, fromObjectId, plain, toObjectId);
+}
+
+/** A visitor's move of a thing within a room. */
+type LocalMove = Exclude<MobilityAction, { kind: "crossSpace" }>;
+
+/** What moving a thing is when it does no deed. A thing handed to someone is always given. */
+const PLAIN: Readonly<Record<LocalMove["kind"], RecordedAct["act"] | undefined>> = {
+  pickup: "picked-up",
+  removeFromContainer: "picked-up",
+  drop: "put-down",
+  placeInContainer: "put-away",
+  give: undefined,
+};
+
+/** What moving a thing did, as its event keeps it. */
+export function actsOfMove(
+  act: SettledAct,
+  held: Held,
+  action: LocalMove,
+  asked?: Asked,
+): RecordedActs {
+  const deeds = deedsOfMove(act, held, action, asked);
+  const beside = "containerId" in action ? action.containerId : undefined;
+  return actsOf(act, deeds, action.objectId, PLAIN[action.kind], beside);
 }
 
 /**
  * What moving a thing did, to it and then to each thing that went along in plain view inside it: a
  * bag that is nobody's can hold what is another's. A gift is of the whole.
  */
-export function deedsOfMove(
-  act: VisitorAct,
+function deedsOfMove(
+  act: SettledAct,
   held: Held,
-  action: Exclude<MobilityAction, { kind: "crossSpace" }>,
+  action: LocalMove,
   asked?: Asked,
 ): readonly RecordedDeed[] {
   const inside = thingsInside(act.state, action.objectId, (container) =>
@@ -163,22 +262,23 @@ type Joining = { readonly kind: "amount.joined"; readonly into: ObjectId };
 
 /** What moving a thing did to `thingId`: took another's, gave it, or gave it back to its owner. */
 function deedOfMove(
-  act: VisitorAct,
+  act: SettledAct,
   held: Held,
-  action: Exclude<MobilityAction, { kind: "crossSpace" }> | Joining,
+  action: LocalMove | Joining,
   thingId: string,
   asked?: Asked,
 ): RecordedDeed | undefined {
   if (!act.perception) return undefined;
-  const ownerId = ownerIn(act, thingId);
-  const own = ownerId === undefined || ownerId === asked;
+  const doerId = doerOf(act, asked);
+  const { ownerId, ...leave } = ownerIn(act, thingId, asked);
+  const own = ownerId === undefined || ownerId === doerId;
   // What the doer already had on it, it took before, however it carries it now.
   const taken = () =>
     own || onDoer(act, held, thingId, asked)
       ? undefined
-      : recorded(act, { kind: "took", ownerId, thingId });
+      : recorded(act, { kind: "took", ownerId, ...leave, thingId });
   const handedTo = (to: string | undefined) =>
-    to === undefined || to === asked
+    to === undefined || to === doerId
       ? undefined
       : recorded(act, { kind: to === ownerId ? "returned" : "gave", ownerId: to, thingId });
   switch (action.kind) {
@@ -194,9 +294,9 @@ function deedOfMove(
       // What goes into anything the doer carries is with the doer, whosever the bag is.
       return onDoer(act, held, action.containerId, asked)
         ? taken()
-        : handedTo(ownerIn(act, action.containerId));
+        : handedTo(ownerIn(act, action.containerId, asked).ownerId);
     case "amount.joined": {
-      const to = ownerIn(act, action.into);
+      const { ownerId: to } = ownerIn(act, action.into, asked);
       if (to === undefined || onDoer(act, held, action.into, asked)) return taken();
       // What the doer has not on it is only put together where it lies, or taken to give away.
       const has = onDoer(act, held, thingId, asked);
@@ -211,7 +311,7 @@ function deedOfMove(
   }
 }
 
-/** How a recorded act's deeds are perceived; the act's `loud` uses are heard as well as seen. */
+/** How what a recorded act did is perceived; the act's `loud` uses are heard as well as seen. */
 export function perceiveDeeds(
   {
     eventId,
@@ -219,7 +319,7 @@ export function perceiveDeeds(
     attribution,
     payload,
   }: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "attribution" | "payload">,
-  deeds: readonly RecordedDeed[],
+  { deeds = [], did }: RecordedActs,
   where: {
     readonly type?: typeof VISITOR_MOBILITY | typeof VISITOR_COMMONS;
     readonly targetId: string;
@@ -227,7 +327,8 @@ export function perceiveDeeds(
   },
 ): PerceiveRecorded {
   const doerId = (payload as { readonly asked?: string }).asked ?? attribution?.personaId;
-  if (doerId === undefined) throw new TypeError("a visitor's deed names no doer");
+  if (doerId === undefined && deeds.length > 0)
+    throw new TypeError("a visitor's deed names no doer");
   return (state, policy, options) =>
     perceiveVisitorDeed(
       state,
@@ -235,9 +336,9 @@ export function perceiveDeeds(
         ...where,
         eventId,
         commandId,
-        deeds: deeds.map(({ lit: _lit, ...deed }) => ({ ...deed, doerId })),
+        deeds: deeds.map(({ lit: _lit, partOf: _of, ...deed }) => ({ ...deed, doerId: doerId! })),
         // One act is done in one light.
-        lit: deeds.some(({ lit }) => lit),
+        lit: did?.lit === true || deeds.some(({ lit }) => lit),
         audible: where.type === undefined,
       },
       policy,
@@ -245,15 +346,15 @@ export function perceiveDeeds(
     );
 }
 
-/** The deeds of a recorded move or change of amounts, seen by those with the light to see them. */
-export function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
-  const { deeds, action, fact } = event.payload as {
-    readonly deeds?: readonly RecordedDeed[];
+/** What a recorded move or change of amounts did, seen by those with the light to see them. */
+export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
+  const acts = event.payload as RecordedActs;
+  const { action, fact } = event.payload as {
     /** What a move moved. */
     readonly action?: { readonly objectId: string };
     readonly fact?: VisitorAmountFact;
   };
-  if (!deeds) return undefined;
+  if (!acts.deeds && !acts.did) return undefined;
   const change = fact?.changes[0];
   // What went in with another, or was used up, may be gone: it was done at what it went into.
   const targetId =
@@ -267,25 +368,53 @@ export function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | un
     if (targetId === undefined || spaceId === undefined) return undefined;
     const type: typeof VISITOR_COMMONS | typeof VISITOR_MOBILITY =
       event.type === VISITOR_COMMONS ? VISITOR_COMMONS : VISITOR_MOBILITY;
-    return perceiveDeeds(event, deeds, { type, targetId, spaceId })(state, policy, options);
+    return perceiveDeeds(event, acts, { type, targetId, spaceId })(state, policy, options);
   };
 }
 
-/** The committed event of `append` that did deeds, as the residents about it perceived it. */
-export function perceivingDeeds(
+/**
+ * What a visitor's recorded act did, for the rules that read it: each act with the thing, what that is
+ * part of and whose it was or is now, and for the first what the thing went into or came out of, and
+ * what that is part of.
+ */
+export function visitorActsDone(payload: unknown): readonly ActDone[] {
+  const { deed, deeds, did, besidePartOf, action, fact } = payload as RecordedActs & {
+    readonly deed?: RecordedDeed;
+    readonly action?: { readonly containerId?: string };
+    readonly fact?: Partial<VisitorAmountFact>;
+  };
+  const change = fact?.changes?.[0];
+  const beside = change?.type === "amount.joined" ? change.payload.toObjectId : action?.containerId;
+  const about = (...ids: readonly (string | undefined)[]) => ids.flatMap((id) => id ?? []);
+  return [
+    ...(did ? [{ act: did.act, about: about(did.thingId, did.partOf, beside, besidePartOf) }] : []),
+    ...(deeds ?? (deed ? [deed] : [])).map(({ kind, ownerId, thingId, partOf, inside }) => ({
+      act: kind,
+      about: about(ownerId, thingId, partOf, ...(inside ? [] : [beside, besidePartOf])),
+      ...(inside && { inside }),
+    })),
+  ];
+}
+
+/** The committed events of `append` that say what they did, as the residents about them perceived it. */
+export function perceivingActs(
   act: VisitorAct,
   append: WorldCommandAppend,
   state: WorldState,
 ): WorldCommandAppend {
-  const event = append.events.find(({ payload }) => (payload as { deeds?: unknown } | null)?.deeds);
-  if (!event) return append;
   const { commandId, attribution } = act;
-  const perceive = recoverDeeds({ ...event, commandId, attribution });
-  return withPerceptions(
-    act,
-    append,
-    state,
-    (policy, options) => perceive?.(state, policy, options) ?? [],
+  const seen = append.events.flatMap((event) => {
+    if (event.type !== VISITOR_MOBILITY && event.type !== VISITOR_COMMONS) return [];
+    const perceive = recoverActs({ ...event, commandId, attribution });
+    return perceive ? [{ perceive, payload: event.payload as { readonly revision: string } }] : [];
+  });
+  if (seen.length === 0) return append;
+  return withPerceptions(act, append, state, (policy, options) =>
+    // Each is perceived at its own revision, as a replay perceives it.
+    seen.flatMap(
+      ({ perceive, payload: { revision } }) =>
+        perceive({ ...state, revision: BigInt(revision) }, policy, options) ?? [],
+    ),
   );
 }
 
@@ -298,7 +427,7 @@ export function perceiveUse(
     deed,
   }: { readonly targetId: string; readonly spaceId: string; readonly deed?: RecordedDeed },
 ): PerceiveRecorded {
-  if (deed) return perceiveDeeds(event, [deed], { targetId, spaceId });
+  if (deed) return perceiveDeeds(event, { deeds: [deed] }, { targetId, spaceId });
   const { eventId, commandId } = event;
   return (state, policy, options) =>
     perceiveVisitorUse(state, { commandId, eventId, targetId, spaceId }, policy, options);

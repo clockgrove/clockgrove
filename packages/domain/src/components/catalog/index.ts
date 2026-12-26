@@ -164,6 +164,7 @@ const personalityPlaces = z
   .readonly();
 
 /** Pack-authored dispositions; consumers treat an absent component as neutral. */
+// package-export
 export const personalitySchema = dataSchema(
   z
     .strictObject({
@@ -174,8 +175,10 @@ export const personalitySchema = dataSchema(
     })
     .readonly(),
 );
+// package-export
 export type PersonalityState = z.infer<typeof personalitySchema>;
 
+// package-export
 export const identitySchema = dataSchema(
   z
     .strictObject({
@@ -186,10 +189,13 @@ export const identitySchema = dataSchema(
     })
     .readonly(),
 );
+// package-export
 export type IdentityState = z.infer<typeof identitySchema>;
+// package-export
 export const archetypeSchema = dataSchema(
   z.strictObject({ archetype: reference, traits }).readonly(),
 );
+// package-export
 export type ArchetypeState = z.infer<typeof archetypeSchema>;
 
 function spatialShape<C extends z.ZodType<ReturnType<typeof fixedPoint>>>(scalar: C) {
@@ -209,7 +215,9 @@ function spatialShape<C extends z.ZodType<ReturnType<typeof fixedPoint>>>(scalar
     })
     .readonly();
 }
+// package-export
 export const spatialTransformSchema = dataSchema(spatialShape(coordinate));
+// package-export
 export type SpatialTransformState = z.infer<typeof spatialTransformSchema>;
 
 function needsShape<
@@ -227,28 +235,37 @@ function needsShape<
     })
     .readonly();
 }
+// package-export
 export const needsSchema = dataSchema(needsShape(time, hungerRemainder, wetnessRemainder));
+// package-export
 export type NeedsState = z.infer<typeof needsSchema>;
+// package-export
 export const weatherExposureSchema = dataSchema(
   z.strictObject({ rainProtection: quantity }).readonly(),
 );
+// package-export
 export type WeatherExposureState = z.infer<typeof weatherExposureSchema>;
 const nonnegativeRadius = coordinate.refine((value) => value >= 0n);
 function shelterShape<C extends z.ZodType<ReturnType<typeof fixedPoint>>>(radius: C) {
   return z.strictObject({ rainProtection: quantity, coverRadius: radius.optional() }).readonly();
 }
 /** An object that others may shelter at; `coverRadius` widens "at its coordinates" to a disc/ball. */
+// package-export
 export const shelterSchema = dataSchema(shelterShape(nonnegativeRadius));
+// package-export
 export type ShelterState = z.infer<typeof shelterSchema>;
 
 function obstacleShape<C extends z.ZodType<ReturnType<typeof fixedPoint>>>(radius: C) {
   return z.strictObject({ blockingRadius: radius }).readonly();
 }
 /** Walking routes must clear this radius around the object's pose. */
+// package-export
 export const obstacleSchema = dataSchema(obstacleShape(nonnegativeRadius));
+// package-export
 export type ObstacleState = z.infer<typeof obstacleSchema>;
 
 /** Material units are exact safe integers; aggregate totals use bigint. */
+// package-export
 export const materialQuantitySchema = z
   .number()
   .int()
@@ -264,6 +281,7 @@ function surfaceMilli(max: number) {
     .max(max)
     .refine((value) => !Object.is(value, -0));
 }
+// package-export
 export const physicsSchema = dataSchema(
   z
     .strictObject({
@@ -286,15 +304,19 @@ export const physicsSchema = dataSchema(
     })
     .readonly(),
 );
+// package-export
 export type PhysicsState = z.infer<typeof physicsSchema>;
 
 /** The kinds every world has; a pack declares the rest ([amounts](../../../docs/amounts.md)). */
+// package-export
 export const RESOURCE_KINDS = Object.freeze(["food", "water"] as const);
 /** The name of a kind of stuff or creature; which names a world has is its policy's to say. */
+// package-export
 export const resourceKindSchema = z
   .string()
   .max(64)
   .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u);
+// package-export
 export const containmentSchema = dataSchema(
   z
     .strictObject({
@@ -304,7 +326,9 @@ export const containmentSchema = dataSchema(
     })
     .readonly(),
 );
+// package-export
 export type ContainmentState = z.infer<typeof containmentSchema>;
+// package-export
 export const resourceSchema = dataSchema(
   z
     .strictObject({
@@ -313,7 +337,9 @@ export const resourceSchema = dataSchema(
     })
     .readonly(),
 );
+// package-export
 export type ResourceState = z.infer<typeof resourceSchema>;
+// package-export
 export const lifecycleSchema = dataSchema(
   z
     .strictObject({
@@ -321,6 +347,7 @@ export const lifecycleSchema = dataSchema(
     })
     .readonly(),
 );
+// package-export as LifecycleComponentState
 export type LifecycleState = z.infer<typeof lifecycleSchema>;
 
 /**
@@ -336,7 +363,9 @@ const portalEndpoint = z.union([
   z.strictObject({ kind: z.literal("anchor"), anchorId: name, ...portalScope }).readonly(),
   z.strictObject({ kind: z.literal("region"), regionId: name, ...portalScope }).readonly(),
 ]);
+// package-export
 export const PORTAL_STATUSES = Object.freeze(["open", "closed"] as const);
+// package-export
 export const portalSchema = dataSchema(
   z
     .strictObject({
@@ -345,7 +374,9 @@ export const portalSchema = dataSchema(
     })
     .readonly(),
 );
+// package-export
 export type PortalState = z.infer<typeof portalSchema>;
+// package-export
 export type PortalEndpoint = PortalState["endpoints"][number];
 
 export const conversationModeSchema = dataSchema(
@@ -372,11 +403,13 @@ export const conversationModeSchema = dataSchema(
 export type ConversationModeState = z.infer<typeof conversationModeSchema>;
 
 /** Authored scripts answer a matching cue, or their first line for other Talk inputs. */
+// package-export
 export function scriptedConversationAnswer(lines: readonly string[] | undefined, question: string) {
   return lines?.includes(question) ? question : lines?.[0];
 }
 
 /** The place id of an endpoint, whichever kind it is. */
+// package-export
 export function portalPlaceId(endpoint: PortalEndpoint): string {
   return endpoint.kind === "anchor" ? endpoint.anchorId : endpoint.regionId;
 }
@@ -387,6 +420,7 @@ export function portalPlaceId(endpoint: PortalEndpoint): string {
  * `<path>.endpoints[1]`. Unknown places are checked against the partition state
  * (`validatePortals`), which the component context does not carry.
  */
+// package-export
 export function portalScopeIssues(
   portal: PortalState,
   scope: { readonly worldId: string; readonly partitionId?: string | undefined },
@@ -499,13 +533,14 @@ function registration<T>(
 }
 
 // Canonical encodings carry bigints as decimal text; these read them back.
-const spatialTransformWireSchema = dataSchema(spatialShape(decimal.pipe(coordinate)));
+export const spatialTransformWireSchema = dataSchema(spatialShape(decimal.pipe(coordinate)));
 const needsWireSchema = dataSchema(
   needsShape(decimal.pipe(time), decimal.pipe(hungerRemainder), decimal.pipe(wetnessRemainder)),
 );
 const shelterWireSchema = dataSchema(shelterShape(decimal.pipe(nonnegativeRadius)));
 const obstacleWireSchema = dataSchema(obstacleShape(decimal.pipe(nonnegativeRadius)));
 
+// package-export
 export function createInitialComponentCatalog() {
   const identity = registration(
     "clockgrove.identity",

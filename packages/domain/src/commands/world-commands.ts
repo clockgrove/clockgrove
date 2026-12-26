@@ -1,3 +1,5 @@
+// package-export: *
+
 /**
  * Stable world command types and their payload schema versions. `world.weather.set` v2 applies at
  * the command's own time; v1 is retired (replay is event-sourced and never re-executes commands).

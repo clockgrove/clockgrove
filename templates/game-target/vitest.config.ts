@@ -1,6 +1,9 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import { outsideTier } from "../../scripts/test-tiers.mjs";
 import { testTimingPlugins } from "../../scripts/test-timings-config.mjs";
+
+writeSourceLists();
 export default defineConfig({
   plugins: testTimingPlugins(),
   test: {

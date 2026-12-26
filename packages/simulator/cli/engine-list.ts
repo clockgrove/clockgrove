@@ -1,13 +1,16 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ScenarioBundle } from "../src/scenario/bundle.js";
 import { engineRegistry } from "../src/scenario/index.js";
 import { REPO_ROOT } from "./repo.js";
 
-/** The engine's list: every command, event and reducer it registers, committed once. */
-export const ENGINE_LIST_FILE = join(REPO_ROOT, "packages/simulator/engine-list.txt");
+/**
+ * The engine's list: every command, event and reducer it registers, committed once, in a file for
+ * each name so that two changes that each add one touch no common file.
+ */
+export const ENGINE_LIST = join(REPO_ROOT, "packages/simulator/engine-list");
 
-/** The list as its file holds it: one sorted `<kind> <name> <version>` line per entry. */
+/** The list as its files hold it: one sorted `<kind> <name> <version>` line per entry. */
 export function engineListText(kernel: ScenarioBundle["kernel"] = engineRegistry()): string {
   const lines = (kind: string, entries: ScenarioBundle["kernel"]["commands"]) =>
     entries.map(({ type, version }) => `${kind} ${type} ${version}\n`);
@@ -48,16 +51,44 @@ export function engineListChanges(committed: string, actual: string): string[] {
   return changes.length > 0 ? changes : ["the entries are the same, but not one sorted line each"];
 }
 
+/** The committed list's text; an entry in a file that is not its name's is refused. */
+export function committedEngineList(directory = ENGINE_LIST): string {
+  return readdirSync(directory)
+    .flatMap((file) =>
+      readFileSync(join(directory, file), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          if (file !== fileOf(line)) throw new Error(`${file} holds ${line}, not its own name's`);
+          return `${line}\n`;
+        }),
+    )
+    .sort()
+    .join("");
+}
+
+const fileOf = (line: string) => `${line.split(" ")[1]}.txt`;
+
 /** Writes the engine's list when it differs from the committed one, and returns what changed. */
 export function writeEngineList(): string[] {
-  let committed = "";
-  try {
-    committed = readFileSync(ENGINE_LIST_FILE, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+  mkdirSync(ENGINE_LIST, { recursive: true });
   const actual = engineListText();
-  const changes = engineListChanges(committed, actual);
-  if (changes.length > 0) writeFileSync(ENGINE_LIST_FILE, actual);
-  return changes;
+  const files = new Map<string, string>();
+  for (const line of actual.split("\n").filter(Boolean))
+    files.set(fileOf(line), `${files.get(fileOf(line)) ?? ""}${line}\n`);
+  let committed = "";
+  for (const file of readdirSync(ENGINE_LIST)) {
+    const text = readFileSync(join(ENGINE_LIST, file), "utf8");
+    committed += text;
+    if (!files.has(file)) rmSync(join(ENGINE_LIST, file));
+    else if (files.get(file) === text) files.delete(file);
+  }
+  for (const [file, text] of files) writeFileSync(join(ENGINE_LIST, file), text);
+  return engineListChanges(
+    committed
+      .split(/(?<=\n)/u)
+      .sort()
+      .join(""),
+    actual,
+  );
 }

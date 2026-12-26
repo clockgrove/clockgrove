@@ -1,9 +1,12 @@
 // test-tier: 0
 // test-seconds: 0.2
-// test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took it
-//   in the light, into a hand or a bag, only that something broke in the dark; a replay of the journal
-//   believes the same, wherever in a trade it stops; what a character does when asked is its own deed,
-//   and food or a bandage given to someone is a kindness, and no return when it was theirs
+// test-claim: A resident believes what it saw or heard a visitor do to what is another's: who took
+//   it in the light, into a hand or a bag, only that something broke in the dark; a replay of the
+//   journal believes the same, wherever in a trade it stops; what a character does when asked is
+//   its own deed, and food or a bandage given to someone is a kindness, and no return when it was
+//   theirs; and it perceives every thing a visitor picks up, puts down or puts away where a visitor
+//   there would, by the light the act leaves, a rule tells each act from the others, and only a
+//   deed is remembered
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, madeAmountId, type WorldState } from "@clockgrove/domain";
@@ -12,8 +15,12 @@ import {
   DEFAULT_BELIEF_POLICY,
   emptyVisitorSenses,
   type PerceivedCognition,
+  type PerceivedRuleEvent,
   type Possession,
+  perceivedRuleEvents,
+  perceives,
   perceptionPolicyOf,
+  resolveAnchoredPerception,
   reviseWorldBeliefs,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -27,6 +34,7 @@ import {
   JournalRangeReader,
   physicalSources,
   rebuildActorCognition,
+  visitorActsDone,
   type WorldCommandAppend,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -65,7 +73,18 @@ const visitors = (dark: boolean) => ({
     acceptsGifts: ["keeper", "smith"],
   },
 });
-const senses = (dark: boolean) =>
+const theirs = (objectId: string, keeper: string) => ({
+  objectId,
+  owner: { kind: "character", objectId: keeper },
+});
+const ownership = {
+  schemaVersion: 1,
+  belongings: [
+    ...["flock", "jar", "logs"].map((id) => theirs(id, "keeper")),
+    theirs("mallet", "smith"),
+  ],
+};
+const senses = (dark: boolean, access: readonly object[] = []) =>
   perceptionPolicyOf([
     {
       id: "senses",
@@ -87,24 +106,15 @@ const senses = (dark: boolean) =>
           subscribers: [],
           attention: [],
           occlusions: [],
-          access: [],
+          access,
         },
       },
     },
     { id: "ways", version: 1, value: visitors(dark) },
     {
-      id: "deeds",
+      id: "rules",
       version: 1,
-      value: {
-        type: "clockgrove.deed-policy",
-        schemaVersion: 1,
-        belongings: [
-          { objectId: "flock", ownerId: "keeper" },
-          { objectId: "jar", ownerId: "keeper" },
-          { objectId: "logs", ownerId: "keeper" },
-          { objectId: "mallet", ownerId: "smith" },
-        ],
-      },
+      value: { type: "clockgrove.world-behavior-policy", policy: { ownership } },
     },
   ])!;
 const spaceDefinitions = ["hall", "yard"].map((id) => ({
@@ -164,16 +174,22 @@ const birth = createWorldState({
 /** What is held is Ada's, or another's as `thing@character`. */
 type Act = readonly [type: string, payload: object, held: readonly string[]];
 
-/** Ada's acts in the hall, one after another, and what each resident comes to believe of them. */
-async function acts(
+/** What each resident comes to believe of Ada's acts in the hall, one after another. */
+const acts = async (...[dark, ...rest]: Parameters<typeof lived>) =>
+  (await lived(dark, ...rest)).beliefs;
+
+/** The same, with what each could answer by a rule, how many of them it remembers, and the journal. */
+async function lived(
   dark: boolean,
   steps: readonly Act[],
   start = birth,
   more: object = {},
   rules = {},
+  access: readonly object[] = [],
+  burning: readonly string[] = [],
 ) {
-  const perception = senses(dark);
-  const page: object[] = [];
+  const perception = senses(dark, access);
+  const page: (WorldCommandAppend["events"][number] & { commandId: string })[] = [];
   const live: PerceivedCognition[] = [];
   let state: WorldState = start;
   for (const [index, [type, payload, held]] of steps.entries()) {
@@ -210,7 +226,7 @@ async function acts(
         visitors: { policy: { ...visitors(dark), ...more }, contentHash: "pack", spaceDefinitions },
         behavior: {
           behaviorFor: async () =>
-            ({ contentHash: "pack", policy: { ...rates, ...rules } }) as never,
+            ({ contentHash: "pack", policy: { ...rates, ownership, ...rules } }) as never,
         },
         perception: { policyFor: async () => perception },
         journal: {
@@ -222,7 +238,7 @@ async function acts(
               revision: state.revision,
               packContentHash: "pack",
               visitorAnchor: hall,
-              visitorSenses: emptyVisitorSenses,
+              visitorSenses: { ...emptyVisitorSenses, burning },
               holdings: {
                 possessions: held.map((each) => {
                   const [objectId, by] = each.split("@");
@@ -256,7 +272,9 @@ async function acts(
         });
     }
     const told = append.events.map((event) => commonsReceipt(event as never));
-    expect(told.filter(({ payload }) => "deeds" in (payload as object))).toEqual([]);
+    expect(
+      told.filter(({ payload }) => "deeds" in (payload as object) || "did" in (payload as object)),
+    ).toEqual([]);
     for (const it of told) expect(it.payloadHash).toBe(computePayloadHash(it.payload));
     // A sound tells nobody but the doer what it was made on.
     const heard = live.filter(({ draft }) => dark && draft.actorId !== "smith");
@@ -274,6 +292,8 @@ async function acts(
     history,
   });
   const beliefs: Record<string, unknown[]> = {};
+  const known: Record<string, PerceivedRuleEvent[]> = {};
+  const episodes: Record<string, number> = {};
   for (const actorId of perception.actors) {
     const rebuilt = await rebuild(perception, actorId, [start, state], () =>
       physicalSources(page as never),
@@ -281,11 +301,17 @@ async function acts(
     expect(rebuilt).toEqual(
       revised.perceptions.map(({ draft }) => draft).filter((draft) => draft.actorId === actorId),
     );
+    known[actorId] = perceivedRuleEvents(
+      rebuilt,
+      () => [],
+      (id) => visitorActsDone(page.find((event) => event.eventId === id)!.payload),
+    );
+    episodes[actorId] = rebuilt.filter(({ type }) => type === "EpisodeRecorded").length;
     beliefs[actorId] = rebuilt
       .filter(({ type }) => type === "BeliefRevised")
       .map(({ payload }) => [(payload.proposition as { relation: string }).relation, payload.deed]);
   }
-  return beliefs;
+  return { beliefs, known, episodes, page, state, perception };
 }
 
 /** What the journal of a fork of `start` alone gives one resident, through its first `through` events. */
@@ -380,6 +406,23 @@ it("knows a visitor by its deeds in the light, and by their noise in the dark, l
   expect(await acts(true, [strike])).toEqual({ keeper: noise, porter: next, smith: noise });
 });
 
+it("knows a visitor by what a test of skill let it take as by a plain taking", async () => {
+  const ada = { principalId: "player", worldMembershipId: "member", personaId: "ada" };
+  const player = { ...ada, status: "playing", agrees: false, score: 0, awarded: [] };
+  const open = [{ gameId: "game-1", game: "heist", since: 100n, players: [player], invited: [] }];
+  const games = { started: [{ game: "heist", count: 1 }], open, ended: [], tables: [] };
+  const good = { happens: true, words: "Got it." };
+  const lift = { id: "lift", act: { kind: "pickup", ...jar }, good };
+  const rules = { players: { min: 1, max: 1 }, endings: [], givingUp: {}, agreeing: {} };
+  const heist = { id: "heist", start: { on: "players" }, ...rules };
+  const claim = { gameId: "game-1", result: "good", type: "visitor.mobility" };
+  const tried: Act = ["visitor.try", { ...claim, action: { action: lift.act } }, []];
+  const start = createWorldState({ ...birth, games } as never);
+  const known = [["took", what]];
+  const believed = await acts(false, [tried], start, { games: [{ ...heist, tests: [lift] }] });
+  expect(believed).toEqual({ keeper: known, porter: [], smith: known });
+});
+
 it("knows a character by the deeds a visitor asks of it, in the light and in the dark", async () => {
   const who = { characterId: "smith" };
   const ask = (action: object, held: string[]): Act => ["visitor.ask", { ...who, action }, held];
@@ -423,6 +466,26 @@ it("knows a visitor who feeds or bandages someone by the kindness, even with wha
     const all = { keeper: known, porter: [], smith: known };
     expect(await acts(false, [pickup, tend], start, { facts })).toEqual(all);
   }
+});
+
+it("lets an owner see what they allowed taken, as theirs still", async () => {
+  const allows = [{ kind: "persona", personaId: "ada" }];
+  const lent = createWorldState({
+    ...birth,
+    entities: birth.entities.map((entity) =>
+      entity.objectId === "jar"
+        ? {
+            ...entity,
+            ownership: {
+              ...{ owner: { kind: "character", objectId: "keeper" }, by: "pack", since: 0n },
+              allows,
+            },
+          }
+        : entity,
+    ),
+  } as never);
+  const { keeper } = await acts(false, [move({ kind: "pickup", ...jar }, [])], lent);
+  expect(keeper).toEqual([["took", { ...what, allowed: true }]]);
 });
 
 it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {
@@ -521,6 +584,236 @@ it("knows a visitor by what it does with some of another's heap as with the whol
   }
 });
 
+/** The acts told apart in what a character knows, each as `act thing-or-person …`, by event. */
+const told = (known: readonly PerceivedRuleEvent[]) =>
+  known.map(({ payload: { acts = [] } }) =>
+    acts.map(({ act, about }) => [act, ...about].join(" ")),
+  );
+
+it("perceives each thing a visitor handles as a visitor there would, and tells the acts apart", async () => {
+  const more = ["bag", "can", "cup"].map((id) => at(id, hall, 5, thing("oak", 50))) as never[];
+  const entities = [...more, ...birth.entities].sort((a, b) => (a.objectId < b.objectId ? -1 : 1));
+  const body = {
+    ...visitor,
+    worldMembershipId: "member",
+    spaceId: hall,
+    placedBy: "join",
+    turn: 1,
+  };
+  const visiting = [{ ...body, discoveries: [], crossings: [] }];
+  const start = createWorldState({ ...birth, entities, visitors: visiting } as never);
+  const { mobility, entities: things } = visitors(false);
+  const rules = {
+    ...mobility.bindings[0]!.rules,
+    placeInContainer: allow,
+    removeFromContainer: allow,
+  };
+  const map = {
+    entities: [...things, named("bag"), named("can"), named("cup")],
+    mobility: {
+      ...mobility,
+      archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
+      bindings: [{ ...mobility.bindings[0]!, rules }],
+    },
+  };
+  const to = (objectId: string) => ({ recipient: { kind: "character", objectId } });
+  const [cup, inBag] = [{ objectId: "cup" }, { containerId: "bag" }];
+  const steps = [
+    move({ kind: "pickup", ...cup }, []),
+    move({ kind: "placeInContainer", ...cup, ...inBag }, ["cup"]),
+    move({ kind: "removeFromContainer", ...cup, ...inBag }, []),
+    move({ kind: "drop", ...cup }, ["cup"]),
+    move({ kind: "placeInContainer", ...jar, ...inBag }, ["jar"]),
+    move({ kind: "pickup", objectId: "bag" }, []),
+    move({ kind: "give", ...cup, ...to("keeper") }, ["cup"]),
+    move({ kind: "removeFromContainer", ...jar, ...inBag }, []),
+    [
+      "visitor.ask",
+      { characterId: "smith", action: { kind: "drop", objectId: "can" } },
+      ["can@smith"],
+    ],
+    // Whoever leaves the world puts down all they hold, each thing as an act of its own.
+    ["visitor.leave", {}, ["can", "jar"]],
+  ] as Act[];
+  const lit = await lived(false, steps, start, map, {}, [
+    { observerId: "smith", effect: "reduce" },
+  ]);
+  expect(told(lit.known.keeper!)).toEqual([
+    ["picked-up cup"],
+    ["put-away cup bag"],
+    ["picked-up cup bag"],
+    ["put-down cup"],
+    ["put-away jar bag"],
+    ["picked-up bag", "took keeper jar"],
+    ["gave keeper cup"],
+    ["took keeper jar bag"],
+    ["put-down can"],
+    ["put-down can"],
+    ["returned keeper jar"],
+  ]);
+  // An unclear sight tells what was done, not to what, nor what went along inside.
+  expect(told(lit.known.smith!)).toEqual(
+    told(lit.known.keeper!).map(([first]) => [first!.split(" ")[0]]),
+  );
+  expect(lit.known.porter).toEqual([]);
+  // Only what is a deed is remembered and believed.
+  expect(lit.beliefs.keeper!.map((each) => (each as unknown[])[0])).toEqual([
+    "took",
+    "gave",
+    "took",
+    "returned",
+  ]);
+  expect(lit.episodes).toEqual({ keeper: 4, porter: 0, smith: 3 });
+
+  // A rule about a gift to the keeper answers only that, and one about a theft from it only those.
+  const answered = (act: string, aboutId: string | null, by = "keeper") =>
+    lit.known[by]!.flatMap((event, index) => {
+      const waits = { kind: "perception", characterId: by, sense: "sight", act, aboutId };
+      return perceives({ ...waits, eventType: "visitor.mobility" } as never, event) ? [index] : [];
+    });
+  expect(answered("gave", "keeper")).toEqual([6]);
+  expect(answered("took", "keeper")).toEqual([5, 7]);
+  expect(answered("returned", "keeper")).toEqual([10]);
+  expect(answered("picked-up", "jar")).toEqual([]);
+  expect(answered("put-away", "bag")).toEqual([1, 4]);
+  expect([answered("took", null, "smith"), answered("gave", "keeper", "smith")]).toEqual([[7], []]);
+
+  // A visitor standing where each resident does perceives the first act alike, and nobody in the dark.
+  for (const dark of [false, true]) {
+    const { known, page, state, perception } = await lived(dark, [steps[0]!], start, map);
+    const [event] = page;
+    for (const [by, spaceId] of Object.entries({ keeper: hall, porter: "yard" })) {
+      const visitor = resolveAnchoredPerception(
+        state,
+        {
+          ...{ eventId: event!.eventId, commandId: event!.commandId, targetId: "cup" },
+          ...{ spaceId: hall, type: "visitor.mobility", modality: "sight" },
+        },
+        perception,
+        { observerId: "eve", spaceId: spaceId as SpaceId, ceiling: "full" },
+        { personaId: "eve", senses: emptyVisitorSenses, policy: visitors(dark) } as never,
+      );
+      const seen = visitor && [[visitor.modality, visitor.detailLevel, visitor.targetId]];
+      expect(seen ?? []).toEqual(!dark && by === "keeper" ? [["sight", "full", "cup"]] : []);
+      expect(known[by]!.map(({ payload }) => [payload.sense, "full", ...payload.about])).toEqual(
+        seen ?? [],
+      );
+    }
+  }
+});
+
+it("sees an act by the light it leaves, as a visitor there does", async () => {
+  const { mobility, entities: things } = visitors(true);
+  const rules = {
+    ...mobility.bindings[0]!.rules,
+    placeInContainer: allow,
+    removeFromContainer: allow,
+  };
+  const map = {
+    entities: [...things, named("bag"), named("lamp")],
+    mobility: {
+      ...mobility,
+      archetypes: [{ id: "thing", mobility: "world", container: { open: true } }],
+      bindings: [{ ...mobility.bindings[0]!, rules }],
+    },
+  };
+  const lampIn = (containerId?: string) => {
+    const lamp = at("lamp", hall, 5, thing("oak", 50));
+    const more = [
+      at("bag", hall, 5, thing("oak", 50)),
+      {
+        ...lamp,
+        containment: { kind: "object", capacity: 1, ...(containerId && { containerId }) },
+      },
+    ] as never[];
+    const entities = [...more, ...birth.entities].sort((a, b) =>
+      a.objectId < b.objectId ? -1 : 1,
+    );
+    return createWorldState({ ...birth, entities } as never);
+  };
+  const lamp = { objectId: "lamp", containerId: "bag" };
+  const burning = ["lamp"] as never[];
+  // The room's one light is brought out of an open bag, which shows it, or put away in it.
+  for (const [step, start, acts] of [
+    [move({ kind: "removeFromContainer", ...lamp }, []), lampIn("bag"), [["picked-up lamp bag"]]],
+    [move({ kind: "placeInContainer", ...lamp }, ["lamp"]), lampIn(), []],
+  ] as const) {
+    const { known, page, state, perception } = await lived(
+      true,
+      [step],
+      start,
+      map,
+      {},
+      [],
+      burning,
+    );
+    expect(told(known.keeper!)).toEqual(acts);
+    const { eventId, commandId } = page[0]!;
+    const visitor = resolveAnchoredPerception(
+      state,
+      {
+        ...{ eventId, commandId, targetId: "lamp", spaceId: hall },
+        ...{ type: "visitor.mobility", modality: "sight" },
+      },
+      perception,
+      { observerId: "eve", spaceId: hall, ceiling: "full" },
+      {
+        ...{ personaId: "eve", senses: { ...emptyVisitorSenses, burning } },
+        policy: { ...visitors(true), ...map },
+      } as never,
+    );
+    expect(visitor ? [visitor.detailLevel] : []).toEqual(acts.map(() => "full"));
+  }
+});
+
+it("tells what is done with part of a heap as with the whole", async () => {
+  const kind = { mass: 5, splits: true, archetypeId: "thing@1", one: "one", many: "many" };
+  const amounts = { schemaVersion: 1, kinds: [{ ...kind, kind: "log" }] };
+  const heap = (id: string) =>
+    at(id, hall, 0, { ...thing("oak", 50), resource: { kind: "log", quantity: 9 } });
+  const heaps = ["mine", "wood"].map(heap) as never[];
+  const entities = [...birth.entities, ...heaps].sort((a, b) => (a.objectId < b.objectId ? -1 : 1));
+  const start = createWorldState({ ...birth, entities } as never);
+  const part = madeAmountId(start, "log");
+  const map = { entities: [...visitors(false).entities, { ...named("wood"), ...heapUsed }] };
+  const act = (action: object, ...held: string[]): Act => ["visitor.commons", { action }, held];
+  const divide = act({ kind: "amount-divide", objectId: "wood", quantity: 2 });
+  const recipient = { kind: "character", objectId: "keeper" };
+  const both = async (held: string, before: readonly Act[] = []) => {
+    const steps = [
+      ...before,
+      move({ kind: "pickup", objectId: held }, []),
+      move({ kind: "drop", objectId: held }, [held]),
+      act({ kind: "amount-join", objectId: held, withObjectId: "mine" }, "mine"),
+    ];
+    const giving = [...before, move({ kind: "give", objectId: held, recipient }, [held])];
+    const seen = [];
+    for (const each of [steps, giving])
+      seen.push(...told((await lived(false, each, start, map, { amounts })).known.keeper!));
+    return seen.flat();
+  };
+  // Dividing some off where it lies is no act of these; what is then done with it names the heap too.
+  const done = ["picked-up", "put-down", "picked-up", "gave keeper"];
+  const names = (thing: string) => done.map((did, i) => `${did} ${thing}${i === 2 ? " mine" : ""}`);
+  expect(await both("wood")).toEqual(names("wood"));
+  expect(await both(part, [divide])).toEqual(names(`${part} wood`));
+  // Giving some of what one holds, and putting it in with what lies there, are one act each.
+  const give = act({ kind: "amount-give", objectId: "wood", quantity: 2, to: "keeper" }, "wood");
+  const down = act({ kind: "amount-join", objectId: "wood", withObjectId: "mine" }, "wood");
+  for (const [step, known] of [
+    [give, `gave keeper ${part} wood`],
+    [down, "put-down wood mine"],
+  ] as const)
+    expect(told((await lived(false, [step], start, map, { amounts })).known.keeper!)).toEqual([
+      [known],
+    ]);
+  // Put in with a part of a heap, it is put in with that heap.
+  const some = act({ kind: "amount-divide", objectId: "mine", quantity: 2 });
+  const into = act({ kind: "amount-join", objectId: "wood", withObjectId: part }, "wood");
+  const joined = await lived(false, [some, into], start, map, { amounts });
+  expect(told(joined.known.keeper!)).toEqual([[`put-down wood ${part} mine`]]);
+});
+
 it("rebuilds a trade as agreed up to a cursor that stands between its two transfers", async () => {
   const goods = (objectId: string, x: number) =>
     at(objectId, hall, x, { resource: { kind: "food", quantity: 5 } });
@@ -577,7 +870,7 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
     const drafts = await rebuild(
       {
         ...perception,
-        deeds: { ...perception.deeds!, owners: { crate: "keeper" } },
+        ownership: { schemaVersion: 1, belongings: [theirs("crate", "keeper")] } as never,
       },
       "smith",
       [start, start],

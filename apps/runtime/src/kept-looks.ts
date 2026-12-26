@@ -72,12 +72,15 @@ export class KeptLooks implements GlancedPlace {
 
   async pack(
     contentHash: string,
-    read: () => Promise<InstalledWorldResources>,
+    read: () => Promise<{
+      readonly resources: InstalledWorldResources;
+      readonly facts: Parameters<typeof installedVisitors>[1];
+    }>,
   ): Promise<LookedPack> {
     const kept = this.#pack;
     if (kept?.resources.contentHash === contentHash) return kept;
-    const resources = await read();
-    const installed = installedVisitors(resources);
+    const { resources, facts } = await read();
+    const installed = installedVisitors(resources, facts);
     const perception = installedPerceptionPolicy(resources);
     const named = [
       ...(installed.policy.standingSounds ?? []).flatMap(({ entityId }) => entityId ?? []),

@@ -17,6 +17,8 @@ import {
   executeWorldCommand,
   LivePartition,
   type LockedPartitionState,
+  playedClockPolicy,
+  type TimelineClockPolicy,
   type WorldCommandAppend,
   type WorldCommandStep,
   withoutGames,
@@ -66,20 +68,27 @@ const genesis = {
 };
 
 /** A world with `declared`, whose commands are stepped live or on the decoded partition. */
-function world(declared: object, isLive: boolean, state = start) {
+function world(declared: object, isLive: boolean, state = start, clock?: TimelineClockPolicy) {
   const document = {
     state,
     schedules: base.schedules,
     randomState: serializeNamedRandomState(base.randomState),
   };
   let live = new LivePartition(document);
-  let clockPolicy = createTimelineClockPolicy(genesis, start.simulationTime, 0n);
+  let clockPolicy = clock ?? createTimelineClockPolicy(genesis, start.simulationTime, 0n);
+  let wall = 0n;
   let continuation: LockedPartitionState["continuation"];
   let append!: WorldCommandAppend;
-  const policy = { spaces: [{ id: spaceId, exits: [] }], entities: [], games: [declared] };
+  const policy = {
+    spaces: [{ id: spaceId, exits: [] }],
+    entities: [],
+    games: [declared],
+    actLengths: { leave: 60_000 },
+  };
   const ports = {
     behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
     mayStop: async () => true,
+    wallTime: () => wall,
     visitors: { contentHash: behavior.contentHash, spaceDefinitions: [], policy },
     dueWork: { pendingWork: async () => ({ ...live.head, nextDueAt: null, continuation }) },
     journal: {
@@ -93,6 +102,7 @@ function world(declared: object, isLive: boolean, state = start) {
           revision: document.state.revision,
           packContentHash: behavior.contentHash,
           visitorAnchor: spaceId,
+          holdings: { possessions: [] },
           visitorListeners: [{ ...ada, spaceId }],
           clockPolicy,
           ...(continuation && { continuation }),
@@ -112,6 +122,9 @@ function world(declared: object, isLive: boolean, state = start) {
   const request = fixtureRequest(scope, "act", []);
   let acts = 0;
   return {
+    pass: (ms: bigint) => {
+      wall += ms;
+    },
     async act(type: string, payload: object, commandId = `act-${(acts += 1)}`) {
       const visits = type.startsWith("visitor.");
       const person = { callerKind: "person", authentication: { method: "issuer-token" } };
@@ -119,7 +132,7 @@ function world(declared: object, isLive: boolean, state = start) {
       await executeWorldCommand(
         {
           ...request,
-          trustedWallTime: () => 0n,
+          ...(type === "ResumeWorld" && { trustedWallTime: () => wall }),
           ...(visits && {
             authorization: { ...request.authorization, ...person },
             authorityDecision: {
@@ -186,6 +199,30 @@ it("pauses the clock again when starting it ends the game that stops the world",
   );
   await act("ResumeWorld", {});
   expect([games()!.over, clock().running]).toEqual(["game-1", false]);
+});
+
+it("counts the time a place ran slow up to the ending that stopped it", async () => {
+  const gone = { is: "thing-state", thing: "nowhere", state: "gone" };
+  const ending = { ...over, id: "end", how: "At once.", when: gone, who: "any", world: "stops" };
+  const running = {
+    ...createTimelineClockPolicy(genesis, start.simulationTime, 0n),
+    running: true,
+  };
+  const { simulationAnchor, wallAnchor } = running;
+  const slow = {
+    ...running,
+    pace: { speedPercent: 50, simulationAnchor, wallAnchor },
+    slowed: { times: 1n, wallMs: 0n, since: 0n },
+  };
+  const played = world(game({ type: "weather.changed" }, { endings: [ending] }), true, start, slow);
+  played.pass(4_000n);
+  await played.act("world.weather.set", { schemaVersion: 2, rainIntensity: 1 });
+  // The world stops at the ending's own instant, and four seconds of the wall were slow.
+  expect(played.clock()).toMatchObject({
+    running: false,
+    simulationAnchor,
+    slowed: { times: 1n, wallMs: 4_000n },
+  });
 });
 
 it.each([true, false])("judges who holds a thing by the thing itself (live %s)", async (live) => {
@@ -306,6 +343,34 @@ it("lets a stopped world do its due work, and nobody else advance it", async () 
   expect(await stopped.due(hours(1n).targetTime)).toBe("committed");
 });
 
+it("ends a wait where a game's time limit stops the world", async () => {
+  const { targetTime } = hours(10n);
+  const resting = createTimelineClockPolicy({ ...genesis, time: "play" }, start.simulationTime, 0n);
+  const limit = { is: "elapsed", ms: 3_600_000 };
+  const ending = { ...over, id: "late", how: "In time.", when: limit, who: "any", world: "stops" };
+  const { act, due, games, clock } = world(
+    game({ type: "VisitorSpeech" }, { endings: [ending] }),
+    true,
+    start,
+    playedClockPolicy(resting, targetTime, "nap"),
+  );
+  // Talk starts it and takes no time.
+  await act("visitor.say", { text: "Go." });
+  expect(clock().simulationAnchor).toBe(targetTime);
+  // The owner lives through a wait one deadline at a time.
+  for (let step = 1n; clock().running && step < 10n; step += 1n) await due(hours(step).targetTime);
+  const { over: stoppedBy, ended } = games()!;
+  expect([stoppedBy, ended[0]!.at]).toEqual(["game-1", clock().simulationAnchor]);
+  expect(clock().simulationAnchor - start.simulationTime).toBeGreaterThanOrEqual(3_600_000n);
+  expect(clock().simulationAnchor).toBeLessThan(targetTime);
+  // The sleeper is not roused by it: their wait is over, as time is.
+  expect(clock().wait).toEqual({ commandId: "nap" });
+  // They may still leave. A pack's length for that moves a stopped clock no further.
+  const stopped = clock();
+  expect((await act("visitor.leave", {})).outcome).toBe("committed");
+  expect(clock()).toEqual(stopped);
+});
+
 it("leaves the games an act touched out of its receipt", () => {
   const event = (type: string, fact?: object) => ({ type, payload: { fact }, payloadHash: "" });
   const invited = event("visitor.commons", {
@@ -323,6 +388,8 @@ it("leaves the games an act touched out of its receipt", () => {
       payloadHash: expect.stringMatching(/^sha256:/u),
     },
   ]);
-  expect(withoutGames(events, "visitor.move")).toEqual([]);
+  // The time an act took is its visitor's to know, where time moves with play.
+  const took = { ...event("ClockPolicyChanged"), payload: { reason: "visitor.move" } };
+  expect(withoutGames([took, ...events], "visitor.move")).toEqual([took]);
   expect(withoutGames(events, undefined)).toEqual([events[2]]);
 });

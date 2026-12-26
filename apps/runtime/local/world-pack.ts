@@ -2,7 +2,7 @@
 // simulator, kernel). `pnpm world:deploy` checks a pack can be provisioned through this module
 // before any build, without loading the runtime's provisioning, persistence or Workflows; local
 // worlds and a hosted environment's provisioning (./hosted-fixture.ts) read their packs through it.
-import { realpath } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
@@ -49,6 +49,7 @@ const refusedFor = ({ code, path: at, message }: WorldPackIssue) =>
   /\.media\.(?:file|assetId)$/u.test(at) ? `${code}: ${message}` : code;
 
 interface PackSource {
+  readonly openingBytes?: Uint8Array;
   readonly manifest: Record<string, unknown>;
   readonly resources: Readonly<Record<string, Uint8Array>>;
   readonly media?: Readonly<Record<string, PackMedia>>;
@@ -79,6 +80,14 @@ export async function localWorldSource(
   const source: PackSource = (await isReferenceShowcase(pack, scenario))
     ? rewriteFixture(original, showcaseVariant)
     : (original as PackSource);
+  if (Object.hasOwn(source.manifest, "openingRun")) {
+    if (seed !== undefined)
+      throw new WorldRefusal("build the opening run with the chosen seed before installing it");
+    const openingBytes = await readFile(path.join(pack, "opening-run.json")).catch(() => {
+      throw new WorldRefusal("cannot read opening-run.json from the built pack");
+    });
+    return { ...source, openingBytes };
+  }
   if (seed === undefined) return source;
   if (seed.length === 0) throw new WorldRefusal("--seed must not be empty");
   const streams = (source.manifest.randomStreams ?? []) as readonly RandomStreamDeclaration[];
@@ -118,9 +127,14 @@ export async function packMediaFiles(directory: string) {
   }));
 }
 
+/** Transport bytes are separate from the SDK's closed resource inventory. */
+export function packInput({ openingBytes: _private, ...source }: PackSource) {
+  return source;
+}
+
 /** The world a pack source seeds: its built artifact and genesis birth. */
 export async function localWorldBirth(source: PackSource) {
-  const built = await buildWorldPack(source, createSimulatorPackPorts(hashPorts));
+  const built = await buildWorldPack(packInput(source), createSimulatorPackPorts(hashPorts));
   if (!built.ok) throw new WorldRefusal(`the pack does not build: ${refusedFor(built.error)}`);
   const { artifact } = built.value;
   const seeded = await seedProvisioningBirth(artifact, source);
@@ -157,7 +171,10 @@ export async function privateGameDefinition(
       policy.type !== VISITOR_POLICY_TYPE
     )
       continue;
-    const validated = await validateWorldPack(source, createSimulatorPackPorts(hashPorts));
+    const validated = await validateWorldPack(
+      packInput(source),
+      createSimulatorPackPorts(hashPorts),
+    );
     if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${validated.error.code}`);
     const parsed = parseVisitorPolicy(policy);
     const definition: PrivateGameDefinition = {

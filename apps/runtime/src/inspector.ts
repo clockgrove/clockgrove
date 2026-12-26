@@ -7,6 +7,7 @@ import {
   type CausalScheduleView,
   causalEventView,
   causalScheduleView,
+  clockRunsOnItsOwn,
   decodeCanonicalNode,
   FORK_AUTHOR_GRANT,
   InspectedCommandNotFoundError,
@@ -24,8 +25,11 @@ import {
   JournalRouteNotFoundError,
   linksElsewhere,
   NO_PRIVACY_CEILING,
+  placeSpeedPercent,
   type RuntimeAuthorizationContext,
   type RuntimeAuthorizationDenial,
+  slowedSpells,
+  slowestSpeedPercent,
 } from "@clockgrove/application";
 import {
   type CommandId,
@@ -40,6 +44,7 @@ import {
   type EventId,
   type PrincipalId,
   type PublicCausalEntry,
+  type PublicOrderStep,
   type PublicResourceCause,
   type PublicScheduledAction,
   type QueueEnvelope,
@@ -53,14 +58,17 @@ import {
   narrowTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import { isBuiltInKind } from "@clockgrove/domain";
+import { isBuiltInKind, type WorldEvent } from "@clockgrove/domain";
 import {
   type InspectorAccess,
+  type OwnerPlacementRow,
+  type OwnerReplacementPlan,
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
   PostgreSqlJournalRangeSource,
   PostgreSqlObjectHistoryReader,
+  PostgreSqlOwnerPlacements,
   PostgreSqlPersistenceTransactionPort,
   PostgreSqlRuntimeOperatorActions,
   PostgreSqlRuntimeStateReader,
@@ -74,6 +82,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { type DatabaseDistance, databaseDistance } from "./database-distance.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
 import type { RuntimeInitializationDisposition, RuntimeLocalState, RuntimeScope } from "./types.js";
@@ -143,6 +152,7 @@ const OPERATOR_ACTIONS: readonly RuntimeOperatorAction[] = [
   "repair-publication",
   "replay-message",
   "reconcile-publication",
+  "replace-owner",
 ];
 
 /** A strict version-1 envelope of exactly the scope keys plus `extra`; IDs 1 to 1024 octets. */
@@ -218,7 +228,8 @@ export function decodeRuntimeStateInput(value: unknown): RuntimeStateInput {
 /**
  * Strict `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId, action, messageId }`, where
  * `action` is `repair-publication`, `replay-message` or `reconcile-publication` and `messageId` a
- * world-reactions message's semantic ID (its dispatch ID).
+ * world-reactions message's semantic ID (its dispatch ID); or `action` is `replace-owner` and
+ * `messageId` the route name of one of the world's owners, as the runtime state lists it.
  */
 export function decodeRuntimeActionInput(value: unknown): RuntimeActionInput {
   const { scope, input } = decodeScopedRequest(value, ["action", "messageId"]);
@@ -323,6 +334,12 @@ async function commandAtCut(
       schedules,
       dispatches: [],
       ...(view.projection ? { projection: view.projection } : {}),
+      ...(view.orderSteps && {
+        orderSteps: view.orderSteps.filter(
+          ({ partitionId, partitionSequence }) =>
+            partitionId === cut.partitionId && partitionSequence <= cut.coveredPartitionSequence,
+        ),
+      }),
       links: {
         parents: [...parents],
         children: [...children],
@@ -450,7 +467,9 @@ export class PostgreSqlCausalInspector {
    * Public Why under `runtime:world-observe`, with an author's own recorded comparison only
    * when the request selects that preview and the source and preview are still authorized.
    * An event entry answers its command's Why; a scheduled action the Why of the command that
-   * consumed it, else (pending) of the one that scheduled it.
+   * consumed it, else (pending) of the one that scheduled it. The steps of an order are told only
+   * under the inspector's own authority: a player who observes the world learns of an order they gave
+   * only from the word that reaches them.
    */
   async recordedWhy(
     input: CausalEntryInput,
@@ -611,6 +630,8 @@ export class PostgreSqlCausalInspector {
           command,
           linked,
           input.includeResourceCauses === true,
+          context.grants.some((grant) => grant === INSPECT_GRANT) &&
+            context.privacyCeiling.allowedCategories.includes("operator_evidence"),
         )),
         entry,
       },
@@ -848,12 +869,37 @@ export function recordedWhyTraces(
   }
 }
 
+/** How far the order a command gave got: its giving, then each step that cites it. */
+function publicOrderSteps(view: CausalCommandView): readonly PublicOrderStep[] {
+  const given = view.events.find(({ type }) => type === "order.given");
+  if (given === undefined) return [];
+  return [given, ...(view.orderSteps ?? [])].map(({ eventId, payload }) => {
+    const { kernelEvent } = payload as { readonly kernelEvent: unknown };
+    const event = decodeCanonicalNode(kernelEvent) as Extract<
+      WorldEvent,
+      { type: `order.${string}` }
+    >;
+    const { objectId, spaceId } = event.payload;
+    return {
+      eventId,
+      step: event.type.slice("order.".length) as PublicOrderStep["step"],
+      objectId,
+      spaceId,
+      simulationTime: event.simulationTime.toString(),
+      ...("result" in event.payload && { result: event.payload.result }),
+      ...("cause" in event.payload && { cause: event.payload.cause }),
+    };
+  });
+}
+
 /** Closed public projection of an audited, retained command view, never of current world state. */
 export async function publicRecordedWhy(
   input: CausalChainInput,
   view: CausalCommandView,
   inspectLinked: (input: LinkedCommandInput) => Promise<CausalCommandView>,
   includeResourceCauses = false,
+  /** Whether the reader may follow the order the command gave. */
+  includeOrderSteps = false,
 ): Promise<RecordedWhy> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const useEvent = view.events.find(
@@ -929,6 +975,7 @@ export async function publicRecordedWhy(
       scheduledBy: row.scheduledBy,
       completedBy: row.completedBy ?? null,
     }));
+  const orderSteps = includeOrderSteps ? publicOrderSteps(view) : [];
   const channel =
     view.receipt.attribution?.channel ??
     (view.receipt.target.timelineId !== input.scope.timelineId
@@ -942,11 +989,19 @@ export async function publicRecordedWhy(
     grounding: {
       mode: "canonical",
       groundedRevision: BigInt(view.projection?.revision ?? "0"),
-      citations: view.events.map((event) => ({
-        kind: "journal_event" as const,
-        eventId: event.eventId,
-        privacyClass: event.privacyClass,
-      })),
+      citations: [
+        ...view.events.map(({ eventId, privacyClass }) => ({
+          kind: "journal_event" as const,
+          eventId,
+          privacyClass,
+        })),
+        // The giving, the first, is one of the command's own events.
+        ...orderSteps.slice(1).map(({ eventId }) => ({
+          kind: "journal_event" as const,
+          eventId,
+          privacyClass: "public_scene" as const,
+        })),
+      ],
       uncertainty:
         view.projection === undefined
           ? "unknown"
@@ -963,6 +1018,7 @@ export async function publicRecordedWhy(
     traces,
     ...(visitorUse && { visitorUse }),
     ...(visitorReferee && { visitorReferee }),
+    ...(orderSteps.length > 0 && { orderSteps }),
     ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
     schedules,
     links,
@@ -1044,6 +1100,14 @@ export interface RuntimeStateView {
     readonly policyVersion: bigint;
     readonly running: boolean;
     readonly simulationMillisecondsPerWallMillisecond: number;
+    /** The place's own speed in percent of the world's clock, and the slowest its owner allows. */
+    readonly placeSpeedPercent: number;
+    readonly slowestSpeedPercent: number;
+    /**
+     * How often the place's time ran slower than the world's clock, for how many wall milliseconds in
+     * all, and since when it does now, or null.
+     */
+    readonly slowed: ReturnType<typeof slowedSpells>;
     readonly simulationTime: bigint;
     readonly admittedHorizon: bigint;
     readonly ownerGeneration: bigint;
@@ -1060,6 +1124,14 @@ export interface RuntimeStateView {
     readonly routeNamePrefix: string;
   }>;
   readonly owner: OperationalValue<Omit<OwnerRuntimeState, "observedAt">>;
+  /**
+   * Where the timeline's owners run and how far each last found itself from the database (issue
+   * 2072), farthest first, at most `OWNER_PLACEMENT_PAGE`. `distance` is `far` from
+   * `NEAR_DATABASE_MS` up, and null for an owner not measured yet.
+   */
+  readonly owners: OperationalValue<
+    readonly (OwnerPlacementRow & { readonly distance: DatabaseDistance | null })[]
+  >;
   /** The native catch-up Workflow instance of the open operation, as the provider answered. */
   readonly catchUpWorkflow: OperationalValue<{
     readonly instanceId: string;
@@ -1087,7 +1159,7 @@ export interface RuntimeStatePorts {
 export class PostgreSqlRuntimeStateInspector {
   private readonly audit: PostgreSqlInspectorAudit;
   constructor(
-    client: PostgreSqlClient,
+    private readonly client: PostgreSqlClient,
     private readonly ports: RuntimeStatePorts,
     private readonly stateReader = new PostgreSqlRuntimeStateReader(client),
   ) {
@@ -1112,6 +1184,10 @@ export class PostgreSqlRuntimeStateInspector {
     try {
       const canonical = await this.stateReader.read(authorization, input.scope);
       const { observedAt, ...owner } = await this.ports.owner(input.scope, context);
+      const placements = await new PostgreSqlOwnerPlacements(this.client).list(
+        authorization,
+        input.scope,
+      );
       const workflow =
         canonical.catchUp === null
           ? undefined
@@ -1127,9 +1203,12 @@ export class PostgreSqlRuntimeStateInspector {
           evidence: "canonical",
           value: {
             policyVersion: policy.version,
-            running: policy.running,
+            running: clockRunsOnItsOwn(policy),
             simulationMillisecondsPerWallMillisecond:
               policy.simulationMillisecondsPerWallMillisecond,
+            placeSpeedPercent: placeSpeedPercent(policy),
+            slowestSpeedPercent: slowestSpeedPercent(policy),
+            slowed: slowedSpells(policy, BigInt(now())),
             ...clock,
           },
         },
@@ -1142,6 +1221,14 @@ export class PostgreSqlRuntimeStateInspector {
           routeNamePrefix: ROUTE_NAME_PREFIX,
         }),
         owner: operational(observedAt, owner),
+        owners: operational(
+          now(),
+          placements.map((placement) => ({
+            ...placement,
+            distance:
+              placement.roundTripMs === null ? null : databaseDistance(placement.roundTripMs),
+          })),
+        ),
         catchUpWorkflow:
           workflow === undefined
             ? operational(now(), null)
@@ -1206,6 +1293,12 @@ export class PostgreSqlRuntimeOperator {
     private readonly reconcileWorld: (
       world: Pick<RuntimeScope, "tenantId" | "worldId">,
     ) => Promise<void>,
+    /** Measures an owner and a few new ones, and answers with the move to a nearer one. */
+    private readonly planReplacement: (
+      scope: RuntimeScope,
+      context: TrustedExecutionContext,
+      route: string,
+    ) => Promise<OwnerReplacementPlan>,
   ) {
     this.actions = new PostgreSqlRuntimeOperatorActions(client);
   }
@@ -1220,6 +1313,10 @@ export class PostgreSqlRuntimeOperator {
     if (input.action === "repair-publication") return this.actions.repair(authorization, input);
     if (input.action === "replay-message")
       return this.actions.replay(authorization, input, this.publish);
+    if (input.action === "replace-owner")
+      return this.actions.replace(authorization, input, () =>
+        this.planReplacement(input.scope, context, input.messageId),
+      );
     const { tenantId, worldId } = input.scope;
     return this.actions.reconcile(authorization, input, () =>
       this.reconcileWorld({ tenantId, worldId }),
