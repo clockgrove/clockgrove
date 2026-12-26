@@ -22,7 +22,6 @@ import { divideAmount } from "../world/amount-rules.js";
 import { canCount } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
-import type { CarryingMap } from "./loads.js";
 import {
   bodyOf,
   type CarryingMap,
