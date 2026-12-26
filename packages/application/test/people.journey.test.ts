@@ -420,13 +420,15 @@ it("keeps a body live, removes it from play or follows a named friend under the 
         possessions: [],
         senses: { burning: [], discoveries: [], crossings: [] },
       });
-      expect((await world.play(LIFT_PLAYTEST.ask)).refusal).toBeDefined();
+      expect((await world.play(LIFT_PLAYTEST.ask)).code).toBe("not-present");
+      expect((await world.act("bo", "visitor.move", { exit: "north" })).code).toBe("not-joined");
     }
     await world.play(LIFT_PLAYTEST.north);
     expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
     expect(world.body("bo")?.spaceId).toBe(
       mode === "out" ? null : mode === "follow" ? "beacon.gallery" : "beacon.hall",
     );
+    expect(world.body("bo")?.steppedOut?.mode).toBe(mode);
     world.back();
     expect(world.body("bo")?.steppedOut).toBeUndefined();
     expect(world.body("bo")?.standing).toBeUndefined();

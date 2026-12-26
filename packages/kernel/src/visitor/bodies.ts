@@ -14,6 +14,7 @@ import {
 import { isBroughtArchetype } from "../brought.js";
 import { canonicalBytes } from "../canonical.js";
 import {
+  emptyVisitorSenses,
   placeAfter,
   placeBefore,
   type VisitorSenses,
@@ -98,6 +99,7 @@ export function sensesOf(
   visitor: VisitorIdentity | undefined,
 ): VisitorSenses {
   const body = visitor && visitors.body(visitor);
+  if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
   return {
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
