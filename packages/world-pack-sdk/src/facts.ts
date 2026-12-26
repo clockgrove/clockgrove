@@ -35,7 +35,6 @@ export const THING_STATE_FACTS = [
   "capacity",
   "people",
   "propulsion",
-  "seats",
   "riderMass",
   "runsOn",
 ] as const;
@@ -147,7 +146,6 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
   switch (fact) {
     case "propulsion":
       return has(["pull", "row", "ride", "drive"] as const, value) ? value : undefined;
-    case "seats":
     case "riderMass":
     case "mass":
     case "bears":
@@ -271,10 +269,10 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
     entries.find((entry) => entry.subject === subject && entry.fact === fact)?.value;
   entries.forEach((entry, index) => {
     const loc = `manifest.facts[${index}].value`;
-    if (["propulsion", "seats", "runsOn", "riderMass"].includes(entry.fact)) {
+    if (["propulsion", "runsOn", "riderMass"].includes(entry.fact)) {
       for (const required of [
         "propulsion",
-        "seats",
+        "people",
         "runsOn",
         "riderMass",
         "mass",

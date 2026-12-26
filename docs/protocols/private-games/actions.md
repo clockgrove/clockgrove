@@ -1,7 +1,7 @@
 # Actions
 
-Send one JSON object per action, e.g. `{"kind":"move","exit":"north"}`.
-Use string operands and public object handles.
+Send an action as one JSON object, for example `{"kind":"move","exit":"north"}`.
+Use public handles for objects. All operands are strings.
 
 | kind | Other fields |
 | --- | --- |
@@ -19,25 +19,23 @@ Use string operands and public object handles.
 | whisper | personId, text (at most 1000 characters) |
 | give | objectId, characterId |
 | wait | none |
-| pour | objectId (carried holder), optional into (reachable holder or thing) |
-| hold | objectId (carried thing), targetId (for personId see lift) |
+| pour | objectId (a carried holder), optional into (a holder or thing within reach) |
+| hold | objectId (a carried thing, a lit light say), targetId; with a personId instead, see lift |
 | recall | objectId (a game someone joined, at the entry; a cave's home) |
 | deposit | objectId (a cave's treasure, at home; `drop` there only sets a thing down) |
 | unfasten, fasten | target (an exit here or a thing's handle), optional word (at most 64 characters) |
 | force | target, optional toolId (a carried tool; one that pries doubles the push) |
-| board, disembark | objectId ([carrier](../../../packages/simulator/docs/carriers.md)) |
-| pull, row, ride, drive, tip | objectId (carrier), exit |
 | brace | objectId (a carried thing), exit (here) |
-| teach | knowHow (held id), to (local person or character id) |
+| teach | knowHow (an id the player holds), to (a person id or character id here) |
 | learn | knowHow, from (a character id here) |
-| read | objectId (reachable thing holding know-how) |
-| rest | none (requires tiredness) |
+| read | objectId (a thing in reach that holds know-how) |
+| rest | none (a game with tiredness only) |
 | lift, hold | objectId, personId ([together](together.md)) |
 | leg-up, steady | exit, personId |
-| accept | personId (requesting visitor), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
-| decline | personId (requesting visitor) |
+| accept | personId (the visitor who asked), help (`give` for a gift), objectId or exit (as `together` lists the ask) |
+| decline | personId (the visitor who asked) |
 | let-go | none |
-| show, pass | pieceId (held), personId (local visitor) |
+| show, pass | pieceId (one the player holds), personId (a visitor here) |
 | play | pieceId |
 | hit | toolId (a carried tool), targetId (a thing, or a visitor's person id where harm is allowed) |
 | mend | targetId, materialId, toolId |

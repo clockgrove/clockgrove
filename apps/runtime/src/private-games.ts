@@ -324,8 +324,6 @@ export function action(value: unknown): GameAction | undefined {
       )
         return { kind, target: decodeOpaqueId(value.target, "ObjectId"), from: value.from };
       return;
-    case "board":
-    case "disembark":
     case "pickup":
     case "drop":
     case "deposit":
@@ -485,11 +483,6 @@ export function action(value: unknown): GameAction | undefined {
         return { kind, target: value.target, toolId: decodeOpaqueId(value.toolId, "ObjectId") };
       return;
     }
-    case "pull":
-    case "row":
-    case "ride":
-    case "drive":
-    case "tip":
     case "brace":
       if (
         fields === 3 &&

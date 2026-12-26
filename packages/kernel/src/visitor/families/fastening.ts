@@ -1,6 +1,7 @@
-import type { WorldState } from "@clockgrove/domain";
+import { isBorne, type WorldState, withInside } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
 import {
+  type Brace,
   changeFastening,
   type FasteningCondition,
   forceFastening,
@@ -8,7 +9,7 @@ import {
   livingDoor,
   thingFasteningHold,
 } from "../fastenings.js";
-import type { CarryingMap } from "../loads.js";
+import { type CarryingMap, visitorFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, visitorInView } from "../reach.js";
@@ -32,20 +33,21 @@ export type FasteningAct =
 
 export interface FasteningChange {
   readonly latch?: { readonly id: string; readonly condition: FasteningCondition };
+  readonly tipped?: Brace;
   readonly displaced?: readonly string[];
 }
 
 /** Apply only the effects of the recorded try, without consulting the pack again. */
 export function afterFastening(state: WorldState, change: FasteningChange): WorldState {
-  const { latch, displaced } = change;
-  if (!latch && !displaced?.length) return state;
+  const { latch, displaced, tipped } = change;
+  if (!latch && !displaced?.length && !tipped) return state;
   const { latches = {}, braces = [] } = state.fastenings ?? {};
   const removed = new Set(displaced);
   return {
     ...state,
     fastenings: {
       latches: latch ? { ...latches, [latch.id]: latch.condition } : latches,
-      braces: braces.filter((b) => !removed.has(b.objectId)),
+      braces: [...braces.filter((b) => !removed.has(b.objectId)), ...(tipped ? [tipped] : [])],
     },
   };
 }
@@ -76,6 +78,31 @@ export function decideFastening(
   if (action.kind === "brace") {
     const found = resolveVisitorTarget(policy, current, visitor, action.objectId);
     if (!found.ok) return found;
+    const id = found.objectId;
+    if (policy.carrying && visitorFact(policy, id, "propulsion")) {
+      const denied = consentDenial(policy, state, visitor, withInside(state, id));
+      if (denied) return denied;
+      if (!carries(id)) {
+        const root = state.entities.find((e) => e.objectId === id);
+        if (
+          !root ||
+          root.spaceId !== spaceId ||
+          root.containment?.kind !== "object" ||
+          root.containment.containerId ||
+          root.heldBy ||
+          possessions.some((item) => item.objectId === id) ||
+          isBorne(state, id) ||
+          !visitorInView(policy, current, visitor, spaceId)?.has(id) ||
+          state.fastenings?.braces.some((brace) => brace.objectId === id)
+        )
+          return no("unavailable", "Set the carrier down here before tipping it.");
+        return {
+          ok: true,
+          change: { tipped: { objectId: id, spaceId, exit: target } },
+          outcome: "tipped",
+        } as const;
+      }
+    }
     if (!carries(found.objectId))
       return no("not-held", "You can set only something you carry against a door.");
     return { ok: true, brace: { objectId: found.objectId, spaceId, exit: target } } as const;

@@ -1,9 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { goneTo, validateWorldState, type WorldEntity, withContents } from "@clockgrove/domain";
+import { carrierDenial } from "../carriers.js";
 import { climbDenial, heldByCharacter, onLead, personName, staysInRoom } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
-import { bodyKind, bodyOf, visitorFact, wayDenial } from "../loads.js";
+import { bodyKind, bodyOf, wayDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
 
@@ -43,31 +44,6 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     ?.exits.find(({ name }) => name === action.exit);
   if (exit && passageHeld(policy, state, spaceId, exit.name))
     return refuse("fastened", "That way is held shut.");
-  const carrier = visitor.carrierId;
-  if (carrier !== undefined) {
-    const root = entities.get(carrier);
-    if (
-      !policy.carrying ||
-      !exit ||
-      exit.to !== action.spaceId ||
-      !visitorFact(policy, carrier, "propulsion") ||
-      !root ||
-      root.containment?.containerId ||
-      possessions.some((item) => item.objectId === carrier)
-    )
-      return refuse("invalid-crossing", "The carrier cannot cross here.");
-    // Check bulk, footing and clearance independently of the operator's hand load.
-    const denied = wayDenial(
-      policy,
-      state,
-      { ...visitorBody, hands: Number.POSITIVE_INFINITY },
-      [carrier],
-      exit,
-      { from: spaceId, to: action.spaceId },
-      () => false,
-    );
-    if (denied) return refuse(denied.code, denied.reason);
-  }
   const led = onLead(state, spaceId, inventory);
   const self = visitor.asked && entities.get(visitor.personaId as string as ObjectId);
   const walkers = self ? [self, ...led] : led;
@@ -79,8 +55,17 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
   const called = ({ objectId }: WorldEntity) =>
     knows(objectId) ? personName(policy, objectId) : "What you lead";
   const borne = walkers.flatMap(cargo);
-  if (carrier !== undefined) borne.push(carrier);
   if (policy.carrying && exit) {
+    const travel = carrierDenial(
+      policy,
+      state,
+      visitorBody,
+      inventory,
+      visitor.alongside ?? [],
+      action.spaceId,
+      exit.way,
+    );
+    if (travel) return refuse(travel.code, travel.reason);
     const denied = wayDenial(
       policy,
       state,
