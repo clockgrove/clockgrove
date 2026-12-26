@@ -98,7 +98,7 @@ owner; one who cannot, learns nothing. A taking the owner allowed is seen as one
 
 ## Side property
 
-An open [game](games.md#playing-on-sides) gives a side title to its declared things and
+An open [game](game-sides.md) gives a side title to its declared things and
 people before individual records or pack belongings apply. Its members use them through
 their personas under the same consent rules. For the acting visitor, both principal and
 membership must match the player using that persona. A member cannot give away the side's title.

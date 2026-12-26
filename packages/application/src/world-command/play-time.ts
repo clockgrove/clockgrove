@@ -76,7 +76,9 @@ export function visitorActKind(type: string, payload: unknown): string {
   // A use with a length of its own, such as feeding; then the command's, since an asked act is talk.
   for (const kind of [use, named])
     if (typeof kind === "string" && VISITOR_ACT_KINDS.includes(kind)) return kind;
-  return isRecord(action) && typeof action.kind === "string" ? action.kind : named;
+  if (!isRecord(action) || typeof action.kind !== "string") return named;
+  // A piece held unseen is played by a commons act; `play` alone is playing a thing's media.
+  return named === "commons" && action.kind === "play" ? "play-piece" : action.kind;
 }
 
 /** The transaction has made no change: the act waits for its turn, which the world's owner gives it. */

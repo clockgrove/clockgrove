@@ -39,6 +39,7 @@ import {
   readsPossessions,
   recordMetric,
   stateRowChanges,
+  VISITOR_HOLDING,
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
   VISITOR_WRITE,
@@ -2087,9 +2088,11 @@ function storedAnswers(
       // The caller's own copy of the JSON the receipt stores, a bigint as its digits.
       value: JSON.parse(encodeSchedules(append.stableResult ?? null)) as unknown,
       projectionDelta: append.projectionDelta ?? null,
-      // A visitor's answer never says who else sensed or heard the act.
+      // A visitor's answer never says who else sensed or heard the act, and none says who holds what.
       events:
-        fences.caller === undefined ? events : events.filter((event) => !isVisitorEvidence(event)),
+        fences.caller === undefined && !events.some(({ type }) => type === VISITOR_HOLDING)
+          ? events
+          : events.filter((event) => !isVisitorEvidence(event)),
     };
   });
 }

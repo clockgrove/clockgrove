@@ -1,11 +1,14 @@
 # Answers
 
-A game answer contains `gameId`, `guestId`, `turn`, `score`,
-`outcome` (`playing` or `won`), `look`, `light` and `inventory`, and a private game's answer
-`moves`: how many times the player has changed place so far, which tells a light change in the
-dark from a move without naming the place. It may include `sounds`,
-`changes`, `heardSince` (the sound changes others' actions made the player hear since their own last
-action, with no word of who acted), `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
+Answers give `gameId`, `guestId`, `turn`, `score`, `outcome` (`playing` or `won`),
+`look`, `light` and `inventory`. Private games count place changes in `moves`,
+distinguishing movement from changes of light without naming dark places.
+Successful `move`, `pickup`, `put`, `light` and `extinguish` answers can give the actor
+`performed: {kind, target}` with the exit or thing handle used. Remote standing
+sounds and changes carry `distanceM` for mixing without identifying the source or path.
+
+Optional fields include `sounds`, `changes`, `heardSince` (changes heard since the
+player last acted, without identifying others), `found`, `ruling`, `refusal` and, for a pack with plain facts, `facts`: each fact the
 player's senses reach from here as `{subject, fact, senses, value, words}`, where `subject` is a
 listed thing's id, a person's id or `here` for the place, `senses` lists `sight`, `touch`, `smell`,
 `hearing` or `trying`, and `words` says it as a person would. A pack with `carrying` adds
@@ -15,14 +18,11 @@ games and `rank` when the player has reached a title's threshold. The highest qu
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
 
-Every answer, from start, act, resume, look, undo, restart and copy alike, says how the place
-is lit. The engine decides `light` as exactly one of `daylight` (the place is not dark),
-`lantern` (a dark place reached by a burning light source the player or the place carries) or
-`dark` (nothing lights it). Any entity with `light: true` that burns counts as `lantern`: in
-this repository the Bellwater lantern and the text-world fixture's torch, reed lamp and wax
-type. An expedition has no place marked dark, so its answers are always `daylight`. Switch on `light`; never infer it from names or descriptions. It is part
-of `PrivateGameAnswer`; decode a lone value with `decodePrivateGameLight`. The set is closed,
-and a new value needs an owner decision.
+Every `PrivateGameAnswer` reports `light`. Use `decodePrivateGameLight` for a lone value.
+Never infer light from names or descriptions. The closed set requires an owner
+decision to extend. A place is `daylight` unless marked dark. Expeditions always give
+`daylight`. A dark place gives `lantern` when a burning `light: true` entity reaches
+it, whether carried or stationary, and `dark` otherwise.
 
 The current answer's
 `inventory` lists each carried thing, in object id order, as `{id, name, description}` with
@@ -69,11 +69,11 @@ the deed; a sound by its kind only). In a game with tiredness, it carries `tired
 `{level, limit}`.
 
 In a game with [holdings](../../../packages/simulator/docs/private-game.md#holdings), it carries
-`holding`: `{pieces: [{id, name, description?}], others?: [{id, name, count}]}`, the player's own
+`holding`: `{pieces: [{id, name, description?, private: true}], others?: [{id, name, count}]}`, the player's own
 pieces and, where the pack lets others count them, how many each visitor beside them holds. An act
 the pack needs a piece for is refused `needs-piece`.
 
 In a game with [fastenings](../../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
 
-[word-budget]: # (975)
+[word-budget]: # (977)

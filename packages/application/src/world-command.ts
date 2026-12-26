@@ -18,6 +18,7 @@ import {
   TRUSTED_ID_PREFIX,
 } from "./authority-decision.js";
 import { changesetCommandId } from "./branch-changesets.js";
+import { decodeReadHoldings, READ_HOLDINGS } from "./holdings-read.js";
 import { JournalRevisionConflictError } from "./journal.js";
 import { type RuntimeMetrics, recordMetric } from "./metrics.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
@@ -146,6 +147,7 @@ export async function executeWorldCommand(
   const ruleControl = isRuleControlCommand(request.command.type)
     ? decodeRuleControl(request.command.type, request.command.payload)
     : undefined;
+  if (request.command.type === READ_HOLDINGS) decodeReadHoldings(request.command.payload);
   return runWorldCommand(
     { ...request, ...(clockCommand === undefined ? {} : { clockCommand }) },
     ports,

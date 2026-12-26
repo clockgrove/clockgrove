@@ -1,5 +1,11 @@
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { applyGameFact, type GameFact, gameFactOf, personOf } from "@clockgrove/domain";
+import {
+  applyGameFact,
+  type GameFact,
+  gameActFields,
+  gameFactOf,
+  personOf,
+} from "@clockgrove/domain";
 import {
   decideGame,
   type GameAction,
@@ -21,6 +27,7 @@ declare module "../family.js" {
 }
 
 const GAME_ACTION_FIELDS: Readonly<Record<GameAction["kind"], readonly string[]>> = {
+  ...gameActFields,
   "game-start": ["game"],
   "game-invite": ["gameId", "personaId"],
   "game-join": ["gameId"],

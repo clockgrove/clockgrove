@@ -172,13 +172,13 @@ export function text(source: Row, key: string): string {
   return value;
 }
 
-/** Whether the pack installed in world `$2` of tenant `$1` declares games (`declaresGames`). */
+/** Whether the pack installed in world `$2` of tenant `$1` declares games or holdings (`declaresGames`). */
 export const DECLARES_GAMES_SQL = `EXISTS (
   SELECT FROM clockgrove_birth.pack_installations AS installed
     JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
    WHERE installed.tenant_id = $1 AND installed.world_id = $2 AND resource.resource_kind = 'policies'
      AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
-     AND convert_from(resource.content, 'UTF8')::jsonb->'games' IS NOT NULL)`;
+     AND convert_from(resource.content, 'UTF8')::jsonb?| ARRAY['games','holdings'])`;
 
 /**
  * Decodes the locked aggregate `begin_command` returned, with its schedule rows and continuation, and

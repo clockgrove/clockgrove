@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Two features that each add a section of world state and a declaration of a pack merge with no
+// Two features that each add a section of world state and a game option and pack declaration merge with no
 // conflict, and the merged tree is a world with both (packages/domain/docs/sections.md). This makes
 // two branches from one commit of a scratch clone, with this checkout's sources in it. Each adds
 // one feature, whose names are neighbours in the alphabet, so that any list they shared would
@@ -26,6 +26,40 @@ const [FIRST, SECOND] = ["tallies", "tallyho"];
 
 /** The files of one feature: all that it adds. */
 const feature = (id) => ({
+  [`packages/domain/docs/game-${id}.md`]: `# ${id}\n\nPlayers can record the declared count once.\n`,
+  [`packages/domain/src/game-options/${id}.ts`]: `// game-order: after lifecycle
+import { z } from "zod";
+import { type GameOption, person, personOf } from "../game-option.js";
+
+declare module "../games.js" {
+  interface GameDeclaration { readonly ${id}?: number }
+  interface OpenGame { readonly ${id}?: number }
+  interface GameOptionFacts { ${id}: { readonly action:"game-${id}"; readonly count:number } }
+}
+declare module "../game-option.js" {
+  interface GameOptionActs { ${id}: { readonly kind:"game-${id}"; readonly gameId:string } }
+}
+
+export const option: GameOption = {
+  keys:["${id}"],
+  reader:()=>({raw,at,whole})=>raw.${id} === undefined ? {} : { ${id}:whole(raw.${id},at+".${id}",1) },
+  open:{${id}:z.number().int().positive().optional()},
+  acts:[{
+    kind:"game-${id}", fields:["gameId"],
+    decide(game,open,member) {
+      if(!game.${id} || open.${id}) return {ok:false,code:"no-${id}",reason:"No count available."};
+      return {ok:true,fact:{action:"game-${id}",...personOf(member),gameId:open.gameId,count:game.${id}}};
+    }
+  }],
+  facts:[{
+    schema:z.strictObject({action:z.literal("game-${id}"),...person,count:z.number().int().positive()}),
+    apply({fact,changed}) {
+      if(fact.action!=="game-${id}") throw new Error("wrong action");
+      return changed({${id}:fact.count});
+    }
+  }]
+};
+`,
   [`packages/domain/src/sections/${id}.ts`]: `import { DomainValidationError } from "../actor-process.js";
 import { declare } from "../events/declaration.js";
 import type { SectionReducer, WorldSection } from "../section.js";
@@ -108,6 +142,7 @@ export const counted = (world: CommandWorld, map: VisitorMap): (number | undefin
 /** What the merged world does with both, by its public functions. */
 const probe = `import { readFileSync } from "node:fs";
 import * as domain from "@clockgrove/domain";
+import { decideGame } from "./src/visitor/families/games.js";
 import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 const refusal = (call) => {
   try {
@@ -139,9 +174,30 @@ const after = [event("${FIRST}.counted", 10), event("${SECOND}.counted", 20)].re
   domain.reduceWorldEvent,
   world,
 );
-const read = parseVisitorPolicy({ ...policy, ${FIRST}: 3, ${SECOND}: 4 });
+const read = parseVisitorPolicy({ ...policy, ${FIRST}: 3, ${SECOND}: 4, games:[{
+  id:"count",name:"Count",about:"Count once.",players:{min:1,max:1},start:{on:"players"},
+  endings:[{id:"done",name:"Done",how:"Wait",says:"Done",when:{is:"elapsed",ms:1},result:"win"}],
+  ${FIRST}:5,${SECOND}:6
+}] });
+const who = {principalId:"p",worldMembershipId:"m",personaId:"a",roles:[],visitors:[]};
+let games;
+function play(action) {
+  const decision = decideGame(read.games,games,who,action);
+  if (!decision.ok) return decision.code;
+  games = domain.applyGameFact(games,domain.gameFactOf(decision.fact),0n);
+  domain.validateGamesState(games);
+  return decision.fact.action;
+}
+play({kind:"game-start",game:"count"});
+const acts = ["game-${FIRST}","game-${SECOND}"].flatMap(kind=>{
+  const action={kind,gameId:games.open[0].gameId};
+  return [domain.gameActFields[kind],play(action),play(action)];
+});
+const saved = games.open[0];
 console.log(
   JSON.stringify({
+    acts,
+    saved:[saved.${FIRST},saved.${SECOND}],
     state: [after.${FIRST}, after.${SECOND}],
     policy: [read.${FIRST}, read.${SECOND}],
     refused: [
@@ -294,6 +350,15 @@ export async function checkFeatureMerges(root) {
       path.join(root, "worlds/fixture/resources/policies/visitors.json"),
     ]);
     assert.deepEqual(JSON.parse(stdout), {
+      acts: [
+        ["gameId"],
+        `game-${FIRST}`,
+        `no-${FIRST}`,
+        ["gameId"],
+        `game-${SECOND}`,
+        `no-${SECOND}`,
+      ],
+      saved: [5, 6],
       state: [11, 22],
       policy: [3, 4],
       refused: [
@@ -303,6 +368,23 @@ export async function checkFeatureMerges(root) {
         "visitorPolicy.tallyhos | unknown field",
       ],
     });
+
+    for (const id of [FIRST, SECOND]) {
+      const doc = `packages/domain/docs/game-${id}.md`;
+      assert.equal(await git(clone, "show", `HEAD:${doc}`), feature(id)[doc]);
+    }
+    const first = `packages/domain/src/game-options/${FIRST}.ts`;
+    for (const [order, error] of [
+      ["before lifecycle", /cyclic game order/u],
+      ["after missing", /invalid game order/u],
+    ]) {
+      await write({ [first]: `// game-order: ${order}\n${feature(FIRST)[first]}` });
+      await assert.rejects(
+        run(process.execPath, [path.join(clone, "scripts/source-lists.mjs")]),
+        error,
+      );
+    }
+    await write({ [first]: feature(FIRST)[first] });
 
     const refuse = async (name) => {
       for (const [, directory, before, after, naming] of leftOut.filter(([of]) => of === name)) {

@@ -85,8 +85,20 @@ function scope(v: Record<string, unknown>): SettingsRequest {
 export function decodeSettingsRequest(value: unknown): SettingsReadRequest {
   const v = record(value, "settings");
   exactKeys(v, scopeKeys, ["presents", "forms"], "settings");
+  return { ...scope(v), ...presentation(v) };
+}
+
+export type MediaPresentation = Pick<SettingsReadRequest, "presents" | "forms">;
+
+export function decodeGameMediaSettingsRequest(value: unknown): MediaPresentation {
+  const v = record(value, "settings");
+  exactKeys(v, ["version"], ["presents", "forms"], "settings");
+  literalVersion(v.version, 1, "settings.version");
+  return presentation(v);
+}
+
+function presentation(v: Record<string, unknown>): MediaPresentation {
   return {
-    ...scope(v),
     ...("presents" in v
       ? { presents: literal(v.presents, CLIENT_PRESENTS, "settings.presents") }
       : {}),

@@ -163,9 +163,9 @@ it("replays personal discoveries and hearing evidence after shared light changes
     await submit("join", "join", {});
     await submit("guest-join", "join", {}, 200, null, guest);
     // The look names each sound by its description, never its id, and so does each change.
-    const heardHere = sounds.map((sound) => ({ sound, text: sound, exit: "north" }));
+    const heardHere = sounds.map((sound) => ({ sound, text: sound, exit: "north", distanceM: 3 }));
     const described = (list: readonly object[]) =>
-      list.map((change) => ({ ...change, sound: "A low hum.", exit: "north" }));
+      list.map((change) => ({ ...change, sound: "A low hum.", exit: "north", distanceM: 3 }));
     const dark = {
       ok: true,
       spaceId: "beacon.hall",
@@ -244,7 +244,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
         heard: [],
         lines: stop.map(({ kind, text }) => ({
           text,
-          change: { kind, sound: "A low hum.", exit: "north" },
+          change: { kind, sound: "A low hum.", exit: "north", distanceM: 3 },
         })),
       });
       expect(worldTurnRecord(turn, turn).lines).toEqual([]);

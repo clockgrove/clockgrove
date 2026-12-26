@@ -1,3 +1,5 @@
+import { validWriting } from "@clockgrove/application";
+import { ContractDecodeError } from "@clockgrove/contracts";
 import {
   decodePrivateWorldBody,
   PRIVATE_WORLD_ROUTES,
@@ -52,6 +54,15 @@ async function privateWorld(
       right.access,
     );
     note.authorization = "authorized";
+    if (action === "carryover") {
+      const { text } = body.fields;
+      if (!validWriting(text)) throw new ContractDecodeError("text", "expected a visitor writing");
+      const refused =
+        (await server.sensitiveText([text], body.scope, context, note)) ??
+        server.freeTextSafety(context, note) ??
+        (await server.personalDetails([text], body.scope, context, note, request));
+      if (refused) return refused;
+    }
     const port = server.bindings.privateWorlds;
     if (port === undefined) throw new WorldOwnerUnavailableError();
     return await privateWorldAnswer(action, body, context, port, note);

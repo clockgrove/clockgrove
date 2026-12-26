@@ -20,6 +20,7 @@ import {
   continueWorldCommand,
   decodeCanonicalNode,
   decodeClockCommand,
+  decodeReadHoldings,
   decodeRuleControl,
   denyDecision,
   encodeCanonicalNode,
@@ -46,6 +47,7 @@ import {
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
   plainValue,
+  READ_HOLDINGS,
   type RelationshipPolicy,
   type RuleFiringCommand,
   type RuntimeAuthorizationContext,
@@ -314,6 +316,7 @@ export function decodeWorldCommandInput(value: unknown): WorldCommandInput {
   if (command.type === SET_PLACE_SPEED)
     throw new ContractDecodeError("command.type", "reserved for the place's owner");
   if (isRuleControlCommand(command.type)) decodeRuleControl(command.type, command.payload);
+  if (command.type === READ_HOLDINGS) decodeReadHoldings(command.payload);
   // These proposals derive actor identity and authority through their own admission paths.
   if (
     command.type === "social.tell" ||
@@ -845,7 +848,7 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, ...standing, possessions, beside, brought };
+  return { policy, ...standing, possessions, beside, brought, act: view.body?.standing };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -1163,7 +1166,8 @@ export class PostgreSqlCommandOwner {
   /**
    * What an act from outside asks before it is authorized (issue 2051), in one round trip: whether
    * the caller is a tenant member and its stamp, the act's stored answer, or whether the world is
-   * ready, its mode and whether its place is known.
+   * ready, its mode and whether its place is known. An owner's read of the hands is not asked for a
+   * stored answer: who may read them is decided before one is looked up (issue 2184).
    */
   async prepare(
     input: WorldCommandInput,
@@ -1177,8 +1181,9 @@ export class PostgreSqlCommandOwner {
       principalId,
       correlationId: context.correlationId,
       ...(externalIdentityId === undefined ? {} : { externalIdentityId }),
-      commandId,
-      commandBytes: worldCommandBytes(input, principalId),
+      ...(input.command.type === READ_HOLDINGS
+        ? {}
+        : { commandId, commandBytes: worldCommandBytes(input, principalId) }),
       ...screeningQuestion(screening),
     });
     if (!asked.tenantMember) return { tenantMember: false, ready: false };
@@ -1380,11 +1385,13 @@ export class PostgreSqlCommandOwner {
       const preview = () => this.submitAt(input, context, trustedWallTime, ownerGeneration);
       return place ? place.journal.exclusive(preview) : preview();
     }
-    // A clock or rule control needs no catch-up before it, and goes into the next batch.
+    // A clock or rule control, or a read of the hands, needs no catch-up before it, and goes into the
+    // next batch.
     if (
       input.clockCommand !== undefined ||
       isClockCommand(input.command.type) ||
-      isRuleControlCommand(input.command.type)
+      isRuleControlCommand(input.command.type) ||
+      input.command.type === READ_HOLDINGS
     )
       return this.submitAt(
         input,
@@ -1991,6 +1998,7 @@ export class PostgreSqlCommandOwner {
     inLine?: InLine,
   ): Promise<WorldCommandResult> {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
+    if (input.command.type === READ_HOLDINGS) assertReadsHoldings(context);
     const authorization = worldAuthorization(context);
     // Read under the caller's row security, so remembered per caller, beside the place's memory.
     const route = () => this.reader.route(authorization, input.scope);
@@ -2046,7 +2054,7 @@ export class PostgreSqlCommandOwner {
             ...(input.held && { held: input.held.words }),
           }
         : undefined;
-    return executeWorldCommand(
+    const result = await executeWorldCommand(
       {
         authorization,
         command,
@@ -2154,6 +2162,34 @@ export class PostgreSqlCommandOwner {
       },
       { capturedWeather: input.capturedWeather === true },
     );
+    if (
+      input.command.type !== READ_HOLDINGS ||
+      result.value.status !== "committed" ||
+      result.value.holdings !== undefined
+    )
+      return result;
+    // An earlier read has this ID. The hands are read again as they are now, and that reading is on
+    // record too, under an ID of its own; the answer is to the command that was sent.
+    const again = {
+      ...input,
+      command: {
+        ...input.command,
+        commandId: decodeOpaqueId(crypto.randomUUID(), "CommandId"),
+        expected: {},
+      },
+    };
+    const reread = await this.submitAt(
+      again,
+      context,
+      trustedWallTime,
+      ownerGeneration,
+      run,
+      kernel,
+      previewPrefix,
+      previewRoots,
+      place,
+    );
+    return { ...reread, commandId: input.command.commandId };
   }
   /**
    * Before a client command: run the overdue due work (due at or before earned time) as the alarm
@@ -3529,12 +3565,33 @@ export function mayWriteBranch(
 export function worldCommandGrant(input: WorldCommandInput): string {
   if (isClockCommand(input.command.type)) return "runtime:world-clock";
   if (isRuleControlCommand(input.command.type)) return "runtime:world-operate";
+  // The owner's read of what visitors hold unseen, which the journal records (issue 2184).
+  if (input.command.type === READ_HOLDINGS) return "runtime:world-inspect";
   if (PURCHASE_COMMAND_TYPES.includes(input.command.type)) return PURCHASE_GRANT;
   if (input.command.type === "object.move_within_space") return "runtime:world-move-object";
   if (isVisitorCommand(input.command.type)) return visitorCommandGrant(input.command.type);
   return OWNERS_REPAIRS.includes(input.command.type)
     ? "runtime:world-repair"
     : "runtime:world-command";
+}
+
+/**
+ * Every hand is the world owner's to read, under the evidence ceiling. Others hold
+ * `runtime:world-inspect` too, and an actor or system identity is never the owner.
+ */
+export function assertReadsHoldings({
+  roles,
+  principalId,
+  privacyCeiling,
+}: TrustedExecutionContext): void {
+  const held = roles.map(String);
+  if (
+    !held.includes("owner") ||
+    held.includes("actor") ||
+    principalId.startsWith("system:") ||
+    !privacyCeiling.allowedCategories.includes("operator_evidence")
+  )
+    throw new AuthorizationRefusedError("reading holdings requires a world owner");
 }
 
 export function assertWorldCommandContext(
