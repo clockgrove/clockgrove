@@ -175,7 +175,9 @@ holds those values. An act or an event the engine doesn't have is refused, and s
   or be targeted. It lets go of lifts and drops things in place unless another body using
   the same persona still holds them there. It returns to that room empty-handed.
 - `"follow"` follows the other player named at departure through ordinary exits, subject to
-  the follower’s own permissions. Returning ends this order and keeps the room reached.
+  the follower’s own permissions. If no other player in the room is named, the body stays
+  live. Rousing events leave automatic following in force. Returning ends this order and
+  keeps the room reached.
 
 Stepping out never gives permission to skip time.
 

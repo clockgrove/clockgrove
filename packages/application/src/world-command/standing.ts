@@ -48,7 +48,7 @@ export function withStanding(
   const privateResponses: string[] = [];
   const caller = request.command.attribution;
   const { rousing } = installed.policy;
-  const mark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
+  const firstMark = rousing?.length ? firstRousing(rousing, step.events.map(semantic)) : undefined;
   const crossings = step.events
     .filter((e) => e.type === VISITOR_TRANSITION)
     .map((e) => ({ event: e, way: decodeVisitorTransition(e) }));
@@ -97,6 +97,7 @@ export function withStanding(
         payload.worldMembershipId === worldMembershipId &&
         payload.personaId === personaId,
     );
+    const mark = body.steppedOut?.cause === cause ? undefined : firstMark;
     const response =
       endings.get(cause) ??
       (mark

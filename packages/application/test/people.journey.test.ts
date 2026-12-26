@@ -452,11 +452,14 @@ it("keeps a body live, removes it from play or follows a named friend under the 
 });
 
 it("keeps following after a rousing event while stepped out", async () => {
-  const world = await living((policy) => ({
-    ...lifting(policy),
-    steppedOutBody: "follow",
-    rousing: [{ event: "lift.asked", text: "Someone needs help." }],
-  }), CARRIED);
+  const world = await living(
+    (policy) => ({
+      ...lifting(policy),
+      steppedOutBody: "follow",
+      rousing: [{ event: "lift.asked", text: "Someone needs help." }],
+    }),
+    CARRIED,
+  );
   await world.join("ada");
   await world.join("bo");
   world.stepOut("ada");
@@ -466,7 +469,10 @@ it("keeps following after a rousing event while stepped out", async () => {
 });
 
 it("steps out live when no leader is named or the leader has left the room", async () => {
-  const world = await living((policy) => ({ ...lifting(policy), steppedOutBody: "follow" }), CARRIED);
+  const world = await living(
+    (policy) => ({ ...lifting(policy), steppedOutBody: "follow" }),
+    CARRIED,
+  );
   await world.join("bo");
   world.stepOut();
   expect(world.body("bo")?.steppedOut).toEqual({ mode: "live", cause: "departure" });

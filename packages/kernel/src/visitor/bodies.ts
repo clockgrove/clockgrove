@@ -233,7 +233,7 @@ export function stepOutBody(
       visitorKey(leader) === visitorKey(body) ||
       visitorsOf(state).body(leader)?.spaceId !== body.spaceId
     )
-      throw new DomainValidationError("state.visitors", "missing leader");
+      return withBody(state, { ...body, steppedOut: { mode: "live", cause } });
     return withBody(state, {
       ...body,
       steppedOut,
