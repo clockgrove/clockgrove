@@ -24,6 +24,8 @@ export async function validateIngestionAudio(
       metadata = await parseFromTokenizer(tokenizer, options);
       if (tokenizer.position !== source.length)
         throw new IngestionMediaTypeError("trailing Ogg stream");
+      // The parser reads recordings that follow each other in one file as one long recording.
+      if (isChained(source)) throw new IngestionMediaTypeError("more than one Ogg recording");
     } else {
       metadata = await parseBuffer(source, { mimeType: mediaType, size: source.length }, options);
     }
@@ -31,6 +33,20 @@ export async function validateIngestionAudio(
     throw new IngestionMediaTypeError("invalid voice memo");
   }
   return voiceMemoDuration(mediaType, metadata);
+}
+
+/** Whether a stream starts after another's data: the streams of one recording all start before any data. */
+function isChained(ogg: Uint8Array): boolean {
+  let data = false;
+  // A page is a header of 27 bytes, whose last says how many segment sizes follow, then the segments.
+  for (let at = 0; at + 27 <= ogg.length; ) {
+    const starts = (ogg[at + 5]! & 2) !== 0;
+    if (starts && data) return true;
+    data ||= !starts;
+    const sizes = ogg.subarray(at + 27, at + 27 + ogg[at + 26]!);
+    at += 27 + sizes.length + sizes.reduce((total, size) => total + size, 0);
+  }
+  return false;
 }
 
 /** Admits one complete supported track and bounds citations to its presentation. */
