@@ -123,12 +123,15 @@ export const movingFamily: VisitorFamily<"moving"> = {
       world.simulationTime,
       anchor,
     );
-    return {
-      spaces: spaces
-        .filter(({ id }) => id === anchor)
-        .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
-        .map(({ to }) => decodeOpaqueId(to, "SpaceId")),
-    };
+    const destinations = spaces
+      .filter(({ id }) => id === anchor)
+      .flatMap(({ exits }) => exits.filter(({ name }) => name === payload.exit))
+      .map(({ to }) => decodeOpaqueId(to, "SpaceId"));
+    // Only the parts for this interior need reading outside the crossing.
+    const named = world.structure?.flatMap(({ id, build }) =>
+      build && destinations.some((to) => to === build.interior) ? [id] : [],
+    );
+    return { spaces: destinations, ...(named?.length && { named }) };
   },
   run(act, { transition }) {
     const { locked, state, personaId, principalId, worldMembershipId, spaceId } = act;

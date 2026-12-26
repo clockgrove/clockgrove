@@ -26,6 +26,7 @@ const structureShape = (
         .strictObject({
           id: event,
           part: z.enum(PART_KINDS),
+          build: z.strictObject({ site: event, interior: event }).readonly().optional(),
           standingAt: position.optional(),
           bears: materialQuantitySchema,
           restsOn: supports,

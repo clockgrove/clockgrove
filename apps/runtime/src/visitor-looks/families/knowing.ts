@@ -19,11 +19,17 @@ export const knowingLookFamily: LookFamily<"knowing"> = {
   looks: [
     {
       order: 72,
-      show({ state, visitor: { personaId }, sight: { policy } }) {
-        const self = personaHolder(personaId);
+      show({ state, visitor, authorization, sight: { policy } }) {
+        const self = personaHolder(visitor.personaId);
         const { knowHow, tiredness } = policy;
         return {
-          ...(knowHow && { knowHow: knownTo(policy, state, self) }),
+          ...(knowHow && {
+            knowHow: knownTo(
+              { ...policy, gameActor: { ...visitor, principalId: authorization.principalId } },
+              state,
+              self,
+            ),
+          }),
           ...(tiredness && {
             tiredness: { level: tirednessOf(policy, state, self), limit: tiredness.limit },
           }),

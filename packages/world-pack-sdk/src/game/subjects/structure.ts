@@ -22,7 +22,8 @@ declare module "../subject.js" {
 export function parseStructure(
   value: unknown,
   path: string,
-  visitor: Pick<VisitorPolicy, "entities">,
+  visitor: Pick<VisitorPolicy, "entities"> &
+    Partial<Pick<VisitorPolicy, "spaces" | "entrySpaceId">>,
 ): StructurePart[] {
   if (!Array.isArray(value) || !value.length) fail(code, path, "expected a nonempty array");
   if (value.length > STRUCTURE_PARTS) fail(code, path, `expected at most ${STRUCTURE_PARTS} parts`);
@@ -31,7 +32,7 @@ export function parseStructure(
     const entry = exact(
       raw,
       ["id", "part", "bears"],
-      ["restsOn", "joinedTo"],
+      ["restsOn", "joinedTo", "build"],
       `${path}[${i}]`,
       code,
     );
@@ -56,7 +57,20 @@ export function parseStructure(
       });
     };
     const bears = nonNegativeInteger(entry.bears, `${at}.bears`, code);
-    return { id, part, restsOn: list("restsOn"), joinedTo: list("joinedTo"), bears };
+    const support = { id, part, restsOn: list("restsOn"), joinedTo: list("joinedTo"), bears };
+    if (entry.build === undefined) return support;
+    const rawBuild = exact(entry.build, ["site", "interior"], [], `${at}.build`, code);
+    const space = (key: "site" | "interior") => {
+      const path = `${at}.build.${key}`;
+      const room = text(rawBuild[key], path, code);
+      if (!visitor.spaces?.some((s) => s.id === room)) fail(code, path, "unknown space");
+      return room;
+    };
+    const site = space("site");
+    const interior = space("interior");
+    if (interior === site || interior === visitor.entrySpaceId)
+      fail(code, `${at}.build.interior`, "expected a separate interior");
+    return { ...support, build: { site, interior } };
   });
   // Nothing holds itself up: following what holds each part never comes back to it.
   const byId = new Map(parts.map((part) => [part.id, part]));

@@ -8,6 +8,7 @@ import {
 import {
   applyHoldingFact,
   applyOwnershipPass,
+  assignedStartOf,
   createWorldState,
   DomainValidationError,
   decodeHoldingFact,
@@ -18,6 +19,7 @@ import {
   withPrivateHoldings,
 } from "@clockgrove/domain";
 import {
+  applyPlayerStart,
   emptyVisitorSenses,
   type Possession,
   placeBody,
@@ -82,16 +84,22 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
       : recordFlame(state, fact.objectId, fact.burning);
   });
 
-/** `visitor.holding`: a hand was dealt or given back, or a piece of one moved. */
+/** `visitor.holding`: a start was assigned, a hand dealt or returned, or a piece moved. */
 export const holdingFacts = (state: WorldState, payload: unknown) =>
-  recorded(() =>
-    createWorldState(
+  recorded(() => {
+    const assignment = assignedStartOf(payload);
+    if (assignment) {
+      const next = applyPlayerStart(state, assignment);
+      if (!next) throw new PartitionStateIntegrityError("malformed-document");
+      return next;
+    }
+    return createWorldState(
       withPrivateHoldings(
         state,
         applyHoldingFact(state.privateHoldings, decodeHoldingFact(payload)),
       ),
-    ),
-  );
+    );
+  });
 
 /** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
 export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>

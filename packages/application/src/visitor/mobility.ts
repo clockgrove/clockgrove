@@ -10,6 +10,7 @@ import {
   bracesAfter,
   canBraceAt,
   createWorldState,
+  fitPart,
   goneTo,
   type Holder,
   type OwnershipPass,
@@ -92,6 +93,8 @@ export interface MobilityPayload extends RecordedActs {
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
+  /** Automatic releases (such as leaving the world) do not install loose stock. */
+  readonly fitPart?: true;
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
@@ -210,6 +213,8 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...(resolved.kind !== "crossSpace" &&
+        state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),
       ...(effects &&
         (effects.changes.length || settled?.state.structure !== state.structure) && {
@@ -415,7 +420,11 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     };
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
-  const movedState = bracesAfter(state, { ...state, entities });
+  const movedThings = bracesAfter(state, { ...state, entities });
+  const movedState =
+    !event.fitPart || action.kind === "crossSpace"
+      ? movedThings
+      : fitPart(movedThings, action.objectId, action.kind === "drop");
   return createWorldState({
     ...(event.damage ? applyDamage(state, movedState, event.damage) : movedState),
     revision: state.revision + 1n,

@@ -3,6 +3,7 @@ import {
   borneBy,
   bracesAfter,
   characterHolder,
+  fitPart,
   type Holder,
   isBorne,
   personaHolder,
@@ -315,10 +316,14 @@ function begin(
   }
 
   function accept(entities: readonly WorldEntity[], next: readonly Possession[]) {
+    const moved = bracesAfter(state, { ...state, entities });
     return {
       ok: true,
       ...evidence,
-      state: bracesAfter(state, { ...state, entities }),
+      state:
+        action.kind === "crossSpace"
+          ? moved
+          : fitPart(moved, action.objectId, action.kind === "drop"),
       possessions: next,
     } as const;
   }

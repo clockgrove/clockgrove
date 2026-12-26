@@ -39,3 +39,18 @@ the recorded changes without consulting today's pack. Genesis reads the pack's
 `game.structure` into the world. Ordinary pickup, drop and container moves settle it.
 
 [word-budget]: # (82)
+
+## Placing parts
+
+In a living world, pick up a planned part and drop it at its site, or lift it
+together and have a visitor let go there. Residents can take and drop parts
+on request and join a lift. A resident independently withdrawing from a lift
+leaves the load loose, as does a visitor leaving the world. Setting it down
+elsewhere leaves it loose. Placement records the standing position and settles
+the structure immediately. A part without support falls and can be placed again
+if whole. Picking up a fitted part removes its support.
+
+All planned parts for an interior must stand before anyone can enter by a
+passage. Losing a part closes entry again. People inside can still leave.
+
+[word-budget]: # (121)
