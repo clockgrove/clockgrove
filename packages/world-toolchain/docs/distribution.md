@@ -38,6 +38,44 @@ for Miniflare and real workerd. The CLI returns `result.reports` on success or t
 need Wrangler. Pass an absolute path or one relative to the current directory.
 The conformance journey compares Node and workerd reports and verifies rejection of a changed golden.
 
+## Checking a living game
+
+Run `clockgrove pack winnability --pack . --game race` for a world- or player-start game in a pack with
+behavior and a play or either clock, without an opening run. The command seats ordinary players
+up to the game and world limits. It tries every player's exits and pickup and drop of listed
+movable objects, in breadth-first order. Time, joint play, points and endings follow world
+commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
+Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
+post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
+both commands stop before play, even if you selected a different game. World commands do
+not yet enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
+`{ "complete": false, "stopped": "unsupported-turns" }`.
+
+A win means at least one player wins. The result includes the shortest winning `walkthrough`,
+a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
+A trap or missing goal fails the check. The search traces wins backwards to find traps,
+including rooms where play can continue forever. Equivalent positions count once when time
+cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
+state, including the age of each needs update. With several players, the overlap window and each player’s busy time must also match relative to the play clock. Only known time-independent rules and state can merge. Water, processes,
+environment, elapsed conditions and unfamiliar state or rules keep histories distinct.
+`--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
+work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
+At the position limit the refusal lists clock dependencies or identifies characters whose state or pending work differed on otherwise matching visits.
+
+Save the winning steps in the pack's tests and replay them with the exported executable.
+For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
+
+```js
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+const cli = fileURLToPath(import.meta.resolve("clockgrove/clockgrove"));
+const steps = [{ player: 1, kind: "move", exit: "north" }];
+execFileSync(process.execPath, [cli, "pack", "walkthrough", "--pack", ".", "--game", "race",
+  "--steps", JSON.stringify(steps)]);
+```
+
+Use `objectId` instead of `exit` for `pickup` and `drop`. Players are numbered from one in join order.
+
 ## Local play
 
 `clockgrove world dev --pack <directory> --port 0` runs the
