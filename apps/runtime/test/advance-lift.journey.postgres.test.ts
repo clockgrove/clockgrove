@@ -41,10 +41,6 @@ it("raises a joint load once on the agreed player’s request", async () => {
       "visitor.stand",
     );
     expect(unknown.value.status).toBe("refused");
-    expect((await submit("agree", { instruction }, null, identity, "visitor.stand")).outcome).toBe(
-      "committed",
-    );
-    await submit("twin-here", undefined, null, twin);
     const ask = { kind: "lift", objectId, personId: identity.personaId };
     const act = async (key: string, player: typeof bo, action: object) => {
       const revision = BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
@@ -56,14 +52,35 @@ it("raises a joint load once on the agreed player’s request", async () => {
     const release = { kind: "let-go" };
     const count = async () =>
       Number(await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='lift.raised'"));
-    await act("wrong", twin, ask);
+    expect((await submit("manual-agreement", { instruction }, null, identity, "visitor.stand")).outcome).toBe(
+      "committed",
+    );
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles=ARRAY['member','handsOff'] WHERE principal_id='reader'",
+    );
+    await act("pending", bo, ask);
     expect(await count()).toBe(0);
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles=ARRAY['member'] WHERE principal_id='reader'",
+    );
+    await act("manual", identity, { kind: "accept", personId: bo.personaId, help: "lift", objectId });
+    expect(await count()).toBe(1);
+    await act("put-down", bo, release);
+    await act("after-manual", bo, ask);
+    expect(await count()).toBe(1);
+    await act("withdraw", bo, release);
+    expect((await submit("agree", { instruction }, null, identity, "visitor.stand")).outcome).toBe(
+      "committed",
+    );
+    await submit("twin-here", undefined, null, twin);
+    await act("wrong", twin, ask);
+    expect(await count()).toBe(1);
     await act("cancel", twin, release);
     await sql(
       "UPDATE clockgrove.world_memberships SET roles=ARRAY['member','handsOff'] WHERE principal_id='reader'",
     );
     await act("denied", bo, ask);
-    expect(await count()).toBe(0);
+    expect(await count()).toBe(1);
     await act("cancel-again", bo, release);
     await sql(
       "UPDATE clockgrove.world_memberships SET roles=ARRAY['member'] WHERE principal_id='reader'",
@@ -83,7 +100,7 @@ it("raises a joint load once on the agreed player’s request", async () => {
     ]);
     expect(await act("lower", bo, release)).toEqual(["lift.set-down"]);
     await act("another", bo, ask);
-    expect(await count()).toBe(1);
+    expect(await count()).toBe(2);
     await withClient(fixture.environment, async (client: PostgreSqlClient) => {
       const verifier = {
         ...authorization,
