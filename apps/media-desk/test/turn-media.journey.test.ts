@@ -29,6 +29,11 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
     directory,
     await lighthouseSource((policy) => ({
       ...policy,
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.hammer"
+          ? { ...item, media: { kind: "photograph", description: "Two moons." } }
+          : item,
+      ),
       game: { visitors: { maximum: 2 } },
       allowedMedia: ["picture", "ambient_sound"],
       guestMedia: ["picture", "ambient_sound"],
@@ -134,6 +139,23 @@ it("delivers private turn pictures and clips through MCP and preserves words acr
   const pictures = await call("look", { ...ada, presents: "pictures" });
   expect(pictures.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "text"]);
   expect(pictures.content[3]?.text).toContain("Clip transcript: You are in");
+  for (const action of [
+    { kind: "status", characterId: answer.guestId },
+    { kind: "inventory", characterId: answer.guestId },
+    { kind: "examine", objectId: "beacon.hammer" },
+  ]) {
+    const read = await call("act", { ...both, action });
+    expect(read.structuredContent).toMatchObject({ turn: 1, observation: expect.any(String) });
+    expect(read.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "audio"]);
+  }
+  const photo = { ...both, action: { kind: "play", objectId: "beacon.hammer" }, key: "photo" };
+  for (const result of [await call("act", photo), await call("act", photo)]) {
+    expect(result.structuredContent.media).toMatchObject({
+      words: "Two moons.",
+      reason: expect.any(String),
+    });
+    expect(result.content.map((c) => c.type)).toEqual(["text", "text", "image", "text", "audio"]);
+  }
   const { invitation } = (await call("invite", ada)).structuredContent;
   const bo = (await call("join_game", { invitation, name: "Bo" })).structuredContent;
   expect((await call("look", { ...both, token: bo.token })).content).toHaveLength(1);
