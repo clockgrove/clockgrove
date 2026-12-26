@@ -505,7 +505,7 @@ A condition, at most 128 in a game, is one of:
 
 Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
 [tests of skill](#tests-of-skill), and each result is `{happens, words}`: that is all
-[a claim](../../domain/docs/games.md#tests-of-skill) can cause, with the points that name it as `tried`.
+[a claim](../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed below, and no two
   tests cover the same act.
