@@ -8,6 +8,7 @@ import type {
   GameSeat,
   GameStart,
   GamesState,
+  KeptOfEnded,
   OpenGame,
 } from "./games.js";
 
@@ -173,6 +174,9 @@ export interface GameOption {
   starting?(game: GameDeclaration): Partial<GameStart>;
   started?(fact: GameStart): Partial<OpenGame>;
   open?: Readonly<Record<string, z.ZodType>>;
+  /** Optional fields the state keeps of a game that has ended, beside what its ending's fact says. */
+  ended?: Readonly<Record<string, z.ZodType>>;
+  keeps?(open: OpenGame): Partial<KeptOfEnded>;
   seat?: Readonly<Record<string, z.ZodType>>;
   player?: Readonly<Record<string, z.ZodType>>;
   /** What else changes in the open game when a player leaves it to the `remaining` ones. */

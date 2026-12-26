@@ -6,6 +6,7 @@ import type { ActPerception } from "../visitor/act.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { familiesOf } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
+import type { SettlingRound } from "./game-turns.js";
 import { worldReactionDispatches } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 import { runVisit } from "./visit.js";
@@ -75,8 +76,7 @@ export function actFor(
       readonly payload: Readonly<Record<string, unknown>>;
     };
     readonly cause: string;
-    /** The game whose sealed round the act settles, and whose turns do not judge it again. */
-    readonly settling?: string;
+    readonly settling?: SettlingRound;
   },
 ): WorldCommandAppend {
   const attributed = attributedTo(request, body, cause);

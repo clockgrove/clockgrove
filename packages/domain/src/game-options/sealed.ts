@@ -185,10 +185,12 @@ export function applySealedFact(games: GamesState | undefined, fact: SealedFact)
 /** The games without what their rounds keep from everyone but one player. */
 // package-export
 export function withoutSealed(games: GamesState): GamesState {
-  if (!games.open.some(({ sealed, told }) => sealed || told)) return games;
+  if (![...games.open, ...games.ended].some((one) => one.told || ("sealed" in one && one.sealed)))
+    return games;
   return {
     ...games,
     open: games.open.map(({ sealed: _sealed, told: _told, ...open }) => open),
+    ended: games.ended.map(({ told: _told, ...ended }) => ended),
   };
 }
 
@@ -224,6 +226,10 @@ declare module "../games.js" {
     /** What became of each player's latest orders, each theirs alone. */
     readonly told?: readonly RoundTold[];
     /** What each phase that asks for a choice last came to. */
+    readonly chosen?: readonly RoundChosen[];
+  }
+  interface KeptOfEnded {
+    readonly told?: readonly RoundTold[];
     readonly chosen?: readonly RoundChosen[];
   }
   interface GameOptionFacts {
@@ -326,13 +332,17 @@ export function roundRefusal(
 const wholeBid = /^(?:0|[1-9][0-9]{0,15})$/u;
 const refusal = (code: string, reason: string) => ({ ok: false as const, code, reason });
 
+/** What a player may read whole of its rounds once a game has ended too. */
+const results = {
+  told: distinct(told, MAX_GAME_PLAYERS, personKey).optional(),
+  chosen: distinct(chosen, MAX_GAME_ENDINGS, ({ phase }) => phase).optional(),
+};
+
 export const option: GameOption = {
   keys: [],
-  open: {
-    sealed: distinct(given, MAX_GAME_PLAYERS, personKey).optional(),
-    told: distinct(told, MAX_GAME_PLAYERS, personKey).optional(),
-    chosen: distinct(chosen, MAX_GAME_ENDINGS, ({ phase }) => phase).optional(),
-  },
+  open: { sealed: distinct(given, MAX_GAME_PLAYERS, personKey).optional(), ...results },
+  ended: results,
+  keeps: ({ told, chosen }) => ({ ...(told && { told }), ...(chosen && { chosen }) }),
   leaving(open, who) {
     return {
       // What a closed round holds settles, whoever has left since.

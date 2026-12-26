@@ -17,8 +17,10 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  afterMoves,
   clashed,
   type roundDue as Due,
+  isPlaced,
   roundDue,
   roundLot,
   settleChoice,
@@ -154,12 +156,29 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         roles,
         act: order,
         cause,
-        settling: open.gameId,
+        settling: { gameId: open.gameId, open: turns },
       });
       return done.outcome === "committed" && done.after
         ? { done, after: done.after }
         : { why: clippedReason(done) };
     };
+
+    /** The games' turns once every order settled so far has counted in them. */
+    const turned = () => {
+      const visitors = visitorsOf(after.state);
+      return afterMoves(
+        installed.policy.games ?? [],
+        after.state.games!.open,
+        acts.flatMap((act) => act.gameMoves ?? []),
+        time,
+        (who) => {
+          const body = visitors.body(personOf(who) as VisitorIdentity);
+          return body !== undefined && isPlaced(body) && !body.steppedOut;
+        },
+        wallTime,
+      );
+    };
+    let turns = turned();
 
     const { most, kinds } = phase.orders ?? { most: 0, kinds: [] };
     for (let at = 0; at < most; at += 1) {
@@ -193,6 +212,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
           }
           acts.push(tried.done);
           after = tried.after;
+          if (tried.done.gameMoves) turns = turned();
           // Whoever goes after the player does so for the act, not for the round.
           for (const event of tried.done.events)
             events.push(

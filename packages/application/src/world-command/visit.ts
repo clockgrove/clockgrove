@@ -32,7 +32,7 @@ import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
-import { playingGame } from "./game-turns.js";
+import { playingGame, type SettlingRound } from "./game-turns.js";
 import { commandPerceptions } from "./perceive.js";
 import { takingTime } from "./play-time.js";
 import { policies } from "./policies.list.js";
@@ -138,8 +138,7 @@ export function runVisit(
     visitor: VisitorIdentity;
     offset: number;
     roles: readonly string[];
-    /** The game whose sealed round it settles, and whose turns do not judge it again. */
-    settling?: string;
+    settling?: SettlingRound;
   },
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;

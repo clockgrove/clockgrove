@@ -89,4 +89,5 @@ A repeated or lost signal does no harm: the storyteller reads the member's accou
 
 `turn`, `resident` and `claim` can come with time alone. While someone with an address agreed to one of
 them and has signals left, a private world [does not rest](private-worlds.md#its-clock). For `turn` alone
-it does while each game with ordered turns waits on a sealed round, whose deadline and reminder wake it.
+it does while each game with ordered turns, or with sealed rounds that an event starts, waits on a sealed
+round, whose deadline and reminder wake it.

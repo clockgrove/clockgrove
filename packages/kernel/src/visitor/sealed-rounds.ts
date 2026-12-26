@@ -300,7 +300,7 @@ export function sealedView(open: OpenGame, phase: SealedPhase, viewer: GamePerso
 }
 
 /** What became of the viewer's latest orders, theirs alone; `undefined` when they gave none yet. */
-export function lastRound(open: OpenGame, viewer: GamePerson) {
+export function lastRound(open: Pick<OpenGame, "told">, viewer: GamePerson) {
   const told = open.told?.find((one) => samePerson(one, viewer));
   return (
     told && {

@@ -52,14 +52,14 @@ nothing until it resumes. A waiting round writes nothing, and its world
 The world's own `world.game-deadline` command settles a closed round in one commit. First everyone's first
 order, then everyone's second. Within one of these steps, kinds go in their declared order, and players in
 the order they joined. Each order is tried alone on the state the step began with: two that change
-one thing, lock, place, offer or another's body conflict. Those that remain are done as their players' own acts, under every rule an act obeys,
-and one that no longer can be done is refused. When orders arrived never counts. A lot is a hash of the
+one thing, lock, place, offer or another's body conflict. Those that remain are done as their players' own acts, under every rule an act obeys
+(the game's `actRules`, and other games' turns, which each order moves on for the next), and one that no longer can be done is refused. When orders arrived never counts. A lot is a hash of the
 game, round, step and everything given, so the same orders on the same state settle alike.
 
 A tied vote, equal highest bids or the same pick are conflicts too. What was chosen is kept for the
 [condition](../../world-pack-sdk/docs/visitors.md#games) `chosen`.
 
-[word-budget]: # (130)
+[word-budget]: # (153)
 
 ## Who learns what
 
@@ -72,4 +72,7 @@ could perceive of the acts. Each alone is told what became of their own orders, 
 Each of these cites the closing as its cause. An opening, a first asking or a reminder is an entry of category `turn` in the
 account of whoever owes orders, marked private and told even while they are stepped out, and [news](../../../docs/protocols/world-news.md) of kind `turn`.
 
-[word-budget]: # (122)
+An account entry clips a long result. The game's view (`shared_games`) tells `chosen` and `lastRound` whole,
+also once the game has ended.
+
+[word-budget]: # (148)

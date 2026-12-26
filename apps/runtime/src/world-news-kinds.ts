@@ -78,15 +78,20 @@ export const NEWS_BY_TIME = (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).f
 export const NEWS_BY_TIME_IN_ROUNDS = NEWS_BY_TIME.filter((kind) => kind !== "turn");
 
 /**
- * Whether time alone brings nobody a turn: each game with ordered turns is played, and waits on a
- * sealed round everywhere it is. A round's own deadline and reminder wake the world.
+ * Whether time alone brings nobody a turn: each game with ordered turns, or with a sealed round
+ * that something other than a player may open, is played, and waits on a sealed round everywhere it
+ * is. A round's own deadline and reminder wake the world.
  */
 export const roundsWait = (
   declared: readonly GameDeclaration[],
   open: readonly Pick<OpenGame, "game" | "turn">[],
 ): boolean =>
   declared
-    .filter(({ turns }) => turns?.phases.some(({ rule }) => rule === "ordered"))
+    .filter(({ start, turns }) =>
+      turns?.phases.some(
+        ({ rule }) => rule === "ordered" || (rule === "sealed" && start.on === "event"),
+      ),
+    )
     .every(({ id }) => {
       const played = open.filter(({ game }) => game === id);
       return played.length > 0 && played.every(({ turn }) => turn?.waits === true);

@@ -2,6 +2,7 @@
 // test-seconds: 12
 // test-claim: Orders given in secret stay secret, can be changed until their round closes, and settle together by declared rules whoever sent first; votes, bids and picks settle the same way.
 
+import { withoutSealed } from "@clockgrove/domain";
 import { gamesView } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
@@ -395,11 +396,15 @@ it("takes one side's or one table's orders from its longest player alone", async
   expect(view("cal").turn).toMatchObject({ closed: "everyone" });
 });
 
-it("puts a side's new leader in the order they joined when a round settles by it", async () => {
+it.each([
+  { by: "pick", bos: "n", won: [{ by: { id: PLAYERS.bo } }] },
+  // One vote each: Bo joined before Cal, though their option is listed last.
+  { by: "vote", bos: "s", won: [{ option: "s" }] },
+])("settles a $by by the order a side's new leader joined in", async ({ by, bos, won }) => {
   const sides = ["north", "south"].map((id, at) => ({
     ...{ id, name: id, capacity: 2 - at, holds: {}, onAbandon: { kind: "hold" } },
   }));
-  const pick = { by: "pick", options: ["n", "s"].map((id) => ({ id, name: id })) };
+  const pick = { by, options: ["n", "s"].map((id) => ({ id, name: id })) };
   const { world, clock, act, choose, view } = await table(
     { ...choosing, from: "leader", conflicts: "first", choose: pick },
     never,
@@ -419,9 +424,9 @@ it("puts a side's new leader in the order they joined when a round settles by it
   await choose("cal", "n");
   // Cal is asked from the start, and Bo, who joined before them, only now.
   await act("ada", { kind: "game-give-up" });
-  expect((await choose("bo", "n")).refusal).toBeUndefined();
+  expect((await choose("bo", bos)).refusal).toBeUndefined();
   await world.alarm(clock, NOW);
-  expect(view("cal").chosen).toMatchObject([{ results: [{ by: { id: PLAYERS.bo } }] }]);
+  expect(view("cal").chosen).toMatchObject([{ results: won }]);
 });
 
 it("settles what a closed round holds though its players give the game up before it does", async () => {
@@ -474,18 +479,95 @@ it("keeps whoever missed a round that holds their seat, however short a time end
   expect(view("bo").turn).toMatchObject({ round: 2 });
 });
 
-it("lets a round's orders move no piece of another game out of its turn", async () => {
-  const chess = {
-    ...{ id: "chess", name: "Chess", about: "In turn.", start: { on: "world" } },
-    players: { min: 1, max: 3 },
-    turns: {
-      ...{ acts: ["take"], pieces: [AXE], leaveOnExit: false },
-      phases: [{ id: "go", rule: "ordered", end: { count: 1 } }],
-    },
-    endings: [
-      { id: "end", name: "End", how: "Wait.", says: "Over.", when: never, result: "neither" },
-    ],
+const chess = {
+  ...{ id: "chess", name: "Chess", about: "In turn.", start: { on: "world" } },
+  players: { min: 1, max: 3 },
+  turns: {
+    ...{ acts: ["take", "drop"], pieces: [AXE], leaveOnExit: false },
+    phases: [{ id: "go", rule: "ordered", end: { count: 1 } }],
+  },
+  endings: [
+    { id: "end", name: "End", how: "Wait.", says: "Over.", when: never, result: "neither" },
+  ],
+};
+
+it("counts each settled order in another game's turns before the next is judged", async () => {
+  const both = { ...chess, turns: { ...chess.turns, pieces: [AXE, HAMMER] } };
+  const settled = async (orders: Partial<Record<Player, object[]>>) => {
+    const { world, clock, give, view, games } = await table(night, never, ["ada", "bo"], {
+      ...{ others: [both], turns: { pieces: ["beacon.lamp"] } },
+    });
+    for (const who of ["ada", "bo"] as const) await give(who, orders[who] ?? []);
+    const { events } = await world.alarm(clock, NOW);
+    return {
+      results: (["ada", "bo"] as const).map((who) =>
+        view(who).lastRound!.outcomes.map(({ result }) => result),
+      ),
+      turn: games("ada").playing[1]!.turn,
+      seats: world.state().games!.open[1]!.turn!.seats,
+      told: events.filter(({ payload }) => {
+        const { fact } = payload as { fact?: { action: string; gameId: string } };
+        return fact?.action === "game-turn" && fact.gameId === "game-2";
+      }),
+    };
   };
+  // Ada's turn at chess ends with the first act, so the second is out of turn.
+  const greedy = await settled({ ada: [take(AXE), drop(AXE)] });
+  expect(greedy.results[0]).toEqual(["done", "refused"]);
+  expect(greedy.seats).toMatchObject([{ personaId: PLAYERS.ada, acts: 1 }]);
+  expect(greedy.turn).toMatchObject({ player: { id: PLAYERS.bo } });
+  expect(greedy.told).toMatchObject([{ payload: { fact: { beginsTurn: true } } }]);
+  // Bo's act ends the first round of turns, and Ada's second order is the first of the next.
+  const fair = await settled({ ada: [take(AXE), drop(AXE)], bo: [take(HAMMER)] });
+  expect(fair.results).toEqual([["done", "done"], ["done"]]);
+  expect(fair.seats).toMatchObject([{ personaId: PLAYERS.ada, acts: 1 }]);
+  expect(fair.told).toMatchObject([
+    { payload: { fact: { beginsTurn: true, turn: { holder: { personaId: PLAYERS.bo } } } } },
+  ]);
+});
+
+it("keeps a settled order to its own game's named rules, and agreeing to stop as well", async () => {
+  const when = { is: "player-holds", thing: AXE };
+  const rules = ["take", "game-agree"].map((act) => ({ id: `axe-${act}`, act, when }));
+  const { world, clock, act, give, view, holder } = await table(night, never, ["ada", "bo"], {
+    game: { actRules: rules },
+    turns: { acts: ["drop", "take", "move", "game-agree"] },
+  });
+  expect((await act("ada", { kind: "game-agree" })).code).toBe("game-rule");
+  await give("ada", [take(HAMMER), north]);
+  await give("bo", []);
+  await world.alarm(clock, NOW);
+  expect(holder(HAMMER)).toBeUndefined();
+  expect(view("ada").lastRound!.outcomes).toMatchObject([
+    { result: "refused", why: "Move refused by rule axe-take." },
+    { result: "done" },
+  ]);
+});
+
+it("keeps what every pick came to, and each player's own outcome, after the game it ends", async () => {
+  const options = ["n", "s", "e"].map((id) => ({ id, name: id.repeat(448) }));
+  const phase = { ...choosing, conflicts: "all", choose: { by: "pick", options } };
+  const won = { is: "chosen", phase: "night", option: "n" };
+  const { world, clock, choose, games } = await table(phase, won);
+  for (const [at, who] of (["ada", "bo", "cal"] as const).entries())
+    await choose(who, options[at]!.id);
+  await world.alarm(clock, NOW);
+  const { playing, ended } = games("bo");
+  expect(playing).toEqual([]);
+  expect(ended[0]!.chosen![0]!.results.map(({ name, by }) => [name, by?.id])).toEqual(
+    (["ada", "bo", "cal"] as const).map((who, at) => [options[at]!.name, PLAYERS[who]]),
+  );
+  expect(ended[0]!.lastRound).toMatchObject({
+    private: true,
+    outcomes: [{ says: `Your pick: ${options[1]!.name} is yours.` }],
+  });
+  // The state as others read it keeps no player's own outcome.
+  const [told] = withoutSealed(world.state().games!).ended;
+  expect(told).toHaveProperty("chosen");
+  expect(told).not.toHaveProperty("told");
+});
+
+it("lets a round's orders move no piece of another game out of its turn", async () => {
   const turns = { pieces: [HAMMER] };
   const { world, clock, give, view, holder } = await table(night, never, ["ada", "bo"], {
     ...{ others: [chess], turns },

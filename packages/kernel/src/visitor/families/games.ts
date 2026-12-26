@@ -32,6 +32,7 @@ import {
   type CharacterChoice,
   characterSeat,
   type GameMove,
+  settleMoves,
   settleTurn,
   turnView,
 } from "../game-turns.js";
@@ -81,6 +82,8 @@ export interface GameWorld {
   readonly holdings?: PrivateHoldings;
   readonly chooseCharacter?: CharacterChoice;
   readonly moves?: readonly GameMove[];
+  /** The moves are a settled round's orders: each is settled before the next, as if sent alone. */
+  readonly inOrder?: boolean;
   readonly present?: (who: GamePerson) => boolean;
   readonly departed?: (who: GamePerson, space: string) => boolean;
   readonly wallTime?: () => bigint;
@@ -627,16 +630,19 @@ export function settleGames(
     }
     if (since === undefined) continue;
     if (game.turns) {
-      const earned = settleTurn(
-        game,
-        current(),
-        world.moves ?? [],
-        (who) => character(who) || (world.present?.(who) ?? true),
+      const turning = [
+        (who: GamePerson) => character(who) || (world.present?.(who) ?? true),
         world.wallTime,
         record,
-        (player) => !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
+        (player: GamePlayer) =>
+          !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
         world.chooseCharacter,
-      );
+      ] as const;
+      const moves = world.moves?.filter((move) => move.gameId === gameId) ?? [];
+      const earned =
+        world.inOrder && moves.length
+          ? settleMoves(game, current(), moves, world.time, ...turning)
+          : settleTurn(game, current(), moves, ...turning);
       if (earned && mayStop && declared.length === 1 && game.start.on === "world")
         world.earnRound?.(earned);
     }
@@ -802,6 +808,23 @@ export function gamesView(
     scores: scores.map(named),
     complete,
   });
+  // An account entry has room for so much: what a round came to is told whole here, after the end too.
+  const rounds = (game: Pick<OpenGame, "told" | "chosen">) => {
+    const last = lastRound(game, person);
+    return {
+      ...(last && { lastRound: last }),
+      ...(game.chosen?.length && {
+        chosen: game.chosen.map(({ phase, round, results }) => ({
+          phase,
+          round,
+          results: results.map(({ by, ...result }) => ({
+            ...result,
+            ...(by && { by: { id: by.personaId, name: nameOf(by.personaId), you: is(by) } }),
+          })),
+        })),
+      }),
+    };
+  };
   const known = (id: string) => declared.find((game) => game.id === id);
   const opened = (games?.open ?? []).flatMap((open) => {
     const game = known(open.game);
@@ -843,17 +866,7 @@ export function gamesView(
             })),
           }),
           turn: turnView(game, open, person, nameOf),
-          ...(lastRound(open, person) && { lastRound: lastRound(open, person) }),
-          ...(open.chosen?.length && {
-            chosen: open.chosen.map(({ phase, round, results }) => ({
-              phase,
-              round,
-              results: results.map(({ by, ...result }) => ({
-                ...result,
-                ...(by && { by: { id: by.personaId, name: nameOf(by.personaId), you: is(by) } }),
-              })),
-            })),
-          }),
+          ...rounds(open),
           ...(game.question && {
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
             ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
@@ -892,7 +905,7 @@ export function gamesView(
       }),
     ended: (games?.ended ?? [])
       .filter(({ players }) => players.some(is))
-      .map(({ gameId, game, ending, name, says, players, table, at }) => ({
+      .map(({ gameId, game, ending, name, says, players, table, at, ...kept }) => ({
         id: gameId,
         game: { id: game, name: known(game)?.name ?? game },
         ending,
@@ -900,6 +913,7 @@ export function gamesView(
         says,
         at: at.toString(),
         players: players.map(named),
+        ...rounds(kept),
         ...(table && { table: tabled(table) }),
       })),
     invitations: opened

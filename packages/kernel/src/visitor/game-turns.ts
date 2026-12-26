@@ -1,8 +1,10 @@
 import {
+  applyGameFact,
   type GameDeclaration,
   type GameFact,
   type GamePerson,
   type GamePlayer,
+  type GamesState,
   gamePhase,
   nextPlayer,
   type OpenGame,
@@ -203,4 +205,81 @@ export function settleTurn(
       },
     });
   return earned;
+}
+
+/**
+ * Settles `moves` one after another, each on what the one before it left, so a turn that one ends is
+ * the next player's for the move after it. One `game-turn` tells where they leave the game: nobody is
+ * told of a turn that was over before anyone could take it.
+ */
+export function settleMoves(
+  game: GameDeclaration,
+  open: OpenGame,
+  moves: readonly GameMove[],
+  time: bigint,
+  present: (who: GamePerson) => boolean,
+  wallTime: (() => bigint) | undefined,
+  record: (fact: GameFact) => void,
+  canAgree: (player: GamePlayer) => boolean,
+  choose?: CharacterChoice,
+): number {
+  const facts: GameFact[] = [];
+  let now = open;
+  let earned = 0;
+  for (const move of moves)
+    earned += settleTurn(
+      game,
+      now,
+      [move],
+      present,
+      wallTime,
+      (fact) => {
+        const only = { started: [], open: [now], ended: [], tables: [] };
+        now = applyGameFact(only, fact, time).open[0]!;
+        facts.push(fact);
+      },
+      canAgree,
+      choose,
+    );
+  const last = facts.findLast(({ action }) => action === "game-turn");
+  const began = facts.some((fact) => fact.action === "game-turn" && fact.beginsTurn);
+  for (const fact of facts)
+    if (fact.action !== "game-turn") record(fact);
+    else if (fact === last)
+      record({ ...fact, ...(began && fact.turn.holder && { beginsTurn: true as const }) });
+  return earned;
+}
+
+/** The open games as `moves` leave their turns, for judging the move after them. */
+// package-export
+export function afterMoves(
+  declared: readonly GameDeclaration[],
+  open: readonly OpenGame[],
+  moves: readonly GameMove[],
+  time: bigint,
+  present: (who: GamePerson) => boolean,
+  wallTime: (() => bigint) | undefined,
+): readonly OpenGame[] {
+  return open.map((one) => {
+    const mine = moves.filter(({ gameId }) => gameId === one.gameId);
+    const game = mine.length && declared.find(({ id }) => id === one.game);
+    if (!game) return one;
+    const isCharacter = (who: GamePerson) =>
+      game.turns?.characters?.some(({ actorId }) => samePerson(who, characterSeat(actorId)));
+    let games = { started: [], open: [one], ended: [], tables: [] } as GamesState;
+    // Whatever a character chooses, its turn is over: only how is left to the settlement.
+    settleMoves(
+      game,
+      one,
+      mine,
+      time,
+      (who) => isCharacter(who) || present(who),
+      wallTime,
+      (fact) => {
+        games = applyGameFact(games, fact, time);
+      },
+      () => false,
+    );
+    return games.open[0]!;
+  });
 }

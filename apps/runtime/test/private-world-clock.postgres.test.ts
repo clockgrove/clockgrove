@@ -10,6 +10,7 @@ import { type PostgreSqlClient, PostgreSqlWorldCommandJournal } from "@clockgrov
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { roundsWait } from "../src/world-news-kinds.js";
 import {
   fingerprint,
   openTown,
@@ -189,6 +190,20 @@ it("rests while each game with turns waits on a sealed round, and not for an ord
     expect(await rests([round])).toBe(false);
   });
 }, 60_000);
+
+it("stays awake for a sealed round that the world itself may open", () => {
+  const phases = [{ id: "night", rule: "sealed" }];
+  const declared = (start: object) => [{ id: "storm", start, turns: { phases } }] as never;
+  const weather = { on: "event", type: "weather.transitioned" };
+  expect(roundsWait(declared(weather), [])).toBe(false);
+  expect(
+    roundsWait(declared(weather), [
+      { game: "storm", turn: { phase: "night", waits: true } } as never,
+    ]),
+  ).toBe(true);
+  // Players alone start this one, and whoever does is there.
+  expect(roundsWait(declared({ on: "players" }), [])).toBe(true);
+});
 
 it("wakes a world whose time moves with play for all an act left to live through", async () => {
   const world = await testWorld();
