@@ -34,6 +34,7 @@ const stances = {
     },
   ],
   characters: [
+    { actorId: "wick.ansel", believes: ["picked"], subjects: [] },
     {
       actorId: personId,
       believes: ["gift"],
@@ -107,6 +108,9 @@ it("keeps the account shut through play and opens it only to the players on surr
     return answer.value;
   }
   const a = await play("shared_join");
+  expect(
+    (await play("shared_talk", { token: a.token, personId, text: "The seed?" })).outcome.reply.text,
+  ).toBe(lie);
   const b = await play("shared_join");
   const c = await play("shared_join");
   const gameId = "game-1";
@@ -156,7 +160,12 @@ it("keeps the account shut through play and opens it only to the players on surr
     expect(knowledge.words).toContain(hidden);
     expect(knowledge.words).toContain(lie);
     const actors = knowledge.characters;
-    expect(actors).toContainEqual(expect.objectContaining({ actor: "wick.ansel" }));
+    expect(
+      actors.find((one: { actor: string }) => one.actor === "wick.ansel").facts,
+    ).toContainEqual(expect.objectContaining({ words: "She picked it.", truth: false }));
+    expect(
+      knowledge.moments.filter((m: { event: string }) => m.event === "social.answered"),
+    ).toHaveLength(token === b.token ? 1 : 0);
     const facts = actors.find((one: { actor: string }) => one.actor === personId).facts;
     const reply = facts.find((f: { said?: string }) => f.said === lie);
     expect(reply).toMatchObject({ source: "lie", words: hidden, truth: true });

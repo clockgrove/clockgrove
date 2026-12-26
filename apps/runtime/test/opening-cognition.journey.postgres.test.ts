@@ -170,6 +170,7 @@ it("restores a drink, its witness and the rule cursor in each private world", as
             client,
             scope,
             reader,
+            BigInt(head!),
             perceptionPolicyOf(policies),
           );
           const account = facts.view(arrival!);

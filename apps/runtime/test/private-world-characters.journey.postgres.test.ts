@@ -194,6 +194,7 @@ async function answersAndReplays(town: NativeWorldOwner, scope: NativeWorldOwner
       client,
       partition,
       reader,
+      BigInt(through!),
       perceptionPolicyOf(policies),
     );
     let prior;
