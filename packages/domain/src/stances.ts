@@ -336,14 +336,18 @@ export function stanceReading(policy: StancesPolicy | undefined, actorId: string
   return {
     menu,
     resolve(value: z.infer<typeof stanceSelection>): StancesHeard | undefined {
-      const raised = value.subjects.map((index) => policy.subjects[index]);
-      if (raised.includes(undefined) || new Set(raised).size !== raised.length) return undefined;
+      const raised = new Set<StanceSubject>();
+      for (const index of value.subjects) {
+        const subject = policy.subjects[index];
+        if (!subject || raised.has(subject)) return undefined;
+        raised.add(subject);
+      }
       const heard = listen(text);
       const claims = new Map<(typeof choices)[number]["fact"], string>();
       for (const { choice, kind, quote } of value.claims) {
         const picked = choices[choice];
         const words = tokensOf(quote);
-        if (!picked || !raised.includes(picked.subject) || !words.length || !text.includes(quote))
+        if (!picked || !raised.has(picked.subject) || !words.length || !text.includes(quote))
           return undefined;
         // Check the quoted assertion in its original clause, including negation outside the quote.
         if (
@@ -357,10 +361,7 @@ export function stanceReading(policy: StancesPolicy | undefined, actorId: string
         )
           claims.set(picked.fact, picked.claim.id);
       }
-      const subjects = raised.filter(
-        (one): one is StanceSubject =>
-          one !== undefined && treatmentOf(character, one) !== undefined,
-      );
+      const subjects = [...raised].filter((one) => treatmentOf(character, one) !== undefined);
       return {
         subjects: subjects.map(({ id }) => id),
         claims: subjects.flatMap(({ facts }) => facts.flatMap((fact) => claims.get(fact) ?? [])),
