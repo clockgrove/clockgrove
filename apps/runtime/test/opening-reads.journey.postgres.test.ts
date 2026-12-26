@@ -32,6 +32,11 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
     await readFile(join(pack, "resources/policies/perception.json"), "utf8"),
   );
   perception.policy.access = [];
+  // Let the witness hear the visitor across the same distance it can see.
+  perception.policy.modalities.push({
+    modality: "sound",
+    range: perception.policy.modalities[0].range,
+  });
   const visitors = {
     schemaVersion: 1,
     type: "clockgrove.visitor-policy",
@@ -135,7 +140,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
         text: "What did you consume from the weights in the chamber?",
       });
       expect(talk.error, JSON.stringify(talk.value?.error)).toBe(false);
-      expect(model.turns).toBeGreaterThan(0);
+      expect(model.turns, talk.value.outcome?.reason).toBeGreaterThan(0);
       expect(memories).toContainEqual(
         expect.stringMatching(/episode resource\.consumed .*mirror-room.weights/u),
       );
