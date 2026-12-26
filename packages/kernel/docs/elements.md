@@ -22,7 +22,7 @@ toward cold, freezing one step toward frozen. Rain can coincide with cold. A con
 covered place shields its contents from the sky. The world ignores private game rain and sun
 facts. Standing water still acts in a covered place.
 
-An existing fire heats its neighbours and can ignite a dry fuel in contact. A newly spread fire
+Rain and immersion quench unsealed fires before heat spreads. A surviving fire heats its neighbours and can ignite a dry fuel in contact. A newly spread fire
 waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two
 and three intervals, following the turn game's relative fuel lifetimes. The result lists ash,
 mass lost and any spilled contents. The caller owns placement, authorization and journal writes.

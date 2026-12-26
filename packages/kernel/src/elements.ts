@@ -495,10 +495,28 @@ export function stepElements(
   if (exposure === "immediate")
     return { ok: true, elements: { things: draft, spilled }, changes, burned };
 
+  const weatherAt = (at: Where) => {
+    const exposed = at.container === undefined;
+    const authored = rules.sky.get(at.spaceId);
+    const outside = exposed && authored !== "covered";
+    const rain = outside && (exposure === "turn" ? authored === "rain" : exposure.rain);
+    const sun = outside && (exposure === "turn" ? authored === "sun" : exposure.sun);
+    const chill = outside && exposure !== "turn" ? exposure.chill : undefined;
+    const water = rules.water.get(at.spaceId);
+    const immersed = water === "deep" || (water === "shallow" && at.holder === undefined && exposed);
+    return { rain, sun, chill, immersed, water };
+  };
+  // At a world boundary water quenches before any heat travels, in either tracking order.
+  // The turn game takes its source list before the weather acts.
+  const survives = (id: string) => {
+    if (exposure === "turn" || rules.sealed.heat.has(id)) return true;
+    const {rain, immersed} = weatherAt(where.get(id)!);
+    return !rain && !immersed;
+  };
   // Fires that burned before this turn and still do: one the act lit spreads from next turn on.
   const alight = (id: string) => burning(before.things[world.pieces.get(id) ?? id]);
   const fires = rules.fire
-    ? rules.tracked.filter((id) => where.has(id) && alight(id) && burning(draft[id]))
+    ? rules.tracked.filter((id) => where.has(id) && alight(id) && burning(draft[id]) && survives(id))
     : [];
   const spared = (id: string, ...parties: (string | undefined)[]) =>
     parties.some((by) => by !== undefined && world.spared(id, by));
@@ -510,19 +528,13 @@ export function stepElements(
     if (!at || !thing || thing.ash) continue;
     const placer = world.placedBy(id);
     const kept = spared(id, placer);
-    const exposed = at.container === undefined;
-    const authored = rules.sky.get(at.spaceId);
-    const outside = exposed && authored !== "covered";
-    const rain = outside && (exposure === "turn" ? authored === "rain" : exposure.rain);
-    const sun = outside && (exposure === "turn" ? authored === "sun" : exposure.sun);
-    const chill = outside && exposure !== "turn" ? exposure.chill : undefined;
-    const water = rules.water.get(at.spaceId);
+    const { rain, sun, chill, immersed, water } = weatherAt(at);
     const was = burning(thing);
     // Water always puts a fire out; otherwise it leaves a spared thing as it is.
     if (!kept || was) {
       let soaked = false;
       if (rain) soaked = wetter(rules, draft, id, "rain") || soaked;
-      if (water === "deep" || (water === "shallow" && at.holder === undefined && exposed))
+      if (immersed)
         soaked = wetter(rules, draft, id, "soak") || soaked;
       else if (water === "shallow") wetter(rules, draft, id, "splash");
       if (was && soaked) {

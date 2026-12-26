@@ -20,7 +20,8 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
     phases: [["day", 0, "bright"]],
     segments: [
       [2000, 10000, "freezing"],
-      [22000, 0, "mild"],
+      [3000, 0, "mild"],
+      [19000, 10000, "mild"],
     ],
   });
   const policy = world.template.pack.pack.policy;
@@ -128,4 +129,7 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
   expect(out.elements.things.stick).toEqual({ wetness: "soaked", heat: "charred" });
   expect(out.elements.things.rag?.burnt).toBe(1);
   expect(out.elements.spilled).toEqual([{ spaceId: "zone", substance: "water", amount: 3 }]);
+  before = out.elements;
+  expect(advance(5000n)).toMatchObject({changes: [{kind:"put-out", objectId:"rag", by:"rain"}]});
+  expect(before.things.stick).toEqual({wetness:"soaked", heat:"charred"});
 });
