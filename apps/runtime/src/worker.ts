@@ -658,6 +658,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   owner_mailbox_full: "unavailable",
   owner_mailbox_expired: "unavailable",
   owner_mailbox_timeout: "unavailable",
+  place_overloaded: "unavailable",
   inspector_unavailable: "unavailable",
   durable_state_corrupt: "failed",
   noop_command_failed: "failed",

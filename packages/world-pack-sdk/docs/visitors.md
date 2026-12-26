@@ -171,6 +171,21 @@ ends a player's wait early, and what they are told. `when` narrows a mark to eve
 holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
 [orders](../../kernel/docs/orders.md), sounds, showing, listening, touching, looking closely or a game's acts, which never take time.
 
+### Stepping out
+
+`steppedOutBody` selects what happens to a player’s body while they are away.
+
+- `"live"` (default) keeps the body in play with its current instructions.
+- `"out"` removes the body from its room and ends its instructions. It cannot act, perceive
+  or be targeted. It lets go of lifts and drops things in place unless another body using
+  the same persona still holds them there. It returns to that room empty-handed.
+- `"follow"` follows the other player named at departure through ordinary exits, subject to
+  the follower’s own permissions. If no other player in the room is named, the body stays
+  live. Rousing events leave automatic following in force. Returning ends this order and
+  keeps the room reached.
+
+Stepping out never gives permission to skip time.
+
 ## Darkness and discovery
 
 Set `dark: true` on a space to block sight without a burning light. Its optional

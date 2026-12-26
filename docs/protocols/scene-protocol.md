@@ -644,6 +644,7 @@ anything else is an error code. Routes under `/v1/runtime/`:
 ### Reads (summary)
 
 Bodies: `{version: 1, tenantId, worldId, timelineId, spaceId, ...}`. Validate scope, entity and entry.
+`world-status` gives a [slowed place's](runtime-world-commands.md#a-place-that-cant-keep-up) speed.
 [Observation routes](living-yard-observation.md) under `/v1/runtime/`:
 `world-directory` (`{version: 1}`; per space), `world-readiness`, `world-status`, `world-day-feed`,
 `away-summary`, `away-summary/read`, `entity`, `why`, `flashback`, `flashback/marks`, `view-trace`.
@@ -657,7 +658,7 @@ Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and
 `why` exclusions include `believed-unavailable`, `anothers`
 ([utility decisions](../../packages/kernel/docs/utility-decisions.md)).
 
-[word-budget]: # (88)
+[word-budget]: # (94)
 
 ## Refusals and errors
 

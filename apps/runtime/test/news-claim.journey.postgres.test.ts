@@ -55,26 +55,34 @@ it("tells once of a claim about to lapse, though nothing else happens", async ()
   expect(await sweep(28 * HOUR)).toEqual([]);
 }, 60_000);
 
-type Clock = [speed: number, after: number, leftMs: number];
+type Clock = [speed: number, after: number, leftMs: number, slowed?: { worldLeftMs: number }];
 
 /**
  * Sets the world's clock as an operator's changes, oldest first, leave it: each its speed from `after`
- * the night began, when `leftMs` were left to the lapse.
+ * the night began, when `leftMs` were left to the lapse. A `slowed` place runs at half of it, and the
+ * world's clock was ahead, with `worldLeftMs` left.
  */
 const clockOf =
   ({ begun, sql, world }: Awaited<ReturnType<typeof nightTown>>, lapsesAt: string) =>
   async (...changes: Clock[]) => {
     const { worldId } = world.scope;
-    const nodes = changes.map(([speed, after, leftMs], index) =>
+    const nodes = changes.map(([speed, after, leftMs, slowed], index) =>
       JSON.stringify(
         encodeCanonicalNode({
           schemaVersion: 1,
           version: BigInt(9 + index),
           running: true,
-          simulationAnchor: BigInt(lapsesAt) - BigInt(leftMs),
+          simulationAnchor: BigInt(lapsesAt) - BigInt(slowed?.worldLeftMs ?? leftMs),
           wallAnchor: BigInt(begun + after),
           simulationMillisecondsPerWallMillisecond: speed,
           catchUpCapMs: 86_400_000n,
+          ...(slowed && {
+            pace: {
+              speedPercent: 50,
+              simulationAnchor: BigInt(lapsesAt) - BigInt(leftMs),
+              wallAnchor: BigInt(begun + after),
+            },
+          }),
         }),
       ),
     );
@@ -108,8 +116,9 @@ it("keeps when a warning began through a change of speed, and tells of no claim 
   const since = () =>
     sql("SELECT told #>> '{claim,happenedAt}' FROM clockgrove.member_news_signals");
 
-  // An hour at 60 times the speed is 60 hours of the world's, and the warning is still an hour old.
-  await clock([60, 5 * MINUTE, 300 * HOUR]);
+  // An hour at 60 times the speed is 60 hours of the world's, and the warning is still an hour old. The
+  // place got there in its own time, slowed to 60 times from 120, not when the world's clock did.
+  await clock([120, 0, 305 * HOUR, { worldLeftMs: 200 * HOUR }]);
   expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await town.decided()).toBe("delayed:quiet_hours");
   const began = await since();
