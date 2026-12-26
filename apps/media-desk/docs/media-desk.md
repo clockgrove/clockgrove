@@ -47,7 +47,7 @@ Every upload goes through `Desk.admit` and then `Desk.check`. `admit`, before an
 
 1. Request: verify the world's intake request. Failure: `ticket`.
 2. Busy: at most 8 admissions waiting for their file or being checked at once. Failure: `busy`.
-3. Photos off: a photo while the known-image matcher is not ready. Failure: `photos-off`.
+3. Photos off: a photo when a connected matcher is unavailable, or when no matcher is installed and the owner has not opted in. Failure: `photos-off`.
 4. Budget: spent plus reserved has reached the budget. Failure: `budget`.
 5. Admission: one slot is taken, and the 60 s deadline starts. `admit` returns an opaque `Admission` (`kind`, `signal`) that only this desk can use, once.
 
@@ -62,7 +62,7 @@ The server reads the body only after `admit`, so the slot bounds the bytes buffe
 
 A photo then goes through:
 
-10. Known-image match on the original bytes, before any other adapter or the cleaner sees them.
+10. When connected, the known-image matcher runs on the original bytes, before any other adapter or the cleaner sees them.
 11. Fresh copy (see Cleaning). Undecodable input: `unsupported-type`.
 12. Classify the fresh JPEG. In this order: `sexual-content`, `bank-card`, `id-document`.
 13. Readable text found by the classifier goes through the words checks. A hit or an unjudged answer: `personal-text`.
@@ -129,7 +129,7 @@ An appeal token is given for every refusal reached after the hold, except the ma
 | A clothed child | passed | refused |
 | Faces and plates | passed as they are | blurred |
 
-The mode comes from the world's request. No option or environment variable turns off holding, matching, these refusals or cleaning. The author's filters add refusals on top, by that request, never in place of these.
+The mode comes from the world's request. No option or environment variable turns off holding, a connected matcher, these refusals or cleaning. The author's filters add refusals on top, by that request, never in place of these.
 
 ## Hold, deadline, budget and counts
 
@@ -195,7 +195,7 @@ Every outside service sits behind a port in `src/ports.ts`; provider SDK types s
 
 | Port | Shipped adapter | Notes |
 | --- | --- | --- |
-| `KnownImageMatcher` | `noKnownImageMatcher` (`adapters/none.ts`) | `ready` is false, so a desk using it accepts no photos. Matching against a hash list needs a partner's approval. |
+| `KnownImageMatcher` | `noKnownImageMatcher` (`adapters/none.ts`) | `ready` is false, so photos are off by default. Matching against a hash list needs a partner's approval. |
 | `ImageClassifier` | `rekognitionClassifier` (`adapters/rekognition.ts`, `@aws-sdk/client-rekognition`) | Four calls in parallel: moderation labels, faces with age range, labels and text. Minimum confidence fixed at 50, Rekognition's own default; no option raises it. Cost and stated maximum: 4 × 1,000 µUSD. |
 | `Describer` | `anthropicDescriber` (`adapters/anthropic.ts`, `@anthropic-ai/sdk`) | Sends the JPEG with `DESCRIBE_INSTRUCTIONS` as the system prompt; `max_tokens` 512 by default. Only a finished answer (`stop_reason` `end_turn` or `stop_sequence`) with text counts; a refusal, a cut-off or an empty answer throws. Cost from the reported tokens at the prices the owner passes. Stated maximum: 5,000 image tokens, 2,048 for the system prompt (longer instructions throw) and 64 for framing at the input price, plus `max_tokens` at the output price. |
 | `Transcriber` | `openaiTranscriber` (`adapters/openai.ts`, `openai`) | Sends the file as `sound.m4a`, never the sender's name. The configuration must state `billing`: `{ kind: "duration", microusdPerMinute }` or `{ kind: "tokens", inputMicrousdPerToken, outputMicrousdPerToken }`; there is no default and nothing is inferred. Cost from the reported usage of the declared kind; a usage that doesn't fit it, or none, throws, so the call keeps its whole reservation, and the adapter refuses every later call until its configuration is fixed; from then on it states no maximum, so a desk with a budget refuses before it reserves anything and a refusal sent nowhere costs nothing. Stated maximum, by duration: the recording's seconds, rounded up plus one, at the price per minute. By tokens it states no maximum, because the request can't limit its output tokens, so a desk with a budget never calls it. |
@@ -349,7 +349,7 @@ The desk has three parts, turned on separately in `MEDIA_DESK_PARTS`, comma-sepa
 | `MEDIA_DESK_MAKING` | `making` | `{ "painter": { "model", "maxMicrousd" }, "sound": { "model", "maxMicrousd" }, "reader": { "model"?, "maxMicrousd" }, "speech"?: { "maxMicrousd" }, "check"?: { "maxMicrousd" } }`, on `AI_GATEWAY_API_KEY`. The reader defaults to `google/gemini-3-flash`; the desk refuses to start when it is the painter. `speech` and `check` come together or not at all, each the most per line (`check` at least 544, what Assetgrove's `checkSpeech` reserves for the 30 seconds it takes at most); without them no radio play is spoken. `speech` covers the dearest voice the look file names: Assetgrove refuses a line of `openai/tts-1` that would cost more, but knows no price for `google/gemini-3.8-flash-tts` and reserves the whole amount. See [Making](#making). |
 | `MEDIA_DESK_SOUND_SET`, optional | `making` | The owner's own sound set, a directory with `set.json`, replacing the ready-made one; a world's deploy sets it when the world has `sounds/set.json`. See [Radio play](#radio-play). |
 
-The known-image matcher is `none` until an outside partner's adapter is approved, so a deployed desk refuses every photo with `photos-off`.
+The desk ships without a known-image matcher and refuses photos with `photos-off` by default. Only on a world you run yourself, set `MEDIA_DESK_ALLOW_UNMATCHED_PHOTOS=true` with `uploads` enabled to accept photos without one. Known illegal images are not matched. If you learn of one, you must report it. In the US, use [NCMEC’s CyberTipline](https://report.cybertip.org/). The desk warns at startup. All other checks still run, including the sexual content check. A refusal without matcher clearance carries no appeal. A connected matcher always runs first.
 
 ## Making
 

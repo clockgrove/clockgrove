@@ -46,7 +46,7 @@ export interface Box {
   readonly height: number;
 }
 export type MatchResult = { readonly status: "clear" } | { readonly status: "match" };
-/** The known-illegal-image adapter. `ready` false: the desk accepts no photos. A failure throws. */
+/** A connected known-image adapter must be ready to admit photos. A failure throws. */
 export interface KnownImageMatcher extends CostCeiling {
   readonly ready: boolean;
   match(bytes: Uint8Array, options: CallOptions): Promise<MatchResult & Costed>;

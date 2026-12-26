@@ -1,8 +1,10 @@
 import type { AddressInfo } from "node:net";
 import { openBlobStore } from "@clockgrove/grovestore";
 import { exportJWK, generateKeyPair } from "jose";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ConfigError, erasesForGood, readConfig, startDesk } from "../src/main.js";
+
+import { recordedDeps } from "./recorded.js";
 
 const OWNER = "an-owner-token-long-enough";
 /** A stand-in credential, made from its setting's name. */
@@ -43,6 +45,47 @@ async function environment(): Promise<Record<string, string>> {
 const complete = await environment();
 
 describe("the desk's configuration is checked before it starts", () => {
+  it("owner photo setting defaults off and warns only on opt-in", async () => {
+    const world = await recordedDeps("clear");
+    const warning = vi.spyOn(console, "warn");
+    try {
+      for (const enabled of [false, true]) {
+        const config = readConfig({
+          ...complete,
+          MEDIA_DESK_WORLD_PUBLIC_JWK: JSON.stringify(world.worldKey),
+          ...(enabled ? { MEDIA_DESK_ALLOW_UNMATCHED_PHOTOS: "true" } : {}),
+        });
+        const running = await startDesk({ ...config, port: 0 });
+        try {
+          expect(warning).toHaveBeenCalledTimes(enabled ? 1 : 0);
+          if (enabled)
+            expect(warning).toHaveBeenCalledWith(
+              expect.stringContaining(
+                "Known illegal images are not matched. If you learn of one, you must report it.",
+              ),
+            );
+          const { port } = running.server.address() as AddressInfo;
+          const token = await world.worldTicket({ kind: "photo", mode: "open" });
+          const response = await fetch(`http://127.0.0.1:${port}/intake`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}` },
+            body: new Uint8Array(64),
+          });
+          expect(response.status).toBe(enabled ? 415 : 503);
+          expect(await response.json()).toEqual({
+            error: "media-refused",
+            category: enabled ? "unsupported-type" : "photos-off",
+            reason: expect.any(String),
+          });
+        } finally {
+          await running.stop();
+        }
+      }
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it("reads a complete environment, with the transcription billing it declares", async () => {
     const config = readConfig(await environment());
     expect(config.uploads?.transcribe.billing).toEqual({
