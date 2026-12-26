@@ -42,7 +42,6 @@ export { prepareClash } from "../clash.js";
 export type ClashAction = {
   readonly kind: "amount-clash";
   readonly id: string;
-  readonly odds: string;
 };
 export type VisitorAmountAction =
   | { readonly kind: "amount-divide"; readonly objectId: string; readonly quantity: number }

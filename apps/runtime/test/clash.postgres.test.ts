@@ -3,6 +3,7 @@
 // test-claim: Installed groups clash on declared facts, with consent, disclosed seeded odds and local news
 
 import { replayVisitorEvent } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { restoreNamedRandomState } from "@clockgrove/kernel";
 import { type PostgreSqlClient, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
@@ -43,8 +44,8 @@ it("settles a clash after disclosing the odds and tells those in earshot", async
         roles: ["member"],
         grants: ["runtime:world-command", "runtime:world-observe"],
         privacyCeiling: authorization.privacyCeiling,
-        correlationId: "leave",
-        requestId: "leave",
+        correlationId: "clash",
+        requestId: "clash",
         codeVersion: "test",
         protocolVersion: 1,
       });
@@ -65,27 +66,43 @@ it("settles a clash after disclosing the odds and tells those in earshot", async
       );
     };
 
+    const away = {
+      principalId: decodeOpaqueId("alice", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
+      personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+    };
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+ INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+ SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',roles,grants,privacy_ceiling,now()
+ FROM clockgrove.world_memberships WHERE principal_id='reader'`);
     await submit("arrive");
+    await submit("join", undefined, null, away);
+    const walk = async (exit: string) =>
+      expect((await submit(exit, exit, (await read()).state.revision, away)).value.status).toBe(
+        "committed",
+      );
+    await walk("north");
     const before = await read();
     const head = BigInt(await sql("SELECT covered_head_sequence FROM clockgrove.partition_states"));
-    const fight = (id: string, odds: string) =>
+    const fight = (id: string, confirmCommandId?: string) =>
       submit(
-        id + odds.replace("/", "-"),
-        { action: { kind: "amount-clash", id, odds } },
+        confirmCommandId ? "commit-" + id + confirmCommandId : id,
+        { action: { kind: "amount-clash", id }, ...(confirmCommandId && { confirmCommandId }) },
         null,
         reader,
         "visitor.commons",
       );
-    expect((await fight("protected", "none")).value).toMatchObject({
+    expect((await fight("protected")).value).toMatchObject({
       status: "refused",
       refusal: { code: "no-harm" },
     });
-    expect((await fight("crossing", "none")).value).toMatchObject({
+    expect((await fight("crossing")).value).toMatchObject({
       status: "refused",
-      refusal: { code: "odds", reason: expect.stringContaining("50%") },
+      refusal: { code: "confirmation-required", reason: expect.stringContaining("50%") },
     });
+    expect((await fight("plain", "crossing")).value.status).toBe("refused");
     expect(await read()).toEqual(before);
-    const done = await fight("crossing", "50/50");
+    const done = await fight("crossing", "crossing");
     expect(done.value).toMatchObject({
       status: "committed",
       clash: {
@@ -107,7 +124,20 @@ it("settles a clash after disclosing the odds and tells those in earshot", async
         description: "Two groups clash. The first loses 3 (guard), the second 7 (rider).",
       }),
     );
-    expect((await fight("plain", "none")).value).toMatchObject({
+    await walk("south");
+    const text = "Three guards and seven riders lost.";
+    await submit("report", { text }, null, reader, "visitor.say");
+    const news = (await watch(away, { after: head })).frames;
+    expect(news).not.toContainEqual(
+      expect.objectContaining({ description: expect.stringContaining("groups clash") }),
+    );
+    expect(news).toContainEqual(
+      expect.objectContaining({ speech: expect.objectContaining({ text }) }),
+    );
+    expect((await fight("plain")).value).toMatchObject({
+      refusal: { reason: expect.stringContaining("No chance draw") },
+    });
+    expect((await fight("plain", "plain")).value).toMatchObject({
       status: "committed",
       clash: { left: { quantity: 1 }, right: { quantity: 5 } },
     });

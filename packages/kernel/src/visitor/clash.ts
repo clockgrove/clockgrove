@@ -75,9 +75,9 @@ export function prepareClash(
   if (!left.allowed || !right.allowed) return refuse("no-harm", "Both groups must allow strikes.");
   const denied = consentDenial(policy, state, visitor, [left.objectId, right.objectId]);
   if (denied) return denied;
-  const odds = fight.chance ? "50/50" : "none";
+
   const says =
-    `Clash ${left.name} against ${right.name}. ` +
+    `Clash ${left.name} against ${right.name}. Both will permanently lose units. ` +
     (fight.chance
       ? "Each side has a 50% chance of one extra loss, down to one survivor."
       : "No chance draw.");
@@ -92,9 +92,7 @@ export function prepareClash(
   return {
     ok: true as const,
     says,
-    odds,
-    commit(accepted: string, streams: string) {
-      if (accepted !== odds) return refuse("odds", says);
+    commit(streams: string) {
       const roll = fight.chance
         ? drawNamedRandomStream(restoreNamedRandomState(streams), "clash")
         : undefined;

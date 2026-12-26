@@ -13,6 +13,7 @@ import {
   withAmounts,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
+import { confirmationOf, confirming } from "../confirming.js";
 import { actsOfAmounts, actsOfMove, recoverActs } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
@@ -23,14 +24,17 @@ import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    amounts: { readonly amount: VisitorAmountAction | ClashAction };
+    amounts: {
+      readonly amount: VisitorAmountAction | ClashAction;
+      readonly confirmCommandId?: string;
+    };
   }
 }
 
 const AMOUNT_ACTION_FIELDS: Readonly<
   Record<(VisitorAmountAction | ClashAction)["kind"], readonly string[]>
 > = {
-  "amount-clash": ["id", "odds"],
+  "amount-clash": ["id"],
   "amount-divide": ["objectId", "quantity"],
   "amount-join": ["objectId", "withObjectId"],
   "amount-single": ["objectId"],
@@ -57,7 +61,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
   events: [VISITOR_COMMONS],
   perceived: true,
   decode({ payload }) {
-    if (!holdsOnly(payload, "action")) return undefined;
+    const { confirmCommandId: _, ...rest } = payload;
+    if (!holdsOnly(rest, "action")) return undefined;
     const amount = decodeAction<VisitorAmountAction | ClashAction>(
       AMOUNT_ACTION_FIELDS,
       payload.action,
@@ -66,7 +71,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
           ? Number.isSafeInteger(value) && (value as number) > 0
           : typeof value === "string",
     );
-    return amount && joined({ amount });
+    if (amount?.kind === "amount-clash") return joined({ amount, ...confirmationOf(payload) });
+    return amount && holdsOnly(payload, "action") ? joined({ amount }) : undefined;
   },
   offers(scene) {
     const { act, behavior, things } = scene;
@@ -105,7 +111,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       ...(behavior.amounts.clashes ?? []).flatMap(({ id }) => {
         const fight = prepareClash(...judged, id);
         if (!fight.ok) return [];
-        const action = { kind: "amount-clash", id, odds: fight.odds } as const;
+        const action = { kind: "amount-clash", id } as const;
         return [offer(action, fight.says, VISITOR_COMMONS, { action })];
       }),
       ...amounts.flatMap((thing) => {
@@ -187,7 +193,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       }),
     ];
   },
-  run(act, { amount }) {
+  run(act, { amount, confirmCommandId }) {
     const { holdings, visitorAnchor: anchor } = act.locked;
     if (!holdings || !anchor) throw new TypeError("visitor inventory unavailable");
     const held = { ok: true, holdings, anchor } as const;
@@ -195,8 +201,10 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     if (amount.kind === "amount-clash") {
       const fight = prepareClash(...judging(act), amount.id);
       if (!fight.ok) return recordAmounts(act, fight);
-      const settled = fight.commit(amount.odds, act.locked.document.randomState);
-      if (!settled.ok) return recordAmounts(act, settled);
+      const confirm = confirming(act, amount, confirmCommandId !== undefined);
+      if (!confirm.matches()) return confirm.mismatch();
+      if (!confirmCommandId) return confirm.warn(fight.says);
+      const settled = fight.commit(act.locked.document.randomState);
       return recordAmounts(act, settled, {
         receipt: { clash: settled.fact.clash },
         ...(settled.randomState && { randomState: settled.randomState }),

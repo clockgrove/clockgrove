@@ -43,7 +43,20 @@ export function confirming(
         act: named,
       }),
     );
+  function warn(reason: string): WorldCommandAppend {
+    return {
+      outcome: "rejected",
+      visitorDenial: "policy-denied",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
+      },
+    };
+  }
   return {
+    warn,
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),
     mismatch: () =>
@@ -82,16 +95,7 @@ export function confirming(
                 : "nobody in this world can view or play it again"
             }.`
           : `This will permanently ${verb} ${target.name}.`;
-      return {
-        outcome: "rejected",
-        visitorDenial: "policy-denied",
-        events: [],
-        projectionDelta: null,
-        stableResult: {
-          status: "refused",
-          refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
-        },
-      };
+      return warn(reason);
     },
   };
 }

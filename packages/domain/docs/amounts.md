@@ -114,11 +114,12 @@ less its own protection, at least one. Both losses use the counts before the cla
 survivor so an acting group never dies by a count change.
 
 A visitor here in the light may commit through `visitor.commons` with
-`{kind:"amount-clash", id:"crossing", odds:"50/50"}`. Both groups must be loose, visible and
+`{kind:"amount-clash", id:"crossing"}`. Both groups must be loose, visible and
 permitted targets of a strike under [consent](ownership.md#consent). No individual is struck.
-The offer and a refusal for wrong odds tell the same terms. One draw gives one extra loss
+The offer and the first command’s confirmation warning tell the terms. Repeat the action with
+`confirmCommandId` beside `action`, naming that warning at the same revision. One draw gives one extra loss
 to the left if negative, otherwise to the right, still leaving one survivor. Omit `chance`
-and send `odds:"none"` for no draw.
+for no draw.
 
 The receipt gives both losses with pressure, protection and the extra loss flag. Those who
 hear the clash learn the losses. Others can hear a witness tell it by ordinary speech.
