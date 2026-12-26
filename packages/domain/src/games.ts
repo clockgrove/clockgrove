@@ -28,6 +28,7 @@ import { validSeats } from "./game-options/sides.js";
 import { placement, type StartPlacement } from "./game-options/starts.js";
 import { options } from "./game-options.list.js";
 import { sha256Hex } from "./sha256.js";
+import { type StancesState, stanceClosures } from "./stances.js";
 import type { WorldState } from "./world.js";
 
 export type { GamePerson } from "./game-option.js";
@@ -578,6 +579,7 @@ export interface UndoneFact {
   readonly acts: number;
   readonly players: readonly string[];
   readonly kept: readonly KeptPoints[];
+  readonly closures?: StancesState["closed"] | undefined;
   readonly engine: EngineKept;
 }
 
@@ -586,6 +588,7 @@ const undoneSchema = z.strictObject({
   acts: count,
   players: z.array(id),
   kept: z.array(z.strictObject({ ...person, game: id, points: id, worth: points })),
+  closures: stanceClosures.optional(),
   engine: z.strictObject({ modelCalls: count, sent: count }),
 });
 

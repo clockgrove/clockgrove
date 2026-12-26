@@ -1,11 +1,9 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
   decodeResource,
-  encodeResource,
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
@@ -14,10 +12,35 @@ import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from ".
 import { explore, type Position } from "../../src/walkthrough.js";
 import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, sha256Hex } from "../fixtures/lamp-hall.js";
-import { editVisitorPolicy, lighthouseSource } from "../fixtures/winnability.js";
+import { editVisitorPolicy, lighthouseSource, writePack } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./helpers.js";
 
-const orchard = "packages/simulator/test/fixtures/orchard";
+// The retired solver needs a looping graph. Borrow only the map and occupants
+// from Orchard and give the solver its own moved-point rules.
+async function solverGraph(trap = false) {
+  const { source } = await loadPack(join(import.meta.dirname, "../fixtures/orchard"));
+  const goals = ["hives", "pond", "cellar", "press"];
+  return editVisitorPolicy(source, ({ schemaVersion, type, entrySpaceId, entities, spaces }) => ({
+    schemaVersion,
+    type,
+    entrySpaceId,
+    entities,
+    spaces: spaces.map((s) => (trap && s.id === "orchard.well" ? { ...s, exits: [] } : s)),
+    game: {
+      maximumScore: goals.length,
+      points: goals.map((id) => ({ id, when: { kind: "moved", spaceId: "orchard." + id } })),
+      win: { points: goals },
+    },
+  }));
+}
+
+async function solverPack(trap = false) {
+  const { path, dispose } = await temporaryDirectory();
+  onTestFinished(dispose);
+  await writePack(path, await solverGraph(trap));
+  return path;
+}
+
 const move = (exit: string) => ({ kind: "move", exit });
 
 async function winnability(pack: string, ...options: string[]) {
@@ -33,7 +56,7 @@ async function check(command: string, pack: string, ...options: string[]) {
 }
 
 it("finds the shortest win through a nine-room orchard with loops", async () => {
-  const run = await winnability(orchard);
+  const run = await winnability(await solverPack());
   expect(run.exitCode).toBe(0);
   expect(run.result).toEqual({
     walkthrough: ["east", "east", "south", "west", "west", "south", "east", "east"].map(move),
@@ -43,20 +66,7 @@ it("finds the shortest win through a nine-room orchard with loops", async () => 
 });
 
 it("reports the shortest route into a well with no way out", async () => {
-  const { source } = await loadPack(join(import.meta.dirname, "../fixtures/orchard"));
-  const { manifest, resources } = await editVisitorPolicy(source, (policy) => ({
-    ...policy,
-    spaces: policy.spaces.map((s) => (s.id === "orchard.well" ? { ...s, exits: [] } : s)),
-  }));
-  const { path, dispose } = await temporaryDirectory();
-  onTestFinished(dispose);
-  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(path, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
-  const failure = await winnability(path);
+  const failure = await winnability(await solverPack(true));
   expect(failure.exitCode).toBe(1);
   expect(failure.refusal?.code).toBe("TRAPPED");
   // Every way into the well, once each, and what it loses for good.
@@ -97,7 +107,7 @@ it("reports the shortest route into a well with no way out", async () => {
 
 it("refuses a world with more positions than its limit", async () => {
   for (const [pack, limit] of [
-    [orchard, 20],
+    [await solverPack(), 20],
     ["packages/simulator/test/fixtures/expedition", 100],
   ] as const) {
     const failure = await winnability(pack, "--max-positions", String(limit));
@@ -157,9 +167,7 @@ async function positions(source: FixtureSource) {
 }
 
 it("merges positions that differ only in a passage walked back", async () => {
-  const follow = await positions(
-    (await loadPack(join(import.meta.dirname, "../fixtures/orchard"))).source,
-  );
+  const follow = await positions(await solverGraph());
   const cellar = ["east", "east", "south", "south"].map(move);
   expect(follow([...cellar, move("north"), move("south")])).toBe(follow(cellar));
 });

@@ -73,7 +73,6 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
-  type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
@@ -202,7 +201,7 @@ async function standsNow(
   key: Parameters<typeof readPendingSchedules>[1],
   aggregate: unknown,
   caller: PlaceCaller,
-): Promise<{ readonly anchor: SpaceId | null } | undefined> {
+) {
   const { state } = decodeLockedPartitionState(
     aggregate,
     await readPendingSchedules(client, key),
@@ -211,7 +210,9 @@ async function standsNow(
   const body = visitorsOf(state).body(caller);
   const anchor = body?.steppedOut?.returnTo ?? standingIn(body);
   // The dead stand nowhere, and may take back what killed them.
-  return anchor === null && !body?.needs?.diedBy ? undefined : { anchor };
+  return anchor === null && !body?.needs?.diedBy
+    ? undefined
+    : { anchor, ...(state.stances && { closures: state.stances.closed }) };
 }
 
 /**
@@ -925,7 +926,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                       }
                     : {}),
                 ...locked,
-                ...(back && { takenBack: back.takenBack }),
+                ...(back && {
+                  takenBack:
+                    back.aggregate && asker?.closures
+                      ? { ...back.takenBack, closures: asker.closures }
+                      : back.takenBack,
+                }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
                 ...(isVisitorCommand(request.command.type) && !standing.length
