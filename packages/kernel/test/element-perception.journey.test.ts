@@ -174,11 +174,17 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     ],
   });
   const timed = LiveWorld.from(lamplit).place({ timed: true, referenced: ["wader"] });
+  const marsh = {
+    ...policy,
+    actors: ["wader"],
+    darkRooms: { marsh: ["marsh"] },
+    policy: { version: 3, modalities: policy.policy.modalities },
+  };
   for (const view of [lamplit, timed.state]) {
-    expect(
-      elementImpressions(view, { ...policy, darkRooms: { marsh: ["marsh"] } }, []).get("wader")
-        ?.cues,
-    ).toEqual(["floodwater", "splashing"]);
+    expect(elementImpressions(view, marsh, []).get("wader")?.cues).toEqual([
+      "floodwater",
+      "splashing",
+    ]);
   }
   timed.release();
 });
