@@ -9,8 +9,10 @@ import {
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import type { VisitorAct } from "./act.js";
+import { settleRaised } from "./bearing.js";
+import { visitorOf } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
-import { VISITOR_TRANSITION } from "./events.js";
+import { VISITOR_TRANSITION, VISITOR_USE } from "./events.js";
 import { installedMap } from "./mobility.js";
 
 /** Judge the reply on the state just after the ask. Commit both together so the clock,
@@ -73,25 +75,54 @@ export function advanceLift(
     authorityDecisionId: act.attribution.authorityDecisionId,
   };
   const reply = causedEvents({ ...act, attribution }, afterAsk, answer.events);
-  const changed = followed(afterAsk, reply);
+  const lifecycle = [...asked, ...reply];
+  const after = followed(afterAsk, reply);
+  const result = settleRaised(
+    {
+      ...act,
+      principalId,
+      worldMembershipId,
+      personaId,
+      attribution,
+      current,
+      state: afterAsk,
+      policy: helperPolicy,
+      senses,
+      standingRoles: roles,
+      installed: { ...act.installed, policy: helperPolicy },
+    },
+    lifecycle,
+    after,
+  );
+  if (result && !result.ok) return;
+  const changed = result?.state ?? after;
   const append = act.append(VISITOR_TRANSITION, null, {
-    lifecycle: [...asked, ...reply],
+    lifecycle,
+    ...(result && { notices: result.notices }),
     changed,
     remaining: locked.document.schedules,
   });
-  const events = append.events.map((event, index) =>
-    index < asked.length
-      ? event
-      : {
-          ...event,
-          principalId,
-          causationId: decodeOpaqueId(cause, "CausationId"),
-        },
+  // The helper's reply is what bears their name, and what falls because the thing went up. The asker's
+  // own act may hold more than the ask: its return to play, an offer it ends, or whoever goes after them.
+  const replied = append.events.filter(
+    (event) => visitorKey(visitorOf(event.attribution)) === visitorKey(helper),
   );
-  return act.perceiveEvents(changed, {
+  const answers = new Set<string>(replied.map((event) => event.eventId));
+  const fell = append.events.filter(
+    ({ type, causationId }) => type === VISITOR_USE && causationId && answers.has(causationId),
+  );
+  const events = append.events.map((event) =>
+    replied.includes(event)
+      ? { ...event, principalId, causationId: decodeOpaqueId(cause, "CausationId") }
+      : fell.includes(event)
+        ? { ...event, principalId, attribution }
+        : event,
+  );
+  const answered = append.stableResult as { readonly eventCount: number };
+  return act.perceiveEvents({
     ...append,
     events,
-    stableResult: { ...(append.stableResult as object), eventCount: asked.length },
-    privateResponses: events.slice(asked.length).map((event) => event.eventId),
+    stableResult: { ...answered, eventCount: answered.eventCount - replied.length - fell.length },
+    privateResponses: [...replied, ...fell].map((event) => event.eventId),
   });
 }

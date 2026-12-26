@@ -31,8 +31,8 @@ Hands are settled after every committed act, in the same commit:
   that game's players, afresh for each game.
 - The pieces are shuffled once per deck, from the pack's named random stream. The same seed and acts
   deal the same hands.
-- Whoever leaves, or stops playing, has their hand put under the pile. A deck nobody holds a hand of is
-  put away, and the next is shuffled again.
+- Whoever leaves, or stops playing, has their hand put under the pile; whoever only steps out keeps
+  it. A deck nobody holds a hand of is put away, and the next is shuffled again.
 - When the pile runs short, a hand has fewer pieces, or none.
 
 [word-budget]: # (107)

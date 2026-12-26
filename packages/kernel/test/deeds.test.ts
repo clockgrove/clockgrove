@@ -163,7 +163,7 @@ describe("perceiving", () => {
   const eating = { objectId: "crate", kind: "food", quantity: 1, consumerId: "ada" };
   const offer = {
     ...{ tradeId: "offer", actorId: "keeper", receiveObjectId: "crate", toActorId: "ada" },
-    ...{ give: crate, want: purse },
+    ...{ give: crate, want: purse, deadline: 1n << 40n },
   };
   /** What the smith perceives and believes of Ada's `acts` among the keeper's things. */
   async function watching(

@@ -23,6 +23,7 @@ import {
   emptyVisitorSenses,
   type Possession,
   placeBody,
+  recordCover,
   recordDiscovery,
   recordFlame,
   recordHolder,
@@ -73,10 +74,11 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
     );
   });
 
-/** `visitor.sense`: the visitor found a hidden thing, or a thing was lit or put out. */
+/** `visitor.sense`: the visitor found a thing, took cover or changed a light. */
 export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const fact = decodeVisitorSense(event);
+    if (fact.kind === "hid") return recordCover(state, visitorOf(event.attribution), fact.objectId);
     return fact.kind === "discovered"
       ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId)
       : recordFlame(state, fact.objectId, fact.burning);

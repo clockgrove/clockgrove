@@ -2,12 +2,14 @@
 // sources, and drift from a comparison of the checkout with its base commit.
 //
 //   node scripts/contract-drift.mjs [root]   names each contract changed since the base
+
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import { baseCommit } from "./check-test-budget.mjs";
 
 const sourceDirectory = "packages/contracts/src";
@@ -22,7 +24,7 @@ const isModuleRequest = (node) =>
 // and their specifiers are compared as sorted sets, because Biome's import organizer reorders them:
 // declarations are hoisted, and contract modules import only each other with no top-level effects.
 export function contractDigest(name, text) {
-  const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const file = parseSource(`packages/contracts/src/${name}`, text, true, ts.ScriptKind.TS);
   const leaf = (node) => {
     if (!ts.isLiteralKind(node.kind)) return node.getText(file);
     const propertyName = node.parent && "name" in node.parent && node.parent.name === node;
@@ -166,7 +168,7 @@ export function successorVocabularyDigest(sources) {
     .filter((name) => /^scene-[\w-]+\.ts$/u.test(name))
     .sort();
   const digests = files.map((name) => {
-    const ast = ts.createSourceFile(name, sources[name], ts.ScriptTarget.Latest, true);
+    const ast = parseSource(`packages/contracts/src/${name}`, sources[name]);
     const declarations = ast.statements
       .filter((node) => !ts.isImportDeclaration(node))
       .map((node) =>

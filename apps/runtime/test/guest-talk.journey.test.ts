@@ -4,7 +4,8 @@
 //  spent budget left unjudged get the author's line and are kept nowhere; a caller's own correlation
 //  ID reaches no log or command; a talk that was answered is answered the same once its resident is
 //  dead; an act chosen from a guest's words is bound to the room they were said in, and to the
-//  invitations it rewrites; a sound made at a resident who could not answer is made once, however
+//  invitations it rewrites; a guest who comes back into play with their words is answered, and never
+//  told who went after them; a sound made at a resident who could not answer is made once, however
 //  often it is asked for.
 
 import type { ConversationRefusalCode } from "@clockgrove/application";
@@ -49,12 +50,15 @@ function guest({
   moderation,
   admission = { admitted: true },
   chosen,
+  events = [{ payload: { witnesses: [KEEPER] } }],
 }: {
   turn?: ConversationRefusalCode;
   moderation?: ConversationRefusalCode;
   admission?: SpendAdmission;
   /** The act an attempt's words become. */
   chosen?: object;
+  /** What every act is recorded as. */
+  events?: readonly object[];
 } = {}) {
   const fixture = authenticationFixture(undefined, "observer");
   const principalId = decodeOpaqueId("guest:one", "PrincipalId");
@@ -159,7 +163,7 @@ function guest({
               revision: "1",
               ...(type === "visitor.referee" && { chosen, visitorSpaceId: "room-said-in" }),
             },
-            events: [{ payload: { witnesses: [KEEPER] } }],
+            events,
           };
           receipts.set(commandId, receipt);
           return receipt;
@@ -372,4 +376,26 @@ it("binds an act chosen from a guest's words to the room they were said in and t
     ]);
     expect(submitted[1]!.visitorInvited).toEqual("invited" in offer ? offer.invited : undefined);
   }
+});
+
+it("answers a guest who comes back into play, and never tells them who goes after them", async () => {
+  const events = [
+    { type: "visitor.standing", payload: { returned: true } },
+    { type: "visitor.speech", payload: { witnesses: [KEEPER] } },
+    { type: "pursuit.found", payload: { kernelEvent: {} } },
+  ];
+  const { post, say } = guest({
+    events,
+    chosen: {
+      act: { kind: "chosen" },
+      says: "do",
+      type: "visitor.move",
+      payload: { schemaVersion: 1, exit: "north" },
+    },
+  });
+  expect((await say()).body).toMatchObject({ reply: { text: PLAIN } });
+  const moved = await post("/v1/runtime/commands", attempt());
+  expect(moved.status).toBe(200);
+  expect(JSON.stringify(moved.body)).toContain("visitor.speech");
+  expect(JSON.stringify(moved.body)).not.toContain("pursuit");
 });

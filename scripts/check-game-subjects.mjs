@@ -2,11 +2,13 @@
 // What a pack can declare for a private game is a file per subject, so two features that each add
 // one merge side by side (packages/world-pack-sdk/docs/game-subjects.md). This holds the layout: the
 // list equals the directory, each file declares its own field, and game.ts holds no subject's rules.
+
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 
 const source = "packages/world-pack-sdk/src";
 const composer = `${source}/game.ts`;
@@ -27,7 +29,7 @@ const composerNumbers = ["0", "1"];
 
 const subjectName = (file) =>
   path.basename(file, ".ts").replace(/-([a-z0-9])/gu, (_, letter) => letter.toUpperCase());
-const parse = (file, text) => ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+const parse = (file, text) => parseSource(file, text);
 function walk(node, visit) {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));

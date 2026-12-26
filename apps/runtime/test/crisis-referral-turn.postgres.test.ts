@@ -139,6 +139,18 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
     expect(kept.receipt?.message.referral).toEqual(referral);
     expect(kept.receipt?.reply.text).toBe(referral.text);
 
+    // An authored answer is told of the referral before it acts, and gives that in place of its own.
+    const told: (string | undefined)[] = [];
+    const authored = await new TurnFibers({
+      ...authorized,
+      authoredResponse: async (_participant, _fiber, input) => {
+        told.push(input.referral);
+        return { text: input.referral ?? "Its own line" };
+      },
+    }).activate(participant, await accept("authored"));
+    expect(told).toEqual([referral.text]);
+    expect(authored.receipt?.reply.text).toBe(referral.text);
+
     // A judgement an overtaken holder reserved is never dispatched again: one call per turn.
     const reserved = await running("reserved");
     expect(await store.reserveTurnReferral(participant, reserved)).toBe(true);
@@ -152,7 +164,7 @@ it("judges each human turn's crisis referral once, never commits one unjudged an
     ).rejects.toThrow();
     counts.length = 0;
     const once = await new TurnFibers(authorized).activate(participant, reserved);
-    expect(judged).toBe(2);
+    expect(judged).toBe(3);
     expect(counts).toEqual([]);
     expect(once.receipt?.message).not.toHaveProperty("referral");
   });

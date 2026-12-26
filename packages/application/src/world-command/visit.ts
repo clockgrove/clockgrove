@@ -5,7 +5,14 @@ import type {
   WorldBehaviorPack,
   WorldState,
 } from "@clockgrove/domain";
-import type { PlaceSeeds, VisitorSenses } from "@clockgrove/kernel";
+import { visitorKey } from "@clockgrove/domain";
+import {
+  type PlaceSeeds,
+  returnBody,
+  sensesOf,
+  type VisitorSenses,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { withdrawal } from "../visitor/families.list.js";
@@ -16,7 +23,9 @@ import type {
   VisitorFamily,
   VisitorPayload,
 } from "../visitor/family.js";
+import { lostOffers } from "../visitor/lapsing.js";
 import type { ListedInvitations } from "../visitor/offers.js";
+import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
@@ -37,6 +46,7 @@ export { perceptionNames } from "./reads/perception.js";
 export interface Visit {
   readonly admitted: AdmittedVisitorAct;
   readonly installed: InstalledVisitorPolicy;
+  readonly accountEvidence?: WorldCommandPorts["accountEvidence"];
   readonly referee: WorldCommandPorts["referee"];
   /** The room the act was chosen in, when it holds only there. */
   readonly from?: SpaceId;
@@ -61,6 +71,10 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
+  if (
+    locked.players?.some((p) => p.steppedOut && visitorKey(p) === visitorKey(actingPlayer(request)))
+  )
+    return undefined;
   const personaId = request.authorityDecision.inputs.personaId!;
   const anchor = locked.visitorAnchor ?? undefined;
   // An act that carries another reads what that one reads.
@@ -89,6 +103,14 @@ export function visitorPlace(
   return { ...seeds, named: [...named], referenced: [...referenced] };
 }
 
+function actingPlayer(request: JournalExecuteRequest) {
+  return {
+    principalId: request.authorization.principalId,
+    worldMembershipId: request.authorityDecision.inputs.worldMembershipId!,
+    personaId: request.authorityDecision.inputs.personaId!,
+  };
+}
+
 /** Judges an admitted act on the locked state: its family records it, or it is refused. */
 export function runVisit(
   visit: Visit,
@@ -101,10 +123,29 @@ export function runVisit(
   perception: ActPerception | undefined,
   /** Whether more than one player has been in the world: then whose a thing is, is asked. */
   shared: boolean,
-  standing?: { visitor: VisitorIdentity; offset: number; roles: readonly string[] },
+  standing?: {
+    visitor: VisitorIdentity;
+    offset: number;
+    roles: readonly string[];
+  },
 ): WorldCommandAppend {
-  const { admitted, installed, referee } = visit;
+  const { admitted, installed, referee, accountEvidence } = visit;
   const { family } = admitted;
+  const player = actingPlayer(request);
+  const returning =
+    !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;
+  if (returning) {
+    state = returnBody(state, player);
+    if (returning.mode === "out") senses = sensesOf(visitorsOf(state), player);
+    if (returning.returnTo)
+      locked = {
+        ...locked,
+        visitorListeners: [
+          ...(locked.visitorListeners ?? []),
+          { ...player, spaceId: returning.returnTo },
+        ],
+      };
+  }
   const timed = admitted.carried?.command ?? request.command;
   const workTurn = behavior.policy.utility?.work?.turnMs;
   const input = { visit, request, locked, state, timed, workTurn, standing: !!standing };
@@ -118,6 +159,23 @@ export function runVisit(
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
+  /** Whether the act undid an offer, which ends with it: both are told of that. */
+  let ended = false;
+  // Who goes after the visitor, and an offer that ends, are of the act too: the state its events left
+  // is the one it appended, not the one its family made.
+  const perceived = (append: WorldCommandAppend): WorldCommandAppend =>
+    perception === undefined || append.state === undefined
+      ? append
+      : {
+          ...append,
+          perceptions: commandPerceptions(
+            perception,
+            state,
+            append.state,
+            append.events,
+            commandId,
+          ),
+        };
   const actAt = (spaceId: SpaceId): VisitorAct => {
     const actor = {
       principalId: standing?.visitor.principalId ?? request.authorization.principalId,
@@ -125,13 +183,15 @@ export function runVisit(
       worldMembershipId: standing?.visitor.worldMembershipId ?? inputs.worldMembershipId!,
     };
     const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
-    let policy = installed.policy;
+    let policy: VisitorAct["policy"] & Pick<InstalledVisitorPolicy, "facts"> = installed.facts
+      ? { ...installed.policy, facts: installed.facts }
+      : installed.policy;
     for (const apply of policies) policy = apply(policy, context);
     return {
       request,
       locked,
       behavior,
-      installed: { ...installed, policy },
+      installed: { ...installed, policy, ...(policy.facts && { facts: policy.facts }) },
       policy,
       state,
       current: { state, possessions: locked.holdings?.possessions ?? [] },
@@ -141,8 +201,10 @@ export function runVisit(
       ...(standing && { standingRoles: standing.roles }),
       commandId,
       attribution,
-      eventId: controlEventId(request),
+      eventId: controlEventId(request, standing?.offset),
+      eventAt: (index) => controlEventId(request, (standing?.offset ?? 0) + index),
       referee,
+      ...(accountEvidence && !standing && { accountEvidence }),
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
       append: (type, payload, record) =>
@@ -153,26 +215,39 @@ export function runVisit(
           payload,
           {
             visitorSpaceId: spaceId,
+            ...pursuedBy(installed.facts, {
+              policy,
+              state,
+              behavior,
+              attribution,
+              commandId,
+              actor,
+              perception,
+            }),
             simulationTime: state.simulationTime,
             ...record,
+            following(after) {
+              const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
+              ended ||= lapses.length > 0;
+              return lapses;
+            },
+            ...(returning && { returning: true }),
           },
           standing?.offset,
         ),
-      perceiveEvents: (after, append) =>
-        perception === undefined
-          ? append
-          : {
-              ...append,
-              perceptions: commandPerceptions(perception, state, after, append.events, commandId),
-            },
+      perceiveEvents: perceived,
     };
   };
   const act = actAt(decided.spaceId);
   const sent = carried
     ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
     : act;
+  const run = () => {
+    const append = family.run(sent, decided);
+    return ended && append.outcome === "committed" ? perceived(append) : append;
+  };
   // A response happens during the triggering step, without advancing the clock again.
-  if (standing) return family.run(sent, decided);
+  if (standing) return run();
   return takingTime(
     request,
     locked,
@@ -180,9 +255,42 @@ export function runVisit(
     state.simulationTime,
     // An act that carries another takes as long as that one.
     timed,
-    family.run(sent, decided),
+    run(),
     workTurn,
   );
+}
+
+/** The roster after the act, and the changes accumulated before it. Refusals consume neither. */
+export function visitorAnswer(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  answer: WorldCommandAppend,
+): WorldCommandAppend {
+  const player = actingPlayer(request);
+  if (locked.clockPolicy?.time !== "play" || !locked.players) return answer;
+  const key = visitorKey(player);
+  const self = locked.players.find((p) => visitorKey(p) === key);
+  if (!self && answer.outcome !== "committed") return answer;
+  const after = locked.live?.visitors ?? (answer.after && visitorsOf(answer.after.state));
+  const others = locked.players
+    .filter((p) => visitorKey(p) !== key)
+    .map((p) => after?.body(p) ?? p)
+    .map((p) => ({
+      personaId: p.personaId,
+      ...(p.steppedOut && { steppedOut: p.steppedOut.mode }),
+    }));
+  const changes = locked.clockPolicy.reports?.find((r) => r.player === key)?.changes ?? [];
+  const clockChanges = changes.map(({ act, elapsedMs }) => ({ act, elapsedMs: String(elapsedMs) }));
+  const declaredBy = self?.steppedOut?.declaredBy;
+  return {
+    ...answer,
+    stableResult: {
+      ...(answer.stableResult as object),
+      others,
+      clockChanges,
+      ...(declaredBy && answer.outcome === "committed" && { steppedOutBy: declaredBy }),
+    },
+  };
 }
 
 /** An act its family declines before it runs, with the denial the journal keeps of it. */
@@ -210,7 +318,7 @@ function carriedBy(
         {
           ...at,
           perception: undefined,
-          perceiveEvents: (_after, append) => append,
+          perceiveEvents: (append) => append,
           append(type, payload, record = {}) {
             judged = { type, payload, record };
             const { settlement } = record;

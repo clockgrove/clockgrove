@@ -42,7 +42,7 @@ export function recordFact(
     },
     { ...record, changed: next },
   );
-  return perceive ? act.perceiveEvents(next, append) : append;
+  return perceive ? act.perceiveEvents(append) : append;
 }
 
 /**
@@ -53,7 +53,10 @@ export function recordFact(
 export function recordAmounts(
   act: VisitorAct,
   decision: VisitorAmountDecision,
-  { acts, ...record }: Pick<ControlRecord, "receipt"> & { readonly acts?: RecordedActs } = {},
+  {
+    acts,
+    ...record
+  }: Pick<ControlRecord, "receipt" | "randomState"> & { readonly acts?: RecordedActs } = {},
   give?: (state: WorldState) => Movement | WorldCommandAppend,
 ): WorldCommandAppend {
   if (!decision.ok) return recordFact(act, decision);

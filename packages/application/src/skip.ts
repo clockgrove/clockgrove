@@ -1,7 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { type VisitorIdentity, visitorKey } from "@clockgrove/domain";
 import type { TimelineClockPolicy } from "./timeline-clock.js";
-import type { LockedPartitionState } from "./world-command/types.js";
 
 /** Standing word and one outstanding request per visitor. Omission means no permission. */
 export interface SkipChoice extends VisitorIdentity {
@@ -70,7 +69,7 @@ export function cancelWaits(
 /** A permission change alone never proposes a destination. It can release an existing request. */
 export function proposeSkip(
   clock: TimelineClockPolicy,
-  listeners: LockedPartitionState["visitorListeners"],
+  listeners: readonly VisitorIdentity[] | undefined,
   { principalId, worldMembershipId, personaId }: VisitorIdentity,
   choice: boolean | bigint,
 ) {

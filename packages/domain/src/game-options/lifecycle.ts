@@ -23,6 +23,8 @@ export type GameResult = "win" | "loss" | "neither";
 /** Something true or false of the world, or of the world and one player of the game. */
 // package-export
 export type GameCondition =
+  /** The players' shared account answered the game's `question` as the record does. */
+  | { readonly is: "account-held" }
   | { readonly is: "thing-in"; readonly thing: string; readonly space: string }
   | { readonly is: "thing-inside"; readonly thing: string; readonly container: string }
   | {
@@ -101,6 +103,8 @@ interface Counted {
   /** How many it has listed so far. */
   conditions: number;
   readonly scored: boolean;
+  /** Whether it asks its players for an account. */
+  readonly question: boolean;
   /** The pieces dealt to its players. */
   readonly pieces: ReadonlySet<string>;
   /** The tests of skill a condition may name here: a game's points may, and its endings never. */
@@ -200,7 +204,7 @@ export const option: GameOption = {
     (policy) =>
     (
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
-      { tests, starts },
+      { tests, question, starts },
     ) => {
       function condition(input: unknown, at: string, counted: Counted): GameCondition {
         counted.conditions += 1;
@@ -210,6 +214,10 @@ export const option: GameOption = {
         const fields = (needed: string[], optional: string[] = []) =>
           record(input, at, ["is", ...needed], optional);
         switch (is) {
+          case "account-held":
+            fields([]);
+            if (!counted.question) fail(CODE, at, "expected a question in this game");
+            return { is };
           case "thing-in": {
             const raw = fields(["thing", "space"]);
             return {
@@ -290,6 +298,7 @@ export const option: GameOption = {
       const counted: Counted = {
         conditions: 0,
         scored: raw.score !== undefined,
+        question: question !== undefined,
         tests: new Set(tests?.map(({ id }) => id)),
         pieces: new Set([
           ...policy.pieces(text(raw.id, `${at}.id`, CODE)),

@@ -10,10 +10,12 @@ import {
   isVisitorSoundKind,
   perceiveVisitorSpeech,
   type SpeechSource,
+  screenedByCover,
   VISITOR_SOUNDS,
   type VisitorSoundKind,
   visitorDark,
   visitorSoundReach,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -261,7 +263,9 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         state,
         spaceId,
         personaId,
-        dark: visitorDark(policy, spaceId, state, act.senses),
+        dark:
+          visitorDark(policy, spaceId, state, act.senses) ||
+          screenedByCover(state, spaceId, visitorsOf(state).body(act)?.coverId),
         map: policy,
         perceivers: act.perception?.policy,
       }),
@@ -272,11 +276,11 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         ? keepExchanges(act, at.characterId)
         : undefined;
     const append = act.append(VISITOR_SOUND, recorded, kept);
-    if (kept) return act.perceiveEvents(kept.changed, append);
+    if (kept) return act.perceiveEvents(append);
     return withPerceptions(act, append, state, (perceivers, options) =>
       perceiveVisitorSpeech(
         state,
-        soundSource(recorded, append.events[0]!.eventId, commandId),
+        soundSource(recorded, act.eventId, commandId),
         perceivers,
         options,
       ),

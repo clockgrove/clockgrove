@@ -74,6 +74,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     return;
   },
   reads({ type, payload }, { anchor, policy, world }) {
+    if (type === "visitor.brace" && world.structure) return undefined;
     const spaces =
       anchor && type === "visitor.force"
         ? ([...visitorSoundReach(policy, world.commons, anchor, FORCING_RANGE).keys()] as SpaceId[])
@@ -193,7 +194,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         },
       }),
     });
-    return act.perceiveEvents(next, append);
+    return act.perceiveEvents(append);
   },
   replay: { [VISITOR_FASTENING]: replay },
   receipt: fasteningReceipt,

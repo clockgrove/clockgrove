@@ -90,6 +90,29 @@ const recipeSchema = z
     makes: z.strictObject({ kind: resourceKindSchema, quantity: positive }).readonly(),
   })
   .readonly();
+// A rating is worth up to ten fighters. Numbers come from the live amount.
+const rating = z.int().min(0).max(10);
+const side = z
+  .strictObject({
+    objectId: words(512),
+    ground: rating,
+    cover: rating,
+    tiredness: rating,
+    supplies: rating,
+    orders: z.enum(["charge", "hold"]),
+  })
+  .readonly();
+const clash = z
+  .strictObject({
+    id: words(512),
+    spaceId: words(512),
+    left: side,
+    right: side,
+    chance: z.literal("even").optional(),
+  })
+  .refine(({ left, right }) => left.objectId !== right.objectId, "two different groups required")
+  .readonly();
+export type Clash = z.infer<typeof clash>;
 const amountsSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
@@ -98,6 +121,11 @@ const amountsSchema = z
       .min(1)
       .max(64)
       .refine(distinct<{ kind: string }>(({ kind }) => kind).check),
+    clashes: z
+      .array(clash)
+      .max(64)
+      .refine(distinct<Clash>(({ id }) => id).check)
+      .optional(),
     recipes: z
       .array(recipeSchema)
       .max(64)
@@ -172,12 +200,13 @@ export const AMOUNT_EVENT_TYPES = Object.freeze([
 ] as const);
 
 type Transferred = Extract<ContainmentEventData, { type: "resource.transferred" }>;
-/** A change of amounts a visitor's act may record: what a trade or a gift moves included. */
+/** A change of amounts a visitor's act or a trade's settlement may record. */
 export type AmountChange = Exclude<AmountEventData, { type: "amount.settled" }> | Transferred;
 
 const name = words(512);
 const units = { objectId: name, kind: resourceKindSchema, quantity: positive };
-const changeSchema = z.discriminatedUnion("type", [
+/** One change of amounts as an event or a visitor's fact holds it. */
+export const amountChangeSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("amount.divided"),
     payload: z.strictObject({
@@ -222,23 +251,62 @@ const changeSchema = z.discriminatedUnion("type", [
     }),
   }),
 ]);
-/** What a visitor's act on amounts records: every change it made, and the offer it settled, if any. */
+const loss = z
+  .strictObject({
+    ...units,
+    pressure: positive,
+    protection: materialQuantitySchema,
+    extra: z.boolean(),
+  })
+  .readonly();
+const result = z
+  .strictObject({
+    id: name,
+    spaceId: name,
+    left: loss,
+    right: loss,
+  })
+  .refine(({ left, right }) => left.objectId !== right.objectId && !(left.extra && right.extra))
+  .readonly();
+
+/** A clash is heard as amounts lost, without revealing strengths or tactical facts. */
+export function clashOf(payload: unknown) {
+  const raw = (payload as { fact?: { clash?: unknown } } | null)?.fact;
+  if (!raw?.clash) return undefined;
+  const fact = parseVisitorAmountFact(raw);
+  const fight = fact?.clash;
+  if (!fight) return undefined;
+  const { left, right, spaceId } = fight;
+  return {
+    spaceId,
+    says: `Two groups clash. The first loses ${left.quantity} (${left.kind}), the second ${right.quantity} (${right.kind}).`,
+  };
+}
+
+/**
+ * What a visitor's act on amounts records: every change it made. A journal from before trades settled as
+ * one event has the offer it settled too (`tradeId`), and what that handed over in `passes`.
+ */
 export interface VisitorAmountFact {
   readonly action: "amounts";
   readonly personaId: string;
   readonly changes: readonly AmountChange[];
+  readonly clash?: z.infer<typeof result>;
   readonly tradeId?: string;
-  /** Whose things became by it: what a trade handed over, or a new thing, its maker's. */
+  /** Whose a new thing became by it: its maker's. */
   readonly passes?: readonly OwnershipPass[];
 }
-// Decision: a trade's two sides are the most one act changes.
-const factSchema = z.strictObject({
-  action: z.literal("amounts"),
-  personaId: name,
-  changes: z.array(changeSchema).max(2),
-  tradeId: name.optional(),
-  passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
-});
+// Decision: no act on amounts makes more than two changes.
+const factSchema = z
+  .strictObject({
+    action: z.literal("amounts"),
+    personaId: name,
+    changes: z.array(amountChangeSchema).max(2),
+    clash: result.optional(),
+    tradeId: name.optional(),
+    passes: z.array(z.custom<OwnershipPass>(isOwnershipPass)).min(1).optional(),
+  })
+  .refine((f) => !f.clash || (!f.changes.length && !f.tradeId && !f.passes));
 /** A recorded visitor amounts fact, or undefined when `value` is not one. */
 export function parseVisitorAmountFact(value: unknown): VisitorAmountFact | undefined {
   const parsed = factSchema.safeParse(value);

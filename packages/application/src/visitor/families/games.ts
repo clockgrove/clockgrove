@@ -6,8 +6,10 @@ import {
   findEntity,
   type GameFact,
   gameActFields,
+  gameActs,
   gameFactOf,
   personOf,
+  visitorKey,
 } from "@clockgrove/domain";
 import {
   availableStarts,
@@ -68,6 +70,8 @@ export const gamesFamily: VisitorFamily<"games"> = {
     if (!holdsOnly(payload, "action")) return undefined;
     const side = isRecord(payload.action) && "sideId" in payload.action ? ["sideId"] : [];
     const start = isRecord(payload.action) && "startId" in payload.action ? ["startId"] : [];
+    const kind = isRecord(payload.action) ? payload.action.kind : undefined;
+    const schema = gameActs.find((act) => act.kind === kind)?.schema;
     const commons = decodeAction<GameAction>(
       {
         ...GAME_ACTION_FIELDS,
@@ -76,13 +80,14 @@ export const gamesFamily: VisitorFamily<"games"> = {
         "game-join": ["gameId", ...start],
       },
       payload.action,
-      (_field, value) => typeof value === "string",
+      (_field, value) => schema !== undefined || typeof value === "string",
     );
-    return commons && joined({ commons });
+    if (!commons || (schema && !schema.safeParse(payload.action).success)) return undefined;
+    return joined({ commons });
   },
   offers({ act, policy: { games: declared = [] }, state, people, personaId }) {
     const player = playerOf(act);
-    const open = (action: GameAction, says: string) =>
+    const open = (action: Exclude<GameAction, { kind: "game-account" }>, says: string) =>
       decideGame(declared, state.games, player, action).ok
         ? [offer({ ...action }, says, VISITOR_COMMONS, { action })]
         : [];
@@ -141,7 +146,21 @@ export const gamesFamily: VisitorFamily<"games"> = {
   },
   run(act, { commons }) {
     const { policy, state } = act;
-    const decision = decideGame(policy.games, state.games, playerOf(act), commons);
+    const decision = decideGame(
+      policy.games,
+      state.games,
+      playerOf(act),
+      commons,
+      act.accountEvidence?.head === act.locked.coveredHeadSequence
+        ? {
+            ...act.accountEvidence,
+            // Whoever acts is back in play by it.
+            away: (act.locked.players ?? []).filter(
+              (one) => one.steppedOut && visitorKey(one) !== visitorKey(act),
+            ),
+          }
+        : undefined,
+    );
     if (!decision.ok) return recordFact(act, decision);
     const { fact } = decision;
     const games = applyGameFact(state.games, fact, state.simulationTime);

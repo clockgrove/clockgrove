@@ -129,7 +129,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         : []),
     ];
   },
-  reads({ payload }) {
+  reads({ payload }, { world }) {
+    if (world.structure) return;
     const named = [...textsIn(payload)];
     return { named, personas: named };
   },
