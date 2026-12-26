@@ -8,6 +8,7 @@ import {
   environmentDisagreement,
   LIFECYCLE_MAX_ENTRIES,
   lifecycleDisagreement,
+  livesKept,
   surfaceDisagreement,
   validateWorldState,
   WORLD_MAX_THINGS,
@@ -49,6 +50,10 @@ function actorCount(state: WorldState) {
   for (const entity of state.entities) if (entity.needs !== undefined) actors++;
   return actors;
 }
+
+/** Whether `state` is part of what the pack declares: what an act reads, or one place of a world. */
+const inPart = (state: WorldState): boolean =>
+  executing.place !== undefined || state.place !== undefined;
 
 export function registerWorldChecks(
   preconditions: WorldCheckRegistry<WorldPrecondition>,
@@ -132,7 +137,7 @@ export function registerWorldChecks(
       version: 1,
       readsPolicy: true,
       check: ({ state, input }) =>
-        (executing.place !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement)(
+        (inPart(state) ? ecologyPlaceDisagreement : ecologyDisagreement)(
           input.pack.pack.policy,
           state,
         ),
@@ -143,9 +148,10 @@ export function registerWorldChecks(
       readsPolicy: true,
       check: ({ initial, state, events }) => {
         if (executing.policy === undefined) return undefined;
-        const disagreement = (
-          executing.place !== undefined ? ecologyPlaceDisagreement : ecologyDisagreement
-        )(executing.policy, state);
+        const disagreement = (inPart(state) ? ecologyPlaceDisagreement : ecologyDisagreement)(
+          executing.policy,
+          state,
+        );
         if (disagreement !== undefined) return disagreement;
         const weatherIndex = events.findIndex(
           (event) =>
@@ -304,7 +310,10 @@ export function registerWorldChecks(
       version: 1,
       readsPolicy: false,
       check: ({ state, input }) => {
-        if (state.entities.length > WORLD_MAX_THINGS) return "state.entities";
+        // Whoever comes back to a place that filled up meanwhile is taken in all the same, and it must
+        // go on. What enters a place or is made there is held to the limit as it comes.
+        if (state.place === undefined && state.entities.length > WORLD_MAX_THINGS)
+          return "state.entities";
         const index = state.entities.findIndex(
           (entity) =>
             !input.pack.pack.archetypes.includes(entity.archetypeId) &&
@@ -369,8 +378,8 @@ export function registerWorldChecks(
       name: "world.actor-bound",
       version: 1,
       readsPolicy: false,
-      check: ({ state }) =>
-        actorCount(state) > LIFECYCLE_MAX_ENTRIES ? "state.entities" : undefined,
+      // Whoever comes back to a place that filled up meanwhile is taken in all the same.
+      check: ({ state }) => (actorCount(state) > livesKept(state) ? "state.entities" : undefined),
     }),
     preconditions.register({
       name: "world.need-remainders-within-denominator",

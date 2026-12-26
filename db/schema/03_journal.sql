@@ -2297,6 +2297,10 @@ CREATE INDEX events_visitor_idx ON clockgrove.journal_events USING btree (tenant
 
 CREATE INDEX events_clock_policy_idx ON clockgrove.journal_events USING btree (tenant_id, timeline_id, partition_id, partition_sequence) WHERE (event_type = 'ClockPolicyChanged'::text);
 
+-- What a world of many places takes from outside, which its first place hands to the others in order.
+CREATE INDEX events_world_inputs_idx ON clockgrove.journal_events (tenant_id, timeline_id, partition_id, partition_sequence)
+  WHERE event_type IN ('ClockPolicyChanged', 'weather.changed');
+
 CREATE INDEX events_command_idx ON clockgrove.journal_events USING btree (tenant_id, command_id);
 
 CREATE INDEX events_commit_order_idx ON clockgrove.journal_events USING btree (tenant_id, world_id, timeline_id, transaction_id, journal_position);
@@ -2519,12 +2523,40 @@ GRANT SELECT,INSERT,UPDATE ON TABLE clockgrove.rule_pass_cursors TO clockgrove_r
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.streams TO clockgrove_runtime;
 
+-- The space whose partition runs the place `s` is in, as the installed pack divides the world: the first
+-- of its place, or `s` itself in a world of one place. NULL where no pack is installed.
+CREATE FUNCTION clockgrove.home_of_space(t text, w text, s text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT coalesce((
+      SELECT place.value #>> '{spaces,0}'
+        FROM clockgrove_birth.pack_artifact_resources AS resource
+        CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS value) AS policy
+        CROSS JOIN LATERAL jsonb_array_elements(CASE
+          WHEN policy.value->>'type' = 'clockgrove.world-behavior-policy'
+            THEN coalesce(policy.value #> '{policy,places}', '[]') ELSE '[]' END) AS place
+       WHERE (resource.tenant_id, resource.pack_id, resource.pack_version) =
+             (installed.tenant_id, installed.pack_id, installed.pack_version)
+         AND resource.resource_kind = 'policies' AND place.value->'spaces' ? s), s)
+    FROM clockgrove_birth.pack_installations AS installed
+   WHERE t = clockgrove.runtime_tenant_id() AND installed.tenant_id = t AND installed.world_id = w
+$$;
+REVOKE ALL ON FUNCTION clockgrove.home_of_space(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.home_of_space(text,text,text) TO clockgrove_runtime;
+
+-- Whether a membership of `room` admits to the partition named by `s`: `s` itself, or a room of the place it runs.
+CREATE FUNCTION clockgrove.membership_reaches(t text, w text, room text, s text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT room = s OR clockgrove.home_of_space(t, w, room) = s
+$$;
+REVOKE ALL ON FUNCTION clockgrove.membership_reaches(text,text,text,text) FROM PUBLIC;
+
 -- Lock the live membership even on a preview. The pinned facts cap both participants. With no sender,
 -- a recipient is judged for an open physical command, or for the world's owner reading its listeners.
+-- `s` is the space the partition is named by; a membership of any room of its place admits.
 CREATE FUNCTION clockgrove.visitor_authorized(t text,w text,tl text,p text,s text,membership text,persona text, expected_roles text[] DEFAULT NULL, recipient_event text DEFAULT NULL, sender_grant text DEFAULT 'runtime:world-command')
 RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH route AS MATERIALIZED (
-    SELECT coalesce(l.parent_timeline_id,tl) AS live_id, f.physical_members->s AS members,
+    SELECT coalesce(l.parent_timeline_id,tl) AS live_id, f.physical_members AS members,
       (head->>'headSequence')::bigint AS cut
     FROM clockgrove.timeline_partitions h
     JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
@@ -2548,12 +2580,13 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
     SELECT a.is_sender,m.privacy_ceiling
     FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
       USING (principal_id,membership_id,persona_id)
-    CROSS JOIN LATERAL (SELECT route.members->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
-      clockgrove.branch_membership_revoked(t,w,tl,s,m.principal_id) AS revoked,
+    CROSS JOIN LATERAL (SELECT route.members->m.space_id->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
+      clockgrove.branch_membership_revoked(t,w,tl,m.space_id,m.principal_id) AS revoked,
       -- Taking one's own deleted thing out needs only the right to observe.
       CASE WHEN a.is_sender AND sender_grant='runtime:world-observe' THEN sender_grant
         ELSE 'runtime:world-command' END AS needed) pinned
-    WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id AND m.space_id=s
+    WHERE m.tenant_id=t AND m.world_id=w AND m.timeline_id=route.live_id
+      AND clockgrove.membership_reaches(m.tenant_id,m.world_id,m.space_id,s)
       AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
       AND NOT ('actor'=ANY(m.roles)) AND pinned.needed=ANY(m.grants)
       AND (NOT a.is_sender OR expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
@@ -2600,7 +2633,7 @@ CREATE FUNCTION clockgrove.placed_visitor_roles(t text, w text, tl text, p text,
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH visit AS MATERIALIZED (
     SELECT e.principal_id, e.attribution ->> 'worldMembershipId' AS membership_id, e.attribution ->> 'personaId' AS persona_id,
-           coalesce(l.parent_timeline_id, tl) AS live_id, l.kind, f.physical_members #> ARRAY[s, e.principal_id, 'roles'] AS captured
+           coalesce(l.parent_timeline_id, tl) AS live_id, l.kind, f.physical_members AS members
       FROM clockgrove.timelines AS l
       JOIN clockgrove.events AS e ON e.tenant_id = t AND e.world_id = w AND e.partition_id = p AND e.space_id = s
        AND e.event_id = placed AND e.event_type = 'VisitorTransition'
@@ -2609,12 +2642,15 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
        AND f.branch_timeline_id = tl AND f.parent_timeline_id = l.parent_timeline_id
      WHERE t = clockgrove.runtime_tenant_id() AND (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
        AND clockgrove.visitor_authorized(t, w, tl, p, s, NULL, NULL, NULL, placed))
-  SELECT CASE WHEN visit.kind = 'branch' THEN ARRAY(SELECT jsonb_array_elements_text(visit.captured)) ELSE m.roles END
+  SELECT CASE WHEN visit.kind = 'branch' THEN ARRAY(SELECT jsonb_array_elements_text(
+      visit.members #> ARRAY[m.space_id, m.principal_id, 'roles'])) ELSE m.roles END
     FROM visit
     JOIN clockgrove.world_memberships AS m
-      ON (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id)
-       = (t, w, visit.live_id, s, visit.principal_id, visit.membership_id, visit.persona_id)
+      ON (m.tenant_id, m.world_id, m.timeline_id, m.principal_id, m.membership_id, m.persona_id)
+       = (t, w, visit.live_id, visit.principal_id, visit.membership_id, visit.persona_id)
+     AND clockgrove.membership_reaches(m.tenant_id, m.world_id, m.space_id, s)
    WHERE clockgrove.membership_in_force(m)
+   ORDER BY m.space_id COLLATE "C" LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.placed_visitor_roles(text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.placed_visitor_roles(text,text,text,text,text,text) TO clockgrove_runtime;

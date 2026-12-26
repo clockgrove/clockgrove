@@ -1,11 +1,9 @@
-import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
 import {
   storedProvisioningRequest,
   storedProvisioningRequestIdentity,
 } from "./lifecycle-workflows.js";
-import { encodePartitionCognition, encodePartitionState } from "./partition-state.js";
 
 import type {
   BirthPartition,
@@ -19,6 +17,7 @@ import {
   splitBirthState,
 } from "./world-birth.js";
 import { isEmptyGraphBatch, projectGenesis } from "./world-graph.js";
+import { liveHandoffs, placesPolicyOf } from "./world-places.js";
 import {
   PackVersionConflictError,
   ProvisioningCaseFailedError,
@@ -329,19 +328,18 @@ async function advance(
   }
   if (phase === "verified") return;
   // Birth-to-live handoff: the verified post-seed state, schedules and random state become the
-  // world's live partition state on the partition that receives its lifecycle events.
-  const cognition = encodePartitionCognition(birth.state);
+  // world's live partition states: one on the partition that receives its lifecycle events, or one for
+  // each place the pack declares.
   return store.commitReady({
     ...scope,
     journal: worldReadyRequest(authorization, birth, first, installationId),
-    live: {
-      partition: first,
-      state: encodePartitionState({
-        state: birth.state,
-        schedules: birth.schedules as ScheduleQueue<WorldScheduledPayload>,
-        randomState: birth.randomState,
-      }),
-      ...(cognition === undefined ? {} : { cognition }),
-    },
+    live: liveHandoffs(
+      placesPolicyOf(
+        birth.resources.filter(({ kind }) => kind === "policies"),
+        ports.decodeResource,
+      ),
+      birth,
+      partitions,
+    ),
   });
 }

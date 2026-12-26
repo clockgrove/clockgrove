@@ -19,6 +19,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import {
+  isEngineName,
   type LiveWorld,
   litFrom,
   type OrderFacts,
@@ -33,6 +34,28 @@ import type { LivePartition } from "../live-partition.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
 import type { LockedPartitionState } from "./types.js";
+
+/** The ID a command gives a thing it makes, the field that says it, and whether only the engine may. */
+export function namedByCommand({
+  type,
+  payload,
+}: Pick<JournalExecuteRequest["command"], "type" | "payload">):
+  | { readonly id: string; readonly path: string; readonly engine: boolean }
+  | undefined {
+  const { id, object } = (payload ?? {}) as { id?: unknown; object?: { objectId?: unknown } };
+  if (type === "object.create")
+    return typeof object?.objectId === "string"
+      ? {
+          id: object.objectId,
+          path: "payload.object.objectId",
+          engine: isEngineName(object.objectId),
+        }
+      : undefined;
+  return (type === "world.entity.create" || type === "world.portal.create") &&
+    typeof id === "string"
+    ? { id, path: "payload.id", engine: isEngineName(id) }
+    : undefined;
+}
 
 /** Each thing in both states, as it was and as it is. */
 export function* thingPairs(before: WorldState, after: WorldState): Iterable<ThingPair> {
@@ -88,6 +111,11 @@ export function goneTogether(
       for (const id of withContents(entities, bodies)) gone.add(id);
       for (const entity of entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+    } else if (event.type === "place.departed") {
+      const { objectId, along = [], cargo } = event.payload;
+      const bodies = new Set<string>([objectId, ...along]);
+      for (const entity of cargo.entities)
+        if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
     } else if (event.type === "trade.settled") {
       // What changed hands was judged as it was settled.
       const { changes = [], hands = [] } = event.payload.moves ?? {};
@@ -104,6 +132,16 @@ export function goneTogether(
   }
   return { gone, walkers };
 }
+
+/** Whoever went to another place, each as in the room it goes to, for the ceilings to be asked of. */
+export const departedPairs = (events: readonly WorldSemanticEvent[]): readonly ThingPair[] =>
+  events.flatMap((event) =>
+    event.type === "place.departed"
+      ? event.payload.cargo.entities.map(
+          (entity) => [entity, { ...entity, spaceId: event.payload.toSpaceId }] as const,
+        )
+      : [],
+  );
 
 const mobilityCeilings = (policy: InstalledVisitorPolicy["policy"]) =>
   new Map((policy.mobility?.archetypes ?? []).map(({ id, mobility }) => [id, mobility]));
@@ -306,6 +344,7 @@ export function readsPossessions({
   return (
     type.startsWith("containment.") ||
     actsAmongPeople(type) ||
+    type === "place.depart" ||
     type === "object.retire" ||
     type === "object.create" ||
     type === "world.space.move" ||

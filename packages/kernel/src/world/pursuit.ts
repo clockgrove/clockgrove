@@ -238,9 +238,12 @@ export function searchMove(
   const actor = state.entities.find((thing) => thing.objectId === last.objectId);
   if (!map || !isCharacter(actor) || actor.objectId === mover) return;
   if (actor.spaceId === last.spaceId) return [];
+  // Whom it looks for is in this place of the world, so no way through another leads to them.
+  const here = ({ frameId }: { readonly frameId: string }) =>
+    !state.place || state.spatialFrames.some((frame) => frame.frameId === frameId);
   const rooms = characterRooms(
     map,
-    map.spaceDefinitions.flatMap(({ id, frame }) => (frame ? [{ id, frame }] : [])),
+    map.spaceDefinitions.flatMap(({ id, frame }) => (frame && here(frame) ? [{ id, frame }] : [])),
     state,
   );
   const ways = new Map(

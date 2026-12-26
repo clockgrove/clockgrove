@@ -1,7 +1,7 @@
 # Runtime world commands
 
-`POST /v1/runtime/commands` submits commands including [visitor actions](visitor-anchors.md) through the Worker,
-WorldDO coordinator and the addressed space's partition SpaceDO. PostgreSQL owns commit authority.
+`POST /v1/runtime/commands` submits commands including [visitor actions](visitor-anchors.md) through the Worker
+to the SpaceDO of the addressed [place](places.md). PostgreSQL owns commit authority.
 Native memory and SQLite hold only recoverable projection state.
 
 [word-budget]: # (35)
@@ -291,7 +291,7 @@ on success, failure and cancellation.
 
 ## Autonomous alarm bounds
 
-Each SpaceDO owns at most one alarm; WorldDO only routes.
+Each SpaceDO owns at most one alarm.
 
 | Bound | Value |
 | --- | --- |

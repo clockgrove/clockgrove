@@ -14,51 +14,19 @@ import {
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { PERSON, startPrivateWorld } from "./private-world-fixture.js";
+import { roundsGame } from "./rounds-game.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 const DAY = 86_400_000;
-const never = { is: "elapsed", ms: 9_000_000_000 };
 
 it("keeps a round for days across a restart, and settles it at its deadline", async ({
   onTestFinished,
 }) => {
   const directory = await mkdtemp(join(tmpdir(), "sealed-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const source = await lighthouseSource((policy) => ({
-    ...policy,
-    games: [
-      {
-        id: "valleys",
-        name: "Valleys",
-        about: "One set of orders a day.",
-        players: { min: 1, max: 2 },
-        start: { on: "world" },
-        turns: {
-          acts: ["move"],
-          pieces: ["beacon.lamp"],
-          leaveOnExit: false,
-          phases: [
-            {
-              id: "night",
-              rule: "sealed",
-              from: "everyone",
-              orders: { most: 1, kinds: ["move"] },
-              conflicts: "none",
-              missing: "hold",
-              lengthMs: 600_000,
-              deadlineMs: 20 * DAY,
-              remindMs: 18 * DAY,
-              advance: false,
-            },
-          ],
-        },
-        endings: [
-          { id: "late", name: "Late", how: "Wait.", says: "Late.", when: never, result: "neither" },
-        ],
-      },
-    ],
-  }));
+  const games = [roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 18 * DAY })];
+  const source = await lighthouseSource((policy) => ({ ...policy, games }));
   const path = "policies/clock.json";
   const clock = decodeResource(source.resources[path]!, path) as object;
   source.resources[path] = encodeResource({ ...clock, time: "play" });

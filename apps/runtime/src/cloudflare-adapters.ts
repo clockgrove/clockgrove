@@ -54,10 +54,12 @@ import {
   type OwnerTalkRequest,
   operationRefusal,
   PAIRED_FIXTURE_MODEL,
+  type PlaceMessage,
   ProvisioningCaseConflictError,
   type ProvisioningRefusal,
   ProvisioningStageError,
   type ProvisionWorldRequest,
+  placeMessageCommandId,
   placeSpeedPercent,
   promptCommunicationStyle,
   promptDisclosure,
@@ -190,7 +192,6 @@ import {
   ownerObject,
   perceiveListing,
   perceiveScene,
-  physicalCommandRoute,
   previewArtifactStores,
   queueFailureClass,
   type RuntimeEnvironment,
@@ -204,6 +205,7 @@ import {
   ruleExecutionEnabled,
   runtimeConnection,
   runtimeLogger,
+  submitOwnedWorldCommand,
   TalkContexts,
   withActivations,
   withActorCapabilityClient,
@@ -350,13 +352,11 @@ import {
   callWorldOwner,
   clockAdvanceComplete,
   HINT_PASS_DEADLINE_MS,
-  isBranchPhysicalCommand,
   isWorldWatcher,
   type OwnedPlace,
   ownerLogIds,
   type PostgreSqlCommandOwner,
   runtimeFailureClass,
-  unwrapWorldCommandRpc,
   type VisitorLook,
   visitorLogIds,
   WorldCatchingUpError,
@@ -611,7 +611,7 @@ export class WorldDO extends OwnerAdapter {
   protected ownerKind() {
     return "world" as const;
   }
-  /** A world's owner holds nothing for its route: it passes commands to their place's owner. */
+  /** A world's owner holds nothing for its route: no command comes through it. */
   protected async passOn(): Promise<void> {}
   async handOver(
     scope: RuntimeScope,
@@ -651,96 +651,6 @@ export class WorldDO extends OwnerAdapter {
       );
     }
     return true;
-  }
-
-  async submitWorldCommand(
-    input: WorldCommandInput,
-    context: TrustedExecutionContext,
-    proposingActorId?: string,
-    traceId = currentTrace()?.traceId ?? freshTraceId(),
-    spanId = currentTrace()?.spanId,
-    /** The act's own question found its live place, under this caller (issue 2051). */
-    placed = false,
-  ) {
-    return tracedCommand(
-      traceId,
-      spanId,
-      input.scope.worldId,
-      input.command.commandId,
-      async () => {
-        const ids = {
-          ...ownerLogIds(
-            input.scope,
-            context,
-            input.command.commandId,
-            isVisitorCommand(input.command.type),
-          ),
-          traceId,
-        };
-        return worldCommandRpc(this.logger, ids, async (at) => {
-          at("route_check");
-          await this.assertCommandRoute("world", input.scope, context, worldCommandGrant(input));
-          this.seat.watch(input.scope, null);
-          at("placement");
-          const { spaceId } = placed
-            ? input.scope
-            : await physicalCommandRoute(
-                this.environment,
-                context,
-                input.scope,
-                worldCommandGrant(input),
-                input.mcpClientId === undefined &&
-                  (isBranchPhysicalCommand(input.command.type) ||
-                    (proposingActorId !== undefined &&
-                      proposingActorId === input.command.attribution.effectiveActorId &&
-                      (input.command.type === "social.tell" ||
-                        input.command.type === "social.teach"))),
-              );
-          const scope = { ...input.scope, spaceId };
-          at("space_owner");
-          const route = await runtimeRouteName("space", scope);
-          const result = await callWorldOwner(() =>
-            ownerObject(this.environment, this.environment.SPACE_DO, route).submitWorldCommand(
-              {
-                ...input,
-                scope,
-                ...(proposingActorId !== undefined &&
-                  proposingActorId === input.command.attribution.effectiveActorId && {
-                    byActor: true as const,
-                  }),
-              },
-              context,
-              traceId,
-              currentTrace()?.spanId,
-            ),
-          );
-          return unwrapWorldCommandRpc(result);
-        });
-      },
-    );
-  }
-  async resumeWorldCommand(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const ids = ownerLogIds(scope, context);
-    return worldCommandRpc(this.logger, ids, async (at) => {
-      at("route_check");
-      await this.assertCommandRoute("world", scope, context);
-      this.seat.watch(scope, null);
-      at("placement");
-      const canonical = await withCommandOwner(
-        this.environment.HYPERDRIVE?.connectionString ?? "",
-        (owner) => owner.reader.route(worldAuthorization(context), scope),
-      );
-      const canonicalScope = { ...scope, spaceId: canonical.spaceId };
-      at("space_owner");
-      const route = await runtimeRouteName("space", canonicalScope);
-      const result = await callWorldOwner(() =>
-        ownerObject(this.environment, this.environment.SPACE_DO, route).resumeWorldCommand(
-          canonicalScope,
-          context,
-        ),
-      );
-      return unwrapWorldCommandRpc(result);
-    });
   }
 
   async initialize(scope: RuntimeScope, context: TrustedExecutionContext) {
@@ -2880,6 +2790,22 @@ export class SpaceDO extends OwnerAdapter {
       },
     );
   }
+  /** Records what another place's event means for this one, admitted to the lane as a command is. */
+  async answerPlace(scope: RuntimeScope, message: PlaceMessage) {
+    await this.assertAlarmRoute(scope);
+    const commandId = placeMessageCommandId(message);
+    return this.admit({ kind: "command", scope, commandId }, scope, async () => {
+      const generation = await this.claimAlarmGeneration(scope);
+      await this.retainAlarm(scope, generation);
+      const [result, plan] = await this.withOwner(async (owner) => {
+        const result = await owner.answerPlace(scope, message, () => this.now(), generation);
+        return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+      }, true);
+      this.hydrated([result]);
+      await this.reconcile(scope, generation, plan);
+      return { outcome: result.outcome };
+    });
+  }
   /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
   protected async rulePass(): Promise<void> {}
   /** Runs after a firing's command is decided, before the firing is settled; a test owner crashes here. */
@@ -3204,7 +3130,8 @@ export class SpaceDO extends OwnerAdapter {
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
   ) {
-    return withTrace({ traceId, spanId, commandId: input.command.commandId }, async () => {
+    const { worldId } = input.scope;
+    return tracedCommand(traceId, spanId, worldId, input.command.commandId, async () => {
       const ids = {
         ...ownerLogIds(
           input.scope,
@@ -5771,19 +5698,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (result === undefined) {
       if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");
       const input = prepared.input;
-      const route = await runtimeRouteName("world", input.scope);
       try {
-        result = unwrapWorldCommandRpc(
-          await callWorldOwner(() =>
-            ownerObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
-              input,
-              context,
-              fiber.actorId,
-              currentTrace()?.traceId,
-              currentTrace()?.spanId,
-            ),
-          ),
-        );
+        result = await submitOwnedWorldCommand(this.environment, input, context, {
+          proposingActorId: fiber.actorId,
+        });
       } catch (error) {
         // The world moved past the revision the turn perceived: nothing was recorded, so the turn
         // ends with a stale-world refusal the person can retry, instead of abandoning the turn.
@@ -6012,18 +5930,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         let committed = prepared.stored;
         if (committed === undefined) {
           if (!prepared.ready || prepared.input === undefined) throw new Error("world not ready");
-          const route = await runtimeRouteName("world", scope);
-          committed = unwrapWorldCommandRpc(
-            await callWorldOwner(() =>
-              ownerObject(this.environment, this.environment.WORLD_DO, route).submitWorldCommand(
-                prepared.input!,
-                context,
-                undefined,
-                currentTrace()?.traceId,
-                currentTrace()?.spanId,
-              ),
-            ),
-          );
+          committed = await submitOwnedWorldCommand(this.environment, prepared.input, context);
         }
         return committed;
       });

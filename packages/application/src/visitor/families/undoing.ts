@@ -34,6 +34,8 @@ const UNDO_FIELDS: Readonly<Record<UndoAction["kind"], readonly string[]>> = {
 
 const REASONS: Readonly<Record<string, string>> = {
   "not-private": "Only an act in a private world can be taken back.",
+  "many-places":
+    "This world is made of several places that each go on by themselves, so an act here can't be taken back.",
   "world-goes-on":
     "Time here runs on its own and anyone may come in, so an act can't be taken back for everyone.",
   "nothing-to-undo": "There is no act of yours to take back.",

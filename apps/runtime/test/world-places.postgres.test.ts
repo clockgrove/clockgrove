@@ -1,0 +1,908 @@
+// test-tier: 1
+// test-seconds: 12
+// test-claim: A world of declared places runs one owner and one record to each; a crossing is one
+//   message with a receipt, and clock, weather, news and causes reach across places as recorded
+// test-reason: A crossing is what PostgreSQL commits in two partitions and a queue message between,
+//   which the pure kernel tests cannot show.
+
+import { randomUUID } from "node:crypto";
+import { inspect } from "node:util";
+import {
+  broughtObjectId,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+  inspectEvent,
+  type JournalExecuteResult,
+  placeMessages,
+  provisionWorld,
+  readingOrder,
+  rebuildWorldGraph,
+  startWorld,
+  storedPackBirth,
+} from "@clockgrove/application";
+import { decodeOpaqueId, decodePrivacyCeiling, type ObjectId } from "@clockgrove/contracts";
+import { madeAmountId } from "@clockgrove/domain";
+import { lifecycleChildId } from "@clockgrove/kernel";
+import {
+  beginMediaDeletion,
+  forgetBroughtMedia,
+  mayUndo,
+  PostgreSqlArtifactStore,
+  type PostgreSqlClient,
+  PostgreSqlKeptWorldStore,
+  PostgreSqlPersistenceTransactionPort,
+  PostgreSqlWorldGraphStore,
+  PostgreSqlWorldProvisioningStore,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import { decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
+import { expect, it, vi } from "vitest";
+import { divisionDisagreement } from "../../../packages/simulator/src/genesis.js";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import * as database from "../../../scripts/database/lib.mjs";
+import { submitOwnedWorldCommand } from "../src/cloudflare-entry.js";
+import { recordCommittedPerceptions } from "../src/perceptions.js";
+import { runtimeRouteName } from "../src/routing.js";
+import type { WorldCommandInput } from "../src/world-commands.js";
+import { liveRuntime } from "./live-runtime.js";
+import {
+  basket,
+  coin,
+  larder,
+  placeOwners,
+  placesSource,
+  placesWorld,
+  room,
+  satchel,
+  traveller,
+  withOpening,
+} from "./places-fixture.js";
+import { roundsGame } from "./rounds-game.js";
+import { visitorFixture } from "./visitor-fixture.js";
+import {
+  connectionString,
+  type DatabaseFixture,
+  type ProvisionedPartition,
+  provisionTestWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
+
+/** The one ceiling on a place's things, which a test lowers to have a place that is full. */
+const limits = vi.hoisted(() => ({ things: Number.POSITIVE_INFINITY }));
+vi.mock(import("@clockgrove/domain"), async (original) => {
+  const domain = await original();
+  return Object.defineProperty({ ...domain }, "WORLD_MAX_THINGS", {
+    get: () => Math.min(limits.things, domain.WORLD_MAX_THINGS),
+    enumerable: true,
+  });
+});
+
+type Declared = NonNullable<Parameters<NonNullable<Options["change"]>>[0]>;
+type Options = Parameters<typeof placesWorld>[0];
+type Played = ReturnType<typeof placeOwners> & {
+  readonly sql: ReturnType<typeof truthOf>;
+  readonly client: PostgreSqlClient;
+  readonly provisioned: ProvisionedPartition;
+  readonly environment: DatabaseFixture["environment"];
+  readonly world: Awaited<ReturnType<typeof placesWorld>>;
+  /** Where each thing is, by place; what is on the way is in none. */
+  readonly where: () => Promise<Record<string, string>>;
+  /** What each place recorded, in its own order. */
+  readonly events: (types?: string) => Promise<Recorded[]>;
+  /** Records what everyone perceived of what was committed since the last call. */
+  readonly perceive: () => Promise<void>;
+};
+interface Recorded {
+  readonly id: string;
+  readonly type: string;
+  readonly place: string;
+  readonly cause: string | null;
+  readonly payload: Record<string, never>;
+}
+
+async function play(options: Options, test: (played: Played) => Promise<void>) {
+  const world = await placesWorld(options);
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await database.applyMigrations(fixture.tools, fixture.environment);
+    const provisioned = await provisionTestWorld(fixture, world, "principal-places");
+    const sql = truthOf(fixture);
+    await withClient(fixture.environment, async (client) => {
+      const committed: JournalExecuteResult[] = [];
+      const owners = placeOwners(client, provisioned, sql, async (result) => {
+        committed.push(result);
+      });
+      const perceive = async () => {
+        for (const result of committed.splice(0))
+          await recordCommittedPerceptions(client, new PostgreSqlArtifactStore(client), result);
+      };
+      const where = async () =>
+        JSON.parse(
+          await sql(`SELECT coalesce(json_object_agg(row_key, regexp_replace(partition_id, '^.*:', '')), '{}')
+            FROM clockgrove.partition_state_rows WHERE collection = 'thing'`),
+        );
+      const events = async (types = "place\\..*") =>
+        (
+          JSON.parse(
+            await sql(`SELECT coalesce(json_agg(json_build_object('id', event_id, 'type', event_type,
+                'place', space_id, 'cause', causation_id, 'payload', payload->'kernelEvent')
+                ORDER BY space_id, partition_sequence), '[]')
+              FROM clockgrove.events WHERE event_type ~ '^(${types})$'`),
+          ) as Recorded[]
+        ).map((event) => ({
+          ...event,
+          payload:
+            event.payload && (decodeCanonicalNode(event.payload) as { payload: never }).payload,
+        }));
+      const read = { events, perceive, sql, where };
+      const { environment } = fixture;
+      await test({ ...owners, ...read, client, environment, provisioned, world });
+    });
+  });
+}
+
+const done = async (result: ReturnType<Played["act"]>) => {
+  const { value } = await result;
+  expect(value.status, inspect(value)).toBe("committed");
+};
+
+/** Puts the coin in the satchel and the satchel in the traveller's hands. */
+async function pack({ act }: Played, index: number) {
+  const put = { objectId: coin(index), containerId: satchel(index) };
+  await done(act(index, `coin-${index}`, "containment.put", put));
+  const take = { objectId: satchel(index), containerId: traveller(index) };
+  await done(act(index, `satchel-${index}`, "containment.put", take));
+}
+
+/** Advances by `span` from birth. */
+const later = ({ world }: Played, span: bigint) => ({
+  targetTime: world.birth.state.simulationTime + span,
+  maxInputs: 64,
+  maxEvents: 256,
+});
+
+const depart = (index: number, to: number) => ({
+  objectId: traveller(index),
+  toSpaceId: room(to),
+  reason: "To see the sea.",
+});
+
+it("runs a pack that declares no places as one, and each declared place on its own", async () => {
+  const states = `SELECT json_object_agg(regexp_replace(partition_id, '^.*:', ''), revision)
+    FROM clockgrove.partition_states`;
+  await play({ places: 2, declared: false }, async (played) => {
+    expect(Object.keys(JSON.parse(await played.sql(states)))).toEqual([room(0)]);
+    expect(new Set(Object.values(await played.where()))).toEqual(new Set([room(0)]));
+    expect(played.world.birth.state).not.toHaveProperty("place");
+    // Nothing is elsewhere, so nobody can be sent there and a clock is told to nobody.
+    expect((await played.act(0, "leave", "place.depart", depart(0, 1))).outcome).toBe("rejected");
+  });
+  await play({ places: 3 }, async (played) => {
+    const born = JSON.parse(await played.sql(states));
+    expect(Object.keys(born).sort()).toEqual([room(0), room(1), room(2)]);
+    const found = await played.where();
+    for (const at of [0, 1, 2])
+      for (const id of [traveller(at), satchel(at), coin(at)]) expect(found[id]).toBe(room(at));
+    // An act writes its own place's order and record, and no other's.
+    await pack(played, 1);
+    const now = JSON.parse(await played.sql(states));
+    expect(now).toEqual({ ...born, [room(1)]: born[room(1)] + 2 });
+  });
+}, 60_000);
+
+it("starts a private world of many places from one opening, each with its own rule state", async () => {
+  const openingMs = 2_000n;
+  const seeded = await placesSource({ places: 2, openingMs });
+  const { source, artifact, birth } = await withOpening(seeded);
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    await database.applyMigrations(fixture.tools, fixture.environment);
+    const { tenantId, worldId, timelineId } = birth.world;
+    const authorization = {
+      tenantId: decodeOpaqueId(tenantId, "TenantId"),
+      principalId: decodeOpaqueId("installer", "PrincipalId"),
+      privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+    };
+    const sql = truthOf(fixture);
+    await sql(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${tenantId}', 'town');
+      INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES ('${tenantId}', 'installer');
+      INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES ('${tenantId}', 1)`);
+    await withClient(fixture.environment, async (client) => {
+      await provisionWorld(
+        { authorization, caseId: "install", artifact, source },
+        {
+          store: new PostgreSqlWorldProvisioningStore(client),
+          genesis: { seed: async () => ({ ok: true, birth }) },
+          decodeResource,
+        },
+      );
+      const kept = new PostgreSqlKeptWorldStore(client);
+      const pack = storedPackBirth(
+        await kept.readTown(authorization, { worldId, timelineId }),
+        decodeResource,
+      );
+      const born = await startWorld(
+        { authorization, caseId: "kept", pack, keeper: { personId: "player", guest: false } },
+        kept,
+      );
+      const rows = JSON.parse(
+        await sql(`SELECT json_agg(json_build_array(state.space_id, state.simulation_time::text,
+              cursor.covered_sequence = head.head_sequence, cursor.carry ? 'cooldowns')
+              ORDER BY state.space_id)
+            FROM clockgrove.partition_states state
+            JOIN clockgrove.timeline_partitions head USING (tenant_id, world_id, timeline_id, partition_id)
+            JOIN clockgrove.rule_pass_cursors cursor USING (tenant_id, world_id, timeline_id, partition_id)
+           WHERE state.world_id = '${born.worldId}'`),
+      );
+      const arrived = `${birth.state.simulationTime + openingMs}`;
+      expect(rows).toEqual([room(0), room(1)].map((id) => [id, arrived, true, true]));
+    });
+  });
+}, 60_000);
+
+it.each<[string, (places: Declared) => Declared]>([
+  ["leaves a space out", ([first]) => [first!]],
+  ["names a space twice", ([first, second]) => [first!, { ...second!, spaces: first!.spaces }]],
+  ["starts elsewhere than its pack", ([first, second]) => [second!, first!]],
+])("refuses a pack that %s", async (_, change) => {
+  await expect(placesWorld({ places: 2, change })).rejects.toThrow(/seeding refused|pack build/u);
+});
+
+it("divides no world whose water is driven by a latch that ended in another place", async () => {
+  const water = { levels: ["Dry.", "Wet."], level: 0, deepAt: 1, every: 1, spaceId: room(1) };
+  const world = await placesWorld({
+    places: 2,
+    visitors: {
+      entities: [{ id: satchel(1), name: "satchel", description: "A satchel." }],
+      fastenings: [{ id: "sluice", kind: "latch", on: { entityId: satchel(1) }, withstands: 5 }],
+      waters: [{ ...water, driver: { fasteningId: "sluice" } }],
+    },
+  });
+  const ports = createSimulatorPackPorts({ sha256: sha256Hex });
+  const pack = await validateWorldPack(world.source, ports);
+  if (!pack.ok) throw new Error(pack.error.message);
+  const { state, schedules } = world.birth;
+  const ended = (index: number) => {
+    const entities = state.entities.map((entity) =>
+      entity.objectId === satchel(1)
+        ? { ...entity, spaceId: room(index), pose: { ...entity.pose, frameId: room(index) } }
+        : entity,
+    );
+    const left = { ...state, entities } as never;
+    return divisionDisagreement(world.source, pack.value, world.behavior, left, schedules);
+  };
+  expect(ended(1)).toBeUndefined();
+  expect(ended(0)).toMatch(`${satchel(1)}, which drives a water of place`);
+});
+
+it("sends a traveller with all they carry to another place, once", async () => {
+  await play({ places: 3 }, async (played) => {
+    const { act, answer, deliver, events, messages, where } = played;
+    await pack(played, 1);
+    const theirs = [traveller(1), satchel(1), coin(1)];
+    await done(act(1, "leave", "place.depart", depart(1, 2)));
+    // On the way they are nowhere, and neither place waits for the other.
+    const between = await where();
+    expect(theirs.map((id) => between[id])).toEqual([undefined, undefined, undefined]);
+    for (const index of [1, 2])
+      await done(act(index, `rain-free-${index}`, "world.advance", later(played, 1_000n)));
+
+    const [arrival, ...others] = await messages("leave");
+    expect(others).toEqual([]);
+    const first = await answer(arrival!.scope, arrival!.message);
+    expect(await answer(arrival!.scope, arrival!.message)).toEqual(first);
+    await deliver();
+    const now = await where();
+    expect(theirs.map((id) => now[id])).toEqual([room(2), room(2), room(2)]);
+    const crossing = await events();
+    expect(crossing).toMatchObject([
+      { place: room(1), type: "place.departed", cause: null },
+      { place: room(2), type: "place.arrived", cause: crossing[0]!.id },
+    ]);
+    // What was inside what still is.
+    await done(
+      act(2, "take", "containment.remove", { objectId: coin(1), containerId: satchel(1) }),
+    );
+  });
+}, 60_000);
+
+it("puts a traveller back where they stood when the other place cannot hold them", async () => {
+  await play({ places: 2 }, async (played) => {
+    const { act, answer, deliver, events, messages, where } = played;
+    await pack(played, 0);
+    limits.things = 5;
+    await done(act(0, "leave", "place.depart", depart(0, 1)));
+    const [arrival] = await messages("leave");
+    const refused = await answer(arrival!.scope, arrival!.message);
+    expect(await answer(arrival!.scope, arrival!.message)).toEqual(refused);
+    // Turned away, they are still on the way until their own place has recorded the return.
+    expect((await where())[traveller(0)]).toBeUndefined();
+    // Their own place has less room by then, takes them back all the same and is not stuck with them.
+    limits.things = 2;
+    await deliver();
+    const now = await where();
+    for (const id of [traveller(0), satchel(0), coin(0)]) expect(now[id]).toBe(room(0));
+    const recorded = await events();
+    expect(recorded).toMatchObject([
+      { type: "place.departed", place: room(0) },
+      { type: "place.returned", place: room(0), cause: recorded[2]!.id },
+      { type: "place.refused", place: room(1), cause: recorded[0]!.id },
+    ]);
+    expect(recorded[1]!.payload).toMatchObject({ check: "place.things-full" });
+    await done(act(0, "again", "place.depart", depart(0, 1)));
+    limits.things = Number.POSITIVE_INFINITY;
+  });
+}, 60_000);
+
+it("keeps a player in the place they entered, saying so, until players can cross", async () => {
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { sql, submit, route, identity } = await visitorFixture(fixture, "places");
+    const at = "FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.below%'";
+    const go = async (key: string, act: string | object = key, type?: string) =>
+      (await submit(key, act, BigInt(await sql(`SELECT revision ${at}`)), identity, type)).value;
+    // Whoever enters is a member of the first room alone, but plays wherever the pack lets a body in.
+    const { visitorSpaceId } = (await submit("join")).value as any;
+    expect([route.spaceId, visitorSpaceId]).toEqual(["beacon.gallery", "beacon.hall"]);
+    const [done, hammer] = [{ status: "committed" }, { kind: "pickup", objectId: "beacon.hammer" }];
+    expect(await go("take", hammer)).toMatchObject(done);
+    const chair = { objectId: "beacon.chair", disposition: "discard" };
+    const outside = { refusal: { check: "place.other-room" } };
+    expect(await go("retire", chair, "object.retire")).toMatchObject(outside);
+    expect(await go("north")).toMatchObject(done);
+    expect(await go("up")).toMatchObject({ status: "refused", refusal: { code: "other-place" } });
+  });
+}, 60_000);
+
+it("refuses to take an act back in a private world of two places, changing nothing", async () => {
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { authorization, sql, submit, target } = await visitorFixture(fixture, "places");
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+      VALUES ('${target.tenantId}', '${target.worldId}', 'reader', false)`);
+    await submit("join");
+    await submit("hello", { text: "Hello." }, null, undefined, "visitor.say");
+    const kept = `SELECT json_agg(s), (SELECT json_agg(p) FROM clockgrove.undo_points p) FROM clockgrove.partition_states s`;
+    const before = await sql(kept);
+    const [got, may] = await withClient(fixture.environment, (client) =>
+      withClientTransaction(client, { authorization }, async () => {
+        // Another place is in the middle of a write: the refusal does not wait for it.
+        await client.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended(
+          'undo/${target.tenantId}/${target.timelineId}', 2172))`);
+        const undo = { action: { kind: "undo" } };
+        const { value } = await submit("u", undo, null, undefined, "visitor.commons");
+        return [value, await mayUndo(client, target, {} as never)];
+      }),
+    );
+    const refusal = { code: "many-places" };
+    expect([got, may, await sql(kept)]).toMatchObject([{ refusal }, false, before]);
+  });
+}, 60_000);
+
+/** Two rooms share a place, whose owner is named by the first of them. */
+const sharing = (places: Declared) => [
+  { placeId: "house", spaces: [room(0), room(1)] },
+  { ...places[2]!, placeId: "garden" },
+];
+
+it("reaches the owner of the place a request names, and no object for the whole world", async () => {
+  await play({ places: 3, change: sharing, escaped: true }, async (played) => {
+    const { act, deliver, provisioned, scopeOf, where } = played;
+    const reached: unknown[] = [];
+    const env = {
+      HYPERDRIVE: { connectionString: connectionString(played.environment) },
+      get WORLD_DO(): never {
+        throw new Error("a request does not pass through the whole world");
+      },
+      SPACE_DO: {
+        idFromName: (name: string) => name,
+        get: (name: string) => ({
+          submitWorldCommand: async (
+            { scope, room: asked }: WorldCommandInput,
+            { spaceId }: { spaceId: string },
+          ) => {
+            reached.push([name, scope.spaceId, spaceId, asked]);
+            return { ok: true, value: { outcome: "committed" } };
+          },
+        }),
+      },
+    };
+    for (const index of [0, 1, 2]) {
+      const scope = scopeOf(room(index));
+      const grants = ["runtime:world-move-object"];
+      await submitOwnedWorldCommand(
+        env as never,
+        { scope, command: { type: "place.depart", attribution: {} } } as never,
+        { ...provisioned.authorization, ...scope, worldMembershipId: "member", grants } as never,
+      );
+    }
+    const owner = (index: number) => runtimeRouteName("space", scopeOf(room(index)));
+    // The owner runs its whole place, and is told which room of it the caller was checked for.
+    expect(reached).toEqual([
+      [await owner(0), room(0), room(0), undefined],
+      [await owner(0), room(0), room(0), room(1)],
+      [await owner(2), room(2), room(2), undefined],
+    ]);
+
+    // The world's own command, as a rule's, sends whoever is in any room of the place.
+    await done(act(0, "sent", "place.depart", depart(1, 2)));
+    await deliver();
+    expect((await where())[traveller(1)]).toBe(room(2));
+    for (const [mismatches] of await played.replay(await played.records()))
+      expect(mismatches).toEqual([]);
+  });
+}, 60_000);
+
+it("lets whoever may act in a room that is not its place's first do so there alone", async () => {
+  const [photograph, recording] = [{ needsLight: false }, { needsPlayer: false }].map((needs) => ({
+    ...{ becomes: "a keepsake", ...needs, perVisitor: 3, worldTotal: 9 },
+  }));
+  const visitors = { bringing: { level: "words", photograph, recording } };
+  await play({ places: 3, change: sharing, stocked: true, visitors }, async (played) => {
+    const { client, owner, revisionOf, scopeOf, sql } = played;
+    const { authorization } = played.provisioned;
+    await using live = await liveRuntime(played);
+    const rights = ["command", "observe", "inspect", "move-object"];
+    const grants = rights.map((right) => `runtime:world-${right}`);
+    await live.join(room(1), "second-room", grants);
+    const ask = (path: string, body: object = {}) => live.ask(path, room(1), body);
+
+    // What the server builds for the second room is for the place it is in, however often it is asked.
+    const give = async (intentId: string, index: number, expectedRevision: bigint) =>
+      ask("gift", {
+        ...{ intentId, fromObjectId: larder(index), objectId: basket(index), resourceKind: "food" },
+        expectedRevision: expectedRevision.toString(),
+      });
+    const before = await revisionOf(0);
+    const [status, given] = await give("supper", 1, before);
+    expect([status, given], inspect(given)).toMatchObject([200, { status: "committed" }]);
+    expect(await give("supper", 1, before)).toEqual([200, given]);
+    expect(await revisionOf(0)).toBe(before + 1n);
+    const built = await owner.prepareBuilt(
+      scopeOf(room(1)),
+      authorization.principalId,
+      decodeOpaqueId("built", "CommandId"),
+      (fields) => ({ ...fields, scope: scopeOf(room(1)), command: {} }) as never,
+      { revision: true },
+    );
+    const { routingEpoch } = await owner.reader.route(authorization, scopeOf(room(0)));
+    const epochs = { routingEpoch, authorityEpoch: routingEpoch };
+    expect(built).toMatchObject({ input: { epochs, expectedRevision: before + 1n } });
+
+    // Neither what stands in the room beside it, nor that room itself, is theirs to change.
+    const next = await revisionOf(0);
+    expect((await give("not-mine", 0, next))[1]).toMatchObject({ status: "rejected" });
+    const retire = (objectId: string) => {
+      const fields = { objectId, disposition: "discard" };
+      return live.submit(room(1), `retire-${objectId}`, "object.retire", fields, next);
+    };
+    const outside = { status: "refused", refusal: { check: "place.other-room" } };
+    expect((await retire(satchel(0))).value).toMatchObject(outside);
+    const sent = live.submit(room(1), "sent", "place.depart", depart(0, 2), next);
+    expect((await sent).value).toMatchObject(outside);
+    expect((await retire(satchel(1))).value).toMatchObject({ status: "committed" });
+
+    // Why something happened is read where the place's record is, and kept as asked of their room.
+    const { commandId } = given as { commandId: string };
+    expect(await ask("why", { commandId })).toMatchObject([200, { commandId }]);
+    expect((await ask("causal-chain", { commandId }))[0]).toBe(200);
+    expect(
+      await sql(`SELECT string_agg(DISTINCT space_id || ' ' || reason_code, ',')
+        FROM clockgrove.inspector_accesses`),
+    ).toBe(`${room(1)} served`);
+
+    // They may look into the place, told of the room they asked of, but have no body there: a player
+    // is let in by the first room, where the body would stand.
+    expect(await ask("visitors/context")).toMatchObject([
+      200,
+      { spaceId: room(1), partitionRevision: (await revisionOf(0)).toString() },
+    ]);
+    const join = (index: number, key: string) => live.submit(room(index), key, "visitor.join", {});
+    expect((await join(1, "join")).value).toMatchObject({ refusal: { code: "other-room" } });
+    for (const index of [0, 2]) await live.join(room(index), `room-${index}`, grants);
+    expect((await join(2, "garden")).value).toMatchObject({ refusal: { code: "other-place" } });
+    await done(join(0, "joined"));
+    expect(await ask("visitors/look")).toMatchObject([409, { ok: false }]);
+    expect(await live.ask("visitors/look", room(0), {})).toMatchObject([200, { ok: true }]);
+    expect(await ask("visitors/map")).toMatchObject([200, { spaceId: room(1) }]);
+
+    // Another member, who is an owner in the second room alone, may delete what a player brought only
+    // where they ask as its member. Whoever brought it does so by any room of the place.
+    const { tenantId, worldId } = scopeOf(room(0));
+    const item = randomUUID();
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+        VALUES ('${tenantId}', '${worldId}', '${authorization.principalId}', false);
+      INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
+        VALUES ('${tenantId}', '${worldId}', '${item}', '${authorization.principalId}', 'photo', 'words', 'A boat');
+      INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other');
+      INSERT INTO clockgrove.world_memberships SELECT (jsonb_populate_record(m, jsonb_build_object('principal_id', 'other',
+        'membership_id', 'other-' || space_id, 'persona_id', 'other', 'roles',
+        jsonb_build_array(CASE space_id WHEN '${room(1)}' THEN 'owner' ELSE 'member' END)))).*
+        FROM clockgrove.world_memberships m WHERE persona_id IN ('second-room-persona', 'room-0-persona', 'room-2-persona')`);
+    await done(live.submit(room(0), "bring", "visitor.bring", { item }));
+    const other = { ...authorization, principalId: decodeOpaqueId("other", "PrincipalId") };
+    const begin = (as: typeof authorization, index: number) =>
+      beginMediaDeletion(client, as, scopeOf(room(index)), item);
+    expect([await begin(other, 0), await begin(other, 1)]).toEqual([false, true]);
+    expect(await begin(authorization, 1)).toBe(true);
+    const brought = { thing: broughtObjectId(item), here: true, elsewhere: false };
+    const forgotten = await withClientTransaction(client, { authorization }, () =>
+      forgetBroughtMedia(client, authorization, scopeOf(room(1)), item),
+    );
+    expect(forgotten).toMatchObject({ brought });
+    await done(live.submit(room(1), "out", "visitor.withdraw", { thing: brought.thing }));
+
+    // Whoever started the world puts another out by a room of the place players are in, and by no other
+    // place, which would leave the body where it stands.
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles = '{member}' WHERE persona_id = 'other'",
+    );
+    const remove = async (index: number) => [
+      (await live.ask("private-worlds/remove", room(index), { personId: "other" }))[0],
+      await sql(`SELECT count(*) FROM clockgrove.world_memberships
+        WHERE persona_id = 'other' AND revoked_at IS NULL`),
+    ];
+    expect(await remove(2)).toEqual([403, "3"]);
+    expect(await remove(1)).toEqual([200, "0"]);
+  });
+}, 60_000);
+
+it("gives a person one body, whichever room lets them in", async () => {
+  await play({ places: 3, change: sharing, visitors: { entrySpaceId: room(1) } }, async (all) => {
+    await using live = await liveRuntime(all);
+    for (const index of [0, 1])
+      await live.join(room(index), `room-${index}`, ["runtime:world-command"]);
+    const act = (index: number, key: string, type = "visitor.join") =>
+      live.submit(room(index), key, type, {});
+    const refused = { refusal: { code: "already-here" } };
+    await done(act(1, "by-entry"));
+    expect((await act(0, "by-first")).value).toMatchObject(refused);
+    await done(act(1, "out", "visitor.leave"));
+    await done(act(0, "by-first-now"));
+    expect((await act(1, "entry-again")).value).toMatchObject(refused);
+  });
+}, 60_000);
+
+it("settles a sealed round in its own place, whose orders lead into no other", async () => {
+  const spaces = [0, 1, 2].map((index) => ({
+    ...{ id: room(index), name: `Room ${index}`, description: "A bare room." },
+    exits: index < 2 ? [{ name: "on", to: room(index + 1) }] : [],
+  }));
+  const entities = [{ id: coin(0), name: "coin", description: "A coin." }];
+  const games = [roundsGame(coin(0), { orders: { most: 2, kinds: ["move"] } })];
+  const visitors = { spaces, entities, games };
+  await play({ places: 3, change: sharing, visitors }, async (played) => {
+    const { client, owner, provisioned, scopeOf, sql } = played;
+    await using live = await liveRuntime(played);
+    await live.join(room(0), "room-0", ["runtime:world-command"]);
+    await done(played.clock(0, "run", { type: "ResumeWorld" }));
+    await done(live.submit(room(0), "join", "visitor.join", {}));
+    const scope = scopeOf(room(0));
+    const generation = await owner.clockOwnerGeneration(scope);
+    // Any place's owner learns of the round, so the whole world may rest while it waits.
+    const waiting = await owner.reader.openGames(provisioned.authorization, scopeOf(room(2)));
+    expect(waiting).toMatchObject([{ turn: { round: 1, waits: true } }]);
+    const on = { type: "visitor.move", payload: { exit: "on" } };
+    const action = { kind: "game-orders", gameId: "game-1", round: 1, orders: [on, on] };
+    await done(live.submit(room(0), "orders", "visitor.commons", { action }));
+    const due = await owner.reader.clockOwner(scope, generation, undefined, undefined, true);
+    await done(owner.expireGames(scope, due!, generation));
+    const told = await sql(`SELECT payload #> '{told,outcomes}' FROM clockgrove.events
+      WHERE payload ->> 'action' = 'round-told'`);
+    const why = expect.stringMatching(/leads out of this place/u);
+    expect(JSON.parse(told)).toMatchObject([{ result: "done" }, { result: "refused", why }]);
+    await expectHistoryReplayInert({ scope, sql, withSqlClient: (read) => read(client) });
+  });
+}, 60_000);
+
+/** What makes a thing of this name in a room. */
+const thing = (index: number, objectId: string) => {
+  const pose = { frameId: room(index), frameVersion: 1, coordinates: [100n, 100n] };
+  const spatial = { spaceId: room(index), pose };
+  return { object: { objectId, archetypeId: "places.thing-kind@1", spatial } };
+};
+const taken = { status: "refused", refusal: { check: "place.name-taken" } };
+
+it("sends nobody the pack keeps in their room, and makes nothing by a name taken in any place", async () => {
+  const allowed = {
+    ...{ policyId: "places.mobility", policyVersion: "1", rules: { crossSpace: "allow" } },
+    ...{ scopeType: "world", scopeId: "clockgrove.places-world" },
+  };
+  const archetypes = [{ id: "places.traveller-kind", mobility: "space" }];
+  const mobility = { archetypes, acceptsGifts: [], bindings: [allowed] };
+  await play({ places: 3, change: sharing, visitors: { mobility } }, async (played) => {
+    const { act, deliver, sql, where } = played;
+    await using live = await liveRuntime(played);
+    for (const index of [0, 2])
+      await live.join(room(index), `room-${index}`, ["runtime:world-command"]);
+    const make = async (index: number, key: string, objectId: string) => {
+      const revision = await played.revisionOf(index);
+      return live.submit(room(index), key, "object.create", thing(index, objectId), revision);
+    };
+    const kept = { status: "refused", refusal: { path: "payload.toSpaceId" } };
+    expect((await act(0, "kept", "place.depart", depart(0, 2))).value).toMatchObject(kept);
+    await done(act(0, "sent", "place.depart", { ...depart(0, 2), objectId: coin(0) }));
+    expect((await make(0, "coin", coin(0))).value).toMatchObject(taken);
+
+    // Whoever stands in another place is told of to nobody here who tries their name.
+    const known = () =>
+      sql(`SELECT json_agg(json_build_array(node_kind, edge_type, to_node, valid_to) ORDER BY edge_id)
+        FROM clockgrove.graph_nodes JOIN clockgrove.graph_edges
+          USING (tenant_id, world_id, timeline_id)
+        WHERE node_id = '${traveller(2)}' AND from_node = node_id`);
+    const before = await known();
+    expect((await make(0, "traveller", traveller(2))).value).toMatchObject(taken);
+    expect(await known()).toBe(before);
+
+    // Of two made at once by one name in two places, one is; and none by it after that.
+    const made = await Promise.all([0, 2].map((index) => make(index, `cup-${index}`, "cup")));
+    const outcomes = made.map(({ value }) => value.status).sort();
+    expect(outcomes, inspect(made, { depth: 9 })).toEqual(["committed", "refused"]);
+    expect((await make(0, "cup-again", "cup")).value).toMatchObject({ status: "refused" });
+    await deliver();
+    expect((await where())[coin(0)]).toBe(room(2));
+
+    // What the engine makes is in no graph, so no command may give a name of the engine's own forms.
+    const { state } = played.world.birth;
+    const own = [madeAmountId(state, "coin"), broughtObjectId("photo"), `${coin(1)}.heap`];
+    own.push(lifecycleChildId(traveller(1) as ObjectId, 1), `${satchel(1)}.broken-2.piece-1`);
+    for (const id of [...own, "source:letter"])
+      expect((await make(0, `own-${id}`, id)).value, id).toMatchObject(taken);
+
+    // Were a write to give the name to another kind of thing all the same, the graph would refuse it,
+    // whether or not its writer may read what has the name.
+    const scope = played.scopeOf(room(0));
+    const { tenantId, worldId, timelineId } = scope;
+    const [{ id: eventId }] = (await played.events()) as [Recorded];
+    await sql(`INSERT INTO clockgrove.graph_nodes (tenant_id, world_id, timeline_id, node_id, node_kind,
+        first_event_id, access_class, principal_id)
+      VALUES ('${tenantId}', '${worldId}', '${timelineId}', 'source:letter', 'source', '${eventId}',
+        'operator_evidence', 'system:world:${worldId}')`);
+    const graph = new PostgreSqlWorldGraphStore(played.client);
+    for (const nodeId of [traveller(2), "source:letter"])
+      await expect(
+        graph.project(scope, { nodes: [{ nodeId, kind: "object", eventId }], ops: [] }),
+      ).rejects.toMatchObject({ code: "CG006" });
+    expect(await known()).toBe(before);
+  });
+}, 60_000);
+
+it("records the world's clock and weather in every place, once and in order", async () => {
+  await play({ places: 3 }, async (played) => {
+    const { act, clock, deliver, events, messages } = played;
+    const elsewhere = { status: "refused", refusal: { check: "place.world-input" } };
+    const rain = { schemaVersion: 2, rainIntensity: 7_000 };
+    expect((await act(1, "own-rain", "world.weather.set", rain)).value).toMatchObject(elsewhere);
+    expect((await clock(1, "own-clock", { type: "ResumeWorld" })).value).toMatchObject(elsewhere);
+
+    await done(act(0, "rain", "world.weather.set", rain));
+    await done(clock(0, "run", { type: "ResumeWorld" }));
+    await done(act(0, "dry", "world.weather.set", { ...rain, rainIntensity: 0 }));
+    // The last input is delivered first: what came before it is recorded before it all the same.
+    for (const { scope, message } of await messages("dry")) await played.answer(scope, message);
+    await deliver();
+    const inputs = await events("ClockPolicyChanged|weather.changed");
+    const at = (index: number) => inputs.filter(({ place }) => place === room(index));
+    expect(at(0).map(({ id }) => id.split(":")[0])).toEqual(["rain", "run", "dry"]);
+    for (const index of [1, 2])
+      expect(at(index).map(({ type, cause }) => [type, cause])).toEqual(
+        at(0).map(({ type, id }) => [type, id]),
+      );
+    expect(
+      await played.sql("SELECT count(DISTINCT clock_policy) FROM clockgrove.partition_states"),
+    ).toBe("1");
+
+    // A place that was away for longer than one read takes all it missed, the oldest first.
+    for (let turn = 0; turn < 70; turn += 1) {
+      const rainIntensity = turn % 2 ? 0 : 7_000;
+      await done(act(0, `turn-${turn}`, "world.weather.set", { ...rain, rainIntensity }));
+    }
+    for (const { scope, message } of await messages("turn-69")) await played.answer(scope, message);
+    await deliver();
+    const all = await events("weather.changed");
+    const missed = (index: number) =>
+      all.flatMap(({ place, id, cause }) => (place === room(index) ? [cause ?? id] : []));
+    expect(missed(0)).toHaveLength(72);
+    expect(missed(1)).toEqual(missed(0));
+    expect(missed(2)).toEqual(missed(0));
+
+    // A place that cannot keep up slows itself, and is still paused with the world.
+    const slow = played.scopeOf(room(1));
+    const own = async () => (await played.owner.reader.clockOwner(slow))!;
+    const facts = await own();
+    const speed = { speedPercent: 50, placeTime: facts.simulationTime };
+    const generation = await played.owner.clockOwnerGeneration(slow);
+    await done(played.owner.setPlaceSpeed(slow, facts, speed, generation));
+    await deliver();
+    await done(clock(0, "stop", { type: "PauseWorld" }));
+    await deliver();
+    expect((await own()).policy).toMatchObject({ running: false, pace: { speedPercent: 50 } });
+    const clocks = (await events("ClockPolicyChanged")).map(({ place }) => place);
+    expect(clocks.filter((place) => place === room(1))).toHaveLength(3);
+    expect(clocks.filter((place) => place === room(2))).toHaveLength(2);
+    expect(
+      await played.sql(`SELECT count(DISTINCT clock_policy) FROM clockgrove.partition_states
+        WHERE partition_id <> '${played.partitionOf(1)}'`),
+    ).toBe("1");
+
+    // A game that ends in the last place stops the world by way of the first, which tells the others.
+    await done(clock(0, "again", { type: "ResumeWorld" }));
+    await deliver();
+    const policies = async () => {
+      const read = [];
+      for (const index of [0, 1, 2])
+        read.push((await played.owner.reader.clockOwner(played.scopeOf(room(index))))!);
+      return read;
+    };
+    const before = await policies();
+    expect(before.map(({ policy }) => policy.running)).toEqual([true, true, true]);
+    const ended = (await events("ClockPolicyChanged")).filter(({ place }) => place === room(2));
+    const eventId = decodeOpaqueId(ended.at(-1)!.id, "EventId");
+    // Stands in for the event a game's end records in its own place.
+    const [stop] = placeMessages(played.world.behavior.policy.places!, {
+      eventId,
+      commandId: decodeOpaqueId("game-over", "CommandId"),
+      rootActionId: decodeOpaqueId("game-over", "ActionId"),
+      type: "ClockPolicyChanged",
+      spaceId: room(2),
+      simulationTime: before[2]!.simulationTime,
+      payload: {
+        reason: "PauseWorld",
+        clockPolicy: encodeCanonicalNode({ ...before[2]!.policy, running: false }),
+      },
+    });
+    await played.answer(played.scopeOf(room(0)), stop!);
+    await deliver();
+    expect((await policies()).map(({ policy }) => policy.running)).toEqual([false, false, false]);
+    const stops = (await events("ClockPolicyChanged")).filter(
+      ({ place }, index, all) => all[index + 1]?.place !== place,
+    );
+    expect(stops.map(({ place, cause }) => [place, cause])).toEqual([
+      [room(0), eventId],
+      [room(1), stops[0]!.id],
+      [room(2), stops[0]!.id],
+    ]);
+  });
+}, 60_000);
+
+it("keeps each place's water its own and takes messages while players' needs run on the clock", async () => {
+  const gauge = { levels: ["Dry.", "Wet.", "Deep."], level: 1, deepAt: 2, every: 1 };
+  const waters = [1, 2].map((index) => ({ ...gauge, spaceId: room(index), driver: "rain" }));
+  await play({ places: 3, visitors: { playerNeeds: {}, waters } }, async (played) => {
+    const { act, clock, deliver, events, sql } = played;
+    const bodies = async () =>
+      JSON.parse(
+        await sql(`SELECT json_object_agg(regexp_replace(partition_id, '^.*:', ''),
+            regexp_count(document::text, 'deepAt')) FROM clockgrove.partition_states`),
+      );
+    expect(await bodies()).toEqual({ [room(0)]: 0, [room(1)]: 1, [room(2)]: 1 });
+    await done(clock(0, "run", { type: "ResumeWorld" }));
+    await deliver();
+    // The clock never stands still for an answer, and each still gets recorded.
+    await done(act(0, "leave", "place.depart", depart(0, 1)));
+    await done(act(0, "rain", "world.weather.set", { schemaVersion: 2, rainIntensity: 7_000 }));
+    await deliver();
+    expect((await played.where())[traveller(0)]).toBe(room(1));
+    const weather = await events("weather.changed");
+    expect(weather.map(({ place }) => place)).toEqual([room(0), room(1), room(2)]);
+    await done(clock(0, "stop", { type: "PauseWorld" }));
+    await deliver();
+    for (const [mismatches] of await played.replay(await played.records()))
+      expect(mismatches).toEqual([]);
+  });
+}, 60_000);
+
+it("lets news into a place only with someone who carries it", async () => {
+  await play({ places: 2, perceive: true }, async (played) => {
+    const { act, deliver, perceive, sql } = played;
+    /** Who perceived what a command recorded. */
+    const knows = async (command: string) => {
+      await perceive();
+      return (
+        await sql(`SELECT DISTINCT p.actor_id FROM clockgrove.cognitive_events AS p
+          JOIN clockgrove.events AS e ON e.tenant_id = p.tenant_id
+            AND e.event_id = p.payload->>'sourceEventId'
+          WHERE p.event_type = 'PerceptionRecorded' AND e.command_id LIKE '${command}'
+          ORDER BY 1`)
+      )
+        .split("\n")
+        .filter(Boolean);
+    };
+    const believes = async () =>
+      Number(
+        await sql(`SELECT count(*) FROM clockgrove.actor_beliefs
+          WHERE actor_id = '${traveller(1)}' AND payload::text LIKE '%${coin(0)}%'`),
+      );
+    const put = { objectId: coin(0), containerId: satchel(0) };
+    await done(act(0, "hide", "containment.put", put));
+    await deliver();
+    expect(await knows("hide")).toEqual([traveller(0)]);
+
+    await done(act(0, "leave", "place.depart", depart(0, 1)));
+    await deliver();
+    expect(await knows("trusted:place:%")).toContain(traveller(1));
+    expect(await believes()).toBe(0);
+    const news = {
+      recipientId: traveller(1),
+      subjectId: coin(0),
+      relation: "is-at",
+      placeId: satchel(0),
+    };
+    await done(act(1, "tell", "social.tell", news, traveller(0)));
+    expect(await knows("tell")).toEqual([traveller(1)]);
+    expect(await believes()).toBeGreaterThan(0);
+    // The coin itself is still where it was, in the place the news came from.
+    expect((await played.where())[coin(0)]).toBe(room(0));
+  });
+}, 60_000);
+
+it("replays each place by itself, reads them as one list and follows why across", async () => {
+  await play({ places: 3 }, async (played) => {
+    const { act, client, clock, deliver, records, scopeOf } = played;
+    await pack(played, 1);
+    await done(clock(0, "run", { type: "ResumeWorld" }));
+    await done(act(1, "leave", "place.depart", depart(1, 2)));
+    await deliver();
+    await done(act(2, "onward", "place.depart", { ...depart(1, 0) }));
+    await deliver();
+
+    const read = await records();
+    for (const [mismatches, applied] of await played.replay(read)) {
+      expect(mismatches).toEqual([]);
+      expect(applied).toBeGreaterThan(0);
+    }
+
+    const list = readingOrder(read);
+    const ids = list.map(({ eventId }) => eventId as string);
+    for (const record of read) {
+      const own = new Set<string>(record.map(({ eventId }) => eventId));
+      expect(ids.filter((id) => own.has(id))).toEqual([...own]);
+    }
+    for (const { eventId, causationId } of list)
+      if (causationId !== undefined)
+        expect(ids.indexOf(causationId)).toBeLessThan(ids.indexOf(eventId));
+    expect(readingOrder([...read].reverse()).map(({ eventId }) => eventId)).toEqual(ids);
+
+    // The graph is rebuilt in that order too, so the last place someone came to is where they are.
+    const went: string[] = [];
+    await rebuildWorldGraph(
+      played.provisioned.authorization,
+      {
+        ...played.provisioned.partition.target,
+        partitions: read.map(([first]) => ({ partitionId: first!.partitionId })),
+      },
+      {
+        events: played.reader(),
+        birth: new PostgreSqlWorldProvisioningStore(client),
+        decodeResource,
+        store: {
+          project: async (_scope, { ops }) => {
+            for (const op of ops)
+              if (op.op === "open" && op.from === traveller(1)) went.push(op.to);
+            return ops.length;
+          },
+        },
+      },
+    );
+    expect(went).toEqual([room(1), room(2), room(0)]);
+
+    // Why is the coin here? Because of an arrival, of a departure in another place, and back again.
+    const why = async (index: number, eventId: string) =>
+      inspectEvent(
+        played.provisioned.authorization,
+        decodeOpaqueId(eventId, "EventId"),
+        {
+          transactions: new PostgreSqlPersistenceTransactionPort(client),
+          events: played.reader,
+        },
+        { scope: scopeOf(room(index)) },
+      );
+    const arrival = (await played.events("place.arrived")).find(({ place }) => place === room(2))!;
+    const arrived = await why(2, arrival.id);
+    const departed = arrival.cause!;
+    expect(arrived.event.causationId).toBe(departed);
+    expect(arrived.parentEvents).toMatchObject([{ commandId: "leave" }]);
+    const left = await why(1, departed);
+    expect(left.childEvents).toMatchObject([{ eventIds: [arrival.id] }]);
+  });
+}, 60_000);

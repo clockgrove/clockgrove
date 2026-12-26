@@ -78,6 +78,7 @@ import type { settleVisitorSenses } from "../visitor/senses.js";
 import type { EncodedWorldContinuation, WorldContinuationRecord } from "../world-continuation.js";
 import type { WorldGraphBatch } from "../world-graph.js";
 import type { WorldCommandPerceptions, WorldPerceptionPolicy } from "../world-perception.js";
+import type { PlaceMessage } from "./place-message.js";
 import type { Settlement } from "./record.js";
 
 /**
@@ -169,6 +170,8 @@ export interface LockedPartitionState {
   /** The journal verified the registered authoring operation in this transaction. */
   readonly branchAuthoringAuthorized?: true;
   readonly livePromotionAuthorized?: true;
+  /** What the command would make has a name that something of the world, in whatever place, has had. */
+  readonly nameTaken?: true;
   readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
   readonly policyProposalAuthorized?: boolean;
   readonly clockPolicy?: TimelineClockPolicy;
@@ -486,6 +489,8 @@ export interface WorldCommandRequest {
    * Without it a person's or a service's command acts for their own persona alone.
    */
   readonly byActor?: true;
+  /** The room the caller has authority over, where that is not the one its place's owner is named by. */
+  readonly authorizedSpaceId?: SpaceId;
   /** The room a visitor's act belongs to: refused under the lock when they stand in another. */
   readonly visitorSpaceId?: SpaceId;
   /** The invitations a visitor's act rewrites: refused under the lock when they have changed. */
@@ -504,6 +509,8 @@ export interface WorldCommandRequest {
   readonly ruleFiringId?: RuleFiringId;
   /** The event whose perception fired the rule: the cause of the command's events. */
   readonly perceivedEventId?: EventId;
+  /** The event of another place this command answers (`executePlaceMessage`). */
+  readonly placeMessage?: PlaceMessage;
 }
 
 export type WorldCommandValue =

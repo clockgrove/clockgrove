@@ -23,6 +23,7 @@ import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   JournalRouteNotFoundError,
+  linksElsewhere,
   NO_PRIVACY_CEILING,
   placeSpeedPercent,
   type RuntimeAuthorizationContext,
@@ -73,6 +74,7 @@ import {
   PostgreSqlPersistenceTransactionPort,
   PostgreSqlRuntimeOperatorActions,
   PostgreSqlRuntimeStateReader,
+  PostgreSqlWorldOwnerReader,
   type RuntimeOperatorAction,
   type RuntimeOperatorActionOutcome,
   type RuntimeOperatorActionTarget,
@@ -112,6 +114,9 @@ export interface CausalChainInput {
   readonly scope: RuntimeScope;
   readonly commandId: CommandId;
 }
+
+/** A command another names as cause or consequence; `elsewhere` when it is in another place. */
+type LinkedCommandInput = CausalChainInput & { readonly elsewhere?: boolean };
 
 /** Where a traversal starts: a command, one event, or one schedule row of the scope. */
 export type CausalEntryInput = (
@@ -253,12 +258,13 @@ async function commandAtCut(
   scope: RuntimeScope,
   entry: CommandEntry,
   cut?: HistoryCut,
+  elsewhere = false,
 ): Promise<CausalCommandView> {
   const eventEntry = "eventId" in entry;
   try {
     return eventEntry
       ? (await inspectEventCommand(authorization, entry.eventId, ports, { scope })).command
-      : await inspectCommand(authorization, entry.commandId, ports, { scope });
+      : await inspectCommand(authorization, entry.commandId, ports, { scope, elsewhere });
   } catch (error) {
     if (
       !cut ||
@@ -368,12 +374,14 @@ export class PostgreSqlCausalInspector {
    * like an unknown ID.
    */
   async inspect(
-    input: CausalEntryInput,
+    asked: CausalEntryInput,
     context: TrustedExecutionContext,
   ): Promise<CausalEntryView> {
-    await this.authorize(input, context, INSPECT_GRANT, "operator_evidence");
+    await this.authorize(asked, context, INSPECT_GRANT, "operator_evidence");
     const authorization = worldAuthorization(context);
-    return this.read<CausalEntryView>(input, authorization, async (reader, ports, options) => {
+    const input = await this.atPlace(asked, authorization);
+    const read = this.auditedAs(asked);
+    return read<CausalEntryView>(input, authorization, async (reader, ports, options) => {
       if ("eventId" in input && input.eventId.startsWith(`opening:${input.scope.worldId}:`)) {
         const birth = await openingCauses(this.client, reader, input.scope, input.eventId);
         if (birth)
@@ -587,12 +595,12 @@ export class PostgreSqlCausalInspector {
   }
 
   private async whyEvidence(
-    input: CausalEntryInput,
+    asked: CausalEntryInput,
     context: TrustedExecutionContext,
     branches: Pick<PostgreSqlBranchTimelines, "readHistoryCut"> | undefined,
     includeOpening: boolean,
   ) {
-    await this.authorize(input, context, OBSERVE_GRANT);
+    await this.authorize(asked, context, OBSERVE_GRANT);
     const operator =
       context.grants.some((grant) => grant === INSPECT_GRANT) &&
       context.privacyCeiling.allowedCategories.includes("operator_evidence");
@@ -607,13 +615,18 @@ export class PostgreSqlCausalInspector {
       },
     });
     const authorization = worldAuthorization(narrowed);
+    const input = await this.atPlace(asked, authorization);
+    const read = this.auditedAs(asked);
     const cut = await branches?.readHistoryCut(authorization, input.scope);
     // Audit the requested branch. Inherited IDs must belong to the pinned public prefix, including
     // every linked command exposed by Why. Parent schedule rows are mutable after the fork.
-    const load = (target: CausalChainInput | { scope: RuntimeScope; eventId: EventId }) =>
-      this.read(target, authorization, async (reader, ports) => {
+    const load = (
+      target: CausalChainInput | { scope: RuntimeScope; eventId: EventId },
+      elsewhere = false,
+    ) =>
+      read(target, authorization, async (reader, ports) => {
         const inspect = (entry: CommandEntry) =>
-          commandAtCut(this.client, reader, ports, target.scope, entry, cut);
+          commandAtCut(this.client, reader, ports, target.scope, entry, cut, elsewhere);
         // Only the requested entry may resolve to an opening. Linked commands and
         // flashbacks stay on the public journal, even for an operator.
         if (!includeOpening || !operator || cut || target !== input) return inspect(target);
@@ -632,14 +645,14 @@ export class PostgreSqlCausalInspector {
         }
         return view;
       });
-    const linked = (target: CausalChainInput) => load(target);
+    const linked = ({ elsewhere, ...target }: LinkedCommandInput) => load(target, elsewhere);
     let command: CausalCommandView;
     let entry: PublicCausalEntry;
     if ("eventId" in input) {
       command = await load(input);
       entry = { kind: "event", eventId: input.eventId };
     } else if ("scheduleId" in input) {
-      command = await this.read(input, authorization, async (reader, ports, options) => {
+      command = await read(input, authorization, async (reader, ports, options) => {
         if (!cut || !branches)
           return (await inspectScheduleCommand(reader, input, ports, options)).command;
         const schedule = await readBranchInspectionSchedule(
@@ -671,7 +684,7 @@ export class PostgreSqlCausalInspector {
         idempotencyKey: input.idempotencyKey,
       };
     } else {
-      command = await linked(input);
+      command = await load(input);
       entry = { kind: "command" };
     }
     const commandInput = { scope: input.scope, commandId: command.receipt.commandId };
@@ -731,6 +744,24 @@ export class PostgreSqlCausalInspector {
     }
   }
 
+  /** The entry in the space its place's record is kept under; the caller was checked for the one asked. */
+  private async atPlace<Entry extends CausalEntryInput>(
+    input: Entry,
+    authorization: RuntimeAuthorizationContext,
+  ): Promise<Entry> {
+    const { scope } = input;
+    const home = await new PostgreSqlWorldOwnerReader(this.client).home(authorization, scope);
+    return home === undefined || home === scope.spaceId
+      ? input
+      : { ...input, scope: { ...scope, spaceId: home } };
+  }
+
+  /** `read`, with each access recorded in the room that was asked for. */
+  private auditedAs({ scope: { spaceId } }: CausalEntryInput) {
+    return <T>(...[input, authorization, run]: Parameters<typeof this.read<T>>) =>
+      this.read<T>(input, authorization, run, spaceId);
+  }
+
   /**
    * Admits the access under the rate limit, reads the chain from its entry with the application
    * inspector, then records the access before anything is returned. Linked reads inside an event or
@@ -744,6 +775,7 @@ export class PostgreSqlCausalInspector {
       ports: CausalInspectorPorts,
       options: { readonly scope: RuntimeScope },
     ) => Promise<T>,
+    spaceId = input.scope.spaceId,
   ): Promise<T> {
     await this.audit.admit(authorization);
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
@@ -768,7 +800,8 @@ export class PostgreSqlCausalInspector {
         reasonCode = "not-found";
       throw error;
     } finally {
-      await this.audit.record(authorization, access(input, "allow", reasonCode));
+      const asked = { ...input, scope: { ...input.scope, spaceId } };
+      await this.audit.record(authorization, access(asked, "allow", reasonCode));
     }
   }
 }
@@ -954,7 +987,7 @@ function publicOrderSteps(view: CausalCommandView): readonly PublicOrderStep[] {
 export async function publicRecordedWhy(
   input: CausalChainInput,
   view: CausalCommandView,
-  inspectLinked: (input: CausalChainInput) => Promise<CausalCommandView>,
+  inspectLinked: (input: LinkedCommandInput) => Promise<CausalCommandView>,
   includeResourceCauses = false,
   /** Whether the reader may follow the order the command gave. */
   includeOrderSteps = false,
@@ -1003,7 +1036,11 @@ export async function publicRecordedWhy(
     const admitted = [];
     for (const commandId of view.links[direction]) {
       try {
-        const linked = await inspectLinked({ scope: input.scope, commandId });
+        const linked = await inspectLinked({
+          scope: input.scope,
+          commandId,
+          elsewhere: linksElsewhere(view, commandId),
+        });
         admitted.push(commandId);
         const source =
           direction === "parents" &&

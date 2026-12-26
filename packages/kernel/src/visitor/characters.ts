@@ -191,7 +191,8 @@ function mayTake(
 /**
  * Who and what goes along when a character's own rule sends it to `to`: what it holds, and whoever
  * it leads with what they hold. Undefined when one of them stays in the room or cannot take any way
- * there, or something with them may not leave, as when a visitor leads or asks them.
+ * there, or something with them may not leave, as when a visitor leads or asks them. An operator who
+ * sends them to another place (`sent`) needs no way that leads there.
  */
 // package-export
 export function goingAlong(
@@ -199,6 +200,7 @@ export function goingAlong(
   { state, possessions }: MobilityState,
   character: WorldEntity,
   to: SpaceId,
+  sent = false,
 ): readonly ObjectId[] | undefined {
   const from = character.spaceId;
   const held = heldByCharacter(possessions, character.objectId);
@@ -213,7 +215,11 @@ export function goingAlong(
   if (walkers.some(({ body }) => staysInRoom(policy, body))) return undefined;
   const all = walkers.flatMap(({ cargo }) => cargo);
   const crossing = withContents(state.entities, all);
-  const things = state.entities.filter(({ objectId }) => crossing.has(objectId));
+  // A loose thing sent is itself what crosses, under every rule that what is carried is.
+  const loose = sent && !isCharacter(character);
+  const things = state.entities.filter(
+    (entity) => crossing.has(entity.objectId) || (loose && entity === character),
+  );
   if (!mayTake(policy, character, things, to)) return undefined;
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo }) => {
@@ -225,6 +231,7 @@ export function goingAlong(
     });
   const exits = policy.spaces.find(({ id }) => id === from)?.exits ?? [];
   if (
+    !sent &&
     !exits.some(
       (exit) =>
         exit.to === to &&

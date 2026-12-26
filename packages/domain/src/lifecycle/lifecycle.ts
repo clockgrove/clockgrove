@@ -186,6 +186,12 @@ export const LIFECYCLE_MAX_ENTRIES = 128;
  */
 export const WORLD_MAX_THINGS = 12_800;
 /**
+ * The most lives a state's records may hold. A place takes back whoever another turned away even when
+ * it has filled up since, so only what enters or is made there is held to `LIFECYCLE_MAX_ENTRIES`.
+ */
+export const livesKept = ({ place }: { readonly place?: unknown }): number =>
+  place === undefined ? LIFECYCLE_MAX_ENTRIES : WORLD_MAX_THINGS;
+/**
  * Decision (#358): eight full populations of the 128-actor cap. Past it the earliest dead that no
  * entry names as a parent or co-parent leave the state; the journal keeps every life's events.
  */
@@ -437,9 +443,10 @@ function validateSeasonal(value: unknown, path: string): void {
 export function validateLifecycleState(
   value: unknown,
   path = "state.lifecycle",
+  limit = LIFECYCLE_MAX_ENTRIES,
 ): asserts value is LifecycleState {
   const root = exactObject(value, ["households", "entries"], path, ["lineage"]);
-  const households = array(root.households, `${path}.households`, 0, LIFECYCLE_MAX_ENTRIES);
+  const households = array(root.households, `${path}.households`, 0, limit);
   let previousHousehold: string | undefined;
   for (const [index, household] of households.entries()) {
     const id = name(household, `${path}.households[${index}]`);
@@ -447,11 +454,7 @@ export function validateLifecycleState(
       fail(`${path}.households`, "households must be unique and sorted");
     previousHousehold = id;
   }
-  validateEntries(
-    array(root.entries, `${path}.entries`, 0, LIFECYCLE_MAX_ENTRIES),
-    `${path}.entries`,
-    false,
-  );
+  validateEntries(array(root.entries, `${path}.entries`, 0, limit), `${path}.entries`, false);
   // A lineage the previous state already validated is shared, frozen, and skipped (sealed-lineage.ts).
   if (Object.hasOwn(root, "lineage") && !isSealedLifecycleLineage(root.lineage))
     validateEntries(
@@ -567,6 +570,8 @@ type LifecyclePolicyHost = Readonly<{
   lifecycle?: LifecyclePolicy;
 }>;
 type LifecycleStateHost = Readonly<{
+  /** In one place of a world, whose people may have kin in another. */
+  place?: unknown;
   simulationTime: SimTimeMs;
   wellbeing?: WellbeingState;
   lifecycle?: LifecycleState;
@@ -616,7 +621,8 @@ export function lifecycleDisagreement(
       (kind === undefined ? 0 : deriveLifecycleStage(kind, entry.bornAt, stageTime))
     )
       return `${at}.stageIndex`;
-    if (entry.parentIds.some((parentId) => !known.has(parentId))) return `${at}.parentIds`;
+    if (state.place === undefined && entry.parentIds.some((parentId) => !known.has(parentId)))
+      return `${at}.parentIds`;
     if (!households.has(entry.householdId)) return `${at}.householdId`;
     if (kind === undefined) {
       if (entry.death !== null || entry.gestation !== null) return `${at}.death`;

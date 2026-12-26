@@ -401,6 +401,16 @@ function ordered(rows: readonly BirthSpaceRow[], kind: BirthElementKind): unknow
     .map((row) => decodeCanonicalNode(row.node));
 }
 
+/** The spaces of a stored birth and the partition of each, in the pack's order. */
+export function birthSpaces(
+  birth: Pick<BirthState, "spaceState">,
+): readonly Pick<BirthPartition, "spaceId" | "frameId" | "partitionId">[] {
+  return birth.spaceState
+    .filter(({ kind }) => kind === "frame")
+    .sort((left, right) => left.ordinal - right.ordinal)
+    .map(({ spaceId, key, partitionId }) => ({ spaceId, frameId: key, partitionId }));
+}
+
 /** A stored birth's random state, in the text a genesis gives it. */
 export const birthRandomState = (birth: Pick<BirthState, "randomStreams">): string =>
   randomWire(birth.randomStreams);

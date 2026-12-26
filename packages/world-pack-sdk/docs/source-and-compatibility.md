@@ -73,7 +73,7 @@ At most one of each: a second is `DUPLICATE_POLICY` (clock aside); an unknown ty
 | --- | --- |
 | `clockgrove.materiality-policy` | optional, exact `{ type, weights }`; see below |
 | clock policy | exactly one, optional [`time`](../../../docs/protocols/time-with-play.md): `MISSING_CLOCK_POLICY`, `DUPLICATE_CLOCK_POLICY`, `INVALID_CLOCK_POLICY` |
-| `clockgrove.world-behavior-policy` | [collections](collections.md); `policy.ownership` says [whose things are whose](../../domain/docs/ownership.md) |
+| `clockgrove.world-behavior-policy` | [collections](collections.md), [places](../../../docs/protocols/places.md); `policy.ownership` says [whose things are whose](../../domain/docs/ownership.md) |
 | `clockgrove.actor-command-policy` | [collections](collections.md) |
 | `clockgrove.visitor-policy` | optional [visitor spaces, exits and descriptions](visitors.md) |
 | `clockgrove.crisis-referral-policy` | `version`, `text`, `resource`, `steering`: the operator's wording |
@@ -128,7 +128,7 @@ Invalid fields, version, learning mode, actors or numbers yield `INVALID_POLICY`
 - `evidence` requires exactly `presence` and `harm`, each mapping exactly those four types
   to integer deltas from -10000 to 10000.
 
-Extra or missing fields yield `UNKNOWN_FIELD` or `MISSING_FIELD` respectively.
+Extra or missing fields yield `UNKNOWN_FIELD` or `MISSING_FIELD`.
 Invalid version, mode, actors, interval or numbers yield `INVALID_POLICY` at their path.
 
 [word-budget]: # (528)

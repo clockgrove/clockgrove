@@ -14,6 +14,7 @@ import {
   describeOwnershipRefusal,
   describeTendingRefusal,
   type LearnedCognition,
+  packOfPlace,
   type WorldBehaviorPack,
   type WorldState,
 } from "@clockgrove/domain";
@@ -27,6 +28,7 @@ import {
   goingAlong,
   type LiveWorld,
   liftingPersonas,
+  outsideRoom,
   type PlaceSeeds,
   type RelationshipPolicy,
   resolveLiveDecision,
@@ -59,13 +61,16 @@ import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { settlePhysicalSounds } from "../visitor/senses.js";
 import { encodeWorldContinuation } from "../world-continuation.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
+import { roomsElsewhere } from "../world-places.js";
 import {
   actsAmongPeople,
   changedThings,
   changesPossessions,
+  departedPairs,
   everyThing,
   exceedsMobilityCeiling,
   goneTogether,
+  namedByCommand,
   orderFacts,
   outOfReach,
   possessionsAndChanges,
@@ -78,6 +83,7 @@ import {
   WorldTimeWorkPendingError,
 } from "./errors.js";
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
+import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { settlePlayerClock } from "./player-clock.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
@@ -91,6 +97,17 @@ import {
   type WorldKernel,
 } from "./types.js";
 import { runVisit, type Visit, visitorPlace } from "./visit.js";
+
+/** The world's clock and weather are given to its first place, which every other hears them from. */
+export const WORLD_INPUT_ELSEWHERE: WorldCommandAppend = Object.freeze({
+  outcome: "rejected",
+  events: [],
+  projectionDelta: null,
+  stableResult: {
+    status: "refused",
+    refusal: { code: "precondition-failed", path: "command.type", check: "place.world-input" },
+  },
+});
 
 function countDispatchIntents(intents: readonly JournalDispatchIntent[]) {
   const counts: Record<JournalDispatchIntent["channel"], number> = {
@@ -108,9 +125,12 @@ function totalRandomDraws(state: WorldKernelInput["randomState"]): string {
     .toString();
 }
 
-/** Who and what goes along with the character a `character.go` sends; undefined when they cannot. */
+/**
+ * Who and what goes along with whom a `character.go` or `place.depart` sends; undefined when they
+ * cannot.
+ */
 function alongWith(
-  { attribution, payload }: JournalExecuteRequest["command"],
+  { type, attribution, payload }: JournalExecuteRequest["command"],
   thing: ThingLookup,
   /** The world, or the place of it these seeds name. */
   read: (seeds: PlaceSeeds) => WorldState,
@@ -118,11 +138,12 @@ function alongWith(
   policy: Parameters<typeof goingAlong>[0],
   amounts: WorldBehaviorPack["policy"]["amounts"],
 ) {
-  const { effectiveActorId } = attribution;
-  const { toSpaceId } = payload as { readonly toSpaceId?: SpaceId };
-  const character = effectiveActorId === undefined ? undefined : thing(effectiveActorId);
+  const { objectId, toSpaceId } = payload as Readonly<Record<string, unknown>>;
+  const sent = type === "place.depart";
+  const goer = sent ? objectId : attribution.effectiveActorId;
+  const character = typeof goer === "string" ? thing(goer) : undefined;
   // The kernel says why nobody goes, or nowhere.
-  if (character === undefined || toSpaceId === undefined) return [];
+  if (character === undefined || typeof toSpaceId !== "string") return [];
   // The room, and what anyone in it holds, wherever that is kept.
   const held = possessions.flatMap(({ objectId, holder }) =>
     holder.kind === "character" && thing(holder.objectId)?.spaceId === character.spaceId
@@ -132,12 +153,12 @@ function alongWith(
   const state = read({ things: [character.objectId], named: held });
   // What it holds may be an amount, which weighs by its units, or one an act made.
   const map = { ...policy, ...withAmounts(policy, amounts, state) };
-  return goingAlong(map, { state, possessions }, character, toSpaceId);
+  return goingAlong(map, { state, possessions }, character, toSpaceId as SpaceId, sent);
 }
 
 export function runKernel(
   request: JournalExecuteRequest,
-  behavior: WorldBehaviorPack,
+  installed: WorldBehaviorPack,
   kernel: WorldKernel,
   locked: LockedPartitionState,
   runAt?: bigint,
@@ -162,10 +183,24 @@ export function runKernel(
   placementPolicy?: InstalledVisitorPolicy["policy"],
   pick?: UtilityPick,
   searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
+  /** What a place of many needs of the others: their rooms, or the event of one it answers. */
+  places?: {
+    readonly spaces: InstalledVisitorPolicy["spaceDefinitions"] | undefined;
+    readonly message: PlaceMessage | undefined;
+  },
 ): WorldCommandAppend {
-  if (locked.packContentHash !== behavior.contentHash) {
-    throw new WorldBehaviorMismatchError(locked.packContentHash, behavior.contentHash);
+  if (locked.packContentHash !== installed.contentHash) {
+    throw new WorldBehaviorMismatchError(locked.packContentHash, installed.contentHash);
   }
+  const { place } = headOf(locked);
+  const behavior = packOfPlace(installed, headOf(locked));
+  const message = places?.message;
+  if (place && !place.first && !message && request.command.type === "world.weather.set")
+    return WORLD_INPUT_ELSEWHERE;
+  const otherRooms =
+    place && places?.spaces
+      ? roomsElsewhere(installed.policy, place.placeId, places.spaces)
+      : undefined;
   const { command, authorityDecision } = request;
   // The journal attribution of this command's events: its own, sealed with its own decision.
   const attribution = decodeAttributionEnvelope({
@@ -227,7 +262,8 @@ export function runKernel(
           return outcome;
         };
   const isRuleCommand = firing !== undefined && command.commandId === ruleCommandId(firing.id);
-  const bindLockedRevision = isRuleCommand || locked.branchAuthoringAuthorized === true;
+  const bindLockedRevision =
+    isRuleCommand || message !== undefined || locked.branchAuthoringAuthorized === true;
   const kernelCommand =
     open?.record.originCommand ??
     (bindLockedRevision
@@ -246,7 +282,9 @@ export function runKernel(
     state: WorldState,
   ): WorldKernelInput =>
     ({
-      ...(request.route === undefined ? {} : { authorizedSpaceId: request.route.spaceId }),
+      ...(request.route === undefined
+        ? {}
+        : { authorizedSpaceId: request.authorizedSpaceId ?? request.route.spaceId }),
       partition: {
         schemaVersion: 1,
         partitionId: state.partitionId,
@@ -295,6 +333,8 @@ export function runKernel(
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
       ...(firing?.perceivedEventId && { byCharacter: true }),
       ...(asMember && { asMember: true }),
+      ...(otherRooms && { otherRooms }),
+      ...(message && "crossing" in message && { crossing: message.crossing }),
       ...(placementPolicy &&
         firing?.spaces && {
           rooms: characterRooms(
@@ -363,6 +403,18 @@ export function runKernel(
     moved = true;
   }
   const basis = world?.version() ?? versionOf(state);
+  // The kernel knows the things of this place; the world's record, those of every other.
+  const named = locked.nameTaken && namedByCommand(command);
+  if (named && thingsOf(basis)(named.id) === undefined)
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: named.path, check: "place.name-taken" },
+      },
+    };
   if (visit) {
     const seeds =
       live && visitorPlace(visit, request, behavior.policy, locked, state, perception?.policy);
@@ -386,7 +438,7 @@ export function runKernel(
   const map = placementPolicy && {
     ...placementPolicy,
     ...(firing?.facts && { facts: firing.facts }),
-    spaceDefinitions: firing?.spaces ?? [],
+    spaceDefinitions: firing?.spaces ?? places?.spaces ?? [],
   };
   const actor = attribution.effectiveActorId;
   const among = map && actor !== undefined && actsAmongPeople(command.type);
@@ -408,7 +460,7 @@ export function runKernel(
       objectId: decodeOpaqueId(actor, "ObjectId"),
     }) !== undefined;
   const going =
-    command.type === "character.go" && map && !bears
+    (command.type === "character.go" || command.type === "place.depart") && map && !bears
       ? alongWith(
           command,
           thingsOf(basis),
@@ -433,14 +485,36 @@ export function runKernel(
     ...(going.length > 0 && { along: going }),
     ...(people && { people }),
   };
+  const outside =
+    open === undefined ? outsideRoom(input, thingsOf(basis), places?.spaces) : undefined;
+  if (outside !== undefined)
+    return {
+      outcome: "rejected",
+      events: [],
+      projectionDelta: null,
+      stableResult: {
+        status: "refused",
+        refusal: { code: "precondition-failed", path: outside, check: "place.other-room" },
+      },
+    };
   // The lazy time probe above never commits its drafts. Only the real command retains inputs.
   const committedInput = locked.physicalBranch
     ? input
     : { ...input, retainUtilityInputs: true as const };
-  const outcome =
+  let outcome =
     locked.utilityAnswer !== undefined
       ? replayUtilityCommand(committedInput, locked.utilityAnswer, run)
       : run(committedInput);
+  if (!outcome.ok && message && "crossing" in message) {
+    const { code, check } = outcome.error;
+    // The place cannot hold who has come, so it says so and they go back. Whoever goes back has a
+    // place there.
+    if (message.kind === "arrive")
+      outcome = run({
+        ...committedInput,
+        crossing: { ...message.crossing, refuse: String(check ?? code) },
+      });
+  }
   if (!outcome.ok) {
     const { code, path, check } = outcome.error;
     const refused = {
@@ -543,7 +617,10 @@ export function runKernel(
     possessionChange ||
     (placementPolicy?.mobility &&
       exceedsMobilityCeiling(
-        live === undefined ? thingPairs(state, result.state) : changedThings(live),
+        [
+          ...(live === undefined ? thingPairs(state, result.state) : changedThings(live)),
+          ...departedPairs(result.events),
+        ],
         placementPolicy,
         walkers,
       ))
@@ -575,7 +652,7 @@ export function runKernel(
   if (settledState && world) world.adopt(settledState);
   const recorded = elapsed?.events ?? result.events;
   const events = recorded.map((event, index) =>
-    draftOf(request, attribution, event, index, recorded, firing),
+    draftOf(request, attribution, event, index, recorded, firing, message?.eventId),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {

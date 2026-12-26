@@ -88,6 +88,8 @@ export interface JournalExecuteRequest<
   readonly byActor?: true;
   /** The rule firing whose command this is; refused with `RuleFiringTakenBackError` once an undo set it aside. */
   readonly ruleFiringId?: import("@clockgrove/contracts").RuleFiringId;
+  /** As `WorldCommandRequest.authorizedSpaceId`. */
+  readonly authorizedSpaceId?: SpaceId;
 }
 
 /** Words kept apart from the journal, and the id a command and its event carry in their place. */

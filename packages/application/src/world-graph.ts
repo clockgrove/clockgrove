@@ -11,15 +11,16 @@ import {
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
-import { compareUtf16, type WorldState } from "@clockgrove/domain";
+import { compareUtf16, type PlaceEventData, type WorldState } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex, type WorldVersion } from "@clockgrove/kernel";
 
 import { decodeCanonicalNode } from "./canonical-node.js";
 import { WORLD_GENESIS_CREATED } from "./event-registry.js";
-import type { JournalRangeReader } from "./journal-reader.js";
+import type { JournalRangeReader, StoredEvent } from "./journal-reader.js";
 import { plainValue } from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import { type DecodeResource, reconstructBirthState } from "./world-birth.js";
+import { answersAnotherPlace, PLACE_MESSAGE_EVENTS } from "./world-command/place-message.js";
 import type { WorldProvisioningStore } from "./world-provisioning-ports.js";
 
 // The world graph's projection (issue 543, `docs/protocols/world-graph.md`): public world events,
@@ -280,8 +281,16 @@ function learn(event: WorldGraphEvent, payload: Rec, entities: WorldGraphEntitie
       ...(parent?.spaceId === undefined ? {} : { spaceId: parent.spaceId }),
       ...(parent?.householdId === undefined ? {} : { householdId: parent.householdId }),
     });
+    // A parent who died since is in no place any more, and was an actor all the same.
+    const { coParentId } = payload;
+    if (typeof coParentId === "string" && entities.get(coParentId) === undefined)
+      entities.set(coParentId, { kind: "actor" });
   }
 }
+
+type PlaceArrival = Pick<Extract<PlaceEventData, { type: "place.arrived" }>["payload"], "cargo"> & {
+  readonly spaceId?: string;
+};
 
 /** The ops of one event, through every table entry of its type in table order. */
 function projectEvent(
@@ -294,6 +303,18 @@ function projectEvent(
   learn(event, payload, entities);
   const entity = isRecord(payload.object) ? payload.object : undefined;
   let ordinal = 0;
+  // Until they arrive, whoever is on the way is known to those who could see them where they left.
+  if (event.type === "place.arrived" || event.type === "place.returned") {
+    const { cargo, spaceId } = payload as PlaceArrival;
+    for (const thing of cargo.entities) {
+      const to = { id: spaceId ?? thing.spaceId, kind: "space" } as const;
+      remember(entities, { ...thing, spaceId: to.id });
+      const from = object(thing.objectId, entities);
+      builder.open("located-in", from, to, event.eventId, ordinal, event.simulationTime);
+      ordinal += 1;
+    }
+    return;
+  }
   for (const entry of GRAPH_PROJECTION) {
     if (entry.eventType !== event.type) continue;
     const from = endpoint(entry.from, payload, entity, entities, undefined);
@@ -312,6 +333,7 @@ function projectEvent(
 
 /** Whether events of `type` project anything; those that do not need no entities read for them. */
 export function projectsToGraph(type: string): boolean {
+  if (type === "place.arrived" || type === "place.returned") return true;
   return GRAPH_PROJECTION.some((entry) => entry.eventType === type);
 }
 
@@ -414,10 +436,12 @@ export interface WorldGraphRebuildResult {
 
 /**
  * Rebuilds a world's graph from its journal: the birth placement at its `WorldGenesisCreated` event
- * first, then every partition's public kernel events in sequence order, partitions in ID order, a page
- * at a time, through the same projection and store as the command path. Each page is written before
- * the next is read, so the returned `cursor` is a checkpoint: a run given it resumes after the last
- * page written, and `maxPages` bounds one run. Rows already there are kept and an edge already there
+ * first, then every partition's public kernel events, each partition's in sequence order and an answer to
+ * another place after what it answers, so whoever crossed is where they came to last. They are written
+ * a page at a time, through the same projection and store as the command path. The returned `cursor` is
+ * a checkpoint: a run given it resumes after the last event written. `maxPages` bounds the pages one run
+ * reads past its checkpoint, whether or not an undo emptied them; a world of many places reads as
+ * many as it has places with more, if that is above `maxPages`. Rows already there are kept and an edge already there
  * still closes the subject's earlier open edge, so a rerun adds nothing and a rebuild over rows the
  * command path wrote first (a world older than the graph) ends with the rows a rebuild into empty
  * tables writes. `authorization` is the world's system principal, with a ceiling covering every class
@@ -477,46 +501,111 @@ export async function rebuildWorldGraph(
     events += 1;
     break;
   }
-  const page = async (partitionId: PartitionId, from: bigint, to: bigint) => {
-    const read = await ports.events.readPartition(partitionScope(partitionId), { from, to });
-    const projected: WorldGraphEvent[] = [];
-    for (const event of read) {
-      if (event.privacyClass !== "public_scene") continue;
-      const kernel = (event.payload as { kernelEvent?: unknown } | null)?.kernelEvent;
-      if (event.type === WORLD_GENESIS_CREATED || kernel === undefined) continue;
-      const decoded = plainValue(decodeCanonicalNode(kernel as never)) as Rec;
-      projected.push({
-        eventId: event.eventId,
-        type: event.type,
-        simulationTime: BigInt(event.simulationTime),
-        payload: decoded.payload,
+  const records = partitions.map(({ partitionId }) => ({
+    partitionId,
+    /** The first sequence this run writes: a resumed one reads those before for their entities. */
+    written: next(partitionId),
+    page: [] as readonly StoredEvent[],
+    at: 0,
+    from: 1n,
+    /** Its head as the run starts, which this run reads no further than. */
+    last: 0n,
+  }));
+  for (const record of records)
+    record.last = await ports.events.partitionHead(partitionScope(record.partitionId));
+  type PlaceRecord = (typeof records)[number];
+  // The order is known only once every place's next event is, so there is a page for each with more to
+  // write. Whichever needs a second page has been through its first, so a run always moves on.
+  if (pages > 0)
+    pages = Math.max(pages, records.filter(({ written, last }) => written <= last).length);
+  const unread = ({ at, page, from, last }: PlaceRecord) => at === page.length && from <= last;
+  /** Reads on to the record's next event, by position: an undo may have left a page short, or empty. */
+  const fill = async (record: PlaceRecord): Promise<void> => {
+    while (unread(record)) {
+      const { from, written } = record;
+      // What was written before is read again by pages of its own, which `maxPages` does not count.
+      const last = from < written && written <= record.last ? written - 1n : record.last;
+      if (from >= written) {
+        if (pages <= 0) return;
+        pages -= 1;
+      }
+      const to = from + REBUILD_PAGE - 1n < last ? from + REBUILD_PAGE - 1n : last;
+      record.page = await ports.events.readPartition(partitionScope(record.partitionId), {
+        from,
+        to,
       });
+      record.at = 0;
+      record.from = to + 1n;
     }
-    return projected;
   };
-  // A resumed run reads, without writing, the events before its checkpoint for the entities they
-  // created, which later events read.
-  for (const partition of partitions)
-    for (let from = 1n; from < next(partition.partitionId); from += REBUILD_PAGE) {
-      const to = from + REBUILD_PAGE - 1n;
-      const last = next(partition.partitionId) - 1n;
-      projectWorldEvents(await page(partition.partitionId, from, to < last ? to : last), entities);
+  // What another place may answer, once it is read: an answer waits for it, as `readingOrder` does.
+  const heard = new Set<string>();
+  const waits = ({ commandId, causationId }: StoredEvent) =>
+    records.length > 1 &&
+    causationId !== undefined &&
+    answersAnotherPlace(commandId) &&
+    !heard.has(causationId);
+  let batch: WorldGraphEvent[] = [];
+  const write = async () => {
+    events += batch.length;
+    const projected = projectWorldEvents(batch, entities);
+    if (!isEmptyGraphBatch(projected)) changed += await ports.store.project(graphScope, projected);
+    for (const { partitionId, page, at, from, written } of records) {
+      const reached = page[at]?.partitionSequence ?? from;
+      if (reached > written) cursor[partitionId] = reached.toString();
     }
-  for (const partition of partitions) {
-    // The cursor moves by position: a page may be short, or empty, where an undo took events back.
-    const head = await ports.events.partitionHead(partitionScope(partition.partitionId));
-    // A partition already read to its head costs no page.
-    for (let from = next(partition.partitionId); from <= head; ) {
-      if (pages <= 0) return { events, changed, cursor, done: false };
-      const to = from + REBUILD_PAGE - 1n < head ? from + REBUILD_PAGE - 1n : head;
-      const read = await page(partition.partitionId, from, to);
-      events += read.length;
-      const batch = projectWorldEvents(read, entities);
-      if (!isEmptyGraphBatch(batch)) changed += await ports.store.project(graphScope, batch);
-      pages -= 1;
-      from = to + 1n;
-      cursor[partition.partitionId] = from.toString();
+    batch = [];
+  };
+  for (;;) {
+    let first: { readonly record: PlaceRecord; readonly event: StoredEvent } | undefined;
+    let blocked: typeof first;
+    for (const record of records) if (unread(record)) await fill(record);
+    // The run has read its pages, and the next event may be in one it has not.
+    if (records.some(unread)) break;
+    for (const record of records) {
+      const event = record.page[record.at];
+      if (event === undefined) continue;
+      if (waits(event)) blocked ??= { record, event };
+      else if (first === undefined || event.simulationTime < first.event.simulationTime)
+        first = { record, event };
     }
+    // A cause hidden from this reader is not waited for.
+    const chosen = first ?? blocked;
+    if (chosen === undefined) break;
+    const { record, event } = chosen;
+    const writes = event.partitionSequence >= record.written;
+    record.at += 1;
+    if (
+      records.length > 1 &&
+      (answersAnotherPlace(event.commandId) ||
+        (PLACE_MESSAGE_EVENTS as readonly string[]).includes(event.type))
+    )
+      heard.add(event.eventId);
+    const projected = graphEvent(event);
+    if (!writes) {
+      if (projected) projectWorldEvents([projected], entities);
+      continue;
+    }
+    if (projected) batch.push(projected);
+    if (batch.length === Number(REBUILD_PAGE)) await write();
   }
+  await write();
+  if (records.some(unread)) return { events, changed, cursor, done: false };
+  for (const { partitionId, from } of records) cursor[partitionId] ??= from.toString();
   return { events, changed, cursor, done: true };
+}
+
+/** A public kernel event as the projection reads it. */
+function graphEvent(event: StoredEvent): WorldGraphEvent | undefined {
+  if (event.privacyClass !== "public_scene" || event.type === WORLD_GENESIS_CREATED)
+    return undefined;
+  const kernel = (event.payload as { kernelEvent?: unknown } | null)?.kernelEvent;
+  if (kernel === undefined) return undefined;
+  const decoded = plainValue(decodeCanonicalNode(kernel as never)) as Rec;
+  return {
+    eventId: event.eventId,
+    type: event.type,
+    simulationTime: BigInt(event.simulationTime),
+    payload: decoded.payload,
+  };
 }

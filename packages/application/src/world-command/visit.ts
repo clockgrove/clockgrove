@@ -1,11 +1,12 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
-import type {
-  CommandWorld,
-  VisitorIdentity,
-  WorldBehaviorPack,
-  WorldState,
+import {
+  type CommandWorld,
+  placeOfSpace,
+  type VisitorIdentity,
+  visitorKey,
+  type WorldBehaviorPack,
+  type WorldState,
 } from "@clockgrove/domain";
-import { visitorKey } from "@clockgrove/domain";
 import {
   type PlaceSeeds,
   returnBody,
@@ -197,6 +198,16 @@ export function runVisit(
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
+  const { spaceId } = decided;
+  // Only characters and things cross between places so far; a player stays in the place they entered.
+  if (state.place && placeOfSpace(behavior.policy, spaceId)?.placeId !== state.place.placeId)
+    return {
+      ...refused({
+        code: "other-place",
+        reason: "That way leads out of this place, and you cannot go there yet.",
+      }),
+      visitorDenial: "policy-denied",
+    };
   /** Whether the act undid an offer, which ends with it: both are told of that. */
   let ended = false;
   // Who goes after the visitor, and an offer that ends, are of the act too: the state its events left

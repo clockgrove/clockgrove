@@ -103,7 +103,7 @@ equal outcomes.
 ## Portals (graph 3)
 
 An object with the [`clockgrove.portal` component](../../domain/docs/component-catalog.md#portal-component-rw-0104)
-links two places within one partition, each an anchor or region. Its graph is independent of containment,
+links two spots within one [place](../../../docs/protocols/places.md), each an anchor or region. Its graph is independent of containment,
 regions and anchor edges.
 
 **Routing.** Each endpoint represents its anchor or all graph anchors inside its region.
