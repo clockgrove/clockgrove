@@ -35,6 +35,11 @@ function clock(
     );
     expect(result.value).not.toHaveProperty("refusal");
     expect(result.outcome).toBe("committed");
+    expect(
+      result.events.some(
+        (event) => event.type === "VisitorSpeech" || event.type === "visitor.standing",
+      ),
+    ).toBe(false);
   };
 }
 
@@ -45,11 +50,17 @@ it("follows, searches and waits only while allowed, and records what roused the 
     const bo = {
       principalId: decodeOpaqueId("bo", "PrincipalId"),
       worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
-      personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
+      personaId: decodeOpaqueId("bo-persona", "WorldPersonaId"),
     };
-    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','bo');
+    const twin = {
+      principalId: decodeOpaqueId("twin", "PrincipalId"),
+      worldMembershipId: decodeOpaqueId("twin-member", "WorldMembershipId"),
+      personaId: identity.personaId,
+    };
+    for (const player of [bo, twin])
+      await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${player.principalId}');
  INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
- SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','reader-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+ SELECT tenant_id,world_id,timeline_id,space_id,'${player.principalId}','${player.worldMembershipId}','${player.personaId}',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
     const stand = async (key: string, instruction: object) => {
       expect((await submit(key, { instruction }, null, identity, "visitor.stand")).outcome).toBe(
         "committed",
@@ -65,18 +76,19 @@ it("follows, searches and waits only while allowed, and records what roused the 
       );
     await submit("join");
     await stand("watch", { kind: "wait", perception: "arrival" });
-    const arrival = await submit("bo-here", undefined, null, bo);
+    const arrival = await submit("twin-here", undefined, null, twin);
     expect(arrival.events.map((event) => event.type)).toEqual(["VisitorTransition"]);
     expect(
       JSON.parse(
         await sql(
-          "SELECT result->'events' FROM clockgrove.command_receipts WHERE command_id='bo-here'",
+          "SELECT result->'events' FROM clockgrove.command_receipts WHERE command_id='twin-here'",
         ),
       ),
     ).toMatchObject([{ type: "VisitorTransition" }]);
     expect(await facts()).toEqual([
       ["visitor.standing", "reader", "watch:event:0", null, "Someone arrived."],
     ]);
+    await submit("bo-here", undefined, null, bo);
     const follow = { kind: "follow", personaId: bo.personaId };
     await withClient(fixture.environment, async (client) => {
       const place = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
