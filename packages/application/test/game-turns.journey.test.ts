@@ -171,3 +171,47 @@ it("lets players pass at the deadline while the world clock is paused", async ()
     reason: "The deadline for this round has passed.",
   });
 });
+
+it("passes when a character's fallback agreement fails its rule", async () => {
+  const world = await living((policy) => ({
+    ...policy,
+    games: [
+      {
+        id: "table",
+        name: "Table",
+        about: "Take the hammer.",
+        start: { on: "players" },
+        players: { min: 2, max: 2 },
+        turns: {
+          acts: ["game-agree"],
+          pieces: [piece],
+          leaveOnExit: false,
+          characters: [{ actorId: "beacon.pilot", fallback: "game-agree" }],
+          phases: [{ id: "orders", rule: "ordered", end: { count: 1 } }],
+        },
+        actRules: [
+          { id: "hold hammer", act: "game-agree", when: { is: "player-holds", thing: piece } },
+        ],
+        endings: [
+          {
+            id: "tower",
+            name: "Top",
+            how: "Climb.",
+            says: "Done.",
+            when: { is: "player-in", space: "beacon.tower" },
+            result: "win",
+          },
+        ],
+      },
+    ],
+  }));
+  await world.join("ada");
+  const start = await world.act("ada", "visitor.commons", {
+    action: { kind: "game-start", game: "table" },
+  });
+  expect(start.refusal).toBeUndefined();
+  expect((await world.act("ada", "visitor.commons", pass)).refusal).toBeUndefined();
+  const open = world.state().games!.open[0]!;
+  expect(open.players[1]).toMatchObject({ personaId: "beacon.pilot", agrees: false });
+  expect(open.turn?.seats).toEqual([]);
+});

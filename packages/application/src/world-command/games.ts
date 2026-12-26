@@ -260,6 +260,7 @@ export function withGames(
     found.games,
     {
       time,
+      ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(choices && { chooseCharacter: choices.chooseCharacter }),
       ...(gameMoves && { moves: gameMoves }),
       ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),

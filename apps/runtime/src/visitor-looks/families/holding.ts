@@ -16,11 +16,18 @@ declare module "../family.js" {
 export const holdingLookFamily: LookFamily<"holding"> = {
   id: "holding",
   // Never which pieces: only the look's own list, where each is marked `private`, names them.
-  acts({ authorization: { principalId }, state, visitor }) {
+  acts({ authorization: { principalId }, state, visitor, installed }) {
     const you = { ...visitor, principalId };
-    return state.privateHoldings?.some((deck) => handIn(deck, you)?.pieces.length)
-      ? actsOf("show", "pass", "play-piece")
-      : [];
+    const own = state.privateHoldings?.filter((deck) => handIn(deck, you)) ?? [];
+    const table = (deck: (typeof own)[number]) =>
+      installed.policy.holdings?.some((one) => one.id === deck.holding && one.piles);
+    const full = own.filter((deck) => handIn(deck, you)?.pieces.length);
+    return [
+      ...(full.length ? actsOf("show", "pass") : []),
+      ...(full.some((deck) => !table(deck)) ? actsOf("play-piece") : []),
+      ...(own.some(table) ? actsOf("draw-card") : []),
+      ...(full.some(table) ? actsOf("lay") : []),
+    ];
   },
   looks: [
     {
