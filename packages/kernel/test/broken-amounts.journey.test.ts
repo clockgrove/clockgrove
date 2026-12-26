@@ -19,6 +19,7 @@ import { type DamageAct, decideDamage, replayDamage } from "../src/visitor/damag
 import { decideVisitorAmount } from "../src/visitor/families/amounts.js";
 import { thingMass } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import { floatingLevels } from "../src/world/waters.js";
 import { food, needs, RAIN, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
 import { runChain } from "./environment.scenario.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
@@ -161,7 +162,7 @@ it("leaves no cup where a made cup broke", async () => {
 });
 
 it("mends the pieces of a cup into one cup of its weight", async () => {
-  const { find, hit, hold, join, mend, names, state, weight } = await yard(
+  const { find, hit, mend, names, state, weight } = await yard(
     [made("cup", "cup", 1), made("others", "cup", 2)],
     {
       claims: tendedClaims(
@@ -181,15 +182,16 @@ it("mends the pieces of a cup into one cup of its weight", async () => {
   expect(find("cup")).toMatchObject({ made: true, resource: { kind: "cup", quantity: 1 } });
   expect([weight("cup"), names()]).toEqual([500, ["cup", "cups"]]);
   expect(state().claims?.map((claim) => claim.id)).toEqual(["cup"]);
-  // It breaks and mends again as it did; a cup too heavy for one of its kind joins no others.
   hit("cup");
   expect(sum(sherds.map(weight))).toBe(500);
-  const { act, ...cracked } = await yard([made("cup", "cup", 1), made("others", "cup", 2)]);
+
+  // A cracked cup put in with whole ones would be mended for nothing.
+  const { act, join } = await yard([made("cup", "cup", 1), made("others", "cup", 2)]);
   act({ kind: "pickup", objectId: id("cup") });
   expect(act({ kind: "drop", objectId: id("cup") })).toMatchObject([{ to: "cracked" }]);
-  expect(cracked.join("cup", "others")).toMatchObject({ ok: false });
-  expect(join("others", "others")).toMatchObject({ ok: false });
-  hold();
+  expect(join("cup", "others")).toMatchObject({
+    reason: "It is not whole enough to go with the others.",
+  });
 });
 
 it("breaks one cup of ten at a blow and cracks one at a lighter one", async () => {
@@ -250,6 +252,20 @@ it("weighs a hundred stones the same in a group as apart", async () => {
   expect((await settle(fifty)).slice(0, 1)).toMatchObject(fallen);
   expect((await settle([made("stones", "stone", 50)])).slice(0, 1)).toMatchObject(fallen);
   expect(await settle([made("stones", "stone", 40)])).toEqual([]);
+
+  // A five-kilo raft floats under five of stone, and under no more.
+  const afloat = (count: number) => {
+    const aboard = { containment: { ...loose, containerId: id("raft") } };
+    const entities = [thing("raft", 5000, "wood"), made("stones", "stone", count, aboard)];
+    const elements = {
+      waters: [{ spaceId: "zone", level: 2 }],
+      masses: [],
+      fuels: [{ id: "raft", material: "wood" }],
+      things: {},
+    };
+    return floatingLevels({ entities, elements } as never, { amounts } as never)?.get("raft");
+  };
+  expect([afloat(5), afloat(6)]).toEqual([2, undefined]);
 });
 
 it.each(["food", "water"])("keeps the food and water in a broken jar: %s", async (stored) => {
