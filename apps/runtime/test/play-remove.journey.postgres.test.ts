@@ -2,13 +2,15 @@
 // test-seconds: 25
 // test-claim: Only the starter can remove a player, who drops their inventory and needs a fresh invitation.
 // test-reason: The MCP answers depend on the same PostgreSQL transaction as the visitor transition.
+
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { eventClient, guestWorlds } from "./guest-shared-world.js";
 
 it("removes a player through play tools and admits them again only by fresh invitation", async ({
   onTestFinished,
 }) => {
-  const { call } = await (await guestWorlds(onTestFinished))("town", true);
+  const { call, world } = await (await guestWorlds(onTestFinished))("town", true);
   const ok = async (name: string, args: Record<string, unknown> = {}) => {
     const { error, text, value } = await call(name, args);
     expect(error, text).toBe(false);
@@ -20,11 +22,30 @@ it("removes a player through play tools and admits them again only by fresh invi
   const denied = { error: true, value: { error: "removal-refused" } };
   expect(await remove(town.token, other.personaId)).toMatchObject(denied);
   const own = await ok("play_start", { token: town.token, key: "ours", entry: "anyone" });
+  const { client } = eventClient("owner");
+  onTestFinished(() => client.close());
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", world.origin), {
+      requestInit: { headers: { authorization: `Bearer ${world.owner.credential}` } },
+    }),
+  );
+  const asOwner = async (scope: object, personId: string) => {
+    const { content } = await client.callTool({
+      name: "play_remove",
+      arguments: { version: 1, ...scope, personId },
+    });
+    return JSON.parse((content as { text: string }[])[0]!.text);
+  };
   const friend = await ok("play_join", { token: other.token, invitation: own.invitation });
   const { token, personaId } = friend;
+  expect(await asOwner(own.world, personaId)).toMatchObject({
+    ok: false,
+    code: "authorization_refused",
+  });
   const thingId = "beacon.hammer";
   const pickup = { kind: "carry", act: "pickup", thingId };
-  expect((await ok("play_act", { token, action: pickup })).outcome.status).toBe("committed");
+  const take = { token, action: pickup, key: "pick" };
+  expect((await ok("play_act", take)).outcome.status).toBe("committed");
   for (const caller of [token, token, own.token])
     expect(await remove(caller, own.personaId)).toMatchObject(denied);
   expect((await ok("play_look", { token })).look.inventory).toEqual([thingId]);
@@ -36,10 +57,15 @@ it("removes a player through play tools and admits them again only by fresh invi
     value: { removed: true },
   });
   expect(await remove(own.token, personaId)).toMatchObject(denied);
-  expect(await call("play_look", { token })).toMatchObject({
-    error: true,
-    value: { error: "player-removed", reason: "You were removed from this world." },
-  });
+  for (const result of [
+    await call("play_look", { token }),
+    await call("play_act", take),
+    await call("play_join", { token }),
+  ])
+    expect(result).toMatchObject({
+      error: true,
+      value: { error: "player-removed", reason: "You were removed from this world." },
+    });
   expect((await ok("play_act", { token: own.token, action: pickup })).outcome.status).toBe(
     "committed",
   );
@@ -47,4 +73,9 @@ it("removes a player through play tools and admits them again only by fresh invi
   expect((await call("play_join", { token, worldId: own.world.worldId })).error).toBe(true);
   const { invitation } = await ok("play_invite", { token: own.token });
   expect((await ok("play_join", { token, invitation })).personaId).toBe(personaId);
+  expect(await asOwner(world.scope, other.personaId)).toMatchObject({
+    ok: true,
+    value: { removed: true },
+  });
+  expect((await call("play_look", { token: other.token })).value.error).toBe("player-removed");
 });

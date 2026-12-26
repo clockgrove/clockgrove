@@ -57,7 +57,7 @@ Guests use `play_start`, `play_join`, `play_invite`, `play_remove` and `play_lea
 ([guest play](mcp/guest-play.md)). The first two answer with a token bound to that world,
 and every `play_*` tool then plays there. The binding is only a hint: the world lets in only someone
 who has entered it. A pass to another app leads back to the town, and `play_join` with the `worldId`
-goes in again. Signed-in callers have `world_start`, `world_enter` and `world_invite`, which take
+goes in again. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 
 ## Who is there
