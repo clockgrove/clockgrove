@@ -41,7 +41,13 @@ export interface VisitorBody extends VisitorIdentity {
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
   readonly tiredUntil?: SimTimeMs;
-  /** Null once they left the world, until they join again. */
+  /** The declaring event. Only an out-of-play body needs its room saved for return. */
+  readonly steppedOut?: {
+    readonly cause: EventId;
+    readonly mode: "live" | "out" | "follow";
+    readonly returnTo?: SpaceId;
+  };
+  /** Null while out of play or once they left the world, until they join again. */
   readonly spaceId: SpaceId | null;
   /** The event that last placed them, or said they left; the journal is asked by it whether they may still visit. */
   readonly placedBy: EventId;
@@ -94,6 +100,13 @@ const visitorBodySchema = z.strictObject({
   personaId: id,
   spaceId: id.nullable(),
   placedBy: id,
+  steppedOut: z
+    .strictObject({
+      cause: id,
+      mode: z.enum(["live", "out", "follow"]),
+      returnTo: id.optional(),
+    })
+    .optional(),
   standing: standingAct.optional(),
   turn: z.number().int().positive(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
@@ -107,7 +120,13 @@ export const visitorKey = (visitor: VisitorIdentity): string =>
   JSON.stringify([visitor.principalId, visitor.worldMembershipId, visitor.personaId]);
 
 export function validateVisitorBody(body: VisitorBody): void {
-  if (!visitorBodySchema.safeParse(body).success)
+  if (
+    !visitorBodySchema.safeParse(body).success ||
+    (body.steppedOut &&
+      (body.steppedOut.mode === "out"
+        ? !body.steppedOut.returnTo || body.spaceId !== null || body.standing !== undefined
+        : body.steppedOut.returnTo !== undefined || body.spaceId === null))
+  )
     throw new DomainValidationError("state.visitors", "invalid visitor");
 }
 
