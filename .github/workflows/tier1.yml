@@ -18,13 +18,20 @@ permissions:
 
 jobs:
   # Tier 1 (issue 726): the real-stack journeys, after each merge to main and never on a pull
-  # request, so it blocks no merge. 10 minutes is its total budget; a file over 60 s fails the run
-  # and names the file (scripts/test-file-limit.mjs).
+  # request, so it blocks no merge. It runs as three shares side by side, dealt by each file's
+  # `test-seconds` (owner decision, 2026-12-25, issue 2371); 10 minutes is each share's budget, and a
+  # file over 60 s is reported by name (scripts/test-file-limit.mjs).
   tier1:
+    name: tier1 (${{ matrix.share }}/3)
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3]
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 20
     env:
       TURBO_FORCE: "true"
+      CLOCKGROVE_TEST_TIMINGS_LANE: share-${{ matrix.share }}
     steps:
       # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).
       - name: Record runner facts
@@ -53,13 +60,13 @@ jobs:
 
       - name: Run tier 1
         timeout-minutes: 10
-        run: pnpm run test:tier1
+        run: pnpm run test:tier1 --share=${{ matrix.share }}/3
 
       - name: Preserve structured test results and toolchain versions
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tier1-evidence-${{ github.run_attempt }}
+          name: tier1-evidence-${{ github.run_attempt }}-${{ matrix.share }}
           path: |
             .tier1-evidence/*.json
             packages/*/.tier1-evidence/*.json
@@ -75,11 +82,11 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-timings-tier1-${{ github.run_id }}-${{ github.run_attempt }}
+          name: test-timings-tier1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
           path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
           if-no-files-found: error
 
-  # A red tier 1 opens one P0 issue, or comments on the open one, as soon as the run fails.
+  # A red tier 1 opens one P0 issue, or comments on the open one, once every share has ended.
   tier1-report:
     needs: tier1
     if: ${{ failure() }}
