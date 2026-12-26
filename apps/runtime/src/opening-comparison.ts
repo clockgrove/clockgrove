@@ -9,6 +9,8 @@ interface Outcome {
 interface Alternative extends Outcome {
   id: string;
   hash: string;
+  skipRule: string;
+  occurrence: number;
   firstDifference: {
     index: number;
     simulationTime: bigint;
@@ -73,11 +75,13 @@ export function openingComparison(
   }
   return {
     actual: outcome(record),
-    alternatives: record.alternatives?.map((choice) => {
+    alternatives: (record.alternatives ?? []).map((choice) => {
       const { id, hash, firstDifference } = choice;
       return {
         id,
         hash,
+        skipRule: choice.skipRule,
+        occurrence: choice.occurrence,
         unchanged: firstDifference === null,
         firstDifference: firstDifference && {
           ...firstDifference,

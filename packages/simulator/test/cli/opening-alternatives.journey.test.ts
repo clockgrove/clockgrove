@@ -53,7 +53,10 @@ it("reruns one omitted strike and an unchanged alternative", async () => {
     const loaded = await loadPack(pack);
     await checkSeedGenesis(loaded, await checkValidateAndBuild(loaded));
     quiet.firstDifference.simulationTime = 5001n;
-    await writeFile(path, canonicalBytes(decoded.value));
+    // Even a newly checksummed file must agree with the independently replayed opening.
+    const { checksum: _checksum, ...body } = decoded.value as Record<string, unknown>;
+    const checksum = createHash("sha256").update(canonicalBytes(body)).digest("hex");
+    await writeFile(path, canonicalBytes({ ...body, checksum }));
     await expect(checkExternalPack(pack)).rejects.toThrow("opening-run.json");
     manifest.openingRun.alternatives = [{ ...choice, secondChange: choice }];
     await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));

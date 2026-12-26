@@ -109,6 +109,8 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
   const [quiet, later] = opening.alternatives;
   expect(quiet).toMatchObject({
     id: "hall.quiet",
+    skipRule: "mirror-room.strike",
+    occurrence: 1,
     firstDifference: { simulationTime: "5000", actual: "resource.transferred" },
   });
   expect(later).toMatchObject({
@@ -124,6 +126,7 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
     expect(side.entities).toContainEqual(
       expect.objectContaining({
         objectId: "mirror-room.clock",
+        spaceId: "mirror-room.chamber",
         resource: { kind: "water", quantity },
       }),
     );

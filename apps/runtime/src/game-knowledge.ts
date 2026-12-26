@@ -184,14 +184,14 @@ export async function withGameKnowledge(read: SightedRead, games: Games) {
       const knowledge = accounts.get(game.id);
       if (!knowledge) return game;
       if (!opening) return { ...game, knowledge };
-      const lines = opening.alternatives?.map(({ id, firstDifference }) =>
+      const lines = opening.alternatives.map(({ id, firstDifference }) =>
         firstDifference
           ? `${id} first differs at ${firstDifference.simulationTime} ms.`
           : `${id} changes nothing.`,
       );
       return {
         ...game,
-        knowledge: { ...knowledge, opening, words: [knowledge.words, ...(lines ?? [])].join("\n") },
+        knowledge: { ...knowledge, opening, words: [knowledge.words, ...lines].join("\n") },
       };
     }),
   };
