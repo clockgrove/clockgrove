@@ -13,7 +13,7 @@ export async function withBoundaryRun(root, check, { onParse, onScan } = {}) {
   const trees = new Map();
   const scans = [];
   try {
-    return await active.run({ root, trees, scans, onParse, onScan }, check);
+    return await active.run({ root, trees, scans, onParse, onScan }, check, () => trees.clear());
   } finally {
     // A library may keep async resources alive after the last check.
     trees.clear();

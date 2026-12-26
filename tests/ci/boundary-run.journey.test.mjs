@@ -19,6 +19,16 @@ it("shares parses across clock and Cloudflare checks and scans only identical re
   await withBoundaryRun(
     root,
     async () => {
+      // Each check is the first reader of one file, so bypassing the
+      // shared parser in either one fails the intermediate count.
+      const [second, text] = files[1];
+      const refuseProvider = (file, source) => {
+        assert.throws(() => assertCloudflareBoundary(source, file), {
+          message: `${file}: Cloudflare structural type DurableObjectState is confined to adapters`,
+        });
+      };
+      refuseProvider(second, text);
+      assert.deepEqual(parsed, [path.resolve(root, second)]);
       assert.deepEqual(
         runtimeClockProblems(files),
         files.map(
@@ -26,15 +36,10 @@ it("shares parses across clock and Cloudflare checks and scans only identical re
             `${file}:1: reads the wall clock directly; use apps/runtime/src/clock.ts (issue 625)`,
         ),
       );
-      for (const [file, source] of files) {
-        assert.throws(() => assertCloudflareBoundary(source, file), {
-          message: `${file}: Cloudflare structural type DurableObjectState is confined to adapters`,
-        });
-      }
-      assert.deepEqual(
-        parsed,
-        files.map(([file]) => path.resolve(root, file)),
-      );
+      const expected = files.map(([file]) => path.resolve(root, file)).reverse();
+      assert.deepEqual(parsed, expected);
+      for (const [file, source] of files) refuseProvider(file, source);
+      assert.deepEqual(parsed, expected);
       const [file] = files[0];
       assert.deepEqual(runtimeClockProblems([[file, "const ok = true;"]]), []);
       assert.equal(parsed.length, 3);

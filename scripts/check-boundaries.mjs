@@ -1245,7 +1245,7 @@ function assertProvenanceInventoryFixturesAreRejected() {
 }
 
 process.chdir(repositoryRoot);
-await withBoundaryRun(repositoryRoot, async () => {
+await withBoundaryRun(repositoryRoot, async (releaseTrees) => {
   await assertRandomAdapterBoundaries();
   await assertCompilerResolution();
   await checkDependencyPolicy(repositoryRoot);
@@ -1291,6 +1291,8 @@ await withBoundaryRun(repositoryRoot, async () => {
   await assertAuthenticationBoundaries();
   await assertDurableAuthorityComposition();
   await assertCapabilityBoundaries();
+  // Only dependency graphs and independent type-checking programs follow.
+  releaseTrees();
   await assertNoFactoryDependencies();
   await assertForbiddenFixtureIsRejected();
   await assertPurePackageNegativeFixturesAreRejected();

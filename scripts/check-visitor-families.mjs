@@ -840,10 +840,14 @@ export async function checkVisitorFamilies(root) {
       files.set(file, await readFile(absolute, "utf8"));
     }
   files.set(owner, await readFile(path.join(root, owner), "utf8"));
-  const problems = visitorFamilyProblems(files);
-  assert.deepEqual(problems, [], problems.join("\n"));
-  assertFixturesAreRejected(files);
-  assertSharedPlayFixturesAreRejected(files);
+  try {
+    const problems = visitorFamilyProblems(files);
+    assert.deepEqual(problems, [], problems.join("\n"));
+    assertFixturesAreRejected(files);
+    assertSharedPlayFixturesAreRejected(files);
+  } finally {
+    kept.clear();
+  }
   const counts = places.map(
     ({ root: place }) =>
       `${[...files.keys()].filter((file) => file.startsWith(`${place}/families/`)).length} in ${place}`,
