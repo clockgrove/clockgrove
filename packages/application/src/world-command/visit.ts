@@ -152,8 +152,8 @@ export function runVisit(
           command: { ...asked.command, expected: { partitionRevision: state.revision } },
         }
       : asked;
-  const departing = !standing && locked.departing;
-  const player = departing || actingPlayer(request);
+  const departing = standing ? undefined : locked.departing;
+  const player = departing ?? actingPlayer(request);
   // The authority decision belongs to the caller. The transition and every drop
   // belong to the departing body, as with a response to a standing instruction.
   if (departing) {

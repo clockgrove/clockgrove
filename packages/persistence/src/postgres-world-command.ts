@@ -750,11 +750,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             const departing = visiting.players?.find(
               (p) => p.principalId === removing && p.personaId === this.removePlayer,
             );
-            if (!departing) throw new AuthorizationRefusedError("player not present");
+            // A voluntary leave ends presence only. An absent member still holds
+            // a right to return, but there is no second transition to record.
             visiting = {
               ...visiting,
-              departing,
-              visitorAnchor: departing.steppedOut?.returnTo ?? departing.spaceId,
+              departing: departing ?? null,
+              visitorAnchor: departing?.steppedOut?.returnTo ?? departing?.spaceId ?? null,
             };
           }
           const stepStarted = Date.now();

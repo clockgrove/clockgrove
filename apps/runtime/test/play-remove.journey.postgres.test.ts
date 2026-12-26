@@ -73,6 +73,9 @@ it("removes a player through play tools and admits them again only by fresh invi
   expect((await call("play_join", { token, worldId: own.world.worldId })).error).toBe(true);
   const { invitation } = await ok("play_invite", { token: own.token });
   expect((await ok("play_join", { token, invitation })).personaId).toBe(personaId);
+  await ok("play_leave", { token });
+  expect((await ok("play_remove", { token: own.token, personId: personaId })).removed).toBe(true);
+  expect((await call("play_join", { token })).value.error).toBe("player-removed");
   expect(await asOwner(world.scope, other.personaId)).toMatchObject({
     ok: true,
     value: { removed: true },
