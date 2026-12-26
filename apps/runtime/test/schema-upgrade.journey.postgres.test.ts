@@ -158,7 +158,9 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     const added = tables(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu);
     const widened = tables(/^ALTER TABLE (clockgrove\w*\.\w+) ADD COLUMN/gmu);
     // This Worker cannot play without a table that its own upgrade adds. The world is then played on
-    // this checkout's schema, and every row the older schema has a table for is copied into it.
+    // this checkout's schema, and every row the older schema has a table for is copied into it, but
+    // those of the tables that each schema fills itself.
+    const filled = ["clockgrove.cognitive_event_types", "clockgrove.event_type_uses"];
     const { ids, before } = await (added.length === 0
       ? provision(fixture)
       : database.withDisposableDatabase(async (played: LocalDatabaseFixture) => {
@@ -182,7 +184,7 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
             [
               "--data-only",
               "--exclude-schema=clockgrove_release",
-              ...[...added, ...empty].map((table) => `--exclude-table=${table}`),
+              ...[...added, ...empty, ...filled].map((table) => `--exclude-table=${table}`),
             ],
             { env: played.environment },
           );
