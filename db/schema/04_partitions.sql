@@ -72,12 +72,14 @@ $$;
 -- Fences the named partitions' physical state in begin_command's lock order: heads, then states.
 -- A transaction that locked a state first and later key-shares its head (any insert whose foreign
 -- key names the partition, such as a session or an artifact) deadlocks a command that holds that
--- head FOR UPDATE and waits on the state.
+-- head FOR UPDATE and waits on the state. The world's undo lock comes before both,
+-- as an undo takes it: what the caller goes on to write needs it too.
 CREATE FUNCTION clockgrove.lock_partition_states(t text, w text, tl text, partitions text[]) RETURNS SETOF text
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
 BEGIN
+  PERFORM clockgrove.hold_line(t, tl);
   PERFORM 1 FROM clockgrove.timeline_partitions AS head
    WHERE head.tenant_id = t AND head.world_id = w AND head.timeline_id = tl
      AND head.partition_id = ANY (partitions)

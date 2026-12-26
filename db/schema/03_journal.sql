@@ -549,6 +549,8 @@ BEGIN
     RAISE EXCEPTION 'journal route not found' USING ERRCODE = 'CG005';
   END IF;
 
+  -- The world's lock comes before every other, so that an undo and its writers never wait in a circle.
+  PERFORM clockgrove.lock_undo_line(v_tenant, v_timeline, p_command_bytes);
   -- Create/wait for and lock the receipt; compare exact bytes. A decided command returns its stored
   -- outcome without recording another decision.
   INSERT INTO clockgrove.command_receipts (
@@ -856,6 +858,8 @@ BEGIN
           set_config('application_name',
             coalesce(p_acts#>>'{0,correlationId}', current_setting('application_name')), true);
   PERFORM clockgrove.install_place_caller(p_writes#>ARRAY['callers', p_acts#>>'{0,by}']);
+  -- As `begin_command`: before any other lock. An undo is never in a batch.
+  PERFORM clockgrove.hold_line(v_tenant, v_timeline);
   SELECT head.head_sequence, head.routing_epoch INTO v_head, v_epoch
     FROM clockgrove.timeline_partitions AS head
    WHERE head.tenant_id = v_tenant AND head.timeline_id = v_timeline AND head.partition_id = v_partition

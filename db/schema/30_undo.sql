@@ -186,6 +186,27 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_stores() FROM PUBLIC;
 
+-- Every writer of a world that can go back locks its line before anything else: shared, or whole for an
+-- act that asks about undo, whose bytes are `said`. Nobody goes from the one to the other, or two undos
+-- would wait for each other. Answers the line, and nothing for a world without one. An undo that a
+-- divided world refuses waits for nobody.
+CREATE FUNCTION clockgrove.lock_undo_line(t text, tl text, said bytea) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  key bigint := hashtextextended('undo/' || t || '/' || tl, 2172);
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE
+    OR NOT EXISTS (SELECT FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl)) THEN RETURN NULL; END IF;
+  IF convert_from(said, 'UTF8') NOT LIKE '%["action",["record",[["kind",["string","undo%' THEN
+    PERFORM pg_advisory_xact_lock_shared(key);
+  ELSIF NOT clockgrove.undo_is_divided(t, tl) THEN
+    PERFORM pg_advisory_xact_lock(key);
+  END IF;
+  RETURN (SELECT l.line FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (t, tl));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.lock_undo_line(text,text,bytea) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.lock_undo_line(text,text,bytea) TO clockgrove_runtime;
+
 -- Keeps what each changed row held, for a world that can go back. A town has no line, and pays the
 -- one look for it. The shared lock holds an undo until this transaction has ended.
 CREATE FUNCTION clockgrove.record_undo_images() RETURNS trigger

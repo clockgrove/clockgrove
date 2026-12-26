@@ -81,6 +81,14 @@ export async function conversationTakenBack(
   return (rows[0] as { readonly gone: boolean }).gone;
 }
 
+/** Holds off any undo until the caller's transaction ends. Ask before it locks a row, as an undo does. */
+export async function holdLine(
+  client: PostgreSqlClient,
+  key: Pick<ConversationKey, "tenantId" | "timelineId">,
+): Promise<void> {
+  await client.query("SELECT clockgrove.hold_line($1, $2)", [key.tenantId, key.timelineId]);
+}
+
 /**
  * Refuses what a conversation that an undo closed still asks for, and holds off any undo until the caller's
  * transaction ends. Ask in the transaction that writes, before it locks a row: an undo takes this lock first.
@@ -89,7 +97,7 @@ export async function holdConversationInPlay(
   client: PostgreSqlClient,
   key: ConversationKey,
 ): Promise<void> {
-  await client.query("SELECT clockgrove.hold_line($1, $2)", [key.tenantId, key.timelineId]);
+  await holdLine(client, key);
   if (await conversationTakenBack(client, key))
     throw new ConversationRefusedError("conversation_not_active");
 }
