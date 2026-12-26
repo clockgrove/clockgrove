@@ -10,7 +10,7 @@ defineGuestTool({
       "gazette",
       {
         description:
-          "The world's paper for a finished in-world day: the paper's name and masthead, the day, and its lead items in ranked order from that day's public feed, each with text, eventIds and names for the people and places in it. Write short headlines and stories from these items only, in the world's narrator style, and add no fact. Pass an item's eventIds with this day to the why tools (why, shared_open). A day that has not finished is refused with a reason.",
+          "The world's paper for a finished in-world day: the paper's name and masthead, the day, and its lead items in ranked order from that day's public feed, each with text, eventIds and names for the people and places in it. Write short headlines and stories from these items only, in the world's narrator style, and add no fact. Pass an item's eventIds with this day to play_why. A day that has not finished is refused with a reason.",
         annotations: { readOnlyHint: true },
         inputSchema: fromJsonSchema(object({ day: paperDay })),
       },

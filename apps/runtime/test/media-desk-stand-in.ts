@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
 import { exportJWK, generateKeyPair, type JWK, jwtVerify, SignJWT } from "jose";
+import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
 
 const pair = async () => {
   const { publicKey, privateKey } = await generateKeyPair("EdDSA", { extractable: true });
@@ -17,7 +19,8 @@ export const PERSONAL_TEXT =
  * request the world signed, once, refuses one that says `personal` and passes any other with
  * `words`, keeps its answer for that world and sender, erases a file only for the sender whose file
  * it is, and sends a file it still has on its world's signed request, taken once (`asked` keeps what
- * each held). `intakes` holds every file that began to reach it, whoever sent it. The desk's own
+ * each held). `intakes` holds every file that began to reach it, whoever sent it. It draws the place
+ * of an answer the client SDK reads, for a pass that names pictures (`drawn`). The desk's own
  * checks are proved in apps/media-desk/test.
  */
 export async function standInDesk(words: () => string) {
@@ -33,6 +36,7 @@ export async function standInDesk(words: () => string) {
       .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/u, "$1-$2-$3-$4-$5");
   const erased: string[] = [];
   const asked: Record<string, unknown>[] = [];
+  const drawn: { owner: string; answer: ReturnType<typeof decodePrivateGameAnswer> }[] = [];
   const state = {
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
@@ -83,6 +87,15 @@ export async function standInDesk(words: () => string) {
           "content-length": file.bytes.length,
         });
         return response.end(file.bytes);
+      }
+      if (request.url === "/pictures") {
+        const { owner, media } = (await signed("media-pass+jwt")) as Record<string, unknown>;
+        if (!String(media).split(" ").includes("picture")) throw new Error("not in the pass");
+        const body = (await json(request)) as { answer: unknown };
+        const seen = decodePrivateGameAnswer(body.answer);
+        drawn.push({ owner: String(owner), answer: seen });
+        const alt = seen.look.ok ? `You are in ${seen.look.name}.` : "";
+        return answer(200, { type: "image/svg+xml", svg: "<svg/>", alt });
       }
       if (request.url === "/erase") {
         const { owner, item } = (await signed("media-erase+jwt")) as Record<string, unknown>;
@@ -135,6 +148,7 @@ export async function standInDesk(words: () => string) {
     answers,
     erased,
     asked,
+    drawn,
     intakes,
     receipt,
     settings: {

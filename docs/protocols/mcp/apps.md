@@ -17,7 +17,7 @@ An app is an npm package that holds one HTML file and says so in its `package.js
     "title": "Photo picker",
     "description": "Picks a photo to bring into the world.",
     "html": "dist/app.html",
-    "tools": ["shared_media", "game_media"],
+    "tools": ["play_media"],
     "csp": { "connectDomains": ["https://uploads.example.com"] },
     "permissions": { "camera": {} }
   }

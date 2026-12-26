@@ -12,16 +12,12 @@ import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
 import type { GuestLook } from "./family.js";
-import {
-  guestCommands,
-  guestFamilies,
-  guestOpening,
-  inOrder,
-  namedParts,
-} from "./listed-families.js";
+import { guestCommands, guestOpening, inOrder, namedParts } from "./listed-families.js";
+import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
 import { placeActions } from "./place-actions.js";
+import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,
@@ -34,14 +30,11 @@ import {
   message,
   object,
   presents,
+  turnMedia,
 } from "./schema.js";
+import { visitorTurn } from "./turn-content.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
-const lookActions = inOrder(
-  guestFamilies.flatMap(({ id, look }) =>
-    (look?.actions ?? []).map((actions) => [id, actions] as const),
-  ),
-);
 
 /** What a shared look answers. */
 type SharedLook = GuestLook & { readonly actions: readonly Fields[] };
@@ -277,9 +270,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     });
     return {
       ...(Object.fromEntries(shown) as unknown as GuestLook),
-      actions: lookActions
-        .filter(([, { watching }]) => watching || seen.watching !== true)
-        .flatMap(([, { actions }]) => actions(seen)),
+      actions: lookActs(seen),
     };
   }
 
@@ -332,7 +323,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       status: "pending",
       code,
       reason:
-        "The world has not answered whether this happened. Pass retry to shared_retry to ask again; repeating the action could do it twice.",
+        "The world has not answered whether this happened. Pass this retry back to ask again; repeating the action could do it twice.",
       // Every retry follows an attempt that may have committed; the token says so.
       retry: await new SignJWT({ bytes, listener, uncertain: true })
         .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
@@ -761,35 +752,80 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
    * answered with the `media` the player's app may open. Asked anew on every repeat, never kept.
    */
   readonly opens?: boolean;
+  /** Takes `turnMedia`: the answer ends with a picture or sound clip of the turn, or their words. */
+  readonly turns?: boolean;
   /** Takes an optional `key` that makes repeating the same action answer as the first did. */
   readonly keyed?: boolean;
   /** Only the player's app is offered the tool, never the model. */
   readonly appOnly?: boolean;
+  /** `play_act` takes it as the act of its name; by default each `keyed` `shared_*` tool. */
+  readonly act?: boolean;
+  /**
+   * Adds what every answer of the tool says, once it is known; asked anew on every repeat. `fresh`:
+   * this call made the answer, so its look is of now; a repeat's is as old as the first answer.
+   */
+  readonly tell?: (
+    shared: SharedPlay,
+    token: string,
+    result: Fields,
+    fresh: boolean,
+  ) => Promise<Fields>;
+  /** Optional fields only a program that plays for guests is offered. */
+  readonly programProperties?: Record<string, JsonSchemaType>;
 }): GuestTool {
-  const { name, run, readOnly = false, commands = [], keyed = false, opens = false } = spec;
+  const {
+    name,
+    run,
+    readOnly = false,
+    commands = [],
+    keyed = false,
+    opens = false,
+    turns = false,
+  } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
-  const extra = { ...(opens && { presents }), ...(keyed && { key }) };
+  const extra = {
+    ...((opens || turns) && { presents }),
+    ...(turns && { turnMedia }),
+    ...(keyed && { key }),
+  };
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
+  keepRun(name, run as Run);
+  if (spec.act ?? (keyed && name.startsWith("shared_")))
+    definePlayedAct(name.slice("shared_".length), {
+      description: spec.description.replace(after, ""),
+      properties: spec.properties,
+      optional: spec.optional ?? [],
+      run: run as Run,
+    });
+  /** What the tool does, and whether this call made the answer or repeats one kept by its key. */
   async function invoke(context: GuestToolContext, given: Fields) {
     const { key: chosen, ...rest } = given;
-    return keyed && typeof chosen === "string"
-      ? await context.shared.keyed(String(rest.token), chosen, request(name, rest), (claim) =>
-          run(
-            {
-              ...context.shared,
-              act: (token, kind, payload, ticket) =>
-                context.shared.act(token, kind, payload, ticket, claim),
-              perform: (token, scope, kind, payload, listener, ticket) =>
-                context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
-            },
-            rest as Args,
-            context,
-          ),
-        )
-      : // A tool that is not `keyed` may take a `key` of its own.
-        await run(context.shared, given as Args, context);
+    // A tool that is not `keyed` may take a `key` of its own.
+    if (!keyed || typeof chosen !== "string")
+      return { answered: await run(context.shared, given as Args, context), fresh: true };
+    let made: Fields | undefined;
+    const answered = await context.shared.keyed(
+      String(rest.token),
+      chosen,
+      request(name, rest),
+      async (claim) => {
+        made = await run(
+          {
+            ...context.shared,
+            act: (token, kind, payload, ticket) =>
+              context.shared.act(token, kind, payload, ticket, claim),
+            perform: (token, scope, kind, payload, listener, ticket) =>
+              context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
+          },
+          rest as Args,
+          { ...context, key: chosen },
+        );
+        return made;
+      },
+    );
+    return { answered, fresh: answered === made };
   }
   const { token: _token, ...fields } = properties as Record<string, JsonSchemaType>;
   return defineGuestTool({
@@ -797,7 +833,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     ...(keyed &&
       !opens &&
       !spec.appOnly && {
-        step: { schema: object({ tool: kind(name), ...fields }, optional), run: invoke },
+        step: {
+          schema: object({ tool: kind(name), ...fields }, optional),
+          run: async (context, args) => (await invoke(context, args)).answered,
+        },
       }),
     register: (context) =>
       context.server.registerTool(
@@ -805,7 +844,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         {
           description,
           inputSchema: fromJsonSchema({
-            ...(object(properties) as object),
+            ...(object({
+              ...properties,
+              ...(context.program && spec.programProperties),
+            }) as object),
             required: Object.keys(properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
           annotations: { readOnlyHint: readOnly },
@@ -819,16 +861,24 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               WORLD_MCP_READ_MAX_ARGUMENT_BYTES
             )
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
-            // What the app presents decides no action, so a repeat may say it differently.
-            const { presents, ...given } = args as Record<string, unknown>;
-            const answered = await invoke(context, given);
-            const { result, shown } = opens
+            // What the app shows decides no action, so a repeat may say it differently.
+            const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            const { answered, fresh } = await invoke(context, given);
+            const { result: opened, shown } = opens
               ? await withOpened(context.shared, String(given.token), answered, presents)
               : { result: answered, shown: undefined };
+            const result = spec.tell
+              ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
+              : opened;
+            const turn = await visitorTurn(context.shared, String(given.token), result, {
+              turnMedia,
+              presents,
+            });
             return {
               content: [
                 { type: "text" as const, text: JSON.stringify(result) },
                 ...(shown ? [shown] : []),
+                ...turn,
               ],
               structuredContent: result,
             };

@@ -1,0 +1,391 @@
+// The tools that play any world (issue 2187): a town, a private world and a game in either. Each does
+// its work with the code of the shared tools before it, and says in every answer how time moves in
+// the world and what the player may do there. The older tools go with the old private-game engine.
+import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
+import { GAME_HINT_LEVELS } from "@clockgrove/domain";
+import type { JsonSchemaType } from "@modelcontextprotocol/server";
+import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { accepted } from "./accepted.js";
+import { lookActs } from "./look-acts.js";
+import { citations, paperDay } from "./paper.js";
+import { playedActs, sharedRun } from "./played-acts.js";
+import type { GuestToolContext } from "./registry.js";
+import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
+import { PLAY_FILE, SEND_PLAY } from "./send-file.js";
+import { COMMONS } from "./shared-commons.js";
+import { join } from "./shared-join.js";
+import { defineSharedTool, type SharedPlay, SharedRefusal } from "./shared-play.js";
+import { sharedRetry } from "./shared-retry.js";
+
+const HINT_ROUTE = "/v1/runtime/visitors/hint";
+const WORLD_ROUTE = "/v1/runtime/visitors/world";
+const uuid = { type: "string", pattern: "^[0-9a-f-]{36}$" } as const;
+/** How much of the past a recap tells: enough to pick up a scene, in one short answer. */
+const RECAP_ITEMS = 20;
+/** No world takes an act back yet. */
+const UNDO = false;
+
+const CATCHING_UP = "world_catching_up";
+/** What stands in for what could not be read, when the world gave no refusal. */
+const UNOBSERVED = { ok: false, error: "observation_failed" };
+
+/**
+ * What the player may do now: nothing once they left, or once a game's ending stopped the world. One
+ * whose body only stepped out sees nothing, yet their next act brings them back.
+ */
+async function openActs(
+  shared: SharedPlay,
+  token: string,
+  scope: Fields,
+  { acts, steppedOut }: Fields,
+  look?: Fields,
+) {
+  // Looking around is a tool of its own, and waiting needs no place named.
+  const open = (actions: unknown) => [
+    ...list(actions).filter((act) => act.kind !== "look" && !("placeId" in act)),
+    ...list(acts),
+  ];
+  try {
+    const { actions, over } = look ?? (await shared.lookAt(token, scope));
+    return over === undefined ? open(actions) : [];
+  } catch (error) {
+    if (shared.refusalOf(error)?.status !== 409) throw error;
+    return steppedOut === true ? open(lookActs({})) : [];
+  }
+}
+
+/**
+ * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
+ * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
+ * While the world lives through the time an act took, it takes no other act, so nothing is open.
+ * A repeat's look is as old as its first answer, so what is open now is read again.
+ */
+async function tell(
+  shared: SharedPlay,
+  token: string,
+  result: Fields,
+  fresh: boolean,
+): Promise<Fields> {
+  const { suggestions: _suggestions, ...told } = result;
+  const seen = message(result.look);
+  try {
+    const scope = await shared.authorizedScope(token);
+    const world = await shared.observe(WORLD_ROUTE, token, scope);
+    // A look would wait as long again.
+    const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
+    const act = catchingUp
+      ? []
+      : await openActs(shared, token, scope, world, fresh ? seen : undefined);
+    const { actions: _actions, ...look } = seen ?? {};
+    return { ...told, ...(seen && { look }), time: world.time, may: { act, undo: UNDO } };
+  } catch (error) {
+    // Any failure at all: an act already done must never read as a call that failed.
+    return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
+  }
+}
+
+type Spec<Args> = Parameters<typeof defineSharedTool<Args>>[0];
+const definePlayTool = <Args = Record<string, string>>(spec: Spec<Args>) =>
+  defineSharedTool<Args>({ ...spec, tell });
+
+/** The tool that now does what an older one an act's description names did, unless it is an act. */
+const NOW: Readonly<Record<string, string>> = {
+  games: "play_games",
+  look: "play_look",
+  open: "play_why",
+  plot: "play_look",
+  who_left: "play_why",
+};
+const inPlay = (description: string) =>
+  description.replaceAll(/`?shared_(\w+)`?/gu, (_, name: string) => {
+    const now = playedActs.has(name) ? name : NOW[name];
+    if (now === undefined) throw new Error(`No play tool does what shared_${name} does`);
+    return `\`${now}\``;
+  });
+
+const refuse = (reason: string) =>
+  new SharedRefusal({ ok: false, status: 422, error: "invalid_tool_input", reason });
+
+/** Only a program is offered `guest`: the guest it names, whose token it need not keep. */
+const programProperties = {
+  guest: {
+    type: "string",
+    minLength: 1,
+    maxLength: 256,
+    description:
+      "Your own name for the guest you play for, instead of token: the same name is the same guest every time, so keep the name and no token.",
+  },
+} as const;
+interface Entering {
+  readonly token?: string;
+  readonly guest?: string;
+}
+async function tokenOf({ token, guest }: Entering, { program }: GuestToolContext) {
+  if (guest === undefined || program === undefined) return token;
+  if (token !== undefined) throw refuse("Pass guest or token, not both.");
+  return String((await accepted(await program.guest(guest))).token);
+}
+
+definePlayTool<Entering & { entry?: string; time?: string; key?: string }>({
+  name: "play_start",
+  commands: ["visitor.join"],
+  description:
+    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. time, where the world leaves it to the player, says how its time runs: `own` (the default), by itself, or `play`, only as the player acts, waiting for them between. Returns world, the invitation to pass on (unless `one`), and what play_join returns. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key.",
+  properties: { token: text, entry: kind(...WORLD_ENTRIES), time: kind(...WORLD_TIMES), key },
+  optional: ["token", "entry", "time", "key"],
+  programProperties,
+  run: async (shared, { guest, token, ...args }, context) => {
+    const player = await tokenOf({ guest, token } as Entering, context);
+    // A key is its player's own. One who has no token yet would be someone new on every repeat, and
+    // each would start another world: they get their token first, and nothing is started.
+    if (args.key !== undefined && player === undefined)
+      throw new SharedRefusal({
+        ok: false,
+        status: 409,
+        error: "token-needed",
+        reason: "Nothing was started. Call again with this token and the same key.",
+        token: (await shared.required("games", GUEST_PATH, undefined, {})).token,
+      });
+    return sharedRun("start_world")(shared, { ...args, token: player }, context);
+  },
+});
+
+definePlayTool<Entering & { invitation?: string; worldId?: string; allowSkip?: boolean }>({
+  name: "play_join",
+  commands: ["visitor.join"],
+  description:
+    "Join a world: by an invitation someone passed on, by the worldId of one anyone may enter or the player is in already, or, with neither, the world at this address, which its other visitors share. Returns token (pass it to every later call), howTo, the first look, and `perceived`, quoted `speech` and ordered `items` with their eventIds. With a token from before, the player comes back as the same visitor and gets what they perceived since their last call. An invitation only to watch answers as `watch`: the player may look and wait there, and do nothing else. `outcome` is there only when their return waits for an act they gave before. A refusal after they were admitted carries their token: pass it back to try again as the same visitor. allowSkip says whether, where time moves with play, the others may skip ahead without this player: ask the player before passing it (`skipQuestion` is the question). Left out, it gives no new permission.",
+  properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
+  optional: ["token", "invitation", "worldId", "allowSkip"],
+  programProperties,
+  run: async (shared, { guest, token, ...way }, context) => {
+    if (way.invitation !== undefined && way.worldId !== undefined)
+      throw refuse("Pass an invitation or a worldId, not both.");
+    const resumed = await tokenOf({ guest, token } as Entering, context);
+    if (way.invitation === undefined && way.worldId === undefined)
+      return join(shared, resumed, way.allowSkip);
+    const entered = await sharedRun("enter_world")(shared, { ...way, token: resumed }, context);
+    const { skipQuestion } = entered;
+    return typeof skipQuestion === "string"
+      ? { ...entered, skipQuestion: inPlay(skipQuestion) }
+      : entered;
+  },
+});
+
+definePlayTool({
+  name: "play_invite",
+  description:
+    "Get a new invitation to the world this player started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Whoever has its words may enter, with play_join.",
+  properties: { token: text, kind: kind("play", "watch") },
+  optional: ["kind"],
+  run: sharedRun("invite_to_world"),
+});
+
+definePlayTool<{ token: string; placeId?: string; plot?: Fields }>({
+  name: "play_look",
+  description:
+    "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+  turns: true,
+  properties: {
+    token: text,
+    placeId: text,
+    plot: {
+      ...(object({ plotId: text, since: text }, ["plotId", "since"]) as object),
+      description:
+        "`{}` for the plot the player holds, or, holding none, the open plots here to claim; plotId for one they hold, help on or stand by. Answers its crop, what its can, basket and store hold, the wells it can be filled from, its trade offers, and `report.lines`: what happened to it after `since` (simulation milliseconds).",
+    } as JsonSchemaType,
+  },
+  optional: ["placeId", "plot"],
+  readOnly: true,
+  async run(shared, { token, placeId, plot }, context) {
+    const scope = await shared.scopeOf(token);
+    const look = await shared.lookAt(token, scope, placeId);
+    const land = plot && (await sharedRun("shared_plot")(shared, { ...plot, token }, context));
+    // Last, as it uses up what is new: a refused look or plot leaves that for the next call.
+    return { look, ...(await shared.perceptions(token, scope)), ...(land && { plot: land }) };
+  },
+});
+
+const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
+  const { token: _token, ticket: _ticket, ...fields } = properties;
+  return {
+    ...(object({ kind: kind(name), ...fields }, optional) as object),
+    ...(description !== undefined && { description: inPlay(description) }),
+  } as JsonSchemaType;
+});
+
+interface Acting {
+  readonly token: string;
+  readonly words?: string;
+  readonly action?: Fields & { readonly kind: string };
+  readonly retry?: string;
+  readonly ticket?: string;
+}
+definePlayTool<Acting>({
+  name: "play_act",
+  keyed: true,
+  opens: true,
+  turns: true,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; an AI picks the one act this world allows that fits, or none does and nothing happens. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  properties: { token: text, words: text, action: { oneOf: actSchemas }, retry: text, ticket },
+  optional: ["words", "action", "retry", "ticket"],
+  async run(shared, { token, words, action, retry, ticket: share }, context) {
+    if ([words, action, retry].filter((given) => given !== undefined).length !== 1)
+      throw refuse("Pass words, an action or a retry: one of them.");
+    if (retry !== undefined) return sharedRetry(shared, token, retry);
+    const { kind: name, ...fields } = action ?? { kind: "attempt", text: words };
+    const act = playedActs.get(name);
+    if (act === undefined) throw refuse("That is not an act this world knows.");
+    const shared_ = "ticket" in act.properties && share !== undefined ? { ticket: share } : {};
+    return act.run(shared, { ...fields, ...shared_, token }, context);
+  },
+});
+
+definePlayTool({
+  name: "play_recap",
+  description: `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. It takes no time, and what is new since your last call still comes with the next look.`,
+  properties: { token: text },
+  readOnly: true,
+  async run(shared, { token }) {
+    const scope = await shared.scopeOf(token!);
+    const look = await shared.lookAt(token!, scope);
+    const { items: latest } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
+      latest: RECAP_ITEMS,
+    });
+    // Someone invited only to watch plays no game.
+    const { playing } = look.watching
+      ? { playing: [] }
+      : await shared.observe("/v1/runtime/visitors/games", token!, scope);
+    return { look, games: playing, latest };
+  },
+});
+
+definePlayTool({
+  name: "play_notebook",
+  description:
+    "Read the player's own notebook, where the world keeps one: what they perceived and what they were told, oldest first, the latest page first. Each entry's `text` says it in plain words. One of kind `told` was only said: `by` is who told them, another player (`visitor`) or someone who lives here (`inhabitant`), `said` their words and `sources` how they said they know. The notebook never says whether it is true, and neither can you. `about` is the id or name of a person, place or thing, for the entries about it or naming it. A page that isn't the first gives `earlier`: pass it as `before` for the entries before it, also when the page is empty. `partial` says some entries of the page may be missing. It takes no time.",
+  properties: { token: text, about: text, before: text },
+  optional: ["about", "before"],
+  readOnly: true,
+  run: sharedRun("shared_notebook"),
+});
+
+definePlayTool({
+  name: "play_hint",
+  description:
+    "Ask for help with a game the player is in, only when they want it. Start with level nudge (the default), then pointer, and answer only if they ask for more. gameId, from play_games, says which game. Returns hint, or a refused outcome when nobody here has one to give. It takes no time.",
+  properties: { token: text, level: kind(...GAME_HINT_LEVELS), gameId: text },
+  optional: ["level", "gameId"],
+  readOnly: true,
+  async run(shared, { token, level, gameId }) {
+    const scope = await shared.scopeOf(token!);
+    const asked = {
+      ...(level !== undefined && { level }),
+      ...(gameId !== undefined && { gameId }),
+    };
+    try {
+      const { hint } = await shared.observe(HINT_ROUTE, token!, scope, asked);
+      return { hint };
+    } catch (error) {
+      const refusal = shared.refusalOf(error);
+      if (refusal?.status !== 409) throw error;
+      const { error: code, reason } = refusal;
+      return { outcome: { status: "refused", code, reason } };
+    }
+  },
+});
+
+definePlayTool<{
+  token: string;
+  eventIds?: string[];
+  day?: number;
+  thing?: string;
+  before?: string;
+}>({
+  name: "play_why",
+  description:
+    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Or pass thing, the id or name of a photo, recording or film in reach, for who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",
+  properties: { token: text, eventIds: citations, day: paperDay, thing: text, before: text },
+  optional: ["eventIds", "day", "thing", "before"],
+  readOnly: true,
+  async run(shared, { token, eventIds, day, thing, before }, context) {
+    if (thing !== undefined) {
+      if (eventIds !== undefined) throw refuse("Pass eventIds or thing, not both.");
+      return sharedRun("shared_who_left")(shared, { token, target: thing, before }, context);
+    }
+    let asked = eventIds;
+    if (asked === undefined) {
+      const scope = await shared.scopeOf(token);
+      const { items: latest } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
+        latest: 1,
+      });
+      asked = list(latest).flatMap((item) => item.eventIds as string[]);
+      if (asked.length === 0) return { events: [] };
+    }
+    return sharedRun("shared_open")(shared, { token, eventIds: asked, day }, context);
+  },
+});
+
+definePlayTool({
+  name: "play_games",
+  description:
+    "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none), its score, its `tests` of skill (the act `try`) if it has any, and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
+  properties: { token: text },
+  readOnly: true,
+  run: sharedRun("shared_games"),
+});
+
+definePlayTool({
+  name: "play_undo",
+  description:
+    "Take back the player's last act, where the world allows it: `may.undo` in every answer says whether it does. Elsewhere the outcome is refused, with the reason to tell the player.",
+  properties: { token: text },
+  async run({ scopeOf }, { token }) {
+    await scopeOf(token!);
+    const reason = "What is done in this world stays done.";
+    return { outcome: { status: "refused", code: "undo-not-allowed", reason } };
+  },
+});
+
+definePlayTool({
+  name: "play_leave",
+  commands: ["visitor.leave", "visitor.stand"],
+  description:
+    "Leave the world the player is in. What they hold stays behind as the world's own rule says, and everyone near sees them go. play_join with the same token brings them back. Where time moves with play, stepOut: true only steps out for a while: they keep their place, the world's rule says what their body does, and their next act brings them back. peer, a persona id, steps that player out instead, who learns who did it when they return. follow names the persona id of someone in the room for a body that follows. Stepping out never lets the others skip ahead.",
+  properties: { token: text, stepOut: { type: "boolean" }, peer: text, follow: text },
+  optional: ["stepOut", "peer", "follow"],
+  run: sharedRun("shared_leave"),
+});
+
+definePlayTool({
+  name: "play_media",
+  description:
+    "The photos and recordings the player is bringing into this world. Without uploadId: `notice` (who will see one, the services that check it and how to delete it, and its `version`), whether they `agreed` to it, and `uploads`, what they sent lately, newest first. With uploadId, where that one stands: `upload.state` is `checking` (ask again in a moment), `passed` (`upload.item` is what play_act's `bring` takes, with its `words` and what was `kept`), `refused` (with the `reason`) or `unchecked` (it couldn't be checked; `outcome` says why). The player sends a file themselves, signed in, from an app that offers it; nobody can send one for them by a link.",
+  properties: { token: text, uploadId: text },
+  optional: ["uploadId"],
+  run: (shared, args, context) =>
+    sharedRun(args.uploadId === undefined ? "shared_media" : "shared_media_bring")(
+      shared,
+      args,
+      context,
+    ),
+});
+
+definePlayTool({
+  name: SEND_PLAY,
+  description:
+    "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this world, and answers where it stands, as `play_media` does. For the player's app, which holds the file. Before their first one, show them the `notice` from `play_media` and, only when they say yes to it, pass its `version` as `agree`. A file the media desk refused may come with an `appealToken`.",
+  properties: PLAY_FILE,
+  optional: ["agree"],
+  appOnly: true,
+  run: sharedRun("shared_media_send"),
+});
+
+definePlayTool({
+  name: "play_media_delete",
+  description:
+    "Really deletes a photo or recording the player brought (the world's owner may delete anyone's): the media desk erases the file, the world erases its words, characters forget it, and the thing leaves the world. Name it by `thingId`, the thing in the world, or by `item`, the desk's item id, for one never brought in, or by `uploadId`, for a file sent and never heard the end of. `thing` is `withdrawn` once it left the world, `elsewhere` when it stands in another place (delete it from there too), or `standing` when the world couldn't take it out just now (ask again). It can't undo copies in the player's own messages or saved by anyone who opened it, a line a character has already said about it, or this chat until it ends.",
+  properties: { token: text, thingId: text, item: uuid, uploadId: uuid },
+  optional: ["thingId", "item", "uploadId"],
+  run: sharedRun("shared_media_delete"),
+});

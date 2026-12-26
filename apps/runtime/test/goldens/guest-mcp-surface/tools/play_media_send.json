@@ -1,0 +1,45 @@
+{
+  "name": "play_media_send",
+  "description": "Sends one photo (`kind: photo`, at most 25 MiB) or recording (`kind: sound`, at most 10 MiB) the player chose into this world, and answers where it stands, as `play_media` does. For the player's app, which holds the file. Before their first one, show them the `notice` from `play_media` and, only when they say yes to it, pass its `version` as `agree`. A file the media desk refused may come with an `appealToken`.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "agree": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$",
+        "description": "The `version` of the notice `play_media` shows, to say yes to it first."
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "photo",
+          "sound"
+        ]
+      },
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "upload": {
+        "type": "string",
+        "description": "The file's bytes in base64. Put it last: the world checks who is sending before it reads the file."
+      }
+    },
+    "required": [
+      "kind",
+      "token",
+      "upload"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  },
+  "_meta": {
+    "ui": {
+      "visibility": [
+        "app"
+      ]
+    }
+  }
+}

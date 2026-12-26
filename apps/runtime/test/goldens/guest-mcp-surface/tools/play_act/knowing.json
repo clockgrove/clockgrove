@@ -1,0 +1,47 @@
+{
+  "order": 70,
+  "description": "; teach someone here (`to`) a `knowHow` your look lists, or read a thing for what it teaches",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "teach"
+        },
+        "knowHow": {
+          "type": "string",
+          "minLength": 1
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "knowHow",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "read"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

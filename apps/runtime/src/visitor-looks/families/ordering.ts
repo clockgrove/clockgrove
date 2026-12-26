@@ -1,5 +1,5 @@
 import { type KnownOrder, knownOrders } from "@clockgrove/kernel";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -13,6 +13,9 @@ declare module "../family.js" {
 
 export const orderingLookFamily: LookFamily<"ordering"> = {
   id: "ordering",
+  // Only whom the pack lets heed being asked to go is ever sent anywhere.
+  acts: ({ installed: { policy } }) =>
+    policy.entities.some(({ manner }) => manner?.heeds?.includes("go")) ? actsOf("order") : [],
   looks: [
     {
       order: 75,

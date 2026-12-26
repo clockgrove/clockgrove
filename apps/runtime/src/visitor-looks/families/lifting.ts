@@ -1,6 +1,6 @@
 import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import { visitorDark, visitorItem, visitorItemById } from "@clockgrove/kernel";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -24,6 +24,17 @@ declare module "../family.js" {
 
 export const liftingLookFamily: LookFamily<"lifting"> = {
   id: "lifting",
+  acts({ installed: { policy }, state, visitor: { personaId } }) {
+    const isSelf = (one: Holder) => sameHolder(one, personaHolder(personaId));
+    const lifts = openLifts(state);
+    return [
+      ...(policy.mobility ? actsOf("lift") : []),
+      ...(lifts.some(({ asked }) => asked.some(isSelf))
+        ? ["accept", "decline"].map((kind) => ({ kind, help: "lift" }))
+        : []),
+      ...(lifts.some(({ bearers }) => bearers.some(isSelf)) ? actsOf("let-go") : []),
+    ];
+  },
   looks: [
     {
       order: 74,

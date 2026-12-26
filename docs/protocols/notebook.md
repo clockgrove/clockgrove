@@ -8,7 +8,7 @@ the player perceived and what they were told. The world writes it; nobody writes
 
 `POST /v1/runtime/visitors/notebook` (`scope`, `about?`, `before?`) answers a visitor of the shared space from their
 own credential. The client SDK's `readNotebook` and the guest tool
-[`shared_notebook`](mcp/guest-shared-play.md) read the same page:
+[`play_notebook`](mcp/guest-play.md) read the same page:
 
 ```
 {version:1,entries:[…],earlier?,partial?}

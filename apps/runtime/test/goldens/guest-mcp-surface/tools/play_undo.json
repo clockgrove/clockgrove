@@ -1,0 +1,20 @@
+{
+  "name": "play_undo",
+  "description": "Take back the player's last act, where the world allows it: `may.undo` in every answer says whether it does. Elsewhere the outcome is refused, with the reason to tell the player.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false
+  }
+}

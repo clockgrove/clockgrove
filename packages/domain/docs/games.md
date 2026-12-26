@@ -52,7 +52,7 @@ The receipt of the act that brought it about does not say so: only those who may
 
 ## Reading and acting
 
-`POST /v1/runtime/visitors/games`, or the guests' `shared_games`, answers one visitor with
+`POST /v1/runtime/visitors/games`, or the guests' `play_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
 asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` (which says that a
 [piece](private-holdings.md) decides it, never which) and `who` it must hold for, giving up with the number of players it needs

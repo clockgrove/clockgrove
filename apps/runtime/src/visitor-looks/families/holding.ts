@@ -1,5 +1,6 @@
+import { handIn } from "@clockgrove/domain";
 import { holdingView } from "@clockgrove/kernel";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 import { peopleHere } from "../people.js";
 
 declare module "../family.js" {
@@ -14,6 +15,13 @@ declare module "../family.js" {
 
 export const holdingLookFamily: LookFamily<"holding"> = {
   id: "holding",
+  // Never which pieces: only the look's own list, where each is marked `private`, names them.
+  acts({ authorization: { principalId }, state, visitor }) {
+    const you = { ...visitor, principalId };
+    return state.privateHoldings?.some((deck) => handIn(deck, you)?.pieces.length)
+      ? actsOf("show", "pass", "play-piece")
+      : [];
+  },
   looks: [
     {
       order: 70,

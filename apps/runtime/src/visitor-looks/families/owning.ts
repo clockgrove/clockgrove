@@ -1,4 +1,4 @@
-import { claimOn, ownerId, ownerOf, sameOwner, withheldFrom } from "@clockgrove/domain";
+import { claimOn, claimTerm, ownerId, ownerOf, sameOwner, withheldFrom } from "@clockgrove/domain";
 import {
   ownerInWords,
   visitorDark,
@@ -8,7 +8,7 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -35,6 +35,25 @@ declare module "../family.js" {
 
 export const owningLookFamily: LookFamily<"owning"> = {
   id: "owning",
+  acts({ installed: { policy }, state, visitor: { personaId } }) {
+    const me = { kind: "persona", personaId } as const;
+    // What is theirs by itself, not by what it is inside.
+    const isMine = (world: Parameters<typeof ownerOf>[0], objectId: string) => {
+      const found = ownerOf(world, policy.ownership, objectId);
+      return found?.on === objectId && sameOwner(found.owner, me);
+    };
+    const mine = state.entities.some(({ objectId }) => isMine(state, objectId));
+    // A claim is kept from lapsing by its holder, whichever side of a game has the thing meanwhile.
+    const { entities } = state;
+    const lapsing =
+      claimTerm(policy.ownership?.claims, "keep") !== undefined &&
+      (state.claims ?? []).some(({ place, id }) => place === "thing" && isMine({ entities }, id));
+    return [
+      ...(policy.mobility ? actsOf("own-claim") : []),
+      ...(lapsing ? actsOf("own-keep") : []),
+      ...(mine ? actsOf("own-release", "own-allow", "own-disallow") : []),
+    ];
+  },
   looks: [
     {
       order: 55,

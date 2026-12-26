@@ -3,12 +3,14 @@ import type { VisitorMap } from "@clockgrove/kernel";
 import type { RuntimeScope } from "../types.js";
 import * as list from "./families.list.js";
 import type {
+  ActsRead,
   Look,
   LookFamilies,
   LookFamily,
   LookFields,
   LookReads,
   MapSight,
+  OpenAct,
   Ordered,
   SightedRead,
   Standing,
@@ -44,6 +46,10 @@ export async function lookFields(look: Look): Promise<Partial<LookFields>> {
   for (const part of lookParts) Object.assign(fields, await part.show(look));
   return fields;
 }
+
+/** The acts this world has for one visitor beside those a look lists. */
+export const openActs = async (world: ActsRead): Promise<readonly OpenAct[]> =>
+  (await Promise.all(lookFamilies.map(({ acts }) => acts?.(world) ?? []))).flat();
 
 /** The families' own reads, as a place's owner answers them. */
 export type OwnerReads = {

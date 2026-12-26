@@ -71,6 +71,9 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
   return events;
 }
 
+/** What a guest reads again without consuming anything: the events they cite, or their latest ones. */
+export type GuestReread = { readonly eventIds: readonly string[] } | { readonly latest: number };
+
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
   client: PostgreSqlClient,
@@ -78,8 +81,9 @@ export async function readGuestPerceptions(
   artifacts: ArtifactStore | undefined,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
-  eventIds?: readonly string[],
+  again?: GuestReread,
 ) {
+  const eventIds = again && "eventIds" in again ? again.eventIds : undefined;
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || !isWorldGuest(context))
     throw new AuthorizationRefusedError("only a shared guest reads its perceptions here");
@@ -95,13 +99,13 @@ export async function readGuestPerceptions(
     watchedFrom = head;
   }
   // What a guest perceived begins at their join, or where they began to watch.
-  const after = eventIds ? (watchedFrom ?? 0n) : consumed;
+  const after = again ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   if (consumed !== null && after !== null && after < head) {
-    let admitted = !eventIds || watchedFrom !== null;
+    let admitted = !again || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -123,7 +127,7 @@ export async function readGuestPerceptions(
             if (sequence <= consumed) admitted = true;
           },
           perceived(frame, sequence, source, category, subject, said) {
-            if (!admitted || (eventIds && sequence > consumed)) return;
+            if (!admitted || (again && sequence > consumed)) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
               ? {
@@ -169,12 +173,14 @@ export async function readGuestPerceptions(
         },
       },
     );
-    if (!eventIds) {
+    if (!again) {
       if (frames.some((frame) => frame.type === "perception_gap"))
         perceived.unshift("Some of what happened here passed you by.");
       await advanceGuestScenePosition(client, authorization, place, head);
     }
   }
+  if (again && "latest" in again)
+    return { version: 1 as const, perceived: [], speech: [], items: items.slice(-again.latest) };
   return {
     version: 1 as const,
     perceived,

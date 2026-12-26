@@ -4620,6 +4620,29 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorGames(scope, context),
           );
         },
+        visitorHint: async (scope, context, level, gameId) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorHint(scope, context, level, gameId),
+          );
+        },
+        visitorWorld: async (scope, context) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorWorld(scope, context),
+          );
+        },
+        visitorTurn: async (scope, context) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorTurn(scope, context),
+          );
+        },
         visitorLeft: async (scope, context, target, before) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
@@ -4643,7 +4666,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           );
         },
         // A shared guest plays only the live timeline it was admitted to.
-        guestPerceptions: (scope, context, eventIds) =>
+        guestPerceptions: (scope, context, again) =>
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             readGuestPerceptions(
               client,
@@ -4651,7 +4674,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeArtifactStore(env, client),
               scope,
               context,
-              eventIds,
+              again,
             ),
           ),
         prepare: (input, principalId, externalIdentityId, screening) =>

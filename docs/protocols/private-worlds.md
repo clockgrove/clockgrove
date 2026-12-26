@@ -51,10 +51,10 @@ arrival still shows the original selection.
 
 ## Over `/mcp`
 
-Guests use `start_world`, `enter_world`, `invite_to_world` and `shared_leave`
-([guest shared play](mcp/guest-shared-play.md)). The first two answer with a token bound to that world,
-and every `shared_*` tool then plays there. The binding is only a hint: the world lets in only someone
-who has entered it. A pass to another app leads back to the town, and `enter_world` with the `worldId`
+Guests use `play_start`, `play_join`, `play_invite` and `play_leave`
+([guest play](mcp/guest-play.md)). The first two answer with a token bound to that world,
+and every `play_*` tool then plays there. The binding is only a hint: the world lets in only someone
+who has entered it. A pass to another app leads back to the town, and `play_join` with the `worldId`
 goes in again. Signed-in callers have `world_start`, `world_enter` and `world_invite`, which take
 the HTTP fields.
 
@@ -72,7 +72,7 @@ their views. An invitation to play makes either a player.
 
 A play invitation asks `skipQuestion` at entry. Where time moves with play, ask the player whether
 others may skip ahead without them. Pass their boolean `allowSkip` with `visitor.join` (guest
-`enter_world`). Omission leaves their choice alone, initially no permission. They can
+`play_join`). Omission leaves their choice alone, initially no permission. They can
 [change it](time-with-play.md#waiting) at any time.
 
 How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the

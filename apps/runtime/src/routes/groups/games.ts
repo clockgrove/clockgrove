@@ -1,4 +1,6 @@
+import { ContractDecodeError } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { GAME_HINT_LEVELS, type GameHintLevel } from "@clockgrove/domain";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
@@ -17,6 +19,13 @@ declare module "../visitor-read.js" {
       scope: RuntimeScope,
       context: TrustedContext,
     ): ReturnType<PostgreSqlCommandOwner["visitorGames"]>;
+    /** Help with a game one visitor plays (`play_hint`). */
+    visitorHint?(
+      scope: RuntimeScope,
+      context: TrustedContext,
+      level: GameHintLevel,
+      gameId?: string,
+    ): ReturnType<PostgreSqlCommandOwner["visitorHint"]>;
   }
 }
 
@@ -34,5 +43,29 @@ export const gamesRoutes: RouteGroup<"games"> = {
           ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
         }),
     }),
+    route({
+      path: "/v1/runtime/visitors/hint",
+      logs: "scene_observation_answered",
+      right: { grant: "runtime:world-command", access: "command" },
+      handle: (server, request, note, right) =>
+        visitorRead(server, request, note, right, {
+          name: "visitorHint",
+          split: splitHint,
+          ask: async (read, scope, context, { level, gameId }) => {
+            const answer = await read(scope, context, level, gameId);
+            return { answer, ok: answer.ok };
+          },
+        }),
+    }),
   ],
 };
+
+function splitHint(body: unknown) {
+  const { level = "nudge", gameId, ...scope } = (body ?? {}) as Record<string, unknown>;
+  const asked = GAME_HINT_LEVELS.find((one) => one === level);
+  if (asked === undefined)
+    throw new ContractDecodeError("level", `expected ${GAME_HINT_LEVELS.join(", ")}`);
+  if (gameId !== undefined && typeof gameId !== "string")
+    throw new ContractDecodeError("gameId", "expected a game's id");
+  return { scope, query: { level: asked, ...(gameId !== undefined && { gameId }) } };
+}

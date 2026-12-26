@@ -97,8 +97,8 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 ## Guests in the shared space
 
 Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player) join the world's shared space through its
-`/mcp` ([guest shared play](../../../docs/protocols/mcp/guest-shared-play.md)). Omitted or false,
-guests play only private games.
+`/mcp` ([guest play](../../../docs/protocols/mcp/guest-play.md)). Omitted or false,
+guests play only the older private games.
 
 Optional `guestMedia` grants guests distinct kinds within `allowedMedia`, charged to the owner's budget.
 It applies to [private games](../../../docs/protocols/private-games/media.md) even without `sharedGuests`.
@@ -479,6 +479,8 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
 - `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
   player. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+- `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
+  each level saying more. One with a `point` is passed over once the player has earned it.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.

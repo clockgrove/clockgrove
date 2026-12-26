@@ -1,6 +1,6 @@
 import { readWaitedActs, type WaitedAct } from "@clockgrove/persistence";
 import { VISITOR_DENIED } from "../../visitors.js";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -69,6 +69,8 @@ function cameOf({ settled }: WaitedAct) {
 
 export const waitingLookFamily: LookFamily<"waiting"> = {
   id: "waiting",
+  // Beside others the wait is held until each of them has given their word for it.
+  acts: ({ timed }) => (timed ? actsOf("sleep") : []),
   looks: [
     {
       order: 76,

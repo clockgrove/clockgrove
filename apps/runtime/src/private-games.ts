@@ -1235,6 +1235,29 @@ export function openPrivateGames(options: {
       narrator: narrator ?? null,
     });
   }
+
+  /**
+   * `/internal/program-guests`, for the MCP adapter alone: a token of the guest a trusted program
+   * calls `name`. The guest is worked out from the program and the name, so it is the same one each
+   * time, no other program reaches it, and nothing is kept.
+   */
+  async function programGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
+    if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
+    if (options.definition.policy.sharedGuests !== true) return notShared();
+    const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    const caller = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+    if (!caller || caller.callerKind === "service" || caller.issuer === guest.issuer)
+      return json(
+        { error: "untrusted-host", reason: "This world does not trust the caller." },
+        401,
+      );
+    const fields = await fieldsOf(request);
+    if (fields instanceof Response) return fields;
+    const { name } = fields;
+    if (typeof name !== "string" || name === "") return json({ error: "invalid-body" }, 400);
+    const subject = `program:${fingerprint(JSON.stringify([await viewerId(caller), name]))}`;
+    return json({ token: await mintGuest(subject) }, 201);
+  }
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
     token: IssuedToken,
@@ -1730,6 +1753,7 @@ export function openPrivateGames(options: {
     if (request.method === "GET" && path === "/internal/guest-scope")
       return json({ scope: guestScope() });
     if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
+    if (path === "/internal/program-guests") return programGuest(request, verifier);
     if (path === "/v1/private-games/passes") return issuePass(request, verifier);
     if (path === "/v1/private-games/carry-on") return carryOn(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry

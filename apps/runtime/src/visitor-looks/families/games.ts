@@ -1,4 +1,13 @@
-import { forgottenTables, gamesView, lookAsVisitor } from "@clockgrove/kernel";
+import type { GameHintLevel } from "@clockgrove/domain";
+import {
+  decideGame,
+  forgottenTables,
+  type GameAction,
+  gameChoices,
+  gameHint,
+  gamesView,
+  lookAsVisitor,
+} from "@clockgrove/kernel";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { withGameWritings } from "../../game-carryover.js";
 import type { LookFamily } from "../family.js";
@@ -10,15 +19,52 @@ declare module "../family.js" {
   interface LookFields {
     /** The visible room description including any writing received at birth. */
     readonly description: string;
+    /** The game whose ending stopped this world: no act is open here any more. */
+    readonly over: string;
   }
   interface LookReads {
     /** The world's games as this visitor may read them (`shared_games`). */
     visitorGames(): Promise<ReturnType<typeof gamesView>>;
+    /** Help with a game this visitor plays: the one named, else the first that has any to give. */
+    visitorHint(level: GameHintLevel, gameId?: string): Promise<ReturnType<typeof gameHint>>;
   }
 }
 
 export const gamesLookFamily: LookFamily<"games"> = {
   id: "games",
+  // Only what the rules of the games would let this player do now, in the world as it stands.
+  async acts({ authorization, installed, state, visitor, roles, visitors }) {
+    const { games: declared = [] } = installed.policy;
+    if (declared.length === 0) return [];
+    const { principalId } = authorization;
+    const here = await visitors();
+    const player = { ...visitor, principalId, roles, visitors: here };
+    const may = (action: GameAction) => decideGame(declared, state.games, player, action).ok;
+    // Where players choose their start, there is an act for each start still open.
+    const enter = (
+      action: Extract<GameAction, { kind: "game-start" | "game-join" }>,
+      { startIds }: ReturnType<typeof gameChoices>,
+    ) => (startIds?.map((startId) => ({ ...action, startId })) ?? [action]).filter(may);
+    return [
+      ...declared.flatMap((game) =>
+        enter({ kind: "game-start", game: game.id }, gameChoices(game)),
+      ),
+      ...(state.games?.open ?? []).flatMap((open) => {
+        const { gameId } = open;
+        const game = declared.find(({ id }) => id === open.game);
+        return [
+          ...(game ? enter({ kind: "game-join", gameId }, gameChoices(game, open)) : []),
+          ...(["game-give-up", "game-agree"] as const).flatMap((kind) =>
+            may({ kind, gameId }) ? [{ kind, gameId }] : [],
+          ),
+          // Whom to invite is the player's to choose, when there is anyone they could.
+          ...(here.some(({ personaId }) => may({ kind: "game-invite", gameId, personaId }))
+            ? [{ kind: "game-invite", gameId }]
+            : []),
+        ];
+      }),
+    ];
+  },
   looks: [
     {
       order: 90,
@@ -36,8 +82,16 @@ export const gamesLookFamily: LookFamily<"games"> = {
         return room.ok ? { description: room.description } : {};
       },
     },
+    {
+      order: 90,
+      show: ({ state }) => (state.games?.over === undefined ? {} : { over: state.games.over }),
+    },
   ],
   reads: {
+    async visitorHint({ authorization, installed, state, visitor }, level, gameId) {
+      const player = { ...visitor, principalId: authorization.principalId };
+      return gameHint(installed.policy.games, state.games, player, level, gameId);
+    },
     async visitorGames({ client, authorization, installed, state, visitor, person }) {
       const { games } = installed.policy;
       const player = { ...visitor, principalId: authorization.principalId };

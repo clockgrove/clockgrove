@@ -51,7 +51,7 @@ Its `kind` selects the following fields. A pack can set `actLengths.care`.
   Dead bodies cannot act or rejoin. A death ends the offers they were party to and any pursuit of
   them, and nobody waits for their agreement.
 
-A body whose player [stepped out](mcp/guest-shared-play.md) follows the world's `steppedOutBody` rule.
+A body whose player [stepped out](mcp/guest-play.md#stepping-out-while-play-moves-time) follows the world's `steppedOutBody` rule.
 
 ## Leaving
 

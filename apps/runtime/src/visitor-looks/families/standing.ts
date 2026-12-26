@@ -1,5 +1,5 @@
 import type { StandingInstruction } from "@clockgrove/domain";
-import type { LookFamily } from "../family.js";
+import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -15,6 +15,7 @@ declare module "../family.js" {
 
 export const standingLookFamily: LookFamily<"standing"> = {
   id: "standing",
+  acts: () => actsOf("stand"),
   looks: [
     {
       order: 75,

@@ -26,7 +26,7 @@ defineGuestTool({
       "use_pass",
       {
         description:
-          "Go on as the same visitor with the pass this player was given in another app, instead of start_game, join_game or shared_join. Returns what join_game returns for a private game's pass, and what shared_join returns for the shared space's, with a new token. The other app's token keeps working; pass endOld true only when the player asks to end it.",
+          "Go on as the same visitor with the pass this player was given in another app, instead of play_join. Returns what play_join returns, or what join_game returns for a private game's pass, with a new token. The other app's token keeps working; pass endOld true only when the player asks to end it.",
         inputSchema: fromJsonSchema({
           ...object({ pass: text, endOld: { type: "boolean" } }),
           required: ["pass"],

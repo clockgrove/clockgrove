@@ -119,6 +119,7 @@ export {
   visitorBrought,
   visitorEvidenceEvents,
   visitorHeard,
+  visitorsWhoMay,
   visitorWitnessed,
   withdrawnThings,
 } from "./postgres-visitors.js";

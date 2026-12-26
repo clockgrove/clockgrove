@@ -36,10 +36,10 @@ and by where it was heard. This holds for a member's Talk too.
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is
 the sound, and the turn gets the server's words for it.
 
-The guest MCP tool is [`shared_talk`](mcp/guest-shared-play.md), for a character the look lists in
+Over `/mcp` a guest calls [`play_act`](mcp/guest-play.md) with the act `talk`, for a character the look lists in
 `residents`. A `pending` answer carries the `talkId` to send again with the same words. Guests read
 the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed.md) gives a signed-in
 visitor a description that names the resident. A member's Talk stays
 [private](conversations.md#talk-and-say).
 
-[word-budget]: # (385)
+[word-budget]: # (389)

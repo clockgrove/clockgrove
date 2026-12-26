@@ -47,6 +47,7 @@ import {
   PartitionStateIntegrityError,
   type PartitionStateIntegrityReason,
   perceptionPolicyOf,
+  placeSpeedPercent,
   plainValue,
   READ_HOLDINGS,
   type RelationshipPolicy,
@@ -64,6 +65,7 @@ import {
   runtimeLogRecord,
   SET_PLACE_SPEED,
   type StanceAsked,
+  type TimelineClockPolicy,
   VISITOR_ANSWER,
   VISITOR_REFEREE,
   VISITOR_WRITE,
@@ -113,6 +115,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  returnBody,
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
@@ -149,7 +152,9 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
+  readTimelineClockPolicy,
   requireVisitor,
+  visitorsWhoMay,
   type WorldActAnswer,
   type WorldActResource,
   withAtomicWorldCommands,
@@ -189,11 +194,12 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
-import type { SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
+import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
   glancedThings,
   lookFields,
   type OwnerReads,
+  openActs,
   ownerReads,
   seenMap,
 } from "./visitor-looks/registered.js";
@@ -828,6 +834,48 @@ export function publicVisitor(personaId: string) {
   return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
 }
 
+/** The parts of a clock policy that change nothing a player should be told. */
+type UntoldClock =
+  | "schemaVersion"
+  | "version"
+  | "simulationAnchor"
+  | "wallAnchor"
+  | "catchUpCapMs"
+  | "forkPauseBoundMs"
+  | "wait"
+  | "slowestSpeedPercent"
+  | "slowed"
+  // A player is told their own of these, as `clockChanges`.
+  | "reports"
+  | "skip"
+  | "shared";
+
+/**
+ * How a world's time moves, as its players are told. Every field of the policy is told or listed as
+ * untold, so a new way for time to move does not compile until it is said here.
+ */
+function timeOf(policy: TimelineClockPolicy) {
+  const {
+    running,
+    simulationMillisecondsPerWallMillisecond: speed,
+    time,
+    pace,
+    ...untold
+  } = policy;
+  untold satisfies Record<Exclude<keyof typeof untold, UntoldClock>, never>;
+  // Only as a player acts, by the length of each act: no speed, as the wall moves nothing.
+  if (time === "play") return { moves: "play" as const, running };
+  return {
+    /** `own`: by itself, whether or not anyone acts. */
+    moves: "own" as const,
+    running,
+    /** The world's milliseconds in each real one. */
+    speed,
+    /** How much of that speed the player's own place runs at, while it has a pace of its own. */
+    ...(pace && { placeSpeedPercent: placeSpeedPercent(policy) }),
+  };
+}
+
 /** Where the visitor stands, and what they know. */
 function standingOf(
   installed: InstalledVisitorPolicy["policy"],
@@ -953,6 +1001,51 @@ export class PostgreSqlCommandOwner {
       routingEpoch: route.routingEpoch.toString(),
       authorityEpoch: route.routingEpoch.toString(),
       partitionRevision: revision.toString(),
+    };
+  }
+
+  /**
+   * What every player is told of the world they are in: how its time moves, and the acts it has for
+   * them beside those a look lists. Someone who left is told too, and may do nothing. One whose body
+   * stepped out of the world is told what is open once they are back, as their next act brings them.
+   */
+  async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
+    const { authorization, state, installed, visitor, watching } = await this.visitorRead(
+      scope,
+      context,
+    );
+    const policy = await withClientTransaction(this.client, { authorization }, () =>
+      readTimelineClockPolicy(this.client, visitor),
+    );
+    const { principalId } = authorization;
+    const self = { ...visitor, principalId };
+    const stored = state.document.state;
+    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const current = steppedOut ? returnBody(stored, self) : stored;
+    // More than one family may ask who is here, side by side: they share one read.
+    let here: ReturnType<ActsRead["visitors"]> | undefined;
+    const world: ActsRead = {
+      authorization,
+      installed,
+      state: current,
+      visitor,
+      roles: context.roles.map(String),
+      timed: policy.time === "play",
+      visitors: () => {
+        const placed = visitorsOf(current).all();
+        here ??= visitorsWhoMay(this.client, authorization, visitor, placed).then((able) =>
+          able.flatMap(({ spaceId, ...who }) => (spaceId ? [{ ...who, spaceId }] : [])),
+        );
+        return here;
+      },
+    };
+    return {
+      version: 1,
+      ...scope,
+      time: timeOf(policy),
+      // No act brings anyone back to a world its game's ending stopped.
+      ...(steppedOut && current.games?.over === undefined && { steppedOut }),
+      acts: watching ? [] : await openActs(world),
     };
   }
 
