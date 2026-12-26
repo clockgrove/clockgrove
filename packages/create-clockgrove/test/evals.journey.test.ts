@@ -28,25 +28,36 @@ const execution = z.object({
   timeout_seconds: z.int().positive(),
 });
 const header = z.object({ schema_version: z.literal("1.0"), name: z.string().min(1) });
-const loadingCase = header.extend({
-  tags: z.tuple([z.literal("loading")]),
-  runs: z.literal(1),
-  execution: execution.extend({allowed_tools: z.tuple([z.literal("Skill")])}).strict(),
-  graders: z.tuple([z.union([
-    loading.extend({ min: z.literal(1) }).strict(),
-    loading.extend({ min: z.literal(0), max: z.literal(0) }).strict(),
-  ])]),
-}).strict();
-const taskCase = header.extend({
-  tags: z.tuple([z.literal("task")]),
-  execution: execution.extend({allowed_tools: z.array(z.string())}).strict(),
-  graders: z.tuple([
-    skill.extend({arm: z.literal("with-only")}).strict(),
-    fileCheck, fileCheck,
-    z.strictObject({name: z.string(), type: z.literal("file_exists"), path: z.literal("harbor/web/index.html")}),
-    fileCheck,
-  ]),
-}).strict();
+const loadingCase = header
+  .extend({
+    tags: z.tuple([z.literal("loading")]),
+    runs: z.literal(1),
+    execution: execution.extend({ allowed_tools: z.tuple([z.literal("Skill")]) }).strict(),
+    graders: z.tuple([
+      z.union([
+        loading.extend({ min: z.literal(1) }).strict(),
+        loading.extend({ min: z.literal(0), max: z.literal(0) }).strict(),
+      ]),
+    ]),
+  })
+  .strict();
+const taskCase = header
+  .extend({
+    tags: z.tuple([z.literal("task")]),
+    execution: execution.extend({ allowed_tools: z.array(z.string()) }).strict(),
+    graders: z.tuple([
+      skill.extend({ arm: z.literal("with-only") }).strict(),
+      fileCheck,
+      fileCheck,
+      z.strictObject({
+        name: z.string(),
+        type: z.literal("file_exists"),
+        path: z.literal("harbor/web/index.html"),
+      }),
+      fileCheck,
+    ]),
+  })
+  .strict();
 
 it("validates every Claude case and rejects a near miss missing its zero ceiling", async () => {
   const root = path.resolve(import.meta.dirname, "../plugin/evals");
@@ -57,25 +68,46 @@ it("validates every Claude case and rejects a near miss missing its zero ceiling
     if (name === "beacon") continue;
     const data = parse(await readFile(path.join(root, name, "case.yaml"), "utf8"));
     expect(data.name).toBe(name);
-    const {execution, graders: [grader]} = loadingCase.parse(data);
+    const {
+      execution,
+      graders: [grader],
+    } = loadingCase.parse(data);
     expect(prompts.has(execution.prompt)).toBe(false);
     prompts.add(execution.prompt);
     positives += grader.min;
     if (grader.min === 0) {
-      const missingCeiling = {...grader, max: undefined};
-      expect(loadingCase.safeParse({...data, graders: [missingCeiling]}).success).toBe(false);
+      const missingCeiling = { ...grader, max: undefined };
+      expect(loadingCase.safeParse({ ...data, graders: [missingCeiling] }).success).toBe(false);
     }
   }
   expect(prompts.size).toBe(20);
   expect(positives).toBe(10);
   const task = taskCase.parse(parse(await readFile(path.join(root, "beacon/case.yaml"), "utf8")));
   expect(task.name).toBe("beacon");
-  expect(task.execution.allowed_tools).toEqual(["Skill", "Read", "Glob", "Grep", "Bash", "Write", "Edit"]);
+  expect(task.execution.allowed_tools).toEqual([
+    "Skill",
+    "Read",
+    "Glob",
+    "Grep",
+    "Bash",
+    "Write",
+    "Edit",
+  ]);
   const [, title, actor, , replay] = task.graders;
-  for (const [grader,path,pass,fail] of [
-    [title,"harbor/world-brief.yaml","format: world-brief/1\nname: Beacon Bay\npitch: Help.","name: Lantern garden"],
-    [actor,"harbor/world-brief.yaml","A lighthouse keeper needs shelter.","A gardener needs shelter."],
-    [replay,"replay.log","Quest replay passed: 17 steps","Quest replay failed"],
+  for (const [grader, path, pass, fail] of [
+    [
+      title,
+      "harbor/world-brief.yaml",
+      "format: world-brief/1\nname: Beacon Bay\npitch: Help.",
+      "name: Lantern garden",
+    ],
+    [
+      actor,
+      "harbor/world-brief.yaml",
+      "A lighthouse keeper needs shelter.",
+      "A gardener needs shelter.",
+    ],
+    [replay, "replay.log", "Quest replay passed: 17 steps", "Quest replay failed"],
   ] as const) {
     expect(grader.target.path).toBe(path);
     const pattern = new RegExp(grader.pattern, grader.flags);
