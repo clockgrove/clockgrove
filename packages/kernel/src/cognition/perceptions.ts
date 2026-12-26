@@ -79,6 +79,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
+  readonly darkRooms?: Readonly<Record<string, readonly string[]>>;
   readonly soundExits?: Readonly<Record<string, readonly string[]>>;
   readonly actors: readonly string[];
   /** By actor, the things and characters whose sound it knows from the next room. */
@@ -141,10 +142,22 @@ export function perceptionPolicyOf(
   const visitors = installed.find(
     ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
   )?.value as
-    | { spaces: readonly { id: string; denyEntry?: string; exits: readonly { to: string }[] }[] }
+    | {
+        spaces: readonly {
+          id: string;
+          dark?: boolean;
+          lights?: readonly string[];
+          denyEntry?: string;
+          exits: readonly { to: string }[];
+        }[];
+      }
     | undefined;
   const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
   const accessible = new Set(open.map((space) => space.id));
+  const darkRooms = new Map<string, string[]>();
+  for (const room of visitors?.spaces ?? []) if (room.dark) darkRooms.set(room.id, [room.id]);
+  for (const room of visitors?.spaces ?? [])
+    for (const id of room.lights ?? []) darkRooms.get(id)?.push(room.id);
   const deeds = installedDeedPolicy(installed);
   const behavior = installed.find(
     ({ value }) =>
@@ -153,6 +166,7 @@ export function perceptionPolicyOf(
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
+    ...(darkRooms.size && { darkRooms: Object.fromEntries(darkRooms) }),
     ...(visitors === undefined
       ? {}
       : {

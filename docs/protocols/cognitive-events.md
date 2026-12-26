@@ -58,16 +58,16 @@ cognition is never broadcast.
 |---|---|
 | `perceptionId` | The subject |
 | `provenance` | As above |
-| `sourceEventId` | The perceived journal event; equals the `id` of an `event` source |
-| `sourceEventType` | That event's type |
-| `sourceRevision` | The world revision the event produced; equals that source's `revision` |
-| `reasonCode` | The audience resolver's reason, such as `space-contents`, `direct-target` or `inattentive` |
+| `sourceEventId` | Journal event ID matching a provenance event source |
+| `sourceEventType` | Its type |
+| `sourceRevision` | Resulting world revision matching that source |
+| `reasonCode` | Audience reason, e.g. `space-contents`, `direct-target`, `inattentive` |
 | `detailLevel` | `full`, `reduced` or `none` |
 | `modality` | `sight`, `sound`, `smell`, `touch`, `social`, `system` or `interpreted` |
-| `resolverVersion` | The resolver version, such as `clockgrove-audience-resolver@3` |
-| `perceived` | Present unless `detailLevel` is `none`: `simulationTime`, `spaceId` and `regionIds`. `full` adds the event's `actorId` and `targetId`; a bystander's omits one in another space. At `reduced`, `recognizedId` names the source of a sound the actor knows. |
+| `resolverVersion` | E.g. `clockgrove-audience-resolver@3` |
+| `perceived` | Unless `none`, includes `simulationTime`, `spaceId` and `regionIds`. Full adds `actorId` and `targetId` where known. Bystanders omit distant participants. Reduced may identify familiar sounds by `recognizedId`. |
 
-At full detail a perception of a heating contact or `elements.changed` may also carry `perceived.elementCues`. Each of `firelight`, `smoke`, `crackling`, `floodwater` and `splashing` appears at most once. The primary modality is the first full sense that reached this observer. Reduced observations carry no cues.
+Full [material perceptions](../../packages/kernel/docs/elements.md#what-reaches-a-witness) may include `perceived.elementCues` listing firelight, smoke, crackling, floodwater or splashing.
 
 `decodePerceptionRecorded` refuses malformed bodies as `cognitive-provenance-missing`.
 Sound through one open exit carries reduced detail, the listener's space and no source regions

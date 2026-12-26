@@ -69,14 +69,24 @@ export function elementImpressions(
   }
   // Packs without a resolver use the same one open way as the turn game's fire cues.
   const rooms = !policy && listener?.map ? openRooms(listener.map) : undefined;
+  const lit = new Set<string>();
+  if (!listener && policy?.darkRooms && elements.water.length)
+    for (const entity of state.entities)
+      if (entity.burning && exposed(entity)) lit.add(entity.spaceId);
   function sense(
     spaceId: string,
     subject: string | undefined,
     signals: typeof fire | typeof water,
   ) {
+    if (signals === fire) lit.add(spaceId);
+    const dark =
+      policy?.darkRooms &&
+      Object.hasOwn(policy.darkRooms, spaceId) &&
+      !policy.darkRooms[spaceId]!.some((id) => lit.has(id));
     const exits = policy?.soundExits;
     const soundNeighbors = new Set(exits && Object.hasOwn(exits, spaceId) ? exits[spaceId] : []);
     for (const [modality, ...cues] of signals) {
+      if (!listener && signals === water && modality === "sight" && dark) continue;
       if (listener) {
         const remote = listener.spaceId !== spaceId;
         if (remote) {

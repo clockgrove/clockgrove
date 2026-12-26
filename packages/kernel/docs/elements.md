@@ -63,7 +63,7 @@ Spilling a measure does not change the water level.
 When a hold ignites fuel and at each `elements.changed` boundary the audience resolver checks fire at each
 source pose and water at the room origin. Firelight uses sight,
 the smell of smoke uses smell, and crackling and splashing use sound. Water is
-visible to visitors in light. A fire consumed during that interval still gives
+visible in lit rooms. A fire consumed during that interval still gives
 a final impression. Sound can cross an open exit at reduced detail. Each sense
 uses its own range, weather, occlusion, attention and access checks.
 

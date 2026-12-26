@@ -143,6 +143,17 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     )!,
   });
   expect(visitorDark(map, "hall", wet)).toBe(true);
+  const flooded = runChain(
+    { template, state: wet, schedules: [] },
+    "flood",
+    start.simulationTime + interval,
+  );
+  expect(flooded.events.some((event) => event.type === "elements.changed")).toBe(true);
+  expect(
+    elementImpressions(flooded.world.state, { ...policy, darkRooms: { marsh: ["marsh"] } }, []).get(
+      "wader",
+    )?.cues,
+  ).toEqual(["splashing"]);
   expect(
     elementImpressions(wet, policy, [], {
       ...visitor,
