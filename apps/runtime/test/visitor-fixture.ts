@@ -30,6 +30,7 @@ import {
 } from "./world-fixture.js";
 
 type VisitorVariant =
+  | "standing"
   | "sight"
   | "sound"
   | "sensory-targets"
@@ -316,6 +317,18 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           };
         return item;
       }),
+    });
+    source.resources[path] = bytes;
+    source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
+      await sha256Hex(bytes);
+  } else if (variant === "standing") {
+    const path = "policies/visitors.json";
+    const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
+    const bytes = encodeResource({
+      ...visitors,
+      rousing: [
+        { event: "needs.changed", when: { objectId: "beacon.master" }, text: "The hour strikes." },
+      ],
     });
     source.resources[path] = bytes;
     source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =

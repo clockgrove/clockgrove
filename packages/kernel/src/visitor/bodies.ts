@@ -32,6 +32,8 @@ export interface WorldVisitors {
   readonly standing: (spaceId: string) => readonly VisitorBody[];
   /** Every body, those of visitors who left the world among them, in key order. */
   readonly all: () => readonly VisitorBody[];
+  /** Whether a visitor has an active instruction. */
+  readonly instructed?: () => boolean;
   /** Whether two different players have ever been here: until then no one's consent is asked. */
   readonly shared: () => boolean;
   /** Everything held, in ID order. */
@@ -71,6 +73,7 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
     using: (personaId) => bodies.filter((body) => body.personaId === personaId),
     standing: (spaceId) => bodies.filter((body) => body.spaceId === spaceId),
     all: () => bodies,
+    instructed: () => bodies.some((body) => body.standing && "instruction" in body.standing),
     shared: () => bodies.some(({ principalId }) => principalId !== bodies[0]!.principalId),
     held: () => held,
     heldBy: (holders) => {
@@ -190,10 +193,23 @@ export function placeBody(
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
+    ...(body?.standing && transition.kind !== "left" && { standing: body.standing }),
     turn: turn > last ? turn : last + 1,
     discoveries,
     crossings: gone ? crossings : [...crossings, way],
   });
+}
+
+/** Only a placed visitor may set or finish an instruction. */
+// package-export
+export function recordStanding(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  standing: NonNullable<VisitorBody["standing"]>,
+): WorldState {
+  const body = bodyIn(state, visitor);
+  if (!body.spaceId) throw new DomainValidationError("state.visitors", "visitor is not here");
+  return withBody(state, { ...body, standing });
 }
 
 /** The state once a visitor found a hidden thing: theirs to know, and no fact of the thing. */

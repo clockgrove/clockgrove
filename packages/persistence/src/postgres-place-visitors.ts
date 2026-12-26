@@ -204,6 +204,7 @@ export class PlaceVisitors {
     const { visitors } = this.world;
     return {
       locked: {
+        ...(this.#brought.length ? { brought: this.#brought } : {}),
         visitorSenses: sensesOf(visitors, undefined),
         visitorListeners: this.#listeners(),
       },
