@@ -40,7 +40,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           view.spaceId,
         ) ?? []) {
           const reading = state.elements.things[id];
-          if (!reading || (!held && !loose)) continue;
+          if (policy.secretElements?.has(id) || !reading || (!held && !loose)) continue;
           const item = visitorItemById(policy, id);
           if (!item) continue;
           const shown = visitorItem(policy, observer, item, true);

@@ -107,6 +107,13 @@ export function applyVisitorElementFact(state: WorldState, fact: VisitorElementF
   return { ...state, elements: { ...before, ...step.elements } };
 }
 
+declare module "../map.js" {
+  interface VisitorMap {
+    /** Material facts the pack lets players try but never tells them. */
+    readonly secretElements?: ReadonlySet<string>;
+  }
+}
+
 declare module "../family.js" {
   interface VisitorFamilies {
     elements: true;

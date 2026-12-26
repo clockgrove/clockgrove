@@ -41,7 +41,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     const add = (action: VisitorElementAction, says: string) =>
       offers.push(offer(action, says, VISITOR_COMMONS, { action }));
     for (const source of things) {
-      if (!source.held) continue;
+      if (!source.held || act.policy.secretElements?.has(source.objectId)) continue;
       const reading = elements.things[source.objectId];
       const objectId = source.id;
       const pour = reading?.amount;
@@ -55,7 +55,11 @@ export const elementsFamily: VisitorFamily<"elements"> = {
             { kind: "pour", objectId, into: target.id },
             `pour the ${source.name} onto the ${target.name}`,
           );
-        if (hot && elements.things[target.objectId])
+        if (
+          hot &&
+          elements.things[target.objectId] &&
+          !act.policy.secretElements?.has(target.objectId)
+        )
           add(
             { kind: "hold", objectId, targetId: target.id },
             `hold the ${source.name} to the ${target.name}`,

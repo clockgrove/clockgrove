@@ -12,6 +12,7 @@ import {
   elementSource,
   stool as flask,
   jug,
+  lantern,
   rag as sack,
 } from "../../../packages/simulator/test/fixtures/elements-game.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -23,13 +24,17 @@ import { type NativeWorldOwner, runNativeWorldOwnerJourney } from "./world-owner
 async function visit(town: NativeWorldOwner, scope: NativeWorldOwner["scope"]) {
   const { command, post } = await privateWorld(town, scope);
   await command("visitor.join", {}, PERSON);
-  const act = async (action: { kind: string; objectId: string; into?: string }, code?: string) => {
+  const act = async (
+    action: { kind: string; objectId: string; into?: string; targetId?: string },
+    code?: string,
+  ) => {
     const { body } = await command(
       action.kind === "pickup" ? "visitor.mobility" : "visitor.commons",
       { action },
       PERSON,
       code ? 409 : 200,
     );
+    if (!code && action.kind !== "pickup") expect(JSON.stringify(body)).not.toContain("persona:");
     if (code) expect(decodeCanonicalNode(body)).toMatchObject({ value: { refusal: { code } } });
   };
   await act({ kind: "pickup", objectId: jug });
@@ -64,6 +69,15 @@ async function visit(town: NativeWorldOwner, scope: NativeWorldOwner["scope"]) {
     { spaceId: "beacon.hall", substance: "oil", amount: 2 },
     { spaceId: "beacon.hall", substance: "grain", amount: 3 },
   ]);
+  // The same pack has a lantern but no fire opt-in. Heat works, combustion does not.
+  await act({ kind: "pickup", objectId: lantern });
+  const hold = { kind: "hold", objectId: lantern, targetId: desk };
+  await act(hold, "no-effect");
+  await command("visitor.sense", { action: { kind: "light", target: lantern } }, PERSON);
+  await act(hold);
+  expect((await post("visitors/look", {}, PERSON)).body).toMatchObject({
+    elements: expect.arrayContaining([expect.objectContaining({ id: desk, heat: "hot" })]),
+  });
   await expectHistoryReplayInert({ ...town, scope });
   return elements;
 }
