@@ -507,14 +507,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_is_everyones(text,text) FROM PUBLIC;
 
--- Whether an act can be taken back in this world: what `take_back` refuses for everyone alike.
-CREATE FUNCTION clockgrove.may_undo(tl text, running boolean) RETURNS boolean
+-- Whether the caller has an act to take back in this world now: `take_back` then does it, or asks whoever
+-- has acted since. It answers a member about themselves alone, and is false for anyone else.
+CREATE FUNCTION clockgrove.may_undo(w text, tl text, running boolean) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT EXISTS (SELECT FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (clockgrove.runtime_tenant_id(), tl))
+  SELECT EXISTS (SELECT FROM clockgrove.world_memberships m WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
+      = (clockgrove.runtime_tenant_id(), w, tl, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(m))
      AND NOT (running AND clockgrove.undo_is_everyones(clockgrove.runtime_tenant_id(), tl))
+     AND coalesce((SELECT NOT EXISTS (SELECT FROM clockgrove.fork_manifests f
+           WHERE (f.tenant_id, f.parent_timeline_id) = (p.tenant_id, p.timeline_id) AND f.created_at >= p.acted_at)
+         FROM clockgrove.undo_points p
+        WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id) = (clockgrove.runtime_tenant_id(), w, tl, clockgrove.runtime_principal_id())
+          AND NOT p.entry ORDER BY p.point_id DESC LIMIT 1), false)
 $$;
-REVOKE ALL ON FUNCTION clockgrove.may_undo(text,boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.may_undo(text,boolean) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.may_undo(text,text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.may_undo(text,text,boolean) TO clockgrove_runtime;
 
 -- Restores the world of the open command to just before its caller's last act, or says why not:
 -- `refused` is a code, and `waiting` names the players who have yet to agree. The caller then writes

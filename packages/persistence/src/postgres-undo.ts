@@ -75,14 +75,15 @@ export async function readLine(
   return line === undefined ? scope.timelineId : `${scope.timelineId}/line/${line}`;
 }
 
-/** Whether this world lets an act be taken back, whoever's it is (`docs/protocols/undo.md`). */
+/** Whether the caller has an act to take back in this world now (`docs/protocols/undo.md`). */
 export async function mayUndo(
   client: PostgreSqlClient,
-  timelineId: string,
+  scope: { readonly worldId: string; readonly timelineId: string },
   clock: TimelineClockPolicy,
 ): Promise<boolean> {
-  const { rows } = await client.query("SELECT clockgrove.may_undo($1, $2) AS may", [
-    timelineId,
+  const { rows } = await client.query("SELECT clockgrove.may_undo($1, $2, $3) AS may", [
+    scope.worldId,
+    scope.timelineId,
     clockRunsOnItsOwn(clock),
   ]);
   return (rows[0] as { readonly may: boolean }).may;

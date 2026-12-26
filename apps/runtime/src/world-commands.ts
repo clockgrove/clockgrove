@@ -1015,12 +1015,12 @@ export class PostgreSqlCommandOwner {
       scope,
       context,
     );
-    const { policy, mayUndoHere } = await withClientTransaction(
+    const { policy, undo } = await withClientTransaction(
       this.client,
       { authorization },
       async () => {
         const policy = await readTimelineClockPolicy(this.client, visitor);
-        return { policy, mayUndoHere: await mayUndo(this.client, visitor.timelineId, policy) };
+        return { policy, undo: await mayUndo(this.client, visitor, policy) };
       },
     );
     const { principalId } = authorization;
@@ -1049,7 +1049,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
-      undo: mayUndoHere && !watching,
+      undo: undo && !watching,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : await openActs(world),

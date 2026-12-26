@@ -65,7 +65,7 @@ async function answered(
   tool: string,
   args: Record<string, unknown>,
   time: object = OWN,
-  undo = time === PLAY,
+  undo: unknown = expect.any(Boolean),
 ) {
   const { error, value, text } = await call(tool, args);
   expect(error, `${tool}: ${text}`).toBe(false);
@@ -77,7 +77,7 @@ async function answered(
 /** One visit by two players, whichever kind of world they are in. */
 async function visit(call: Call, ada: string, ben: string, undo: boolean) {
   const play = (tool: string, args: Record<string, unknown> = {}, token = ada) =>
-    answered(call, tool, { token, ...args }, OWN, undo);
+    answered(call, tool, { token, ...args }, OWN, undo && expect.any(Boolean));
   const seen = await play("play_look");
   expect(seen.look).toMatchObject({ place: { id: HALL }, people: [{ kind: "visitor" }] });
   expect(seen.look.actions).toBeUndefined();
@@ -87,7 +87,10 @@ async function visit(call: Call, ada: string, ben: string, undo: boolean) {
   expect(seen.may.act).not.toContainEqual({ kind: "bring" });
   const go = seen.may.act.find(({ kind }: { kind: string }) => kind === "go");
 
+  // Nothing of hers is there to take back until she has acted, and never in a town.
+  expect(seen.may.undo).toBe(false);
   const marked = await play("play_act", { words: scratch });
+  expect(marked.may.undo).toBe(undo);
   expect(marked.outcome).toMatchObject({ status: "committed" });
 
   const desk = { kind: "examine", target: "beacon.desk" };
@@ -222,9 +225,9 @@ it("plays one pack as a town and as a private world with the same tools", {
   const [ada, ben] = [await answered(call, "play_join", {}), await answered(call, "play_join", {})];
   const town = await visit(call, ada.token, ben.token, false);
 
-  const own = await answered(call, "play_start", { token: ben.token, key: "own" }, OWN, true);
+  const own = await answered(call, "play_start", { token: ben.token, key: "own" });
   expect(own.world.worldId).not.toBe(world.scope.worldId);
-  const friend = await answered(call, "play_join", { invitation: own.invitation }, OWN, true);
+  const friend = await answered(call, "play_join", { invitation: own.invitation });
   expect(friend).toMatchObject({ as: "play", world: own.world });
   expect(await visit(call, own.token, friend.token, true)).toEqual(town);
 
@@ -273,16 +276,10 @@ it("plays one pack as a town and as a private world with the same tools", {
   const nobody = await call("play_start", { key: "mine" });
   expect(nobody).toMatchObject({ error: true, value: { error: "token-needed" } });
   const mine = { token: nobody.value.token, key: "mine" };
-  const begun = await answered(call, "play_start", mine, OWN, true);
-  expect((await answered(call, "play_start", mine, OWN, true)).world).toEqual(begun.world);
+  const begun = await answered(call, "play_start", mine);
+  expect((await answered(call, "play_start", mine)).world).toEqual(begun.world);
 
-  const { invitation } = await answered(
-    call,
-    "play_invite",
-    { token: own.token, kind: "watch" },
-    OWN,
-    true,
-  );
+  const { invitation } = await answered(call, "play_invite", { token: own.token, kind: "watch" });
   const watcher = await answered(call, "play_join", { invitation });
   expect(watcher.as).toBe("watch");
   expect((await answered(call, "play_recap", { token: watcher.token })).games).toEqual([]);

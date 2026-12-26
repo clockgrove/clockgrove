@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 60
 // test-claim: In a private Tallowmere, fifty acts taken back one at a time leave the next look as quick as before; what the pack
-//  keeps stays and the player is told; a player still busy with an act taken back is free again, and what waited behind it is never done; and a world whose time runs on its own and anyone may enter refuses.
+//  keeps stays and the player is told; a look says an act may be taken back exactly when it is, and only to its player; a player still busy with an act taken back is free again, and what waited behind it is never done; and a world whose time runs on its own and anyone may enter refuses.
 // test-reason: The work of a look is counted by the database under the whole engine.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -115,32 +115,66 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await score()).toBe(1);
 
         // Where anyone may come in, an act is taken back while time stands still, and not once it runs.
-        const may = async ({ token }: { token: string }) =>
-          (await call("play_look", { token })).value.may.undo;
+        /** `may.undo` is true exactly when the undo is done: `code` is the refusal where it is not. */
+        const tryUndo = async (who: { token: string; personaId: string }, code?: string) => {
+          const { may } = (await call("play_look", { token: who.token })).value;
+          const outcome = await undo(who);
+          expect([may.undo, outcome.code]).toEqual([code === undefined, code]);
+          return outcome;
+        };
         const still = await start("anyone");
-        expect(await may(still)).toBe(true);
+        await tryUndo(still, "nothing-to-undo");
         await say(still, "Hello?");
-        expect(await undo(still)).toMatchObject({ status: "committed" });
+        await tryUndo(still);
+        await tryUndo(still, "nothing-to-undo");
+        // A preview made since the act holds it.
+        await say(still, "Once more.");
+        await sql(`SET session_replication_role = replica; INSERT INTO clockgrove.fork_manifests
+          SELECT tenant_id, world_id, timeline_id, 'branch:held', 'held', 'trusted:fork:held', 1, '{}', repeat('0', 64),
+            0, pg_current_snapshot(), '[]', 'private_cognition', principal_id, 'held'
+          FROM clockgrove.undo_points WHERE world_id = '${still.scope.worldId}' AND NOT entry`);
+        await tryUndo(still, "previewed");
         // Its owner starts the town's clock, which a private world then follows.
         const { token } = (await call("shared_join")).value;
         const townsman = { token, personaId: "" };
         await say(townsman, "Good day.");
-        expect(await may(townsman)).toBe(false);
-        expect(await undo(townsman)).toMatchObject({ status: "refused", code: "not-private" });
+        await tryUndo(townsman, "not-private");
         const { principalId, credential } = world.owner;
         await command(world.scope, { token: credential, personaId: principalId }, "ResumeWorld");
         const goesOn = await start("anyone");
-        expect(await may(goesOn)).toBe(false);
         await say(goesOn, "Hello?");
-        expect(await undo(goesOn)).toMatchObject({
-          status: "refused",
-          code: "world-goes-on",
-          reason: expect.stringContaining("Time here runs on its own"),
-        });
+        expect((await tryUndo(goesOn, "world-goes-on")).reason).toContain(
+          "Time here runs on its own",
+        );
         const invited = await start();
-        expect(await may(invited)).toBe(true);
         await say(invited, "Hello?");
-        expect(await undo(invited)).toMatchObject({ status: "committed" });
+
+        // The database tells a member about their own act, and anyone else nothing.
+        const [tenant, principal] = (
+          await sql(`SELECT concat_ws(' ', tenant_id, principal_id) FROM clockgrove.undo_points
+            WHERE world_id = '${invited.scope.worldId}' AND NOT entry`)
+        ).split(" ") as [string, string];
+        const [stranger] = (
+          await sql(`SELECT principal_id FROM clockgrove.undo_points
+            WHERE world_id = '${still.scope.worldId}' AND NOT entry`)
+        ).split(" ") as [string];
+        const { worldId, timelineId } = invited.scope;
+        const told = async (as: string, by: string, of: string, first = "") =>
+          (
+            await sql(`BEGIN; ${first}; SET LOCAL app.tenant_id = '${as}'; SET LOCAL app.principal_id = '${by}';
+              SET LOCAL ROLE clockgrove_runtime; SELECT clockgrove.may_undo('${of}', '${timelineId}', true); ROLLBACK`)
+          ).match(/^[tf]$/mu)?.[0];
+        const revoked = `SET LOCAL session_replication_role = replica; UPDATE clockgrove.world_memberships
+          SET revoked_at = committed_at WHERE world_id = '${worldId}'`;
+        expect(await told(tenant, principal, worldId)).toBe("t");
+        expect([
+          await told(tenant, stranger, worldId),
+          await told(tenant, "", worldId),
+          await told("another-tenant", principal, worldId),
+          await told(tenant, principal, still.scope.worldId),
+          await told(tenant, principal, worldId, revoked),
+        ]).toEqual(["f", "f", "f", "f", "f"]);
+        await tryUndo(invited);
         // What waits behind an act taken back is never done, and the player is free at once.
         await say(invited, "I will be in the yard.");
         const busy = await go(invited, "yard");
