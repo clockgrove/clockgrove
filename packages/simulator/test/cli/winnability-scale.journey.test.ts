@@ -11,6 +11,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from "../../src/index.js";
 import { explore, type Position } from "../../src/walkthrough.js";
 import { loadPack } from "../conformance/pack-source.js";
+import { engineMap } from "../fixtures/engine-map.js";
 import { type FixtureSource, sha256Hex } from "../fixtures/lamp-hall.js";
 import { editVisitorPolicy, lighthouseSource, writePack } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./helpers.js";
@@ -106,9 +107,12 @@ it("reports the shortest route into a well with no way out", async () => {
 });
 
 it("refuses a world with more positions than its limit", async () => {
+  const { path, dispose } = await temporaryDirectory();
+  onTestFinished(dispose);
+  await writePack(path, await engineMap(true));
   for (const [pack, limit] of [
     [await solverPack(), 20],
-    ["packages/simulator/test/fixtures/engine-expedition", 100],
+    [path, 100],
   ] as const) {
     const failure = await winnability(pack, "--max-positions", String(limit));
     expect(failure.exitCode).toBe(1);

@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, onTestFinished } from "vitest";
 import { engineFixture } from "../engine-fixture.js";
-import { writeLighthouseGame } from "../fixtures/winnability.js";
+import { engineMap } from "../fixtures/engine-map.js";
+import { writeLighthouseGame, writePack } from "../fixtures/winnability.js";
 import {
   readEnvelope,
   runExecutable,
@@ -143,12 +144,10 @@ it("finds a sensory win from the installed visitor policy", async () => {
 });
 
 it("finds a win from every cave position including every confirmed death recovery", async () => {
-  const run = await runExecutable([
-    "pack",
-    "winnability",
-    "--pack",
-    "packages/simulator/test/fixtures/engine-expedition",
-  ]);
+  const { path, dispose } = await temporaryDirectory();
+  onTestFinished(dispose);
+  await writePack(path, await engineMap(true));
+  const run = await runExecutable(["pack", "winnability", "--pack", path]);
   expect(run.stderr).toBe("");
   expect(run.exitCode).toBe(0);
   expect(readEnvelope(run.stdout).result).toEqual({

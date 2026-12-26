@@ -1,8 +1,8 @@
+import {engineMap} from "./engine-map.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { previewSeedProjection } from "../../src/index.js";
-import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { buildVisitorWorldSource } from "./visitor-world.js";
 
@@ -60,8 +60,7 @@ export async function writeSharedCave(
     alike,
   }: { found?: string[]; deny?: string; group?: string; alike?: boolean } = {},
 ) {
-  const source = (await loadPack(join(import.meta.dirname, "engine-expedition")))
-    .source as unknown as FixtureSource;
+  const source=await engineMap();
   // A thing a visitor carries is an object in the world's containment.
   const archetypePath = "archetypes/portable.json";
   const containment = "clockgrove.containment";

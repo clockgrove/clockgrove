@@ -11,12 +11,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { engineMap } from "../../../packages/simulator/test/fixtures/engine-map.js";
 import { bundleLocalWorker } from "../local/world.js";
-import {
-  localWorldSource,
-  privateGameDefinition,
-  serializePrivateGameDefinition,
-} from "../local/world-pack.js";
+import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
 
 const require = createRequire(import.meta.url);
@@ -24,10 +21,6 @@ const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
 const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
-const PACK = path.resolve(
-  import.meta.dirname,
-  "../../../packages/simulator/test/fixtures/engine-expedition",
-);
 const ORIGIN = "https://cave.example";
 const LANTERN = { id: "cave.lantern", name: "lantern", capacity: 6 };
 
@@ -38,7 +31,7 @@ let world: InstanceType<typeof Miniflare> | undefined;
 
 beforeAll(async () => {
   owner = await mkdtemp(path.join(tmpdir(), "expedition-light-"));
-  const published = await privateGameDefinition(await localWorldSource(PACK));
+  const published = await privateGameDefinition(await engineMap(true));
   if (!published) throw new Error("the expedition pack defines no private game");
   definition = serializePrivateGameDefinition(published.definition);
   script = await bundleLocalWorker(owner, ENTRY);

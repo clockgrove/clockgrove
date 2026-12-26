@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import {engineMap} from "./engine-map.js";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -20,7 +20,6 @@ import {
   seedGenesis,
 } from "../../src/index.js";
 import { engineFixture } from "../engine-fixture.js";
-import { loadPack } from "../conformance/pack-source.js";
 import { type FixtureSource, type Json, sha256Hex } from "./lamp-hall.js";
 import { editVisitorPolicy } from "./winnability.js";
 
@@ -124,7 +123,7 @@ export async function caveSource(
 
 /** The humming stone expedition, furnished. */
 export async function expeditionSource(facts: readonly Fact[], { fire = false } = {}) {
-  const { source } = await loadPack(join(import.meta.dirname, "engine-expedition"));
+  const source=await engineMap(true);
   return furnished(source as unknown as FixtureSource, facts, fire);
 }
 

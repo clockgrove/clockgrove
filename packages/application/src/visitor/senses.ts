@@ -169,7 +169,8 @@ function settle(input: Settlement | PhysicalSettlement) {
             command.payload.objectId === fact.objectId &&
             command.payload.when?.burning,
         ) &&
-        before.entities.find((thing) => thing.objectId === fact.objectId)?.resource?.quantity === 0
+        current.state.entities.find((thing) => thing.objectId === fact.objectId)?.resource
+          ?.quantity === 0
       )
         return { ok: false, code: "state-condition", reason: "There is no fuel left." } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");

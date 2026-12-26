@@ -408,7 +408,7 @@ export type PossessionAnswer =
   | Accepted
   | Refused<"invalid-crossing" | "fastened">
   | Refused<CarryingRefusal["code"]>
-  | Refused<"wrong-placement">
+  | Refused<"wrong-placement" | "state-condition">
   | Refused<"not-held">
   | Refused<"inaccessible">
   | Refused<"full">

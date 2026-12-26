@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
@@ -13,7 +12,7 @@ import {
   previewSeedProjection,
   seedGenesis,
 } from "../src/index.js";
-import { loadPack } from "./conformance/pack-source.js";
+import { engineMap } from "./fixtures/engine-map.js";
 import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 
 /**
@@ -24,7 +23,7 @@ export async function engineFixture(
   trap = false,
   variant?: "stairs" | "fork" | "recall-trap" | "spent-pin" | "two-gates" | "renamed",
 ) {
-  const { source } = await loadPack(join(import.meta.dirname, "fixtures/engine-expedition"));
+  const source = await engineMap();
   const { manifest, resources } = source;
   manifest.id = "fixture.engine-contract";
   const path = "policies/visitors.json";

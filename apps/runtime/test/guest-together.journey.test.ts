@@ -15,6 +15,7 @@ import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { engineMap } from "../../../packages/simulator/test/fixtures/engine-map.js";
 import {
   editVisitorPolicy,
   writeLighthouseGame,
@@ -32,10 +33,6 @@ const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
 const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
-const PACK = path.resolve(
-  import.meta.dirname,
-  "../../../packages/simulator/test/fixtures/engine-expedition",
-);
 const ORIGIN = "https://together.example";
 
 let bundle: string;
@@ -52,28 +49,25 @@ afterAll(() => rm(bundle, { recursive: true, force: true }));
 /** The expedition's map as an ordinary two-visitor game: a hum in the hut, heard three places
  * down at the stairs, silenced by a light burning in the hut. */
 const cave = async () =>
-  await editVisitorPolicy(
-    (await localWorldSource(PACK)) as never,
-    ({ game: _expedition, ...policy }) => ({
-      ...policy,
-      standingSounds: [
-        {
-          id: "hum",
-          spaceId: "cave.hut",
-          radius: 3,
-          silentWhenBurningIn: ["cave.hut"],
-          description: "A low hum.",
-          stopped: "The hum stops.",
-          returned: "The hum returns.",
-        },
-      ],
-      game: {
-        visitors: { maximum: 2 },
-        points: [{ id: "quiet", when: { kind: "sound-stopped", soundId: "hum" } }],
-        win: { points: ["quiet"] },
+  await editVisitorPolicy(await engineMap(), ({ game: _expedition, ...policy }) => ({
+    ...policy,
+    standingSounds: [
+      {
+        id: "hum",
+        spaceId: "cave.hut",
+        radius: 3,
+        silentWhenBurningIn: ["cave.hut"],
+        description: "A low hum.",
+        stopped: "The hum stops.",
+        returned: "The hum returns.",
       },
-    }),
-  );
+    ],
+    game: {
+      visitors: { maximum: 2 },
+      points: [{ id: "quiet", when: { kind: "sound-stopped", soundId: "hum" } }],
+      win: { points: ["quiet"] },
+    },
+  }));
 
 /** A pack as a game on a local Worker; `open` starts one with an MCP client per guest. */
 async function together(

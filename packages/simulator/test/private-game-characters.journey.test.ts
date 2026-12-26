@@ -15,6 +15,7 @@ import {
   seedGenesis,
 } from "../src/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
+import { engineMap } from "./fixtures/engine-map.js";
 import { type FixtureSource, type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 import { editVisitorPolicy, lighthouseSource } from "./fixtures/winnability.js";
 
@@ -695,9 +696,7 @@ it("remembers the tinker's bluff when cornered in a character's sight", async ()
 });
 
 it("places characters in an expedition, who tell only what they saw", async () => {
-  const { source } = (await loadPack(
-    join(REPO_ROOT, "packages/simulator/test/fixtures/engine-expedition"),
-  )) as unknown as { source: FixtureSource };
+  const source = await engineMap(true);
   const actorPath = "actors/miner.json";
   const stone = decodeResource(source.resources["actors/stone.json"]!, "actors/stone.json") as Json;
   source.resources[actorPath] = encodeResource({

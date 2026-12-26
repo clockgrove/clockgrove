@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import {engineMap} from "./engine-map.js";
 import {
   buildWorldPack,
   decodeResource,
@@ -12,7 +12,6 @@ import {
   type GameIssuer,
   seedGenesis,
 } from "../../src/index.js";
-import { loadPack } from "../conformance/pack-source.js";
 import { sha256Hex } from "./lamp-hall.js";
 
 type World = ReturnType<typeof createPrivateGameWorld>;
@@ -23,7 +22,7 @@ export async function loadExpedition(): Promise<{
   bind: (input?: VisitorPolicy) => World;
   expedition: ReturnType<World["expedition"]>;
 }> {
-  const { source } = await loadPack(join(import.meta.dirname, "engine-expedition"));
+  const source=await engineMap(true);
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
   const validated = await validateWorldPack(source, packPorts);
