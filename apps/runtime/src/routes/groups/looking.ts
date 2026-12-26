@@ -16,6 +16,7 @@ declare module "../visitor-read.js" {
     visitorContext?(
       scope: RuntimeScope,
       context: TrustedContext,
+      revision: boolean,
     ): ReturnType<PostgreSqlCommandOwner["visitorContext"]>;
     visitorMap?(
       scope: RuntimeScope,
@@ -50,7 +51,15 @@ export const lookingRoutes: RouteGroup<"looking"> = {
       handle: (server, request, note, right) =>
         visitorRead(server, request, note, right, {
           name: "visitorContext",
-          ask: async (read, scope, context) => ({ answer: await read(scope, context), ok: true }),
+          // `revision: false` asks only who the caller is there, which no time lived through changes.
+          split: (body) => {
+            const { revision, ...scope } = (body ?? {}) as Record<string, unknown>;
+            return revision === false ? { scope, query: false } : { scope: body, query: true };
+          },
+          ask: async (read, scope, context, revision) => ({
+            answer: await read(scope, context, revision),
+            ok: true,
+          }),
         }),
     }),
     route({
