@@ -260,7 +260,7 @@ export async function living(
               visitorAnchor: anchor,
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
-              players: state.visitors ?? [],
+              players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
               visitorRoles: Object.fromEntries(
                 [...led, ...standing].map((body) => [
                   visitorKey(body),
@@ -329,6 +329,16 @@ export async function living(
     act,
     policy,
     state: () => state,
+    critical(who: Player) {
+      state = createWorldState({
+        ...state,
+        visitors: state.visitors!.map((body) =>
+          body.personaId === PLAYERS[who]
+            ? { ...body, needs: { ...body.needs!, health: 0 } }
+            : body,
+        ),
+      });
+    },
     openGame(game: NonNullable<WorldState["games"]>["open"][number]) {
       state = {
         ...state,

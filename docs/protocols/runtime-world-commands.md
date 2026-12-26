@@ -366,12 +366,22 @@ A timed visitor act takes effect at its start. Its committed answer and shared p
 give `nextFreeAt` in decimal simulation milliseconds. Talk takes no time and reports any
 remaining busy end. Reads and talk bypass the queue.
 
-The space owner orders outstanding timed calls per player, up to a burst of 100. Further
-calls get the mailbox's retry response. Each start checks the previous end against earned
-world time under the command lock. The clock records busy ends with the act. After a
-disconnect, retry the same command ID to recover its answer or submit it again.
+No call is held for an earlier act of the same player. One that must wait is answered at once with
+HTTP 202, `outcome` `waiting` and a value of `status` `waiting`: `act`, its kind; `doing`, what keeps
+the player busy (`act`, `until`, and `someoneElse` when the act is done with another player who is
+busy); `ahead`, how many of their acts come first; `startsAt` in simulation milliseconds; and
+`startsInMs`, how soon that is, absent while the clock is stopped.
+
+The act keeps its place in `clockgrove.waiting_acts`, at most 100 for each player and place. Further
+calls get the mailbox's retry response. The space owner submits each as the command it was once its
+player is free, in the order given, even after a restart. It is judged on the scene as it is then,
+whatever revision and epochs it was sent at. The same command ID again answers how it stands now, and
+never does it twice; with anything else under it, speech too, it is `command_id_reused`.
+
+A look's `acts` lists those that wait (`startsAt`), were `committed` (`value`) or were `refused` (`code`,
+`reason`), each with its `commandId`, for up to a day.
 
 Watering, harvesting, clearing, planting, filling and trading take the resident work turn
 where declared. Reading takes no time. Other acts use [visitor lengths](time-with-play.md#what-an-act-takes).
 
-[word-budget]: # (130)
+[word-budget]: # (249)

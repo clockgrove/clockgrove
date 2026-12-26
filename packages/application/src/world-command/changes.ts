@@ -142,7 +142,7 @@ export function outOfReach(
 
 /** What a step reads beside the world for the orders under way; nothing in a world without any. */
 export function orderFacts(
-  { orders, lifts = [] }: Pick<WorldState, "orders" | "lifts">,
+  world: Pick<WorldState, "orders" | "lifts" | "fastenings">,
   {
     holdings,
     visitorSenses,
@@ -150,6 +150,7 @@ export function orderFacts(
   }: Pick<LockedPartitionState, "holdings" | "visitorSenses" | "visitorListeners">,
   policy: InstalledVisitorPolicy["policy"] | undefined,
 ): { readonly orderFacts?: OrderFacts } {
+  const { orders, lifts = [] } = world;
   const going = orders?.filter(underWay) ?? [];
   if (going.length === 0) return {};
   const possessions = holdings?.possessions ?? [];
@@ -158,7 +159,7 @@ export function orderFacts(
     going.flatMap((order) => (order.stage === "out" ? orderPlace(order) : [])),
   );
   const dark = [...places].flatMap((spaceId) => {
-    const lit = policy && litFrom(policy, spaceId);
+    const lit = policy && litFrom(policy, spaceId, world);
     return lit === undefined ? [] : [{ spaceId, litFrom: lit }];
   });
   return {

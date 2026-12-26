@@ -81,6 +81,7 @@ export function canBraceAt(state: WorldState, objectId: string, spaceId: string)
   return (
     !!thing &&
     entityIsActive(thing) &&
+    !thing.useCondition?.broken &&
     thing.spaceId === spaceId &&
     thing.heldBy === undefined &&
     thing.containment?.containerId === undefined &&

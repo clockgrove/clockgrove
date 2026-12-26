@@ -2,7 +2,7 @@
 import { checkTurn } from "../play-time.js";
 import type { VisitCheck } from "../visit-rule.js";
 
-const turn: VisitCheck = ({ visit, request, locked, state, timed, workTurn, standing }) => {
+const turn: VisitCheck = ({ visit, request, locked, state, timed, workTurn, behind, standing }) => {
   if (!standing)
     checkTurn(
       locked.clockPolicy,
@@ -11,6 +11,7 @@ const turn: VisitCheck = ({ visit, request, locked, state, timed, workTurn, stan
       visit.installed.policy,
       timed,
       workTurn,
+      behind,
     );
   return undefined;
 };

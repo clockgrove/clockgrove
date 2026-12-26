@@ -36,6 +36,7 @@ export const THING_STATE_FACTS = [
   "people",
   "propulsion",
   "riderMass",
+  "spanMm",
   "runsOn",
 ] as const;
 /**
@@ -146,6 +147,7 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
   switch (fact) {
     case "propulsion":
       return has(["pull", "row", "ride", "drive"] as const, value) ? value : undefined;
+    case "spanMm":
     case "riderMass":
     case "mass":
     case "bears":

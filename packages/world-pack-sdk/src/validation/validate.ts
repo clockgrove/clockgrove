@@ -1359,6 +1359,18 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  const games = visitorPolicy?.games;
+  games?.forEach((game, i) => {
+    game.turns?.phases.forEach((phase, j) => {
+      if (phase.rule !== "together" || !phase.advance) return;
+      if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")
+        fail(
+          "INVALID_POLICY",
+          `${visitorPolicyLoc}.games[${i}].turns.phases[${j}].advance`,
+          "advancing a round requires a sole game starting with a world whose time moves with play",
+        );
+    });
+  });
   const openingRun = parseOpeningRun(manifest, clockPolicy.epoch);
   for (const seed of cognitive)
     if (!isRecord(decode(seed)))

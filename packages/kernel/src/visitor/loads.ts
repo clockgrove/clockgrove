@@ -3,6 +3,7 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import { amountKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
+import { supportedExit } from "./spans.js";
 import { visitorItemById } from "./things.js";
 
 /** How laden a body is: it carries easily, it is heavily laden, or it would carry too much. */
@@ -405,6 +406,7 @@ export function wayDenial(
   shared: readonly ObjectId[] = [],
   alongside: readonly ObjectId[] = [],
 ): CarryingRefusal | undefined {
+  exit = supportedExit(policy, state, ways.from, exit);
   const whole = (ids: readonly ObjectId[]) =>
     [...new Set(ids)].reduce((total, id) => total + thingMass(policy, state, id), 0);
   const problem = (load: readonly ObjectId[]) =>

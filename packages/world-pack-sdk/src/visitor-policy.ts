@@ -42,6 +42,8 @@ const MAX_WAY_MINUTES = 10_080;
 export interface VisitorWay {
   readonly width?: "tight" | "ordinary" | "wide";
   readonly bears?: number;
+  readonly gapMm?: number;
+  readonly covers?: readonly string[];
   readonly climb?: true;
   readonly high?: true;
   readonly steady?: true;
@@ -61,7 +63,7 @@ function way(value: unknown, path: string): VisitorWay {
   const raw = exact(
     value,
     [],
-    ["width", "bears", "climb", "high", "steady", "minutes"],
+    ["width", "bears", "gapMm", "covers", "climb", "high", "steady", "minutes"],
     path,
     "INVALID_POLICY",
   );
@@ -75,6 +77,16 @@ function way(value: unknown, path: string): VisitorWay {
     bears = nonNegativeInteger(raw.bears, `${path}.bears`, "INVALID_POLICY");
     if (!bears) fail("INVALID_POLICY", `${path}.bears`, "expected positive grams");
   }
+  const gapMm = Object.hasOwn(raw, "gapMm")
+    ? nonNegativeInteger(raw.gapMm, path + ".gapMm", "INVALID_POLICY")
+    : undefined;
+  if (gapMm === 0) fail("INVALID_POLICY", path + ".gapMm", "expected positive millimetres");
+  const covers = Object.hasOwn(raw, "covers")
+    ? list(raw.covers, path + ".covers").map((id, i) =>
+        text(id, path + ".covers[" + i + "]", "INVALID_POLICY"),
+      )
+    : undefined;
+  if (covers?.length === 0) fail("INVALID_POLICY", path + ".covers", "expected covering things");
   let minutes: number | undefined;
   if (Object.hasOwn(raw, "minutes")) {
     minutes = nonNegativeInteger(raw.minutes, `${path}.minutes`, "INVALID_POLICY");
@@ -84,6 +96,8 @@ function way(value: unknown, path: string): VisitorWay {
   return {
     ...(Object.hasOwn(raw, "width") && { width: raw.width as NonNullable<VisitorWay["width"]> }),
     ...(bears !== undefined && { bears }),
+    ...(gapMm && { gapMm }),
+    ...(covers && { covers }),
     ...(raw.climb === true && { climb: true as const }),
     ...(raw.high === true && { high: true as const }),
     ...(raw.steady === true && { steady: true as const }),
@@ -269,5 +283,16 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     readEntity(item, `${path}.entities[${i}]`, entityIds),
   );
   readPolicyFields(raw, reading, false);
+  const placed = new Set<string>();
+  for (const space of spaces)
+    for (const exit of space.exits) {
+      if (exit.way?.gapMm && !(policy as VisitorPolicy).carrying)
+        fail("INVALID_POLICY", path + ".spaces", "a gap needs carrying");
+      for (const id of exit.way?.covers ?? []) {
+        if (!entityIds.has(id) || placed.has(id))
+          fail("INVALID_POLICY", path + ".spaces", "expected a distinct covering thing");
+        placed.add(id);
+      }
+    }
   return deepFreeze<VisitorPolicy>(policy);
 }

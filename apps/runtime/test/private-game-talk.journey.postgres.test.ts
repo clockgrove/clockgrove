@@ -5,14 +5,16 @@
 //   models off, a failed call or a spent cap; each answer is journaled and scores nothing.
 
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
+import {
+  lighthouseSource,
+  writePack,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
 import { characterTalkMessages } from "../src/character-talk.js";
 import { call, serve } from "./private-game-http.js";
 import { recordedResponse } from "./referee-scenarios.js";
@@ -27,8 +29,8 @@ const pilot = {
   unavailable: "The Pilot only grunts.",
 };
 
-async function writePack(path: string) {
-  const { manifest, resources } = await lighthouseSource((policy) => ({
+const talkingSource = () =>
+  lighthouseSource((policy) => ({
     ...policy,
     entities: policy.entities.map((entity) =>
       entity.id === "beacon.axe-01"
@@ -41,13 +43,6 @@ async function writePack(path: string) {
       characters: [pilot],
     },
   }));
-  for (const [name, bytes] of Object.entries(resources)) {
-    const file = join(path, "resources", name);
-    await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, bytes);
-  }
-  await writeFile(join(path, "manifest.json"), encodeResource(manifest));
-}
 
 async function guest(origin: string) {
   const client = new Client(
@@ -71,7 +66,7 @@ it("a character answers over /mcp from what it perceived and remembers it across
 }) => {
   const pack = await mkdtemp(join(tmpdir(), "private-talk-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
-  await writePack(pack);
+  await writePack(pack, await talkingSource());
   const grunt = "The Pilot only grunts.";
   const ask = (topic: string) => ({ kind: "talk", characterId: "beacon.pilot", topic });
 

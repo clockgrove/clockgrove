@@ -7,6 +7,7 @@ import {
   type ArchetypeDefinition,
   amountsDisagreement,
   boundaryExchangeDisagreement,
+  canBraceAt,
   compareUtf16,
   confrontationDisagreement,
   createDefinitionRegistry,
@@ -328,6 +329,7 @@ interface ScriptedSeeds {
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
   readonly fire: boolean;
+  readonly covers: NonNullable<WorldState["fastenings"]>["braces"];
   readonly ties: Parameters<typeof initialWorldElements>[4];
   readonly waters: Parameters<typeof initialWorldElements>[3];
   readonly scripted: ScriptedSeeds | undefined;
@@ -341,9 +343,10 @@ interface SourceFacts {
 function readVisitorFacts(
   policies: readonly { readonly path: string }[],
   resources: Record<string, Uint8Array>,
-): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "ties"> {
+): Pick<SourceFacts, "known" | "fire" | "structure" | "waters" | "ties" | "covers"> {
   let structure: WorldState["structure"];
   let fire = false;
+  let covers: SourceFacts["covers"] = [];
   let ties: SourceFacts["ties"];
   let waters: SourceFacts["waters"];
   const known = new Map<string, readonly string[]>();
@@ -354,6 +357,15 @@ function readVisitorFacts(
     const visitor = parseVisitorPolicy(policy, at);
     structure = visitor.game?.structure ?? structure;
     fire = visitor.game?.fire === true;
+    covers = visitor.spaces.flatMap((space) =>
+      space.exits.flatMap((exit) =>
+        (exit.way?.covers ?? []).map((objectId) => ({
+          objectId,
+          spaceId: space.id,
+          exit: exit.name,
+        })),
+      ),
+    );
     ties = visitor.fastenings?.flatMap(({ id, on, to, fastened }) =>
       "entityId" in on && to !== undefined ? [{ id, objectId: on.entityId, to, fastened }] : [],
     );
@@ -371,7 +383,7 @@ function readVisitorFacts(
     for (const { id, knownBy = [] } of visitor.knowHow ?? [])
       for (const who of knownBy) known.set(who, [...(known.get(who) ?? []), id].sort(compareUtf16));
   });
-  return { known, fire, waters, ties, ...(structure && { structure }) };
+  return { known, fire, waters, ties, covers, ...(structure && { structure }) };
 }
 
 function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts {
@@ -466,6 +478,16 @@ function readSourceFacts(pack: ValidatedWorldPack, source: unknown): SourceFacts
 
 /** Adds the optional behaviour-policy sections to a state built from its entities. */
 function withSections(pack: ValidatedWorldPack, state: WorldState, facts: SourceFacts): WorldState {
+  if (facts.covers.length) {
+    for (const cover of facts.covers)
+      if (!canBraceAt(state, cover.objectId, cover.spaceId))
+        refuse(
+          "INVALID_INITIAL_STATE",
+          "manifest.policies",
+          cover.objectId + " must lie loose at its covered exit",
+        );
+    state = createWorldState({ ...state, fastenings: { latches: {}, braces: facts.covers } });
+  }
   const policy = pack.behaviorPolicy;
   if (policy === null) return state;
   const epoch = state.simulationTime;

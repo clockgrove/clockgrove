@@ -26,7 +26,7 @@ type Sequence = { token: string; acts: (Fields & { tool: string })[] };
 defineSharedTool<Sequence>({
   name: "shared_sequence",
   description:
-    "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use shared_attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. Never repeat completed acts with new keys.",
+    "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use shared_attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. An act that waits for an earlier one keeps its place. Never repeat completed acts with new keys.",
   properties: {
     token: text,
     // Bound serial trips and the number of complete looks returned in a single answer.
@@ -54,7 +54,9 @@ defineSharedTool<Sequence>({
             { ...args, token },
           );
         results.push({ position, tool, ...answer });
-        if (message(answer.outcome)?.status !== "committed") stoppedAt = position;
+        // An act that waits its turn keeps its place, and those after it wait behind it.
+        const status = message(answer.outcome)?.status;
+        if (status !== "committed" && status !== "waiting") stoppedAt = position;
       } catch (error) {
         stoppedAt = position;
         // Even an access or availability error can come from saving an already committed act.

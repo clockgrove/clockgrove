@@ -194,12 +194,25 @@ describe("a passed item is kept in the owner's store and erased from it", () => 
       ledger: groveLedger(place.books.store),
       sweepEveryMs: 0,
     });
-    const desk = await createDesk(set.deps);
+    const desk = await createDesk({
+      ...set.deps,
+      transcriber: {
+        ...set.deps.transcriber,
+        async transcribe(bytes, options) {
+          const result = await set.deps.transcriber.transcribe(bytes, options);
+          return { ...result, text: "By the mill.", times: [[12, 100, 1200]] };
+        },
+      },
+    });
     const passed = await desk.intake(
       await set.worldTicket({ kind: "sound", mode: "invited" }),
       sound.slice(),
     );
     if (!("status" in passed)) throw new Error("the recording passes");
+    expect(decodeJwt(passed.receipt)).toMatchObject({
+      words: "By the mill.",
+      times: [[12, 100, 1200]],
+    });
     // Finished: nothing is left in the holding place, and the kept place holds the copy.
     expect(await scan(place.hold.dir)).toEqual([]);
     expect(await place.keeper.list()).toEqual([]);

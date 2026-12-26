@@ -5,7 +5,7 @@ import {
   type ShadowDecider,
 } from "@clockgrove/application";
 import { findSensitiveText } from "@clockgrove/runtime/sensitive-text";
-import type { CallOptions, Describer, Transcriber } from "./ports.js";
+import type { CallOptions, Describer, Transcriber, TranscriptTimes } from "./ports.js";
 
 export const DESCRIBE_INSTRUCTIONS =
   "Describe what the photo shows in one to three plain sentences. Never identify, name or guess who anyone is, their age, or anything personal about them. Do not copy any readable text that looks personal, such as names, addresses, phone numbers or account numbers.";
@@ -37,7 +37,12 @@ export type Account = (costMicrousd: number | null) => void;
 export type WordsOptions = CallOptions & { readonly account?: Account };
 
 export type WordsResult =
-  | { readonly status: "clear"; readonly text: string; readonly costMicrousd: number }
+  | {
+      readonly status: "clear";
+      readonly text: string;
+      readonly times?: TranscriptTimes;
+      readonly costMicrousd: number;
+    }
   | {
       readonly status: "refused";
       readonly category: "words" | "sexual-content" | "no-words";
@@ -168,5 +173,6 @@ export async function soundWords(
   // A recording nothing could check never passes: no clear words is its own appealable refusal.
   if (!hasClearWords(words.text))
     return { status: "refused", category: "no-words", costMicrousd: words.costMicrousd };
-  return screened(words, deps.decider, options, ["sexual_content"]);
+  const result = await screened(words, deps.decider, options, ["sexual_content"]);
+  return result.status === "clear" && words.times ? { ...result, times: words.times } : result;
 }

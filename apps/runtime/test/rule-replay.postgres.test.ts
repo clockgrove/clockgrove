@@ -93,6 +93,7 @@ it.skipIf(parent)(
           ...WORLD_KERNEL_EVENT_TYPES,
           "VisitorTransition",
           "visitor.brought",
+          "visitor.care",
           "visitor.commons",
           "visitor.fastening",
           "visitor.mobility",
