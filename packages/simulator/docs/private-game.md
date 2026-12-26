@@ -201,8 +201,8 @@ The route search counts against `--max-positions`, and so does the second search
 If either one reaches the limit, `routes.complete` is `false` and `words` says so. Every route
 it lists is real, but there may be others it never reached, and `closed` stays empty when the
 first search stopped. `routes.checked` gives the number of steps both searches took. The
-check always finishes on the cave, on Bellwater and on the nine-room orchard, the largest
-ordinary sample.
+check always finishes on the cave, on Bellwater and on the solver test’s nine-room graph.
+Orchard itself plays in a private living world. Its game is `orchard`.
 
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
