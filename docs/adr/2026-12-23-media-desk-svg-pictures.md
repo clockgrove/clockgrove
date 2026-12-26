@@ -33,7 +33,8 @@ SVG document from fixed templates: one `rect` background, `line`, `rect` and `te
 for the plain map, and an `image` per piece with the piece file embedded as a base64 data URI
 (`image/png` or `image/svg+xml`). Every number is a whole number, every attribute is written
 in one order, and text is escaped for XML. A client that needs a raster image renders the SVG
-itself.
+itself. For MCP turn images (#2437), the desk renders that same SVG on the world's behalf
+with sharp. The byte stability guarantee applies to the source SVG.
 
 ## Consequences
 
