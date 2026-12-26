@@ -965,3 +965,26 @@ it("refuses new acts at the slowest speed for as long as the place is behind, wh
       pacer.retryAfterSeconds({ policy: { ...policy, ...other }, nextDueAt: 0n }, 0, 11_000n),
     ).toBeUndefined();
 });
+
+it("refuses new acts from the moment it slows to the slowest speed, until its waiting acts have started", () => {
+  const pacer = new PlacePacer();
+  const at = (speedPercent: number, nextDueAt: bigint) => ({
+    policy: paced(speedPercent, { slowestSpeedPercent: 50 }),
+    nextDueAt,
+    simulationTime: 0n,
+  });
+  expect(pacer.look(at(100, 9_000n), 3_000, 4_000n)).toBeUndefined();
+  expect(pacer.retryAfterSeconds(at(100, 9_000n), 3_000, 4_000n)).toBeUndefined();
+  expect(pacer.look(at(100, 9_000n), 5_000, 6_000n)).toMatchObject({ speedPercent: 50 });
+  // Not recorded yet, or not at all: the place still runs at the world's speed.
+  expect(pacer.retryAfterSeconds(at(100, 9_000n), 5_000, 6_000n)).toBeUndefined();
+  expect(pacer.retryAfterSeconds(at(50, 9_000n), 5_000, 6_000n)).toBe(5);
+  expect(pacer.look(at(50, 9_000n), 5_000, 6_100n)).toBeUndefined();
+  expect(pacer.retryAfterSeconds(at(50, 9_000n), 5_100, 6_100n)).toBe(6);
+  expect(pacer.retryAfterSeconds(at(50, 9_000n), 0, 6_100n)).toBeUndefined();
+  // A step that stops short of the slowest speed refuses nothing.
+  const slower = new PlacePacer();
+  const far = { ...at(100, 9_000n), policy: paced(100, { slowestSpeedPercent: 25 }) };
+  for (const now of [4_000n, 6_000n]) slower.look(far, 5_000, now);
+  expect(slower.full).toBe(false);
+});

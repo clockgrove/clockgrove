@@ -121,11 +121,10 @@ export class PlacePacer {
         return undefined;
       }
       this.#behindSince = undefined;
-      this.#full = false;
-      return change(
-        Math.max(slowest, Math.floor(Math.min(speed, 100) / 2)),
-        nextDueAt !== null && nextDueAt < earned ? nextDueAt : earned,
-      );
+      const slower = Math.max(slowest, Math.floor(Math.min(speed, 100) / 2));
+      // It is behind as it reaches the slowest speed: it takes no new act until its backlog clears.
+      this.#full = slower === slowest;
+      return change(slower, nextDueAt !== null && nextDueAt < earned ? nextDueAt : earned);
     }
     this.#behindSince = undefined;
     this.#full = false;
