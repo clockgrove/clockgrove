@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 37
 // test-claim: Four sides play on across a handover with holdings visible only to current members.
 // test-reason: Exercise separate guest identities through the Worker and durable game state.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -82,18 +82,18 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
       const act = async ({ token }: Guest, kind: string, args: object) => {
         const { value } = await call("shared_commons", { token, kind, ...args });
         expect(value.outcome?.status).toBe("committed");
-        return value;
       };
       await act(north, "game-start", { game: "valleys", sideId: "north" });
       const gameId = "game-1";
       const invite = async (who: Guest, guest: Guest, sideId: string) =>
         act(who, "game-invite", { gameId, personaId: guest.personaId, sideId });
       for (const [guest, id] of [
-        [east, "east"],
         [west, "west"],
+        [east, "east"],
         [south, "south"],
       ] as const) {
         await invite(north, guest, id);
+        expect((await games(guest)).invitations).toMatchObject([{ id: gameId, sideId: id }]);
         await act(guest, "game-join", { gameId });
       }
       const holding = { things: ["wick.well"] };
@@ -103,8 +103,9 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
       const well = async (who: Guest) =>
         (await look(who)).owners.find(({ id }: { id: string }) => id === "wick.well");
       expect(await well(north)).toMatchObject({ allowed: true });
-      expect(await well(east)).toMatchObject({ whose: "a side in a game" });
-      expect(await well(east)).not.toHaveProperty("allowed");
+      const other = await well(east);
+      expect(other).toMatchObject({ whose: "a side in a game" });
+      expect(other).not.toHaveProperty("allowed");
       await act(north, "game-give-up", { gameId });
       expect((await games(north)).playing).toEqual([]);
       expect(await well(north)).not.toHaveProperty("allowed");
