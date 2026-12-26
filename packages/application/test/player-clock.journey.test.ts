@@ -2,10 +2,11 @@
 // test-seconds: 3
 // test-claim: Installed visitor needs follow elapsed world events and survive live and cold replay.
 
-import { serializeNamedRandomState } from "@clockgrove/kernel";
+import {LiveWorld, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
 import {
+  decodeCanonicalNode,
   decodePartitionState,
   executeWorldCommand,
   LivePartition,
@@ -14,6 +15,7 @@ import {
   type WorldCommandStep,
   WorldTimeWorkPendingError,
 } from "../src/index.js";
+import {plainValue} from "../src/partition-state.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const { template, state, schedules } = await wellbeingWorld({
@@ -46,7 +48,7 @@ function world(enabled: boolean, hot: boolean) {
   let document = live.document;
   const journal: unknown[] = [];
   const head = () => BigInt(journal.length);
-  async function run(targetTime?: bigint, runAt?: bigint) {
+  async function run(targetTime?: bigint, runAt?: bigint, lazy = false) {
     const joining = targetTime === undefined;
     const type = joining ? "visitor.join" : "world.advance";
     const request = fixtureRequest(scope, "body-" + journal.length, []);
@@ -86,7 +88,7 @@ function world(enabled: boolean, hot: boolean) {
           attribution,
           payload: {
             schemaVersion: 1,
-            ...(!joining && { targetTime, maxInputs: 1000, maxEvents: 1000 }),
+            ...(!joining && { targetTime,...(lazy && {lazy}), maxInputs: 1000, maxEvents: 1000 }),
           },
         },
       } as never,
@@ -117,7 +119,16 @@ function world(enabled: boolean, hot: boolean) {
     );
     expect(append.stableResult).toMatchObject({ status: "committed" });
     if (hot) live.settle(true);
+    const before = document.state;
     document = hot ? live.document : decodePartitionState(append.state!);
+    if(lazy){
+      const rows = LiveWorld.from(before);
+      for(const event of append.events){
+        const {kernelEvent} = event.payload as {kernelEvent:never};
+        rows.replay(plainValue(decodeCanonicalNode(kernelEvent)) as never);
+      }
+      expect(rows.state).toEqual(document.state);
+    }
     for (const event of append.events)
       journal.push({ ...structuredClone(event), partitionSequence: head() + 1n });
     const replay = await replayPartition(
@@ -146,6 +157,9 @@ it("settles resident boundaries and records the event causing illness", async ()
     });
     // Even a millisecond without scheduled work needs a recorded boundary.
     await expect(run(undefined, 1334n)).rejects.toBeInstanceOf(WorldTimeWorkPendingError);
+    const boundary = await run(1334n,undefined,true);
+    expect(boundary.events.map(event=>event.type)).toEqual(["time.advanced"]);
+    expect(boundary.needs).toMatchObject({integratedAt:1334n,thirstRemainder:670n});
     const { needs, events } = await run(12000n);
     expect(needs).toMatchObject({ integratedAt: 12000n, wetness: 6000, health: 0 });
     expect(events.map((e) => e.eventId)).toContain(needs!.illness);

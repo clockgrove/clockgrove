@@ -1295,7 +1295,7 @@ export class LiveWorld implements LiveRows<WorldState> {
   }
 
   /**
-   * Applies one journaled event. `time.advanced` reads and writes the header alone. One that reads
+   * Applies one journaled event. Without player vitals, `time.advanced` needs only the header. An event that reads
    * only the header and the things it names (`REPLAYED_ON_A_PLACE`) runs on their place and writes
    * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
