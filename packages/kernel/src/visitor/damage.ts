@@ -22,11 +22,11 @@ import {
 } from "../breakage.js";
 import { perceiveVisitorDeed } from "../cognition/fold.js";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
-import { landing, nextFall, settlingOrder } from "../structures.js";
+import { landing, lossesOf, nextFall, settlingOrder } from "../structures.js";
 import { canCarry } from "./amounts.js";
-import { fragments, sealed, substance, withDamage } from "./damage-matter.js";
+import { fragments, massOf, sealed, substance, withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
-import { VISITOR_BODY_KIND, visitorFact } from "./loads.js";
+import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { consentDenial } from "./owning.js";
 import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "./possessions.js";
@@ -144,6 +144,7 @@ export function decideDamage(
     changes.push({ ...change, pieces: parts.map((p) => p.objectId) });
     const spilled = children(state, id);
     if (spilled.some(protectedBody)) return body();
+    for (const child of spilled) affected.add(child.objectId);
     remove(id);
     replace(
       ...parts,
@@ -245,13 +246,7 @@ export function decideDamage(
       const matter = substance(policy, thing);
       if (matter) {
         const load = () =>
-          children(state, thing.objectId).reduce(
-            (sum, t) =>
-              sum +
-              (substance(policy, t)?.mass ??
-                Number(visitorFact(policy, t.objectId, "mass") ?? t.physics?.mass ?? 0)),
-            0,
-          );
+          children(state, thing.objectId).reduce((sum, t) => sum + massOf(policy, t), 0);
         const denied =
           act.kind === "drop"
             ? strain(thing, fallSteps(matter), "fall")
@@ -274,9 +269,7 @@ export function decideDamage(
       !t.useCondition?.consumed
     );
   };
-  const mass = (id: string) =>
-    substance(policy, get(id)!)?.mass ??
-    Number(visitorFact(policy, id, "mass") ?? get(id)?.physics?.mass ?? 0);
+  const mass = (id: string) => massOf(policy, get(id)!);
   for (
     let part = nextFall(ordered, standing, mass);
     part;
@@ -285,9 +278,14 @@ export function decideDamage(
     const falling = get(part.id)!;
     const contents = children(state, part.id);
     if (protectedBody(falling) || contents.some(protectedBody)) return body();
+    const losses = lossesOf(ordered, part, standing);
+    const by =
+      changes.findLast((change) => losses.has(change.objectId))?.objectId ??
+      losses.values().next().value;
     const { on, at } = landing(ordered, part.id, standing);
     const place = findEntity(current.state.entities, at) ?? get(at) ?? falling;
     const position = { spaceId: place.spaceId, pose: place.pose };
+    for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);
     changes.push({
       cause,
@@ -297,6 +295,7 @@ export function decideDamage(
       how: "collapse",
       from: "standing",
       to: "fallen",
+      ...(by && { by }),
       ...(on && { on }),
     });
     replace(
@@ -317,11 +316,22 @@ export function decideDamage(
   }
   const denied = consentDenial(policy, current.state, visitor, affected);
   if (denied) return denied;
-  if (
-    act.kind === "mend" &&
-    !canCarry(withDamage(policy, state), { state, possessions }, personaId)
-  )
-    return refuse("too-much", "That would be too much to carry.");
+  if (act.kind === "mend" && policy.carrying) {
+    const live = withDamage(policy, state);
+    if (!canCarry(live, { state, possessions }, personaId))
+      return refuse("too-much", "That would be too much to carry.");
+    let parent = get(act.targetId)?.containment?.containerId;
+    while (parent) {
+      const bears = visitorFact(live, parent, "bears");
+      const own = visitorFact(live, parent, "mass");
+      if (
+        typeof bears === "number" &&
+        thingMass(live, state, parent) - (typeof own === "number" ? own : 0) > bears
+      )
+        return refuse("does-not-fit", "That would weigh too much for what holds it.");
+      parent = get(parent)?.containment?.containerId;
+    }
+  }
   return { ok: true, state, possessions, changes } as const;
 }
 

@@ -4,17 +4,17 @@ import { authoredStep, conditionValue, piecesOf } from "../breakage.js";
 import { type CarryingFact, type CarryingMap, visitorFact, visitorFactRecord } from "./loads.js";
 import { visitorItemById } from "./things.js";
 
+export function massOf(policy: CarryingMap, thing: WorldEntity) {
+  const grams =
+    thing.damage?.mass ?? visitorFact(policy, thing.objectId, "mass") ?? thing.physics?.mass;
+  return typeof grams === "number" && Number.isSafeInteger(grams) && grams > 0 ? grams : 0;
+}
+
 export function substance(policy: CarryingMap, thing: WorldEntity) {
   const { objectId: id, damage, physics, useCondition } = thing;
-  const mass = damage?.mass ?? visitorFact(policy, id, "mass") ?? physics?.mass;
+  const mass = massOf(policy, thing);
   const material = visitorFact(policy, id, "material") ?? physics?.material;
-  if (
-    typeof mass !== "number" ||
-    mass <= 0 ||
-    !Number.isSafeInteger(mass) ||
-    typeof material !== "string"
-  )
-    return;
+  if (!mass || typeof material !== "string") return;
   const name = damage?.piece?.name ?? visitorItemById(policy, id)?.name ?? "thing";
   const size = damage?.piece?.size ?? FACT_SIZES.find((s) => s === visitorFact(policy, id, "size"));
   const step =
@@ -104,9 +104,15 @@ export function withDamage<Map extends CarryingMap>(policy: Map, state: WorldSta
     }
   }
   if (!live.length && !items.length) return policy;
+  const changed = new Map<string, Set<string>>();
+  for (const { subject, fact } of live) {
+    const names = changed.get(subject) ?? new Set<string>();
+    names.add(fact);
+    changed.set(subject, names);
+  }
   return {
     ...policy,
     heaps: [...(policy.heaps ?? []), ...items],
-    facts: [...live, ...(policy.facts ?? [])],
+    facts: [...live, ...(policy.facts ?? []).filter((f) => !changed.get(f.subject)?.has(f.fact))],
   };
 }

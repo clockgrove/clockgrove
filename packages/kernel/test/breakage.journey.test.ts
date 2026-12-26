@@ -165,6 +165,16 @@ it("breaks only at the blow, mends with a piece and settles an authorised fall i
     quantity: 1,
   });
   apply(hit(post), "crack");
+  expect(decide(live, hit(post), "break-post")).toMatchObject({ ok: false, code: "not-yours" });
+  expect(
+    decide({ ...live, state: owned(live.state, true) }, hit(post), "break-post"),
+  ).toMatchObject({
+    ok: true,
+    changes: [
+      { objectId: post, to: "broken" },
+      { objectId: floor, to: "fallen", by: post, cause: "break-post" },
+    ],
+  });
   apply(
     { kind: "mend", targetId: post, materialId: id("chair.piece-1"), toolId: hammer },
     "repair",
@@ -181,6 +191,9 @@ it("breaks only at the blow, mends with a piece and settles an authorised fall i
   expect(decide(live, take, "forbidden")).toMatchObject({ ok: false, code: "not-yours" });
   expect(findEntity(live.state.entities, floor)?.damage).toBeUndefined();
   live = { ...live, state: owned(live.state, true) };
+  expect(
+    decide(live, { kind: "pickup", objectId: id("chair.piece-2") }, "carry-piece"),
+  ).toMatchObject({ ok: true, possessions: [{ objectId: hammer }, { objectId: "chair.piece-2" }] });
   const occupied = createWorldState({
     ...live.state,
     entities: live.state.entities.map((t) =>
