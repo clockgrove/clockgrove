@@ -84,6 +84,7 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
   acts: ({ installed: { policy } }) => [
     ...(hasVisitorLights(policy) ? actsOf("light", "extinguish") : []),
+    ...(policy.standingSounds?.length ? actsOf("listen") : []),
     ...(hidesVisitorItems(policy) ? actsOf("touch") : []),
   ],
   glanced: ({ observer }) => observer.senses.burning,

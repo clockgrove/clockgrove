@@ -104,7 +104,7 @@ beforeAll(async () => {
     pack(source),
     engineFixture().then(({ source }) => pack(source)),
     localWorldSource(
-      path.resolve(import.meta.dirname, "../../../examples/world-packs/bellwater"),
+      path.resolve(import.meta.dirname, "../../../packages/simulator/test/fixtures/cave-engine"),
     ).then(pack),
   ]);
 }, 60_000);

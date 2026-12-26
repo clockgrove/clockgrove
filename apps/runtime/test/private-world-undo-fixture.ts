@@ -88,6 +88,7 @@ export function undoing(
       payload: object = {},
       status = "committed",
       commandId: string = crypto.randomUUID(),
+      expected: { partitionRevision?: bigint } = {},
     ) {
       const { spaceId: _space, ...target } = scope as typeof world.scope;
       const [epoch = "", membership] = (
@@ -104,7 +105,7 @@ export function undoing(
             commandId,
             type,
             target: { version: 1, ...target, kind: "world", id: target.worldId },
-            expected: {},
+            expected,
             issuedAt: new Date().toISOString(),
             context: { version: 1, correlationId: commandId, requestId: commandId },
             attribution: {

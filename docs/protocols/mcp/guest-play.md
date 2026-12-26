@@ -74,7 +74,7 @@ Send several acts in order with distinct keys. Stop unless each is `committed` o
 Later acts queue behind waiting ones. Report which acts completed. Retry an unanswered act
 with its original key. Without a key, look first to avoid repeating it.
 
-Acts by `kind` include `touch` (feel for things here, with new names and handles in `outcome.found`),
+Acts include `listen` and `touch` (feel for things, returning names and handles in `outcome.found`),
 `put` (place a held `objectId` in `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
 [`talk`](../guest-talk.md); [`examine`](../../../packages/kernel/docs/examining.md);
 [`carry`, `use` and `ask`](../../../packages/kernel/docs/characters.md);

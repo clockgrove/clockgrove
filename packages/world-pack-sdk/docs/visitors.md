@@ -6,6 +6,10 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
 - `spaces` lists records with `id`, `name`, `description`, `exits` and optional `denyEntry`.
   Each exit has a local `name` and a `to` ID in this list. Names match exactly and must be
   unique within the space. A return journey needs its own exit.
+- For a living visitor, an exit can require a listed thing. For example,
+  `"requires": {"entityId":"beacon.key","state":"held","reason":"Bring the key."}`
+  checks that the moving visitor holds the key. Use `burning` for a light the visitor
+  holds lit, or `opened` for a target already opened here. Only this direction is checked.
 - `entrySpaceId` names a listed space open to visitors. A space with a `denyEntry` message
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
 - `entities` lists public `id`, `name` and `description` records. Use current world placement

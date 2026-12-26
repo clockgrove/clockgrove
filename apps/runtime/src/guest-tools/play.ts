@@ -240,6 +240,12 @@ for (const kind of ["light", "extinguish"])
       shared.act(String(token), "sense", { action: { kind, target } }),
   });
 
+definePlayedAct("listen", {
+  description: "Listen for sounds here.",
+  properties: {},
+  optional: [],
+  run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "listen" } }),
+});
 definePlayedAct("touch", {
   description: "Feel for things here.",
   properties: {},

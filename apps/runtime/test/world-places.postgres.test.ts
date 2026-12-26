@@ -746,6 +746,45 @@ it("takes a player with all they carry to another place, once, and back", async 
   });
 }, 60_000);
 
+it("lets a player into another place by a way that asks for a thing only with it in hand", async () => {
+  const { visitors } = walking;
+  const spaces = visitors.spaces.map((space, index) => ({
+    ...space,
+    exits: space.exits.map((exit) => ({
+      ...exit,
+      ...(index === 1 &&
+        exit.name === "on" && {
+          requires: { entityId: coin(0), state: "held", reason: "The gate takes a coin." },
+        }),
+    })),
+  }));
+  await play({ ...walking, visitors: { ...visitors, spaces } }, async (played) => {
+    const { deliver, events, where } = played;
+    await using live = await liveRuntime(played);
+    let acts = 0;
+    const act = async (type: string, fields: object) => {
+      const [key, revision] = [`act-${++acts}`, await played.revisionOf(0)];
+      return live.submit(room(0), key, `visitor.${type}`, fields, revision);
+    };
+    for (const index of [0, 2]) await live.join(room(index), `member-${index}`, guest);
+    await done(act("join", {}));
+    await done(act("move", { exit: "on" }));
+    expect((await act("move", { exit: "on" })).value).toMatchObject({
+      refusal: { code: "state-condition", reason: "The gate takes a coin." },
+    });
+    expect(await events()).toEqual([]);
+    await done(act("move", { exit: "back" }));
+    await done(act("mobility", { action: { kind: "pickup", objectId: coin(0) } }));
+    await done(act("move", { exit: "on" }));
+    const { value } = await act("move", { exit: "on" });
+    expect(value).toMatchObject({ status: "committed", crossing: { spaceId: room(2) } });
+    await deliver();
+    expect((await where())[coin(0)]).toBe(room(2));
+    for (const [mismatches] of await played.replay(await played.records()))
+      expect(mismatches).toEqual([]);
+  });
+}, 60_000);
+
 it("turns a player back whose membership there is gone, though one elsewhere has the same names", async () => {
   await play(walking, async (played) => {
     const { deliver, events, sql, where } = played;

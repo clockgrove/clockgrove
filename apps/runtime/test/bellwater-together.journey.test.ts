@@ -23,7 +23,10 @@ const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
 const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 
 const ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
-const PACK = path.resolve(import.meta.dirname, "../../../examples/world-packs/bellwater");
+const PACK = path.resolve(
+  import.meta.dirname,
+  "../../../packages/simulator/test/fixtures/cave-engine",
+);
 const ORIGIN = "https://bellwater.example";
 
 it("two guests win Bellwater together through /mcp with the invitations of any private game", async ({
