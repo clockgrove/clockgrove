@@ -27,7 +27,7 @@ Past a usage budget, with models off or on any other refusal, `reply.text` is th
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
 Words that raise a subject the resident's pack [declares and it knows of](../../packages/kernel/docs/stances.md)
-get its author's line, with models on or off.
+get its author's line, models on or off.
 
 A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines,
 and by where it was heard. This holds for a member's Talk too.
