@@ -26,6 +26,9 @@ Past a usage budget, with models off or on any other refusal, `reply.text` is th
 [`unavailable`](../../packages/world-pack-sdk/docs/visitors.md) line and the guest is told no cause.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
+Words that raise a subject the resident has a [stance](../../packages/kernel/docs/stances.md) for get
+its author's line, with models on or off.
+
 A memory of heard speech is found by the words heard, among the resident's newest 512 heard lines,
 and by where it was heard. This holds for a member's Talk too.
 
@@ -38,4 +41,4 @@ the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed
 visitor a description that names the resident. A member's Talk stays
 [private](conversations.md#talk-and-say).
 
-[word-budget]: # (380)
+[word-budget]: # (400)

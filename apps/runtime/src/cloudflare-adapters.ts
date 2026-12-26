@@ -65,7 +65,10 @@ import {
   ruleCommandId,
   runtimeLogRecord,
   type ShadowDecider,
+  type StanceAsked,
   type StoredCommandProposal,
+  stanceLines,
+  stancesInPrompt,
   type TurnCommandRecord,
   type TurnFiber,
   type UnshownCommit,
@@ -2649,6 +2652,27 @@ export class SpaceDO extends OwnerAdapter {
     );
   }
   /**
+   * The lines a character answers with by its stances, admitted to the owner's lane as any command is;
+   * undefined when the world refused the act.
+   */
+  async answerByStance(scope: RuntimeScope, asked: StanceAsked): Promise<string | undefined> {
+    return this.admit(
+      { kind: "command", scope, commandId: `answer:${asked.messageId}` },
+      scope,
+      async () => {
+        const generation = await this.claimAlarmGeneration(scope);
+        await this.retainAlarm(scope, generation);
+        const [result, plan] = await this.withOwner(async (owner) => {
+          const result = await owner.submitStanceAnswer(scope, asked, generation);
+          return [result, await owner.clockAlarmPlan(scope, this.now(), generation)] as const;
+        }, true);
+        this.hydrated([result]);
+        await this.reconcile(scope, generation, plan);
+        return stanceLines(result);
+      },
+    );
+  }
+  /**
    * Takes a brought thing the media desk no longer keeps out of this place, admitted to the owner's
    * lane as any command is; true once it is out.
    */
@@ -3806,6 +3830,39 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     }
   }
 
+  /**
+   * The author's lines a character's stances have it say: its own act in the world, which records what
+   * it said beside what it believes. No model is asked. The plain line stands in where the act is refused.
+   */
+  private async stanceResponse(
+    participant: ConversationParticipant,
+    { scope, actorId, principalId, personaId, sessionId, messageId }: TurnFiber,
+    heard: NonNullable<ReturnType<typeof stancesInPrompt>>,
+  ): Promise<NonNullable<Awaited<ReturnType<NonNullable<TurnFiberHost["authoredResponse"]>>>>> {
+    const name = await runtimeRouteName("space", scope);
+    const speaker = { principalId, personaId };
+    const lines = await callWorldOwner(async () => {
+      const owner = ownerObject(this.environment, this.environment.SPACE_DO, name);
+      if (owner.answerByStance === undefined) throw new Error("stance owner required");
+      return owner.answerByStance(scope, { actorId, speaker, heard, sessionId, messageId });
+    });
+    const text =
+      lines ??
+      (await withActorCapabilityClient(this.environment, (client) =>
+        readPlainLine(client, participant, scope, actorId),
+      ));
+    return {
+      text,
+      sources: authoredSources(text, actorId),
+      usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+    };
+  }
+
+  /** Whether a turn's answer is its author's own, which no model wrote and none need judge. */
+  private isAuthored(prompt: string): boolean {
+    return this.scriptedAnswer(prompt) !== undefined || stancesInPrompt(prompt) !== undefined;
+  }
+
   /** Judges a committed reply beside the turn; the platform keeps the object alive for it. */
   private judgeActorReply(
     participant: ConversationParticipant,
@@ -3813,7 +3870,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     reply: string,
     prompt?: string,
   ): void {
-    if (prompt !== undefined && this.scriptedAnswer(prompt) !== undefined) return;
+    if (prompt !== undefined && this.isAuthored(prompt)) return;
     let policy: ModerationShadowPolicy | undefined;
     try {
       policy = actorReplyShadowPolicy(this.environment.ACTOR_REPLY_SHADOW_CONFIG);
@@ -3831,7 +3888,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         : Promise.resolve(prompt)
       )
         .then(async (capturedPrompt) => {
-          if (this.scriptedAnswer(capturedPrompt) !== undefined) return;
+          if (this.isAuthored(capturedPrompt)) return;
           await shadowActorReply(
             fiber,
             reply,
@@ -5922,7 +5979,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         const policyVersion = aliases.find((item) => item.alias === alias)?.policyVersion ?? null;
         await this.openProviderBlock(participant, fiber, policyVersion, true);
       },
-      authoredResponse: async (_participant, _fiber, input) => {
+      authoredResponse: async (participant, fiber, input) => {
+        const heard = stancesInPrompt(input.prompt);
+        if (heard !== undefined) return this.stanceResponse(participant, fiber, heard);
         const text = this.scriptedAnswer(input.prompt);
         if (text === undefined) return undefined;
         return {
