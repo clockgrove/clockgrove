@@ -7,6 +7,7 @@ import {
   gameFactOf,
   gameReceipt,
   personOf,
+  samePerson,
   validateGamesState,
   visitorKey,
   type WorldState,
@@ -242,7 +243,8 @@ export function withGames(
   let dealt: Dealt | undefined;
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
   let earned = 0;
-  const bodies = live ? live.visitors : visitorsOf(found);
+  const bodies = (live ? live.visitors : visitorsOf(found)).all();
+  const body = (who:GamePerson) => bodies.find(one=>samePerson(one,who));
   const settled = settleGames(
     policy.games,
     found.games,
@@ -250,13 +252,13 @@ export function withGames(
       time,
       ...(gameMoves && { moves: gameMoves }),
       ...(wallTime && { wallTime }),
-      present: (who) => !bodies.body(who)?.steppedOut,
+      present: (who) => !body(who)?.steppedOut,
       departed: (who, space) =>
         locked.visitorListeners?.some(
-          (one) => visitorKey(one) === visitorKey(who) && one.spaceId === space,
+          (one) => samePerson(one,who) && one.spaceId === space,
         ) === true &&
-        bodies.body(who)?.spaceId !== space &&
-        !bodies.body(who)?.steppedOut,
+        body(who)?.spaceId !== space &&
+        !body(who)?.steppedOut,
       earnRound: (length) => {
         earned = length;
       },

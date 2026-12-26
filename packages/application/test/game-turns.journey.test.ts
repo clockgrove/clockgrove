@@ -3,7 +3,7 @@
 // test-claim: Scoped commands replay phase and seat progress, leaving and open rounds. Only whole play worlds earn time.
 
 import { gamesView } from "@clockgrove/kernel";
-import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";

@@ -86,6 +86,6 @@ export function playingGame(
   const after = check(result);
   if (after) return { ...refused(after), visitorDenial: "policy-denied" };
   return moves.length
-    ? { ...result, gameMoves: moves, ...(together && { takesNoTime: true }) }
+    ? { ...result, gameMoves: moves, ...(together ? { takesNoTime: true } : {}) }
     : result;
 }
