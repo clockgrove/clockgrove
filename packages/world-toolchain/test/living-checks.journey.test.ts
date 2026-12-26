@@ -48,6 +48,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       | "retrieval"
       | "missing"
       | "loop"
+      | "guest-loop"
       | "repeating"
       | "changing"
       | "process"
@@ -62,7 +63,9 @@ it("checks and replays the lighthouse through both engines, including losses, cu
     const retrieval = scenario === "retrieval";
     const source = await buildVisitorWorldSource();
     const keeper = ["repeating", "changing", "process", "elapsed"].includes(scenario ?? "");
-    const loop = ["loop", "repeating", "changing", "elapsed"].includes(scenario ?? "");
+    const loop = ["loop", "guest-loop", "repeating", "changing", "elapsed"].includes(
+      scenario ?? "",
+    );
     const corridor = ["timed", "disconnected", "environment"].includes(scenario ?? "");
     const cyclic = scenario === "water" || keeper || loop || scenario === "missing" || corridor;
     if (scenario !== "rules") {
@@ -139,6 +142,10 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       cwd,
       await editVisitorPolicy(source, (policy) => ({
         ...policy,
+        ...(scenario === "guest-loop" && {
+          sharedGuests: true,
+          presentation: { voice: "Keep it brief.", media: ["text"] },
+        }),
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
           exits: loop
@@ -186,6 +193,7 @@ it("checks and replays the lighthouse through both engines, including losses, cu
           {
             id: "race",
             name: "Race",
+            ...(scenario === "guest-loop" && { space: "beacon.hall" }),
             about: "Light the lamp",
             players: { min: players, max: players },
             start: { on: players === 2 ? "players" : "world" },
@@ -275,17 +283,20 @@ it("checks and replays the lighthouse through both engines, including losses, cu
       unreachable: ["never"],
     },
   });
-  await pack(1, "loop");
-  expect(check("--max-positions", "20")).toMatchObject({
-    refusal: { code: "TRAP" },
-    result: {
-      complete: true,
-      walkthrough: [solo[0]],
-      loss: [{ player: 1, kind: "move", exit: "east" }],
-      lostEnding: null,
-      unreachable: [],
-    },
-  });
+  for (const scenario of ["loop", "guest-loop"] as const) {
+    await pack(1, scenario);
+    expect(check("--max-positions", "20")).toMatchObject({
+      refusal: { code: "TRAP" },
+      result: {
+        complete: true,
+        positions: 6,
+        walkthrough: [solo[0]],
+        loss: [{ player: 1, kind: "move", exit: "east" }],
+        lostEnding: null,
+        unreachable: [],
+      },
+    });
+  }
   await pack(1, "repeating");
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "TRAP" },

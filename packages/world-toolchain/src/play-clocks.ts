@@ -56,6 +56,14 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "game",
     "actLengths",
     "maximumPlayers",
+    // Access and presentation settings do not advance or observe play time.
+    "sharedGuests",
+    "allowedMedia",
+    "guestMedia",
+    "presentation",
+    "narrator",
+    "eventPhrasing",
+    "gazette",
     "games",
   ]);
   for (const setting of policy.commons?.settings ?? []) reasons.add(`opening hours ${setting.id}`);
@@ -64,6 +72,7 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
       "id",
       "name",
       "about",
+      "space",
       "players",
       "start",
       "atOnce",
