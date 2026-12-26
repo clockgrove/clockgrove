@@ -346,6 +346,7 @@ export function withGames(
   return {
     ...act,
     events: all,
+    // The act's one dispatch counts what it did to the games too.
     ...(act.dispatches && { dispatches: worldReactionDispatches(request, all) }),
     state: next,
     ...(left && { after: left }),

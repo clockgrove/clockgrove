@@ -127,8 +127,6 @@ export function runVisit(
     visitor: VisitorIdentity;
     offset: number;
     roles: readonly string[];
-    /** What says who may notice the player. Of the response itself, no resident is told. */
-    noticing: ActPerception | undefined;
   },
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;
@@ -224,7 +222,7 @@ export function runVisit(
               attribution,
               commandId,
               actor,
-              perception: standing ? standing.noticing : perception,
+              perception,
             }),
             simulationTime: state.simulationTime,
             ...record,

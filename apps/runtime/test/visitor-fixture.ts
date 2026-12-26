@@ -4,7 +4,11 @@ import {
   type WorldCommandPorts,
 } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlDispatchStore,
+  PostgreSqlWorldCommandJournal,
+} from "@clockgrove/persistence";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import {
   decodeResource,
@@ -19,6 +23,7 @@ import {
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import {
   advanceCommand,
   commandRequest,
@@ -28,6 +33,26 @@ import {
   truthOf,
   withClient,
 } from "./world-fixture.js";
+
+/** How the consumer settles each reaction the world has sent, in the order they were sent. */
+export async function settledReactions(
+  sql: ReturnType<typeof truthOf>,
+  client: PostgreSqlClient,
+): Promise<readonly string[]> {
+  const envelopes = JSON.parse(
+    await sql(`SELECT json_agg(json_build_object('schemaVersion',2,'messageId',d.dispatch_id,'channel',d.channel,
+ 'tenantId',d.tenant_id,'worldId',d.world_id,'timelineId',d.timeline_id,'sourceEventId',d.event_id,
+ 'correlationId',e.correlation_id,'payload',d.payload) ORDER BY e.partition_sequence)
+ FROM clockgrove.event_dispatches d JOIN clockgrove.events e USING (tenant_id,event_id)`),
+  );
+  const store = new PostgreSqlDispatchStore(client);
+  const settled: string[] = [];
+  for (const envelope of envelopes)
+    settled.push(
+      `${envelope.messageId.split(":")[0]} ${await store.consumeWorldReaction(envelope, async () => {})}`,
+    );
+  return settled;
+}
 
 type VisitorVariant =
   | "standing"
@@ -437,6 +462,8 @@ export async function visitorFixture(
   fixture: DatabaseFixture,
   variant?: VisitorVariant,
   referee?: WorldCommandPorts["referee"],
+  /** Whether residents perceive what visitors do, by the perception policy of the installed pack. */
+  perceives = false,
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
@@ -549,6 +576,12 @@ export async function visitorFixture(
             },
           }),
           ...(referee && { referee }),
+          ...(perceives && {
+            perception: new PostgreSqlCommandOwner(client).behaviorPorts(
+              provisioned.authorization,
+              { ...target, spaceId: route.spaceId },
+            ).perception,
+          }),
           visitors,
         },
       ),
