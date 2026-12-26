@@ -1,7 +1,9 @@
 // The browser-protocol vocabulary pin.
 // The shared contract shapes, closed vocabularies and scene-vocabulary digest are the engine's own
 // public surface, so `pnpm check` holds them whatever client reads them.
+
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import {
   contractSources,
   reviewedVocabularyDigest,
@@ -15,7 +17,7 @@ import {
 export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
   for (const [name, source] of Object.entries(sources)) {
     // No augmentation or namespace merges fields into a contract from outside its declaration.
-    const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true);
+    const file = parseSource(`packages/contracts/src/${name}`, source);
     if (file.statements.some((node) => ts.isModuleDeclaration(node)))
       throw new Error(`${name}: contract module augmentation or namespace forbidden`);
   }
@@ -24,11 +26,9 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     throw new Error(
       `successor scene vocabulary changed: digest ${digest}; describe the change in ${SCENE_SPEC}, where it is reviewed`,
     );
-  const ast = ts.createSourceFile(
-    "browser-protocol.ts",
+  const ast = parseSource(
+    "packages/contracts/src/browser-protocol.ts",
     sources["browser-protocol.ts"] ?? "",
-    ts.ScriptTarget.Latest,
-    true,
   );
   const shapes = {
     BrowserScope: {

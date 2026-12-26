@@ -3,8 +3,10 @@
 // `toPlatform`/`fromPlatform`. `Date.now` (called or passed as a function) and `new Date` with no
 // arguments are refused everywhere there except the clock's own module. Comments and strings do not
 // match: the files are parsed. `pnpm check` runs this through scripts/check-boundaries.mjs.
+
 import assert from "node:assert/strict";
 import ts from "typescript";
+import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
 
 const SOURCE = /^apps\/runtime\/src\/.+\.ts$/u;
@@ -18,7 +20,7 @@ export function runtimeClockProblems(files) {
   const problems = [];
   for (const [file, source] of files) {
     if (!SOURCE.test(file) || file === CLOCK) continue;
-    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const tree = parseSource(file, source);
     const visit = (node) => {
       const direct =
         (ts.isPropertyAccessExpression(node) &&
