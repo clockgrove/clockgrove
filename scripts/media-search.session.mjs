@@ -71,9 +71,9 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
         MEDIA_SEARCH_KEY: secret,
       });
       const sweep = () => index.reconcile((op) => owner.withSqlClient(op));
-      const submit = async (key, type, fields = {}) => {
+      const submit = async (key, type, fields = {}, revision = null) => {
         const result = await owner.submit({
-          ...advanceCommand(owner.world, key, 0n, null),
+          ...advanceCommand(owner.world, key, 0n, revision),
           type,
           payload: { schemaVersion: 1, ...fields },
         });
@@ -128,7 +128,10 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
         (await index.rank({ words: "harbour", filter: { rooms: [room] }, limit: 10 })).hits[0]
           .objectId,
       ).toBe(image);
-      await submit("south", "visitor.move", { exit: "south" });
+      const revision = await owner.sql(
+        `SELECT revision FROM clockgrove.partition_states WHERE space_id='${owner.scope.spaceId}'`,
+      );
+      await submit("south", "visitor.move", { exit: "south" }, BigInt(revision));
       await sweep();
       expect((await client.get({ id: image })).fields.room).not.toBe(room);
       await client.remove(id);
