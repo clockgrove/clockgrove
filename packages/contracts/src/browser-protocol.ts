@@ -1834,6 +1834,8 @@ interface RecordedWhyBase extends BrowserScope {
   readonly links: PublicCausalLinks;
   /** Present when the caller may read that event; its command is one of `links.parents`. */
   readonly perceivedCause?: PublicPerceivedCause;
+  /** Players took the command back: it is recorded, and out of play. */
+  readonly takenBack?: true;
 }
 export type RecordedWhy = RecordedWhyBase &
   (
@@ -2083,6 +2085,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       "counterfactual",
       "opening",
       "perceivedCause",
+      "takenBack",
     ],
     "why",
   );
@@ -2141,6 +2144,8 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
   const parents = array(links.parents, "why.links.parents", (value) =>
     decodeOpaqueId(value, "CommandId"),
   );
+  if (v.takenBack !== undefined && v.takenBack !== true)
+    throw new ContractDecodeError("why.takenBack", "expected true");
   const perceivedCause =
     v.perceivedCause === undefined ? undefined : decodePublicPerceivedCause(v.perceivedCause);
   if (perceivedCause && !parents.includes(perceivedCause.commandId))
@@ -2198,6 +2203,7 @@ export function decodeRecordedWhy(value: unknown): RecordedWhy {
       ),
     },
     ...(perceivedCause && { perceivedCause }),
+    ...(v.takenBack && { takenBack: true as const }),
   };
 }
 

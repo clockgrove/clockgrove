@@ -390,7 +390,7 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   // The search reaches the journal and the installed pack's bytes: the authored code is found there.
   expect(await inDatabase([authored])).toEqual(
     expect.arrayContaining([
-      `clockgrove.events|${authored}`,
+      `clockgrove.journal_events|${authored}`,
       `clockgrove_birth.pack_artifact_resources|${Buffer.from(authored).toString("hex")}`,
     ]),
   );

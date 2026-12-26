@@ -24,6 +24,7 @@ import {
 } from "./postgres-conversations.js";
 import { PostgreSqlGovernedDelivery } from "./postgres-deliveries.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { holdConversationInPlay } from "./postgres-undo.js";
 
 type Row = Record<string, unknown>;
 /** Journal events one activation check reads. */
@@ -270,14 +271,17 @@ export class PostgreSqlActivations {
   /**
    * Removes one of the actor's own configurations of `kind`. `absent` when the policy holds no
    * configuration `id` at all, `not_found` when it holds one that is not the actor's own of `kind`,
-   * and `not_owned` when another member owns the actor's policy.
+   * and `not_owned` when another member owns the actor's policy. Refused when an undo has closed
+   * `sessionId`, the conversation that asks: what the actor had planned before the undo stays.
    */
   actorRemove(
     a: ActivationAddress,
     id: string,
     kind: "subscription" | "scheduled_intention",
+    sessionId: string,
   ): Promise<"removed" | "absent" | "not_found" | "not_owned"> {
     return this.transaction(a, async () => {
+      await holdConversationInPlay(this.client, { ...a.scope, sessionId });
       const policy = await this.capabilityPolicy(a);
       if (policy === undefined) return "absent";
       if (!policy.owned) return "not_owned";

@@ -152,6 +152,7 @@ doesn't link here.
 - [docs/protocols/shared-contracts.md](protocols/shared-contracts.md): the order of scheduled work
 - [docs/protocols/time-with-play.md](protocols/time-with-play.md): the clock that moves with play, act lengths and waits
 - [docs/protocols/timelines.md](protocols/timelines.md): the clock of a fork
+- [docs/protocols/undo.md](protocols/undo.md): taking back a player's last act in a private world
 - [docs/protocols/usage.md](protocols/usage.md): what a paused world refuses
 - [docs/protocols/visitor-anchors.md](protocols/visitor-anchors.md): how visitors and guests enter and move
 - [docs/protocols/world-graph.md](protocols/world-graph.md): what was true at a given time

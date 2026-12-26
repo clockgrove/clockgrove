@@ -86,7 +86,7 @@ async function actAt(size: number): Promise<string[]> {
 it("writes one act's own rows, and the same bytes, however many things the world holds", async () => {
   const [smallest, ...larger] = await Promise.all(SIZES.map(actAt));
   expect(smallest!.map((row) => row.split(" ")[0])).toEqual(
-    expect.arrayContaining(["events", "partition_state_rows", "partition_states"]),
+    expect.arrayContaining(["journal_events", "partition_state_rows", "partition_states"]),
   );
   for (const rows of larger) expect(rows).toEqual(smallest);
 }, 120_000);

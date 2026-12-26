@@ -150,13 +150,14 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     const query = async (sql: string) => (await database.psqlQuery(tools, environment, sql)).trim();
     const stamp = () => query("SELECT obj_description('clockgrove'::regnamespace, 'pg_namespace')");
     const held = (await query("SELECT name FROM clockgrove_release.named_upgrades")).split("\n");
-    const tables = (change: RegExp) =>
+    const changes = (change: RegExp) =>
       (upgrades as [string, string | Buffer][])
         .filter(([name]) => !held.includes(name))
-        .flatMap(([, sql]) => [...String(sql).matchAll(change)])
-        .map(([, table]) => table!);
+        .flatMap(([, sql]) => [...String(sql).matchAll(change)]);
+    const tables = (change: RegExp) => changes(change).map(([, table]) => table!);
     const added = tables(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu);
     const widened = tables(/^ALTER TABLE (clockgrove\w*\.\w+) ADD COLUMN/gmu);
+    const renamed = changes(/^ALTER TABLE (clockgrove\w*)\.(\w+) RENAME TO (\w+);/gmu);
     // This Worker cannot play without a table that its own upgrade adds. The world is then played on
     // this checkout's schema, and every row the older schema has a table for is copied into it.
     const { ids, before } = await (added.length === 0
@@ -181,6 +182,9 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
             (played.tools as unknown as { pg_dump: string }).pg_dump,
             [
               "--data-only",
+              // An older schema fills its own lists, such as the event types.
+              "--column-inserts",
+              "--on-conflict-do-nothing",
               "--exclude-schema=clockgrove_release",
               // Each schema installs its own event registries. Copy only the played data.
               "--exclude-table-data=clockgrove.cognitive_event_types",
@@ -190,10 +194,19 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
             { env: played.environment },
           );
           expect(dump.status, dump.stderr).toBe(0);
+          // A table that has another name by now is copied into the one the older schema has.
+          const rows = renamed.reduce(
+            (sql, [, schema, before, after]) =>
+              sql.replaceAll(
+                `\nINSERT INTO ${schema}.${after} (`,
+                `\nINSERT INTO ${schema}.${before} (`,
+              ),
+            dump.stdout as string,
+          );
           await database.psql(
             tools,
             environment,
-            `SET session_replication_role = replica;\n${dump.stdout}`,
+            `SET session_replication_role = replica;\n${rows}`,
           );
           return result;
         }));

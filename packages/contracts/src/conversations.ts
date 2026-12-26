@@ -340,8 +340,13 @@ function boundedId(value: unknown, path: string): string {
 /** The answer to message `x` is stored as `x:reply`, so a client message ID may not end with it. */
 const REPLY_MESSAGE_ID_SUFFIX = ":reply";
 
+/** Begins the id of a turn that answers a guest's Talk, which the server works out and nobody sends. */
+export const GUEST_TALK_ID_PREFIX = "guest-talk:";
+
 function talkMessageId(value: unknown, path: string): string {
   const id = boundedId(value, path);
+  if (id.startsWith(GUEST_TALK_ID_PREFIX))
+    throw new ContractDecodeError(path, `message ID must not start with ${GUEST_TALK_ID_PREFIX}`);
   if (id.endsWith(REPLY_MESSAGE_ID_SUFFIX))
     throw new ContractDecodeError(path, `message ID must not end with ${REPLY_MESSAGE_ID_SUFFIX}`);
   return id;

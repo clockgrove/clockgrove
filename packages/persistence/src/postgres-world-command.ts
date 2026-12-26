@@ -53,11 +53,15 @@ import {
   NO_METRICS,
   PartitionStateIntegrityError,
   RefereePrepared,
+  RuleFiringTakenBackError,
   readsPossessions,
   recordMetric,
   roundPlayers,
+  standingIn,
   stateRowChanges,
   UtilityPrepared,
+  undoActionOf,
+  VISITOR_ANSWER,
   visitorsJudged,
   visitorsOf,
 } from "@clockgrove/application";
@@ -66,6 +70,7 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
@@ -93,6 +98,7 @@ import {
   installAuthorization,
   withClientTransaction,
 } from "./postgres-transaction.js";
+import { takeBack, talkTakenBack } from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -181,6 +187,24 @@ export const DECLARES_GAMES_SQL = `EXISTS (
    WHERE installed.tenant_id = $1 AND installed.world_id = $2 AND resource.resource_kind = 'policies'
      AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
      AND convert_from(resource.content, 'UTF8')::jsonb?| ARRAY['games','holdings'])`;
+
+/** Where a visitor stands before an undo they ask for or agree to; `undefined` for one who is not here. */
+async function standsNow(
+  client: PostgreSqlClient,
+  key: Parameters<typeof readPendingSchedules>[1],
+  aggregate: unknown,
+  caller: PlaceCaller,
+): Promise<{ readonly anchor: SpaceId | null } | undefined> {
+  const { state } = decodeLockedPartitionState(
+    aggregate,
+    await readPendingSchedules(client, key),
+    await readContinuation(client, key),
+  ).document;
+  const body = visitorsOf(state).body(caller);
+  const anchor = body?.steppedOut?.returnTo ?? standingIn(body);
+  // The dead stand nowhere, and may take back what killed them.
+  return anchor === null && !body?.needs?.diedBy ? undefined : { anchor };
+}
 
 /**
  * Decodes the locked aggregate `begin_command` returned, with its schedule rows and continuation, and
@@ -295,6 +319,9 @@ function encodeAppend(
   });
 }
 
+/** Decision: the passes that write behind an act are few, so an undo that lost to five meets something else. */
+const UNDO_RETRIES = 5;
+
 /**
  * PostgreSQL adapter for world commands: one bounded transaction holding `clockgrove.begin_command`,
  * the reads of the locked schedule rows and continuation, the caller's synchronous step and
@@ -368,7 +395,25 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     });
   }
 
+  /**
+   * An undo waits for whoever is writing to its world, and one of them may wait for a row it puts back:
+   * PostgreSQL then ends one of the two. The undo wrote nothing, so it goes again once the other is done.
+   */
   async executeWorldCommand(
+    ...act: Parameters<WorldCommandJournal["executeWorldCommand"]>
+  ): Promise<JournalExecuteResult> {
+    const [{ command }] = act;
+    const undo = undoActionOf(command.type, command.payload) !== undefined;
+    for (let lost = 0; ; lost += 1)
+      try {
+        return await this.#execute(...act);
+      } catch (error) {
+        const deadlocked = (error as { readonly code?: unknown } | null)?.code === "40P01";
+        if (!undo || !deadlocked || lost === UNDO_RETRIES) throw error;
+      }
+  }
+
+  async #execute(
     request: JournalExecuteRequest,
     step: WorldCommandStep,
     learning?: WorldLearningRead,
@@ -527,7 +572,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const control =
           isClockCommand(type) || isRuleControlCommand(type) || type === MEDIA_WITHDRAWAL;
         const ready = await this.client.query(
-          `SELECT timeline.kind${control ? `, ${DECLARES_GAMES_SQL} AS declares_games` : ""} FROM clockgrove.worlds AS world
+          `SELECT timeline.kind${control ? `, ${DECLARES_GAMES_SQL} AS declares_games` : ""}${request.ruleFiringId ? ", clockgrove.firing_in_play($1, $3, $4) AS in_play" : ""} FROM clockgrove.worlds AS world
             JOIN clockgrove.timelines AS timeline USING (tenant_id, world_id)
             WHERE world.tenant_id = $1 AND world.world_id = $2 AND timeline.timeline_id = $3
               AND world.lifecycle_status = 'ready' AND timeline.state = 'active'
@@ -536,10 +581,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.authorization.tenantId,
             request.command.target.worldId,
             request.command.target.timelineId,
+            ...(request.ruleFiringId ? [request.ruleFiringId] : []),
           ],
         );
         if (ready.rows.length !== 1) throw new JournalRouteNotFoundError(route.partitionId);
-        const { kind, declares_games: declaresGames } = record(ready.rows[0], "ready timeline");
+        const {
+          kind,
+          declares_games: declaresGames,
+          in_play: inPlay,
+        } = record(ready.rows[0], "ready timeline");
+        if (request.ruleFiringId && inPlay !== true)
+          throw new RuleFiringTakenBackError(request.ruleFiringId);
         physicalBranch = kind === "branch";
         if (physicalBranch && request.command.type === "world.advance") {
           const { rows } = await this.client.query(
@@ -566,8 +618,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         };
         const place = { ...key, worldId: request.command.target.worldId, spaceId: route.spaceId };
         let caller: PlaceCaller | undefined;
-        let admitted: Pick<LockedPartitionState, "brought" | "bringing" | "marks" | "withdrawal"> =
-          {};
+        let admitted: Pick<
+          LockedPartitionState,
+          "brought" | "bringing" | "marks" | "withdrawal" | "unsaid"
+        > = {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
           if (!worldMembershipId || !personaId)
@@ -582,19 +636,38 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             roles,
             request.command,
           );
+          if (
+            type === VISITOR_ANSWER &&
+            (await talkTakenBack(this.client, key.tenantId, request.command.commandId))
+          )
+            admitted = { ...admitted, unsaid: true };
         } else if (request.command.type === MEDIA_WITHDRAWAL)
           admitted = await lockedGoneThing(this.client, place, request.command.payload);
+        // An undo goes on from the world as it was, which every read below then finds in place.
+        const undo = physicalBranch
+          ? undefined
+          : undoActionOf(request.command.type, request.command.payload);
+        const left = undo && {
+          revision: BigInt(text(record(opened.aggregate, "partition state"), "revision")),
+          clock: await readTimelineClockPolicy(this.client, key),
+        };
+        // Whoever asks or agrees does so from where they stand now, though the world it goes back to may
+        // not have them in it yet. One who is not here takes nothing back, and is refused as in any act.
+        const asker =
+          undo && caller && (await standsNow(this.client, key, opened.aggregate, caller));
+        const back = undo && left && asker && (await takeBack(this.client, undo, left));
+        const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
         const clockPolicy = await readTimelineClockPolicy(this.client, key);
         if (
           this.clockPolicyVersion !== undefined &&
-          this.clockPolicyVersion !== clockPolicy.version
+          this.clockPolicyVersion !== (left?.clock ?? clockPolicy).version
         ) {
           throw new JournalRevisionConflictError(
             "clock-policy",
             this.clockPolicyVersion,
-            clockPolicy.version,
+            (left?.clock ?? clockPolicy).version,
           );
         }
         if (this.ownerGeneration !== undefined) {
@@ -625,9 +698,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         const append = await asWorldOwner(this.client, request.authorization, owner, async () => {
           const cognition = await readPartitionCognition(this.client, key, physicalBranch);
           const locked = decodeLockedPartitionState(
-            control
-              ? { ...record(opened.aggregate, "partition state"), declaresGames }
-              : opened.aggregate,
+            control ? { ...record(aggregate, "partition state"), declaresGames } : aggregate,
             schedules,
             continuation,
             cognition,
@@ -815,12 +886,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                       }
                     : {}),
                 ...locked,
+                ...(back && { takenBack: back.takenBack }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
                 ...(isVisitorCommand(request.command.type) && !standing.length
                   ? { live: new LivePartition(locked.document) }
                   : {}),
                 ...visiting,
+                // One who came in after the point is not in the world it went back to, and agreed from here.
+                ...(back?.aggregate !== undefined && {
+                  visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,
+                }),
                 ...admitted,
                 ...(physicalBranch ? { physicalBranch: true } : {}),
                 ...(changesetId !== undefined
@@ -860,6 +936,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               throw error;
             return error;
           }
+          // The journal went back in this transaction, so an undo that is not recorded must not stand.
+          if (back?.aggregate !== undefined && stepped.outcome !== "committed")
+            throw new Error("an undo was refused after the world went back");
           unshown = unshownCommit(request, stepped, locked);
           learnedFailure ??= stepped.learnedReadFailure;
           idleExceeded = Date.now() - stepStarted >= this.timeouts.idleInTransactionTimeoutMs;
@@ -937,7 +1016,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             `SELECT clockgrove.append_command($1::jsonb, $2::text) AS result`,
             [
               encodeAppend(request, append, () =>
-                decodeStateRows(record(opened.aggregate, "partition state").rows),
+                decodeStateRows(record(aggregate, "partition state").rows),
               ),
               appendStage,
             ],

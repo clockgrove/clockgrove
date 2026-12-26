@@ -36,6 +36,8 @@ export type PhysicalReplayEvent = PhysicalReplayPosition &
 /** A physical replay may consume position-only markers for nonphysical journal entries. */
 export interface PhysicalReplayReader {
   readPartition(scope: PartitionScope, range?: SequenceRange): Promise<PhysicalReplayEvent[]>;
+  /** The partition's last sequence, whether in play or not. */
+  partitionHead(scope: PartitionScope): Promise<bigint>;
 }
 
 /**
@@ -165,8 +167,11 @@ export async function replayPartition(
       }
       first = cursor + 1;
     }
-    covered += BigInt(page.length);
-    if (covered < last) break;
+    // A page that ends early ends at the head, or before events an undo took back.
+    if ((page.at(-1)?.partitionSequence ?? covered) < last) {
+      if ((await ports.events.partitionHead(partition)) < last) break;
+    }
+    covered = last;
   }
   if (covered < to) throw new ReplayIntegrityError("truncated");
   // Elapsed time spans the page reads (Workers clocks advance only across I/O); floor 1 ms.

@@ -3,6 +3,7 @@ import {
   computePayloadHash,
   JOURNAL_EVENT_REGISTRY,
   JournalReadIntegrityError,
+  nextInPlay,
   type PartitionScope,
   type PhysicalReplayEvent,
   type PhysicalReplayReader,
@@ -22,6 +23,7 @@ import {
   decodeRuleFiringId,
   resolveEventType,
 } from "@clockgrove/contracts";
+import { decodeStretches, PARTITION_STRETCHES } from "./postgres-journal-range.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
 // What a visitor senses or holds unseen is their own evidence: `evidenceCrosses` says which is given.
@@ -70,6 +72,17 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     private readonly reads: keyof typeof PROJECTIONS = "rules",
   ) {}
 
+  async partitionHead(scope: PartitionScope): Promise<bigint> {
+    return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT head_sequence::text AS head FROM clockgrove.timeline_partitions
+          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      return BigInt((rows[0] as { head: string } | undefined)?.head ?? 0);
+    });
+  }
+
   async readPartition(
     scope: PartitionScope,
     range: SequenceRange = {},
@@ -78,21 +91,27 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
     if (from < 1n || (range.to !== undefined && range.to < from))
       throw new RangeError("invalid physical replay range");
     return withClientTransaction(this.client, { authorization: this.authorization }, async () => {
+      // One statement, so that the stretches are of the same moment as the events.
       const result = await this.client.query(
-        `SELECT * FROM clockgrove.${PROJECTIONS[this.reads]}($1,$2,$3,$4,$5,$6)`,
+        `SELECT NULL AS head, NULL AS entry, ${PARTITION_STRETCHES} AS gone
+         UNION ALL
+         SELECT read.head, read.entry, NULL
+           FROM clockgrove.${PROJECTIONS[this.reads]}($1,$4,$2,$3,$5,$6) AS read`,
         [
           scope.tenantId,
-          this.worldId,
           scope.timelineId,
           scope.partitionId,
+          this.worldId,
           String(from),
           range.to === undefined ? null : String(range.to),
         ],
       );
-      const rows = result.rows as Array<{ head: string; entry: unknown }>;
+      const read = result.rows as Array<{ head: string; entry: unknown; gone: unknown }>;
+      const takenBack = decodeStretches(read.find(({ gone }) => gone !== null)?.gone);
+      const rows = read.filter(({ gone }) => gone === null);
       const head = BigInt(rows[0]?.head ?? "0");
       const last = range.to === undefined || range.to > head ? head : range.to;
-      let expected = from;
+      let expected = nextInPlay(from, takenBack);
       const events: PhysicalReplayEvent[] = [];
       for (const row of rows) {
         if (row.entry === null) continue;
@@ -111,10 +130,11 @@ export class PostgreSqlRuleReplayReader implements PhysicalReplayReader {
         if (BigInt(p.partitionSequence) !== expected)
           throw new JournalReadIntegrityError("sequence-gap", `expected sequence ${expected}`);
         const position = {
-          partitionSequence: expected++,
+          partitionSequence: expected,
           eventId: decodeOpaqueId(p.eventId, "EventId"),
           type: p.type,
         };
+        expected = nextInPlay(expected + 1n, takenBack);
         if (p.physical === undefined) {
           if (physicalTypes.has(p.type))
             throw new JournalReadIntegrityError(

@@ -39,6 +39,8 @@ import {
   readsPossessions,
   recordMetric,
   stateRowChanges,
+  undoActionOf,
+  VISITOR_ANSWER,
   VISITOR_HOLDING,
   VISITOR_REPLY,
   VISITOR_WITHDRAW,
@@ -83,6 +85,7 @@ import { encodeSchedules, readContinuation, readPendingSchedules } from "./postg
 import { statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
+import { talkTakenBack } from "./postgres-undo.js";
 import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
   DECLARES_GAMES_SQL,
@@ -137,6 +140,8 @@ interface PlaceMemory {
   admittedHorizon: bigint;
   /** Reads remembered beside this memory (`remember`), thrown away with it. */
   readonly remembered: Map<string, Promise<unknown>>;
+  /** Whether players may take their acts back here, so each act is a transaction of its own. */
+  readonly takesBack: boolean;
   /** Where the next batch to be written starts from: revision, head and stored continuation. */
   written: WrittenPlace;
 }
@@ -581,11 +586,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // A withdrawal is rare and reads what no act before it left in memory, which is read afresh after.
     // So are writing on a thing and answering one.
     if (READ_AFRESH.has(request.command.type)) return alone();
+    // An undo changes the whole place at once, which is read afresh after.
+    if (undoActionOf(request.command.type, request.command.payload)) return alone();
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
     const commandHex = hex(request.commandBytes);
     const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
+    let unsaid: { readonly memory: PlaceMemory; readonly gone: boolean } | undefined;
     for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its answer gets that answer, however often the act
       // is stepped again first.
@@ -645,6 +653,24 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
       if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
         return alone();
+      if (
+        memory.takesBack &&
+        request.command.type === VISITOR_ANSWER &&
+        unsaid?.memory !== memory
+      ) {
+        // An undo ends this memory, so what is read beside it holds for as long as it does.
+        try {
+          const gone = await this.#connect(act, (client) =>
+            withClientTransaction(client, { authorization: request.authorization }, () =>
+              talkTakenBack(client, memory.scope.tenantId, request.command.commandId),
+            ),
+          );
+          unsaid = { memory, gone };
+        } catch {
+          return alone();
+        }
+        continue;
+      }
       const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
       const asked = PlaceVisitors.asked(
         request,
@@ -686,6 +712,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
+          ...(unsaid?.gone && { unsaid: true as const }),
           policyProposalAuthorized: evidence.proposal !== undefined,
           clockPolicy: memory.clockPolicy,
           ...(evidence.witnessedLead === undefined
@@ -1192,7 +1219,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                   state.clock_policy::text AS clock_policy,
                   greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
                   head.head_sequence::text AS head_sequence, head.routing_epoch::text AS routing_epoch,
-                  stream.current_sequence::text AS stream_sequence
+                  stream.current_sequence::text AS stream_sequence,
+                  EXISTS (SELECT FROM clockgrove.undo_lines AS line WHERE line.tenant_id = state.tenant_id
+                    AND line.timeline_id = state.timeline_id) AS takes_back
              FROM clockgrove.partition_states AS state
              JOIN clockgrove.timeline_partitions AS head
                USING (tenant_id, world_id, timeline_id, partition_id, space_id)
@@ -1284,6 +1313,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             learned: new Map(),
             rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
             admittedHorizon: BigInt(row.horizon as string),
+            takesBack: row.takes_back === true,
             remembered,
             continuation: continuationOf(continuation),
             written: {
@@ -1410,7 +1440,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
    */
   async #write(connect: PlaceConnection): Promise<(() => Promise<void>) | undefined> {
     const memory = this.#memory;
-    const batch = this.#queue.splice(0, this.#writable());
+    // The steps due before an act are of its batch; whatever follows it waits for the next.
+    const act = memory?.takesBack
+      ? this.#queue.findIndex(({ request }) => isVisitorCommand(request.command.type)) + 1
+      : 0;
+    const batch = this.#queue.splice(0, Math.min(this.#writable(), act || Infinity));
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
     if (live.length === 0 || memory === undefined) return () => Promise.resolve();

@@ -492,7 +492,7 @@ export async function rebuildWorldGraph(
         payload: decoded.payload,
       });
     }
-    return { length: BigInt(read.length), projected };
+    return projected;
   };
   // A resumed run reads, without writing, the events before its checkpoint for the entities they
   // created, which later events read.
@@ -500,26 +500,22 @@ export async function rebuildWorldGraph(
     for (let from = 1n; from < next(partition.partitionId); from += REBUILD_PAGE) {
       const to = from + REBUILD_PAGE - 1n;
       const last = next(partition.partitionId) - 1n;
-      projectWorldEvents(
-        (await page(partition.partitionId, from, to < last ? to : last)).projected,
-        entities,
-      );
+      projectWorldEvents(await page(partition.partitionId, from, to < last ? to : last), entities);
     }
   for (const partition of partitions) {
-    for (;;) {
+    // The cursor moves by position: a page may be short, or empty, where an undo took events back.
+    const head = await ports.events.partitionHead(partitionScope(partition.partitionId));
+    // A partition already read to its head costs no page.
+    for (let from = next(partition.partitionId); from <= head; ) {
       if (pages <= 0) return { events, changed, cursor, done: false };
-      const from = next(partition.partitionId);
-      const read = await page(partition.partitionId, from, from + REBUILD_PAGE - 1n);
-      events += read.projected.length;
-      const batch = projectWorldEvents(read.projected, entities);
+      const to = from + REBUILD_PAGE - 1n < head ? from + REBUILD_PAGE - 1n : head;
+      const read = await page(partition.partitionId, from, to);
+      events += read.length;
+      const batch = projectWorldEvents(read, entities);
       if (!isEmptyGraphBatch(batch)) changed += await ports.store.project(graphScope, batch);
-      // A partition already read to its head costs no page.
-      if (read.length > 0n) pages -= 1;
-      if (read.length < REBUILD_PAGE) {
-        cursor[partition.partitionId] = (from + read.length).toString();
-        break;
-      }
-      cursor[partition.partitionId] = (from + REBUILD_PAGE).toString();
+      pages -= 1;
+      from = to + 1n;
+      cursor[partition.partitionId] = from.toString();
     }
   }
   return { events, changed, cursor, done: true };

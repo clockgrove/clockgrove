@@ -1,6 +1,6 @@
 -- Really deleting a brought photo or recording (issue 1930): who may, what of it is forgotten, and
 -- the prompts that quoted its words.
-CREATE INDEX events_withdrawn_idx ON clockgrove.events (tenant_id, world_id, (payload ->> 'objectId'))
+CREATE INDEX events_withdrawn_idx ON clockgrove.journal_events (tenant_id, world_id, (payload ->> 'objectId'))
   WHERE event_type = 'visitor.withdrawn';
 
 -- Whether a brought thing's desk item is still kept: until it is erased the thing stays.
@@ -82,8 +82,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.unclaimed_prompt(text,text) FROM PUBLIC;
 
--- Whether a prompt prepared under the epoch `seen` may hold something forgotten since; it is erased
--- if so. The lock holds off a forgetting until the claim that asks has recorded the prompt's run.
+-- Whether a prompt prepared under the epoch `seen` (30_undo.sql, `prompt_epoch`) may hold something forgotten or
+-- taken back since; it is erased if so. The locks hold off a forgetting and an undo until the claim that asks has
+-- recorded the prompt's run.
 CREATE FUNCTION clockgrove.prompt_outdated(t text, w text, seen bigint, prompt text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
@@ -91,7 +92,8 @@ BEGIN
     RAISE EXCEPTION 'prompt check refused' USING ERRCODE = '42501';
   END IF;
   PERFORM pg_advisory_xact_lock_shared(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  IF clockgrove.media_epoch(t, w) = seen THEN RETURN false; END IF;
+  PERFORM clockgrove.hold_line(t, l.timeline_id) FROM clockgrove.undo_lines AS l WHERE l.tenant_id = t AND l.world_id = w;
+  IF clockgrove.prompt_epoch(t, w) = seen THEN RETURN false; END IF;
   UPDATE clockgrove.artifact_references AS kept SET inline_content = NULL, erased_at = statement_timestamp()
    WHERE kept.tenant_id = t AND kept.world_id = w AND kept.artifact_id = prompt AND kept.erased_at IS NULL
      AND clockgrove.unclaimed_prompt(t, kept.artifact_id);
@@ -158,10 +160,10 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     SELECT l.timeline_id, l.parent_timeline_id FROM clockgrove.timelines AS l
      WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
   ), brought AS (
-    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.events AS gone
+    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.journal_events AS gone
         WHERE gone.tenant_id = t AND gone.world_id = w AND gone.event_type = 'visitor.withdrawn'
           AND gone.payload ->> 'objectId' = e.payload ->> 'objectId') AS withdrawn
-      FROM clockgrove.events AS e
+      FROM clockgrove.journal_events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
        AND key IN (e.payload ->> 'objectId', e.payload ->> 'mediaId')
   )
@@ -194,7 +196,7 @@ DECLARE
   allowed text := 'bringer';
 BEGIN
   IF NOT clockgrove.has_runtime_context(t) THEN RETURN false; END IF;
-  SELECT e.principal_id INTO bringer FROM clockgrove.events AS e
+  SELECT e.principal_id INTO bringer FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
   IF bringer IS NOT NULL THEN
     SELECT b.deletes_as INTO allowed FROM clockgrove.deletable_brought_media(t, w, tl, s, item, claimed) AS b;
@@ -332,9 +334,11 @@ REVOKE ALL ON FUNCTION clockgrove.carried_lines(text[],boolean[],text[]) FROM PU
 -- Where the lines of every document these runs wrote came from, version by version: `told` are the
 -- places of the lines one of them added, there or in an earlier version that every version since has
 -- carried on. What the line says never counts. `added`: this version is such a run's own and adds
--- some. A line that was taken out and later written anew is its new writer's.
+-- some. A line that was taken out and later written anew is its new writer's. Versions an undo took back
+-- (30_undo.sql) are among them, each followed on its own `stretch` from `made_at` `until` it went. `here`: the
+-- version is of that very stretch, and not only one that a version of it followed.
 CREATE FUNCTION clockgrove.document_lines_of(t text, runs text[])
-RETURNS TABLE(document text, edition integer, lines text[], told integer[], added boolean)
+RETURNS TABLE(document text, stretch bigint, edition integer, lines text[], told integer[], added boolean, made_at timestamptz, until timestamptz, here boolean)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
@@ -345,20 +349,18 @@ DECLARE
   origin integer[];
 BEGIN
   FOR written IN
-    SELECT v.document_id, v.version, v.content, coalesce(change.run_id = ANY (runs), false) AS own
-      FROM clockgrove.actor_document_versions AS v
-      JOIN clockgrove.document_change_sets AS change USING (tenant_id, change_set_id)
-     WHERE v.tenant_id = t AND v.document_id IN (
-       SELECT theirs.document_id FROM clockgrove.document_change_sets AS made
-         JOIN clockgrove.actor_document_versions AS theirs USING (tenant_id, change_set_id)
-        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
-     ORDER BY v.document_id, v.version
+    SELECT v.document, v.stretch, v.version, v.content, coalesce(v.run_id = ANY (runs), false) AS own,
+           v.made_at, v.until, v.own AS of_it
+      FROM clockgrove.document_stretches(t, ARRAY(SELECT DISTINCT theirs.document_id FROM clockgrove.document_record AS theirs
+        WHERE theirs.tenant_id = t AND theirs.run_id = ANY (runs))) AS v
+     ORDER BY v.document, v.stretch, v.version
   LOOP
-    IF document IS DISTINCT FROM written.document_id THEN
+    IF (document, stretch) IS DISTINCT FROM (written.document, written.stretch) THEN
       before := '{}';
       marked := '{}';
     END IF;
-    document := written.document_id;
+    document := written.document;
+    stretch := written.stretch;
     edition := written.version;
     lines := string_to_array(written.content, E'\n');
     SELECT coalesce(array_agg(btrim(l.line, E' \t\r') ORDER BY l.place), '{}'), coalesce(array_agg(l.place::integer ORDER BY l.place), '{}')
@@ -374,7 +376,7 @@ BEGIN
     END IF;
     told := ARRAY(SELECT places[m.at] FROM unnest(marked) WITH ORDINALITY AS m(is_told, at) WHERE m.is_told ORDER BY m.at);
     before := said;
-    RETURN QUERY SELECT document, edition, lines, told, added;
+    RETURN QUERY SELECT document, stretch, edition, lines, told, added, written.made_at, written.until, written.of_it;
   END LOOP;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
@@ -382,12 +384,14 @@ REVOKE ALL ON FUNCTION clockgrove.document_lines_of(text,text[]) FROM PUBLIC;
 -- Takes every line these runs added out of characters' documents, whatever it says, and the same line
 -- wherever a later version carries it, whoever wrote that; every other line stays. What such a line
 -- replaced comes back where it stands, as much as the 8,192 bytes of a version hold: the version it
--- was replaced in still has the rest. A version left with nothing is archived.
+-- was replaced in still has the rest. A version left with nothing is archived. The versions an undo set aside
+-- are cleaned alike, each on its own stretch: every other line and version there stays too.
 CREATE FUNCTION clockgrove.scrub_run_documents(t text, runs text[]) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   written record;
   document text;
+  stretch bigint;
   before text[];
   kept text[];
   replaced text[];
@@ -402,11 +406,12 @@ BEGIN
        WHERE made.tenant_id = t AND made.run_id = ANY (runs))
     ORDER BY d.document_id FOR UPDATE;
   FOR written IN SELECT * FROM clockgrove.document_lines_of(t, runs) LOOP
-    IF document IS DISTINCT FROM written.document THEN
+    IF (document, stretch) IS DISTINCT FROM (written.document, written.stretch) THEN
       before := '{}';
       replaced := '{}';
     END IF;
     document := written.document;
+    stretch := written.stretch;
     IF written.told = '{}' THEN
       before := written.lines;
       replaced := '{}';
@@ -435,6 +440,18 @@ BEGIN
       UNION ALL SELECT b.line, written.told[1], b.within FROM unnest(back) WITH ORDINALITY AS b(line, within)
     ) AS all_of;
     IF btrim(cleaned, E' \t\r\n') = '' THEN cleaned := ''; END IF;
+    before := kept || replaced;
+    -- One this stretch only follows is cleaned on its own.
+    CONTINUE WHEN NOT written.here;
+    IF written.until <> 'infinity' THEN
+      UPDATE clockgrove.taken_back_rows AS aside
+         SET held = aside.held || jsonb_build_object('content', cleaned, 'byte_length', octet_length(cleaned),
+             'source_hash', encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
+             'state', CASE WHEN cleaned = '' THEN 'archived' ELSE aside.held ->> 'state' END)
+       WHERE aside.tenant_id = t AND aside.store = 'actor_document_versions' AND aside.line = stretch
+         AND aside.held ->> 'document_id' = document AND (aside.held ->> 'version')::integer = written.edition;
+      CONTINUE;
+    END IF;
     UPDATE clockgrove.actor_document_versions AS v
        SET content = cleaned, byte_length = octet_length(cleaned),
            source_hash = encode(sha256(convert_to(cleaned, 'UTF8')), 'hex'),
@@ -444,14 +461,14 @@ BEGIN
       UPDATE clockgrove.actor_documents AS d SET state = 'archived'
        WHERE d.tenant_id = t AND d.document_id = document AND d.current_version = written.edition;
     END IF;
-    before := kept || replaced;
   END LOOP;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.scrub_run_documents(text,text[]) FROM PUBLIC;
 
 -- The runs whose context held a forgotten episode or belief, the other attempts of their turns, and
 -- those that read what such a run left behind: a document line it added, in whichever version carries
--- it on, or its reply in the chat, from its context or as what the actor last said (issue 1987).
+-- it on, or its reply in the chat, from its context or as what the actor last said (issue 1987). An undo gives
+-- a version's number to another, so a run read the one that was in play while its context was made.
 CREATE FUNCTION clockgrove.runs_recalling(t text, w text, recalled text[]) RETURNS text[]
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
@@ -464,21 +481,23 @@ BEGIN
      AND entry ->> 'source' IN ('episode', 'belief') AND entry ->> 'sourceId' = ANY (recalled);
   WHILE touched <> '{}' LOOP
     WITH carried AS (
-      SELECT l.document, l.edition::text AS version FROM clockgrove.document_lines_of(t, touched) AS l
-       WHERE l.told <> '{}'
+      SELECT l.document, l.edition::text AS version, l.made_at, l.until FROM clockgrove.document_lines_of(t, touched) AS l
+       WHERE l.here AND l.told <> '{}'
     ), said AS (
       SELECT DISTINCT r.session_id, r.input_message_id || ':reply' AS message_id FROM clockgrove.agent_runs AS r
        WHERE r.tenant_id = t AND r.run_id = ANY (touched)
     ), read AS (
       SELECT m.run_id, m.session_id, entry ->> 'source' AS source, entry ->> 'sourceId' AS source_id,
-             entry ->> 'version' AS version
+             entry ->> 'version' AS version, m.created_at, coalesce(r.started_at, m.created_at) AS began
         FROM clockgrove.context_manifests AS m CROSS JOIN LATERAL jsonb_array_elements(m.entries) AS entry
+        LEFT JOIN clockgrove.agent_runs AS r USING (tenant_id, run_id)
        WHERE m.tenant_id = t AND m.world_id = w AND NOT m.run_id = ANY (touched)
          AND entry ->> 'decision' = 'included' AND entry ->> 'source' IN ('document', 'message')
     )
     SELECT array_agg(DISTINCT found.run_id) INTO more FROM (
       SELECT read.run_id FROM read JOIN carried ON read.source = 'document'
          AND (read.source_id, read.version) = (carried.document, carried.version)
+         AND read.created_at >= carried.made_at AND read.began < carried.until
       UNION ALL SELECT read.run_id FROM read JOIN said ON read.source = 'message'
          AND (read.session_id, read.source_id) = (said.session_id, said.message_id)
       UNION ALL SELECT r.run_id FROM said JOIN clockgrove.conversation_turn_fibers AS turn
@@ -561,21 +580,22 @@ BEGIN
   DELETE FROM clockgrove.media_writings AS mark WHERE mark.tenant_id = t AND mark.world_id = w AND mark.object_id = gone;
   INSERT INTO clockgrove.media_forgettings (tenant_id, world_id, object_id) VALUES (t, w, gone) ON CONFLICT DO NOTHING;
   fresh := FOUND;
-  -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it.
+  -- Its events, then what cites them, however far: a perception, its episode, a belief drawn from it. Those
+  -- that an undo took back (30_undo.sql) were recalled all the same.
   WITH RECURSIVE cited(event_id) AS (
-    SELECT e.event_id FROM clockgrove.events AS e
+    SELECT e.event_id FROM clockgrove.journal_events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type LIKE 'visitor.%'
        AND clockgrove.event_names_thing(e.payload, gone)
-    UNION SELECT own.event_id FROM clockgrove.cognitive_events AS own
+    UNION SELECT own.event_id FROM clockgrove.cognitive_record AS own
      WHERE own.tenant_id = t AND own.world_id = w
        AND (own.payload -> 'participants' ? gone OR own.payload #>> '{perceived,targetId}' = gone)
-    UNION SELECT own.event_id FROM cited JOIN clockgrove.cognitive_events AS own
+    UNION SELECT own.event_id FROM cited JOIN clockgrove.cognitive_record AS own
       ON own.tenant_id = t AND own.world_id = w
      AND (own.payload ->> 'sourceEventId' = cited.event_id
        OR own.payload #> '{provenance,sources}' @> jsonb_build_array(jsonb_build_object('id', cited.event_id)))
   ) SELECT coalesce(array_agg(cited.event_id), '{}') INTO about FROM cited;
   SELECT coalesce(array_agg(coalesce(own.payload ->> 'beliefId', own.payload ->> 'episodeId')), '{}') INTO recalled
-    FROM clockgrove.cognitive_events AS own
+    FROM clockgrove.cognitive_record AS own
    WHERE own.tenant_id = t AND own.world_id = w AND own.event_type IN ('EpisodeRecorded', 'BeliefRevised')
      AND own.event_id = ANY (about);
   -- Search rows are a projection of the journal: without these it is what a rebuild now writes, and
@@ -605,7 +625,7 @@ DECLARE
   thing text;
   bringer text;
 BEGIN
-  SELECT e.payload ->> 'objectId', e.principal_id INTO thing, bringer FROM clockgrove.events AS e
+  SELECT e.payload ->> 'objectId', e.principal_id INTO thing, bringer FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
   IF thing IS NULL THEN RETURN; END IF;
   IF clockgrove.begun_deletion_as(t, w, item, bringer) IS NULL THEN

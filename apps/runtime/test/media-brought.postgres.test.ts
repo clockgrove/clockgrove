@@ -329,6 +329,7 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       );
       reached.state = {
         scope,
+        line: scope.timelineId,
         packHash: committed!.packContentHash,
         coveredSequence: beforeBring,
         state: atBring.state,

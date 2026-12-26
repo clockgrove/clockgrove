@@ -105,7 +105,7 @@ BEGIN
     WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, item)) THEN
     RAISE EXCEPTION 'media item not gone' USING ERRCODE = '42501';
   END IF;
-  SELECT e.payload ->> 'objectId' INTO thing FROM clockgrove.events AS e
+  SELECT e.payload ->> 'objectId' INTO thing FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
   IF thing IS NOT NULL THEN
     RETURN QUERY SELECT erased.storage_key FROM clockgrove.forget_media_thing(t, w, item, thing) AS erased;
@@ -157,7 +157,7 @@ CREATE FUNCTION clockgrove.desk_withdraws(t text, w text, thing text) RETURNS bo
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT clockgrove.has_runtime_context(t) AND clockgrove.runtime_principal_id() = 'system:world:' || w
     AND NOT clockgrove.brought_media_held(t, w, thing)
-    AND EXISTS (SELECT 1 FROM clockgrove.events AS e JOIN clockgrove.media_desk_gone AS gone
+    AND EXISTS (SELECT 1 FROM clockgrove.journal_events AS e JOIN clockgrove.media_desk_gone AS gone
         ON (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, e.payload ->> 'mediaId')
       WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'objectId' = thing)
 $$;

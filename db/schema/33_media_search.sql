@@ -10,7 +10,7 @@ CREATE TABLE clockgrove.media_search_items (
 ALTER TABLE clockgrove.media_search_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.media_search_items FORCE ROW LEVEL SECURITY;
 CREATE INDEX media_search_due ON clockgrove.media_search_items (destination, checked_at NULLS FIRST);
-CREATE INDEX events_brought_thing ON clockgrove.events (tenant_id,world_id,(payload->>'objectId'))
+CREATE INDEX events_brought_thing ON clockgrove.journal_events (tenant_id,world_id,(payload->>'objectId'))
   WHERE event_type='visitor.brought';
 
 CREATE FUNCTION clockgrove.media_search_due(t text, w text, ticket uuid, most integer)

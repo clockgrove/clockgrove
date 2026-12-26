@@ -31,8 +31,8 @@ const MAX_OPTION_NAME = MAX_WHY_LENGTH - 64;
 export const UNTIMED_ORDERS: readonly string[] = ["take", "show", "pass", "play-piece"];
 
 /**
- * Acts nobody can order. Their words are checked when they are said, or they come, go and wait, which
- * a player does for themselves.
+ * Acts nobody can order. Their words are checked when they are said, or they come, go, wait and take
+ * back, which a player does for themselves.
  */
 const NOT_ORDERED: ReadonlySet<string> = new Set([
   "answer",
@@ -59,6 +59,9 @@ const NOT_ORDERED: ReadonlySet<string> = new Set([
   "tear",
   "touch",
   "try",
+  "undo",
+  "undo-agree",
+  "undo-decline",
   "wait",
   "whisper",
   "withdraw",

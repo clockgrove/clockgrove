@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 0
-// test-claim: Every kind of visitor act has a length, which a pack may change unless it is talk, an order, a close look or a game's, and a wait ends at the time its words name or at the first marked event.
+// test-claim: Every kind of visitor act has a length, which a pack may change unless it is talk, an order, a close look, a game's or an undo, and a wait ends at the time its words name or at the first marked event.
 import { describe, expect, it } from "vitest";
 import {
   decideVisitorWait,
@@ -22,10 +22,10 @@ const day = {
 const marks = [{ event: "weather.changed", text: "Rain.", when: { rainIntensity: 10_000 } }];
 
 describe("an act's length", () => {
-  it("is nothing for talk, orders, close looks and a game's acts, and the pack's where it says so", () => {
+  it("is nothing for talk, orders, close looks, a game's acts and undo, and the pack's where it says so", () => {
     const free = VISITOR_ACT_KINDS.filter((kind) => visitorActLength({}, kind) === 0);
     expect(free).toEqual(
-      "answer ask decline detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear join keep lay leave listen order own-keep own-release pass play-piece plot-release question release reply say show sound stand touch whisper withdraw"
+      "answer ask decline detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear join keep lay leave listen order own-keep own-release pass play-piece plot-release question release reply say show sound stand touch undo undo-agree undo-decline whisper withdraw"
         .split(" ")
         .sort(),
     );
@@ -35,7 +35,7 @@ describe("an act's length", () => {
     expect(visitorActLength({ actLengths: { join: 5 } }, "join")).toBe(5);
     const always = VISITOR_ACT_KINDS.filter((kind) => !TIMED_ACT_KINDS.includes(kind));
     expect(always).toEqual(
-      "answer ask detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear lay listen order pass play-piece question reply say show sound touch whisper".split(
+      "answer ask detain draw-card emote examine game-account game-agree game-choose game-give-up game-invite game-join game-orders game-pass game-start game-withdraw hear lay listen order pass play-piece question reply say show sound touch undo undo-agree undo-decline whisper".split(
         " ",
       ),
     );

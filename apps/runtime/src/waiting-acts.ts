@@ -9,6 +9,7 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   type TimelineClockPolicy,
+  undoActionOf,
   VisitorBusyError,
   visitorActKind,
   type WorldCommandResult,
@@ -124,6 +125,10 @@ export class WaitingActs {
   /** The commands being answered, by id: what each asks, and how many ask it. */
   private readonly asking = new Map<string, { readonly requestHash: string; count: number }>();
 
+  /** The acts being done or put in line, and the undo that lets those end and holds all others. */
+  private readonly going = new Set<Promise<unknown>>();
+  private undoing: Promise<void> | undefined;
+
   constructor(private readonly owner: WaitingActsOwner) {}
 
   /**
@@ -166,6 +171,7 @@ export class WaitingActs {
       if (isClockCommand(type) || type === "world.advance") this.wake(input.scope);
       return result;
     }
+    if (undoActionOf(type, payload)) return this.undo(input, context, personaId);
     const kind = visitorActKind(type, payload);
     // Reads and talk are never held, whatever else they wait for.
     if (kind === "read" || !TIMED_ACT_KINDS.includes(kind))
@@ -174,7 +180,9 @@ export class WaitingActs {
     if (player.count >= MAX_WAITING) throw full();
     this.arriving.set(personaId, player);
     player.count += 1;
-    const taken = player.last.then(() => this.inTurn(input, context, personaId));
+    const taken = player.last.then(() =>
+      this.besideUndo(() => this.inTurn(input, context, personaId)),
+    );
     player.last = taken
       .catch(() => undefined)
       .finally(() => {
@@ -182,6 +190,44 @@ export class WaitingActs {
         if (player.count === 0) this.arriving.delete(personaId);
       });
     return taken;
+  }
+
+  /** Does `work` once no undo is under way; the next undo waits for it. */
+  private async besideUndo<T>(work: () => Promise<T>): Promise<T> {
+    while (this.undoing) await this.undoing;
+    const doing = work();
+    this.going.add(doing);
+    try {
+      return await doing;
+    } finally {
+      this.going.delete(doing);
+    }
+  }
+
+  /**
+   * Takes back an act once all its player sent before is done or in line. The journal settles what
+   * waited behind it, so nobody's turn is given meanwhile, and the lines are read again after it.
+   */
+  private async undo(
+    input: WorldCommandInput,
+    context: TrustedExecutionContext,
+    personaId: string,
+  ): Promise<WorldCommandResult> {
+    await this.arriving.get(personaId)?.last;
+    while (this.undoing) await this.undoing;
+    const done = Promise.withResolvers<void>();
+    this.undoing = done.promise;
+    try {
+      await Promise.allSettled(this.going);
+      return await this.owner.submit(input, context);
+    } finally {
+      const lines = await this.known?.catch(() => undefined);
+      for (const { acts } of lines?.players.values() ?? []) acts.length = 0;
+      this.known = undefined;
+      this.undoing = undefined;
+      done.resolve();
+      this.wake(input.scope);
+    }
   }
 
   private async inTurn(
@@ -300,7 +346,13 @@ export class WaitingActs {
         if (wait > NEAR_MS) return;
         // The clock may be stopped or changed meanwhile, so it is asked again.
         if (wait > 0n) await new Promise((resolve) => setTimeout(resolve, Number(wait)));
-        else if (!(await this.giveTurn(scope, lines, line, act))) return;
+        else {
+          // An undo may have emptied the line while this waited for it.
+          const goesOn = await this.besideUndo(async () =>
+            line.acts[0] === act ? this.giveTurn(scope, lines, line, act) : true,
+          );
+          if (!goesOn) return;
+        }
       }
       lines.players.delete(personaId);
     } finally {

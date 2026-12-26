@@ -163,7 +163,7 @@ it("preserves the exact live event and receipt bytes when a branch command inter
         END $function$;
       DO $compare$
       DECLARE
-        journal_sequence regclass := pg_get_serial_sequence('clockgrove.events','journal_position');
+        journal_sequence regclass := pg_get_serial_sequence('clockgrove.journal_events','journal_position');
         initial_position bigint;
         initial_called boolean;
         control jsonb;

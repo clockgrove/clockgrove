@@ -80,6 +80,8 @@ addresses in it:
 - Turning news off, or ending the last registration in a place, lets go of a signal that waits, which
   then uses up nothing.
 - A refused signal is forgotten after 72 hours, when any news is stale.
+- An [undo](undo.md) takes the events it takes back out of a signal no post of which succeeded; one left empty is
+  let go of and uses no allowance. A delivered signal stays.
 - The agreement, and any claim it tells of, is read again before each post: a claim tended or lapsed
   since is dropped. A failed post is tried after 5 minutes, then twice as
   long each time, until the news is stale. The same signal keeps its `eventId`.

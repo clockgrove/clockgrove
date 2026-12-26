@@ -6,6 +6,7 @@ import { decodeSharedTime, type SharedTime } from "./shared-time.js";
 import { decodeSkip, type SkipChoice } from "./skip.js";
 import type { GenesisClockPolicy } from "./world-birth.js";
 
+/** The journal event that records each change of a timeline's clock. */
 export const CLOCK_POLICY_CHANGED = "ClockPolicyChanged";
 
 /** Canonical timeline policy; physical simulation state advances independently. */
@@ -476,6 +477,31 @@ export function playedClockPolicy(
     simulationAnchor: until < SPATIAL_MAX_TIME ? until : SPATIAL_MAX_TIME,
     ...(waitCommandId === undefined ? {} : { wait: { commandId: waitCommandId } }),
   };
+}
+
+/**
+ * The clock an undo goes on by: the restored one, from the restored moment at `wallTime`. How fast the
+ * place can keep up and how often it could not are of now, and are taken back by nothing.
+ */
+export function undoneClockPolicy(
+  current: TimelineClockPolicy,
+  { pace: _pace, slowed: _slowed, ...restored }: TimelineClockPolicy,
+  simulationTime: bigint,
+  wallTime: bigint,
+): TimelineClockPolicy {
+  const speedPercent = placeSpeedPercent(current);
+  // Where time moves with play, the anchor is where the act before took the world, never the wall's.
+  const simulationAnchor = restored.time === "play" ? restored.simulationAnchor : simulationTime;
+  const next: TimelineClockPolicy = {
+    ...restored,
+    version: current.version + 1n,
+    simulationAnchor,
+    wallAnchor: wallTime,
+    // The world's clock and the place's start again together, so there is no lost time to make up.
+    ...(speedPercent < 100 && { pace: { speedPercent, simulationAnchor, wallAnchor: wallTime } }),
+  };
+  const slowed = slowedAfter(current, next, wallTime);
+  return slowed === undefined ? next : { ...next, slowed };
 }
 
 /** What a recorded change of a world's clock says. */

@@ -81,6 +81,7 @@ export {
   type LockedPartitionState,
   type PreviewRunFence,
   type StoredLearnedCognition,
+  type TakenBack,
   TRUSTED_COMMAND_ISSUED_AT,
   type UtilityPick,
   uncommittedReason,

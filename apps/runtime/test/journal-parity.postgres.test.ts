@@ -53,7 +53,7 @@ const PER_PR = [
   ["fixture/reference", "rain-shelter-comfort"],
 ] as const;
 
-type Mutable = Pick<ReplayBundle, "birth"> & {
+type Mutable = Pick<ReplayBundle, "birth" | "takenBack"> & {
   events: string[];
   manifest: { -readonly [K in keyof ReplayBundleManifest]: ReplayBundleManifest[K] };
 };
@@ -221,7 +221,7 @@ describe("Wave 1 scenarios through the Journal match the pure simulator", () => 
       for (const [name, resealed, edit] of BUNDLE_TAMPERS) {
         const edited = structuredClone(decodeReplayBundle(bundle)) as Mutable;
         edit(edited);
-        if (resealed) edited.manifest.sections = replayBundleSections(edited.birth, edited.events);
+        if (resealed) edited.manifest.sections = replayBundleSections(edited);
         verdicts[name] = (await bundleCheck(encodeReplayBundle(edited), "")).detail;
       }
       verdicts["truncated bundle"] = (await bundleCheck(bundle.subarray(0, -1), "")).detail;

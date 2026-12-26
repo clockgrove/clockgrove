@@ -13,14 +13,14 @@ CREATE TABLE clockgrove.game_writings (
   ordinal bigint GENERATED ALWAYS AS IDENTITY,
   recent boolean NOT NULL DEFAULT true,
   PRIMARY KEY (tenant_id, event_id),
-  FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.events
+  FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.journal_events
 );
 ALTER TABLE clockgrove.game_writings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.game_writings FORCE ROW LEVEL SECURITY;
 CREATE INDEX game_writings_recent ON clockgrove.game_writings
   (tenant_id, town, pack_hash, game, ending, ordinal DESC) WHERE recent;
 CREATE INDEX game_writings_source ON clockgrove.game_writings (tenant_id, world_id);
-CREATE INDEX game_offers ON clockgrove.events (tenant_id, world_id, timeline_id, (payload #>> '{fact,gameId}'))
+CREATE INDEX game_offers ON clockgrove.journal_events (tenant_id, world_id, timeline_id, (payload #>> '{fact,gameId}'))
   WHERE event_type='visitor.commons' AND payload #>> '{fact,action}'='game-ended'
     AND payload #>> '{fact,carryover,kind}'='writing';
 
@@ -75,6 +75,9 @@ BEGIN
     VALUES (t,w,ending_event,person,source,build,fact->>'game',fact->>'ending',fact #>> '{carryover,space}',said)
     ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN RETURN false; END IF;
+  -- A writing of an ending since taken back stays until the world is ended again: then it gives its place to this one.
+  UPDATE clockgrove.game_writings g SET recent=false WHERE (g.tenant_id,g.world_id)=(t,w) AND g.recent
+    AND NOT EXISTS (SELECT FROM clockgrove.events e WHERE (e.tenant_id,e.event_id)=(t,g.event_id));
   UPDATE clockgrove.game_writings SET recent=false WHERE tenant_id=t AND event_id IN (
     SELECT event_id FROM clockgrove.game_writings
       WHERE recent AND (tenant_id,town,pack_hash,game,ending)=(t,source,build,fact->>'game',fact->>'ending')

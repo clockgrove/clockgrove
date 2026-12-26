@@ -316,7 +316,7 @@ async function post(
   const outcomes = await Promise.all(
     addresses.map(async ({ address, sealed, signalId, attempts, attemptAt }) => {
       if (signalId === null || attemptAt === null || attemptAt > time) return undefined;
-      const done = { address, sealed, signalId, again: null, id: undefined };
+      const done = { address, sealed, signalId, again: null, id: undefined, sent: false };
       const signal = signals.find(({ eventId }) => eventId === signalId);
       // Any kind it stands for that they still agree to is enough to send it. A claim tended or lapsed
       // since is no news, and one due since is told under an id of its own.
@@ -341,7 +341,8 @@ async function post(
       if (outcome === "gone") return { ...done, id: to.id };
       told[outcome] += 1;
       const again = new Date(time.getTime() + RETRY_MS * 2 ** attempts);
-      return outcome === "sent" || again.getTime() >= Math.max(...sending.map(({ until }) => until))
+      if (outcome === "sent") return { ...done, sent: true };
+      return again.getTime() >= Math.max(...sending.map(({ until }) => until))
         ? done
         : { ...done, again };
     }),
@@ -349,7 +350,12 @@ async function post(
   await withClientTransaction(client, { authorization }, async () => {
     for (const outcome of outcomes) {
       if (outcome === undefined) continue;
-      const { address, sealed, signalId, again, id } = outcome;
+      const { address, sealed, signalId, again, id, sent } = outcome;
+      if (sent)
+        await client.query("SELECT clockgrove.member_news_delivered($1, $2, $3, $4)", [
+          ...at.slice(0, 3),
+          signalId,
+        ]);
       // Both are of the registration that was posted to, not of one made there since.
       if (id !== undefined)
         await client.query("SELECT clockgrove.forget_member_news_address($1, $2, $3, $4, $5)", [

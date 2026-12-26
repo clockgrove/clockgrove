@@ -169,7 +169,7 @@ These matter in a world whose time moves with play
 day. A kind it leaves out keeps the engine's length. `rousing` lists up to 64 marks: the event that
 ends a player's wait early, and what they are told. `when` narrows a mark to events whose payload
 holds those values. An act or an event the engine doesn't have is refused, and so is a length for talk,
-[orders](../../kernel/docs/orders.md), sounds, showing, passing a [private piece](#holdings), listening, touching, looking closely or a game's acts, which never take time.
+[orders](../../kernel/docs/orders.md), sounds, showing, passing a [private piece](#holdings), listening, touching, looking closely, a game's acts or [taking an act back](../../../docs/protocols/undo.md), which never take time.
 `play` is the length of playing a thing's media: a private piece is played in no time.
 
 ### Stepping out
@@ -477,8 +477,8 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when}` and is earned once per
-  player. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+- `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when, undo?}` and is earned once per
+  player; `"undo": "kept"` keeps it with a player who [takes back](../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
   each level saying more. One with a `point` is passed over once the player has earned it.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells

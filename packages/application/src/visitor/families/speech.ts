@@ -216,6 +216,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
     const presentRecipient = act.locked.holdings?.presentRecipient;
     const recipient = speech.recipientPersonaId;
     const character = speech.recipientActorId ?? speech.speakerActorId;
+    if (act.locked.unsaid) return refusedAt("commandId", "taken-back", "That was taken back.");
     if (
       (recipient !== undefined &&
         (recipient === personaId || presentRecipient?.recipientPersonaId !== recipient)) ||

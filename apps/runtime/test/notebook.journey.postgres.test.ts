@@ -264,7 +264,7 @@ it("keeps what a player perceived and was told, and by whom", {
       // Taking acts back is #2172's; to every reader it takes their stretch out of the journal in play.
       // This hides that stretch from the runtime: a whisper, a gesture and the player's own close look.
       const last = BigInt(kept.first) + 2n;
-      await sql(`CREATE POLICY taken_back ON clockgrove.events AS RESTRICTIVE FOR SELECT
+      await sql(`CREATE POLICY taken_back ON clockgrove.journal_events AS RESTRICTIVE FOR SELECT
         USING (partition_sequence NOT BETWEEN ${kept.first} AND ${last})`);
       expect(await read()).toEqual({ entries: kept.page.entries.toSpliced(2, 3) });
     });

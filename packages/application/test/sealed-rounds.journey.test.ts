@@ -717,6 +717,13 @@ it("counts one lock that two of them force as one thing", async () => {
   expect(await forced([force])).toEqual(["clashed", "clashed"]);
 });
 
+it("takes no undo as an order: a player takes back their own act", async () => {
+  const phase = { ...night, orders: { most: 1, kinds: ["undo"] } };
+  await expect(table(phase, never, ["ada"], { turns: { acts: ["undo"] } })).rejects.toThrow(
+    "expected an act a player can order",
+  );
+});
+
 it("takes every kind of order a pack may name, and tells only its players how a game ended", async () => {
   const phase = { ...night, orders: { most: 1, kinds: ["brace", "care"] } };
   const { world, act, give } = await table(phase, never, ["ada", "bo"], {

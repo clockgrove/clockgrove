@@ -739,7 +739,7 @@ BEGIN
     RAISE EXCEPTION 'rebase_activation_order needs a read committed transaction'
       USING ERRCODE = '25000';
   END IF;
-  LOCK TABLE clockgrove.events, clockgrove.actor_activation_policies,
+  LOCK TABLE clockgrove.journal_events, clockgrove.actor_activation_policies,
     clockgrove.member_feed_cursors IN EXCLUSIVE MODE;
   -- Administrative repair changes the coordinate system, not the member's read progress.
   -- The table lock excludes runtime writers while its monotonic guard is suspended.
@@ -758,21 +758,21 @@ BEGIN
     FROM cursors
     UNION ALL
     SELECT tenant_id, world_id, timeline_id, transaction_id, journal_position, 0, event_id
-    FROM clockgrove.events
+    FROM clockgrove.journal_events
   ), ranked AS (
     SELECT keys.*, count(*) FILTER (WHERE is_cursor = 1) OVER (
       PARTITION BY tenant_id, world_id, timeline_id
       ORDER BY transaction_id, position, is_cursor ROWS UNBOUNDED PRECEDING) AS cursors_at_or_below
     FROM keys
   ), rebased_events AS (
-    UPDATE clockgrove.events AS e
+    UPDATE clockgrove.journal_events AS e
     SET transaction_id = r.cursors_at_or_below::text::xid8
     FROM ranked AS r
     WHERE r.is_cursor = 0 AND e.tenant_id = r.tenant_id AND e.event_id = r.event_id
   ), rebased_member_cursors AS (
     UPDATE clockgrove.member_feed_cursors AS c
     SET transaction_id = (r.cursors_at_or_below - 1)::text::xid8,
-      journal_position = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.events)
+      journal_position = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.journal_events)
     FROM ranked AS r
     WHERE r.is_cursor = 1 AND c.tenant_id = r.tenant_id AND c.world_id = r.world_id
       AND c.timeline_id = r.timeline_id AND c.transaction_id = r.transaction_id
@@ -780,12 +780,16 @@ BEGIN
   )
   UPDATE clockgrove.actor_activation_policies AS p
   SET event_cursor_transaction = (r.cursors_at_or_below - 1)::text::xid8,
-    event_cursor = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.events)
+    event_cursor = (SELECT coalesce(max(journal_position), 0) FROM clockgrove.journal_events)
   FROM ranked AS r
   WHERE r.is_cursor = 1 AND p.tenant_id = r.tenant_id AND p.world_id = r.world_id
     AND p.timeline_id = r.timeline_id AND p.event_cursor_transaction = r.transaction_id
     AND p.event_cursor = r.position;
   ALTER TABLE clockgrove.member_feed_cursors ENABLE TRIGGER guard_feed_cursor;
+  -- What undo notes is keyed by the old cluster's transactions, so no act before here can go back.
+  DELETE FROM clockgrove.undo_requests;
+  DELETE FROM clockgrove.undo_points;
+  DELETE FROM clockgrove.undo_images;
 END;
 $$;
 
@@ -1305,39 +1309,39 @@ CREATE INDEX run_steps_command ON clockgrove.run_steps USING btree (tenant_id, c
 
 CREATE INDEX run_steps_output_message ON clockgrove.run_steps USING btree (tenant_id, session_id, output_message_id) WHERE (output_message_id IS NOT NULL);
 
-CREATE TRIGGER actor_activation_policies_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activation_policies FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_activation_policies_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activation_policies FOR EACH STATEMENT WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_activations_bound BEFORE INSERT ON clockgrove.actor_activations FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_activation();
+CREATE TRIGGER actor_activations_bound BEFORE INSERT ON clockgrove.actor_activations FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_activation();
 
-CREATE TRIGGER actor_activations_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activations FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_activations_no_delete BEFORE DELETE OR TRUNCATE ON clockgrove.actor_activations FOR EACH STATEMENT WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_activations_session BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_activation_session();
+CREATE TRIGGER actor_activations_session BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_activation_session();
 
-CREATE TRIGGER actor_activations_terminal BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_activation_status();
+CREATE TRIGGER actor_activations_terminal BEFORE UPDATE ON clockgrove.actor_activations FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_activation_status();
 
-CREATE TRIGGER actor_document_versions_guard BEFORE INSERT ON clockgrove.actor_document_versions FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_document_version();
+CREATE TRIGGER actor_document_versions_guard BEFORE INSERT ON clockgrove.actor_document_versions FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_document_version();
 
-CREATE TRIGGER actor_document_versions_no_delete BEFORE DELETE ON clockgrove.actor_document_versions FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_document_versions_no_delete BEFORE DELETE ON clockgrove.actor_document_versions FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_document_versions_no_truncate BEFORE TRUNCATE ON clockgrove.actor_document_versions FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_documents_guard BEFORE INSERT ON clockgrove.actor_documents FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_document();
+CREATE TRIGGER actor_documents_guard BEFORE INSERT ON clockgrove.actor_documents FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_document();
 
-CREATE TRIGGER actor_documents_no_delete BEFORE DELETE ON clockgrove.actor_documents FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_documents_no_delete BEFORE DELETE ON clockgrove.actor_documents FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_documents_no_truncate BEFORE TRUNCATE ON clockgrove.actor_documents FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_process_segments_append BEFORE INSERT ON clockgrove.actor_process_segments FOR EACH ROW EXECUTE FUNCTION clockgrove.append_actor_process_segment();
+CREATE TRIGGER actor_process_segments_append BEFORE INSERT ON clockgrove.actor_process_segments FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.append_actor_process_segment();
 
-CREATE TRIGGER actor_process_segments_immutable BEFORE UPDATE ON clockgrove.actor_process_segments FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_process_segments_immutable BEFORE UPDATE ON clockgrove.actor_process_segments FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_process_segments_no_delete BEFORE DELETE ON clockgrove.actor_process_segments FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_process_segments_no_delete BEFORE DELETE ON clockgrove.actor_process_segments FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_process_segments_no_truncate BEFORE TRUNCATE ON clockgrove.actor_process_segments FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER actor_processes_guard BEFORE INSERT OR UPDATE ON clockgrove.actor_processes FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_actor_process();
+CREATE TRIGGER actor_processes_guard BEFORE INSERT OR UPDATE ON clockgrove.actor_processes FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_actor_process();
 
-CREATE TRIGGER actor_processes_no_delete BEFORE DELETE ON clockgrove.actor_processes FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+CREATE TRIGGER actor_processes_no_delete BEFORE DELETE ON clockgrove.actor_processes FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER actor_processes_no_truncate BEFORE TRUNCATE ON clockgrove.actor_processes FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
@@ -1349,9 +1353,9 @@ CREATE TRIGGER agent_runs_no_truncate BEFORE TRUNCATE ON clockgrove.agent_runs F
 
 CREATE TRIGGER document_change_sets_no_truncate BEFORE TRUNCATE ON clockgrove.document_change_sets FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER document_change_sets_retire AFTER INSERT ON clockgrove.document_change_sets FOR EACH ROW WHEN ((new.status = 'refused'::text)) EXECUTE FUNCTION clockgrove.retire_refused_change_sets();
+CREATE TRIGGER document_change_sets_retire AFTER INSERT ON clockgrove.document_change_sets FOR EACH ROW WHEN (NOT clockgrove.taking_back() AND (new.status = 'refused'::text)) EXECUTE FUNCTION clockgrove.retire_refused_change_sets();
 
-CREATE TRIGGER partition_catch_up_guard BEFORE INSERT OR UPDATE ON clockgrove.partition_states FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_catch_up_link();
+CREATE TRIGGER partition_catch_up_guard BEFORE INSERT OR UPDATE ON clockgrove.partition_states FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.guard_catch_up_link();
 
 CREATE TRIGGER run_steps_guard BEFORE INSERT OR UPDATE ON clockgrove.run_steps FOR EACH ROW EXECUTE FUNCTION clockgrove.guard_run_step();
 

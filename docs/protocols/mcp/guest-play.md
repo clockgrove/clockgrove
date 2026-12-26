@@ -33,7 +33,7 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 | `play_hint {level?, gameId?}` | [help with a game](../../../packages/domain/docs/game-hints.md): `nudge` (the default), `pointer`, `answer` |
 | `play_why {eventIds?, day?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or who left a `thing` |
 | `play_games {}` | the state of their games: players, score and what would end each |
-| `play_undo {}` | takes back the last act where `may.undo` is true; no world allows it yet, so it answers `undo-not-allowed` |
+| `play_undo {undoId?, answer?, key?}` | [takes back](#taking-back-an-act) the player's last act while `may.undo` is true, or answers another's question |
 | `play_leave {stepOut?, peer?, follow?}` | leaves; `play_join` with the same token comes back; with `stepOut`, only [steps out](#stepping-out-while-play-moves-time) |
 | `play_media {uploadId?}`, `play_media_delete`, app-only `play_media_send` | [the player's photos and recordings](../media-desk.md#sending-a-file) |
 | [`shared_media_search {words}`](../media-desk.md#optional-brought-media-index) | suggests visible photos and recordings, best matches first |
@@ -52,8 +52,8 @@ otherwise every tool here answers `guests-not-shared`, and only the [older tools
 - `may` says what the player may do now. `may.act` lists acts as `play_act` takes them in `action`, with
   the ids the world knows; the player fills in the rest, such as `text`. It is empty once they left. For one
   who [stepped out](#stepping-out-while-play-moves-time) of the world it lists what they may do once back,
-  but no act that names what a look shows. Only waiting is open to someone who watches. `may.undo` says
-  whether an act can be taken back.
+  but no act that names what a look shows. Only waiting is open to someone who watches. `may.undo` is
+  true when this player has an act of their own to [take back](#taking-back-an-act) now.
 - `unobserved` says why something could not be read: the look, or `time` and `may`, which are then missing.
   The rest of the answer holds, so never repeat a `committed` act for it. While the world still lives through
   the time an act took, it is `world_catching_up`: `time` is there, and `may.act` is empty, since no other act is
@@ -123,6 +123,20 @@ them `steppedOutBy` when a peer declared the absence.
 Act outcomes include `others` (persona ids with optional `steppedOut` mode) and `clockChanges` (intervening
 milliseconds as decimal `elapsedMs` grouped by `act`, including `wait`). Joining returns these directly. Only
 the player's own committed act consumes the summary.
+
+## Taking back an act
+
+In a [private world](../private-worlds.md), `play_undo` takes back the player's last act: the world goes
+[back to just before it](../undo.md), for everyone in it. It is refused in a town, and where time runs on its own and
+anyone may enter. `may.undo` is about this player's own acts at this moment. While it is false they have nothing
+to take back, so offer no undo. While it is true `play_undo` takes the act back or asks the others about it.
+
+If others have acted since, the outcome is refused as `agreement-needed`, with `undoId` and `waiting`, the
+personas still to agree, though not one who only gave orders in secret. Every look then shows
+`undo: {undoId, askedBy, needsYou}`, without `askedBy` when the act was orders given in secret. Ask each
+player who `needsYou`, and pass their word as `play_undo {undoId, answer}`, `agree` or `decline`. The last yes
+takes the act back; one no ends the question.
+A player answers whether or not their own `may.undo` is true.
 
 ## Commons, amounts and owners
 

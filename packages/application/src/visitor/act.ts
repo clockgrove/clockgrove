@@ -73,8 +73,9 @@ export interface VisitorAct {
 }
 
 /**
- * What an allowed act was answered: a character's or an animal's own no, or how things are with
- * them. The command is refused, and the visitor's authority decision stays an `allow`.
+ * What an allowed act was answered: a character's or an animal's own no, how things are with them, or
+ * that an undo took back what it answers. The command is refused, and the visitor's authority decision
+ * stays an `allow`.
  */
 const ANSWERS: ReadonlySet<string> = new Set([
   "fastened",
@@ -93,6 +94,7 @@ const ANSWERS: ReadonlySet<string> = new Set([
   "same-space",
   "too-many-orders",
   "no-word",
+  "taken-back",
 ]);
 
 /** An act that changed nothing, with the visitor's own reason. */
