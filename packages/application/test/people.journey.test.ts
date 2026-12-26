@@ -224,6 +224,10 @@ async function living(
         journal: {
           async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
             const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
+            // As in the journal, standing responses need the complete state after the triggering act.
+            const standing = bodies.filter(
+              (body) => body.standing && "instruction" in body.standing,
+            );
             const live = new LivePartition(document as never);
             const anchor = bodies.find(({ personaId }) => personaId === persona)?.spaceId ?? null;
             const command = {
@@ -235,7 +239,7 @@ async function living(
             append = step({
               clockPolicy,
               document,
-              live,
+              ...(standing.length ? {} : { live }),
               schedules: document.schedules,
               coveredHeadSequence: 0n,
               revision: state.revision,
@@ -244,10 +248,10 @@ async function living(
               visitorSenses: emptyVisitorSenses,
               visitorListeners: bodies,
               visitorRoles: Object.fromEntries(
-                [
-                  ...led,
-                  ...bodies.filter((body) => body.standing && "instruction" in body.standing),
-                ].map((body) => [visitorKey(body), roles[body.personaId] ?? []]),
+                [...led, ...standing].map((body) => [
+                  visitorKey(body),
+                  roles[body.personaId] ?? [],
+                ]),
               ),
               holdings: {
                 possessions: state.entities.flatMap(({ objectId, heldBy }) =>
@@ -398,6 +402,13 @@ it("keeps a body live, removes it from play or follows a named friend under the 
     await world.join("ada");
     await world.join("bo");
     if (mode === "out") {
+      await world.act("bo", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.hammer" },
+      });
+      expect(world.thing("beacon.hammer")?.heldBy).toEqual({
+        kind: "persona",
+        personaId: PLAYERS.bo,
+      });
       await world.play(LIFT_PLAYTEST.ask);
       await world.play(LIFT_PLAYTEST.accept);
       expect(world.lifts()).toMatchObject([{ up: true }]);
@@ -406,6 +417,7 @@ it("keeps a body live, removes it from play or follows a named friend under the 
     const bo = world.body("bo")!;
     expect(bo.steppedOut?.mode).toBe(mode);
     if (mode === "out") {
+      expect(world.thing("beacon.hammer")?.heldBy).toBeUndefined();
       expect(world.lifts()).toBeUndefined();
       expect(visitorView(world.state(), world.body("ada")!, []).beside).toEqual([]);
       expect(
