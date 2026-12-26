@@ -104,6 +104,7 @@ export function visitorPlace(
   for (const id of stops.referenced ?? []) referenced.add(id);
   return {
     ...stops,
+    flames: true,
     spaces,
     things: reads.things ?? [],
     named: [...named],

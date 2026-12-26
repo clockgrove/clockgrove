@@ -52,3 +52,23 @@ act defaults to the same ten seconds of play time as pickup. Its commons fact re
 the resolved contact and setter. Replay applies that contact without consuming an exposure.
 A sighted visitor's look gives `elements` readings for visible, individually named things
 in the room and in hand. It omits the setter and internal burn counters.
+
+## What reaches a witness
+
+An active, exposed material fire lights its room and the direct neighbours in
+`lights`, like a visitor's lamp. Contained flames do not light a room. Shallow
+or deep standing water counts as a flooded place even without tracked things.
+Spilling a measure does not change the water level.
+
+When a hold ignites fuel and at each `elements.changed` boundary the audience resolver checks fire at each
+source pose and water at the room origin. Firelight uses sight,
+the smell of smoke uses smell, and crackling and splashing use sound. Water is
+visible in lit rooms. A fire consumed during that interval still gives
+a final impression. Sound can cross an open exit at reduced detail. Each sense
+uses its own range, weather, occlusion, attention and access checks.
+
+Each actor gets at most one perception per event. Only full observations name
+cues. A visitor's look lists current `elementCues` and scene replay describes
+the event through the visitor's available senses. Without a perception policy
+a visitor senses fire through one open way as in the turn game, and hears
+splashing through one open way. No cue names a fuel, its owner or its setter.

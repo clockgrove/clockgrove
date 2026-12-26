@@ -11,6 +11,7 @@ import {
   type PerceptionRecordedPayload,
 } from "@clockgrove/contracts";
 import {
+  type ElementChange,
   entityIsActive,
   type OwnershipPolicy,
   replayWorldEvents,
@@ -21,11 +22,13 @@ import {
   worldEventRole,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
+import { elementImpressions } from "../perception/elements.js";
 import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
   perceptionStateAtEvent,
+  RESOLVER_VERSION,
   resolveAudience,
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
@@ -76,6 +79,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
 export interface WorldPerceptionPolicy {
   /** `<resource id>@<version>` of the installed policy resource. */
   readonly policyVersion: string;
+  readonly darkRooms?: Readonly<Record<string, readonly string[]>>;
   readonly soundExits?: Readonly<Record<string, readonly string[]>>;
   readonly actors: readonly string[];
   /** By actor, the things and characters whose sound it knows from the next room. */
@@ -138,10 +142,22 @@ export function perceptionPolicyOf(
   const visitors = installed.find(
     ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
   )?.value as
-    | { spaces: readonly { id: string; denyEntry?: string; exits: readonly { to: string }[] }[] }
+    | {
+        spaces: readonly {
+          id: string;
+          dark?: boolean;
+          lights?: readonly string[];
+          denyEntry?: string;
+          exits: readonly { to: string }[];
+        }[];
+      }
     | undefined;
   const open = visitors?.spaces.filter((space) => space.denyEntry === undefined) ?? [];
   const accessible = new Set(open.map((space) => space.id));
+  const darkRooms = new Map<string, string[]>();
+  for (const room of visitors?.spaces ?? []) if (room.dark) darkRooms.set(room.id, [room.id]);
+  for (const room of visitors?.spaces ?? [])
+    for (const id of room.lights ?? []) darkRooms.get(id)?.push(room.id);
   const deeds = installedDeedPolicy(installed);
   const behavior = installed.find(
     ({ value }) =>
@@ -150,6 +166,7 @@ export function perceptionPolicyOf(
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
+    ...(darkRooms.size && { darkRooms: Object.fromEntries(darkRooms) }),
     ...(visitors === undefined
       ? {}
       : {
@@ -457,6 +474,19 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "elements.changed") {
+    return perceiveElements(
+      state,
+      {
+        eventId: source.eventId,
+        commandId: source.commandId,
+        type: lapsed.type,
+        contact: lapsed.payload.changes,
+      },
+      policy,
+      declared,
+    );
+  }
   if (lapsed?.type === "lift.carried" && before !== undefined) {
     // What several carry out is seen from the room it leaves too, as the same act: where all stood
     // before it, at the revision it produced.
@@ -585,6 +615,45 @@ export function perceiveWorldEvent(
       });
   }
   return result;
+}
+
+/** A material contact or the world's next exposure, under the actual journal event id. */
+// package-export
+export function perceiveElements(
+  state: WorldState,
+  source: {
+    readonly type: string;
+    readonly eventId: string;
+    readonly commandId: string;
+    readonly contact: string | readonly ElementChange[];
+  },
+  policy: WorldPerceptionPolicy,
+  declared: ReadonlySet<string> = new Set(policy.actors),
+) {
+  const perceptions: RecordedPerception[] = [];
+  const formed: RecordedPerception[] = [];
+  const impressions = elementImpressions(state, policy, source.contact);
+  for (const observerId of [...impressions.keys()].sort(compareText)) {
+    if (!declared.has(observerId)) continue;
+    const { spaceId, reasonCode, modality, detailLevel, cues } = impressions.get(observerId)!;
+    const draft = perceptionDraft({
+      source: {
+        eventId: source.eventId,
+        type: source.type,
+        simulationTime: state.simulationTime,
+      },
+      reason: { observerId, code: reasonCode, detailLevel },
+      modality,
+      resolverVersion: RESOLVER_VERSION,
+      revision: state.revision,
+      policyVersion: policy.policyVersion,
+      perceived: { spaceId, regionIds: [], actorId: null, targetId: null, elementCues: cues },
+    });
+    perceptions.push({ commandId: source.commandId, draft });
+    const episode = formEpisode(draft);
+    if (episode) formed.push({ commandId: source.commandId, draft: episode });
+  }
+  return { perceptions, episodes: formed };
 }
 
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
@@ -728,6 +797,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
   };
 }): CognitiveEventDraft {
@@ -742,6 +812,8 @@ function perceptionDraft(input: {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
           regionIds: perceived.regionIds,
+          ...(reason.detailLevel === "full" &&
+            perceived.elementCues && { elementCues: perceived.elementCues }),
           ...(reason.detailLevel === "full" && perceived.actorId !== null
             ? { actorId: perceived.actorId }
             : {}),

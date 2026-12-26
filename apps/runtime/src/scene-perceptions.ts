@@ -40,6 +40,7 @@ import {
   characterHolder,
   fixedPoint,
   type Holder,
+  heldToHeat,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -47,6 +48,7 @@ import {
 import {
   CANDIDATE_SOURCES,
   commonsVisitorMap,
+  elementImpressions,
   emptyVisitorSenses,
   FACT_SENSES,
   isBroughtArchetype,
@@ -61,6 +63,7 @@ import {
   perceptionPolicyOf,
   placeAfter,
   placeBefore,
+  RESOLVER_VERSION,
   resolveAnchoredPerception,
   resolveAudience,
   resolveVisitorSoundAudience,
@@ -195,6 +198,14 @@ const captions: Record<SceneCueKind, string> = {
   emote: "You see a gesture.",
   hover_hint: "You notice a hint.",
   animation_transition: "You see movement.",
+};
+
+const elementDescriptions = {
+  firelight: "Flames cast a flickering light.",
+  smoke: "You smell smoke.",
+  crackling: "You hear fire crackling.",
+  floodwater: "Water covers the ground.",
+  splashing: "You hear water splashing.",
 };
 
 const perceivable = new Set<string>(PERCEIVABLE_EVENT_TYPES);
@@ -1005,6 +1016,44 @@ export async function readScenePerceptions(
         spaceId,
         detailLevel: "full",
         description: placeSpeedWords(speed) ?? "Time here runs at its usual speed again.",
+      });
+      continue;
+    }
+    const contact =
+      kernelEvent?.type === "elements.changed"
+        ? kernelEvent.payload.changes
+        : event.type === VISITOR_COMMONS
+          ? heldToHeat(event.payload)
+          : undefined;
+    if (contact !== undefined) {
+      const impression = elementImpressions(at, policy, contact, {
+        map: visitors,
+        observerId,
+        spaceId,
+        senses: await bodySensesOf(),
+        dark: !!dark,
+      }).get(observerId);
+      if (!impression) continue;
+      const { modality, detailLevel, reasonCode, cues } = impression;
+      await emit(event.partitionSequence, event, modality, {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        modality,
+        simulationTime: event.simulationTime,
+        spaceId,
+        resolverVersion: RESOLVER_VERSION,
+        reasonCode,
+        detailLevel,
+        description:
+          detailLevel === "full"
+            ? cues.map((cue) => elementDescriptions[cue]).join(" ")
+            : describePerception(visitors, {
+                type: event.type,
+                modality,
+                spaceId,
+                detailLevel,
+              }),
       });
       continue;
     }
