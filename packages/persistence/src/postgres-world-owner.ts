@@ -225,6 +225,7 @@ export class PostgreSqlWorldOwnerReader {
   /**
    * The clock a player's wait left once it had ended: the last of its own change and the next one,
    * which is still the wait's when something roused them. `undefined` for a command that is no wait.
+   * The whole record is read: a wait since taken back answers as it did.
    */
   async waitedClock(
     authorization: RuntimeAuthorizationContext,
@@ -234,9 +235,9 @@ export class PostgreSqlWorldOwnerReader {
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
         `SELECT change.payload -> 'clockPolicy' AS clock
-           FROM clockgrove.events AS asked
+           FROM clockgrove.journal_events AS asked
            JOIN LATERAL (
-             SELECT event.payload, event.partition_sequence FROM clockgrove.events AS event
+             SELECT event.payload, event.partition_sequence FROM clockgrove.journal_events AS event
               WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
                 AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
                 AND event.partition_sequence >= asked.partition_sequence

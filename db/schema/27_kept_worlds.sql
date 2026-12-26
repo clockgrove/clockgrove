@@ -257,8 +257,14 @@ BEGIN
   d50 AS (DELETE FROM clockgrove.effect_resolutions WHERE tenant_id = t AND world_id = ANY (doomed)),
   d51 AS (DELETE FROM clockgrove.embedding_routes WHERE tenant_id = t AND world_id = ANY (doomed)),
   d52 AS (DELETE FROM clockgrove.embedding_sweeps WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d_taken_back AS (DELETE FROM clockgrove.taken_back WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d_taken_back_rows AS (DELETE FROM clockgrove.taken_back_rows WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d_undo_images AS (DELETE FROM clockgrove.undo_images WHERE tenant_id = t AND timeline_id IN (SELECT timeline_id FROM clockgrove.timelines WHERE tenant_id = t AND world_id = ANY (doomed))),
+  d_undo_lines AS (DELETE FROM clockgrove.undo_lines WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d_undo_points AS (DELETE FROM clockgrove.undo_points WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d_undo_requests AS (DELETE FROM clockgrove.undo_requests WHERE tenant_id = t AND world_id = ANY (doomed)),
   d53 AS (DELETE FROM clockgrove.event_dispatches WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d54 AS (DELETE FROM clockgrove.events WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d54 AS (DELETE FROM clockgrove.journal_events WHERE tenant_id = t AND world_id = ANY (doomed)),
   d55 AS (DELETE FROM clockgrove.feature_model_calls WHERE tenant_id = t AND world_id = ANY (doomed)),
   d56 AS (DELETE FROM clockgrove.field_guide_operations WHERE tenant_id = t AND proposal_artifact_id IN (SELECT artifact_id FROM clockgrove.artifact_references WHERE tenant_id = t AND world_id = ANY (doomed))),
   d57 AS (DELETE FROM clockgrove.fork_manifests WHERE tenant_id = t AND world_id = ANY (doomed)),
@@ -395,7 +401,7 @@ BEGIN
     SELECT max(d.decided_at) INTO played FROM clockgrove.authority_decisions d
      WHERE d.tenant_id = due.t AND d.world_id = due.w AND d.outcome = 'allow'
        AND d.inputs ->> 'principalId' IS DISTINCT FROM 'system:world:' || due.w
-       AND NOT EXISTS (SELECT FROM clockgrove.events e WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id)
+       AND NOT EXISTS (SELECT FROM clockgrove.journal_events e WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id)
          AND e.event_type = 'WorldGenesisCreated');
     IF played > due.played_at THEN
       UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
@@ -427,6 +433,11 @@ BEGIN
   END LOOP;
   PERFORM clockgrove.delete_kept_worlds(k.tenant_id, array_agg(k.world_id))
      FROM clockgrove_birth.kept_worlds k WHERE k.expiring GROUP BY k.tenant_id;
+  -- Where nobody has acted, nothing can be taken back. The lock waits for an act that is just marking its point.
+  FOR due IN SELECT l.tenant_id AS t, l.timeline_id AS w FROM clockgrove.undo_lines l
+      WHERE pg_try_advisory_xact_lock(hashtextextended('undo/' || l.tenant_id || '/' || l.timeline_id, 2172)) LOOP
+    PERFORM clockgrove.trim_undo(due.t, due.w, 100);
+  END LOOP;
   RETURN gone;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.expire_idle_worlds(integer) FROM PUBLIC;

@@ -11,6 +11,7 @@ import {
   physicalSources,
   plainValue,
   type RuleFiringCommand,
+  RuleFiringTakenBackError,
   replayToSequence,
   replayVisitorEvent,
   ruleCommandId,
@@ -87,6 +88,8 @@ export interface RulePassTarget {
 /** The replayed state at a partition's rule cursor, as a pass that moved the cursor left it. */
 export interface RulePassState {
   readonly scope: WorldPartitionScope;
+  /** The line of history it is of: an undo leaves the state at the same sequence another. */
+  readonly line: string;
   readonly packHash: string;
   readonly coveredSequence: bigint;
   readonly state: WorldState;
@@ -265,6 +268,7 @@ export async function recordCommittedRuleFirings(
     return kept !== undefined &&
       kept.coveredSequence === sequence &&
       kept.packHash === packHash &&
+      kept.line === line &&
       kept.scope.tenantId === tenantId &&
       kept.scope.worldId === worldId &&
       kept.scope.timelineId === timelineId &&
@@ -272,21 +276,32 @@ export async function recordCommittedRuleFirings(
       ? kept
       : undefined;
   };
-  const reach = (state: Omit<RulePassState, "scope" | "coveredSequence">) => {
+  const reach = (state: Omit<RulePassState, "scope" | "line" | "coveredSequence">) => {
     if (owner.reached !== undefined)
-      owner.reached.state = { ...state, scope, coveredSequence: through };
+      owner.reached.state = { ...state, scope, line, coveredSequence: through };
   };
 
   let space: RuntimeScope | undefined;
+  /** Runs a firing's command and settles it; what the pass answers when it can't go on from there. */
   const run = async (firing: RuleFiringCommand) => {
     if (space === undefined) {
       const spaceId = await store.spaceOf(authorization, scope);
       if (spaceId === undefined) throw new Error("the rule pass's partition has no space");
       space = { tenantId, worldId, timelineId, spaceId: decodeOpaqueId(spaceId, "SpaceId") };
     }
-    const decided = await owner.submit(space, firing);
-    await settle(firing.firingId, decided.outcome === "rejected", decided.value);
+    try {
+      const decided = await owner.submit(space, firing);
+      return await settle(firing.firingId, decided.outcome === "rejected", decided.value);
+    } catch (error) {
+      // The undo's own commit brings the next pass, which starts from the world gone back to.
+      if (error instanceof RuleFiringTakenBackError) return { continue: false };
+      throw error;
+    }
   };
+  /**
+   * A firing no longer pending was settled by another pass, or an undo took its command back and it
+   * waits again under another ID. The pass starts over, so that what waits runs in its order.
+   */
   const settle = async (firingId: string, rejected: boolean, value: unknown) => {
     await owner.beforeSettle?.();
     const stored = value as {
@@ -294,13 +309,14 @@ export async function recordCommittedRuleFirings(
       readonly reasonCode?: unknown;
     } | null;
     const reason = String(stored?.refusal?.code ?? stored?.reasonCode ?? "refused");
-    await store.settle(
+    const settled = await store.settle(
       authorization,
       tenantId,
       firingId,
       rejected ? "refused" : "committed",
       rejected ? reason : null,
     );
+    return settled ? undefined : { continue: true };
   };
   // A pending firing's command may have been decided before its pass stopped: its receipt, found by
   // the request ID the firing ID derives, settles it without a second submission.
@@ -310,11 +326,12 @@ export async function recordCommittedRuleFirings(
   for (const pending of pendingPage) {
     const receipt = await store.receipt(authorization, tenantId, pending.commandId);
     if (receipt !== undefined) {
-      await settle(pending.firingId, receipt.status === "rejected", receipt.result);
+      const over = await settle(pending.firingId, receipt.status === "rejected", receipt.result);
+      if (over) return over;
       continue;
     }
     const intent = pending.intent as { commandType: string; command: unknown };
-    await run({
+    const over = await run({
       firingId: decodeRuleFiringId(pending.firingId),
       triggerCommandId: decodeOpaqueId(pending.triggerCommandId, "CommandId"),
       commandType: intent.commandType,
@@ -323,15 +340,17 @@ export async function recordCommittedRuleFirings(
         perceived: causeOf(pending.trigger.perceived as Record<string, unknown>),
       }),
     });
+    if (over) return over;
   }
   if (pendingPage.length === RULE_PASS_PENDING) return { continue: true };
 
+  // Before anything the pass goes by is read: what it then records holds only while the world is on this line.
+  const { line, cursor: stored } = await store.start(authorization, scope);
   const { branch, authored: hasAuthoredRules } = await new PostgreSqlBranchTimelines(client, {
     artifacts,
     decodeResource,
   }).ruleSources(authorization, scope);
-  const cursor = (await store.cursor(authorization, scope)) ??
-    branch?.cursor ?? { coveredSequence: 0n, carry: {} };
+  const cursor = stored ?? branch?.cursor ?? { coveredSequence: 0n, carry: {} };
   const { carry, coveredSequence: covered } = cursor;
   const held =
     carry.held === undefined
@@ -382,14 +401,15 @@ export async function recordCommittedRuleFirings(
     const first = command[0] ?? page[0];
     const run = page.findIndex((event) => event.commandId !== first?.commandId);
     command.push(...(run === -1 ? page : page.slice(0, run)));
-    if (run !== -1 || page.length === 0) break;
+    // An empty page is a range that an undo took back: the next command is past it.
+    if (run !== -1) break;
   }
   const head = command[0];
   const commandId = emptyChunk?.nextCommandId ?? head?.commandId;
-  const through = command.at(-1)?.partitionSequence ?? covered;
+  const through = command.at(-1)?.partitionSequence ?? (emptyChunk ? covered : to);
   if (commandId === undefined) {
     if (through === covered) return { continue: false };
-    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
     return { continue: moved === "recorded" && through < to };
   }
   const kernelEvents = command
@@ -430,7 +450,7 @@ export async function recordCommittedRuleFirings(
       owner.reached?.state?.packHash,
     ),
   ) => {
-    const moved = await store.record(authorization, scope, cursor, through, carry, []);
+    const moved = await store.record(authorization, scope, line, cursor, through, carry, []);
     if (moved === "recorded" && kept) reach({ ...kept, state: afterCommand(kept.state) });
     return { continue: moved === "recorded" && through < to };
   };
@@ -636,7 +656,7 @@ export async function recordCommittedRuleFirings(
         const firingId = decodeRuleFiringId(
           ruleFiringId({
             worldId,
-            timelineId,
+            timelineId: line,
             ruleId: entry.ruleId,
             ruleVersion: entry.ruleVersion,
             triggerKey,
@@ -706,6 +726,7 @@ export async function recordCommittedRuleFirings(
   const recorded = await store.record(
     authorization,
     scope,
+    line,
     cursor,
     through,
     {
@@ -735,7 +756,10 @@ export async function recordCommittedRuleFirings(
   );
   if (recorded === "moved") return { continue: false };
   reach({ packHash, state: after, ...(perception && { perception }) });
-  for (const firing of emitting) await run(firing);
+  for (const firing of emitting) {
+    const over = await run(firing);
+    if (over) return over;
+  }
   return { continue: through < to || heldGroup !== undefined };
 }
 

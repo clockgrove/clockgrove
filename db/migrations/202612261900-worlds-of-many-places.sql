@@ -6,7 +6,7 @@ INSERT INTO clockgrove.event_type_uses (event_type, use) VALUES
   ('place.returned', 'replayed');
 
 -- What a world of many places takes from outside, which its first place hands to the others in order.
-CREATE INDEX events_world_inputs_idx ON clockgrove.events (tenant_id, timeline_id, partition_id, partition_sequence)
+CREATE INDEX events_world_inputs_idx ON clockgrove.journal_events (tenant_id, timeline_id, partition_id, partition_sequence)
   WHERE event_type IN ('ClockPolicyChanged', 'weather.changed');
 
 -- Whoever enters a world of many places does so by its first.
@@ -295,10 +295,10 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       FROM clockgrove.timelines AS l
      WHERE (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
   ), brought AS (
-    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.events AS gone
+    SELECT e.*, ARRAY(SELECT gone.timeline_id FROM clockgrove.journal_events AS gone
         WHERE gone.tenant_id = t AND gone.world_id = w AND gone.event_type = 'visitor.withdrawn'
           AND gone.payload ->> 'objectId' = e.payload ->> 'objectId') AS withdrawn
-      FROM clockgrove.events AS e
+      FROM clockgrove.journal_events AS e
      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought'
        AND key IN (e.payload ->> 'objectId', e.payload ->> 'mediaId')
   )

@@ -178,7 +178,7 @@ export async function testJournalPlans() {
         tenant_id, world_id, timeline_id, partition_id, space_id)
       SELECT 'tenant-a', 'world-a', 'timeline-a', 'plan-partition-' || n, 'plan-space-' || n
       FROM generate_series(1, 2048) n;
-      ANALYZE clockgrove.events;
+      ANALYZE clockgrove.journal_events;
       ANALYZE clockgrove.event_dispatches;
       ANALYZE clockgrove.timeline_partitions;
       ANALYZE clockgrove.streams;`,

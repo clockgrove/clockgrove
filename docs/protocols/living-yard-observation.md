@@ -188,7 +188,7 @@ ceiling to `public_scene`. `/v1/runtime/causal-chain` and `/v1/runtime/runtime-s
 callers get 403 for scene, entity, Why and scene admission.
 
 `RecordedWhy` has the scope, `commandId`, `actionId` (or `null`) and `receiptStatus`, never the full
-receipt or authority decision.
+receipt or authority decision. An act since [taken back](undo.md) has `takenBack: true`.
 
 - `traces.status`: `available`, `unavailable` (no record) or `redacted` (withheld). Only `available`
   carries drafts. Available with no drafts means no routine decisions were recorded.
@@ -230,7 +230,7 @@ link points at the receiving holder.
 | 500 | `inspection_failed` (including malformed retained evidence) |
 | 503 | `inspector_unavailable` |
 
-[word-budget]: # (476)
+[word-budget]: # (484)
 
 ### Journal inspection
 
@@ -241,7 +241,7 @@ link points at the receiving holder.
 - It answers one window of 100 partition positions, newest first
   (`PostgreSqlObjectHistoryReader.read`). It includes every event type the caller's ceiling allows,
   each with its recorded cause (command, causation, effective actor, root action, [rule firing](rules.md#inspect-a-firing),
-  decision trace) and no payload. It adds `journalHead` and the next older `beforeSequence` (`null`
+  decision trace) and no payload, and `takenBack: true` where an [undo](undo.md) put it out of play. It adds `journalHead` and the next older `beforeSequence` (`null`
   at the start).
 - With `replayTo`, it replays the partition to that position from the latest compatible snapshot or
   the birth (`replayToSequence`). It answers revision, simulation time, rain, state hash, each
@@ -251,7 +251,7 @@ link points at the receiving holder.
 - Authority: `runtime:world-inspect` and `operator_evidence`; audited as subject `journal`. Errors:
   403 `authorization_refused`, 404 `space_not_found`, 429 `inspection_rate_limited`.
 
-[word-budget]: # (157)
+[word-budget]: # (168)
 
 ### Client view trace
 

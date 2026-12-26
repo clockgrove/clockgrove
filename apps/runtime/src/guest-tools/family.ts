@@ -74,6 +74,8 @@ export interface GuestCommons extends Ordered {
   readonly schemas?: Readonly<Record<string, JsonSchemaType>>;
   /** Its part of the tool's one sentence, beginning with the punctuation that joins it. */
   readonly description: string;
+  /** The play tool that does these acts, so that `play_act` takes none of them. */
+  readonly playTool?: string;
 }
 
 /** A committed command as the runtime answered it. */

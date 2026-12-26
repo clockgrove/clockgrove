@@ -88,7 +88,7 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.summary_observable_spaces(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.summary_observable_spaces(text,text,text) TO clockgrove_runtime;
 
-CREATE INDEX events_summary_space_commit_idx ON clockgrove.events
+CREATE INDEX events_summary_space_commit_idx ON clockgrove.journal_events
   (tenant_id,world_id,timeline_id,space_id,transaction_id,journal_position)
   WHERE privacy_class='public_scene';
 

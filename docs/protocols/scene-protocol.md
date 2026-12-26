@@ -247,11 +247,12 @@ ID in `source`. Opening history never accompanies a counterfactual, public Why o
 `privacyClass: "private_cognition"` and `counterfactual` with evaluator, selection, hashed `actual` and
 `hypothetical` outcomes. Outcomes name entity-selection actions, `abstained`, `invalidated`, or
 only when the receipt records its binding and both outcomes. Unauthorized comparisons are omitted. Neither creates an evaluation receipt.
+Either says `takenBack: true` of an act that an [undo](undo.md) put out of play.
 
 `POST /v1/runtime/why/counterfactual` and MCP `decision_counterfactual` accept `commandId` and
 `draftIndex` for `clockgrove.routine-utility`. Traces order decimal-string features by name. Why identifies the draft. Public traces omit personality match features.
 
-[word-budget]: # (96)
+[word-budget]: # (110)
 
 ### Pack
 

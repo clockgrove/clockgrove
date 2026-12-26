@@ -173,7 +173,23 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const di = await tool("enter_world", { invitation: cy.invitation });
     const mine = { ...live.scope, ...cy.world };
     const [door, reel] = [await bring(cy, "photo"), await bring(di, "sound")];
+    // What an undo takes back is off the photo, and still there for the town's moderators to judge.
+    await sql(
+      `INSERT INTO clockgrove.visitor_moderation_settings VALUES ('${tenantId}','${mine.worldId}','{oil}')
+        ON CONFLICT (tenant_id, world_id) DO UPDATE SET terms = excluded.terms`,
+    );
+    expect((await write(cy, door.thing, OIL)).status).toBe("committed");
+    const undone = await tool("shared_commons", { token: cy.token, kind: "undo" });
+    expect(undone.outcome.status).toBe("committed");
     expect((await write(cy, door.thing, LAMP)).status).toBe("committed");
+    const { principalId } = live.owner;
+    const queue = await sql(`BEGIN;
+      SELECT set_config('app.tenant_id','${tenantId}',true), set_config('app.principal_id','${principalId}',true),
+        set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}',true);
+      SELECT string_agg(concat_ws(' ', item->>'text', item->>'flagged'), '; ')
+        FROM clockgrove.visitor_moderation_queue('${tenantId}','${mine.worldId}',0) AS item;
+      ROLLBACK`);
+    expect(queue).toContain(`${OIL} true; ${LAMP} false`);
     expect(await move(cy.token, "drop", door.thing, mine)).toBe(200);
     const answer = { kind: "reply", target: door.thing, with: reel.thing };
     expect((await send(di.token, answer, mine)).status).toBe(200);

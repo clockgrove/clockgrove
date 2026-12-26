@@ -55,6 +55,8 @@ CREATE TABLE clockgrove.member_news_signals (
   space_id text,
   told jsonb NOT NULL DEFAULT '{}',
   decided_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  -- When a post of it last succeeded. None did, as far as is known, while this is empty.
+  delivered_at timestamptz,
   PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id, event_id),
   FOREIGN KEY (tenant_id, world_id, timeline_id, principal_id) REFERENCES clockgrove.member_news ON DELETE CASCADE
 );

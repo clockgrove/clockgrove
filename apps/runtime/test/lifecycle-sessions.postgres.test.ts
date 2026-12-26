@@ -276,6 +276,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
                       address,
                       "death-subscription",
                       "subscription",
+                      "death-session",
                     );
                   });
                   raced = Promise.all([
@@ -458,6 +459,7 @@ it("a committed death locks its sessions atomically with consumption and duplica
             address,
             "death-subscription",
             "subscription",
+            "death-session",
           ),
         ).toBe("not_found");
         const afterConsumption = [

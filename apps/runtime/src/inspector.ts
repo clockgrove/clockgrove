@@ -784,7 +784,7 @@ export class PostgreSqlCausalInspector {
         transactions: new PostgreSqlPersistenceTransactionPort(this.client),
         events: (reader: RuntimeAuthorizationContext) =>
           new JournalRangeReader(
-            new PostgreSqlJournalRangeSource(this.client, reader),
+            new PostgreSqlJournalRangeSource(this.client, reader, "whole"),
             JOURNAL_EVENT_REGISTRY,
           ),
       };
@@ -1119,6 +1119,7 @@ export async function publicRecordedWhy(
     schedules,
     links,
     ...(perceivedCause && { perceivedCause }),
+    ...(view.takenBack && { takenBack: true as const }),
   };
 }
 

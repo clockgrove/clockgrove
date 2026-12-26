@@ -127,15 +127,15 @@ CREATE POLICY research_tombstones_only ON clockgrove.artifact_tombstones AS REST
 -- payload is read. The migration owner's view projects just the partition clock.
 CREATE OR REPLACE VIEW clockgrove.research_partition_clock AS
   SELECT tenant_id, world_id, timeline_id, partition_id, max(simulation_time) AS simulation_time
-  FROM clockgrove.events GROUP BY tenant_id, world_id, timeline_id, partition_id;
+  FROM clockgrove.journal_events GROUP BY tenant_id, world_id, timeline_id, partition_id;
 GRANT SELECT ON clockgrove.research_partition_clock TO clockgrove_research_executor;
 GRANT SELECT(tenant_id,world_id,timeline_id,partition_id,space_id,event_id,payload_hash,payload,privacy_class,correlation_id)
-  ON clockgrove.events TO clockgrove_research_executor;
-DROP POLICY IF EXISTS research_events ON clockgrove.events;
-CREATE POLICY research_events ON clockgrove.events FOR SELECT TO clockgrove_research_executor
+  ON clockgrove.journal_events TO clockgrove_research_executor;
+DROP POLICY IF EXISTS research_events ON clockgrove.journal_events;
+CREATE POLICY research_events ON clockgrove.journal_events FOR SELECT TO clockgrove_research_executor
   USING (event_type='McpReadRequested' AND privacy_class='conversation' AND event_id LIKE 'trusted:research:%');
-DROP POLICY IF EXISTS research_events_only ON clockgrove.events;
-CREATE POLICY research_events_only ON clockgrove.events AS RESTRICTIVE FOR SELECT TO clockgrove_research_executor
+DROP POLICY IF EXISTS research_events_only ON clockgrove.journal_events;
+CREATE POLICY research_events_only ON clockgrove.journal_events AS RESTRICTIVE FOR SELECT TO clockgrove_research_executor
   USING (event_type='McpReadRequested' AND privacy_class='conversation' AND event_id LIKE 'trusted:research:%');
 
 -- Human recovery uses the runtime connection. FOR SHARE on membership and FOR UPDATE

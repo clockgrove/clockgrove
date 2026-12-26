@@ -37,6 +37,7 @@ import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
 import {
+  undoActionOf,
   VISITOR_JOIN,
   VISITOR_LEAVE,
   VISITOR_TRY,
@@ -68,12 +69,14 @@ const AFTER_THE_END: ReadonlySet<string> = new Set([VISITOR_JOIN, VISITOR_LEAVE,
  * places when it ended: they arrive or go back.
  */
 export function refusedAfterTheEnd(
-  { command: { type, commandId } }: JournalExecuteRequest,
+  { command: { type, commandId, payload } }: JournalExecuteRequest,
   locked: LockedPartitionState,
 ): WorldCommandAppend | undefined {
   if (
     headOf(locked).games?.over === undefined ||
     AFTER_THE_END.has(type) ||
+    // The act that ended it may be taken back, and the ending with it.
+    undoActionOf(type, payload) !== undefined ||
     locked.physicalBranch ||
     locked.livePromotionAuthorized ||
     (isTrustedId(commandId) && /^(?:world|place)\./u.test(type))

@@ -42,20 +42,26 @@ GRANT EXECUTE ON FUNCTION clockgrove.member_news_decisions(text,text,text) TO cl
 -- of any signal still owed: a signal says only that there is news, so the newest says it all. A refusal is
 -- let go `stale_hours` after it was made: the news is stale by then, and asked again it is refused for that.
 -- Nothing is kept once nothing is registered in the place: it would use up a signal that nobody is sent. The
--- lock holds off whoever ends the last registration, whose trigger then finds what was kept.
+-- lock holds off whoever ends the last registration, whose trigger then finds what was kept. News that an
+-- undo took back while it was looked at is not told, and nothing is kept when no other was found; the first
+-- lock holds off an undo, which then finds what was kept (30_undo.sql).
 CREATE FUNCTION clockgrove.keep_member_news_signal(t text, w text, tl text, s text, event text, asked integer, decided jsonb,
   news jsonb, at timestamptz, stale_hours integer)
 RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   person text := clockgrove.runtime_principal_id();
+  so_still jsonb;
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN; END IF;
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('undo/' || t || '/' || tl, 2172));
+  so_still := clockgrove.news_in_play(t, tl, news);
+  IF news <> '{}' AND so_still = '{}' THEN RETURN; END IF;
   PERFORM 1 FROM clockgrove.member_news_places p WHERE p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl
     AND p.principal_id = person AND p.space_id = s FOR KEY SHARE;
   IF NOT FOUND THEN RETURN; END IF;
   INSERT INTO clockgrove.member_news_signals (tenant_id, world_id, timeline_id, principal_id, event_id, version, decision, space_id, told)
-    VALUES (t, w, tl, person, event, asked, decided, s, news)
+    VALUES (t, w, tl, person, event, asked, decided, s, so_still)
     ON CONFLICT ON CONSTRAINT member_news_signals_pkey DO UPDATE
       SET decision = excluded.decision, told = excluded.told, decided_at = excluded.decided_at;
   DELETE FROM clockgrove.member_news_signals g WHERE g.tenant_id = t AND g.world_id = w AND g.timeline_id = tl
@@ -158,6 +164,17 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.settle_member_news_address(text,text,text,text,text,text,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.settle_member_news_address(text,text,text,text,text,text,text,timestamptz) TO clockgrove_runtime;
 
+-- The caller's signal `event` was posted to one of their addresses, which took it, whatever became of the
+-- registration meanwhile: an undo (30_undo.sql) lets such a signal stand, and says it was sent.
+CREATE FUNCTION clockgrove.member_news_delivered(t text, w text, tl text, event text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+  UPDATE clockgrove.member_news_signals s SET delivered_at = statement_timestamp()
+   WHERE clockgrove.has_runtime_context(t) AND s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl
+     AND s.principal_id = clockgrove.runtime_principal_id() AND s.event_id = event
+$$;
+REVOKE ALL ON FUNCTION clockgrove.member_news_delivered(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.member_news_delivered(text,text,text,text) TO clockgrove_runtime;
+
 -- Up to `lim` addresses whose seal is like one of `old`, for the cron to seal again under the current key.
 CREATE FUNCTION clockgrove.member_news_addresses_to_reseal(old text[], lim integer)
 RETURNS TABLE(tenant_id text, principal_id text, world_id text, timeline_id text, sealed text)
@@ -180,7 +197,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.reseal_member_news_address(text,text,text,t
 
 -- The caller's news of a place was looked at through its event `through`, `news` of it still waits to be told
 -- (none, if they turned it off meanwhile), `claims` of theirs are due (NULL: not looked at), and the sweep is
--- done with it.
+-- done with it. An undo meanwhile took the lease away, and what the sweep then found counts for nothing.
 CREATE FUNCTION clockgrove.member_news_looked(t text, w text, tl text, s text, through bigint, news jsonb, claims jsonb) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   UPDATE clockgrove.member_news_places p SET looked_through = greatest(p.looked_through, through), leased_until = NULL,
@@ -188,7 +205,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
          warned = coalesce(claims, p.warned)
     FROM clockgrove.member_news n
    WHERE clockgrove.has_runtime_context(t) AND p.tenant_id = t AND p.world_id = w AND p.timeline_id = tl
-     AND p.principal_id = clockgrove.runtime_principal_id() AND p.space_id = s
+     AND p.principal_id = clockgrove.runtime_principal_id() AND p.space_id = s AND p.leased_until IS NOT NULL
      AND (n.tenant_id, n.world_id, n.timeline_id, n.principal_id) = (p.tenant_id, p.world_id, p.timeline_id, p.principal_id)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.member_news_looked(text,text,text,text,bigint,jsonb,jsonb) FROM PUBLIC;

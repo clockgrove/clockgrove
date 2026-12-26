@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/contracts";
 import {
   type AccountEvidence,
+  type EngineKept,
   type GameTable,
   type HoldingFact,
   MAX_SCRIPTED_ENTRIES,
@@ -107,6 +108,30 @@ export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({ maxInputs: 16, maxEvents:
 /** Trusted commands derive every byte from their identity, so a retry sends identical bytes. */
 export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
 
+/**
+ * What the journal answered an undo under the place's lock: why not, or that the locked state is now
+ * the world as it was just before the act.
+ */
+export type TakenBack =
+  | {
+      readonly refused: string;
+      /** The personas of the players who have yet to agree, and what they agree to. */
+      readonly waiting?: readonly string[];
+      readonly undoId?: string;
+    }
+  | {
+      /** The revision the partition had: it only grows. */
+      readonly revision: bigint;
+      /** The clock's policy before the undo, and the wall time of it. */
+      readonly clock: TimelineClockPolicy;
+      readonly wallTime: bigint;
+      readonly acts: number;
+      readonly players: readonly string[];
+      /** What the acts taken back did to the world's games, as recorded. */
+      readonly facts: readonly unknown[];
+      readonly engine: EngineKept;
+    };
+
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   readonly warningActHash?: string;
@@ -120,6 +145,8 @@ export interface LockedPartitionState {
   readonly characterAnswers?: import("./game-character.js").CharacterAnswers;
   readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
   readonly holdings?: VisitorHoldings;
+  /** What the journal answered an undo; the rest is then the world as it went back to. */
+  readonly takenBack?: TakenBack;
   /**
    * The carried tables of games that the state no longer keeps, by key, as a step that threw
    * `GameTableForgottenError` for one had them read from the journal; `null` for one nobody added to.
@@ -134,6 +161,8 @@ export interface LockedPartitionState {
   readonly bringing?: BringingItem;
   /** What is written on the brought things and answers them, for an act that adds to it. */
   readonly marks?: MediaMarks;
+  /** The words an answer answers were taken back (`docs/protocols/undo.md`). */
+  readonly unsaid?: true;
   /** As whom the caller may delete the thing a withdrawal names; absent, they may not. */
   readonly withdrawal?: Withdrawal;
   /** A preview branch keeps cognition in timeline-local rows rather than the physical document. */

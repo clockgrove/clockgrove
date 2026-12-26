@@ -19,7 +19,7 @@ export const HAWTHORN = "wick.plot-green-2";
  * sentence of the reply. `turns` counts the replies asked of it and `judged` the judge's calls.
  */
 export async function growersModel(
-  answer: (asked: string, prompt: string) => object,
+  answer: (asked: string, prompt: string) => object | Promise<object>,
   finished: (stop: () => void) => void,
   verdict?: Verdicts,
 ) {
@@ -43,7 +43,7 @@ export async function growersModel(
     const turn = JSON.stringify([prompt[0], prompt.at(-1)]);
     const asked = turn.split("Caretaker message:").at(-1)!;
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.end(await recordedResponse(JSON.stringify(answer(asked, turn))).text());
+    response.end(await recordedResponse(JSON.stringify(await answer(asked, turn))).text());
   });
   gateway.listen(0, "127.0.0.1");
   await once(gateway, "listening");

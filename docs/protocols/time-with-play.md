@@ -30,8 +30,8 @@ world, since nobody plays in it.
 Each kind of act has a length. The defaults are the `lengths` of each
 [family of act](../../packages/kernel/docs/visitor-families.md), and a pack's
 [`actLengths`](../../packages/world-pack-sdk/docs/visitors.md#act-lengths-and-what-rouses-a-player)
-changes them, except for talk, [orders](../../packages/kernel/docs/orders.md), sounds, showing, listening, touching, looking closely at a thing, [private pieces](../../packages/domain/docs/private-holdings.md) and
-a game's acts, which never take time.
+changes them, except for talk, [orders](../../packages/kernel/docs/orders.md), sounds, showing, listening, touching, looking closely at a thing,
+[private pieces](../../packages/domain/docs/private-holdings.md), a game's acts and [taking an act back](undo.md), which never take time.
 
 | What | Takes |
 | --- | --- |

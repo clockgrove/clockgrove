@@ -5244,7 +5244,12 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         const subscription = definition.name === "subscription.revoke";
         const id = String(subscription ? value.subscriptionId : value.intentionId);
         const removed = await withActivations(this.environment, (store) =>
-          store.actorRemove(address, id, subscription ? "subscription" : "scheduled_intention"),
+          store.actorRemove(
+            address,
+            id,
+            subscription ? "subscription" : "scheduled_intention",
+            fiber.sessionId,
+          ),
         );
         if (removed === "not_owned") return refused("policy_not_owned");
         // Removal is idempotent for the actor's own IDs: a retried turn whose first attempt

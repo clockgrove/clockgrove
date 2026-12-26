@@ -86,6 +86,8 @@ export interface JournalExecuteRequest<
   readonly writing?: HeldWords;
   /** As `WorldCommandRequest.byActor`. */
   readonly byActor?: true;
+  /** The rule firing whose command this is; refused with `RuleFiringTakenBackError` once an undo set it aside. */
+  readonly ruleFiringId?: import("@clockgrove/contracts").RuleFiringId;
   /** As `WorldCommandRequest.authorizedSpaceId`. */
   readonly authorizedSpaceId?: SpaceId;
 }
@@ -200,6 +202,14 @@ export class JournalAuthorityDecisionMismatchError extends Error {
   constructor(readonly authorityDecisionId: string) {
     super(`event drafts must seal authority decision ${authorityDecisionId}`);
     this.name = "JournalAuthorityDecisionMismatchError";
+  }
+}
+
+/** A player took back what the rule fired on. Nothing was written, and the rule fires anew if it still would. */
+export class RuleFiringTakenBackError extends Error {
+  constructor(readonly ruleFiringId: string) {
+    super(`rule firing ${ruleFiringId} was taken back`);
+    this.name = "RuleFiringTakenBackError";
   }
 }
 

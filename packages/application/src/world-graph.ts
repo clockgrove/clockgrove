@@ -506,20 +506,22 @@ export async function rebuildWorldGraph(
     page: [] as readonly StoredEvent[],
     at: 0,
     from: 1n,
-    ended: false,
+    /** Its head, once asked for: this run reads no further. */
+    last: undefined as bigint | undefined,
   }));
   type PlaceRecord = (typeof records)[number];
   const head = async (record: PlaceRecord): Promise<StoredEvent | undefined> => {
-    if (record.at === record.page.length && !record.ended) {
-      const { from } = record;
-      const to = from + REBUILD_PAGE - 1n;
+    record.last ??= await ports.events.partitionHead(partitionScope(record.partitionId));
+    // It moves by position: a page may be short, or empty, where an undo took events back.
+    while (record.at === record.page.length && record.from <= record.last) {
+      const { from, last } = record;
+      const to = from + REBUILD_PAGE - 1n < last ? from + REBUILD_PAGE - 1n : last;
       record.page = await ports.events.readPartition(partitionScope(record.partitionId), {
         from,
         to,
       });
       record.at = 0;
-      record.from = from + BigInt(record.page.length);
-      record.ended = record.page.length < Number(REBUILD_PAGE);
+      record.from = to + 1n;
     }
     return record.page[record.at];
   };

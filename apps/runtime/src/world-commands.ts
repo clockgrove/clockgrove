@@ -135,6 +135,7 @@ import {
   type ClockOwnerState,
   databaseFailureClass,
   type HydratedWorldOwner,
+  mayUndo,
   type PlaceActGroup,
   type PlaceActOptions,
   PlaceBatchStaleError,
@@ -1047,8 +1048,13 @@ export class PostgreSqlCommandOwner {
       scope,
       context,
     );
-    const policy = await withClientTransaction(this.client, { authorization }, () =>
-      readTimelineClockPolicy(this.client, visitor),
+    const { policy, undo } = await withClientTransaction(
+      this.client,
+      { authorization },
+      async () => {
+        const policy = await readTimelineClockPolicy(this.client, visitor);
+        return { policy, undo: await mayUndo(this.client, visitor, policy) };
+      },
     );
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
@@ -1076,6 +1082,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
+      undo: undo && !watching,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : await openActs(world),

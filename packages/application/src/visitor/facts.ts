@@ -3,6 +3,7 @@ import {
   DomainValidationError,
   parseStallFact,
   parseVisitorElementFact,
+  undoneFactOf,
   type WorldState,
 } from "@clockgrove/domain";
 import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
@@ -126,7 +127,11 @@ export function replayFact<Fact>(
     typeof event.revision !== "string" ||
     typeof event.simulationTime !== "string" ||
     !/^(0|[1-9][0-9]*)$/.test(event.simulationTime) ||
-    event.revision !== (state.revision + 1n).toString() ||
+    !/^(0|[1-9][0-9]*)$/.test(event.revision) ||
+    // An undo's event follows a state from before the acts it took back, whose revisions stay used.
+    (undoneFactOf(event.fact)
+      ? BigInt(event.revision) <= state.revision
+      : event.revision !== (state.revision + 1n).toString()) ||
     BigInt(event.simulationTime) < state.simulationTime
   )
     throw new PartitionStateIntegrityError("revision-mismatch");
@@ -137,7 +142,8 @@ export function replayFact<Fact>(
     // A fact applies at its recorded time, as it was decided: the live clock may have moved past the
     // last journaled event without one of its own.
     const at = createWorldState({ ...state, simulationTime });
-    return createWorldState({ ...apply(at, fact), revision: state.revision + 1n, simulationTime });
+    const revision = BigInt(event.revision);
+    return createWorldState({ ...apply(at, fact), revision, simulationTime });
   } catch (error) {
     if (error instanceof DomainValidationError)
       throw new PartitionStateIntegrityError("malformed-document");

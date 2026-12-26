@@ -96,7 +96,7 @@ export const fixtureDatabaseIsolationQuery = `${isolationQuery(true)},
       AND NOT has_schema_privilege(r.oid,'clockgrove_mcp','USAGE')
       AND NOT has_table_privilege(r.oid,'clockgrove_mcp.credentials','SELECT,INSERT,UPDATE,DELETE')
       AND NOT has_function_privilege(r.oid,'clockgrove.execute_journal(bytea,jsonb,text)','EXECUTE')
-      AND NOT has_any_column_privilege(r.oid,'clockgrove.events','INSERT,UPDATE')
+      AND NOT has_any_column_privilege(r.oid,'clockgrove.journal_events','INSERT,UPDATE')
       AND has_table_privilege(r.oid,'clockgrove.effect_intents','INSERT')
       AND has_table_privilege(r.oid,'clockgrove.research_partition_clock','SELECT')
     FROM pg_roles r WHERE rolname = 'clockgrove_research_executor') AS research_executor_isolated`;

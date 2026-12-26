@@ -74,7 +74,7 @@ retry limit is spent without a transition, the Workflow records that step as fai
 |---|---|---|---|
 | `manifest` | `requested` | `manifested` | The frozen manifest and its hash |
 | `decide` | `manifested` | `decided` | One checkpoint per candidate while manifested, then the proposals and their hash |
-| `commit` | `decided` | `committed` | In one transaction: an allow authority decision (`consolidation:<id>`), the `BeliefRevised` events with their current-belief rows, `ConsolidationRecorded` and the job's state |
+| `commit` | `decided` | `committed` | In one transaction: an allow authority decision (`consolidation:<id>`, and the line of history after an [undo](undo.md)), the `BeliefRevised` events with their current-belief rows, `ConsolidationRecorded` and the job's state |
 
 A failed step ends the job `failed`, with the step and a code, and commits no cognitive event. The
 source episodes and beliefs stay as they were.

@@ -202,7 +202,7 @@ Partition replay (`packages/application/src/partition-replay.ts`) decodes `event
 
 `packages/application/src/replay-bundle.ts` exports one partition’s public PostgreSQL events for offline verification. v1 is hashed and **unsigned**.
 
-- **Format v1:** canonical bytes of `{ kind: "clockgrove.replay-bundle", version: 1, manifest, birth, events }`. The manifest records scope, head, compatibility set, privacy classes, expected final state hash and per-section SHA-256. Its hash identifies the bundle. Only bundle bytes vary across databases, never the final state hash.
+- **Format v1:** canonical bytes of `{ kind: "clockgrove.replay-bundle", version: 1, manifest, birth, events, takenBack }`; `takenBack` lists the stretches an [undo](../protocols/undo.md) left out. The manifest records scope, head, compatibility set, privacy classes, expected final state hash and per-section SHA-256. Its hash identifies the bundle. Only bundle bytes vary across databases, never the final state hash.
 - **Export:** `exportReplayBundle(authorization, scope, ports)` is read-only under caller authorization. Gaps from privacy ceilings prevent verification.
 - **Verify:** `verifyReplayBundle(bytes, { decodeResource })` checks format, section hashes and compatibility, replays over in-memory ports, and requires the final hash and privacy classes. Failures are `ReplayBundleIntegrityError` (`malformed`, `section-hash`, `final-state`, `privacy`) or `ReplayBundleIncompatibleError(field)`.
 - **Authenticity:** a hash proves integrity, not origin. Compare `finalStateHash` with an independent reference, such as the golden.

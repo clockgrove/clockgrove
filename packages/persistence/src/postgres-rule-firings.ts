@@ -9,6 +9,7 @@ import type { AuthoredRuleChange } from "@clockgrove/domain";
 
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
+import { lineName } from "./postgres-undo.js";
 
 function decodeAuthoredChange(row: unknown): AuthoredRuleChange {
   return (
@@ -170,35 +171,57 @@ export class PostgreSqlRuleFiringStore {
     });
   }
 
+  /**
+   * Where a pass starts: the name of the line of history the timeline is on (its id, until players take
+   * an act back) and the partition's cursor, undefined before its first pass. One statement reads both,
+   * so `record` finds out whether anything read since was taken back.
+   */
+  async start(
+    authorization: RuntimeAuthorizationContext,
+    scope: RulePassScope,
+  ): Promise<{ readonly line: string; readonly cursor: RulePassCursor | undefined }> {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const result = await this.client.query(
+        `SELECT line.line::text AS line, at.covered_sequence::text AS covered_sequence, at.carry
+           FROM (SELECT 1) AS one
+           LEFT JOIN clockgrove.undo_lines AS line ON line.tenant_id = $1 AND line.timeline_id = $2
+           LEFT JOIN clockgrove.rule_pass_cursors AS at
+             ON at.tenant_id = $1 AND at.timeline_id = $2 AND at.partition_id = $3`,
+        [scope.tenantId, scope.timelineId, scope.partitionId],
+      );
+      const row = result.rows[0] as Record<string, unknown>;
+      return {
+        line: lineName(scope.timelineId, row.line as string | null),
+        cursor:
+          row.covered_sequence === null
+            ? undefined
+            : {
+                coveredSequence: BigInt(text(row, "covered_sequence")),
+                carry: row.carry as Record<string, unknown>,
+              },
+      };
+    });
+  }
+
   /** The partition's cursor; undefined before its first pass. */
   async cursor(
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
   ): Promise<RulePassCursor | undefined> {
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const result = await this.client.query(
-        `SELECT covered_sequence::text AS covered_sequence, carry FROM clockgrove.rule_pass_cursors
-          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3`,
-        [scope.tenantId, scope.timelineId, scope.partitionId],
-      );
-      const row = result.rows[0] as Record<string, unknown> | undefined;
-      if (row === undefined) return undefined;
-      return {
-        coveredSequence: BigInt(text(row, "covered_sequence")),
-        carry: row.carry as Record<string, unknown>,
-      };
-    });
+    return (await this.start(authorization, scope)).cursor;
   }
 
   /**
-   * In one transaction: locks the cursor row (initializing it from the partition baseline when absent). When its sequence
-   * or carry differs from `from`, writes nothing and answers "moved". Otherwise records each firing once
+   * In one transaction: holds off an undo and locks the cursor row (initializing it from the partition baseline when
+   * absent). When the timeline is no longer on `line`, or the cursor's sequence or carry differs from `from`, writes
+   * nothing and answers "moved". Otherwise records each firing once
    * (a firing ID already stored is left as it is), moves the cursor to `to` with `carry` and answers
    * "recorded". The firings keep their order (`ordinal` in their evidence) for `pending`.
    */
   async record(
     authorization: RuntimeAuthorizationContext,
     scope: RulePassScope,
+    line: string,
     from: RulePassCursor,
     to: bigint,
     carry: Readonly<Record<string, unknown>>,
@@ -208,10 +231,12 @@ export class PostgreSqlRuleFiringStore {
       throw new RangeError("the rule pass cursor does not move backward");
     return withClientTransaction(this.client, { authorization }, async () => {
       const admission = await this.client.query(
-        "SELECT clockgrove.admit_preview_activity($1,$2,$3) AS active",
+        `SELECT clockgrove.hold_line($1,$3)::text AS line,
+                clockgrove.admit_preview_activity($1,$2,$3) AS active`,
         [scope.tenantId, scope.worldId, scope.timelineId],
       );
-      if ((admission.rows[0] as { active?: boolean } | undefined)?.active !== true) return "moved";
+      const held = admission.rows[0] as { line: string | null; active: boolean | null };
+      if (held.active !== true || lineName(scope.timelineId, held.line) !== line) return "moved";
       await this.client.query(
         `INSERT INTO clockgrove.rule_pass_cursors (tenant_id, world_id, timeline_id, partition_id, covered_sequence, carry)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb)

@@ -1034,7 +1034,7 @@ END
 $$;
 REVOKE ALL ON FUNCTION clockgrove.invalidate_retrieval_cache() FROM PUBLIC;
 CREATE TRIGGER retrieval_index_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_search
- FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+ FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 CREATE TRIGGER retrieval_source_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.ingestion_requests
  FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 CREATE TRIGGER retrieval_membership_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.world_memberships
@@ -1100,12 +1100,12 @@ REVOKE ALL ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text)
 GRANT EXECUTE ON FUNCTION clockgrove.turn_retrieval_candidates(text,text,text,text) TO clockgrove_runtime;
 
 CREATE TRIGGER retrieval_relationship_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.actor_relationships
- FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+ FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 
 CREATE TRIGGER retrieval_belief_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.actor_beliefs
- FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+ FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 CREATE TRIGGER retrieval_event_invalidation AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
- FOR EACH ROW EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
+ FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.invalidate_retrieval_cache();
 
 -- Issue 270: a provider that refuses a source's graph extraction opens a `provider_block` case
 -- against the request's submitting principal and the request itself. Only the world's ingestion

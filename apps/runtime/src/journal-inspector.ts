@@ -66,6 +66,8 @@ export interface JournalEventRow {
   /** Entry ID for the rule-firing inspector in this journal's scope. */
   readonly ruleFiringId: string | null;
   readonly decisionTraceId: string | null;
+  /** An undo put it out of play (`docs/protocols/undo.md`). */
+  readonly takenBack?: true;
 }
 
 /** The world as replay rebuilt it at `to`, from its birth or a snapshot; public scene fields only. */
@@ -233,6 +235,7 @@ export class PostgreSqlJournalInspector {
           causalRootActionId: event.attribution.causalRootActionId,
           ruleFiringId: event.ruleFiringId ?? null,
           decisionTraceId: event.decisionTraceId ?? null,
+          ...(window.takenBack.has(event) && { takenBack: true as const }),
         })),
         beforeSequence: window.beforeSequence?.toString() ?? null,
         ...(replay === undefined ? {} : { replay }),

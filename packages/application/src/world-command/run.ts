@@ -190,6 +190,7 @@ export async function runWorldCommand(
     projectionDelta: null,
     ...(request.writing && { writing: request.writing }),
     ...(request.byActor && { byActor: true }),
+    ...(request.ruleFiringId && { ruleFiringId: request.ruleFiringId }),
     ...(request.authorizedSpaceId && { authorizedSpaceId: request.authorizedSpaceId }),
   };
   const fields = command.payload;

@@ -1,8 +1,9 @@
 // test-tier: 1
 // test-seconds: 45
 // test-claim: The play_* tools alone play one pack the same way as a town and as a private world:
-//   enter, look, act in words, as data and ahead, play a hidden piece, recap, hint, why, games, undo and leave, each answer
-//   saying how time moves and what the player may do; a trusted program finds its guest by name.
+//   enter, look, act in words, as data and ahead, play a hidden piece, recap, hint, why, games and leave, each answer
+//   saying how time moves and what the player may do; an act is taken back alone, and once a friend agrees, only where
+//   `may.undo` says so; a trusted program finds its guest by name.
 // test-reason: What a player is told comes from the pack through the database to the tool's answer.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
@@ -58,24 +59,25 @@ const SHELLS = {
 type Call = World["call"];
 const OWN = { moves: "own", running: expect.any(Boolean), speed: 1 };
 const PLAY = { moves: "play", running: true };
-/** Every answer says how time moves here and what this player may do now. */
+/** Every answer says how time moves here, what this player may do now and whether acts are taken back. */
 async function answered(
   call: Call,
   tool: string,
   args: Record<string, unknown>,
   time: object = OWN,
+  undo: unknown = expect.any(Boolean),
 ) {
   const { error, value, text } = await call(tool, args);
   expect(error, `${tool}: ${text}`).toBe(false);
   expect(value.time, tool).toEqual(time);
-  expect(value.may, tool).toEqual({ act: expect.any(Array), undo: false });
+  expect(value.may, tool).toEqual({ act: expect.any(Array), undo });
   return value;
 }
 
 /** One visit by two players, whichever kind of world they are in. */
-async function visit(call: Call, ada: string, ben: string) {
+async function visit(call: Call, ada: string, ben: string, undo: boolean) {
   const play = (tool: string, args: Record<string, unknown> = {}, token = ada) =>
-    answered(call, tool, { token, ...args });
+    answered(call, tool, { token, ...args }, OWN, undo && expect.any(Boolean));
   const seen = await play("play_look");
   expect(seen.look).toMatchObject({ place: { id: HALL }, people: [{ kind: "visitor" }] });
   expect(seen.look.actions).toBeUndefined();
@@ -85,7 +87,10 @@ async function visit(call: Call, ada: string, ben: string) {
   expect(seen.may.act).not.toContainEqual({ kind: "bring" });
   const go = seen.may.act.find(({ kind }: { kind: string }) => kind === "go");
 
+  // Nothing of hers is there to take back until she has acted, and never in a town.
+  expect(seen.may.undo).toBe(false);
   const marked = await play("play_act", { words: scratch });
+  expect(marked.may.undo).toBe(undo);
   expect(marked.outcome).toMatchObject({ status: "committed" });
 
   const desk = { kind: "examine", target: "beacon.desk" };
@@ -170,8 +175,26 @@ async function visit(call: Call, ada: string, ben: string) {
   const { entries } = await play("play_notebook", {}, ben);
   expect(entries).toContainEqual(expect.objectContaining({ kind: "told", said: "Up we go." }));
 
-  const undone = await play("play_undo");
-  expect(undone.outcome).toMatchObject({ status: "refused", code: "undo-not-allowed" });
+  const undone = await play("play_undo", { key: "back" });
+  if (undo) {
+    expect(undone).toMatchObject({
+      outcome: { status: "committed", undone: { acts: 1 } },
+      look: { place: { id: HALL } },
+    });
+    // The same key takes back no second act.
+    expect((await play("play_undo", { key: "back" })).outcome).toEqual(undone.outcome);
+    // A friend who has acted since is asked first, and their yes takes both acts back.
+    const speak = (text: string, token: string) =>
+      play("play_act", { action: { kind: "say", text } }, token);
+    await speak("Down again.", ada);
+    await speak("Wait for me.", ben);
+    const { undoId, ...asked } = (await play("play_undo")).outcome;
+    expect(asked).toMatchObject({ status: "refused", code: "agreement-needed" });
+    const question = (await play("play_look", {}, ben)).look.undo;
+    expect(question).toMatchObject({ undoId, needsYou: true });
+    const agreed = await play("play_undo", { undoId, answer: "agree" }, ben);
+    expect(agreed.outcome).toMatchObject({ status: "committed", undone: { acts: 2 } });
+  } else expect(undone.outcome).toMatchObject({ status: "refused", code: "not-private" });
   const left = await play("play_leave");
   expect(left).toMatchObject({ outcome: { status: "committed" }, may: { act: [] } });
   // A repeat answers as the first call did, and says what is open now: nothing, once they left.
@@ -200,13 +223,13 @@ it("plays one pack as a town and as a private world with the same tools", {
   });
 
   const [ada, ben] = [await answered(call, "play_join", {}), await answered(call, "play_join", {})];
-  const town = await visit(call, ada.token, ben.token);
+  const town = await visit(call, ada.token, ben.token, false);
 
   const own = await answered(call, "play_start", { token: ben.token, key: "own" });
   expect(own.world.worldId).not.toBe(world.scope.worldId);
   const friend = await answered(call, "play_join", { invitation: own.invitation });
   expect(friend).toMatchObject({ as: "play", world: own.world });
-  expect(await visit(call, own.token, friend.token)).toEqual(town);
+  expect(await visit(call, own.token, friend.token, true)).toEqual(town);
 
   // Where time moves with play, every answer says so, and a player may let it pass.
   const timed = { token: ben.token, entry: "invited", time: "play", key: "timed" };

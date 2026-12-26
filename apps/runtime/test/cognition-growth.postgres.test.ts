@@ -1,7 +1,8 @@
 // test-tier: 0
 // test-seconds: 7
 // test-claim: Reading relationships for a chunk and writing the chunk's cognitive events read no more
-//   stored rows after a long history than after a short one, on a branch left idle too
+//   stored rows after a long history than after a short one, on a branch left idle too. What was perceived of an act since
+//   taken back is not recorded
 
 import { executeWorldCommand } from "@clockgrove/application";
 import { type CognitiveEventDraft, decodeOpaqueId } from "@clockgrove/contracts";
@@ -244,5 +245,16 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
     expect(old.inherited).toBe(young.inherited);
     expect(oldOffer).toBeLessThanOrEqual(youngOffer);
     expect(old.write).toBeLessThanOrEqual(young.write);
+
+    // A pass that read the act before a player took it back learns nothing from it.
+    await sql(`INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id, line)
+        VALUES ('${tenantId}', '${worldId}', '${timelineId}', 1);
+      INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_id, after_sequence, through_sequence)
+        SELECT tenant_id, world_id, timeline_id, partition_id, min(partition_sequence) - 1, max(partition_sequence)
+          FROM clockgrove.journal_events WHERE command_id = '${commandId}' GROUP BY 1, 2, 3, 4`);
+    const known = "SELECT count(*) FROM clockgrove.cognitive_events";
+    const before = await sql(known);
+    expect((await live()).answer).toBe("moved");
+    expect(await sql(known)).toBe(before);
   });
 });

@@ -8,6 +8,7 @@ import {
   ContractDecodeError,
   decodeCreateConversationRequest,
   decodeTalkRequest,
+  GUEST_TALK_ID_PREFIX,
   type JournaledSource,
   type ObjectId,
   type ReplySource,
@@ -78,7 +79,7 @@ export function decodeGuestTalkRequest(value: unknown): GuestTalkRequest {
 export function guestTalkId(principalId: string, talk: Omit<GuestTalkRequest, "text">) {
   const { tenantId, worldId, timelineId } = talk.scope;
   const key = [tenantId, worldId, timelineId, principalId, talk.actorId, talk.messageId];
-  return `guest-talk:${sha256Hex(new TextEncoder().encode(JSON.stringify(key)))}`;
+  return `${GUEST_TALK_ID_PREFIX}${sha256Hex(new TextEncoder().encode(JSON.stringify(key)))}`;
 }
 
 /** The command of the guest's own first line, or sound, in a talk. */

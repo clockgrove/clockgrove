@@ -108,6 +108,7 @@ import {
   type TalkRunStart,
 } from "./postgres-runs.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import { conversationTakenBack, holdConversationInPlay, talkTakenBack } from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
 import { worldMode, worldModeRefusesActions } from "./postgres-world-modes.js";
 
@@ -619,6 +620,8 @@ export class PostgreSqlConversationStore implements ConversationStore {
       "state = $5",
       archived ? "archived" : "active",
       "AND state IN ('active', 'archived')",
+      // What was said in one that an undo closed is out of play: opened again, it would be heard again.
+      archived ? undefined : () => holdConversationInPlay(this.client, { ...scope, sessionId }),
     );
   }
 
@@ -868,7 +871,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           );
           if (sanction !== null) return sanction;
           await admit?.();
-          return this.client.query(
+          const accepted = await this.client.query(
             `INSERT INTO clockgrove.conversation_turn_fibers (
                tenant_id, session_id, message_id, world_id, timeline_id, actor_id, principal_id,
                persona_id, input_artifact_id, inbound_artifact_id, preview_fixture_run_key
@@ -889,6 +892,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
               request.previewFixtureRunKey ?? null,
             ],
           );
+          // Asked once the turn is written: an undo from here on waits, and ends its conversation.
+          if (await talkTakenBack(this.client, scope.tenantId, messageId))
+            throw new ConversationRefusedError("conversation_not_active");
+          return accepted;
         });
         if (typeof inserted === "string")
           throw new ConversationRefusedError(`principal_${inserted}`);
@@ -940,7 +947,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
       )
     )
       throw new ConversationRefusedError("conversation_muted");
-    // A photo or recording deleted while the context was read may be in it: it is read again.
+    // A photo or recording deleted, or an act taken back, while the context was read may be in it: it is read again.
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const claimed = await this.claimPrepared(
         participant,
@@ -955,7 +962,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     throw new ConversationRefusedError("conversation_busy");
   }
 
-  /** Prepares the turn's context and claims it with that; `outdated` when a deletion came between. */
+  /** Prepares the turn's context and claims it with that; `outdated` when a deletion or an undo came between. */
   private async claimPrepared(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -983,14 +990,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
     }
     try {
       return await this.transaction(participant, async () => {
-        // Before any row is locked: a deletion holds this lock while it locks sessions.
+        // Before any row is locked: a deletion and an undo hold these locks while they lock sessions.
         if (start !== undefined) {
           const checked = await this.client.query(
             "SELECT clockgrove.prompt_outdated($1,$2,$3,$4) AS outdated",
             [
               fiber.scope.tenantId,
               fiber.scope.worldId,
-              start.mediaEpoch,
+              start.promptEpoch,
               start.run.promptArtifactId,
             ],
           );
@@ -2254,7 +2261,11 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const row = found.rows[0] as Row | undefined;
     if (row === undefined || row.state === "deleted")
       throw new ConversationRefusedError("conversation_not_found");
-    if (row.state === "locked" || row.living !== true)
+    if (
+      row.state === "locked" ||
+      row.living !== true ||
+      (await conversationTakenBack(this.client, { ...fiber.scope, sessionId: fiber.sessionId }))
+    )
       throw new ConversationRefusedError("conversation_not_active");
   }
 
@@ -2909,12 +2920,12 @@ export class PostgreSqlConversationStore implements ConversationStore {
     readonly manifest: ContextManifest;
     readonly selectionSucceeded: boolean;
     readonly grounding: string | null;
-    /** How many deleted photos and recordings the world had forgotten before any of this was read. */
-    readonly mediaEpoch: string;
+    /** How many deletions of media and undos the world had seen before any of this was read. */
+    readonly promptEpoch: string;
   }> {
     // Keep these reads in one existing preparation transaction; never cache across claims.
     const input = await this.text(participant, stored, fiber.inputArtifactId);
-    const { revision, fields, mediaEpoch, stances } = await this.transaction(
+    const { revision, fields, promptEpoch, stances } = await this.transaction(
       participant,
       async () => {
         if (await this.runs.full(participant.tenantId, fiber.sessionId))
@@ -2929,7 +2940,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
           fiber.previewFixtureRunKey === undefined,
         );
         const captured = await this.client.query(
-          `SELECT coalesce(s.revision,0) AS revision, clockgrove.media_epoch($1,$2)::text AS epoch
+          `SELECT coalesce(s.revision,0) AS revision, clockgrove.prompt_epoch($1,$2)::text AS epoch
         FROM clockgrove.timeline_partitions p LEFT JOIN clockgrove.partition_states s
           USING (tenant_id,world_id,timeline_id,partition_id)
         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.partition_id=$4`,
@@ -2944,7 +2955,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
         const stances = spoken
           ? await this.stances(fiber.scope, String(stored.row.actor_id), input)
           : undefined;
-        return { revision: read.revision, fields, mediaEpoch: String(read.epoch), stances };
+        return { revision: read.revision, fields, promptEpoch: String(read.epoch), stances };
       },
     );
     const count = Number(stored.row.message_count);
@@ -3023,7 +3034,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const row = stored.row;
     return {
       selectionSucceeded,
-      mediaEpoch,
+      promptEpoch,
       grounding:
         stored.row.voice_mode === "canonical"
           ? null
@@ -3344,8 +3355,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     assignment: string,
     value: string,
     condition = "",
+    first?: () => Promise<void>,
   ): Promise<ConversationSession> {
     const row = await this.transaction(participant, async () => {
+      await first?.();
       const updated = await this.client.query(
         `UPDATE clockgrove.conversation_sessions
             SET ${assignment}, updated_at = statement_timestamp()

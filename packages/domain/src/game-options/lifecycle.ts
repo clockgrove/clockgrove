@@ -106,6 +106,8 @@ declare module "../games.js" {
         readonly id: string;
         readonly worth: number;
         readonly when: GameCondition;
+        /** `kept`: a player who takes back the act that brought the points still has them. */
+        readonly undo?: "kept";
       }[];
       /** The score carries over games between the same players until one has the points, or the games are played. */
       readonly carry?: { readonly points: number } | { readonly games: number };
@@ -386,11 +388,14 @@ export const option: GameOption = {
           input.points === undefined
             ? []
             : each(input.points, `${at}.score.points`, MAX_GAME_POINTS, (point, inner) => {
-                const given = record(point, inner, ["id", "worth", "when"]);
+                const given = record(point, inner, ["id", "worth", "when"], ["undo"]);
                 return {
                   id: text(given.id, `${inner}.id`, CODE),
                   worth: whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH),
                   when: condition(given.when, `${inner}.when`, counted),
+                  ...(given.undo !== undefined && {
+                    undo: oneOf(given.undo, `${inner}.undo`, ["kept"]),
+                  }),
                 };
               });
         distinct(

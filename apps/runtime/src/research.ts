@@ -440,7 +440,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
   ) {
     const commandId = decodeOpaqueId(`trusted:research:${intent.effectId}`, "CommandId");
     const prior = await client.query(
-      `SELECT 1 FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4 AND payload_hash=$5`,
+      `SELECT 1 FROM clockgrove.journal_events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4 AND payload_hash=$5`,
       [
         c.scope.tenantId,
         c.scope.worldId,
@@ -784,7 +784,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
   }
   async function sealedCall(client: PostgreSqlClient, scope: BrowserScope, effectId: string) {
     const found = await client.query(
-      `SELECT payload FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND event_id=$5`,
+      `SELECT payload FROM clockgrove.journal_events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND event_id=$5`,
       [
         scope.tenantId,
         scope.worldId,
@@ -924,7 +924,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
   ) {
     const found = await client.query(
       `SELECT f.session_id AS "sessionId",f.message_id AS "messageId",f.actor_id AS "actorId",f.principal_id AS "principalId",f.persona_id AS "personaId"
-      FROM clockgrove.events e JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id=e.tenant_id AND f.world_id=e.world_id AND f.timeline_id=e.timeline_id
+      FROM clockgrove.journal_events e JOIN clockgrove.conversation_turn_fibers f ON f.tenant_id=e.tenant_id AND f.world_id=e.world_id AND f.timeline_id=e.timeline_id
       AND f.session_id=e.payload->>'sessionId' AND f.message_id=e.payload->>'messageId'
       WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3 AND e.space_id=$4 AND e.event_id=$5`,
       [
@@ -973,7 +973,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       [scope.tenantId, scope.worldId, scope.timelineId, c.sessionId, c.messageId],
     );
     const recorded = await client.query(
-      `SELECT payload FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4`,
+      `SELECT payload FROM clockgrove.journal_events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4`,
       [
         scope.tenantId,
         scope.worldId,

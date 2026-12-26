@@ -93,6 +93,8 @@ export interface CommandEventSpan {
   readonly spaceId: SpaceId;
   readonly from: bigint;
   readonly to: bigint;
+  /** An undo put them out of play. */
+  readonly takenBack?: true;
 }
 
 export interface CommandLinkRows {

@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 2.6
 // test-claim: A consolidation job freezes its manifest, commits byte-identical replayable proposals
-//   once across crashes, fails a downed model route without writing cognition and opens only when
+//   once across crashes, and once more after an undo, fails a downed model route without writing cognition and opens only when
 //   due, in budget and on; adopts bounded cited summary versions only through the world system
 //   document writer
 
@@ -2424,6 +2424,39 @@ describe("consolidation jobs over PostgreSQL", () => {
     }
   });
 
+  it("commits again a job that an undo put back to where it was decided", async () => {
+    const { database, ports } = await world();
+    try {
+      const at = `'${TENANT}', '${WORLD}', '${TIMELINE}'`;
+      await database.truth(
+        `INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id) VALUES (${at});
+          INSERT INTO clockgrove.partition_states (tenant_id, world_id, timeline_id, partition_id, space_id, revision,
+              covered_head_sequence, simulation_time, document_version, document, document_hash, state_hash)
+            VALUES (${at}, 'partition-j-a', 'space-j-a', 1, 0, 0, 3, '[]', repeat('a', 64), repeat('a', 64))`,
+      );
+      const id = await openJob(ports);
+      for (let state = ""; state !== "decided"; )
+        ({ state } = await runConsolidationStep(ports, scope, id));
+      await database.truth(`INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, entry, xid, seen)
+        VALUES (${at}, 'principal-j-a', false, pg_current_xact_id(), pg_current_snapshot())`);
+      expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
+      const events = await committedEvents(database);
+      const opened = {
+        tenantId: TENANT,
+        timelineId: TIMELINE,
+        route: { partitionId: "partition-j-a" },
+      };
+      await database.truth(`SET app.tenant_id = '${TENANT}'; SET app.principal_id = 'principal-j-a';
+        SET app.journal_command = '${JSON.stringify(opened)}'; SELECT clockgrove.take_back('{"kind": "undo"}', false)`);
+      expect(await counts(database)).toBe("4/4/0");
+      expect((await runConsolidation(ports, scope, id)).state).toBe("committed");
+      expect(await committedEvents(database)).toBe(events);
+      const job = (await ports.store.read(scope, id))!;
+      expect(await ports.store.committedEvents(job)).toHaveLength(3);
+    } finally {
+      await database.close();
+    }
+  });
   it("refuses changed policies or model aliases before making a model call", async () => {
     const { database, decider, ports } = await world();
     try {
