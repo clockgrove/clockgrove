@@ -245,7 +245,7 @@ export function visitorUseDenial(
     ? { ...previous, ...consumed }
     : transition.condition;
   for (const rule of visitorConditionsOf(policy, targetId)) {
-    if (rule.state === "found") continue;
+    if (rule.state === "found" || rule.state === "picked-up") continue;
     const field = rule.state === "marked" ? "mark" : rule.state;
     if (condition?.[field] === previous?.[field]) continue;
     const denial = visitorConditionDenial(policy, state, spaceId, senses, rule, use);

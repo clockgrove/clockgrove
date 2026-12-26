@@ -11,6 +11,8 @@ import {
 } from "../loads.js";
 import { type PossessionAct, sharedBy } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
+import { visitorConditionDenial } from "../reach.js";
+import { visitorConditionsOf } from "../things.js";
 
 function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
   const { visitor, possessions, entities, held, refuse, settled, tooMuchToLift } = act;
@@ -18,6 +20,20 @@ function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
   const { containerId: parent, ...base } = object.containment!;
   if (held.has(object.objectId) || parent !== undefined)
     return refuse("wrong-placement", "That object is not available at that location.");
+  const rule = visitorConditionsOf(act.policy, object.objectId).find(
+    (row) => row.state === "picked-up",
+  );
+  if (rule) {
+    const denied = visitorConditionDenial(
+      act.policy,
+      act.state,
+      visitor.spaceId,
+      visitor.senses,
+      rule,
+      "pickup",
+    );
+    if (denied) return refuse(denied.code, denied.reason);
+  }
   const tooMuch = tooMuchToLift(object.objectId);
   if (tooMuch) return tooMuch;
   return settled(object, base, [

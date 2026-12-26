@@ -184,6 +184,12 @@ export function hidesVisitorItems(policy: Items): boolean {
   return indexedItems(policy).hides;
 }
 
+/** Whether this map declares visitor lights. */
+// package-export
+export function hasVisitorLights(policy: Items): boolean {
+  return indexedItems(policy).lights;
+}
+
 /** Whether what visitors have sensed can matter: ordinary maps need no private history read. */
 // package-export
 export function usesVisitorSenses(

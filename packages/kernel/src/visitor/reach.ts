@@ -343,8 +343,8 @@ export function resolveVisitorParty(
   return operand;
 }
 
-/** An act a condition is asked about; `tear` is one no pack can list among a rule's `actions`. */
-type ConditionedAct = NonNullable<Condition["actions"]>[number] | "tear";
+/** Pickup and tearing have implicit actions. */
+type ConditionedAct = NonNullable<Condition["actions"]>[number] | "tear" | "pickup";
 
 // package-export
 export function visitorConditionDenial(

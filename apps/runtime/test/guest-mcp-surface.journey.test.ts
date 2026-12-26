@@ -83,6 +83,7 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
     "visitor.referee",
     "visitor.reply",
     "visitor.say",
+    "visitor.sense",
     "visitor.stand",
     "visitor.tear",
     "visitor.try",
@@ -102,6 +103,7 @@ it("gives every act the shared tools send a length where time moves with play", 
   const payloads: Record<string, unknown[]> = {
     "visitor.commons": choices("shared_commons", "kind").map((kind) => ({ action: { kind } })),
     "visitor.mobility": choices("shared_carry", "act").map((kind) => ({ action: { kind } })),
+    "visitor.sense": ["light", "extinguish"].map((kind) => ({ action: { kind, target: "lamp" } })),
     "visitor.use": choices("shared_use", "use").map((use) => ({ use })),
     "visitor.ask": choices("shared_ask", "act").map((kind) => ({ action: { kind } })),
   };

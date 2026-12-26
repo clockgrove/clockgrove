@@ -194,9 +194,10 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       quantity: positive,
       /** `quantity` is for each unit this amount has. */
       perObjectId: objectId.optional(),
-      /** The rule has a turn only in these parts of the day and temperatures. */
+      /** Conditions on the holder and its environment at the process boundary. */
       when: z
         .strictObject({
+          burning: z.literal(true).optional(),
           phases: z.array(objectId).min(1).max(16).optional(),
           temperatures: z.array(objectId).min(1).max(16).optional(),
         })
