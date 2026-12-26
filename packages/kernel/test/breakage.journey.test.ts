@@ -125,7 +125,9 @@ it("breaks only at the blow, mends with a piece and settles an authorised fall i
     { how: "blow", from: "whole", to: "cracked", cause: "first", personaId },
   ]);
   expect(live.state.entities).toHaveLength(9);
+  const beforeBreak=live.state;
   const broken = apply(hit(chair), "second")[0]!;
+  const afterBreak=live.state;
   expect(broken.pieces).toEqual(["chair.piece-1", "chair.piece-2", "chair.heap"]);
   expect(broken.pieces?.map((key) => findEntity(live.state.entities, key)?.physics?.mass)).toEqual([
     2000, 2000, 1000,
@@ -158,7 +160,9 @@ it("breaks only at the blow, mends with a piece and settles an authorised fall i
   expect(decide(live, take, "forbidden")).toMatchObject({ ok: false, code: "not-yours" });
   expect(findEntity(live.state.entities, floor)?.damage).toBeUndefined();
   live = { ...live, state: owned(live.state, true) };
+  const beforeFall=live.state;
   const fall = apply(take, "take")[0]!;
+  const afterFall=live.state;
   expect(fall).toMatchObject({
     objectId: floor,
     how: "collapse",
@@ -209,8 +213,8 @@ it("breaks only at the blow, mends with a piece and settles an authorised fall i
       },
     },
   ])!;
-  for (const change of [broken, fall]) {
-    const perceptions = perceiveDamage(live.state, policy, senses, change, {
+  for (const [change,before,after] of [[broken,beforeBreak,afterBreak],[fall,beforeFall,afterFall]] as const) {
+    const perceptions = perceiveDamage(before,after, policy, senses, change, {
       eventId: change.cause,
       commandId: "command",
       type: change === fall ? "visitor.mobility" : "visitor.use",

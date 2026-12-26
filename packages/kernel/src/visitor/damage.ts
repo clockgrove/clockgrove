@@ -326,6 +326,7 @@ export function decideDamage(
 
 /** Use the change's own journal identity so witnesses can distinguish successive falls. */
 export function perceiveDamage(
+  before: WorldState,
   state: WorldState,
   map: InstalledMap,
   policy: WorldPerceptionPolicy,
@@ -333,13 +334,15 @@ export function perceiveDamage(
   source: { eventId: string; commandId: string; type: "visitor.use" | "visitor.mobility" },
 ) {
   if (change.to !== "broken" && change.to !== "fallen") return [];
+  // The resolver needs the target at the source. A break has already removed it.
+  const origin = change.to === "broken" ? {...before, revision:state.revision} : state;
   return perceiveVisitorDeed(
-    state,
+    origin,
     {
       ...source,
       targetId: change.objectId,
       spaceId: change.spaceId,
-      lit: !visitorDark(map, change.spaceId, state),
+      lit: !visitorDark(map, change.spaceId, origin),
       audible: true,
       deeds: [],
     },
