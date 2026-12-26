@@ -171,6 +171,20 @@ function session(harm = true, steppedOutBody = "out") {
   };
 }
 
+it("reports needs at resident boundaries only to the player", async () => {
+  const { run, advance } = session();
+  await advance(1333n);
+  const check = await run("pat", { kind: "condition" });
+  expect(check.condition).toMatchObject({
+    hunger: 6,
+    thirst: 6,
+    health: 9500,
+    tired: true,
+    fatal: false,
+  });
+  expect(check.events[0]!.payload).toEqual({ action: { kind: "condition" } });
+});
+
 it("uses only worn clothing for warmth", async () => {
   const { run, body } = session();
   expect((await run("pat", { kind: "condition" })).condition).toMatchObject({ warm: false });
