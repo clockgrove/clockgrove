@@ -60,37 +60,39 @@ const thing = (objectId: string, spaceId: string, more: object = {}) => ({
   ...more,
 });
 const someone = { conversationMode: "cognitive" };
-const world = createWorldState({
-  schemaVersion: 1,
-  tenantId: FIXTURE_SCOPE.tenantId,
-  worldId: FIXTURE_SCOPE.worldId,
-  timelineId: FIXTURE_SCOPE.timelineId,
-  partitionId: FIXTURE_SCOPE.partitionId,
-  revision: 7n,
-  simulationTime: 0n,
-  weather: { rainIntensity: 0 },
-  spatialFrames: spaceDefinitions.map(({ frame: { frameId } }) => ({
-    frameId,
-    version: 1,
-    dimensions: 2,
-    unit: { name: "millimetre", fractionalDigits: 0 },
-    axes: {
-      axes: [
-        { name: "x", positiveDirection: "east" },
-        { name: "y", positiveDirection: "north" },
-      ],
-    },
-    origin: [0n, 0n],
-    gravity: { kind: "constant-vector", vector: [0n, -9800n] },
-  })),
-  entities: [
-    thing("crate", "hall"),
-    thing("fish", "hall"),
-    thing("keeper", "mill", someone),
-    thing("lamp", "hall"),
-    thing("screen", "hall"),
-  ],
-} as never);
+const opening = (room: string) =>
+  createWorldState({
+    schemaVersion: 1,
+    tenantId: FIXTURE_SCOPE.tenantId,
+    worldId: FIXTURE_SCOPE.worldId,
+    timelineId: FIXTURE_SCOPE.timelineId,
+    partitionId: FIXTURE_SCOPE.partitionId,
+    revision: 7n,
+    simulationTime: 0n,
+    weather: { rainIntensity: 0 },
+    spatialFrames: spaceDefinitions.map(({ frame: { frameId } }) => ({
+      frameId,
+      version: 1,
+      dimensions: 2,
+      unit: { name: "millimetre", fractionalDigits: 0 },
+      axes: {
+        axes: [
+          { name: "x", positiveDirection: "east" },
+          { name: "y", positiveDirection: "north" },
+        ],
+      },
+      origin: [0n, 0n],
+      gravity: { kind: "constant-vector", vector: [0n, -9800n] },
+    })),
+    entities: [
+      thing("crate", "hall"),
+      thing("fish", "hall"),
+      thing("keeper", room, someone),
+      thing("lamp", "hall"),
+      thing("screen", "hall"),
+    ],
+  } as never);
+const world = opening("mill");
 const RANDOM = serializeNamedRandomState(
   initializeNamedRandomStreams({ version: 1, seed: "hall" }, []),
 );
@@ -274,10 +276,10 @@ it("searches the last heard room at the pack pace and loses a hidden visitor", a
 
 it("follows a carried light through a lit way and finds the visitor behind cover by smell", async () => {
   const play = new Play();
+  const nearby = opening("road");
   play.state = createWorldState({
-    ...world,
-    entities: world.entities.map((t) => {
-      if (t.objectId === "keeper") return thing("keeper", "road", someone) as typeof t;
+    ...nearby,
+    entities: nearby.entities.map((t) => {
       return t.objectId === "lamp" || t.objectId === "fish"
         ? { ...t, heldBy: { kind: "persona", personaId: "ada" as WorldPersonaId } }
         : t;
