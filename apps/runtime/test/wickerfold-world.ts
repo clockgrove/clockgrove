@@ -145,7 +145,9 @@ export async function settled(call: Call, token: string, outcome: any): Promise<
   const deadline = Date.now() + 90_000;
   for (let now = outcome; ; ) {
     if (now.status !== "waiting" || Date.now() > deadline) return now;
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // It says how soon it can start; asking all the while would spend the guest's own requests.
+    const wait = Math.min(Math.max(now.startsInMs ?? 0, 1000), 60_000);
+    await new Promise((resolve) => setTimeout(resolve, wait));
     const { look } = (await call("shared_wait", { token })).value;
     now = look.acts.find(({ id }: { id: string }) => id === outcome.id);
   }
