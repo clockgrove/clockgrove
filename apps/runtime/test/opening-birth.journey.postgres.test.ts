@@ -1,0 +1,119 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: Private starts share the installed arrival projection, with independent live identities and replay.
+
+import { cp, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  provisionWorld,
+  reconstructBirthState,
+  reconstructSeedProjectionHash,
+  startWorld,
+  storedPackBirth,
+  worldStateHash,
+} from "@clockgrove/application";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
+import {
+  PostgreSqlKeptWorldStore,
+  PostgreSqlWorldProvisioningStore,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import {
+  packBuild,
+  REPO_ROOT,
+  temporaryDirectory,
+} from "../../../packages/simulator/test/cli/helpers.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { packWorld } from "../local/world-pack.js";
+import { seedProvisioningBirth } from "../src/provisioning-birth.js";
+import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
+
+it("starts two private worlds after one strike and replays each from arrival", async () => {
+  const scratch = await temporaryDirectory();
+  try {
+    const pack = scratch.path;
+    const original = join(REPO_ROOT, "worlds/mirror-room");
+    await cp(join(original, "resources"), join(pack, "resources"), { recursive: true });
+    const manifest = JSON.parse(await readFile(join(original, "manifest.json"), "utf8"));
+    manifest.openingRun = { durationMs: { $bigint: "6000" } };
+    await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
+    const built = await packBuild(pack, join(pack, "artifact.json"));
+    expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);
+    const { source, artifact, birth } = await packWorld(pack);
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      const { tenantId, worldId, timelineId } = birth.world;
+      const authorization = {
+        tenantId: decodeOpaqueId(tenantId, "TenantId"),
+        principalId: decodeOpaqueId("installer", "PrincipalId"),
+        privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+      };
+      const truth = truthOf(fixture);
+      await truth(`INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES ('${tenantId}', 'town');
+ INSERT INTO clockgrove.tenant_principals (tenant_id,principal_id) VALUES ('${tenantId}','installer');
+ INSERT INTO clockgrove_birth.world_start_rules (tenant_id,worlds_per_person) VALUES ('${tenantId}',2)`);
+      await withClient(fixture.environment, async (client) => {
+        const store = new PostgreSqlWorldProvisioningStore(client);
+        await provisionWorld(
+          { authorization, caseId: "install", artifact, source },
+          {
+            store,
+            genesis: { seed: ({ artifact, source }) => seedProvisioningBirth(artifact, source) },
+            decodeResource,
+          },
+        );
+        const kept = new PostgreSqlKeptWorldStore(client);
+        const shared = storedPackBirth(
+          await kept.readTown(authorization, { worldId, timelineId }),
+          decodeResource,
+        );
+        const start = (caseId: string) =>
+          startWorld(
+            { authorization, caseId, pack: shared, keeper: { personId: "player", guest: false } },
+            kept,
+          );
+        const first = await start("first");
+        const second = await start("second");
+        expect(await start("first")).toEqual(first);
+        expect(new Set([worldId, first.worldId, second.worldId]).size).toBe(3);
+        expect(await truth("SELECT count(*) FROM clockgrove_birth.pack_births")).toBe("1");
+        expect(
+          await truth(
+            `SELECT simulation_time FROM clockgrove.partition_states WHERE world_id='${worldId}'`,
+          ),
+        ).toBe("0");
+        for (const born of [first, second]) {
+          const stored = await store.readBirth({ authorization, ...born });
+          const { birth: rows, seedResources } = stored;
+          expect(reconstructSeedProjectionHash(rows, seedResources, decodeResource)).toBe(
+            rows.seedProjectionHash,
+          );
+          const state = reconstructBirthState(rows, seedResources, decodeResource);
+          expect(state).toMatchObject({
+            worldId: born.worldId,
+            timelineId: born.timelineId,
+            simulationTime: 6000n,
+          });
+          expect(state.scriptedCognition).toEqual(birth.state.scriptedCognition);
+          const water = (id: string) =>
+            state.entities.find((entity) => entity.objectId === id)?.resource?.quantity;
+          expect(water("mirror-room.clock")).toBe(1);
+          expect(water("mirror-room.weights")).toBe(19);
+          expect(
+            await truth(
+              `SELECT simulation_time || ' ' || state_hash FROM clockgrove.partition_states WHERE world_id='${born.worldId}'`,
+            ),
+          ).toBe(`6000 ${worldStateHash(state)}`);
+          expect(
+            await truth(
+              `SELECT bool_and(simulation_time = 6000 AND event_type <> 'resource.transferred') FROM clockgrove.events WHERE world_id='${born.worldId}'`,
+            ),
+          ).toBe("t");
+        }
+      });
+    });
+  } finally {
+    await scratch.dispose();
+  }
+});

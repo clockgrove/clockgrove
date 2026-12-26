@@ -1,9 +1,19 @@
 import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 
-import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
+import {
+  type CanonicalNode,
+  decodeCanonicalDocument,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+} from "./canonical-node.js";
 import type { JournalExecuteRequest } from "./journal.js";
-import { encodePartitionCognition, encodePartitionState, plainValue } from "./partition-state.js";
+import {
+  encodePartitionCognition,
+  encodePartitionState,
+  plainValue,
+  worldStateHash,
+} from "./partition-state.js";
 import type { RuntimeAuthorizationContext } from "./persistence.js";
 import type {
   BirthPartition,
@@ -56,9 +66,11 @@ export interface PackBirth {
 }
 
 /** The IDs a genesis minted, read from the fields that hold them, never found by their form. */
-function mintedIds(genesis: GenesisBirth): string[] {
+function mintedIds(genesis: GenesisBirth, arrival: GenesisBirth): string[] {
   const events = genesis.events as readonly { readonly eventId: string }[];
-  const schedules = genesis.schedules as ScheduleQueue<WorldScheduledPayload>;
+  const schedules = (
+    arrival === genesis ? genesis.schedules : [...genesis.schedules, ...arrival.schedules]
+  ) as ScheduleQueue<WorldScheduledPayload>;
   const ids = new Set([
     ...Object.values(genesis.world),
     genesis.genesisCommandId,
@@ -92,8 +104,9 @@ export function renameBirth(
 }
 
 /** Prepares a seeded birth for `startWorld`, refusing one its stored rows would not reproduce. */
-export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource): PackBirth {
+function checkedRows(genesis: GenesisBirth, decode: DecodeResource, opening = false) {
   const birth = splitBirthState({
+    opening,
     ...genesis,
     cognitiveSeeds: genesis.cognitiveSeeds.map(({ id, version, sha256 }) => ({
       seedId: id,
@@ -112,10 +125,48 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
       "birth",
       "the stored birth does not reproduce the pack's seed projection",
     );
-  const { world, genesisCommandId, seedCommands, events, schedules } = genesis;
+  return { birth, seeds };
+}
+
+/** Installation already checked this canonical document. Bind its continuation to the
+ * recovered town before sharing it as the replay baseline of private worlds. */
+function arrivalOf(genesis: GenesisBirth, text: string): GenesisBirth {
+  const { artifact, run, resume, durationMs } = plainValue(decodeCanonicalDocument(text)) as {
+    artifact: { contentHash: string };
+    durationMs: bigint;
+    run: { startStateHash: string; finalStateHash: string; finalState: GenesisBirth["state"] };
+    resume: Pick<GenesisBirth, "schedules" | "randomState">;
+  };
+  const state = run.finalState;
+  if (
+    artifact.contentHash !== genesis.artifact.contentHash ||
+    run.startStateHash !== worldStateHash(genesis.state) ||
+    run.finalStateHash !== worldStateHash(state) ||
+    state.simulationTime !== genesis.state.simulationTime + durationMs ||
+    state.tenantId !== genesis.world.tenantId ||
+    state.worldId !== genesis.world.worldId ||
+    state.timelineId !== genesis.world.timelineId ||
+    state.partitionId !== genesis.world.partitionId
+  )
+    throw new WorldProvisioningRefusedError(
+      "PROJECTION_MISMATCH",
+      "openingRun",
+      "opening does not match the stored birth",
+    );
+  const projection = { state, schedules: resume.schedules, randomState: resume.randomState };
+  return { ...genesis, ...projection, expectedSeedProjectionHash: seedProjectionHash(projection) };
+}
+
+/** Keep the town at genesis. Only the shared private birth advances to arrival. */
+export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource): PackBirth {
+  const original = checkedRows(genesis, decode);
+  const opening = genesis.authoringDeclarations?.openingRun;
+  const arrival = opening === undefined ? genesis : arrivalOf(genesis, opening);
+  const { birth, seeds } = arrival === genesis ? original : checkedRows(arrival, decode, true);
+  const { world, genesisCommandId, seedCommands, events, schedules } = arrival;
   // Scripted cognition is the pack's own text, which replay reads from its shared resource: no part
   // of it is ever renamed, so `startWorld` takes it from the genesis.
-  const { scriptedCognition: _verbatim, ...state } = genesis.state;
+  const { scriptedCognition: _verbatim, ...state } = arrival.state;
   const text = JSON.stringify({
     world,
     genesisCommandId,
@@ -127,9 +178,9 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
   const genesisEventId = lifecycleEventId(genesisCommandId);
   const graph = projectGenesis(reconstructBirthState(birth, seeds, decode), {
     eventId: genesisEventId,
-    simulationTime: genesis.clock.epoch,
+    simulationTime: arrival.state.simulationTime,
   });
-  const minted = mintedIds(genesis);
+  const minted = mintedIds(genesis, arrival);
   const cited = JSON.stringify(graph).replaceAll(genesisEventId, "").match(MINTED);
   if (cited?.some((id) => minted.includes(id)))
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
@@ -380,7 +431,11 @@ export function startWorld(
     GenesisBirth,
     "events" | "schedules" | "state"
   >;
-  const { randomState, state } = pack.genesis;
+  const { state } = pack.genesis;
+  const randomState =
+    pack.genesis.authoringDeclarations?.openingRun === undefined
+      ? pack.genesis.randomState
+      : birthRandomState(pack.shared.birth);
   const { scriptedCognition } = state;
   const seeded = {
     ...renamed,

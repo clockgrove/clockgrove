@@ -120,7 +120,7 @@ function stepsRequest(
       eventId: lifecycleEventId(each.commandId),
       type: each.eventType,
       ...route,
-      simulationTime: simulationTimeMs(birth.clock.epoch),
+      simulationTime: simulationTimeMs(birth.state.simulationTime),
       correlationId: decodeOpaqueId(birth.genesisCommandId, "CorrelationId"),
       attribution: decodeAttributionEnvelope({
         ...attribution,

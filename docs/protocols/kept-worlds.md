@@ -24,6 +24,13 @@ record against the seeded bundle and retains its canonical text in the immutable
 artifact alongside the declarations. The town still seeds at genesis. Only the town birth
 reader loads this history for private starts. The authoring catalog excludes it.
 
+For a private start, verify the stored seed projection first. With an opening, use its
+final physical state, remaining schedule queue and random streams for both the live
+partition and the shared replay baseline. Birth events and the initial graph describe
+arrival time. The pack clock keeps its original epoch. Only generated identities are
+renamed. Scripted cognition still comes from the original seed resources. The opening's
+events stay in the shared record, outside the visitor's partition journal.
+
 Two things are not made at birth:
 
 - **The stored birth state**, for replay and rebuilds. `readBirth` makes it from the shared one and

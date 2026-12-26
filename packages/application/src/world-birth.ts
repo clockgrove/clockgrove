@@ -111,6 +111,8 @@ export interface BirthSeedResource extends BirthSeedRef {
 export type DecodeResource = (bytes: Uint8Array, path: string) => unknown;
 
 export interface SplitBirthStateInput {
+  /** An opening may have produced live sections outside the closed genesis inventory. */
+  readonly opening?: boolean;
   readonly state: WorldState;
   readonly schedules: readonly unknown[];
   readonly randomState: string;
@@ -171,9 +173,12 @@ function refuse(code: string, path: string, message: string): never {
  */
 export function splitBirthState(input: SplitBirthStateInput): BirthState {
   const { state, partitions } = input;
-  for (const key of Object.keys(state)) {
-    if (!STATE_KEYS.has(key))
+  const liveSections: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(state)) {
+    if (STATE_KEYS.has(key)) continue;
+    if (!input.opening)
       refuse("UNSUPPORTED_STATE_SECTION", `state.${key}`, "no birth rows store this section");
+    liveSections[key] = value;
   }
   if (state.spatialRegions !== undefined && state.spatialRegions.length === 0) {
     refuse(
@@ -296,6 +301,7 @@ export function splitBirthState(input: SplitBirthStateInput): BirthState {
     stateSchemaVersion: state.schemaVersion,
     statePartitionId: state.partitionId,
     scalars: encodeCanonicalNode({
+      ...liveSections,
       tenantId: state.tenantId,
       worldId: state.worldId,
       timelineId: state.timelineId,
