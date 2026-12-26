@@ -1334,16 +1334,21 @@ export class PostgreSqlConsolidationStore implements ConsolidationStore {
     return this.transaction(scope.tenantId, scope.worldId, async () => {
       if (audience.kind === "family") await ensureWorldGraph(this.client, scope);
       const found = await this.client.query(
-        `SELECT event_id,payload_hash,simulation_time::text,payload FROM clockgrove.events e
-          WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND simulation_time <= $9::bigint
-            AND e.privacy_class='public_scene' AND ($5<>'space' OR e.space_id=$4)
-            AND ($5<>'family' OR e.event_id IN (SELECT edge.source_event_id FROM clockgrove.graph_edges edge
-              WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
-                AND edge.access_class='public_scene' AND edge.valid_to IS NULL
-                AND (edge.from_node=$6 AND edge.edge_type IN ('parent-of','member-of') OR edge.to_node=$6 AND edge.edge_type='parent-of')))
-            AND ($7::text[] IS NULL OR event_id=ANY($7::text[]))
-            AND clockgrove.shared_consolidation_source($1,$2,$3,$4,$5,$6,e.event_id,e.payload_hash)
-          ORDER BY e.simulation_time DESC,e.event_id LIMIT $8`,
+        // Newest first, with the costly check only until the limit is reached. OFFSET 0 keeps the check out
+        // of the ordered read; an ORDER BY outside it would hide the limit from the planner, which then
+        // reads the world's whole record instead of the index.
+        `SELECT event_id,payload_hash,simulation_time::text,payload FROM (
+           SELECT event_id,payload_hash,simulation_time,payload FROM clockgrove.events e
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND simulation_time <= $9::bigint
+              AND e.privacy_class='public_scene' AND ($5<>'space' OR e.space_id=$4)
+              AND ($5<>'family' OR e.event_id IN (SELECT edge.source_event_id FROM clockgrove.graph_edges edge
+                WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
+                  AND edge.access_class='public_scene' AND edge.valid_to IS NULL
+                  AND (edge.from_node=$6 AND edge.edge_type IN ('parent-of','member-of') OR edge.to_node=$6 AND edge.edge_type='parent-of')))
+              AND ($7::text[] IS NULL OR event_id=ANY($7::text[]))
+            ORDER BY e.simulation_time DESC,e.event_id OFFSET 0) e
+          WHERE clockgrove.shared_consolidation_source($1,$2,$3,$4,$5,$6,e.event_id,e.payload_hash)
+          LIMIT $8`,
         [
           scope.tenantId,
           scope.worldId,

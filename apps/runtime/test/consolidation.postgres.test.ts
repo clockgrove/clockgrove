@@ -3,7 +3,7 @@
 // test-claim: A consolidation job freezes its manifest, commits byte-identical replayable proposals
 //   once across crashes, and once more after an undo, fails a downed model route without writing cognition and opens only when
 //   due, in budget and on; adopts bounded cited summary versions only through the world system
-//   document writer
+//   document writer; reads shared evidence newest first, checking no more events than it needs
 
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -1969,6 +1969,33 @@ describe("consolidation jobs over PostgreSQL", () => {
       await database.close();
     }
   });
+
+  it("finds the newest public event without checking the world's whole record", async () => {
+    const { database, ports } = await world([]);
+    try {
+      const client = database.clients[0]!;
+      for (let n = 1; n <= 20; n += 1) {
+        const request = journalRequest("a", `public-${n}`, "public_scene", ["public_scene"]);
+        request.events[0]!.simulationTime = String(50_000 + n);
+        await run(new PostgreSqlJournal(client), request);
+      }
+      // The planner knows the record's size, as it does in a world that has run for a while.
+      await database.truth("ANALYZE clockgrove.journal_events");
+      await database.truth("GRANT SET ON PARAMETER track_functions TO clockgrove_runtime");
+      await client.query("SET track_functions = 'pl'");
+      const audience = { kind: "world" as const, id: WORLD };
+      const { newestEpisode } = await ports.store.cadence({ ...scope, actorId: null, audience });
+      expect(newestEpisode).toBe(50_020);
+      await client.query("SELECT pg_stat_force_next_flush()");
+      expect(
+        await database.truth(
+          "SELECT calls FROM pg_stat_user_functions WHERE funcname = 'shared_consolidation_source'",
+        ),
+      ).toBe("1");
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
 
   it("freezes only evidence at or before the delayed job simulation time", async () => {
     const { database, ports } = await world([]);
