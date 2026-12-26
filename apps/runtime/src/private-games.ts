@@ -1,6 +1,7 @@
 import { TokenRefusedError, type VerifiedExternalIdentity } from "@clockgrove/application";
 import {
   ContractDecodeError,
+  decodeGameMediaSettingsRequest,
   decodeOpaqueId,
   decodeRunInspectRequest,
   type MediaKind,
@@ -51,6 +52,7 @@ import {
   carriesAsset,
   MEDIUM_KINDS,
   OPEN_WITHIN_S,
+  readMediaSettings,
   sendFields,
   worldDigest,
 } from "./media-desk.js";
@@ -72,7 +74,7 @@ import {
   openGameMedia,
   type PrivateGameDesk,
 } from "./private-game-media.js";
-import { everBrought, gameSender } from "./private-game-media-store.js";
+import { deskSender, everBrought, gameSender } from "./private-game-media-store.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   changedAnswer,
@@ -1428,6 +1430,27 @@ export function openPrivateGames(options: {
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
     const desk = options.mediaDesk;
+    if (route === "settings") {
+      try {
+        const presentation = decodeGameMediaSettingsRequest(value);
+        const settings = await readMediaSettings(
+          desk,
+          options.scope,
+          deskSender(gameId, viewer),
+          {
+            allowed: options.definition.policy.allowedMedia ?? [],
+            granted: await grantedMedia(verifier, credential, player.issuer),
+          },
+          presentation,
+        );
+        // The player may have left while the desk answered the budget request.
+        if (!store.membership(gameId, viewer)) return json({ error: "unknown-game" }, 404);
+        return json(settings, 200);
+      } catch (error) {
+        if (error instanceof ContractDecodeError) return json({ error: "invalid-body" }, 400);
+        throw error;
+      }
+    }
     if (!desk && route !== "open")
       return json(
         {
