@@ -20,10 +20,11 @@ import {
   WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
 } from "@clockgrove/application";
-
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
+import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { withClientTransaction } from "./postgres-transaction.js";
+import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import {
   insertLivePartition,
   PostgreSqlWorldProvisioningStore,
@@ -64,6 +65,40 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       await this.insertWorld(input);
       await this.journal(journal);
       await insertLivePartition(this.client, journal, input.live);
+      if (input.opening) {
+        const system = {
+          tenantId,
+          principalId: decodeOpaqueId(`system:world:${world.worldId}`, "PrincipalId"),
+          privacyCeiling: authorization.privacyCeiling,
+        };
+        const scope = { tenantId, ...world, partitionId: input.live.partition.partitionId };
+        await installAuthorization(this.client, system);
+        const cursor = await this.client.query(
+          `INSERT INTO clockgrove.rule_pass_cursors
+           (tenant_id,world_id,timeline_id,partition_id,covered_sequence,carry)
+           SELECT tenant_id,world_id,timeline_id,partition_id,head_sequence,$5::jsonb
+             FROM clockgrove.timeline_partitions
+            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+           RETURNING covered_sequence::text`,
+          [
+            tenantId,
+            world.worldId,
+            world.timelineId,
+            scope.partitionId,
+            JSON.stringify(input.opening.carry),
+          ],
+        );
+        const { covered_sequence } = cursor.rows[0] as { covered_sequence: string };
+        const written = await new PostgreSqlPerceptionStore(this.client).recordInTransaction(
+          system,
+          scope,
+          0n,
+          BigInt(covered_sequence),
+          input.opening.drafts.map((draft) => ({ draft, commandId: journal.command.commandId })),
+        );
+        if (written !== "recorded") throw new Error("unexpected perception cursor at birth");
+        await installAuthorization(this.client, authorization);
+      }
       if (input.from) {
         const { townWorldId, entry } = input.from;
         const opened = await this.client.query(
