@@ -454,9 +454,9 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.trim_undo(text,text,integer) FROM PUBLIC;
 
 -- The act a turn with a character is part of: the words, or the sound, it answers when a guest's Talk began it,
--- else itself. Whoever sends a message chooses its id, so the id proves nothing alone: the record must hold that
--- the same player, as the same persona, said it to this character, the turn must be in the thread they talk
--- aloud in, and be the first that answers it.
+-- else itself. Only the server makes a turn under a Talk's id, but anyone may send a command under one: the record
+-- must hold that the same player, as the same persona, said it to this character, the turn must be in the thread
+-- they talk aloud in, and be the first that answers it.
 CREATE FUNCTION clockgrove.act_of_turn(turn clockgrove.conversation_turn_fibers) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
   SELECT coalesce((SELECT said.command_id FROM clockgrove.command_receipts said

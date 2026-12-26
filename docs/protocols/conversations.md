@@ -98,7 +98,8 @@ Canonical Talk returns `409` with `canonical_talk_use_why`. Canonical sessions r
 readable. Turn recovery also refuses. See [Why and grounding](answer-grounding.md).
 
 - The message ID is the turn key. The answer's ID is the message ID plus `:reply`, so a message ID
-  ending in `:reply` is a bad request.
+  ending in `:reply` is a bad request. So is one that starts with `guest-talk:`, which names a turn the
+  server began for a guest's own words.
 - A retry of the same message joins, resumes or answers its turn and adds no message. Other
   text under the same ID answers `409 message_id_reused`.
 - While another turn of the session runs, a new message answers `409 conversation_busy`. A turn
