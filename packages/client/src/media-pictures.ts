@@ -1,4 +1,4 @@
-import type { SettingsView } from "@clockgrove/contracts/client";
+import type { NotebookPage, SettingsView } from "@clockgrove/contracts/client";
 import { AnswerHistory, deskRequest } from "./answer-history.js";
 import { mediaDeskRoute } from "./media-desk-url.js";
 import type { PrivateGameAnswer, PrivateGameWhyChain } from "./private-games.js";
@@ -156,6 +156,22 @@ export class MediaDeskPictures {
   ): Promise<MediaDeskPicture | null> {
     const body = deskRequest(answer, before, seen);
     const picture = await this.#ask("/pictures", body, AbortSignal.timeout(this.#waitMs));
+    return picture === null || !("svg" in picture) ? null : picture;
+  }
+
+  /**
+   * Draw this visitor's readNotebook result. For a finished game pass its shared_games
+   * ended record from the same visitor. Only an already released account adds a reveal.
+   */
+  async board(
+    notebook: NotebookPage,
+    ended?: { readonly id: string; readonly knowledge?: { readonly words: string } },
+  ): Promise<MediaDeskPicture | null> {
+    const picture = await this.#ask(
+      "/pictures",
+      { notebook, revealed: ended?.knowledge?.words },
+      AbortSignal.timeout(this.#waitMs),
+    );
     return picture === null || !("svg" in picture) ? null : picture;
   }
 
