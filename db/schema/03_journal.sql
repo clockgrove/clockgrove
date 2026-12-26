@@ -432,8 +432,8 @@ BEGIN
               AND NOT committed_events @> '[{"type": "visitor.holding"}]' THEN committed_events ELSE (
       SELECT coalesce(jsonb_agg(event ORDER BY ordinal), '[]'::jsonb)
         FROM jsonb_array_elements(committed_events) WITH ORDINALITY AS visible(event, ordinal)
-       WHERE event->>'type' <> 'visitor.holding'
-         AND (v_visitor_decision IS NULL OR event->>'type' NOT IN ('visitor.sense','visitor.hearing'))
+       WHERE (event->>'type' NOT IN ('visitor.sense','visitor.hearing','visitor.holding')
+           OR v_visitor_decision IS NULL AND NOT committed_events @> '[{"type": "visitor.holding"}]')
          AND NOT (coalesce(p_request->'privateResponses', '[]'::jsonb) ? (event->>'eventId'))
     ) END,
     'projectionDelta', p_request->'projectionDelta'
