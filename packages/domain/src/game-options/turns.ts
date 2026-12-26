@@ -1,5 +1,7 @@
 // game-order: after space
-import {
+import { z } from "zod";
+import type { GameDeclaration, OpenGame } from "../games.js";
+import { count, id, MAX_GAME_PLAYERS, person, personFields, personOf, samePerson, type GamePerson,
   type GameInput,
   type GameOption,
   MAX_GAME_CONDITIONS,
@@ -20,7 +22,26 @@ type Phase = { readonly id: string } & (
     }
 );
 
+const progress = z.strictObject({
+  ...personFields, acts: count, spentMs: count, done: z.boolean()
+});
+const turn = z.strictObject({
+  phase: id, seats: z.array(progress).max(MAX_GAME_PLAYERS),
+  deadline: z.string().regex(/^[0-9]+$/u).optional(),
+});
+declare module "../game-option.js" {
+  interface GameOptionActs {
+    pass: { readonly kind: "game-pass"; readonly gameId: string };
+  }
+}
 declare module "../games.js" {
+  interface OpenGame {
+    readonly turn?: z.infer<typeof turn>;
+  }
+  interface GameOptionFacts {
+    pass: { readonly action: "game-pass" };
+    turn: { readonly action: "game-turn"; readonly turn: z.infer<typeof turn> };
+  }
   interface GameDeclaration {
     readonly turns?: {
       readonly acts: readonly string[];
@@ -90,8 +111,59 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[]) {
   return phases;
 }
 
+// package-export
+export function gamePhase(game: GameDeclaration, open: OpenGame) {
+  const phases = game.turns?.phases;
+  return phases?.find(one => one.id === open.turn?.phase) ?? phases?.[0];
+}
+
+// package-export
+export function nextPlayer(open: OpenGame) {
+  return open.players.find(player => player.status === "playing" &&
+    !open.turn?.seats.some(seat => samePerson(seat, player) && seat.done));
+}
+
+// package-export
+export function turnRefusal(game: GameDeclaration, open: OpenGame, who: GamePerson, duration: number) {
+  const phase = gamePhase(game, open);
+  if (!phase || open.since === undefined)
+    return { code: "not-allowed", reason: "There is no turn in play." };
+  if (phase.rule === "ordered") {
+    const next = nextPlayer(open);
+    if (next && !samePerson(next, who))
+      return { code: "out-of-turn", reason: `It is ${next.personaId}'s turn.` };
+  }
+  const seat = open.turn?.seats.find(one => samePerson(one, who));
+  if (seat?.done) return {code:"out-of-turn", reason:"You have finished this turn."};
+  if (phase.rule === "together" && duration > phase.lengthMs - (seat?.spentMs ?? 0))
+    return {code:"turn-too-short", reason:"That would take longer than you have left."};
+  return undefined;
+}
+
 export const option: GameOption = {
   keys: ["turns"],
+  open: { turn: turn.optional() },
+  leaving(open, who) {
+    return open.turn ? {turn:{...open.turn, seats:open.turn.seats.filter(one => !samePerson(one, who))}} : {};
+  },
+  acts: [{
+    kind: "game-pass", fields: ["gameId"],
+    decide(game, open, member) {
+      const no = turnRefusal(game, open, member, 0);
+      return no ? {ok:false, ...no} : {ok:true, fact:{action:"game-pass", gameId:open.gameId, ...personOf(member)}};
+    }
+  }],
+  facts: [{
+    schema:z.strictObject({action:z.literal("game-pass"), ...person}),
+    // The pass is the player's receipt. Settlement records the resulting turn separately.
+    apply: ({games}) => games,
+  },{
+    schema:z.strictObject({action:z.literal("game-turn"), ...person, turn}),
+    apply({fact,changed}) {
+      if (fact.action !== "game-turn") throw new TypeError("expected a game turn");
+      return changed({turn:fact.turn});
+    }
+  }],
   reader() {
     const allocated = new Set<string>();
     return (input, game) => {

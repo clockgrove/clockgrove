@@ -23,6 +23,6 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
       "game-agree": { fields: ["gameId"] },
     },
     description:
-      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed",
+      "; or play a game (`shared_games` lists them): start one (`game`), invite someone here to it (`gameId`, `personaId`), choose a side for either with optional `sideId`, join one you were invited to, pass your turn, use a listed `startId` to choose a start when starting or joining, give it up, or agree to stop, which ends it once everyone playing has agreed",
   },
 };

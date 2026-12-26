@@ -130,7 +130,8 @@ export async function runWorldCommand(
   // Any act may set off another player's standing one, which residents may perceive.
   const perceives = behavior !== undefined || games !== undefined;
   const perception = perceives ? await ports.perception?.policyFor(worldScope) : undefined;
-  const mayStop = gamesMayStop(games?.games) && (await ports.mayStop?.()) === true;
+  const advances = games?.games?.some(game=>game.turns?.phases.some(phase=>phase.rule==="together" && phase.advance));
+  const mayStop = (gamesMayStop(games?.games) || advances===true) && (await ports.mayStop?.()) === true;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
   const relationships =

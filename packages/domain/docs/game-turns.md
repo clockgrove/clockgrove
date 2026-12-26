@@ -1,8 +1,8 @@
 # Game turn declarations
 
 The optional `turns` field of a living-world game describes which acts belong to it
-and how players share them. This contract covers pack validation. Command enforcement
-and runtime scheduling come in later parts.
+and how players share them. This contract covers pack validation and command enforcement.
+Runtime scheduling follows separately.
 
 ```json
 {
@@ -31,3 +31,19 @@ Only the sole game starting with the world in a pack with `time` set to `play`
 can declare `advance` true.
 
 [word-budget]: # (221)
+
+## Playing
+
+A player can use a declared act on a piece or address the game directly.
+Use the visitor length name for an act (`take` also names pickup, `play` a
+private piece). Examining a piece and speaking remain free. Passing uses
+`visitor.commons` with action `{kind: "game-pass", gameId}`. Leaving the space
+with `leaveOnExit` counts as giving up. Stepping out retains the seat.
+
+The player view shows the phase, personal progress and the next ordered player.
+A free phase ends on one player's trigger, an ordered phase after each active
+seat finishes in joining order. Together, acts spend their declared lengths
+inside the round. An act must fit. Only closure can earn the whole interval.
+Phases cycle. Journal facts replace current progress at each change.
+
+[word-budget]: # (145)

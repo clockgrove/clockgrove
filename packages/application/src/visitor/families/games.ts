@@ -124,6 +124,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
             `join the game of ${told}`,
             gameChoices(declaration, current).startIds,
           ),
+          ...open({ kind: "game-pass", gameId }, `pass your turn in ${told}`),
           ...open({ kind: "game-give-up", gameId }, `give up the game of ${told}`),
           ...open({ kind: "game-agree", gameId }, `agree to stop the game of ${told}`),
           ...others.flatMap((person) =>

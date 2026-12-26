@@ -113,6 +113,7 @@ export async function living(
   /** Whose things are, by the pack's word. */
   ownership?: OwnershipPolicy,
   trading = false,
+  privateWorld = false,
 ) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
@@ -221,6 +222,8 @@ export async function living(
           facts,
         },
         accountEvidence: ACCOUNT,
+        mayStop:async()=>privateWorld,
+        wallTime:()=>1000n,
         perception: { policyFor: async () => perception },
         behavior: {
           behaviorFor: async () => pack,
