@@ -13,8 +13,7 @@ defineSharedTool({
     const { scopeOf, lookAt } = shared;
     const token = args.token!;
     const scope = await scopeOf(token);
-    const look = await lookAt(token, scope);
-    const resident = look.residents?.find(({ id }) => id === args.personId);
+    const resident = (await lookAt(token, scope)).residents?.find(({ id }) => id === args.personId);
     if (resident === undefined)
       throw new SharedRefusal({
         ok: false,
@@ -32,14 +31,6 @@ defineSharedTool({
       });
     // A keyed talk asked again is the same talk, even when the call that began it was lost.
     const talkId = args.talkId ?? (key && `keyed-${sha256Hex(new TextEncoder().encode(key))}`);
-    return guestTalk.say(
-      shared,
-      token,
-      { ...scope, spaceId: look.place.id },
-      resident,
-      args.text!,
-      talkId,
-      args.ticket,
-    );
+    return guestTalk.say(shared, token, scope, resident, args.text!, talkId, args.ticket);
   },
 });
