@@ -210,7 +210,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
-    return handler(
+    const response = await handler(
       new Request(`${origin}${path}`, {
         method: body === undefined ? "GET" : "POST",
         headers,
@@ -220,6 +220,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         ...(file && { duplex: "half" }),
       } as RequestInit),
     );
+    if (
+      response.status === 401 &&
+      message(await parsed(response.clone()))?.reason === "membership-banned"
+    )
+      throw new SharedRefusal({
+        ok: false,
+        status: 403,
+        error: "player-removed",
+        reason: "You were removed from this world.",
+      });
+    return response;
   }
   async function call(...args: Parameters<typeof send>) {
     const response = await send(...args);
@@ -893,7 +904,25 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             };
           } catch (error) {
             if (!(error instanceof SharedRefusal)) throw error;
-            const text = JSON.stringify(error.body);
+            // Entry conceals why an invitation or a return failed. A player
+            // presenting their own old token may still read their removal notice.
+            const token = message(args)?.token;
+            let refusal = error.body;
+            if (
+              typeof token === "string" &&
+              (refusal.error === "guests-not-shared" || refusal.error === "not-invited")
+            ) {
+              try {
+                const scope = await context.shared.scopeOf(token);
+                await context.shared.observe("/v1/runtime/visitors/context", token, scope, {
+                  revision: false,
+                });
+              } catch (notice) {
+                if (notice instanceof SharedRefusal && notice.body.error === "player-removed")
+                  refusal = notice.body;
+              }
+            }
+            const text = JSON.stringify(refusal);
             context.fail(text);
             return { content: [{ type: "text" as const, text }], isError: true };
           }

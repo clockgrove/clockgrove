@@ -59,6 +59,7 @@ fixtureIt(
           ["world_start", false],
           ["world_enter", false],
           ["world_invite", false],
+          ["play_remove", false],
           ["media_status", true],
           ["media_collect", false],
           ["media_send", false],

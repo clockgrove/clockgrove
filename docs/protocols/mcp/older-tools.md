@@ -11,7 +11,7 @@ private-game engine. Use the tool on the right.
 | `start_world` | `play_start` |
 | `invite`, `withdraw_invitation`, `invite_to_world` | `play_invite`: a new [invitation](../../world-and-play.md#invitation) ends the last |
 | `leave_game`, `shared_leave` | `play_leave` |
-| `remove_visitor` | none yet (issue 2304): it still works for private games, but a private world's keeper cannot put a player out through the new tools |
+| `remove_visitor` | `play_remove` |
 | `look`, `view_state`, `shared_look`, `shared_plot` | `play_look` |
 | `act`, `view_act` | `play_act` |
 | `shared_examine`, `shared_go`, `shared_carry`, `shared_use`, `shared_ask`, `shared_order`, `shared_say`, `shared_emote`, `shared_whisper`, `shared_talk`, `shared_wait`, `shared_sleep`, `shared_try`, `shared_bring`, `shared_play`, `shared_write`, `shared_tear`, `shared_reply`, `shared_stand` | `play_act`, with the name after `shared_` as `kind` |

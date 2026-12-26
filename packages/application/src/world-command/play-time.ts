@@ -202,7 +202,7 @@ function ownTime(
  */
 export function takingTime(
   request: JournalExecuteRequest,
-  { clockPolicy, visitorListeners, players }: LockedPartitionState,
+  { clockPolicy, visitorListeners, players, departing }: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
   /** The act whose length it takes: the command itself, or the one it carries. */
@@ -219,7 +219,7 @@ export function takingTime(
   )
     return append;
   const { inputs } = request.authorityDecision;
-  const personaId = inputs.personaId!;
+  const personaId = departing?.personaId ?? inputs.personaId!;
   const participants = [personaId, ...(append.jointPersonas ?? [])];
   // Together moves spend the seat's interval. Only settlement can charge the world for it.
   const free = append.takesNoTime || append.gameMoves?.some((move) => move.together);
@@ -237,8 +237,8 @@ export function takingTime(
     );
   }
   const player = {
-    principalId: request.authorization.principalId,
-    worldMembershipId: inputs.worldMembershipId!,
+    principalId: departing?.principalId ?? request.authorization.principalId,
+    worldMembershipId: departing?.worldMembershipId ?? inputs.worldMembershipId!,
     personaId,
   };
   const finish = (next: TimelineClockPolicy) =>

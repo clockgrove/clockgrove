@@ -289,6 +289,10 @@ export async function runWorldCommand(
               ports.visitors.contentHash,
             );
         }
+        // Removing someone already away changes only membership. Keep the caller's
+        // decision and receipt without inventing a second departure in the world.
+        if (command.type === "visitor.leave" && locked.departing === null)
+          return appendControl(journalRequest, locked, command.type, null);
         if (request.clockCommand !== undefined) {
           if (request.trustedWallTime === undefined)
             throw new TypeError("trusted clock wall time required");

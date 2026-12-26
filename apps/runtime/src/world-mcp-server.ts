@@ -212,6 +212,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
     [...Object.keys(scoped), "key"],
   ),
   world_enter: envelope({ ...scoped, invitation: id, privateWorldId: id }, Object.keys(scoped)),
+  play_remove: envelope({ ...scoped, personId: id }),
   world_invite: envelope(
     { ...scoped, kind: { type: "string", enum: ["play", "watch"] } },
     Object.keys(scoped),
@@ -224,6 +225,8 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
     "Start a world of your own from the pack of the town the scope names. The same key answers the same world. `time`, where the pack leaves it to you, is `own` (it runs by itself) or `play` (it moves only as you act). The answer's `world` is its scope for every other tool, and `invitation` lets others in to play.",
   world_enter:
     "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town. On a play invitation, ask the player skipQuestion and pass their answer as allowSkip on visitor.join.",
+  play_remove:
+    "Remove another player by persona id. Only the starter of a private world or the owner of a town may do so. The player leaves their belongings behind and existing invitations expire.",
   world_invite:
     "Make a new invitation to the private world the scope names, to play or only to watch, in place of the last of that kind.",
 };
@@ -345,7 +348,8 @@ export async function handleWorldMcpRequest(
           {
             inputSchema: fromJsonSchema(operationSchemas[name]),
             annotations: {
-              readOnlyHint: name !== "runtime_action" && !name.startsWith("world_"),
+              readOnlyHint:
+                name !== "runtime_action" && name !== "play_remove" && !name.startsWith("world_"),
             },
             ...(operationDescriptions[name] && { description: operationDescriptions[name] }),
           },
