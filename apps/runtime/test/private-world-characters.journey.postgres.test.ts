@@ -17,7 +17,9 @@ import {
 import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource, type ValidatedWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { recordedGameFacts } from "../src/game-knowledge.js";
 import { perceptionReplayPorts } from "../src/perceptions.js";
+import { sceneHistory } from "../src/scene-perception-history.js";
 import { privateWorld, startPrivateWorld } from "./private-world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -180,6 +182,61 @@ async function answersAndReplays(town: NativeWorldOwner, scope: NativeWorldOwner
       `SELECT partition_id||' '||covered_sequence FROM clockgrove.perception_cursors WHERE ${here}`,
     )
   ).split(" ");
+  const partition = {
+    tenantId: reader.tenantId,
+    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
+    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
+    partitionId: decodeOpaqueId(place, "PartitionId"),
+    spaceId: decodeOpaqueId(scope.spaceId, "SpaceId"),
+  };
+  await town.withSqlClient(async (client) => {
+    const { facts } = await recordedGameFacts(
+      client,
+      partition,
+      reader,
+      BigInt(through!),
+      perceptionPolicyOf(policies),
+    );
+    let prior;
+    for await (const entry of sceneHistory(
+      client,
+      {
+        ...reader,
+        privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["public_scene"] }),
+      },
+      partition,
+      undefined,
+      0n,
+      BigInt(through!),
+      { describe: false, cues: [] },
+    )) {
+      if (!entry) throw new Error("missing history");
+      if (entry.kernelEvent)
+        facts.record(
+          entry.event.eventId,
+          entry.kernelEvent,
+          prior ?? entry.state,
+          entry.state,
+          false,
+        );
+      prior = entry.state;
+    }
+    const all = facts.view(prior!).characters.flatMap((c) => c.facts);
+    const learned = all.find(
+      (f) => f.actor === COMPANION && f.source === `told by ${KEEPER}` && f.words.includes(CAN),
+    );
+    const telling = all.find((f) => f.id === learned?.causes[0]);
+    expect(telling).toMatchObject({
+      actor: KEEPER,
+      source: "testimony",
+      said: `${CAN} relieves-hunger ${COMPANION}`,
+    });
+    expect(all.find((f) => f.id === telling!.causes[0])).toMatchObject({
+      actor: KEEPER,
+      source: "resource.consumed",
+      truth: true,
+    });
+  });
   const rebuilt = await town.withSqlClient((client) =>
     rebuildActorCognition(
       reader,

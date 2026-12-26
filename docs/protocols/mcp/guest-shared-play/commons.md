@@ -15,7 +15,9 @@ and shows, passes or plays a [private piece](../../../../packages/domain/docs/pr
 
 Your [games](../../../../packages/domain/docs/games.md#reading-and-acting): players, score, tests, what ends them.
 
-[word-budget]: # (11)
+When a [game opens knowledge](../../../../packages/domain/docs/games.md#knowledge-after-play), its players get `ended[].knowledge`. Read `words` or follow each character’s `facts` by `id` through `causes` to other facts and opening `moments`. Each fact gives the belief, its source, truth (null when unknown) and any recorded statement. Moments show witnesses, senses and positions.
+
+[word-budget]: # (64)
 
 ## `shared_try`
 
