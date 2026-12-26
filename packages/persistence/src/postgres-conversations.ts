@@ -108,7 +108,12 @@ import {
   type TalkRunStart,
 } from "./postgres-runs.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
-import { conversationTakenBack, holdConversationInPlay, talkTakenBack } from "./postgres-undo.js";
+import {
+  conversationTakenBack,
+  holdConversationInPlay,
+  holdLine,
+  talkTakenBack,
+} from "./postgres-undo.js";
 import { worldOfferOf } from "./postgres-usage-admission.js";
 import { worldMode, worldModeRefusesActions } from "./postgres-world-modes.js";
 
@@ -3355,10 +3360,10 @@ export class PostgreSqlConversationStore implements ConversationStore {
     assignment: string,
     value: string,
     condition = "",
-    first?: () => Promise<void>,
+    first = () => holdLine(this.client, scope),
   ): Promise<ConversationSession> {
     const row = await this.transaction(participant, async () => {
-      await first?.();
+      await first();
       const updated = await this.client.query(
         `UPDATE clockgrove.conversation_sessions
             SET ${assignment}, updated_at = statement_timestamp()

@@ -8,20 +8,25 @@
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
 //  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again, also when both
 //  are asked for at once, and which nobody else learns of. Its thread is freed whatever other threads are called.
+//  An act, a turn, a conversation's state and an undo each wait for the world's lock before they lock a place, so that
+//  none waits in a circle with another.
 //  A hundred acts are kept to go back through, however many rounds were settled or players came between them.
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import {
+  fenceSessionLife,
   PostgreSqlActivations,
   type PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlConversationStore,
+  withClientTransaction,
 } from "@clockgrove/persistence";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
+import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 it("names what an undo does with every store of a world", async () => {
@@ -479,5 +484,94 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await mark("'entry'", 1, 3);
     await sweep();
     expect(await kept()).toBe("0 0");
+  });
+}, 60_000);
+
+it("locks the world before anything of it, for an undo as for what it waits for", async () => {
+  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { authorization, provisioned, sql, submit, target } = await visitorFixture(fixture);
+    const { tenantId, worldId, timelineId } = target;
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+      VALUES ('${tenantId}', '${worldId}', 'reader', false)`);
+    await submit("join");
+    await sql(`INSERT INTO clockgrove.conversation_participants (tenant_id, session_id, principal_id, persona_id)
+        VALUES ('${tenantId}', 'talk', 'reader', 'reader-persona');
+      INSERT INTO clockgrove.conversation_sessions (tenant_id, world_id, timeline_id, partition_id, space_id, session_id, actor_id, voice_mode)
+        SELECT tenant_id, world_id, timeline_id, partition_id, space_id, 'talk', 'keeper', 'cognitive'
+          FROM clockgrove.partition_states`);
+    const participant: ConversationParticipant = {
+      ...authorization,
+      personaId: decodeOpaqueId("reader-persona", "WorldPersonaId"),
+      privacyCeiling: decodePrivacyCeiling({ version: 1, allowedCategories: ["conversation"] }),
+    };
+    const scope = { ...target, spaceId: provisioned.partition.route.spaceId } as never;
+    const by = (write: (client: PostgreSqlClient) => Promise<unknown>) => () =>
+      withClient(fixture.environment, write);
+    const undo = { action: { kind: "undo" } };
+    const place = {
+      ...target,
+      ...provisioned.partition.route,
+      generation: 0,
+      revision: 0,
+      headSequence: 0,
+    };
+    const writes = {
+      callers: [{ principalId: "reader" }],
+      dispatches: [],
+      records: [],
+    };
+    // Each while another holds the lock: whole, or for the undo as one who acts does.
+    for (const [held, act] of [
+      ["", () => submit("north", "north")],
+      // A saved batch, which this one is too bare to end as.
+      [
+        "",
+        () =>
+          sql(`SELECT clockgrove.commit_place_batch('${JSON.stringify(place)}',
+            '[{"by": 0, "stableResult": null, "projectionDelta": null}]', '${JSON.stringify(writes)}', '[]', NULL)`).catch(
+            () => undefined,
+          ),
+      ],
+      [
+        "",
+        by((client) =>
+          withClientTransaction(client, { authorization: participant }, () =>
+            fenceSessionLife(client, tenantId, "talk"),
+          ),
+        ),
+      ],
+      [
+        "",
+        by((client) =>
+          new PostgreSqlConversationStore(client, {} as never).archive(
+            participant,
+            scope,
+            "talk",
+            true,
+          ),
+        ),
+      ],
+      ["_shared", () => submit("undo", undo, null, undefined, "visitor.commons")],
+    ] as [string, () => Promise<unknown>][]) {
+      const acted = await withClient(fixture.environment, (other) =>
+        withClientTransaction(other, {}, async () => {
+          await other.query(
+            `SELECT pg_advisory_xact_lock${held}(hashtextextended('undo/' || $1 || '/' || $2, 2172))`,
+            [tenantId, timelineId],
+          );
+          const acting = act();
+          await vi.waitFor(async () =>
+            expect(
+              await sql(`SELECT (SELECT count(*) FROM pg_locks h WHERE h.pid = l.pid AND h.granted
+                  AND h.mode IN ('RowShareLock', 'RowExclusiveLock'))
+                FROM pg_locks l WHERE l.locktype = 'advisory' AND NOT l.granted
+                  AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())`),
+            ).toBe("0"),
+          );
+          return [acting];
+        }),
+      );
+      await acted[0];
+    }
   });
 }, 60_000);
