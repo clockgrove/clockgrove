@@ -35,7 +35,9 @@ import {
   message,
   object,
   presents,
+  turnMedia,
 } from "./schema.js";
+import { visitorTurn } from "./turn-content.js";
 
 const lookFields = inOrder(namedParts((family) => family.look?.fields));
 const lookActions = inOrder(
@@ -780,6 +782,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
    * answered with the `media` the player's app may open. Asked anew on every repeat, never kept.
    */
   readonly opens?: boolean;
+  /** Takes `turnMedia`: the answer ends with a picture or sound clip of the turn, or their words. */
+  readonly turns?: boolean;
   /** Takes an optional `key` that makes repeating the same action answer as the first did. */
   readonly keyed?: boolean;
   /** Only the player's app is offered the tool, never the model. */
@@ -799,9 +803,21 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   /** Optional fields only a program that plays for guests is offered. */
   readonly programProperties?: Record<string, JsonSchemaType>;
 }): GuestTool {
-  const { name, run, readOnly = false, commands = [], keyed = false, opens = false } = spec;
+  const {
+    name,
+    run,
+    readOnly = false,
+    commands = [],
+    keyed = false,
+    opens = false,
+    turns = false,
+  } = spec;
   const description = keyed ? `${spec.description}${KEYED}` : spec.description;
-  const extra = { ...(opens && { presents }), ...(keyed && { key }) };
+  const extra = {
+    ...((opens || turns) && { presents }),
+    ...(turns && { turnMedia }),
+    ...(keyed && { key }),
+  };
   const properties = { ...spec.properties, ...extra };
   const optional = [...(spec.optional ?? []), ...Object.keys(extra)];
   for (const type of commands) retryable.add(type);
@@ -875,8 +891,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               WORLD_MCP_READ_MAX_ARGUMENT_BYTES
             )
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
-            // What the app presents decides no action, so a repeat may say it differently.
-            const { presents, ...given } = args as Record<string, unknown>;
+            // What the app shows decides no action, so a repeat may say it differently.
+            const { presents, turnMedia, ...given } = args as Record<string, unknown>;
             const { answered, fresh } = await invoke(context, given);
             const { result: opened, shown } = opens
               ? await withOpened(context.shared, String(given.token), answered, presents)
@@ -884,10 +900,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             const result = spec.tell
               ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
               : opened;
+            const turn = await visitorTurn(context.shared, String(given.token), result, {
+              turnMedia,
+              presents,
+            });
             return {
               content: [
                 { type: "text" as const, text: JSON.stringify(result) },
                 ...(shown ? [shown] : []),
+                ...turn,
               ],
               structuredContent: result,
             };

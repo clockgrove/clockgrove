@@ -24,6 +24,10 @@ const RECAP_ITEMS = 20;
 /** No world takes an act back yet. */
 const UNDO = false;
 
+const CATCHING_UP = "world_catching_up";
+/** What stands in for what could not be read, when the world gave no refusal. */
+const UNOBSERVED = { ok: false, error: "observation_failed" };
+
 /** What the player may do now: nothing once they left, or once a game's ending stopped the world. */
 async function openActs(
   shared: SharedPlay,
@@ -47,6 +51,7 @@ async function openActs(
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
+ * While the world lives through the time an act took, it takes no other act, so nothing is open.
  * A repeat's look is as old as its first answer, so what is open now is read again.
  */
 async function tell(
@@ -56,19 +61,20 @@ async function tell(
   fresh: boolean,
 ): Promise<Fields> {
   const { suggestions: _suggestions, ...told } = result;
-  // The world is still living through the time an act took: a look would wait as long again.
-  if (message(result.unobserved)?.error === "world_catching_up") return told;
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
     const { time, acts } = await shared.observe(WORLD_ROUTE, token, scope);
-    const act = await openActs(shared, token, scope, acts, fresh ? seen : undefined);
+    // A look would wait as long again.
+    const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
+    const act = catchingUp
+      ? []
+      : await openActs(shared, token, scope, acts, fresh ? seen : undefined);
     const { actions: _actions, ...look } = seen ?? {};
     return { ...told, ...(seen && { look }), time, may: { act, undo: UNDO } };
   } catch (error) {
-    const unobserved = shared.refusalOf(error);
-    if (unobserved === undefined) throw error;
-    return { unobserved, ...told };
+    // Any failure at all: an act already done must never read as a call that failed.
+    return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
   }
 }
 
@@ -173,6 +179,7 @@ definePlayTool<{ token: string; placeId?: string; plot?: Fields }>({
   name: "play_look",
   description:
     "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+  turns: true,
   properties: {
     token: text,
     placeId: text,
@@ -212,6 +219,7 @@ definePlayTool<Acting>({
   name: "play_act",
   keyed: true,
   opens: true,
+  turns: true,
   description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; an AI picks the one act this world allows that fits, or none does and nothing happens. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
   properties: { token: text, words: text, action: { oneOf: actSchemas }, retry: text, ticket },
   optional: ["words", "action", "retry", "ticket"],

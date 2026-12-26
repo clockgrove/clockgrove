@@ -1338,7 +1338,6 @@ async function makeTurnMedia(
   const picture = kind === "picture";
   const response = await desk.fetch(`${desk.url}/${picture ? "pictures" : "sounds"}`, {
     method: "POST",
-    redirect: "error",
     headers: { authorization: `Bearer ${settings.mediaPass}`, "content-type": "application/json" },
     body: JSON.stringify({ answer }),
   });
@@ -1380,7 +1379,7 @@ export async function renderTurn(
   const kinds: TurnKind[] = [];
   if (choices.pictures) kinds.push("picture");
   if (choices.sound) kinds.push("ambient_sound");
-  if (!desk) return kinds.map((kind) => missing(kind, "This game's media desk is off."));
+  if (!desk) return kinds.map((kind) => missing(kind, "The media desk is off."));
   const controller = new AbortController();
   const { signal } = controller;
   const timer = setTimeout(() => controller.abort(), TURN_WAIT_MS);
@@ -1389,7 +1388,8 @@ export async function renderTurn(
   );
   const bounded: DeskAccess = {
     ...desk,
-    fetch: (url, init) => desk.fetch(url, { ...init, signal, redirect: "error" }),
+    // Never followed: a redirect is no answer (`ok` is false). Workers know no `redirect: "error"`.
+    fetch: (url, init) => desk.fetch(url, { ...init, signal, redirect: "manual" }),
   };
   try {
     // The adapter consumes the requested forms for their words. Only the app's

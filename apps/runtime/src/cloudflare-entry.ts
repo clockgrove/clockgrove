@@ -4628,6 +4628,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorWorld(scope, context),
           );
         },
+        visitorTurn: async (scope, context) => {
+          if (scope.timelineId.startsWith("branch:"))
+            await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
+          await livedThrough(scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorTurn(scope, context),
+          );
+        },
         visitorLeft: async (scope, context, target, before) => {
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);

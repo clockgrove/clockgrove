@@ -27,6 +27,25 @@
         "required": [],
         "additionalProperties": false,
         "description": "`{}` for the plot the player holds, or, holding none, the open plots here to claim; plotId for one they hold, help on or stand by. Answers its crop, what its can, basket and store hold, the wells it can be filled from, its trade offers, and `report.lines`: what happened to it after `since` (simulation milliseconds)."
+      },
+      "presents": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both",
+          "text"
+        ],
+        "description": "What this app can show the player: pictures, sound, both or only text (the default). It decides whether the file comes with the answer or `media` says why there are only words."
+      },
+      "turnMedia": {
+        "type": "string",
+        "enum": [
+          "pictures",
+          "sound",
+          "both"
+        ],
+        "description": "Only when the player asked for pictures or sound clips of their turns: which. Pass it each time until they say stop, with `presents`. The answer then ends with a picture description or clip transcript, the picture or sound itself where this app presents it, or why there is none."
       }
     },
     "required": [
