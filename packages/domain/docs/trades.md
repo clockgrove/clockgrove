@@ -1,14 +1,26 @@
 # Trades
 
-Actors trade goods with each other by offer and acceptance. A settled trade is two ordinary
-transfers, so it creates and removes nothing.
+Two people swap goods by offer and acceptance: residents and [visitors](../../../docs/world-and-play.md#player),
+in any pairing. Each side is anything its person holds, whole or some of an amount. A trade settles as
+one act that creates and removes nothing, or not at all.
 
 ## Policy and state
 
 Optional `WorldBehaviorPolicy.trading` is `{schemaVersion: 1}`. `WorldState.trades` is present
 exactly when the policy has trading: the open offers in `tradeId` order, at most 64 (genesis has
-none). Each offer is `{tradeId, actorId, give, receiveObjectId, toActorId, want}`, where `give` and
-`want` are `{objectId, kind, quantity}` with a `food`, `water` or [declared](amounts.md) kind and a positive quantity.
+none). Each is `{tradeId, actorId, give, receiveObjectId, toActorId, want, deadline}`; a visitor's has
+`personaId` for `actorId`, and one made to a visitor `toPersonaId` for `toActorId`.
+
+- `give` and `want` are each `{objectId, kind, quantity}`, some of a `food`, `water` or
+  [declared](amounts.md) kind, or `{objectId}`, a whole thing with all that is in it.
+- `receiveObjectId` is the offerer's store that `want` is poured into, or `hands` (`HANDS`) for a whole
+  thing or a declared kind.
+- `deadline` is a day (`OFFER_STANDS_MS`) of the world's time after the offer was made. The reducer sets
+  it; no payload holds it.
+
+What someone holds is what is in their hands (`heldBy`), what a resident carries in or on it, and the
+food and water of the [open plot](plots.md#open-plots-and-visitors) a visitor holds. Never a plant,
+someone who acts, or, whole, a thing the pack gives a part in its plots or stores: a can, a basket, a well.
 
 - `validateTradingPolicy` and `validateTradeState` throw at `policy.trading...` or `state.trades...`.
 - `tradeDisagreement(policy, state)` names the first differing path; the kernel checks it before
@@ -23,19 +35,32 @@ that is not walking.
 | Command | Payload | Journals |
 | --- | --- | --- |
 | `trade.offer` | an offer's fields | `trade.offered@1` with the same fields; nothing moves |
-| `trade.accept` | `{tradeId, actorId, receiveObjectId}` | two `resource.transferred@1`, then `trade.settled@1` |
+| `trade.accept` | `{tradeId, actorId, receiveObjectId}` | `trade.settled@1`, after two `resource.transferred@1` when no hand gives or takes |
 | `trade.decline` | `{tradeId, actorId}` | `trade.declined@1`, `{tradeId, actorId, offererActorId}`; nothing moves |
 | `trade.withdraw` | `{tradeId, actorId}` | `trade.withdrawn@1` with the same fields |
 
-- An offer names the offerer's `give` holder and `receiveObjectId` (for the `want` goods), and the
-  counterpart's `want` holder. Each holder is its actor or carried by it, of the side's kind, and
-  never a plant, so trading cannot bypass a [plot](plots.md)'s harvest gate.
-- Only `toActorId` accepts, in the offerer's space, or declines, from anywhere. Acceptance revalidates every holder, then runs
-  `give` into the acceptor's `receiveObjectId` and `want` into the offerer's `receiveObjectId`
-  under ordinary transfer rules (quantity, headroom, perishable single batch). Each side pays from
-  what it held before the trade. Either both move or the command is refused.
-- `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId}`; settling, declining or
+- An offer names what its actor and its counterpart hold at that moment, of the side's kind.
+- Only `toActorId` accepts, in the offerer's space, or declines, from anywhere. Acceptance checks both
+  sides again, each paying from what it held before the trade, under the ordinary rules of a transfer
+  (quantity, headroom, perishable single batch), of dividing an amount, and of consent.
+- Food or water poured from store to store is two ordinary transfers. When a hand gives or takes, the
+  one event holds all of it: `trade.settled@1` has `moves: {changes, hands, passes?}`, the amounts
+  divided or poured, whose hands each thing is now in, and what became whose.
+- `trade.settled@1` is `{tradeId, actorId, offererActorId, receiveObjectId, moves?}`; settling, declining or
   withdrawing removes the offer. Only the offerer withdraws.
+
+## When an offer lapses
+
+`trade.lapsed@1`, `{tradeId, reason, from, to, give, want}`, ends an offer nobody answered:
+
+- `time`: the world reached its `deadline`, which wakes a world at rest.
+- `goods`: a side can no longer be delivered. A thing or amount it names is no longer that person's or
+  is used up, less of an amount is left in hand than was offered, or a resident party has died. It
+  ends with the act that caused it, or as time next passes. Food and water in a plot's or a resident's own store
+  come and go: too little there refuses an acceptance (`short`) and ends nothing.
+
+Both are told: a resident perceives it and remembers it, wherever it is, and a visitor reads it among
+what they perceived.
 
 ## Refusals
 
@@ -51,14 +76,9 @@ that is not walking.
 
 ## Visitor offers
 
-A [visitor](../../../docs/world-and-play.md#player) persona trades too, never through an actor. Its goods are the can (`water`) and basket
-(`food`) of the [open plot](plots.md#open-plots-and-visitors) it holds, while they are in place
-(`visitorTradeHolder`); a visitor without a plot has none. A visitor's offer in `state.trades` has
-`personaId` instead of `actorId`, and names `toActorId` (a grower) or `toPersonaId` (another
-visitor). Between two visitors, either side may instead be a [declared kind](amounts.md) in their
-hands; `receiveObjectId` is then `hands`, and acceptance records an `amounts` fact. Acceptance moves only
-the things the offer names, and each side must be allowed to `give` theirs: the offerer's roles are checked
-as they offer, all else again at acceptance. Its id is `visitor-offer-<revision>`. `isVisitorTradeOffer` tells the two apart.
+A visitor's persona trades for itself, never through an actor, and needs no plot. The offerer's roles are
+checked as they offer, all else again at acceptance. An offer's id is `visitor-offer-<revision>`.
+`isVisitorTradeOffer` tells whose an offer is.
 
 The kernel's `decideVisitorTrade(policy, state, {personaId, spaceId}, action)` returns
 `{ok: true, fact, state}` or `{ok: false, code, reason}`, and `applyVisitorTradeFact(state, fact)`
@@ -66,22 +86,18 @@ replays a `VisitorTradeFact` without policy.
 
 | Action | Fact |
 | --- | --- |
-| `{kind: "trade-offer", to, give, giveQuantity, want, wantQuantity}` | `{action: "trade-offer", personaId, offer}` |
-| `{kind: "trade-accept", tradeId}` | `{action: "trade-accept", personaId, tradeId, receiveObjectId}` |
+| `{kind: "trade-offer", to, give, giveQuantity?, want, wantQuantity?}` | `{action: "trade-offer", personaId, offer}` |
+| `{kind: "trade-accept", tradeId}` | `{action: "trade-accept", personaId, tradeId, receiveObjectId, moves?}` |
 | `{kind: "trade-decline", tradeId}` | `{action: "trade-decline", personaId, tradeId}` |
 | `{kind: "trade-withdraw", tradeId}` | `{action: "trade-withdraw", personaId, tradeId}` |
 
-- `to` is a grower, by the [public handle](../../kernel/docs/visitor-senses.md) the visitor knows it by
-  (its actor id unless the pack hides or groups it), or a persona id. A grower's `want` holder is the first object of that
-  kind, by id, it carries; a visitor's is its plot's. Every party's plot, or the grower, must be in
-  the space where the offerer's plot grows, and the visitor stands there.
-- An actor's `trade.offer` may name `toPersonaId` instead of `toActorId`: both sides are then food or
-  water, and its `want` holder is that visitor's can or basket. The visitor accepts or declines it by the facts above, while the
-  offerer still carries both its holders and is not walking.
-- Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines; acceptance checks
-  both sides again (holders still the parties' and in place, quantity, headroom) and moves both,
-  as two `resource.transferred` reductions, or nothing.
-- A grower answers an offer made to it only with its own `trade.accept` or `trade.decline`, as its
+- `to` is a resident, by the [public handle](../../kernel/docs/visitor-senses.md) the visitor knows it by
+  (its actor id unless the pack hides or groups it), or a persona id. Both stand in one space.
+- With a quantity, `give` and `want` are a kind: the visitor's plot's store of it or, without one, the most
+  of it in their hands; of a resident, the first store it carries. Without a quantity they name a whole
+  thing by the handle the visitor knows it by.
+- Only the offerer withdraws. Only a `toPersonaId` visitor accepts or declines, a resident's offer too.
+- A resident answers an offer made to it only with its own `trade.accept` or `trade.decline`, as its
   [work](work.md#trading) or through its Talk: the world command route refuses `trade.accept`,
   `trade.decline`, `trade.withdraw`, and a `trade.offer` to a visitor. The kernel checks the
   visitor's holders as above, and `trade.settled@1` or `trade.declined@1` then names `offererPersonaId` instead of
@@ -90,14 +106,14 @@ replays a `VisitorTradeFact` without policy.
 | Code | Meaning |
 | --- | --- |
 | `no-trading` | the world has no trading |
-| `no-plot` | the visitor holds no plot, or its can or basket is not in place |
-| `not-here` | the visitor is not where its plot grows |
+| `no-plot` | the visitor has nothing that holds the food or water they would give or take |
+| `not-here` | the visitor is not where the plot they trade from grows |
 | `invalid-quantity` | a quantity is not a whole number of at least one |
-| `unknown-party` | `to` is neither a grower nor a visitor holding a plot there, or the grower carries nothing of that kind |
+| `unknown-party` | `to` is nobody here, or has nothing of that name |
 | `offers-full` | 64 offers are open, or 8 of them are this visitor's (`MAX_VISITOR_OFFERS`) |
 | `unknown-offer` | no open visitor offer has that id |
 | `not-yours` | the visitor may not withdraw or answer that offer, or what a side gives is another's, who has not said they may |
-| `out-of-reach` | the two plots are in different places |
+| `out-of-reach` | the two sides are in different places |
 | `unknown-kind` | the world has no such kind |
 | `too-much` | someone could not carry what they would receive |
 | `short` | a side lacks the quantity, or its goods moved |
