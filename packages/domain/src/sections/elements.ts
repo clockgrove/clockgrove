@@ -107,7 +107,10 @@ function validate(value: WorldElements) {
     const expected = withWaterBodies(value, value.waters).water;
     if (
       new Set(value.waters.map((b) => b.spaceId)).size !== value.waters.length ||
-      JSON.stringify(expected) !== JSON.stringify(value.water)
+      expected.length !== value.water.length ||
+      expected.some(
+        ([space, depth], i) => value.water[i]?.[0] !== space || value.water[i]?.[1] !== depth,
+      )
     )
       throw new DomainValidationError("state.elements.waters", "inconsistent water");
   }
@@ -162,7 +165,10 @@ export const elementsSection: WorldSection<"elements"> = {
     if (!before || event.simulationTime !== before.integratedAt + before.intervalMs)
       throw new DomainValidationError("event.simulationTime", "expected a new exposure");
     const { things, spilled, levels } = event.payload;
-    if (levels?.length !== before.waters?.length)
+    if (
+      (levels !== undefined && !Array.isArray(levels)) ||
+      levels?.length !== before.waters?.length
+    )
       throw new DomainValidationError("event.levels", "expected one reading per water body");
     const next = { ...before, things, spilled, integratedAt: event.simulationTime };
     return {
@@ -170,11 +176,18 @@ export const elementsSection: WorldSection<"elements"> = {
       elements: before.waters
         ? withWaterBodies(
             next,
-            before.waters.map((body, i) => ({
-              ...body,
-              phase: (body.phase + 1) % body.every,
-              level: levels![i]!,
-            })),
+            before.waters.map((body, i) => {
+              const phase = (body.phase + 1) % body.every;
+              const level = levels![i]!;
+              if (
+                !Number.isSafeInteger(level) ||
+                level < 0 ||
+                level >= body.levels.length ||
+                Math.abs(level - body.level) > (phase === 0 ? 1 : 0)
+              )
+                throw new DomainValidationError("event.levels", "invalid water step");
+              return { ...body, phase, level };
+            }),
           )
         : next,
     };

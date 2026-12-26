@@ -83,7 +83,7 @@ order. Replay advances the counters and restores depth from those readings.
 
 A loose wood or wax object rides at the current mark with its contents. Its
 own mass in grams is its cargo allowance. Without a known mass it supports
-only an empty load. Unweighed cargo or unconverted liquid measures sink it.
+only an empty load. Unweighed cargo or unconverted measures sink it.
 Carrying or putting it down changes its height immediately. Existing movement
 and ownership checks still apply. Immersion takes precedence over sunshine.
 Bodies receive no new harm. Above a way's last open mark both faces close

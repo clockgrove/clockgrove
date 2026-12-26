@@ -95,12 +95,14 @@ it("opens the mill sluice and crosses three marks", async () => {
   const elements = initialWorldElements(
     {
       entities: map.entities,
+      game: { fire: true },
       elementClasses: [
         { material: "pine", class: "wood" },
         { material: "linen", class: "cloth" },
       ],
       facts: [
         { subject: "board", fact: "material", value: "pine", status: "confirmed" },
+        { subject: "sack", fact: "heat", value: "burning", status: "confirmed" },
         { subject: "sack", fact: "material", value: "linen", status: "confirmed" },
         { subject: "board", fact: "mass", value: 100, status: "confirmed" },
         { subject: "sack", fact: "mass", value: 101, status: "confirmed" },
@@ -145,9 +147,14 @@ it("opens the mill sluice and crosses three marks", async () => {
     [3, 1, 0, 0],
   ]);
   const first = runChain(start, "one", 1000n).world;
+  expect(
+    full.events.flatMap((e) => (e.type === "elements.changed" ? e.payload.changes : [])),
+  ).toContainEqual({ kind: "put-out", objectId: "sack", by: "water" });
+  expect(first.state.elements?.things.sack?.wetness).toBe("soaked");
   const second = runChain(first, "two", 2000n).world;
   const third = runChain(second, "three", 3000n).world;
   expect([first, second, third].map((w) => height(w.state))).toEqual([1, 2, 3]);
+  expect(third.state.elements?.things.board?.wetness).toBe("dry");
   expect(held(second.state)).toEqual([false, false]);
   expect(held(third.state)).toEqual([true, true]);
   const shut = decideFastening(map, { state: third.state, possessions: [] }, visitor, {
@@ -184,6 +191,20 @@ it("opens the mill sluice and crosses three marks", async () => {
     ),
   });
   expect(height(loaded)).toBeUndefined();
+  expect(
+    height(
+      createWorldState({
+        ...loaded,
+        elements: {
+          ...loaded.elements!,
+          masses: [
+            ["board", 101],
+            ["sack", 101],
+          ],
+        },
+      }),
+    ),
+  ).toBe(3);
   const picked = decideVisitorMobility(map, { state: third.state, possessions: [] }, visitor, {
     kind: "pickup",
     objectId: board,
