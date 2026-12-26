@@ -23,6 +23,7 @@ export const undoingGuestFamily: GuestFamily<"undoing"> = {
   },
   commons: {
     order: 90,
+    playTool: "play_undo",
     actions: {
       undo: { fields: [] },
       "undo-agree": { fields: ["undoId"] },

@@ -28,13 +28,17 @@ const fields = [...new Set([...needed, ...optional])];
 
 type Args = Record<string, unknown> & { token?: string; kind?: string; ticket?: string };
 
-/** What all these acts are for, as one sentence. */
-export const COMMONS = `Change the town's commons:${families.map(({ description }) => description).join("")}.`;
+/** What the acts of these families are for, as one sentence. */
+const toldOf = (told: typeof families) =>
+  `Change the town's commons:${told.map(({ description }) => description).join("")}.`;
+/** The families whose acts `play_act` takes. */
+const played = families.filter(({ playTool }) => playTool === undefined);
+export const COMMONS = toldOf(played);
 
 defineSharedTool<Args>({
   name: "shared_commons",
   commands: ["visitor.commons"],
-  description: `${COMMONS}${after}`,
+  description: `${toldOf(families)}${after}`,
   properties: {
     token: text,
     kind: kind(...actions.keys()),
@@ -75,9 +79,11 @@ defineSharedTool<Args>({
   },
 });
 
-for (const [act, { fields, optional = [], played }] of actions)
-  definePlayedAct(played?.kind ?? act, {
-    ...(played && { description: played.description }),
+for (const [act, { fields, optional = [], played: as }] of played.flatMap(({ actions }) =>
+  Object.entries(actions),
+))
+  definePlayedAct(as?.kind ?? act, {
+    ...(as && { description: as.description }),
     properties: {
       ...Object.fromEntries([...fields, ...optional].map((field) => [field, schemas.get(field)!])),
       ticket,

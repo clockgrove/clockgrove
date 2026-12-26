@@ -507,6 +507,15 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_is_everyones(text,text) FROM PUBLIC;
 
+-- Whether an act can be taken back in this world: what `take_back` refuses for everyone alike.
+CREATE FUNCTION clockgrove.may_undo(tl text, running boolean) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (SELECT FROM clockgrove.undo_lines l WHERE (l.tenant_id, l.timeline_id) = (clockgrove.runtime_tenant_id(), tl))
+     AND NOT (running AND clockgrove.undo_is_everyones(clockgrove.runtime_tenant_id(), tl))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.may_undo(text,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.may_undo(text,boolean) TO clockgrove_runtime;
+
 -- Restores the world of the open command to just before its caller's last act, or says why not:
 -- `refused` is a code, and `waiting` names the players who have yet to agree. The caller then writes
 -- the undo as an event. `p_action` is the act's: undo, undo-agree or undo-decline; `p_running`, whether

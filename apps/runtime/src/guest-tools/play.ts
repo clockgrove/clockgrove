@@ -23,8 +23,6 @@ const WORLD_ROUTE = "/v1/runtime/visitors/world";
 const uuid = { type: "string", pattern: "^[0-9a-f-]{36}$" } as const;
 /** How much of the past a recap tells: enough to pick up a scene, in one short answer. */
 const RECAP_ITEMS = 20;
-/** No world takes an act back yet. */
-const UNDO = false;
 
 const CATCHING_UP = "world_catching_up";
 /** What stands in for what could not be read, when the world gave no refusal. */
@@ -78,7 +76,7 @@ async function tell(
       ? []
       : await openActs(shared, token, scope, world, fresh ? seen : undefined);
     const { actions: _actions, ...look } = seen ?? {};
-    return { ...told, ...(seen && { look }), time: world.time, may: { act, undo: UNDO } };
+    return { ...told, ...(seen && { look }), time: world.time, may: { act, undo: world.undo } };
   } catch (error) {
     // Any failure at all: an act already done must never read as a call that failed.
     return { unobserved: shared.refusalOf(error) ?? UNOBSERVED, ...told };
@@ -339,13 +337,19 @@ definePlayTool({
 
 definePlayTool({
   name: "play_undo",
+  keyed: true,
+  commands: ["visitor.commons"],
   description:
-    "Take back the player's last act, where the world allows it: `may.undo` in every answer says whether it does. Elsewhere the outcome is refused, with the reason to tell the player.",
-  properties: { token: text },
-  async run({ scopeOf }, { token }) {
-    await scopeOf(token!);
-    const reason = "What is done in this world stays done.";
-    return { outcome: { status: "refused", code: "undo-not-allowed", reason } };
+    "Take back the player's last act, where `may.undo` is true: the world goes back to just before it, for everyone in it. Do it only when the player asks. If others have acted since, the outcome is refused as `agreement-needed`, and each of them must agree first: `waiting` names who has yet to. Until then every look shows it as `undo`, with its undoId, who asks (`askedBy`) and whether this player's word is needed (`needsYou`). Ask that player, then pass the undoId with answer `agree` or `decline`; the last yes takes the act back, and one no ends the question. `undone` in the outcome says how many acts went.",
+  properties: { token: text, undoId: text, answer: kind("agree", "decline") },
+  optional: ["undoId", "answer"],
+  run(shared, { token, undoId, answer }, context) {
+    if ((undoId === undefined) !== (answer === undefined))
+      throw refuse(
+        "Pass undoId and answer together, or neither to take back the player's own act.",
+      );
+    const act = answer === undefined ? { kind: "undo" } : { kind: `undo-${answer}`, undoId };
+    return sharedRun("shared_commons")(shared, { ...act, token }, context);
   },
 });
 

@@ -6,7 +6,8 @@ there on a new line of its history. The journal is never rewritten: what was tak
 out of play. A town has no undo.
 
 The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
-`{ kind: "undo-decline", undoId }`. Guests send it with [`shared_commons`](mcp/guest-shared-play.md).
+`{ kind: "undo-decline", undoId }`. Guests send it with
+[`play_undo`](mcp/guest-play.md#taking-back-an-act).
 
 [word-budget]: # (88)
 

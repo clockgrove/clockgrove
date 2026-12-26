@@ -115,17 +115,22 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await score()).toBe(1);
 
         // Where anyone may come in, an act is taken back while time stands still, and not once it runs.
+        const may = async ({ token }: { token: string }) =>
+          (await call("play_look", { token })).value.may.undo;
         const still = await start("anyone");
+        expect(await may(still)).toBe(true);
         await say(still, "Hello?");
         expect(await undo(still)).toMatchObject({ status: "committed" });
         // Its owner starts the town's clock, which a private world then follows.
         const { token } = (await call("shared_join")).value;
         const townsman = { token, personaId: "" };
         await say(townsman, "Good day.");
+        expect(await may(townsman)).toBe(false);
         expect(await undo(townsman)).toMatchObject({ status: "refused", code: "not-private" });
         const { principalId, credential } = world.owner;
         await command(world.scope, { token: credential, personaId: principalId }, "ResumeWorld");
         const goesOn = await start("anyone");
+        expect(await may(goesOn)).toBe(false);
         await say(goesOn, "Hello?");
         expect(await undo(goesOn)).toMatchObject({
           status: "refused",
@@ -133,6 +138,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
           reason: expect.stringContaining("Time here runs on its own"),
         });
         const invited = await start();
+        expect(await may(invited)).toBe(true);
         await say(invited, "Hello?");
         expect(await undo(invited)).toMatchObject({ status: "committed" });
         // What waits behind an act taken back is never done, and the player is free at once.
