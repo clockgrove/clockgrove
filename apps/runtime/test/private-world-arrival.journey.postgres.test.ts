@@ -26,13 +26,21 @@ it("lives through a private world's rest before anything is read there", async (
     }
     const { scope, post, act } = await startPrivateWorld(town);
     await act("visitor.join", {}, PERSON);
+    // Drain any alarm in flight and deliver alarms ourselves, independently of workerd's speed.
+    const control = await town.request("/autonomous/configure", {
+      scope,
+      wallTime: "",
+      commandLimit: 4,
+      schedule: false,
+    });
+    expect(control.status).toBe(200);
     const simulated = async () =>
       Number(
         await town.sql(
           `SELECT simulation_time FROM clockgrove.partition_states WHERE world_id = '${scope.worldId}'`,
         ),
       );
-    for (const path of ["visitors/look", "visitors/map"]) {
+    for (const path of ["visitors/look", "visitors/map", "visitors/context"]) {
       // Nobody has been there for an hour, so the alarm that falls due next rests.
       await town.sql(
         `SET session_replication_role = replica;
@@ -42,15 +50,20 @@ it("lives through a private world's rest before anything is read there", async (
       );
       const before = await simulated();
       await town.clock.advance(RESTED_MS);
+      // The first alarm notices the rest. On subsequent returns the read beats that alarm.
+      if (path === "visitors/look")
+        expect((await town.request("/advance-clock", scope)).status).toBe(200);
       expect(await simulated()).toBe(before);
+      const pending: unknown[] = [];
       const read = async () => {
         const { status, body } = await post(path, {}, PERSON);
         // With more due than one call may do, it says so rather than answer from the world as it was.
-        if (status !== 200)
-          expect({ status, body }).toEqual({ status: 503, body: { error: "world_catching_up" } });
+        if (status !== 200) pending.push({ status, body });
         return status;
       };
       await expect.poll(read, { timeout: 30_000 }).toBe(200);
+      for (const reply of pending)
+        expect(reply).toEqual({ status: 503, body: { error: "world_catching_up" } });
       expect(await simulated(), path).toBeGreaterThanOrEqual(before + RESTED_MS - 60_000);
     }
   });
