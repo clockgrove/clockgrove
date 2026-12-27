@@ -39,7 +39,12 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, offer = false, borrowed = false, harmSteps?: { blow: number }) {
+function session(
+  harm = true,
+  offer = false,
+  borrowed = false,
+  { tired = false, harmSteps }: { tired?: boolean; harmSteps?: { blow: number } } = {},
+) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
@@ -106,11 +111,13 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
     }),
     visitors: start.visitors!.map((b) => ({
       ...b,
+      ...(tired && b.personaId === "pat" && { tiredUntil: 20000n as typeof state.simulationTime }),
       ...(b.personaId === "doc" && { knowHow: ["aid"] }),
       ...(offer && b.personaId === "pat" && { needs: { ...b.needs!, health: 0 } }),
     })),
   });
   const installed = {
+    ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
     ...(harmSteps && { playerNeeds: { ...policy.playerNeeds, harmSteps } }),
     ...(offer && {
@@ -473,10 +480,20 @@ it("ends the offers of a player who dies", async () => {
   expect(offers()).toEqual([]);
 });
 
+it("relieves one work interval for eating food without losing elapsed rest", async () => {
+  const { body, run, advance } = session(true, false, false, { tired: true });
+  await advance(1333n);
+  expect((await run("pat", { kind: "eat", objectId: "water" })).status).toBe("refused");
+  await run("pat", { kind: "drink", objectId: "water" });
+  expect(body().tiredUntil).toBe(20000n);
+  expect((await run("pat", { kind: "eat", objectId: "food" })).status).toBe("committed");
+  expect(body().tiredUntil).toBe(10000n);
+});
+
 it("journals only the caller's current harm choice and replays repeated withdrawal", async () => {
   const action = { kind: "harm-agreement", choice: "including-away" };
   expect((await session().run("pat", action)).refusal?.code).toBe("no-harm");
-  const { run, body } = session(true, false, false, { blow: 1500 });
+  const { run, body } = session(true, false, false, { harmSteps: { blow: 1500 } });
   const accepted = await run("pat", action);
   const event = accepted.events[0]!;
   const terms = "e321dbc7af5cdaaedc714b1975b39fdb68557de51e505e6356810c42fab94e19";
