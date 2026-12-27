@@ -98,12 +98,18 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
 /** What a visitor's rules know of the world: what burns, and what this visitor alone found and used. */
 // package-export
 export function sensesOf(
-  visitors: Pick<WorldVisitors, "body" | "burning">,
+  visitors: Pick<WorldVisitors, "body" | "burning"> & Partial<Pick<WorldVisitors, "heldBy">>,
   visitor: VisitorIdentity | undefined,
 ): VisitorSenses {
   const body = visitor && visitors.body(visitor);
   if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
+  // In the light a group looks alike, but its holder can still tell a known gift apart.
+  const held = body?.discoveries.length
+    ? new Set(visitors.heldBy?.([body.personaId]).map((p) => p.objectId))
+    : undefined;
+  const shown = held && body?.discoveries.filter((id) => held.has(id));
   return {
+    ...(shown?.length && { shown }),
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
       kind: "discovered",

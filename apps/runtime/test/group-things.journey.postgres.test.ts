@@ -11,8 +11,15 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   const axe = "beacon.axe-01";
   const { call } = await (await guestWorlds(onTestFinished))("friends", true, undefined, {
     time: "play",
-    policy: ({ entities }) => ({
-      entities: entities.map((t) => (t.id === axe ? { ...t, discoverBy: "touch" } : t)),
+    policy: ({ entities, spaces }) => ({
+      spaces: spaces.map((s) =>
+        s.id === "beacon.hall"
+          ? { ...s, dark: true, exits: s.exits.map((exit) => ({ ...exit, lit: true })) }
+          : s,
+      ),
+      entities: entities.map((t) =>
+        t.id === axe ? { ...t, discoverBy: "touch", light: true } : t,
+      ),
     }),
   });
   const a = (await call("start_world", { entry: "invited" })).value;
@@ -36,6 +43,8 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
     expect((await run(p, "play_undo")).outcome).toMatchObject({ status: "committed" });
   await act(a, { kind: "touch" });
   expect((await carry(a, "pickup")).inventory).toEqual([handle]);
+  expect((await look(b)).people[0]).not.toHaveProperty("carrying");
+  await act(a, { kind: "light", target: handle });
   expect((await look(b)).people).toContainEqual(
     expect.objectContaining({ id: a.personaId, carrying: [{ id: handle, name: "Axe" }] }),
   );
