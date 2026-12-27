@@ -16,13 +16,17 @@ export function exposed(entity: WorldEntity) {
 /** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
 // package-export
 export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSenses) {
-  if (typeof state === "function")
-    return senses.burning.flatMap((id) => {
+  if (typeof state === "function") {
+    const sources = new Set<string>(senses.burning);
+    for (const { id } of state.elements?.fuels ?? [])
+      if (state.elements?.things[id]?.heat === "burning") sources.add(id);
+    return [...sources].flatMap((id) => {
       const entity = state(id);
       // Physical settlement shares the pre-act flame ids across both versions.
       // A process can spend the last fuel without moving the light.
-      return entity?.burning && exposed(entity) ? [entity.spaceId] : [];
+      return entity && (entity.burning || state.elements?.things[id]?.heat === "burning") && exposed(entity) ? [entity.spaceId] : [];
     });
+  }
   const burning = new Set<string>();
   for (const id of senses.burning) {
     visit();

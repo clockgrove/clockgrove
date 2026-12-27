@@ -20,6 +20,7 @@ import {
   type HeardSound,
   type MobilityState,
   replayVisitorSense,
+  residentUses,
   type SoundHearing,
   standingSoundChanges,
   standingSoundHeard,
@@ -224,7 +225,7 @@ function settle(input: Settlement | PhysicalSettlement) {
       { before, after, ...residentListeners(input, after, resident) },
     )) {
       const { exit, distanceM } =
-        standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
+        standingSoundHeard(policy, hearing.soundId, hearing.spaceId, hearing.kind === "sound-stopped" ? before : after) ?? {};
       append(VISITOR_HEARING, {
         ...hearing,
         ...recipients.get(hearing.personaId)!,
@@ -267,7 +268,7 @@ function residentListeners(
         .filter((id) => {
           if (!declared.has(id) || !listens(id)) return false;
           const entity = typeof after === "function" ? after(id) : findEntity(after.entities, id);
-          return entity && entityIsActive(entity);
+          return entity && entityIsActive(entity) && residentUses(input.policy, entity, "hearing");
         })
         .sort();
       if (!observers.length) return;

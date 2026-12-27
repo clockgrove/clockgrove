@@ -32,7 +32,7 @@ export function recordFact(
     perceive = false,
     acts,
     ...record
-  }: Pick<ControlRecord, "holding" | "randomState" | "receipt"> & {
+  }: Pick<ControlRecord, "holding" | "randomState" | "receipt" | "settlement"> & {
     readonly perceive?: boolean;
     readonly acts?: RecordedActs;
   } = {},

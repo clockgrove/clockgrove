@@ -52,6 +52,10 @@ Any flame in a room listed in
 causing command ID. The result gives one fact per change and listener in policy then
 persona order. The command owner must journal these facts and deliver only each
 listener's own text. Walking into range alone does not change the sound.
+Compare a moving source at the listener’s final position in both ranges. A stop uses
+the last audible bearing, a return the new one. A broken, consumed, dead or absent
+source is silent. Exposed material fires count alongside lamps, including during
+contact, pouring and timed spread.
 
 ## What is in view
 
