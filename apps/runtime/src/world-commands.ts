@@ -117,7 +117,6 @@ import {
   executeWorldKernel,
   indexVisitorMap,
   isCharacterCommand,
-  lookAsVisitor,
   returnBody,
   STANCE_ANSWER,
   sensesOf,
@@ -202,6 +201,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { livingLook } from "./visitor-look.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
   glancedThings,
@@ -1264,14 +1264,9 @@ export class PostgreSqlCommandOwner {
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
-    const view = lookAsVisitor(
-      sight.policy,
-      sight.anchor,
-      world,
-      sight.possessions,
-      sight.observer,
-    );
-    if (!view.ok) return view;
+    const scene = livingLook(world, sight);
+    if (!scene.ok) return scene;
+    const { view, light, shown } = scene;
     const fields = await lookFields({
       client: this.client,
       authorization,
@@ -1282,11 +1277,12 @@ export class PostgreSqlCommandOwner {
       sight,
       person: publicVisitor,
       view,
+      shown,
       guest: isWorldGuest(context),
       watching,
       clockPolicy: state.clockPolicy,
     });
-    return { ...view, ...fields };
+    return { ...view, light, ...fields };
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {

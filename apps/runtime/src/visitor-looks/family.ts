@@ -27,7 +27,10 @@ export interface LookFields {}
 // biome-ignore lint/suspicious/noEmptyInterface: each family's file adds its reads
 export interface LookReads {}
 
-type View = ReturnType<typeof lookAsVisitor>;
+type Scene = Extract<ReturnType<typeof import("../visitor-look.js").livingLook>, { ok: true }>;
+type View =
+  | Exclude<ReturnType<typeof lookAsVisitor>, { ok: true }>
+  | (Scene["view"] & { readonly light?: Scene["light"] });
 
 export type VisitorLook = View & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
@@ -81,6 +84,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
+  readonly shown: Scene["shown"];
   readonly view: Extract<View, { ok: true }>;
   /** The looker is a guest of the world's shared space. */
   readonly guest: boolean;

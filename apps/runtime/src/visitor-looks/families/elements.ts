@@ -1,14 +1,16 @@
 import type { ThingElements } from "@clockgrove/domain";
 import {
   elementImpressions,
+  playerCondition,
   visitorBodySenses,
   visitorDark,
   visitorHandle,
-  visitorInView,
-  visitorItem,
+  visitorInventory,
   visitorItemById,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { installedPerceptionPolicy } from "../../scene-perceptions.js";
+import { behaviorPolicy } from "../../visitor-plot.js";
 import { actsOf, type LookFamily } from "../family.js";
 
 type Reading = Pick<ThingElements, "heat" | "wetness" | "ash" | "holds" | "amount"> & {
@@ -21,6 +23,7 @@ declare module "../family.js" {
   interface LookFields {
     readonly waterLevels: readonly import("@clockgrove/contracts").WaterReading[];
     readonly elementCues: readonly import("@clockgrove/contracts").ElementCue[];
+    readonly self: { wetness: number; warm: boolean; cold: boolean };
     readonly elements: readonly Reading[];
   }
 }
@@ -31,10 +34,28 @@ export const elementsLookFamily: LookFamily<"elements"> = {
   looks: [
     {
       order: 71,
-      show({ state, view, resources, visitor, sight: { policy, possessions, observer } }) {
-        if (!state.elements) return {};
-        const dark = visitorDark(policy, view.spaceId, state, observer.senses);
+      show({
+        state,
+        view,
+        shown,
+        authorization,
+        resources,
+        visitor,
+        sight: { policy, possessions, observer },
+      }) {
         const senses = visitorBodySenses(policy);
+        const touch = senses.includes("touch");
+        const who = { ...visitor, principalId: authorization.principalId };
+        const needs = touch && state.visitors?.length && visitorsOf(state).body(who)?.needs;
+        const behavior = needs && behaviorPolicy(resources);
+        const condition = behavior && playerCondition(state, behavior, who);
+        const self =
+          needs && condition
+            ? { self: { wetness: needs.wetness, warm: condition.warm, cold: condition.cold } }
+            : {};
+        if (!state.elements) return self;
+        const dark = visitorDark(policy, view.spaceId, state, observer.senses);
+
         const observerId = `scene:${visitor.personaId}`;
         const impression = elementImpressions(state, installedPerceptionPolicy(resources), [], {
           map: policy,
@@ -44,30 +65,31 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           senses,
         }).get(observerId);
         const ambient = {
+          ...self,
           ...(impression?.cues.length && { elementCues: impression.cues }),
           ...(impression?.waterLevels.length && { waterLevels: impression.waterLevels }),
         };
-        if (dark || !senses.includes("sight")) return ambient;
+        const visible = !dark && senses.includes("sight");
+        const held = new Set<string>(visitorInventory(possessions, observer.personaId));
         const elements: Reading[] = [];
-        for (const [id, { held, loose }] of visitorInView(
-          policy,
-          { state, possessions },
-          observer,
-          view.spaceId,
-        ) ?? []) {
+        for (const [id, thing] of shown) {
+          if (!visible && !(touch && held.has(id))) continue;
           const reading = state.elements.things[id];
-          if (policy.secretElements?.has(id) || !reading || (!held && !loose)) continue;
           const item = visitorItemById(policy, id);
-          if (!item) continue;
-          const shown = visitorItem(policy, observer, item, true);
-          if (!shown || shown.id !== visitorHandle(policy, item)) continue;
+          if (
+            !reading ||
+            !item ||
+            policy.secretElements?.has(id) ||
+            thing.id !== visitorHandle(policy, item)
+          )
+            continue;
           const { heat, wetness, ash, holds, amount } = reading;
           elements.push({
-            id: shown.id,
+            id: thing.id,
             heat,
             wetness,
-            ...(ash && { ash }),
-            ...(holds && { holds, amount: amount! }),
+            ...(visible && ash && { ash }),
+            ...(visible && holds && { holds, amount: amount! }),
           });
         }
         return elements.length ? { ...ambient, elements } : ambient;
