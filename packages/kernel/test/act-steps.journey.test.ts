@@ -576,7 +576,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
     const again = live.fork();
     let { schedules } = start;
     let { randomState } = start.template;
-    const looks = { nothing: 0, something: 0, walking: 0 };
+    const looks = { nothing: 0, something: 0, walking: 0, indexed: 0 };
     while (live.current.simulationTime < 14_000n) {
       const world = {
         template: { ...start.template, randomState },
@@ -601,7 +601,14 @@ it("a look for due work reads only what time changes, and finds what the whole w
       const quiet = look.result.events.every((event) => event.type === "time.advanced");
       looks[quiet ? "nothing" : "something"] += 1;
       const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
-      for (const id of actors) expect(access!.reads).toContainEqual(["thing", id]);
+      if (name === "lives" && look.result.schedules === world.schedules) {
+        looks.indexed++;
+        expect(look.result.scheduleMutations).toEqual([]);
+        expect(world.schedules.every((item) => item.dueAt > look.result.state.simulationTime)).toBe(
+          true,
+        );
+        expect(access!.reads).toEqual([["world", "header"]]);
+      } else for (const id of actors) expect(access!.reads).toContainEqual(["thing", id]);
       if (quiet && walking) looks.walking += 1;
       for (const event of look.result.events) {
         const { materialized } = again.steps();
@@ -614,6 +621,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
     if (name === "water") expect(looks.nothing).toBe(0);
     else expect(looks.nothing, name).toBeGreaterThan(10);
     expect(looks.something, name).toBeGreaterThan(5);
+    if (name === "lives") expect(looks.indexed).toBeGreaterThan(0);
     if (name === "walks") expect(looks.walking).toBeGreaterThan(10);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   }
