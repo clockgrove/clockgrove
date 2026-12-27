@@ -10,6 +10,7 @@ import {
   type HoldingPiece,
   handCrossing,
   handIn,
+  MAX_HELD_DECKS,
   MAX_HOLDING_PIECES,
   type OpenGame,
   type PrivateHoldings,
@@ -17,6 +18,7 @@ import {
   samePerson,
 } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
+import { characterSeat } from "../game-turns.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -52,7 +54,12 @@ function groups(
     .filter(({ game }) => game === declaration.game)
     .map(({ gameId, players }) => ({
       gameId,
-      people: players.filter(({ status }) => status === "playing"),
+      people: players.filter(
+        (player) =>
+          player.status === "playing" &&
+          (samePerson(player, characterSeat(player.personaId)) ||
+            visitors.some((one) => samePerson(one, player))),
+      ),
     }));
 }
 
@@ -68,7 +75,12 @@ export function settleHoldings(
   {
     visitors,
     games,
-  }: { readonly visitors: readonly GamePerson[]; readonly games: GamesState | undefined },
+    arrivedHands,
+  }: {
+    readonly visitors: readonly GamePerson[];
+    readonly games: GamesState | undefined;
+    readonly arrivedHands?: ReadonlySet<string> | undefined;
+  },
   shuffle: (stream: string, pieces: readonly string[]) => readonly string[],
 ): { readonly held: PrivateHoldings | undefined; readonly facts: readonly HoldingFact[] } {
   const facts: HoldingFact[] = [];
@@ -86,21 +98,25 @@ export function settleHoldings(
   );
   for (const { holding, gameId, hands } of before ?? []) {
     const of = { holding, ...(gameId !== undefined && { gameId }) };
-    const people =
-      wanted.find((one) => one.of.holding === holding && one.of.gameId === gameId)?.people ?? [];
-    const gone = hands.filter(
-      (hand) =>
-        !hand.away &&
-        !(hand.travelling && visitors.some((one) => samePerson(one, hand))) &&
-        !people.some((one) => samePerson(one, hand)),
+    const group = wanted.find((one) => one.of.holding === holding && one.of.gameId === gameId);
+    const people = group?.people ?? [];
+    const gone = hands.filter((hand) =>
+      hand.away
+        ? !group && hand.away.crossing === "keep" && arrivedHands?.has(hand.away.departure)
+        : !(hand.travelling && visitors.some((one) => samePerson(one, hand))) &&
+          !people.some((one) => samePerson(one, hand)),
     );
     if (gone.length === hands.length) record({ action: "cleared", ...of });
-    else for (const hand of gone) record({ action: "returned", ...of, by: personOf(hand) });
+    else
+      for (const hand of gone)
+        record({ action: hand.away ? "released" : "returned", ...of, by: personOf(hand) });
   }
   for (const { declaration, of, people } of wanted)
     for (const one of people) {
       const deck = deckOf(held, of.holding, of.gameId);
       if (deck?.hands.some((hand) => samePerson(hand, one))) continue;
+      // Foreign game decks and unanswered departures can occupy local deck slots.
+      if (!deck && (held?.length ?? 0) >= MAX_HELD_DECKS) break;
       const { stream, pieces, deal } = declaration;
       const pile =
         deck?.pile ??

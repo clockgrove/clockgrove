@@ -23,20 +23,40 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       false,
       async (source) => {
         const path = "policies/visitors.json";
-        const holdings = ["keep", "return", "carry"].map((crossing) => ({
-          id: crossing,
-          crossing,
+        const holdings = ["keep", "return", "carry", "game-keep", "game-carry"].map((id) => ({
+          id,
+          crossing: id.replace("game-", ""),
+          ...(id.startsWith("game-") && { game: "moot" }),
           stream: source.manifest.randomStreams[0].name,
           outside: "nothing",
           deal: 1,
           pieces: ["red", "blue", "gold"].map((color) => ({
-            id: `secret-${crossing}-${color}`,
+            id: `secret-${id}-${color}`,
             name: color,
           })),
         }));
         const bytes = encodeResource({
           ...(decodeResource(source.resources[path]!, path) as object),
           holdings,
+          games: [
+            {
+              id: "moot",
+              name: "Moot",
+              about: "Meet here.",
+              players: { min: 2, max: 2 },
+              start: { on: "players" },
+              endings: [
+                {
+                  id: "late",
+                  name: "Late",
+                  how: "Wait.",
+                  says: "Time is up.",
+                  when: { is: "elapsed", ms: 1000000000 },
+                  result: "win",
+                },
+              ],
+            },
+          ],
         });
         source.resources[path] = bytes;
         source.manifest.policies.find((entry: { path: string }) => entry.path === path).sha256 =
@@ -84,7 +104,8 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       {
         holdingId: "keep",
         disposition: "keep",
-        notice: "If you cross to another place, your hand will stay here until you return.",
+        notice:
+          "If you cross to another place, your hand stays here until you return or leave the world.",
         private: true,
       },
       {
@@ -125,11 +146,12 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) SELECT tenant_id,'bo' FROM clockgrove.worlds;
         INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
         SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','bo-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader' AND space_id!='beacon.store'`);
-      const joined = await submit("bo-joined", undefined, null, {
+      const bo = {
         principalId: decodeOpaqueId("bo", "PrincipalId"),
         worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
         personaId: decodeOpaqueId("bo-persona", "WorldPersonaId"),
-      });
+      };
+      const joined = await submit("bo-joined", undefined, null, bo);
       expect(joined.value).not.toHaveProperty("refusal");
       const pending = (await read()).held!;
       for (const deck of pending) {
@@ -149,6 +171,7 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       const partitionId = await sql(
         "SELECT partition_id FROM clockgrove.partition_states WHERE space_id='beacon.store'",
       );
+      const belowRoute = { ...provisioned.partition.route };
       Object.assign(provisioned.partition.route, {
         partitionId,
         spaceId: "beacon.store",
@@ -170,6 +193,53 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
           "SELECT count(*) FROM clockgrove.events WHERE event_type='visitor.holding' AND payload->>'action'='released' AND payload->>'holding'='return'",
         ),
       ).toBe("1");
+      const aboveRoute = { ...provisioned.partition.route };
+      Object.assign(provisioned.partition.route, belowRoute);
+      const act = async (key: string, who: typeof identity, action: object | string) => {
+        const result = await submit(
+          key,
+          typeof action === "string" ? action : { action },
+          (await read()).revision,
+          who,
+          typeof action === "string" ? undefined : "visitor.commons",
+        );
+        expect(result.value, key).not.toHaveProperty("refusal");
+      };
+      await act("bo-gallery", bo, "north");
+      const gameId = "game-1";
+      await act("start", identity, { kind: "game-start", game: "moot" });
+      await act("invite", identity, { kind: "game-invite", gameId, personaId: bo.personaId });
+      await act("join-game", bo, { kind: "game-join", gameId });
+      const playing = (await read()).held!;
+      const gamePieces = hand(playing, "game-carry").pieces;
+      await move("away", "up");
+      await deliver();
+      expect(hand((await read("above")).held!, "game-carry").pieces).toEqual(gamePieces);
+      await act("agree", bo, { kind: "game-agree", gameId });
+      const away = (await read()).held!;
+      expect(
+        away.find((deck) => deck.holding === "game-carry")?.hands.map((one) => one.principalId),
+      ).toEqual(["bo"]);
+      expect(hand(away, "game-keep").away?.crossing).toBe("keep");
+      await act("stop", bo, { kind: "game-give-up", gameId });
+      expect((await read()).held!.filter((deck) => deck.gameId)).toEqual([]);
+      Object.assign(provisioned.partition.route, aboveRoute);
+      const left = await submit(
+        "leave",
+        {},
+        (await read("above")).revision,
+        above,
+        "visitor.leave",
+        undefined,
+        undefined,
+        decodeOpaqueId("beacon.tower", "SpaceId"),
+      );
+      expect(left.value).not.toHaveProperty("refusal");
+      Object.assign(provisioned.partition.route, belowRoute);
+      await act("bo-back", bo, "south");
+      const remaining = (await read()).held!.find((deck) => deck.holding === "keep")!;
+      expect(remaining.hands.map((one) => one.principalId)).toEqual(["bo"]);
+      expect(remaining.pile.at(-1)).toBe(hand(initial, "keep").pieces[0]);
       // Recovery reads the private facts too, unlike a visitor's public event range.
       const { records, replay } = placeOwners(
         client,

@@ -67,7 +67,7 @@ export function crossingHands(
         payload: { departureEventId: string };
       }
     ).payload.departureEventId;
-  // The game may have ended while a kept hand waited here. It still belongs to its holder.
+  // Carried hands and compensation can arrive without a local seat.
   const beyondTable = (gameId: string | undefined, who: GamePerson) =>
     gameId &&
     !games?.open.some(
@@ -82,7 +82,11 @@ export function crossingHands(
     for (const hand of hands) {
       const by = personOf(hand);
       if (hand.away) {
-        if (hand.away.crossing !== "keep" && locked.arrivedHands?.has(hand.away.departure)) {
+        const confirmed = locked.arrivedHands?.has(hand.away.departure);
+        if (
+          confirmed &&
+          (hand.away.crossing !== "keep" || locked.departedHolders?.has(by.principalId))
+        ) {
           record({ ...deck, action: "released", by });
         } else if (returned === hand.away.departure || hand.away.crossing === "keep") {
           const player = present.find((person) => person.principalId === by.principalId);
@@ -92,7 +96,7 @@ export function crossingHands(
               action: "restored",
               by,
               to: personOf(player),
-              ...beyondTable(gameId, player),
+              ...(returned === hand.away.departure && beyondTable(gameId, player)),
             });
         }
       } else if (leaving && party.some((one) => samePerson(one, hand))) {

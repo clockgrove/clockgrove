@@ -31,9 +31,12 @@ export interface HoldingDeclaration {
 
 /** The same private warning accompanies a deal and the holder's later looks. */
 export function handCrossing(declared: readonly HoldingDeclaration[] | undefined, holding: string) {
-  const disposition = declared?.find((one) => one.id === holding)?.crossing ?? "return";
+  const rule = declared?.find((one) => one.id === holding);
+  const disposition = rule?.crossing ?? "return";
   const notice = {
-    keep: "If you cross to another place, your hand will stay here until you return.",
+    keep: rule?.game
+      ? "If you cross to another place, your hand stays here until you return, leave the world or the game ends."
+      : "If you cross to another place, your hand stays here until you return or leave the world.",
     return: "If you cross to another place, your hand will go back to the deck.",
     carry: "If you cross to another place, your hand will come with you.",
   }[disposition];
@@ -314,12 +317,11 @@ export function applyHoldingFact(
         ),
       });
     }
-    if (away.crossing === "keep") return refuse("kept for return");
     const hands = at.hands.filter((one) => one !== hand);
     if (!hands.length) return others.length ? others : undefined;
     return changed({
       hands,
-      pile: away.crossing === "return" ? [...at.pile, ...hand.pieces] : at.pile,
+      pile: away.crossing === "carry" ? at.pile : [...at.pile, ...hand.pieces],
     });
   }
   const from = handIn(at, fact.by);

@@ -25,6 +25,7 @@ export function dealHands(
   games: WorldState["games"],
   explore?: LockedPartitionState["exploreOutcome"],
   crossing?: { locked: LockedPartitionState; events: readonly JournalEventDraft[] },
+  arrivedHands = crossing?.locked.arrivedHands,
 ): Dealt {
   let { randomState } = before;
   const shuffle = (stream: string, pieces: readonly string[]) => {
@@ -53,7 +54,7 @@ export function dealHands(
   const { held, facts } = settleHoldings(
     declared,
     start.held,
-    { visitors: present, games },
+    { visitors: present, games, arrivedHands },
     shuffle,
   );
   return { held, facts: [...before.facts, ...start.facts, ...facts], randomState };
@@ -104,6 +105,7 @@ export function withHoldings(
     left.games,
     locked.exploreOutcome,
     dealt ? undefined : { locked, events },
+    locked.arrivedHands,
   );
   if (!facts.length) return act;
   const time = events.at(-1)!.simulationTime as SimTimeMs;

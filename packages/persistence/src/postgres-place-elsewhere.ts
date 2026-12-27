@@ -114,16 +114,42 @@ export async function arrivedHands(
   held: LockedPartitionState["document"]["state"]["privateHoldings"],
 ) {
   const pending = held?.flatMap((deck) =>
-    deck.hands.flatMap(({ away }) => (away && away.crossing !== "keep" ? [away.departure] : [])),
+    deck.hands.flatMap(({ away, principalId }) =>
+      away
+        ? [{ departure: away.departure, keeper: away.crossing === "keep" ? principalId : null }]
+        : [],
+    ),
   );
   if (!pending?.length) return {};
   const { rows } = await client.query(
-    `SELECT causation_id FROM clockgrove.events
-      WHERE (tenant_id, world_id, timeline_id) = ($1,$2,$3)
-        AND causation_id = ANY($4::text[]) AND event_type = 'place.arrived'`,
-    [tenantId, worldId, timelineId, [...new Set(pending)]],
+    `SELECT DISTINCT arrival.causation_id, pending.keeper,
+            pending.keeper IS NOT NULL AND EXISTS (
+              SELECT 1 FROM clockgrove.events AS departure
+               WHERE (departure.tenant_id, departure.world_id, departure.timeline_id) = ($1,$2,$3)
+                 AND departure.principal_id = pending.keeper
+                 AND departure.journal_position > arrival.journal_position
+                 AND departure.event_type = 'VisitorTransition' AND departure.payload->>'kind' = 'left'
+            ) AS departed
+       FROM unnest($4::text[], $5::text[]) AS pending(id, keeper)
+       JOIN clockgrove.events AS arrival ON arrival.causation_id = pending.id
+      WHERE (arrival.tenant_id, arrival.world_id, arrival.timeline_id) = ($1,$2,$3)
+        AND arrival.event_type = 'place.arrived'`,
+    [
+      tenantId,
+      worldId,
+      timelineId,
+      pending.map((one) => one.departure),
+      pending.map((one) => one.keeper),
+    ],
   );
-  return { arrivedHands: new Set(rows.map((row) => text(record(row, "arrival"), "causation_id"))) };
+  const arrivedHands = new Set<string>();
+  const departedHolders = new Set<string>();
+  for (const value of rows) {
+    const row = record(value, "arrival");
+    arrivedHands.add(text(row, "causation_id"));
+    if (row.departed === true) departedHolders.add(text(row, "keeper"));
+  }
+  return { arrivedHands, departedHolders };
 }
 
 /**
