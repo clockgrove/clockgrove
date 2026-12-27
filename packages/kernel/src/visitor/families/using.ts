@@ -1,4 +1,5 @@
 import type { EventId } from "@clockgrove/contracts";
+import { isCharacter } from "@clockgrove/domain";
 import { mediaInHand } from "../brought-held.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
@@ -6,7 +7,6 @@ import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
 import type { MobilityState } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
-import { visitorWitnesses } from "../witnesses.js";
 
 /** A bare-handed shove leaves only a deed. The resident must still be within reach. */
 export function decideVisitorShove(
@@ -18,7 +18,8 @@ export function decideVisitorShove(
   const found = resolveVisitorTarget(policy, current, visitor, characterId);
   if (!found.ok) return found;
   const { spaceId } = visitor;
-  if (!visitorWitnesses(current.state, spaceId).arrivals.includes(found.objectId)) return unknown;
+  const target = current.state.entities.find(({ objectId }) => objectId === found.objectId);
+  if (!isCharacter(target) || target.spaceId !== spaceId) return unknown;
   return { ok: true, transition: { spaceId, targetId: found.objectId, use: "shove" } } as const;
 }
 

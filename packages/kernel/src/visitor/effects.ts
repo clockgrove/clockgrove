@@ -40,7 +40,7 @@ export type TendingUse = (typeof TENDING_USES)[number];
 /** A recorded use's effects: on its target, and on the thing used when that was used up. */
 export interface RecordedUse {
   readonly spaceId: SpaceId;
-  /** `tear` and `shove` are done with the visitor's own hands, so it names no `toolId`. */
+  /** `tear` and `shove` are done with the visitor's own hands, so they name no `toolId`. */
   readonly use?: ObjectUse | TendingUse | "tear" | "shove";
   readonly toolId?: ObjectId;
   readonly targetId: ObjectId;

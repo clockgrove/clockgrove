@@ -1,19 +1,23 @@
 // test-tier: 0
 // test-seconds: 5
 // test-claim: A shove leaves bodies unchanged and only the resident and a seeing witness know who did it.
+
+import { verifyPartitionReplay } from "@clockgrove/application";
+import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { perceptionReplayPorts } from "../src/perceptions.js";
 import { decodeStored, storedState } from "./stored-state.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import type { DatabaseFixture } from "./world-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("records a shove only for those who perceived it", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { sql, submit, identity } = await visitorFixture(
+    const { sql, submit, identity, authorization, target, route } = await visitorFixture(
       fixture,
       "sight",
       undefined,
@@ -67,6 +71,15 @@ it("records a shove only for those who perceived it", async () => {
       },
     ]);
     expect(await entities()).toEqual(before);
+    await withClient(fixture.environment, async (client) => {
+      const replay = await verifyPartitionReplay(
+        authorization,
+        { ...target, ...route },
+        "exact",
+        perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), authorization),
+      );
+      expect(replay.mismatches).toEqual([]);
+    });
     expect(
       JSON.parse(
         await sql(

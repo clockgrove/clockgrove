@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
+import { createWorldState, isCharacter, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
   decideVisitorShove,
   decideVisitorUse,
@@ -143,7 +143,7 @@ export const usingFamily: VisitorFamily<"using"> = {
   },
   offers: ({ act, things }) => [
     ...things.flatMap(({ id, name, entity }) =>
-      entity.conversationMode && decideVisitorShove(act.policy, act.current, act, id).ok
+      isCharacter(entity) && entity.spaceId === act.spaceId
         ? [
             offer({ kind: "shove", characterId: id }, `shove ${name}`, VISITOR_SHOVE, {
               characterId: id,
