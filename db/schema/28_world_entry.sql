@@ -138,7 +138,7 @@ BEGIN
   SELECT * INTO invited FROM clockgrove_birth.world_invitations i WHERE i.tenant_id = t AND i.digest = words;
   -- The row lock holds the world against its expiry until the caller is in.
   SELECT * INTO kept FROM clockgrove_birth.kept_worlds k
-   WHERE k.tenant_id = t AND k.world_id = coalesce(invited.world_id, asked) FOR UPDATE;
+   WHERE k.tenant_id = t AND k.world_id = coalesce(invited.world_id, asked) AND NOT k.surrendered FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
   -- Recheck the invitation after waiting for any concurrent replacement or removal.
   IF words IS NOT NULL AND NOT EXISTS (
@@ -192,7 +192,7 @@ DECLARE
 BEGIN
   SELECT k.entry INTO who FROM clockgrove_birth.kept_worlds k
    WHERE clockgrove.has_runtime_context(t) AND k.tenant_id = t AND k.world_id = w
-     AND k.person_id = clockgrove.runtime_principal_id()
+     AND k.person_id = clockgrove.runtime_principal_id() AND NOT k.surrendered
      AND EXISTS (SELECT FROM clockgrove.world_memberships m WHERE m.tenant_id = t AND m.world_id = w
        AND m.principal_id = clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m))
    FOR UPDATE;

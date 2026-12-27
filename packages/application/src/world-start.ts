@@ -350,8 +350,16 @@ const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
 
 /** This person can't start this world. The message is for them. */
 export class WorldStartRefusedError extends Error {
-  constructor(readonly code: WorldStartRefusal) {
-    super(START_REFUSALS[code]);
+  constructor(
+    readonly code: WorldStartRefusal,
+    worlds: readonly string[] = [],
+  ) {
+    super(
+      START_REFUSALS[code] +
+        (worlds.length
+          ? ` You keep ${worlds.join(", ")}. You can give up a world to make room.`
+          : ""),
+    );
     this.name = "WorldStartRefusedError";
   }
 }
