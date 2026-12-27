@@ -2,6 +2,7 @@ import {
   AuthenticationRefusedError,
   type AuthProviderPort,
   authorizeRuntimePrincipal,
+  type IdentityLinkPort,
   type PrincipalMappingPort,
   type RuntimeAuthorizationScope,
   resolveRuntimePrincipal,
@@ -25,6 +26,7 @@ export interface RuntimeAuthenticationDependencies {
   /** The composed provider verifies tokens too; a provider without `verifyToken` trusts no issuer. */
   readonly provider: AuthProviderPort & Partial<TokenVerifierPort>;
   readonly mapping: PrincipalMappingPort;
+  readonly guestActivity?: IdentityLinkPort["admitGuest"];
   readonly workspace: WorkspaceAuthorizationPort;
   readonly world: WorldAuthorizationPort;
   readonly physicalWorld?: WorldAuthorizationPort;
@@ -264,6 +266,18 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       requiredGrant,
       requestMetadata,
     );
+    // A still-valid bearer can act without calling join again. Even a cached authorization
+    // needs a current place, and refreshing it must never grant another membership.
+    if (isGuestPrincipal(identified.principalId) && this.dependencies.guestActivity) {
+      const { authentication, tokenSubject } = identified.identity;
+      if (!tokenSubject) throw new AuthenticationRefusedError("missing guest subject");
+      const place = await this.dependencies.guestActivity(authentication.issuer, tokenSubject, {
+        ...identified.scope,
+        activityOnly: true,
+      });
+      if (typeof place === "string" || place.principalId !== identified.principalId)
+        throw new AuthenticationRefusedError("guest place unavailable");
+    }
     // Only an authorized answer is remembered; a refusal resolves afresh next time.
     if (remembering && known === undefined && "world" in resolved)
       memory.rememberAuthority(

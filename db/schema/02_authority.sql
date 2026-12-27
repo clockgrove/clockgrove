@@ -415,6 +415,19 @@ BEGIN
 END;
 $$;
 
+-- Only occupancy expires. The timeline owns these places, never the visitor's history.
+CREATE TABLE clockgrove_management.guest_places (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  timeline_id text NOT NULL,
+  principal_id text NOT NULL,
+  last_seen bigint NOT NULL,
+  PRIMARY KEY (tenant_id, world_id, timeline_id, principal_id),
+  FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines (tenant_id, world_id, timeline_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove_management.guest_places ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove_management.guest_places FORCE ROW LEVEL SECURITY;
+
 -- The Management connection's other write (issue 1761): admit a guest, who has no account, of a
 -- world that lets guests in as a distinct visitor of every space of one live timeline. Everything is
 -- derived from h = hex(sha256(issuer || LF || subject)), so the same guest is the same visitor on
@@ -424,9 +437,9 @@ $$;
 -- Re-admission adds only the spaces the guest still lacks; an existing membership, revoked or
 -- banned, is never touched. A pair already linked to another principal, a revoked guest, an empty
 -- or padded issuer or subject, or a world that is not ready or a timeline that is not live and
--- active raises 22023. A timeline holding 1024 guests in force refuses a further guest with 53400
--- 'world-full': 1024 is the private-game store's capacity (apps/runtime/src/private-game-store.ts,
--- MAX_GAMES). Only a world whose installed pack's visitor policy sets "sharedGuests": true admits a
+-- active raises 22023. A town timeline at its operator's limit refuses a further guest with 53400
+-- 'world-full'. The original 1024 places and the operator rule's 14 idle days are the defaults.
+-- Only a world whose installed pack's visitor policy sets "sharedGuests": true admits a
 -- guest, and only of a private-game guest issuer (`urn:clockgrove:private-games` or an origin's
 -- `/private-games`): any other world or issuer raises 42501. The definer (the migrator) bypasses
 -- row-level security.
@@ -439,7 +452,11 @@ DECLARE
   guest text;
   persona text;
   linked text;
-  fresh integer;
+  playing boolean := current_setting('app.guest_activity', true) IS NOT DISTINCT FROM 'on';
+  kept boolean;
+  played bigint;
+  idle bigint;
+  capacity integer;
 BEGIN
   IF coalesce(guest_issuer, '') = '' OR coalesce(guest_subject, '') = ''
      OR btrim(guest_issuer) <> guest_issuer OR btrim(guest_subject) <> guest_subject THEN
@@ -473,24 +490,22 @@ BEGIN
   guest := 'guest:' || h;
   persona := 'persona-guest-' || left(h, 16);
   -- A private world is entered from its town (28_world_entry.sql): only a guest already in it comes back.
-  IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds AS kept
-      WHERE kept.tenant_id = guest_tenant_id AND kept.world_id = guest_world_id)
-     AND NOT EXISTS (SELECT FROM clockgrove.world_memberships AS inside
+  kept := EXISTS (SELECT FROM clockgrove_birth.kept_worlds AS k
+      WHERE k.tenant_id = guest_tenant_id AND k.world_id = guest_world_id);
+  IF kept AND NOT EXISTS (SELECT FROM clockgrove.world_memberships AS inside
       WHERE inside.tenant_id = guest_tenant_id AND inside.world_id = guest_world_id
         AND inside.principal_id = guest AND clockgrove.membership_in_force(inside)) THEN
     RAISE EXCEPTION 'a private world is entered by invitation' USING ERRCODE = '42501';
   END IF;
-  -- Admissions to one timeline queue, so concurrent guests cannot pass the cap together.
-  PERFORM pg_advisory_xact_lock(hashtextextended(
-    'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
-  INSERT INTO clockgrove_management.principals (principal_id, revoked_at) VALUES (guest, NULL)
-    ON CONFLICT ON CONSTRAINT principals_pkey DO NOTHING;
-  INSERT INTO clockgrove_management.identity_links
-      (issuer, subject, external_identity_id, principal_id, linked_by_issuer, linked_by_subject)
-    VALUES (guest_issuer, guest_subject, 'identity-guest-' || h, guest, guest_issuer, guest_subject)
-    ON CONFLICT ON CONSTRAINT identity_links_pkey DO NOTHING;
-  -- A new link is a new guest: only a new guest counts against the cap.
-  GET DIAGNOSTICS fresh = ROW_COUNT;
+  -- Ordinary authorized activity may renew a place, never create a link or membership.
+  IF NOT playing THEN
+    INSERT INTO clockgrove_management.principals (principal_id, revoked_at) VALUES (guest, NULL)
+      ON CONFLICT ON CONSTRAINT principals_pkey DO NOTHING;
+    INSERT INTO clockgrove_management.identity_links
+        (issuer, subject, external_identity_id, principal_id, linked_by_issuer, linked_by_subject)
+      VALUES (guest_issuer, guest_subject, 'identity-guest-' || h, guest, guest_issuer, guest_subject)
+      ON CONFLICT ON CONSTRAINT identity_links_pkey DO NOTHING;
+  END IF;
   SELECT link.principal_id INTO linked FROM clockgrove_management.identity_links AS link
     JOIN clockgrove_management.principals AS principal USING (principal_id)
     WHERE link.issuer = guest_issuer AND link.subject = guest_subject
@@ -498,12 +513,46 @@ BEGIN
   IF linked IS DISTINCT FROM guest THEN
     RAISE EXCEPTION 'guest identity is linked elsewhere or revoked' USING ERRCODE = '22023';
   END IF;
-  IF fresh = 1 AND (
-       SELECT count(DISTINCT m.principal_id) FROM clockgrove.world_memberships AS m
-        WHERE m.tenant_id = guest_tenant_id AND m.world_id = guest_world_id
-          AND m.timeline_id = guest_timeline_id AND 'world-guest' = ANY (m.roles)
-          AND clockgrove.membership_in_force(m)) >= 1024 THEN
-    RAISE EXCEPTION 'world-full' USING ERRCODE = '53400';
+  IF NOT kept THEN
+    -- Recheck after the previous admission commits, including for returning identities.
+    PERFORM pg_advisory_xact_lock(hashtextextended(
+      'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
+    SELECT coalesce(max(p.simulation_time), 0) INTO played FROM clockgrove.partition_states p
+      WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id);
+    SELECT r.guest_limit, r.guest_idle_days INTO capacity, idle
+      FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = guest_tenant_id;
+    -- Simulation milliseconds, including time advanced by play. A paused clock costs no days.
+    IF playing AND EXISTS (SELECT FROM clockgrove_management.guest_places p
+        WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id) =
+              (guest_tenant_id, guest_world_id, guest_timeline_id, guest)
+          AND p.last_seen > played - coalesce(idle, 14) * 86400000) THEN
+      UPDATE clockgrove_management.guest_places p SET last_seen = played
+        WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id) =
+              (guest_tenant_id, guest_world_id, guest_timeline_id, guest)
+          AND p.last_seen <> played;
+      RETURN QUERY SELECT guest, persona;
+      RETURN;
+    END IF;
+    DELETE FROM clockgrove_management.guest_places p
+      WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id)
+        AND (p.last_seen <= played - coalesce(idle, 14) * 86400000
+          OR NOT EXISTS (SELECT FROM clockgrove.world_memberships m
+            WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id) =
+                  (p.tenant_id, p.world_id, p.timeline_id, p.principal_id)
+              AND 'world-guest' = ANY (m.roles) AND clockgrove.membership_in_force(m)));
+    IF (SELECT count(*) >= coalesce(capacity, 1024) AND NOT bool_or(p.principal_id = guest)
+        FROM clockgrove_management.guest_places p
+        WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id)) THEN
+      RAISE EXCEPTION 'world-full' USING ERRCODE = '53400';
+    END IF;
+    INSERT INTO clockgrove_management.guest_places AS p VALUES
+      (guest_tenant_id, guest_world_id, guest_timeline_id, guest, played)
+      ON CONFLICT (tenant_id, world_id, timeline_id, principal_id)
+      DO UPDATE SET last_seen = excluded.last_seen WHERE p.last_seen <> excluded.last_seen;
+  END IF;
+  IF playing THEN
+    RETURN QUERY SELECT guest, persona;
+    RETURN;
   END IF;
   INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (guest_tenant_id, guest)
     ON CONFLICT ON CONSTRAINT tenant_principals_pkey DO NOTHING;

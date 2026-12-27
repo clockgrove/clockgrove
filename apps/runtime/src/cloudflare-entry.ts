@@ -2845,6 +2845,7 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
     authentication: {
       ...authentication,
       provider,
+      guestActivity: supplied.identityLinking?.admitGuest,
       // A remembered identity holds only under the verification settings it was verified with
       // (issue 1970); a provider that refuses every token remembers nothing.
       ...(memory === undefined || provider === refusingAuthenticationProvider

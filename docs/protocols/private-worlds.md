@@ -23,7 +23,7 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 | `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
 | `remove` | `personId` | `removed` |
-| `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?` | `ok` |
+| `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?`, `guestLimit?` | `ok` |
 
 - `entry` says who may enter: `anyone` who is in the town, those `invited` (the default), or `one`
   person, who gets no invitation.

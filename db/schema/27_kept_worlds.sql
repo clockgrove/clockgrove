@@ -34,7 +34,8 @@ CREATE TABLE clockgrove_birth.world_start_rules (
   tenant_id text PRIMARY KEY REFERENCES clockgrove.tenants,
   worlds_per_person integer NOT NULL CHECK (worlds_per_person >= 0),
   guest_idle_days integer NOT NULL DEFAULT 14 CHECK (guest_idle_days BETWEEN 1 AND 36500),
-  person_idle_days integer NOT NULL DEFAULT 365 CHECK (person_idle_days BETWEEN 1 AND 36500)
+  person_idle_days integer NOT NULL DEFAULT 365 CHECK (person_idle_days BETWEEN 1 AND 36500),
+  guest_limit integer NOT NULL DEFAULT 1024 CHECK (guest_limit BETWEEN 1 AND 100000)
 );
 ALTER TABLE clockgrove_birth.world_start_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.world_start_rules FORCE ROW LEVEL SECURITY;
@@ -87,7 +88,7 @@ CREATE INDEX decision_cognition_reads_decision_idx ON clockgrove.decision_cognit
 CREATE INDEX decision_utility_inputs_decision_idx ON clockgrove.decision_utility_inputs (tenant_id, authority_decision_id);
 
 -- The rule is set by an owner of a town world, never by the owner of a kept one.
-CREATE FUNCTION clockgrove.configure_world_starts(t text, w text, worlds integer, guest_days integer, person_days integer)
+CREATE FUNCTION clockgrove.configure_world_starts(t text, w text, worlds integer, guest_days integer, person_days integer, places integer DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE OR NOT clockgrove.world_is_ready(t, w)
@@ -102,13 +103,14 @@ BEGIN
     ) THEN
     RAISE EXCEPTION 'world start rule refused' USING ERRCODE = '42501';
   END IF;
-  INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days)
-    VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365))
+  INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days, guest_limit)
+    VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365), coalesce(places, 1024))
     ON CONFLICT (tenant_id) DO UPDATE SET worlds_per_person = excluded.worlds_per_person,
-      guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days;
+      guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days,
+      guest_limit = excluded.guest_limit;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) TO clockgrove_runtime;
 
 -- Admits one start and makes its world and timeline, which the caller's transaction then fills.
 -- The lock makes a person's starts take turns, so two at once cannot both take the last place.

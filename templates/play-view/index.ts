@@ -87,6 +87,28 @@ export async function mountPlayView<B, R>(
 }
 
 /** Keep credentials in the call closure, outside the document. */
+const guestKey = "clockgrove.play.guest";
+
+export function rememberGuest(token: string) {
+  sessionStorage.setItem(guestKey, token);
+}
+
+export async function openPlayView<R>(
+  client: {
+    callTool(request: { name: string; arguments: Record<string, string> }): Promise<R>;
+  },
+  read: (result: R) => View & { token: string; howTo?: string; personaId: string },
+) {
+  const token = sessionStorage.getItem(guestKey);
+  const view = read(
+    await client.callTool(
+      token ? { name: "play_join", arguments: { token } } : { name: "play_start", arguments: {} },
+    ),
+  );
+  rememberGuest(view.token);
+  return view;
+}
+
 export function guestAct<R>(
   client: { callTool(input: { name: string; arguments: Record<string, unknown> }): Promise<R> },
   token: string,
