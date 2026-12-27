@@ -159,6 +159,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         thing: chair,
       });
       await play(friend.token, { kind: "go", exit: "south" });
+      expect((await history(friend.token, board)).changes).toEqual([{ kind: "missed" }]);
       expect(
         (await ask("shared_commons", { token: friend.token, kind: "own-claim", objectId: board }))
           .outcome.status,
@@ -166,6 +167,11 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       expect((await history(friend.token, board)).changes).toEqual(
         (await history(starter.token, board)).changes,
       );
+      const personal = await history(friend.token);
+      expect(personal.changes.filter((c: { thing: string }) => c.thing === chair)).toEqual(
+        (await history(friend.token, board)).changes,
+      );
+      expect(personal.changes).not.toContainEqual(expect.objectContaining({ how: "collapse" }));
       const all = await history(starter.token);
       expect(all.changes).toContainEqual(expect.objectContaining({ how: "burned", to: "ash" }));
       expect(all.changes).toContainEqual(fallen.changes.at(-1));

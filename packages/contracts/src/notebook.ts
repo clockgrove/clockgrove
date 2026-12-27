@@ -166,7 +166,7 @@ export type NotebookChange =
     } & Partial<Readonly<Record<(typeof details)[number], string>>> &
       Partial<Readonly<Record<(typeof groups)[number], readonly string[]>>>);
 
-function change(value: unknown, path: string): NotebookChange {
+export function decodeNotebookChange(value: unknown, path: string): NotebookChange {
   const input = record(value, path);
   if (input.kind === "missed") {
     exactKeys(input, ["kind"], [], path);
@@ -201,7 +201,7 @@ export function decodeNotebookPage(value: unknown, path = "notebook"): NotebookP
   return freeze({
     version: 1,
     ...(input.changes !== undefined && {
-      changes: freeze(array(input.changes, path + ".changes", change)),
+      changes: freeze(array(input.changes, path + ".changes", decodeNotebookChange)),
     }),
     ...(input.shows !== undefined && { shows: string(input.shows, path + ".shows") }),
     entries: freeze(array(input.entries, `${path}.entries`, entry)),

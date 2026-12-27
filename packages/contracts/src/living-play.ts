@@ -1,4 +1,4 @@
-import { decodeNotebookPage } from "./notebook.js";
+import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
 
 /** App evidence is never a world action or an engine charge. */
@@ -292,7 +292,7 @@ export const livingAnswers = {
     ...state,
     events: maybe(list(explainedEvent)),
     entries: maybe(list(record)),
-    changes: maybe(list(record)),
+    changes: maybe(list(decodeNotebookChange)),
     shows: maybe(string),
     score: maybe(nullable(score)),
   }),

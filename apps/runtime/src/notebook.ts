@@ -368,14 +368,14 @@ export async function readNotebook(
   const { state } = stored.document;
   const map = withBrought(policy, await visitorBrought(client, caller, place, head));
   const behavior = behaviorPolicyOf(policies);
-  let account = {};
+  let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
     const starter = await withClientTransaction(client, { authorization }, () =>
       mayRestore(client, scope, []),
     );
     const facts = await reader.installedFacts(authorization, scope, installed);
     const history = new DamageHistory(
-      { ...map, facts, ...behavior },
+      { ...map, facts, ...(behavior?.amounts && { amounts: behavior.amounts }) },
       { principalId, worldMembershipId, personaId },
       starter,
       state,
@@ -385,7 +385,7 @@ export async function readNotebook(
     const after = scope.timelineId.startsWith("branch:") ? since - 1n : 0n;
     for await (const step of sceneHistory(
       client,
-      authorization,
+      { ...authorization, privacyCeiling: { version: 1, allowedCategories: ["public_scene"] } },
       place,
       stored.packContentHash,
       after,

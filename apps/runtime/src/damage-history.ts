@@ -9,7 +9,12 @@ import {
   type VisitorRefereePayload,
 } from "@clockgrove/application";
 import { type NotebookChange } from "@clockgrove/contracts";
-import { type VisitorIdentity, type WorldEvent, type WorldState } from "@clockgrove/domain";
+import {
+  findEntity,
+  type VisitorIdentity,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   type CarryingMap,
   type DamageEffects,
@@ -38,7 +43,7 @@ interface Step {
 }
 
 function condition(state: WorldState, id: string, map: CarryingMap) {
-  const entity = state.entities.find((e) => e.objectId === id);
+  const entity = findEntity(state.entities, id);
   if (!entity) return;
   const heat = state.elements?.things[id];
   if (heat?.ash) return "ash";
@@ -75,8 +80,10 @@ function changes(
   const contact = event.type === VISITOR_COMMONS ? contactOf(event.payload) : undefined;
   const structure = kernelEvent?.type === "structure.damaged" ? kernelEvent.payload : undefined;
   const actor =
-    structure?.setter ?? (!kernelEvent && (payload.asked ?? event.attribution.personaId));
-  const target = strike?.targetId ?? payload.targetId ?? payload.action?.objectId;
+    structure?.setter?.replace(/^persona:/u, "") ??
+    (!kernelEvent && (payload.asked ?? event.attribution.personaId));
+  const target =
+    structure?.root ?? strike?.targetId ?? payload.action?.objectId ?? payload.targetId;
   const tool = attempt?.historyTool ?? payload.toolId;
   const act = structure?.loss ?? (attempt ? "try" : (payload.use ?? payload.action?.kind));
   const root = {
@@ -144,17 +151,19 @@ function changes(
       ...(how === "collapse" && { place: spaceId }),
     });
   }
-  if (contact?.kind === "hold" || kernelEvent?.type === "elements.changed") {
+  if (contact || kernelEvent?.type === "elements.changed") {
     const ids =
       contact?.kind === "hold"
         ? [contact.targetId]
-        : kernelEvent?.type === "elements.changed"
-          ? kernelEvent.payload.changes.flatMap((c) =>
-              c.kind === "burned" || c.kind === "caught" || c.kind === "put-out"
-                ? [c.objectId]
-                : [],
-            )
-          : [];
+        : contact?.kind === "pour" && contact.into
+          ? [contact.into]
+          : kernelEvent?.type === "elements.changed"
+            ? kernelEvent.payload.changes.flatMap((c) =>
+                c.kind === "burned" || c.kind === "caught" || c.kind === "put-out"
+                  ? [c.objectId]
+                  : [],
+              )
+            : [];
     for (const thing of new Set(ids)) {
       const old = before.elements?.things[thing],
         now = state.elements?.things[thing];
@@ -165,17 +174,24 @@ function changes(
         !(old.heat === "burning" || now.heat === "burning")
       )
         continue;
-      const by = now.by ?? old.by;
+      const burn =
+        kernelEvent?.type === "elements.changed"
+          ? kernelEvent.payload.changes.find((c) => c.kind === "burned" && c.objectId === thing)
+          : undefined;
+      const by = contact
+        ? event.attribution.personaId
+        : ((burn?.kind === "burned" ? burn.setter : undefined) ?? now.by ?? old.by);
       const how = now.ash ? "burned" : now.heat === "burning" ? "caught" : "put-out";
       result.push({
         ...root,
         thing,
         how,
-        act: "fire",
+        act: contact?.kind ?? "fire",
+        ...(burn?.kind === "burned" && burn.cause && { cause: burn.cause }),
         from: old.heat,
         to: now.ash ? "ash" : now.heat,
         ...(by && { by: by.replace(/^persona:/u, "") }),
-        ...(contact?.kind === "hold" && { tool: contact.objectId }),
+        ...(contact && { tool: contact.objectId }),
       });
     }
   }
@@ -189,7 +205,7 @@ export class DamageHistory {
   private readonly handles = new Map<string, string>();
   private readonly names = new Map<string, string>();
   private readonly last = new Map<string, string>();
-  private readonly missed = new Set<string>();
+  private readonly missed = new Map<string, { gap: boolean }>();
   private readonly claimed = new Set<string>();
   constructor(
     private readonly map: CarryingMap,
@@ -295,7 +311,9 @@ export class DamageHistory {
         landing = on && named(on);
       const hidden =
         visitorFactRecord(this.map, id, "condition")?.secret ||
-        (act === "fire" && visitorFactRecord(this.map, id, "heat")?.secret);
+        ((act === "fire" || act === "hold" || act === "pour") &&
+          visitorFactRecord(this.map, id, "heat")?.secret) ||
+        findEntity(before.entities, id)?.damage?.piece?.secret.includes("condition");
       const seen: Change | undefined =
         !hidden && (acted || was || now)
           ? {
@@ -321,35 +339,46 @@ export class DamageHistory {
               ...(loose?.length && { spilled: loose }),
             }
           : undefined;
-      const gap = !!seen && this.missed.delete(id);
-      this.rows.push({ full, seen, gap });
+      const row = { full, seen, gap: !!seen && this.missed.delete(id) };
+      this.rows.push(row);
       if (seen) this.last.set(id, to);
-      else this.missed.add(id);
+      else if (!hidden) this.missed.set(id, row);
       for (const part of pieces ?? []) if (next(part)) this.last.set(part, "whole");
     }
-    if (arrival && thing) {
-      for (const entity of state.entities) {
-        const id = entity.objectId;
-        if (next(id) && (thing === id || this.names.get(id) === thing)) {
-          if (
-            visitorFactRecord(this.map, id, "condition")?.secret ||
-            visitorFactRecord(this.map, id, "heat")?.secret
-          )
-            continue;
-          const value = condition(state, id, this.map);
-          if (value) this.last.set(id, value);
-          if (this.missed.delete(id)) {
-            const row = this.rows.findLast((r) => r.full.thing === id);
-            if (row) row.gap = true;
-          }
-        }
+    if (arrival && thing) this.observe(state, thing, next);
+  }
+  private observe(state: WorldState, thing: string, next: ReturnType<DamageHistory["view"]>) {
+    for (const entity of state.entities) {
+      const id = entity.objectId;
+      const handle = next(id);
+      if (!handle || (handle !== thing && this.names.get(id) !== thing)) continue;
+      if (
+        visitorFactRecord(this.map, id, "condition")?.secret ||
+        visitorFactRecord(this.map, id, "heat")?.secret ||
+        entity.damage?.piece?.secret.includes("condition")
+      )
+        continue;
+      const value = condition(state, id, this.map);
+      if (value) this.last.set(id, value);
+      // A piece in sight can show that a step is missing without identifying
+      // the original thing or its maker to this player.
+      const missed = this.missed.get(id);
+      if (missed) {
+        missed.gap = true;
+        this.missed.delete(id);
       }
     }
   }
   answer(thing?: string) {
     const wanted = new Set<string>();
     if (thing) {
-      if (this.starter || this.claimed.has(thing) || !visitorItemById(this.map, thing)?.discoverBy)
+      const item = visitorItemById(this.map, thing);
+      if (
+        this.starter ||
+        this.claimed.has(thing) ||
+        !item ||
+        visitorHandle(this.map, item) === thing
+      )
         wanted.add(thing);
       for (const [id, handle] of this.handles) if (handle === thing) wanted.add(id);
       for (const [id, name] of this.names) if (name === thing) wanted.add(id);
@@ -358,7 +387,9 @@ export class DamageHistory {
     const whole = new Set(this.claimed);
     const reversed: NotebookChange[] = [];
     let shows: string | undefined;
-    for (const { full, seen, gap } of this.rows.toReversed()) {
+    const followed = new Set<string>();
+    for (let index = this.rows.length - 1; index >= 0; index--) {
+      const { full, seen, gap } = this.rows[index]!;
       const products = [...(full.pieces ?? []), ...(full.made ? [full.made] : [])];
       if (products.some((id) => whole.has(id))) whole.add(full.thing);
       const allowed = this.starter || whole.has(full.thing);
@@ -369,17 +400,33 @@ export class DamageHistory {
         (change.pieces?.some((id) => wanted.has(id)) || (change.made && wanted.has(change.made)))
       )
         wanted.add(full.thing);
+      const born = thing && products.some((part) => subjects.has(part));
+      if (born && !change && products.some((part) => subjects.has(part) && this.last.has(part))) {
+        reversed.push({ kind: "missed" });
+      }
       if (thing && change?.made && subjects.has(change.made)) shows ??= change.to;
       if (thing && change?.pieces?.some((part) => subjects.has(part))) shows ??= "whole";
       if (thing && !wanted.has(full.thing)) continue;
       if (change) {
         reversed.push(change);
-        if (thing && change.after) wanted.add(change.after);
+        if (thing && change.after) {
+          const support = full.after!;
+          wanted.add(support);
+          followed.add(support);
+        }
+        if (thing && change.how === "collapse" && !change.after && full.after)
+          reversed.push({ kind: "missed" });
         if (allowed && subjects.has(full.thing)) shows ??= change.to;
       }
-      if (thing && gap && !allowed) reversed.push({ kind: "missed" });
+      if (thing && !allowed && (gap || (!seen && followed.has(full.thing))))
+        reversed.push({ kind: "missed" });
     }
+    for (const id of subjects)
+      if (!this.starter && !this.claimed.has(id) && this.last.has(id)) shows = this.last.get(id);
     for (const id of subjects) shows ??= this.last.get(id);
-    return { changes: reversed.reverse(), ...(shows && { shows }) };
+    const changes = reversed
+      .reverse()
+      .filter((row, index, all) => row.kind !== "missed" || all[index - 1]?.kind !== "missed");
+    return { changes, ...(shows && { shows }) };
   }
 }
