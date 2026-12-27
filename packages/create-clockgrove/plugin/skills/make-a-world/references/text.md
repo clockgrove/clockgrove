@@ -121,7 +121,7 @@ agreed additions from `image` and `audio`.
 }
 ```
 
-Use one solo game starting with the world. The compiler enables guest play, sets
+Use one solo [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) starting with the world. The compiler enables guest play, sets
 `livingOnly` and limits the world to one player. Time advances with play.
 Place each entity by ID. Set the game's space to the entry place. Give each point
 a unique ID, its worth and a condition. It scores once per player. Give each ending
