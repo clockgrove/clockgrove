@@ -169,6 +169,9 @@ export interface MediaReceipt {
 export class MediaReceiptRefusedError extends Error {}
 
 /** The world a token is signed for or checked against. */
+// Expiry retains the issuer digest even when the world's own keys are gone.
+type DeskWorld = MediaWorld | { digest: string };
+
 export interface MediaWorld {
   readonly tenantId: string;
   readonly worldId: string;
@@ -211,7 +214,7 @@ export interface MediaDeskSigner {
     id: string,
   ): Promise<string>;
   request(
-    world: MediaWorld,
+    world: DeskWorld,
     purpose: "file" | "erase" | "asset",
     sender: string,
     item: string,
@@ -221,8 +224,9 @@ export interface MediaDeskSigner {
   /** Asks the desk whether the owner's budget is spent. */
   budget(world: MediaWorld, sender: string): Promise<string>;
   /** Asks the desk what it answered the sender's file on the intake request `upload`. */
-  answer(world: MediaWorld, sender: string, upload: string): Promise<string>;
+  answer(world: DeskWorld, sender: string, upload: string): Promise<string>;
   /** Asks the desk which of the world's items it no longer keeps. */
+  inventory(): Promise<string>;
   compare(world: MediaWorld): Promise<string>;
   /** The desk's signed message that an item is gone; undefined for anything else. */
   gone(token: string): Promise<MediaGoneMessage | undefined>;
@@ -239,7 +243,7 @@ export function mediaDeskSigner(
   const worldKey = importJWK(config.worldKey, ALG);
   const deskKey = importJWK(config.deskKey, ALG);
   const sign = async (
-    world: MediaWorld,
+    world: DeskWorld | undefined,
     typ: string,
     claims: Record<string, unknown>,
     sender: string,
@@ -249,7 +253,13 @@ export function mediaDeskSigner(
     const iat = Math.floor(now() / 1000);
     return new SignJWT(claims)
       .setProtectedHeader({ alg: ALG, typ })
-      .setIssuer(await worldIssuer(origin, world))
+      .setIssuer(
+        !world
+          ? origin
+          : "digest" in world
+            ? origin + "#world-" + world.digest
+            : await worldIssuer(origin, world),
+      )
       .setAudience(DESK)
       .setSubject(sender)
       .setIssuedAt(iat)
@@ -275,6 +285,7 @@ export function mediaDeskSigner(
     budget: (world, sender) => sign(world, "media-budget+jwt", {}, sender, REQUEST_LIFETIME_S),
     answer: (world, sender, upload) =>
       sign(world, "media-answer+jwt", { upload }, sender, REQUEST_LIFETIME_S),
+    inventory: () => sign(undefined, "media-inventory+jwt", {}, "world", REQUEST_LIFETIME_S),
     compare: (world) => sign(world, "media-compare+jwt", {}, "world", REQUEST_LIFETIME_S),
     async gone(token) {
       if (token.length > MAX_GONE_LENGTH) return undefined;
@@ -1249,7 +1260,7 @@ const notTaken = (error: keyof typeof SEND_REFUSALS): MediaAnswer => ({
  */
 export async function deskErase(
   port: DeskAccess,
-  world: MediaWorld,
+  world: DeskWorld,
   sender: string,
   item: string,
 ): Promise<boolean> {
@@ -1264,6 +1275,35 @@ export async function deskErase(
   } catch {
     return false;
   }
+}
+
+/** Only opaque ids from this runtime's storage page, never words or sender names. */
+export async function deskInventory(port: DeskAccess) {
+  try {
+    const response = await port.fetch(port.url + "/items/missing", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + (await port.signer.inventory()),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ inventory: true }),
+      signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
+    });
+    if (response.status === 200) {
+      const { inventory } = (await response.json()) as { inventory: unknown };
+      if (Array.isArray(inventory) && inventory.length <= COMPARED_AT_ONCE)
+        return inventory.filter(
+          (entry) =>
+            typeof entry?.item === "string" &&
+            ITEM_ID.test(entry.item) &&
+            typeof entry.digest === "string" &&
+            /^[0-9a-f]{64}$/u.test(entry.digest),
+        );
+    }
+  } catch {
+    /* An unavailable comparison must not prevent already queued erases. */
+  }
+  return [];
 }
 
 /**
@@ -1491,7 +1531,7 @@ function deskAnswer(body: Record<string, unknown>): DeskAnswer | undefined {
  */
 export async function askDeskAnswer(
   port: DeskAccess,
-  world: MediaWorld,
+  world: DeskWorld,
   sender: string,
   upload: string,
 ): Promise<DeskAnswer | undefined> {
