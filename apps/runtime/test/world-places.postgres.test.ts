@@ -1253,7 +1253,9 @@ it("resumes 199 lagging places in one queue retry without overtaking a clock cha
     const changes = await messages("stop");
     expect(changes).toHaveLength(398);
     const read = async (after?: bigint) =>
-      after === undefined ? { messages: changes.slice(0, 199), after: 1n } : { messages: changes.slice(199) };
+      after === undefined
+        ? { messages: changes.slice(0, 199), after: 1n }
+        : { messages: changes.slice(199) };
     let elapsed = 0;
     const destination = placeOwners(played.client, played.provisioned, played.sql, async () => {
       elapsed += 600;
