@@ -141,7 +141,7 @@ export async function runWorldCommand(
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
-    goes || timedMap || settles
+    goes || timedMap || settles || placementPolicy?.standingSounds?.length
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =
@@ -505,7 +505,9 @@ export async function runWorldCommand(
                 ...(request.inLine && { inLine: request.inLine }),
               }
             : undefined,
-          placementPolicy,
+          placementPolicy?.standingSounds?.length && facts
+            ? { ...placementPolicy, facts }
+            : placementPolicy,
           pickFor(locked),
           timedMap && spaces
             ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }

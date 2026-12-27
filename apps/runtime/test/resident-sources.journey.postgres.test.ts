@@ -5,6 +5,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { TalkReceipt } from "@clockgrove/contracts";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
@@ -60,6 +61,18 @@ async function soundingWorld() {
     path,
     sha256: await sha256Hex(resources[path]),
   });
+  const disclosure = "policies/disclosure.json";
+  resources[disclosure] = encodeResource({
+    type: "clockgrove.disclosure-policy",
+    schemaVersion: 1,
+    actors: [{ actorId: "beacon.pilot", withhold: [] }],
+  });
+  manifest.policies.push({
+    id: "beacon.disclosure",
+    version: 1,
+    path: disclosure,
+    sha256: await sha256Hex(resources[disclosure]),
+  });
   const sound = (id: string) => ({
     id,
     description: id,
@@ -78,6 +91,7 @@ async function soundingWorld() {
     entities: policy.entities.map((e) => (e.id === lantern ? { ...e, light: true } : e)),
     standingSounds: [
       { ...sound("hum"), spaceId: "beacon.hall", silentWhenBurningIn: ["beacon.hall"] },
+      { ...sound("rattle"), entityId: desk },
       { ...sound("ring"), entityId: jug },
       { ...sound("breath"), entityId: "beacon.master" },
       { ...sound("tick"), entityId: lantern, radius: 0 },
@@ -142,6 +156,8 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await lamp("out", "extinguish");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
       await act("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
+      for (const key of ["mark", "crack", "shatter"])
+        await act(key, "visitor.use", { action: { kind: "hit", toolId: lantern, targetId: desk } });
       await act("listen", "visitor.sense", { action: { kind: "listen" } });
       const blow = { toolId: lantern, targetId: "visitor-object-0", action: "Strike the keeper." };
       await act("warn", "visitor.referee", blow, 409);
@@ -171,11 +187,26 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         ...pair("relight", stop),
         ...pair("out", start),
         ...pair("break", "I heard a sound stop: ring below. Gone."),
+        ...pair("shatter", "I heard a sound stop: rattle below. Gone."),
         ...pair("death", "I heard a sound stop: breath below. Gone."),
         ...pair("spread", stop),
       ]);
+      const post = (path: string, fields: object) =>
+        owner.request("/v1/runtime/" + path, { version: 1, ...scope, ...fields });
+      const created = await post("conversations/create", { actorId: "beacon.pilot" });
+      const { sessionId } = created.body as { sessionId: string };
+      const reply = await post("talk", {
+        sessionId,
+        messageId: "question",
+        text: "Did you hear a sound?",
+      });
+      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expect((reply.body as TalkReceipt).reply.text).toContain(stop);
       await expectHistoryReplayInert(owner);
     },
-    { modelTransport: async () => recordedResponse('{"proposal":{"kind":"kill"}}') },
+    {
+      referenceModel: true,
+      modelTransport: async () => recordedResponse('{"proposal":{"kind":"kill"}}'),
+    },
   );
 });
