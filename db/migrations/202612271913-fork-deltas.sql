@@ -190,7 +190,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
     SELECT DISTINCT ON (partition_id,collection,row_key) partition_id,collection,row_key,was
       FROM clockgrove.fork_row_changes
       WHERE store='partition_state_rows' AND tenant_id=t AND timeline_id=tl
-        AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
+        AND xid >= pg_snapshot_xmin(seen) AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
       ORDER BY partition_id,collection,row_key,change_id
   ), held AS (
     SELECT partition_id,collection,row_key,was AS value FROM changed WHERE was IS NOT NULL
@@ -217,7 +217,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
     SELECT DISTINCT ON (store,row_key) store,row_key,was
       FROM clockgrove.fork_row_changes
       WHERE tenant_id=p_tenant AND timeline_id=p_timeline AND store<>'partition_state_rows'
-        AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
+        AND xid >= pg_snapshot_xmin(seen) AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
       ORDER BY store,row_key,change_id
   ), events AS NOT MATERIALIZED (
     SELECT * FROM clockgrove.events
