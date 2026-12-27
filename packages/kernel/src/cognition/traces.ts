@@ -7,9 +7,8 @@ import {
 } from "@clockgrove/domain";
 import { resolveElementAudience } from "../perception/resolver.js";
 import { heldByCharacter } from "../visitor/characters.js";
-import { livingDoor, passageHeld } from "../visitor/fastenings.js";
+import { livingDoor } from "../visitor/fastenings.js";
 import { visitorDark } from "../visitor/light.js";
-import { bodyKind, type CarryingMap } from "../visitor/loads.js";
 import { visitorInView } from "../visitor/reach.js";
 import { residentTracks } from "../visitor/resident-tracks.js";
 import { visitorItemById } from "../visitor/things.js";

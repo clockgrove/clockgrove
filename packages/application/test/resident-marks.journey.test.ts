@@ -92,31 +92,51 @@ it("withholds the marks from reduced sight", async () => {
   expect(found).toEqual([]);
 });
 
-it("records the resident's size when sent on foot by a visitor", async () => {
-  const world = await living(
-    (policy) => ({
-      ...policy,
-      entities: policy.entities.map((one) =>
-        one.id === pilot ? { ...one, manner: { heeds: ["go"] } } : one,
-      ),
-    }),
-    [
-      { subject: gallery, fact: "footing", value: "soft" },
-      { subject: "beacon.pilot-kind", fact: "height", value: "short" },
-      { subject: "visitor", fact: "height", value: "tall" },
-    ],
-  );
-  await world.join("ada");
-  await world.act("ada", "visitor.move", { exit: "north" });
-  const sent = await world.act("ada", "visitor.ask", {
-    characterId: pilot,
-    action: { kind: "go", exit: "south" },
-  });
-  expect(sent.refusal).toBeUndefined();
-  expect(world.state().footprints).toMatchObject([
-    { spaceId: gallery, size: "small", direction: "toward", exit: "south" },
-  ]);
-});
+it.each(["visitor.ask", "visitor.order"])(
+  "records the resident's size when sent on foot by %s",
+  async (command) => {
+    const world = await living(
+      (policy) => ({
+        ...policy,
+        entities: policy.entities.map((one) =>
+          one.id === pilot ? { ...one, manner: { heeds: ["go"] } } : one,
+        ),
+      }),
+      [
+        { subject: gallery, fact: "footing", value: "soft" },
+        { subject: "beacon.pilot-kind", fact: "height", value: "short" },
+        { subject: "visitor", fact: "height", value: "tall" },
+      ],
+    );
+    await world.join("ada");
+    await world.act("ada", "visitor.move", { exit: "north" });
+    const sent =
+      command === "visitor.order"
+        ? await world.act("ada", command, {
+            characterId: pilot,
+            place: hall,
+            task: { kind: "find", objectId: "beacon.hammer" },
+            word: "return",
+          })
+        : await world.act("ada", command, {
+            characterId: pilot,
+            action: { kind: "go", exit: "south" },
+          });
+    expect(sent.refusal).toBeUndefined();
+    if (command === "visitor.order") {
+      const targetTime = world.state().orders![0]!.nextAt;
+      const step = await world.act("ada", "world.advance", {
+        targetTime,
+        maxInputs: 64,
+        maxEvents: 1024,
+      });
+      expect(step.types).toContain("order.moved");
+    }
+    expect(world.state().footprints).toMatchObject([
+      { spaceId: gallery, size: "small", direction: "toward", exit: "south" },
+    ]);
+  },
+);
 
 it("suspects a forced door after rain without inventing a height or a face", async () => {
   const world = await living(
