@@ -97,8 +97,14 @@ member; its budgets and hook are the space's, as below, and its hook payload nam
 `personaId` `null`. The local world binds no personal-details
 door, so nothing is judged there.
 
-A space is open to strangers when the world's visitor policy sets `sharedGuests`. Otherwise its
-players are invited. The policy's entity and space names are the world's own names and places.
+### Living worlds
+
+In a [private world](private-worlds.md) with entry `invited` or `one`, only the starter and
+players admitted by invitation can play. A town or a world with entry `anyone` stays open even
+when only friends are present. The pack's `sharedGuests` cannot decide this. Its visitor policy
+supplies the world's own names and places.
+
+### Judge settings
 `PERSONAL_DETAILS=opt-out` lets the confirmable kinds through: the judge is asked only about
 passwords and government ids. With models off for this check (no gateway key, no judge configured
 in `MODERATION_SHADOW_CONFIG`, which a deploy publishes empty when the world names none so a kept
@@ -166,7 +172,7 @@ the ticket names can use it.
 - Example set and its report: `packages/application/src/personal-details-cases.ts`.
 - Doors and tickets: `apps/runtime/src/personal-details.ts`, called from
   `apps/runtime/src/worker.ts`; the judge's model call:
-  `apps/runtime/src/personal-details-decider.ts`; the world's names and the open rule:
+  `apps/runtime/src/personal-details-decider.ts`; the world's names and entry rule:
   `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
 - The private-game door: `apps/runtime/src/private-games.ts`.
 

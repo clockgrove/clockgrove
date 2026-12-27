@@ -69,16 +69,31 @@ export function chooseHarm(
   choice: HarmChoice,
   cause: EventId,
 ) {
+  const steps = map.playerNeeds?.harmSteps;
+  if (!steps && !(choice === "withdraw" && visitorsOf(state).body(actor)?.harmAgreement))
+    return deny("This world has no external harm rules.");
+  const digest = steps && choice !== "withdraw" ? terms(map, steps) : undefined;
+  const result = replayHarmChoice(state, actor, choice, cause, digest);
+  return result.ok ? { ...result, digest } : result;
+}
+
+/** Fold the terms accepted then, even when today's pack declares different steps. */
+export function replayHarmChoice(
+  state: WorldState,
+  actor: VisitorIdentity,
+  choice: HarmChoice,
+  cause: EventId,
+  digest: string | undefined,
+) {
   const body = visitorsOf(state).body(actor);
   if (!body || !body.needs || body.needs.diedBy)
     return deny("There is no living player body here.");
-  const steps = map.playerNeeds?.harmSteps;
   if (choice === "withdraw" && body.harmAgreement) {
     const { harmAgreement: _, ...rest } = body;
     return { ok: true, state: withBody(state, rest) } as const;
   }
-  if (!steps) return deny("This world has no external harm rules.");
   if (choice === "withdraw") return { ok: true, state } as const;
+  if (!digest || !/^[a-f0-9]{64}$/u.test(digest)) return deny("Missing harm terms.");
   if (choice !== "present" && choice !== "including-away")
     return deny("Choose whether to agree to harm.");
   if (!body.spaceId || body.steppedOut) return deny("Return to play before agreeing to harm.");
@@ -86,7 +101,7 @@ export function chooseHarm(
     ok: true,
     state: withBody(state, {
       ...body,
-      harmAgreement: { terms: terms(map, steps), away: choice === "including-away", cause },
+      harmAgreement: { terms: digest, away: choice === "including-away", cause },
     }),
   } as const;
 }

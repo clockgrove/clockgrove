@@ -206,7 +206,7 @@ positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
 
 ## Fastenings
 
-A living world lists `fastenings` directly on the visitor policy. The same fields and rules below apply except that a living lock takes no `word`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../../kernel/docs/fastenings.md).
+A living world lists `fastenings` directly on the visitor policy. Set `word` to a word or phrase to open it by speaking aloud. Only a living fastening with a word can also take `allowWhisper: true`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../../kernel/docs/fastenings.md).
 
 An ordinary game can list `fastenings`: what holds a door, a passage, a
 container's lid, or a thing to another thing. The simulator's

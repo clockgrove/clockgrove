@@ -36,7 +36,7 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `sky` | `covered`, `clear`, `sun`, `rain` |
 | | `water` | `none`, `shallow`, `deep` |
 
-In every living world [looking closely](../../kernel/docs/examining.md) tells a thing's facts.
+In every living world [looking closely](../../kernel/docs/examining.md) tells what the observer senses of a thing, the current place or another player.
 A world with `carrying` weighs loads with these facts ([carrying](../../kernel/docs/carrying.md)).
 
 `MATERIAL_KINDS` are `loose`, `cloth`, `wood`, `bone`, `clay`, `glass`, `stone` and `metal`, softest
@@ -83,7 +83,7 @@ then fact, one per subject and fact. A pack with facts needs a visitor policy na
 - `proposed`: the build's answer, or no `value` when the model gave none. Asked once, never again.
 - `confirmed`: the author accepted or changed the value. Needs `value`.
 - `sealed`: the author's final value; later rules that change facts may not change it. Needs `value`.
-- `secret: true`: the fact is not told; only what trying reveals shows it.
+- `secret: true`: a look omits it. Trying to pick up a thing can reveal its mass, size, material or condition privately by touch.
 
 Faults refuse with `MALFORMED_SOURCE` at the entry's field (repeats `DUPLICATE_IDENTITY`, an
 unknown subject at `.subject`). Validation exposes the record as `facts` when nonempty.
