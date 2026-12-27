@@ -1169,7 +1169,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         return Promise.resolve({
           revision: locked.revision,
           simulationTime: memory.simulationTime,
-          nextDueAt: clockStateOf(locked, memory.live, memory.simulationTime).nextDueAt,
+          ...pendingDeadlines(locked, memory.live),
           ...(locked.continuation === undefined ? {} : { continuation: locked.continuation }),
         });
       },
@@ -1988,6 +1988,29 @@ function hex(bytes: Uint8Array): string {
 }
 const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
 
+function pendingDeadlines(
+  locked: LockedPartitionState,
+  live: LivePartition,
+): Pick<PendingWorldWork, "nextDueAt" | "standingDueAt"> {
+  const standingDueAt = live.visitors.instructed?.()
+    ? leastDue(
+        live.visitors
+          .all()
+          .map(({ standing }) =>
+            standing && "instruction" in standing && standing.due ? BigInt(standing.due) : null,
+          ),
+      )
+    : null;
+  return {
+    nextDueAt: leastDue([
+      processDeadline(live.head),
+      standingDueAt,
+      ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
+    ]),
+    ...(standingDueAt !== null && { standingDueAt }),
+  };
+}
+
 /** The clock facts of a place state that an act can change. */
 function clockStateOf(
   locked: LockedPartitionState,
@@ -1999,10 +2022,7 @@ function clockStateOf(
     revision: locked.revision,
     continuation: locked.continuation !== undefined,
     gameDeadline: gameDeadline(live.head.games),
-    nextDueAt: leastDue([
-      processDeadline(live.head),
-      ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
-    ]),
+    nextDueAt: pendingDeadlines(locked, live).nextDueAt,
   };
 }
 

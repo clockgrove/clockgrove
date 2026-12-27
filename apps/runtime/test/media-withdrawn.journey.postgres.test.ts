@@ -720,6 +720,15 @@ it("deletes a brought thing for its bringer and for the world's owner, and chara
       const brought = await send("bring-tried", "visitor.bring", ...line);
       expect(brought.status, JSON.stringify(brought.body)).toBe(200);
       expect(await shownIn("/v1/runtime/scene", onTrial)).toContain(broughtObjectId(tried));
+      expect(
+        await owner.request("/v1/runtime/visitors/left", {
+          scope: { version: 1, ...owner.scope, ...onTrial },
+          target: broughtObjectId(tried),
+        }),
+      ).toMatchObject({
+        status: 200,
+        body: { causes: [{ category: "brought", by: { name: "You" } }] },
+      });
       expect(await erase({ item: tried, ...onTrial })).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },

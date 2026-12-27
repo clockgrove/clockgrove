@@ -140,7 +140,8 @@ export async function runWorldCommand(
   const pursuers = installed && pursuersOf(installed).length > 0;
   const timedMap =
     placementPolicy &&
-    (pursuers ||
+    (placementPolicy.workActs?.length ||
+      pursuers ||
       placementPolicy.residentRounds?.length ||
       ("game" in placementPolicy &&
         placementPolicy.game &&
@@ -487,7 +488,13 @@ export async function runWorldCommand(
         const over = refusedAfterTheEnd(journalRequest, locked);
         if (over) return visit ? visitorAnswer(journalRequest, locked, over) : over;
         const visitors =
-          ports.visitors ?? (installed && { policy: installed, contentHash: behavior.contentHash });
+          ports.visitors ??
+          (installed && {
+            policy: installed,
+            contentHash: behavior.contentHash,
+            ...(spaces && { spaceDefinitions: spaces }),
+            ...(facts && { facts }),
+          });
         const equipped =
           visitors && locked.brought?.length
             ? { ...visitors, policy: withBrought(visitors.policy, locked.brought) }

@@ -8,6 +8,7 @@ import type {
   InstalledWorldResources,
   PlaceGlance,
   PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
   visitorHeard,
 } from "@clockgrove/persistence";
 import type { RuntimeScope } from "../types.js";
@@ -104,6 +105,7 @@ export interface SightedRead extends Read {
   readonly context: TrustedExecutionContext;
   readonly scope: RuntimeScope;
   readonly stored: HydratedWorldOwner;
+  readonly reader: PostgreSqlWorldOwnerReader;
   readonly installed: InstalledVisitorPolicy;
 }
 

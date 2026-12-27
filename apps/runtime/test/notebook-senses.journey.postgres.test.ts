@@ -67,11 +67,9 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
     "You come into Chart gallery. A brass rail holds old charts flat against the sea breeze. You see: Pilot.",
   ]);
 
-  // A body that only hears is told of a place as its look tells it, by what stands there.
+  // The arrival alone identifies neither a room nor its silent inhabitants.
   const hears = await unsighted;
   const { token: listener } = (await hears.call("shared_join")).value;
   const [came] = (await hears.call("shared_notebook", { token: listener })).value.entries;
-  expect(came.text).toMatch(
-    /^You come into Lighthouse hall\. You cannot see\. Here with you: Keeper,/u,
-  );
+  expect(came.text).toBe("You come into Somewhere. You cannot see.");
 });
