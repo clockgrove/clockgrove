@@ -61,8 +61,8 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(lit.parts).toContainEqual(
         expect.objectContaining({ role: "speech", words: "The hum stops." }),
       );
-      const hum = desk.state.transcript.find(({name}) => name?.startsWith("A low hum"));
-      const stop = desk.state.transcript.find(({words}) => words === "The hum stops.");
+      const hum = desk.state.transcript.find(({ name }) => name?.startsWith("A low hum"));
+      const stop = desk.state.transcript.find(({ words }) => words === "The hum stops.");
       expect(hum!.start).toBe(0);
       expect(hum!.end).toBeGreaterThan(0);
       expect(hum!.end).toBeCloseTo(stop!.start, 1);
@@ -93,10 +93,14 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         { name: "Lamp falls on the stone floor." },
       ]);
       const id = crypto.randomUUID();
-      const said = await play({ action: { kind: "say", text: "Look at beacon.lamp (" + id + ")." } });
+      const said = await play({
+        action: { kind: "say", text: "Look at beacon.lamp (" + id + ")." },
+      });
       expect(said.result.outcome.text).toContain(id);
       expect(said.world.lines).toContainEqual({ text: "You said: Look at Lamp." });
-      expect(said.parts).toContainEqual(expect.objectContaining({words:"You said: Look at Lamp."}));
+      expect(said.parts).toContainEqual(
+        expect.objectContaining({ words: "You said: Look at Lamp." }),
+      );
       const listened = await play({}, other.token);
       expect(listened.world.lines).toContainEqual(
         expect.objectContaining({ text: "Look at Lamp.", speaker: expect.anything() }),
@@ -109,18 +113,36 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
 }, 60_000);
 
 it("keeps the world's effects and background out of a sight-only visitor's clip", async () => {
-  await lighthouseWorld("", async ({desk,tool}) => {
-    const radio = await radioDesk({worldKey:desk.worldKey, radio:{...RADIO, places:{"Lighthouse hall":{ambience:"water"}}, acts:{light:{"beacon.lamp":"wind"}}}});
-    onTestFinished(closeRadioDesks);
-    desk.state.radio = radio.url;
-    const {token} = await tool("play_join",{});
-    const lit = await tool("play_act",{token,action:{kind:"light",target:"beacon.lamp"},turnMedia:"sound"});
-    expect(lit.outcome.status).toBe("committed");
-    const {world} = desk.state.plays[0]!.body as Body;
-    expect(world).toMatchObject({withoutHearing:true,heard:[]});
-    expect(world.performed).toBeUndefined();
-    expect(world.lines).toEqual([]);
-    if (lit.clip) await expect.poll(async () => (await tool("play_look",{token,clip:lit.clip})).clip).toBeUndefined();
-    expect(radio.mixes).toEqual([]);
-  },{hum:true,effects:true,hearing:false});
-},60_000);
+  await lighthouseWorld(
+    "",
+    async ({ desk, tool }) => {
+      const radio = await radioDesk({
+        worldKey: desk.worldKey,
+        radio: {
+          ...RADIO,
+          places: { "Lighthouse hall": { ambience: "water" } },
+          acts: { light: { "beacon.lamp": "wind" } },
+        },
+      });
+      onTestFinished(closeRadioDesks);
+      desk.state.radio = radio.url;
+      const { token } = await tool("play_join", {});
+      const lit = await tool("play_act", {
+        token,
+        action: { kind: "light", target: "beacon.lamp" },
+        turnMedia: "sound",
+      });
+      expect(lit.outcome.status).toBe("committed");
+      const { world } = desk.state.plays[0]!.body as Body;
+      expect(world).toMatchObject({ withoutHearing: true, heard: [] });
+      expect(world.performed).toBeUndefined();
+      expect(world.lines).toEqual([]);
+      if (lit.clip)
+        await expect
+          .poll(async () => (await tool("play_look", { token, clip: lit.clip })).clip)
+          .toBeUndefined();
+      expect(radio.mixes).toEqual([]);
+    },
+    { hum: true, effects: true, hearing: false },
+  );
+}, 60_000);

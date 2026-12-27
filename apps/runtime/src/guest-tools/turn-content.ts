@@ -12,7 +12,12 @@ const UNAVAILABLE: Block = {
 /** Keep names for the visitor's handles. A citation belongs only in the written answer. */
 function narrator(look: Fields) {
   const names = new Map<string, string>();
-  for (const {id,name} of list([look.place, ...list(look.things), ...list(look.people), ...list(look.residents)])) {
+  for (const { id, name } of list([
+    look.place,
+    ...list(look.things),
+    ...list(look.people),
+    ...list(look.residents),
+  ])) {
     if (typeof id === "string" && /[.:-]/u.test(id) && typeof name === "string" && id !== name)
       names.set(id, name);
   }
@@ -21,13 +26,18 @@ function narrator(look: Fields) {
     const note = hearing ? text.lastIndexOf(" Why? ") : -1;
     const words = note < 0 ? text : text.slice(0, note);
     const clean = words
-      .replace(/\b[\w-]+(?:[.:][\w-]+)*\b/gu, handle => names.get(handle) ?? handle)
-      .replace(/(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*|\b(?:persona-guest-[\da-f]+|visitor-object-\d+)\b/giu, "");
-    return clean === words ? words : clean
-      .replace(/\(\s*\)/gu, "")
-      .replace(/\s+(?=[.,!?])/gu, "")
-      .replace(/ {2,}/gu, " ")
-      .trim();
+      .replace(/\b[\w-]+(?:[.:][\w-]+)*\b/gu, (handle) => names.get(handle) ?? handle)
+      .replace(
+        /(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*|\b(?:persona-guest-[\da-f]+|visitor-object-\d+)\b/giu,
+        "",
+      );
+    return clean === words
+      ? words
+      : clean
+          .replace(/\(\s*\)/gu, "")
+          .replace(/\s+(?=[.,!?])/gu, "")
+          .replace(/ {2,}/gu, " ")
+          .trim();
   };
 }
 
@@ -64,7 +74,7 @@ function radioTurn(result: Fields) {
     place: place && { ...place, description: spoken(String(place.description)) },
     things: list(look.things).map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],
-    heard: look.withoutHearing ? [] : look.heard ?? [],
+    heard: look.withoutHearing ? [] : (look.heard ?? []),
     lines,
     ...(look.withoutHearing ? { withoutHearing: true } : { performed: outcome?.performed }),
   };

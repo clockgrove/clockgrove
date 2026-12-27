@@ -93,7 +93,9 @@ async function lighthouse(hum: boolean, effects: boolean, hearing: boolean): Pro
     }),
     allowedMedia: ["picture", "voice"],
     guestMedia: ["picture", "voice"],
-    mobility: effects ? {...hands, archetypes: [{id: "beacon.lamp-kind", mobility: "world"}]} : hands,
+    mobility: effects
+      ? { ...hands, archetypes: [{ id: "beacon.lamp-kind", mobility: "world" }] }
+      : hands,
     bringing: {
       level: "full",
       photograph: { becomes: "a print", needsLight: true, perVisitor: 2, worldTotal: 3 },
@@ -102,16 +104,21 @@ async function lighthouse(hum: boolean, effects: boolean, hearing: boolean): Pro
   });
   await writeFile(file, bytes);
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
-  if (!hearing) manifest.facts = [{subject:"visitor",fact:"senses",value:["sight"],status:"confirmed"}];
+  if (!hearing)
+    manifest.facts = [
+      { subject: "visitor", fact: "senses", value: ["sight"], status: "confirmed" },
+    ];
   if (effects) {
     const type = "clockgrove.containment";
-    manifest.components.push({type, version: 1});
-    const lamp = manifest.archetypes.find((entry: {id:string}) => entry.id === "beacon.lamp-kind");
+    manifest.components.push({ type, version: 1 });
+    const lamp = manifest.archetypes.find(
+      (entry: { id: string }) => entry.id === "beacon.lamp-kind",
+    );
     const file = path.join(pack, "resources", lamp.path);
     const kind = decodeResource(await readFile(file), lamp.path) as Body;
-    kind.components[type] = {type, version: 1, state: {kind: "object", capacity: 1}};
+    kind.components[type] = { type, version: 1, state: { kind: "object", capacity: 1 } };
     const bytes = encodeResource(kind);
-    await writeFile(file,bytes);
+    await writeFile(file, bytes);
     lamp.sha256 = createHash("sha256").update(bytes).digest("hex");
   }
   manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(

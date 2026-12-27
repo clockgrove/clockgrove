@@ -586,7 +586,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         case "drop":
         case "put":
           type = "visitor.mobility";
-          payload = { action: {kind: act.kind === "put" ? "placeInContainer" : act.kind, objectId: act.objectId} };
+          payload = {
+            action: {
+              kind: act.kind === "put" ? "placeInContainer" : act.kind,
+              objectId: act.objectId,
+            },
+          };
           break;
         default:
           return;

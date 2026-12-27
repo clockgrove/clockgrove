@@ -314,7 +314,7 @@ export function worldTurnRecord(
     place: { id: look.spaceId, name: look.name, description: look.description },
     things: look.entities.map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],
-    ...(look.withoutHearing && {withoutHearing: true}),
+    ...(look.withoutHearing && { withoutHearing: true }),
     heard: look.heard ?? [],
     lines,
   };

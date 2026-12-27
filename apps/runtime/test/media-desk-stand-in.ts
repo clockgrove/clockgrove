@@ -38,7 +38,7 @@ export async function standInDesk(words: () => string) {
   const asked: Record<string, unknown>[] = [];
   const drawn: { owner: string; answer: ReturnType<typeof decodePrivateGameAnswer> }[] = [];
   const state = {
-    transcript: [] as {name?:string; words?:string; start:number; end:number}[],
+    transcript: [] as { name?: string; words?: string; start: number; end: number }[],
     plays: [] as { body: unknown; status: number }[],
     stallRadio: false,
     radio: undefined as string | undefined,
@@ -105,7 +105,7 @@ export async function standInDesk(words: () => string) {
           body: JSON.stringify(play.body),
         });
         play.status = sent.status;
-        const result = (await sent.json()) as {transcript?: typeof state.transcript};
+        const result = (await sent.json()) as { transcript?: typeof state.transcript };
         state.transcript = result.transcript ?? [];
         return answer(sent.status, result);
       }
