@@ -145,6 +145,10 @@ export async function hummingCaveSource() {
     livingOnly: true,
     sharedGuests: true,
     maximumPlayers: 2,
+    standingSounds: [{
+      id:"hum", spaceId:"cave.seep", radius:1, silentWhenBurningIn:["cave.seep"],
+      description:"A low hum.", stopped:"The hum stops.", returned:"The hum returns.",
+    }],
     games: [
       {
         id: "humming",
@@ -153,7 +157,7 @@ export async function hummingCaveSource() {
         start: { on: "world" },
         about: "Bring the humming stone home to the shelf.",
         players: { min: 1, max: 2 },
-        score: { name: "Treasures", points: [{ id: "home", worth: 1, when: home }] },
+        score: { name: "Treasures", points: [{id:"hum", worth:1, when:{is:"sound-returned", sound:"hum"}}, { id: "home", worth: 1, when: home }] },
         endings: [
           {
             id: "home",

@@ -1,0 +1,74 @@
+// test-tier: 0
+// test-seconds: 4
+// test-claim: Living game points follow the listener and the doer, including repeated uses and drops. Packs reject absent subjects.
+import {expect,it} from "vitest";
+import {hummingCaveSource} from "../../simulator/test/fixtures/humming-cave.js";
+import {editVisitorPolicy} from "../../simulator/test/fixtures/winnability.js";
+import {living} from "./living-lighthouse.js";
+
+const lamp = "cave.lantern";
+const shelf = "cave.shelf";
+const hut = "cave.hut";
+const strike = {is:"acted", act:"strike", thing:shelf};
+const point = (id:string,when:object)=>({id,when,worth:1});
+async function pack(extra:object[] = []) {
+  return editVisitorPolicy(await hummingCaveSource(), policy=>({
+    ...policy,
+    entities:policy.entities.map(item=>item.id===lamp?{...item,toolUses:["strike"]}:item.id===shelf?
+      {...item, targetUses:["strike"],visitorUses:["strike"],discoverBy:"touch"}:item),
+    mobility:{...policy.mobility, bindings:policy.mobility!.bindings.filter(binding=>binding.scopeId!==lamp)},
+    standingSounds:[{...policy.standingSounds![0], spaceId:hut, radius:0, silentWhenBurningIn:[hut]}],
+    games:policy.games!.map(game=>({
+      ...game,score:{name:"Finds",points:[
+        point("heard",{is:"sensed",sound:"hum"}),
+        point("felt",{is:"sensed",thing:shelf}),
+        point("quiet",{is:"sound-stopped",sound:"hum"}),
+        point("back",{is:"sound-returned",sound:"hum"}),
+        point("hit",strike),{...point("again",strike),repeat:true},
+        point("miss",{...strike,thing:lamp}),
+        point("away",{is:"dropped",thing:lamp,space:"cave.mouth"}),
+        point("down",{is:"dropped",thing:lamp}),
+        point("here",{is:"dropped",thing:lamp,space:hut}),
+        ...extra,
+      ]},
+      endings:[{...game.endings[0],others:"loss",when:{is:"all",of:["heard","hit","here"].map(point=>({is:"earned",point}))}}],
+    })),
+  }));
+}
+
+it("scores only the listener or actor and wins with a subset of earned points", async()=>{
+  const world=await living(await pack(),[],{},undefined,undefined,false,true);
+  await world.join("ada");
+  await world.join("bo");
+  const players=()=>world.state().games!.open[0]!.players;
+  const awards=()=>players().map(p=>p.awarded);
+  const act=async(type:string, payload:object)=>{
+    const result=await world.act("ada",type,payload);
+    expect(result.code,JSON.stringify(result.refusal)).toBeUndefined();
+  };
+  const sense=(kind:string,target?:string)=>act("visitor.sense",{action:{kind,...(target && {target})}});
+  await sense("listen");
+  await sense("touch");
+  expect(awards()).toEqual([["heard","felt"],[]]);
+  await act("visitor.mobility",{action:{kind:"pickup",objectId:lamp}});
+  await sense("light",lamp);
+  await sense("extinguish",lamp);
+  expect(awards()).toEqual([["heard","felt","quiet","back"],["quiet","back"]]);
+  const hit=()=>act("visitor.use",{use:"strike",toolId:lamp,targetId:"visitor-object-1"});
+  await hit();
+  await hit();
+  expect(awards()[0]).toEqual(["heard","felt","quiet","back","hit","again"]);
+  expect(players().map(p=>p.score)).toEqual([7,2]);
+  await act("visitor.mobility",{action:{kind:"drop",objectId:lamp}});
+  expect(world.state().games!.ended[0]!.players).toMatchObject([{score:9,result:"win"},{score:2,result:"loss"}]);
+});
+
+it("rejects unknown sound, thing, space and point names in a living pack",async()=>{
+  for(const [when,field] of [
+    [{is:"sound-stopped",sound:"missing"},"sound"],
+    [{is:"sensed",sound:"missing"},"sound"],
+    [{...strike,thing:"missing"},"thing"],
+    [{is:"dropped",thing:lamp,space:"missing"},"space"],
+    [{is:"earned",point:"missing"},"point"],
+  ] as const) await expect(living(await pack([point("bad",when)]))).rejects.toThrow(`when.${field}`);
+});

@@ -352,6 +352,7 @@ export interface WorldCommandAppend {
   /** What the act has dealt so far, for its games to ask of, not yet in `state` or `events`. */
   readonly dealt?: Dealt;
   /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
+  readonly heardSoundIds?: readonly string[];
   readonly gameMoves?: readonly GameMove[];
   readonly tried?: { readonly fact: GameTry; readonly at: SimTimeMs };
   /**

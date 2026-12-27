@@ -13,6 +13,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  type GameWorld,
   isPlaced,
   piecesAsked,
   settleGames,
@@ -35,7 +36,7 @@ import {
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
-import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_COMMONS, VISITOR_HEARING, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE, VISITOR_TRANSITION } from "../visitor/events.js";
 import {
   undoActionOf,
   VISITOR_JOIN,
@@ -195,6 +196,39 @@ function startsOf(
   });
 }
 
+/** Read resolved operands and private recipients, never handles or the words of a receipt. */
+function gameEvidence(events: readonly JournalEventDraft[], actor: GamePerson | undefined,
+  act: string | undefined, heard: readonly string[] = []) {
+  const evidence: NonNullable<GameWorld["evidence"]>[number][] = [];
+  if (actor && act) {
+    evidence.push({...actor, is: "acted", act});
+    for (const sound of heard) evidence.push({...actor, is:"sensed", sound});
+  }
+  for (const {type, payload, attribution} of events) {
+    if (!isRecord(payload)) continue;
+    if (type === VISITOR_HEARING) {
+      const {personaId, principalId, worldMembershipId, kind, soundId} = payload;
+      if (typeof personaId === "string" && typeof principalId === "string" &&
+        typeof worldMembershipId === "string" && typeof soundId === "string" &&
+        (kind === "sound-stopped" || kind === "sound-returned"))
+        evidence.push({personaId, principalId, worldMembershipId, is:kind, sound:soundId});
+      continue;
+    }
+    const {personaId, principalId, worldMembershipId} = attribution;
+    if (!personaId || !principalId || !worldMembershipId) continue;
+    const by = {personaId, principalId, worldMembershipId};
+    if (type === VISITOR_SENSE && payload.kind === "discovered" && typeof payload.objectId === "string" &&
+        (act === "touch" || act === "listen"))
+      evidence.push({...by, is:"sensed", thing:payload.objectId});
+    if (type === VISITOR_USE && typeof payload.use === "string" && typeof payload.targetId === "string")
+      evidence.push({...by, is:"acted", act:payload.use, thing:payload.targetId});
+    if (type === VISITOR_MOBILITY && isRecord(payload.action) && typeof payload.action.kind === "string" &&
+        typeof payload.action.objectId === "string" && typeof payload.spaceId === "string")
+      evidence.push({...by, is:"acted", act:payload.action.kind, thing:payload.action.objectId, space:payload.spaceId});
+  }
+  return evidence;
+}
+
 export interface GameResponse {
   readonly actor: GamePerson;
   readonly kind: string;
@@ -219,7 +253,7 @@ export function withGames(
   response?: GameResponse,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, gameMoves, ...act } = append;
+  const { tried, gameMoves, heardSoundIds, ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
@@ -271,11 +305,13 @@ export function withGames(
   const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
+  const verb = response?.kind ?? (isVisitorCommand(type) ? visitorActKind(type, payload) : undefined);
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
+      evidence: gameEvidence(response ? events.slice(response.offset) : events, actor, verb, heardSoundIds),
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(gameMoves && { moves: gameMoves }),
       inOrder: !response && request.command.type === "world.game-deadline",
@@ -319,9 +355,9 @@ export function withGames(
       from,
       ...(actor && {
         actor,
-        ...((response || isVisitorCommand(type)) && {
+        ...(verb && {
           cause: {
-            act: response?.kind ?? visitorActKind(type, payload),
+            act: verb,
             commandId: request.command.commandId,
           },
         }),
