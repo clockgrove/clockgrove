@@ -102,6 +102,18 @@ export function canBraceAt(state: WorldState, objectId: string, spaceId: string)
   );
 }
 
+/** A lost anchor breaks the tie even if the anchor is later put back. */
+export function severTies(state: WorldState, ids: readonly string[]): WorldState {
+  const { latches, ...holds } = state.fastenings ?? { latches: {}, braces: [] };
+  return {
+    ...state,
+    fastenings: {
+      ...holds,
+      latches: { ...latches, ...Object.fromEntries(ids.map((id) => [id, "broken" as const])) },
+    },
+  };
+}
+
 /** Displacing a brace ends it permanently, even if the thing returns to the same room. */
 export function bracesAfter(before: WorldState, next: WorldState): WorldState {
   if (
@@ -115,19 +127,7 @@ export function bracesAfter(before: WorldState, next: WorldState): WorldState {
   const severed = next.elements?.ties?.filter(
     (tie) => (lost(tie.objectId) || lost(tie.to)) && next.fastenings?.latches[tie.id] !== "broken",
   );
-  if (severed?.length) {
-    const { latches, ...holds } = next.fastenings ?? { latches: {}, braces: [] };
-    next = {
-      ...next,
-      fastenings: {
-        ...holds,
-        latches: {
-          ...latches,
-          ...Object.fromEntries(severed.map((tie) => [tie.id, "broken" as const])),
-        },
-      },
-    };
-  }
+  if (severed?.length) next = severTies(next, severed.map((tie) => tie.id));
   const facts = next.fastenings;
   if (!facts || (!facts.braces.length && !facts.bars?.length)) return next;
   // Place reductions see all holds but only the entities loaded for this event.
