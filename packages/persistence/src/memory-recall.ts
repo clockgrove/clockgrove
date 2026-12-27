@@ -82,6 +82,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     // The ending of a game is told in its pack's words, and a piece played by its name; a change of
     // amounts has none.
     const source = object(recall.source);
+    if (source?.action === "game-try") return `${indexed}. I saw a visitor try and fail.`;
     const told = text(source?.text);
     if (told === undefined) return indexed;
     return source?.action === "play"
