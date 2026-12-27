@@ -102,6 +102,17 @@ async function lighthouse(hum: boolean, effects: boolean): Promise<string> {
   });
   await writeFile(file, bytes);
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+  if (effects) {
+    const type = "clockgrove.containment";
+    manifest.components.push({type, version: 1});
+    const lamp = manifest.archetypes.find((entry: {id:string}) => entry.id === "beacon.lamp-kind");
+    const file = path.join(pack, "resources", lamp.path);
+    const kind = decodeResource(await readFile(file), lamp.path) as Body;
+    kind.components[type] = {type, version: 1, state: {kind: "object", capacity: 1}};
+    const bytes = encodeResource(kind);
+    await writeFile(file,bytes);
+    lamp.sha256 = createHash("sha256").update(bytes).digest("hex");
+  }
   manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
     "sha256",
   )
