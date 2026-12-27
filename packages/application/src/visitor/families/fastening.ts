@@ -8,6 +8,7 @@ import {
   type FasteningAct,
   type FasteningChange,
   FORCING_RANGE,
+  fasteningAttempts,
   fasteningSense,
   heardVisitorSound,
   livingDoor,
@@ -113,7 +114,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           (thing) => thing.loose && !thing.held && visitorFact(map, thing.objectId, "propulsion"),
         )
       : [];
-    const sensing = fasteningSense(map, !visitorDark(policy, spaceId, state, act.senses));
+    const lit = !visitorDark(policy, spaceId, state, act.senses);
+    const sensing = fasteningSense(map, lit);
     if (sensing) {
       const roles = things
         .filter((thing) => thing.loose && !consentDenial(map, state, act, [thing.objectId]))
@@ -134,11 +136,9 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       name: string,
       hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
     ) => {
-      if (!sensing || !hold) return;
-      if (hold.condition === "fastened") add({ kind: "unfasten", target }, "unfasten " + name);
-      if (hold.condition === "open") add({ kind: "fasten", target }, "fasten " + name);
-      if (hold.condition === "fastened" || hold.far.length) {
-        add({ kind: "force", target }, "force " + name);
+      for (const kind of fasteningAttempts(map, lit, hold)) {
+        add({ kind, target }, kind + " " + name);
+        if (kind !== "force") continue;
         for (const tool of held)
           if (tool.item.toolUses?.includes("pry"))
             add({ kind: "force", target, toolId: tool.id }, `pry ${name} with ${tool.name}`);
