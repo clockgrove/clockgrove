@@ -104,6 +104,7 @@ import {
   type VisitorObserver,
   visitorBodySenses,
   visitorDark,
+  visitorInView,
   visitorItem,
   visitorItemById,
   visitorSoundComesBy,
@@ -712,7 +713,8 @@ function noteHandling(
   }
   if (event.type === VISITOR_USE) {
     const use = event.payload as VisitorUsePayload;
-    if (!("notice" in use) && !use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
+    if (!("notice" in use) && !("restoration" in use) && !use.asked && use.use)
+      handled(use.targetId, `used ${use.use} on`);
   }
 }
 
@@ -1166,8 +1168,8 @@ export async function readScenePerceptions(
     // The thing is named only as this listener's own senses show it.
     let map: VisitorMap | undefined = visitors;
     const thing = at.entities.find((entity) => entity.objectId === objectId);
-    // What an act divided off or made is named by the world's amounts, not by the pack.
-    if (map && thing?.made)
+    // Amounts and broken pieces get their names from the world at the event.
+    if (map && (thing?.made || thing?.damage?.piece))
       map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
     // What a visitor brought is named by the bringing rules; the words on it are never read here.
     if (map && thing && isBroughtArchetype(thing.archetypeId)) {
@@ -1965,6 +1967,29 @@ export async function readScenePerceptions(
         },
         "maker" in heard ? { personId: heard.maker, placeId: spaceId } : undefined,
       );
+      continue;
+    }
+    if (event.type === VISITOR_USE && "restoration" in (event.payload as object)) {
+      const { targetId, spaceId: where } = event.payload as VisitorUsePayload;
+      if (where !== spaceId || dark || !visitors || !(await sees())) continue;
+      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
+      const current = { state: at, possessions: await holdingsIn(at) };
+      if (!visitorInView(visitors, current, visitor, spaceId)?.has(targetId)) continue;
+      const shown = await shownThing(at, visitor, targetId);
+      if (shown)
+        await emit(event.partitionSequence, event, "restore", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-restore@1",
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          targetId: shown.id,
+          description: `${shown.name} was restored.`,
+        });
       continue;
     }
     if (event.type === VISITOR_EXAMINED) {
