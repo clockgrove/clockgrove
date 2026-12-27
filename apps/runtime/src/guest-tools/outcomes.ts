@@ -1,6 +1,6 @@
 import { refereeWord } from "../private-game-view.js";
-import type {GuestCommand, SentCommand} from "./family.js";
-import {guestCommands, guestFamilies } from "./listed-families.js";
+import type { GuestCommand, SentCommand } from "./family.js";
+import { guestCommands, guestFamilies } from "./listed-families.js";
 import { type Fields, list, message } from "./schema.js";
 
 /** A player reads the world's words, never how it rules (a referee, its model or budget). */
@@ -21,7 +21,9 @@ export function performedOf(command: GuestCommand | undefined, sent: SentCommand
   const receipt = receipts.get(outcome) ?? {};
   const underlying = command.underlying?.(sent, receipt);
   if (underlying)
-    return guestCommands.get(underlying.type)?.performed?.({payload: underlying.payload, listener: sent.listener}, receipt);
+    return guestCommands
+      .get(underlying.type)
+      ?.performed?.({ payload: underlying.payload, listener: sent.listener }, receipt);
   return command.performed?.(sent, receipt);
 }
 
@@ -39,13 +41,13 @@ export function committedOutcome(value: Fields, events: readonly Fields[]): Fiel
   );
   if (said.status === "refused") return said;
   const outcome = {
-        status: "committed",
-        placeId: value.visitorSpaceId,
-        ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
-        ...said,
-        ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
-      };
-  receipts.set(outcome,value);
+    status: "committed",
+    placeId: value.visitorSpaceId,
+    ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+    ...said,
+    ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
+  };
+  receipts.set(outcome, value);
   return outcome;
 }
 
