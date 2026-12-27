@@ -226,7 +226,7 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
   expect(ignite(owned(false))).toMatchObject({
     ok: false,
     code: "not-yours",
-    reason: "Deck belongs to Bo, who has not said you may. You could ask them first.",
+    reason: "The deck belongs to Bo, who has not said you may. You could ask them first.",
   });
   const lit = ignite(owned(true));
   if (!lit.ok) throw new Error(lit.reason);
