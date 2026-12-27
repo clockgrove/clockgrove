@@ -17,6 +17,7 @@ it("replays the broken latch and trail and takes back the walk and force separat
   const gallery = "beacon.gallery";
   const game = await start("marks", true, undefined, {
     time: "play",
+    steadyWeather: true,
     policy: {
       livingOnly: true,
       fastenings: [
@@ -54,6 +55,7 @@ it("replays the broken latch and trail and takes back the walk and force separat
   const marks = async () => {
     const replay = await verifyPartitionReplay(authorization, scope, "exact", ports);
     expect(replay.mismatches).toEqual([]);
+    expect(replay.full.state.weather.rainIntensity).toBe(0);
     const { fastenings, footprints } = replay.full.state;
     const { place } = (await call("play_look", { token })).value.look;
     return { fastenings, footprints, description: place.description };
