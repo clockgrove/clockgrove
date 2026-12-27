@@ -245,8 +245,9 @@ BEGIN
   IF ballot ->> 'action' IS DISTINCT FROM action OR ballot -> 'progress' IS DISTINCT FROM progress
     OR ballot -> 'tickets' ->> who IS DISTINCT FROM confirmation THEN RETURN NULL; END IF;
   IF who <> kept.person_id THEN
+    ballot := jsonb_set(ballot, '{tickets}', (ballot -> 'tickets') - who);
     UPDATE clockgrove_birth.kept_worlds SET proposal = jsonb_set(ballot, ARRAY['yes',who], 'true')
-      #- ARRAY['tickets',who] WHERE (tenant_id,world_id) = (t,w);
+      WHERE (tenant_id,world_id) = (t,w);
     RETURN '{"status":"agreed"}';
   END IF;
   IF action = 'restart' AND NOT (ballot -> 'yes' ?& array_remove(players,who)) THEN
