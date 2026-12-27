@@ -121,6 +121,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       state,
       personaId,
       act.perception?.policy,
+      act,
     );
     const append = act.append(VISITOR_SPEECH, seen, {
       settlement,

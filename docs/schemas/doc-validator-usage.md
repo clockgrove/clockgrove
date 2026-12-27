@@ -1,6 +1,6 @@
 # Documentation frontmatter validator usage
 
-`schemas/doc_validator.py` validates the metadata block at the top of ADRs and wave plans. It uses only the Python standard library. `pnpm run verify:docs` runs it over `docs/adr/*.md` and `docs/waves/*.md`, then runs its tests; the Quality workflow runs that command.
+`schemas/doc_validator.py` validates the metadata block at the top of ADRs and wave plans. It uses only the Python standard library. `pnpm run verify:docs` runs it over `docs/adr/*.md` and `docs/waves/*.md`, then runs its tests, including the [offline Markdown link check](../../scripts/check-doc-links.mjs) with Node.js; the Quality workflow runs that command.
 
 [word-budget]: # (44)
 

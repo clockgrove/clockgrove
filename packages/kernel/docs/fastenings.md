@@ -1,6 +1,6 @@
 # Fastenings in a living world
 
-The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitors.md#fastenings).
+The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#fastenings).
 A visitor names an exit here or a reachable thing with `visitor.fasten {target}`,
 `visitor.unfasten {target}` or `visitor.force {target, toolId?}`. The key must be carried.
 A carried tool with `pry` doubles the push. `visitor.brace {objectId, exit}` sets down

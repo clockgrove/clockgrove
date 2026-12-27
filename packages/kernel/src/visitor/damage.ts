@@ -61,6 +61,7 @@ import {
 } from "./possessions.js";
 import { visitorInView, visitorTargetDenial } from "./reach.js";
 import type { BreakLoss } from "./restore.js";
+import { type BodyLimits, bodyLimits } from "./witnesses.js";
 
 export type DamageAct =
   | { readonly kind: "hit"; readonly toolId: ObjectId; readonly targetId: ObjectId }
@@ -619,7 +620,7 @@ function settleDamage(
   return { ok: true, state, possessions, changes, effects } as const;
 }
 
-export interface DamageLight {
+export interface DamageLight extends BodyLimits {
   readonly origin: SpaceId;
   readonly originLit: boolean;
   readonly lit: boolean;
@@ -649,6 +650,9 @@ export function perceiveDamage(
               ? map.lit
               : map.originLit
             : !visitorDark(map, spaceId, at),
+        ...("originLit" in map
+          ? { withoutSight: map.withoutSight, withoutHearing: map.withoutHearing }
+          : bodyLimits(map, at)),
         audible: true,
         deeds: [],
       },

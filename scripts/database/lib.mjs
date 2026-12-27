@@ -131,6 +131,21 @@ export async function withDisposableDatabase(
   }, deadlineMs);
 }
 
+/** A saved local world always owns its server, even when launched by a database test.
+ * @param {{directory:string, password:string, resume:boolean}} save
+ */
+export function withSavedDatabase(save) {
+  return async (operation, { deadlineMs }) =>
+    withSubprocessDeadline(async () => {
+      const cluster = await startPostgresCluster({ save });
+      try {
+        return await operation(cluster.fixture("clockgrove"));
+      } finally {
+        await cluster.stop();
+      }
+    }, deadlineMs);
+}
+
 /** The environment variable through which a Vitest run's workers find its shared database server. */
 export const sharedServerVariable = "CLOCKGROVE_TEST_DATABASE_SERVER";
 /** The comment the shared server sets on a fresh copy of its migrated baseline; see `applyMigrations`. */
@@ -183,68 +198,92 @@ export async function abstractUnixSocketAvailable() {
   });
 }
 
+async function hasPostmasterPid(dataDirectory) {
+  return access(path.join(dataDirectory, "postmaster.pid")).then(
+    () => true,
+    (error) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    },
+  );
+}
+
+async function stopPostmaster(pgCtl, dataDirectory, saved) {
+  // A timed-out journey has closed the output pipe. Progress writes can kill pg_ctl mid-stop.
+  await withoutSubprocessCancellation(() =>
+    run(
+      pgCtl,
+      [
+        "--pgdata",
+        dataDirectory,
+        saved ? "--mode=fast" : "--mode=immediate",
+        "--silent",
+        "--wait",
+        "--timeout=10",
+        "stop",
+      ],
+      { timeoutMs: 12_000 },
+    ),
+  );
+}
+
+// Only the save lock holder may stop a previous launcher's detached server.
+async function stopOrphan(dataDirectory, pgCtl) {
+  const status = await ownedSubprocess(pgCtl, ["--pgdata", dataDirectory, "status"]);
+  if (status.status === 0) await stopPostmaster(pgCtl, dataDirectory, true);
+  else if (status.status !== 3) assertCommandResult(pgCtl, status);
+}
+
+/** @param {string} root Unpublished world directory, under the launcher's exclusive lock. */
+export async function discardUnpublishedWorld(root) {
+  const dataDirectory = path.join(root, "data");
+  if (await hasPostmasterPid(dataDirectory))
+    await stopOrphan(dataDirectory, (await discoverPostgresTools()).pg_ctl);
+  await rm(root, { recursive: true, force: true });
+}
+
 /**
  * Starts a PostgreSQL cluster in a new owner-private temporary directory, with the Clockgrove roles
  * and an empty `clockgrove` database (the directory in `parent`). `environment` reaches its `postgres` database as
  * `clockgrove_admin`; `fixture(database)` is the fixture callers receive for one of its databases;
  * `stop()` stops the server and removes the directory. The shared test server and an own server both
- * start here.
+ * start here. A local save supplies an exclusively held directory and password instead,
+ * retaining the synced cluster on stop.
  */
-/** @param {{maxConnections?: number | undefined, settings?: string[], parent?: string}} options */
+/** @param {{maxConnections?: number | undefined, settings?: string[], parent?: string, save?: {directory:string, password:string, resume:boolean}}} options */
 export async function startPostgresCluster({
   maxConnections,
   settings = [],
   parent = os.tmpdir(),
+  save,
 } = {}) {
-  const transport = await databaseTransport();
+  const transport = save ? "loopback" : await databaseTransport();
   const tools = await discoverPostgresTools();
-  const temporaryRoot = await mkdtemp(path.join(parent, "clockgrove-postgres-"));
+  const temporaryRoot =
+    save?.directory ?? (await mkdtemp(path.join(parent, "clockgrove-postgres-")));
   const dataDirectory = path.join(temporaryRoot, "data");
   const socketDirectory =
     transport === "socket" ? `@clockgrove-${process.pid}-${randomUUID()}` : undefined;
   // Loopback TCP is reachable by every local process on a shared host, so it is never trusted.
-  const password = transport === "loopback" ? randomBytes(32).toString("hex") : undefined;
+  const password =
+    save?.password ?? (transport === "loopback" ? randomBytes(32).toString("hex") : undefined);
   const logPath = path.join(temporaryRoot, "postgres.log");
   let port;
   let startAttempted = false;
   let active = true;
   const stop = async () => {
     active = false;
-    // pg_ctl can time out after creating a live postmaster. Inspect our owned directory
-    // on every attempted start, including failure, before deciding it can be removed.
-    if (
-      startAttempted &&
-      (await access(path.join(dataDirectory, "postmaster.pid")).then(
-        () => true,
-        (error) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        },
-      ))
-    ) {
-      // A timed-out journey has closed the output pipe. Progress writes can kill pg_ctl mid-stop.
-      await withoutSubprocessCancellation(() =>
-        run(
-          tools.pg_ctl,
-          [
-            "--pgdata",
-            dataDirectory,
-            "--mode=immediate",
-            "--silent",
-            "--wait",
-            "--timeout=10",
-            "stop",
-          ],
-          { timeoutMs: 12_000 },
-        ),
-      );
-    }
+    // A timed-out pg_ctl may have started a live server.
+    if (startAttempted && (await hasPostmasterPid(dataDirectory)))
+      await stopPostmaster(tools.pg_ctl, dataDirectory, !!save);
     // A failed stop preserves the directory and its ownership evidence for diagnosis.
-    await rm(temporaryRoot, { recursive: true, force: true });
+    if (!save) await rm(temporaryRoot, { recursive: true, force: true });
   };
   try {
-    // These disposable clusters already run with -F and are removed on close; initdb needs no fsync.
-    if (password === undefined) {
+    if (save?.resume) {
+      await stopOrphan(dataDirectory, tools.pg_ctl);
+      await rm(logPath, { force: true });
+    } else if (password === undefined) {
       await run(tools.initdb, [
         "--no-sync",
         "--pgdata",
@@ -256,12 +295,12 @@ export async function startPostgresCluster({
         "--no-locale",
       ]);
     } else {
-      // The owner-private (mkdtemp, 0700) root holds the password file only for initdb.
+      // Only disposable clusters skip fsync. The private root holds the password file for initdb.
       const passwordFile = path.join(temporaryRoot, "admin-password");
       await writeFile(passwordFile, `${password}\n`, { mode: 0o600, flag: "wx" });
       try {
         await run(tools.initdb, [
-          "--no-sync",
+          ...(save ? [] : ["--no-sync"]),
           "--pgdata",
           dataDirectory,
           "--username=clockgrove_admin",
@@ -277,7 +316,7 @@ export async function startPostgresCluster({
     }
     const serverOptions = () =>
       [
-        "-F",
+        ...(save ? [] : ["-F"]),
         "-c",
         "log_line_prefix=%m [%p] %d [%a] ",
         "-c",
@@ -317,7 +356,7 @@ export async function startPostgresCluster({
       }
     }
     const environment = clientEnvironment(socketDirectory ?? "127.0.0.1", port, password);
-    await bootstrapRolesAndDatabase(tools, environment, password);
+    if (!save?.resume) await bootstrapRolesAndDatabase(tools, environment, password);
     return {
       tools,
       environment,

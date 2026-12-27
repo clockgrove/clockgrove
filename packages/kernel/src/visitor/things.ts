@@ -292,3 +292,21 @@ export function knownVisitorItem(
   const view = visitorItem(policy, visitor, item, true);
   return view?.id === visitorHandle(policy, item) ? view : undefined;
 }
+
+/** A public operand the observer can distinguish, including a load they are asked to lift. */
+// package-export
+export function identifiableItem(
+  policy: VisitorMap,
+  visitor: VisitorObserver | undefined,
+  objectId: string,
+  lit: boolean,
+  held = false,
+) {
+  const item = visitorItemById(policy, objectId);
+  const view = item && visitorItem(policy, visitor, item, lit);
+  // In the light a group hides which of its things is which; in the dark only what is carried or
+  // found by touch or ear can be named.
+  return item && view?.id === visitorHandle(policy, item) && (lit || held || item.discoverBy)
+    ? { ...view, item }
+    : undefined;
+}

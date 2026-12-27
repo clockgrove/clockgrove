@@ -16,6 +16,12 @@ the thing takes.
 
 ## Shared loads
 
+A player asked to lift a load they cannot identify gets an invitation for
+“something”. Use its `objectId` and bearer’s `personId` to accept or decline.
+The neutral `pending-lift` operand resolves only for a reply to that bearer’s
+outstanding request. Accepting applies the ordinary pickup and consent checks.
+
+
 `carriedLoad(policy, state, body, held, shared)` counts each thing in `shared` as borne with
 another person. It counts whether this body or the other holds it. Each body takes an equal
 share of its mass and grip units, rounded up: half, unless its `people` fact says more than two lift
@@ -29,7 +35,7 @@ A gift counts what the recipient shares (`recipientShared` on `give`).
 ## Ways that take two
 
 An exit's `way` may be `high` or `steady`
-([visitor policy](../../world-pack-sdk/docs/visitors.md#carrying)).
+([visitor policy](../../world-pack-sdk/docs/visitor-policy/carrying.md)).
 `wayHelpDenial(exit, {legUp, steadied})` refuses:
 
 - **`out-of-reach`** for a `high` way without a leg up: "The way east is out of your reach alone.
@@ -42,7 +48,7 @@ These apply whether or not the world carries. In a living world ask with
 asker's next crossing. Each bearer needs their own leg up. Once yours is ready,
 ask another helper for each resident carrying with you, in lift order. A `steady` or `hold-open` keeps one hand on a steady way
 for anyone else while the helper stays there. Nobody crossing can steady the way.
-A resident answers by its [manner](../../world-pack-sdk/docs/visitors.md#manner). A player answers with `accept` or `decline`,
+A resident answers by its [manner](../../world-pack-sdk/docs/visitor-policy/manner.md). A player answers with `accept` or `decline`,
 the asker's `personId`, the same `exit` and the requested kind as `help`.
 Their own `wayHelp` in a look names the exit and their part. Either participant
 there can `let-go` to end their way commitments there.

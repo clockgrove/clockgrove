@@ -24,7 +24,7 @@ still arrive with a notice for each missing item.
 
 ## Bring a photo or recording
 
-Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings)
+Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitor-policy/bringing.md)
 allow it and the world has a [media desk](../media-desk.md), hosted or in `pnpm dev:world`, a player
 brings their own photo or recording into their game. The desk's routes are the shared world's
 ([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being

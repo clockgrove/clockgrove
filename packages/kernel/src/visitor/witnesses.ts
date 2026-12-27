@@ -8,14 +8,116 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import type { VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
+  PERCEPTION_EVENT_VERSION,
+  resolveDelivery,
   resolveResidentSpeechAudience,
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
+import { screenedByCover } from "../world/pursuit.js";
+import { sensesOf, visitorsOf } from "./bodies.js";
+import type { VisitorSenses } from "./knowledge.js";
+import { visitorDark } from "./light.js";
+import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
 
-/** The characters who can see a visitor act in `spaceId`, and any they left behind in `fromSpaceId`. */
+export function residentUses(
+  map: Pick<CarryingMap, "spaces" | "facts">,
+  actor: WorldEntity,
+  sense: "sight" | "hearing" | "touch",
+) {
+  const senses = visitorFact(map, bodyKind(actor), "senses");
+  return !Array.isArray(senses) || senses.includes(sense);
+}
+
+export interface BodyLimits {
+  readonly withoutSight?: readonly string[];
+  readonly withoutHearing?: readonly string[];
+}
+
+/** Body facts belong to the installed pack. Keep exceptions with the act for recovery. */
+export function bodyLimits(map: CarryingMap, state: WorldState): BodyLimits {
+  if (!map.facts?.length) return {};
+  const withoutSight: string[] = [],
+    withoutHearing: string[] = [];
+  for (const actor of state.entities) {
+    if (!actor.conversationMode && !actor.needs) continue;
+    if (!residentUses(map, actor, "sight")) withoutSight.push(actor.objectId);
+    if (!residentUses(map, actor, "hearing")) withoutHearing.push(actor.objectId);
+  }
+  return {
+    ...(withoutSight.length && { withoutSight }),
+    ...(withoutHearing.length && { withoutHearing }),
+  };
+}
+
+type ActingVisitor = VisitorIdentity & { policy: CarryingMap; senses?: VisitorSenses };
+
+/** Resolve who recognises the visitor at the room origin, and who hears a local sound. */
+export function visitorAudience(
+  state: WorldState,
+  spaceId: SpaceId,
+  visitor: ActingVisitor,
+  perception?: WorldPerceptionPolicy,
+  targetId?: string,
+) {
+  const { policy: map, personaId } = visitor;
+  const bodies = visitorsOf(state);
+  const visible =
+    !visitorDark(map, spaceId, state, visitor.senses ?? sensesOf(bodies, visitor)) &&
+    !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId);
+  const audience = (sense: "sight" | "sound") =>
+    perception && resolveVisitorSpeechAudience(state, spaceId, personaId, sense, perception.policy);
+  const eyes = visible && audience("sight");
+  const ears = targetId === undefined ? audience("sound") : undefined;
+  const declared = perception && new Set(perception.actors);
+  let target: Set<string> | undefined;
+  if (visible && perception && targetId) {
+    const event = {
+      version: PERCEPTION_EVENT_VERSION,
+      type: "visitor.mobility",
+      eventId: "visitor.mobility",
+      modality: "sight",
+      sourceRevision: state.revision,
+      spaceId,
+      actorId: null,
+      targetId,
+      regionIds: [],
+    };
+    const delivery = resolveDelivery(event, state, perception.policy);
+    target = new Set(
+      delivery.ok
+        ? delivery.value.perceptions
+            .filter((one) => one.detailLevel === "full")
+            .map((one) => one.observerId)
+        : [],
+    );
+  }
+  const seen: ObjectId[] = [],
+    heard: ObjectId[] = [];
+  for (const actor of state.entities) {
+    const id = actor.objectId;
+    if (
+      actor.spaceId !== spaceId ||
+      (!actor.conversationMode && !(targetId && actor.needs)) ||
+      (actor.lifecycle && actor.lifecycle.status !== "active") ||
+      (declared && !declared.has(id))
+    )
+      continue;
+    if (
+      eyes !== false &&
+      (!eyes || eyes.has(id)) &&
+      (!target || target.has(id)) &&
+      residentUses(map, actor, "sight")
+    )
+      seen.push(id);
+    if (!targetId && (!ears || ears.has(id)) && residentUses(map, actor, "hearing")) heard.push(id);
+  }
+  return { seen: seen.sort(), heard: heard.sort() };
+}
+
+/** Active local characters, before resolving any particular sense. */
 export function visitorWitnesses(state: WorldState, spaceId: SpaceId, fromSpaceId?: SpaceId) {
   const arrivals: string[] = [];
   const departures: string[] = [];
@@ -55,10 +157,24 @@ export function witnessedSpeech(
   state: WorldState,
   speaker: WorldPersonaId,
   policy: WorldPerceptionPolicy | undefined,
+  visitor?: ActingVisitor,
 ): VisitorSpeech {
   const { recipientActorId, speakerActorId } = speech;
   if (speech.kind === "whisper" && recipientActorId === undefined)
     return { ...speech, spaceId, witnesses: [] };
+  if (visitor && !speakerActorId) {
+    const { seen, heard } = visitorAudience(state, spaceId, visitor, policy);
+    const witnesses = speech.kind === "say" ? heard : seen;
+    if (!recipientActorId) return { ...speech, spaceId, witnesses };
+    // Direct recipients need hearing even when they do not see the gesture.
+    const hears = heard.includes(recipientActorId);
+    return {
+      ...speech,
+      spaceId,
+      witnesses: hears ? witnesses.filter((id) => id !== recipientActorId) : witnesses,
+      ...(!hears && { recipientUnheard: true }),
+    };
+  }
   // Onlookers of a whisper to a character see it happen, as they would see an emote.
   const local = visitorWitnesses(state, spaceId).arrivals.filter(
     (id) => id !== recipientActorId && id !== speakerActorId,

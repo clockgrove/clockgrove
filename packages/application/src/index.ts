@@ -87,6 +87,7 @@ export * from "./reading-order.js";
 export * from "./replay.js";
 export * from "./replay-bundle.js";
 export * from "./rule-controls.js";
+export * from "./rule-transition.js";
 export * from "./safety-rules.js";
 export * from "./salience-scoring.js";
 export * from "./shadow-calibration.js";

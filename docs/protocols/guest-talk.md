@@ -24,7 +24,7 @@ The turn holds `world.command` alone, under the pack's actor-command policy. The
 - `act.status` is `done`, or `declined` with the world's `reason` when it names no internal ID.
 
 Past a usage budget, with models off or on any other refusal, `reply.text` is the resident's
-[`unavailable`](../../packages/world-pack-sdk/docs/visitors.md) line and the guest is told no cause.
+[`unavailable`](../../packages/world-pack-sdk/docs/visitor-policy/manner.md) line and the guest is told no cause.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
 Words that raise a subject the resident's pack [declares and it knows of](../../packages/kernel/docs/stances.md)

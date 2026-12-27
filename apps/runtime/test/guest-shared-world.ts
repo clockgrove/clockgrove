@@ -118,13 +118,13 @@ export async function startWorld(
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
     clashes?: Parameters<typeof comeInAmounts>[3];
-    modelsOff?: true;
     behavior?: object;
     tellDeeds?: boolean;
     /** What those things can be made into. */
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
+    modelsOff?: true;
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
     outbound?: LocalWorldOptions["outbound"];

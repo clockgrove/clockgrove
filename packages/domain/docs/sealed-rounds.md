@@ -58,7 +58,7 @@ An order that takes a player out of the `space` of a game with `leaveOnExit` end
 game, round, step and everything given, so the same orders on the same state settle alike.
 
 A tied vote, equal highest bids or the same pick are conflicts too. What was chosen is kept for the
-[condition](../../world-pack-sdk/docs/visitors.md#games) `chosen`.
+[condition](../../world-pack-sdk/docs/visitor-policy/games.md) `chosen`.
 
 [word-budget]: # (153)
 

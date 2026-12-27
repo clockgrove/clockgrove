@@ -571,6 +571,14 @@ export function perceiveWorldEvent(
   );
   if (!outcome.ok) return result;
   const { resolverVersion } = outcome.value;
+  // The target can be in full view even if its visitor, at the room origin, is not.
+  const recognised =
+    first &&
+    modality === "sight" &&
+    !("kernelEvent" in source) &&
+    !state.entities.some((one) => one.objectId === first.doerId)
+      ? resolveVisitorSpeechAudience(state, spaceId, first.doerId, "sight", policy.policy)
+      : undefined;
   const reasons = [...outcome.value.reasons]
     .filter(
       (reason) =>
@@ -652,7 +660,9 @@ export function perceiveWorldEvent(
           spaceId,
           decodePerceptionRecorded(draft.payload),
           policy.deeds ?? DEFAULT_DEED_POLICY,
-          !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
+          recognised
+            ? recognised.has(reason.observerId)
+            : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
         ) ?? []
       );
     });

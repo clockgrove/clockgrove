@@ -2,7 +2,7 @@
 
 A private holding is a piece that one [player](../../../docs/world-and-play.md#player) and the rules
 know and nobody else can look at: a card in a hand, a role, a sealed bid. A pack declares
-the pieces and how they are dealt: [visitor policy](../../world-pack-sdk/docs/visitors.md#holdings).
+the pieces and how they are dealt: [visitor policy](../../world-pack-sdk/docs/visitor-policy/holdings.md).
 
 Code: `src/private-holdings.ts` (state and facts), `packages/kernel/src/visitor/families/holding.ts`
 (rules and the view), `packages/application/src/world-command/holdings.ts` (dealing after an act).
@@ -79,3 +79,17 @@ Players see counts and face-up cards in `holding.tables`. Empty hands still play
 Returning a hand leaves the table in place until the deck clears.
 
 [word-budget]: # (115)
+
+## Between places
+
+The private deal caption and look explain each hand's crossing rule.
+A private `reserved` fact locks the hand until refusal restores it or arrival succeeds.
+Then `keep` waits here until return, world exit or game end. At the next settlement here, `return` (the default)
+goes under the pile and `carry` leaves this deck. Empty decks clear as usual.
+
+Each place deals separately. The destination deals carried pieces from the private reservation
+before ordinary dealing. A piece already held or laid there turns everyone back.
+A carried hand can outlast its game without granting a seat. An absent visitor receives
+no replacement deal. At the deck limit new deals wait for a free slot.
+
+[word-budget]: # (110)

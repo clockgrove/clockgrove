@@ -9,10 +9,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { guestScope, poster } from "./guest-shared-world.js";
-import { undoing } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
-import { truthOf } from "./world-fixture.js";
 
 it("brings the humming stone home by both Expedition routes", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "living-expedition-"));
@@ -21,12 +18,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
-    await serve("provision", async (world, call) => {
-      const { command } = undoing(world, call, truthOf(fixture));
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
+    await serve("provision", async (_world, call) => {
       const lamp = "cave.lantern";
       const take = (thingId: string) => ({ kind: "carry", act: "pickup", thingId });
       for (const refill of [false, true]) {
@@ -34,15 +26,16 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
         expect(start.value.may.act).toContainEqual({ kind: "light" });
         const { token, personaId, invitation } = start.value;
-        const scope = await guestScope(world.origin, token);
-        const who = { token, personaId };
         const light = { kind: "light", target: lamp };
+        const changes: object[] = [];
         const act = async (action: object) => {
           const reply = await call("play_act", { token, action });
           expect(reply, JSON.stringify([action, reply.value.outcome])).toMatchObject({
             error: false,
             value: { outcome: { status: "committed" } },
           });
+          for (const { change, text } of reply.value.items ?? [])
+            if (change) changes.push({ kind: change.kind, text: text.split(" Why? ")[0] });
           return reply.value.look;
         };
         const go = async (...exits: string[]) => {
@@ -64,17 +57,10 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           for (const left of [2, 1, 0]) {
             oil(await act({ kind: "sleep", minutes: 1 }), left);
           }
-          const view = await poster(world.origin)(
-            "/v1/runtime/visitors/look",
-            { version: 1, ...scope },
-            token,
-          );
-          expect(await view.json()).toMatchObject({
-            soundChanges: [
-              { kind: "sound-stopped", text: "The hum stops." },
-              { kind: "sound-returned", text: "The hum returns." },
-            ],
-          });
+          expect(changes).toEqual([
+            { kind: "sound-stopped", text: "The hum stops." },
+            { kind: "sound-returned", text: "The hum returns." },
+          ]);
           expect((await call("play_act", { token, action: light })).value.outcome).toMatchObject({
             status: "refused",
             code: "state-condition",
@@ -106,16 +92,15 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           },
         ]);
         if (refill) {
-          await act({ kind: "sleep", minutes: 32 });
-          const action = { kind: "fatal", agree: ["harm", "fatal"] };
-          const confirmCommandId = await command(
-            scope,
-            who,
-            "visitor.care",
-            { action },
-            "confirmation-required",
-          );
-          await command(scope, who, "visitor.care", { action, confirmCommandId });
+          expect((await act({ kind: "rest", minutes: 32 })).condition.fatal).toBe(true);
+          const warning = await call("play_act", { token, action: { kind: "fatal" } });
+          expect(warning.value.outcome).toMatchObject({
+            status: "refused",
+            code: "confirmation-required",
+            confirm: expect.any(String),
+            reason: expect.any(String),
+          });
+          await act({ kind: "fatal", confirm: warning.value.outcome.confirm });
         }
       }
     });

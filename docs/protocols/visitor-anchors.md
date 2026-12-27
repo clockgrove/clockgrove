@@ -86,7 +86,7 @@ with a null `spaceId`, so what they discovered and which doors they used stay kn
 
 ## A full world
 
-When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), a
+When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitor-policy/guests.md), a
 `visitor.join` that would place one more visitor is refused with code `world-full` while that many
 other personas have a place. The decision records `policy-denied`. The count is taken under the
 partition lock, of visitors who may still visit. Resuming is never refused for it.
@@ -190,7 +190,7 @@ reads who looks closely at what, a divided amount or a brought thing by its publ
 
 After joining, send `visitor.play` with exactly `{schemaVersion: 1, target: string}` to
 play a recording, view a photograph or watch a film the pack declares
-([`media`](../../packages/world-pack-sdk/docs/visitors.md#found-media)). The target
+([`media`](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md)). The target
 follows the speech text rules and names an object within reach, like `light`.
 Each refusal is a visitor denial with no event and no state change: `not-joined`,
 `unknown-target` (out of reach or unknown), `not-media`, `unplayable` (broken or
@@ -251,22 +251,19 @@ revokes world membership. Read the queue again to see the action and moderator.
 
 ## Character witnesses
 
-Each transition records sorted object IDs of active characters with a conversation mode
-in the destination (`arrivals`) and origin (`departures`). Join has no departures.
-The command takes these lists from the locked state so later character movement cannot
-rewrite who witnessed the event. [Talk](conversations.md#talk-and-say) uses the latest
-transition of the authenticated speaker at the observed journal sequence.
+At the locked state of a transition, active characters who recognise the visitor by
+sight are recorded in sorted `arrivals` and `departures` lists. Each room has its own
+light. `heardArrivals` and `heardDepartures` record anonymous footsteps when sight
+fails. For a laden crossing they include everyone who hears the heavy footsteps.
+These lists stay private. The latest placement of the authenticated speaker supplies
+the transition for [talk](conversations.md#talk-and-say).
 
-When the participant is a visitor, the model scene can say that
-the character saw this visitor arrive or leave on the latest transition. It reports current
-presence only when the active character and the visitor now share a space. The live
-membership, world-command grant and public-scene ceiling still apply. These fixed
-statements reveal neither other visitors nor room names, exits or account identifiers.
-
-A local mobility event also records the active characters in the room at the time
-of the action. The focused character can recall the latest pickup, drop or gift
-it witnessed from this speaker at the observed cut. The scene names only the
-action, omitting object, recipient and witness identities.
+For a pickup, drop or gift, identifying the visitor requires full sight both of
+the visitor and of the handling. A recipient with touch can feel a gift without
+identifying its giver. Other unseen handling is quiet. A break has its own sound.
+The conversation recalls the last perceived handling at the observed cut, without
+object, recipient or witness names. Body senses and the installed audience policy
+apply when the act happens, including when its consequences are later recalled.
 
 ## Native requests
 
