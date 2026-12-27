@@ -12,7 +12,7 @@ export function registerPlayerActs() {
       answers: {
         type: "array",
         minItems: 1,
-        maxItems: accountAction.shape.answers.toJSONSchema().maxItems,
+        maxItems: accountAction.shape.answers.toJSONSchema().maxItems!,
         items: object({ answer: text, citation: text }),
       },
     },

@@ -113,7 +113,7 @@ it("lists and commits plain acts in an app and a text program with models off", 
         JSON.stringify([offer, current.outcome ?? current.error]),
       ).toMatchObject({ status });
     };
-    const notes = await send("shared_notebook", { token });
+    const notes = await send("play_notebook", { token });
     const citation = notes.entries[0].eventId;
     await play({ kind: "shove", characterId: "beacon.master" });
     await play({ kind: "hide", target: "beacon.desk" });

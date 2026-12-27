@@ -2190,6 +2190,16 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
             payloadHash: computePayloadHash(payload),
           };
         }
+        if (command.type === "visitor.shove") {
+          const { characterId } = command.payload as { characterId: string };
+          const payload = { use: "shove", targetId: characterId };
+          return {
+            ...event,
+            policyVersions: {},
+            payload,
+            payloadHash: computePayloadHash(payload),
+          };
+        }
         if (command.type === VISITOR_TEAR) {
           const { deed: _deed, ...torn } = event.payload as VisitorUsePayload;
           const { target: targetId } = command.payload as { target: string };

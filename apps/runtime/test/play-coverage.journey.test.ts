@@ -2,6 +2,7 @@
 // test-seconds: 0.5
 // test-claim: Every player command and timed variant has a play tool.
 
+import "@clockgrove/application";
 import { VISITOR_ACT_KINDS } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { visitorFamilies } from "../../../packages/application/src/visitor/registered.js";
