@@ -190,8 +190,10 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
       JSON.stringify({ pack: golden.pack, won: true, calls: [first, ...calls.slice(1)] }),
     );
     await run("world", "playtest", "save", "--pack", "cave", "--record", file);
-    const saved = await readFile(join(cwd, "cave/playtest-goldens", file), "utf8");
-    expect(JSON.parse(saved), destination).toEqual(privateWin);
+    const path = join(cwd, "cave/playtest-goldens", file);
+    expect(JSON.parse(await readFile(path, "utf8")), destination).toEqual(privateWin);
+    // Replay the identical private route once.
+    await rm(path);
   }
   await verifyGuestWin("walkthrough", privateWin.steps);
   privateWin.steps[1].state.place = "harbor";
