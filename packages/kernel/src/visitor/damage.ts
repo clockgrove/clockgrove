@@ -707,18 +707,20 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     else pieces.push(thing);
   }
   const injuries: HarmChange[] = [];
-  if (visitor?.contact) {
+  const criticalHealth = visitor?.contact?.criticalHealth;
+  if (criticalHealth !== undefined) {
     for (const contact of contacts) {
-      const result = settleHarm(state, policy, contact, cause, visitor.contact.criticalHealth);
+      const result = settleHarm(state, policy, contact, cause, criticalHealth);
       if (!result.ok) return result;
       state = result.state;
       injuries.push(...result.changes);
     }
   }
   const effects: DamageEffects<P> = {
-    ...(injuries.length && {
-      harm: { changes: injuries, criticalHealth: visitor!.contact!.criticalHealth },
-    }),
+    ...(criticalHealth !== undefined &&
+      injuries.length && {
+        harm: { changes: injuries, criticalHealth },
+      }),
     changes,
     removed,
     pieces,

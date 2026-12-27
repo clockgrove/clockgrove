@@ -82,6 +82,10 @@ export const damageFamily: VisitorFamily<"damage"> = {
       gives: { materialId: id },
     }));
     const steps = map.playerNeeds?.harmSteps;
+    const targets =
+      steps?.residents && steps.blow
+        ? [...solid, ...things.filter((t) => isCharacter(t.entity) && !solid.includes(t))]
+        : solid;
     const blows = steps?.blow
       ? solid
           .filter((t) => t.held)
@@ -100,44 +104,40 @@ export const damageFamily: VisitorFamily<"damage"> = {
       ...solid
         .filter((t) => t.held)
         .flatMap((tool) =>
-          things
-            .filter(
-              (t) => solid.includes(t) || (steps?.residents && steps.blow && isCharacter(t.entity)),
-            )
-            .flatMap((target) => {
-              if (tool === target) return [];
-              const ids = { toolId: tool.id, targetId: target.id };
-              const hit = { kind: "hit", ...ids };
-              const offers = [
-                offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
-              ];
-              const piece = target.entity.damage?.piece;
-              if (
-                ["marked", "cracked"].includes(
-                  String(visitorFact(map, target.objectId, "condition")),
-                ) ||
-                (piece?.whole && !piece.heap)
-              ) {
-                const mend = { kind: "mend", ...ids };
-                offers.push(
-                  offer(
-                    mend,
-                    `mend ${target.name} with ${tool.name}`,
-                    VISITOR_USE,
-                    { action: mend },
-                    {
-                      materialId: {
-                        kind: "one",
-                        says: "what to mend it with",
-                        needed: true,
-                        of: materials,
-                      },
+          targets.flatMap((target) => {
+            if (tool === target) return [];
+            const ids = { toolId: tool.id, targetId: target.id };
+            const hit = { kind: "hit", ...ids };
+            const offers = [
+              offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
+            ];
+            const piece = target.entity.damage?.piece;
+            if (
+              ["marked", "cracked"].includes(
+                String(visitorFact(map, target.objectId, "condition")),
+              ) ||
+              (piece?.whole && !piece.heap)
+            ) {
+              const mend = { kind: "mend", ...ids };
+              offers.push(
+                offer(
+                  mend,
+                  `mend ${target.name} with ${tool.name}`,
+                  VISITOR_USE,
+                  { action: mend },
+                  {
+                    materialId: {
+                      kind: "one",
+                      says: "what to mend it with",
+                      needed: true,
+                      of: materials,
                     },
-                  ),
-                );
-              }
-              return offers;
-            }),
+                  },
+                ),
+              );
+            }
+            return offers;
+          }),
         ),
     ];
   },

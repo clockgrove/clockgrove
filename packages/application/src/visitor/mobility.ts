@@ -180,7 +180,6 @@ export function giftDiscovery(
   };
 }
 
-/** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function damageContact(act: VisitorAct) {
   const wellbeing = act.behavior.policy.wellbeing;
   return act.policy.playerNeeds?.harmSteps && wellbeing
@@ -188,6 +187,7 @@ export function damageContact(act: VisitorAct) {
     : {};
 }
 
+/** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
   act: VisitorAct,
   { holdings, anchor: spaceId }: Held,
