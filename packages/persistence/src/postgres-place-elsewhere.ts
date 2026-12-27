@@ -3,6 +3,7 @@ import {
   decodeCanonicalNode,
   type ElsewhereInWorld,
   isPlaced,
+  type LockedPartitionState,
   type VisitorBody,
   type WorldPartitionScope,
 } from "@clockgrove/application";
@@ -58,11 +59,15 @@ export async function readArrivalAdmitted(
   client: PostgreSqlClient,
   { tenantId, worldId, timelineId }: Timeline,
   arrival: unknown,
-): Promise<boolean | undefined> {
+): Promise<Pick<LockedPartitionState, "admitsPlayer" | "carriedHands">> {
   const { departureEventId } = record(arrival, "arrival");
   const { rows } = await client.query(
-    `SELECT event_type, payload FROM clockgrove.events
-      WHERE (tenant_id, world_id, timeline_id, event_id) = ($1, $2, $3, $4)`,
+    `SELECT e.event_type, e.payload,
+        (SELECT field->1 FROM jsonb_array_elements(s.document->1) header,
+          jsonb_array_elements(header->1->1) state, jsonb_array_elements(state->1->1) field
+          WHERE header->>0='header' AND state->>0='state' AND field->>0='privateHoldings') AS held
+      FROM clockgrove.events e JOIN clockgrove.partition_states s USING (tenant_id,timeline_id,partition_id)
+      WHERE (e.tenant_id, e.world_id, e.timeline_id, e.event_id) = ($1, $2, $3, $4)`,
     [tenantId, worldId, timelineId, departureEventId],
   );
   const departure = record(rows[0], "departure");
@@ -70,14 +75,14 @@ export async function readArrivalAdmitted(
     type: text(departure, "event_type"),
     payload: departure.payload,
   });
-  if (player === undefined) return undefined;
+  if (player === undefined) return {};
   const party = [player, ...(player.companions ?? [])];
   const theirs = await readPartyMemberships(
     client,
     { tenantId, worldId, timelineId },
     party.map((one) => one.as.principalId),
   );
-  return party.every(({ as, memberSpaceId }) =>
+  const admitsPlayer = party.every(({ as, memberSpaceId }) =>
     theirs
       .get(as.principalId)
       ?.some(
@@ -87,6 +92,37 @@ export async function readArrivalAdmitted(
           one.personaId === as.personaId,
       ),
   );
+  if (!admitsPlayer || !departure.held) return { admitsPlayer };
+  type Held = LockedPartitionState["document"]["state"]["privateHoldings"];
+  const held = decodeCanonicalNode(departure.held) as NonNullable<Held>;
+  const carriedHands = held.flatMap(({ holding, gameId, hands }) =>
+    hands.flatMap((hand) => {
+      if (hand.away?.departure !== departureEventId || hand.away.crossing !== "carry") return [];
+      const member = party.find((one) => one.as.principalId === hand.principalId);
+      if (!member) throw new TypeError("a carried hand belongs to a traveller");
+      return [{ holding, ...(gameId && { gameId }), by: member.as, pieces: hand.pieces }];
+    }),
+  );
+  return { admitsPlayer, carriedHands };
+}
+
+/** Only a committed arrival frees the origin's reservation. Refusals restore it in place. */
+export async function arrivedHands(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: Timeline,
+  held: LockedPartitionState["document"]["state"]["privateHoldings"],
+) {
+  const pending = held?.flatMap((deck) =>
+    deck.hands.flatMap(({ away }) => (away && away.crossing !== "keep" ? [away.departure] : [])),
+  );
+  if (!pending?.length) return {};
+  const { rows } = await client.query(
+    `SELECT causation_id FROM clockgrove.events
+      WHERE (tenant_id, world_id, timeline_id) = ($1,$2,$3)
+        AND causation_id = ANY($4::text[]) AND event_type = 'place.arrived'`,
+    [tenantId, worldId, timelineId, [...new Set(pending)]],
+  );
+  return { arrivedHands: new Set(rows.map((row) => text(record(row, "arrival"), "causation_id"))) };
 }
 
 /**

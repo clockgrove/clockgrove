@@ -89,6 +89,7 @@ import {
   readPartitionCognition,
 } from "./postgres-partition-cognition.js";
 import {
+  arrivedHands,
   PlayerElsewhereError,
   readArrivalAdmitted,
   readMembershipsAt,
@@ -1010,10 +1011,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 }
               : undefined;
           const { place: division } = locked.document.state;
-          const admitsPlayer =
+          const admission =
             division && type === "place.arrive"
               ? await readArrivalAdmitted(this.client, place, request.command.payload)
               : undefined;
+          const confirmed =
+            division &&
+            (await arrivedHands(this.client, place, locked.document.state.privateHoldings));
           const sharedWorld =
             division !== undefined &&
             !division.first &&
@@ -1082,7 +1086,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   : {}),
                 ...visiting,
                 ...(elsewhere && { elsewhere }),
-                ...(admitsPlayer !== undefined && { admitsPlayer }),
+                ...admission,
+                ...confirmed,
                 ...(sharedWorld && { sharedWorld }),
                 // One who came in after the point is not in the world it went back to, and agreed from here.
                 ...(back?.aggregate !== undefined && {

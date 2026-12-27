@@ -79,3 +79,18 @@ Players see counts and face-up cards in `holding.tables`. Empty hands still play
 Returning a hand leaves the table in place until the deck clears.
 
 [word-budget]: # (115)
+
+## Between places
+
+In a divided world the holder's private look includes a crossing notice for each hand.
+Departure locks each hand with a private `reserved` fact. A refusal restores it unchanged.
+On success, `keep` waits here until the player returns. At the next deal here, `return`
+(the default) goes back under the pile and `carry` leaves this deck. An empty deck clears
+as usual. The facts are `restored` and `released`.
+
+Each place deals its own decks. The destination reads carried pieces from the origin's
+reservation and deals those exact pieces under the arriving membership before ordinary
+dealing. A piece already held or laid here turns the party back. Public place events
+carry no hand.
+
+[word-budget]: # (110)

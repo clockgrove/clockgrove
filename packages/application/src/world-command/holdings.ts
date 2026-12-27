@@ -13,6 +13,7 @@ import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState } from "../partition-state.js";
+import { crossingHands } from "./crossing-hands.js";
 import { holdingEvent } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
 
@@ -22,24 +23,27 @@ export function dealHands(
   before: Dealt,
   visitors: ReturnType<typeof visitorsOf>,
   games: WorldState["games"],
+  crossing?: { locked: LockedPartitionState; events: readonly JournalEventDraft[] },
 ): Dealt {
   let { randomState } = before;
+  const shuffle = (stream: string, pieces: readonly string[]) => {
+    const shuffled = shuffleNamedRandomStream(restoreNamedRandomState(randomState), stream, pieces);
+    randomState = serializeNamedRandomState(shuffled.randomState);
+    return shuffled.order;
+  };
+  // Stepping out of play must never trade in a hand.
+  const present = visitors.all().filter((body) => isPlaced(body) || body.steppedOut);
+  const start =
+    crossing && crossing.locked.document.state.place
+      ? crossingHands(declared, before.held, present, crossing.locked, crossing.events, shuffle)
+      : { held: before.held, facts: [] };
   const { held, facts } = settleHoldings(
     declared,
-    before.held,
-    // A player who only stepped out of play keeps their hand; else a step out would trade it in.
-    { visitors: visitors.all().filter((body) => isPlaced(body) || body.steppedOut), games },
-    (stream, pieces) => {
-      const shuffled = shuffleNamedRandomStream(
-        restoreNamedRandomState(randomState),
-        stream,
-        pieces,
-      );
-      randomState = serializeNamedRandomState(shuffled.randomState);
-      return shuffled.order;
-    },
+    start.held,
+    { visitors: present, games },
+    shuffle,
   );
-  return { held, facts: [...before.facts, ...facts], randomState };
+  return { held, facts: [...before.facts, ...start.facts, ...facts], randomState };
 }
 
 /**
@@ -85,6 +89,7 @@ export function withHoldings(
     },
     live ? live.visitors : visitorsOf(left),
     left.games,
+    dealt ? undefined : { locked, events },
   );
   if (!facts.length) return act;
   const time = events.at(-1)!.simulationTime as SimTimeMs;
