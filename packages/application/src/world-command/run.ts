@@ -487,30 +487,30 @@ export async function runWorldCommand(
         const undone = undoneElsewhere(journalRequest, places, locked, append, installed?.games);
         // The public receipt may omit every event. Cognition must still advance over
         // the entire command, including any private hearings after its visible events.
-        const { partitionId, streamId } = journalRequest.route!;
-        const hearing =
+        let perceptions = append.perceptions;
+        if (
           installed?.standingSounds?.length &&
-          append.perceptions &&
-          append.events.some(isResidentHearing);
-        const from = locked.coveredHeadSequence;
+          perceptions &&
+          append.events.some(isResidentHearing)
+        ) {
+          const { partitionId, streamId } = journalRequest.route!;
+          const from = locked.coveredHeadSequence;
+          const own = append.events.filter((event) => event.partitionId === partitionId);
+          perceptions = {
+            ...perceptions,
+            hearingRange: {
+              ...worldScope,
+              partitionId,
+              streamId,
+              commandId: command.commandId,
+              from,
+              to: from + BigInt(own.length),
+            },
+          };
+        }
         return {
           ...append,
-          ...(hearing &&
-            append.perceptions && {
-              perceptions: {
-                ...append.perceptions,
-                hearingRange: {
-                  ...worldScope,
-                  partitionId,
-                  streamId,
-                  commandId: command.commandId,
-                  from,
-                  to:
-                    from +
-                    BigInt(append.events.filter((e) => e.partitionId === partitionId).length),
-                },
-              },
-            }),
+          ...(perceptions && { perceptions }),
           ...(undone && { elsewhere: undone }),
           ...(folded.failure !== undefined && { learnedReadFailure: folded.failure }),
         };

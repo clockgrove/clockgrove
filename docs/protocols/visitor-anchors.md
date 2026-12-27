@@ -568,7 +568,7 @@ Both private types are `operator_evidence` and unavailable to actor subscription
 The world's state holds what each says was found, lit or put out, and `sensesOf` gives
 one visitor their own crossings and discoveries with the flames everyone shares. A server
 that folds a public record reads the finds beside it and never sends them on. Hearings
-stay journal evidence, which `decodeVisitorHearing` checks by its payload hash.
+stay journal evidence. `decodeVisitorHearing` verifies the visitor variant by payload hash.
 Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in

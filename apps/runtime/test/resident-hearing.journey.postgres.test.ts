@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 12
 // test-claim: A standing sound reaches only the pilot, in order with another sound, live and after
-//   recovery, Talk recalls the change without the cause and undo removes it.
+//   recovery. Talk recalls the change without the cause and undo removes it.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -142,7 +142,7 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       );
       expect(included).toEqual(expect.arrayContaining(memories.split(",")));
 
-      // Open the same line a private world starts with, then take back just the next change.
+      // Open the same line a private world starts with. Undo a physical act and a visitor act.
       await submit("south", "visitor.move", { exit: "south" });
       const { tenantId, worldId, timelineId } = owner.scope;
       await owner.sql(
