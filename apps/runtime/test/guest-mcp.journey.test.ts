@@ -18,7 +18,6 @@ import { base64url, decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { guestAct, mountPlayView, sceneText } from "../../../templates/play-view/index.js";
 import { bundleLocalWorker } from "../local/world.js";
 import {
   localWorldSource,
@@ -246,9 +245,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "game_media_send",
       "play_media_send",
       "shared_media_send",
-      "view_act",
-      "view_perceptions",
-      "view_state",
     ]);
     for (const tool of appTools) expect(tool._meta?.ui).toEqual({ visibility: ["app"] });
     expect(
@@ -413,26 +409,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
     { ok: false, status: 403, error: "authorization_refused" },
   ]);
   expect((await b.look()).value).toEqual(bBefore);
-
-  const session = { gameId: a.gameId, token: a.token };
-  expect((await a.call("view_state", session)).value).toEqual(dark);
-  expect((await a.call("view_perceptions", { ...session, after: 0 })).value.perceptions).toEqual(
-    [],
-  );
-  expect((await a.call("view_perceptions", { ...foreign, after: 0, waitMs: 0 })).value).toEqual({
-    ok: false,
-    status: 403,
-    error: "authorization_refused",
-  });
-  const pickup = { objectId: "visitor-object-5", kind: "pickup" };
-  expect((await a.call("view_act", { ...session, action: pickup })).value.turn).toBe(2);
-  // The id is still visible in inventory, but pickup is no longer offered.
-  expect((await a.call("view_act", { ...session, action: pickup })).value).toEqual({
-    ok: false,
-    status: 422,
-    error: "unlisted-action",
-  });
-  expect((await a.look()).value.answer.turn).toBe(2);
 
   // Three guests reach the win by kind from look alone; B acts in between and keeps its own game.
   const results = [];
@@ -755,45 +731,6 @@ it("wins a sealed cave over /mcp by the ids look lists, banking its treasure wit
   expect(last?.texts).toContain("You have won.");
   expect((await other.look()).value).toEqual(otherBefore);
 
-  // Node supplies native click events. Capture the document writes beside the real MCP action.
-  const createElement = (tag: string) =>
-    Object.assign(new EventTarget(), { tag, type: "", textContent: "" });
-  const buttons: ReturnType<typeof createElement>[] = [];
-  let help = "";
-  const selected = mountPlayView(
-    {
-      ownerDocument: { createElement },
-      replaceChildren(...nodes) {
-        help = nodes.join("");
-        buttons.length = 0;
-      },
-      append(button: ReturnType<typeof createElement>) {
-        buttons.push(button);
-      },
-    },
-    other.started,
-    guestAct(other.client, other.started),
-  );
-  expect(help).toBe(howTo);
-  expect(buttons.map(({ tag, type, textContent }) => [tag, type, textContent])).toEqual([
-    ["button", "button", "Check status"],
-    ["button", "button", "Check inventory"],
-    ["button", "button", "Examine lantern"],
-  ]);
-  buttons[2]!.dispatchEvent(new Event("click"));
-  buttons[0]!.dispatchEvent(new Event("click"));
-  const result = await selected;
-  expect(result).toBeDefined();
-  expect(result?.isError).not.toBe(true);
-  expect(buttons).toHaveLength(0);
-  const content = result?.content as { text: string }[];
-  const answer = JSON.parse(content[0]!.text);
-  const observation = otherBefore.things.find(
-    ({ id }: { id: string }) => id === "cave.lantern",
-  ).description;
-  expect(answer).toEqual({ ...otherBefore.answer, observation });
-  expect(sceneText(answer)).toBe(`${observation}\n${otherBefore.answer.look.description}`);
-  expect((await other.look()).value).toEqual(otherBefore);
   await Promise.all([player.client.close(), other.client.close()]);
 }, 60_000);
 

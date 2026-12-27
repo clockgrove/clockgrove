@@ -7,6 +7,7 @@
 // test-reason: What a player is told comes from the pack through the database to the tool's answer.
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
+import { guestAct, mountPlayView, sceneText } from "../../../templates/play-view/index.js";
 import { guestWorlds, scratch, type World } from "./guest-shared-world.js";
 
 const HALL = "beacon.hall";
@@ -75,7 +76,7 @@ async function answered(
 }
 
 /** One visit by two players, whichever kind of world they are in. */
-async function visit(call: Call, ada: string, ben: string, undo: boolean) {
+async function visit({ call, client }: World, ada: string, ben: string, undo: boolean) {
   const play = (tool: string, args: Record<string, unknown> = {}, token = ada) =>
     answered(call, tool, { token, ...args }, OWN, undo && expect.any(Boolean));
   const seen = await play("play_look");
@@ -93,10 +94,42 @@ async function visit(call: Call, ada: string, ben: string, undo: boolean) {
   expect(marked.may.undo).toBe(undo);
   expect(marked.outcome).toMatchObject({ status: "committed" });
 
-  const desk = { kind: "examine", target: "beacon.desk" };
+  // A tap sends one complete act through the guest's MCP connection.
   expect(seen.may.act).toContainEqual({ kind: "examine" });
-  const { examined } = (await play("play_act", { action: desk })).outcome;
-  expect(examined).toMatchObject({ targetId: "beacon.desk", text: expect.any(String) });
+  const createElement = (tag: string) =>
+    Object.assign(new EventTarget(), { tag, type: "", textContent: "" });
+  const buttons: ReturnType<typeof createElement>[] = [];
+  const selected = mountPlayView(
+    {
+      ownerDocument: { createElement },
+      replaceChildren() {
+        buttons.length = 0;
+      },
+      append(button: ReturnType<typeof createElement>) {
+        buttons.push(button);
+      },
+    },
+    seen,
+    guestAct(client, ada),
+  );
+  const desk = buttons.find(({ textContent }) => textContent === "Examine Desk");
+  expect(desk).toMatchObject({ tag: "button", type: "button" });
+  expect(buttons.map((button) => button.textContent)).toContain("Go north");
+  desk!.dispatchEvent(new Event("click"));
+  buttons[0]!.dispatchEvent(new Event("click"));
+  const result = await selected;
+  expect(buttons).toHaveLength(0);
+  expect(result?.isError).not.toBe(true);
+  const answer = JSON.parse((result!.content[0] as { text: string }).text);
+  expect(answer.time).toEqual(OWN);
+  expect(answer.may).toEqual({ act: expect.any(Array), undo: undo && expect.any(Boolean) });
+  expect(answer.outcome.examined).toMatchObject({
+    targetId: "beacon.desk",
+    text: expect.any(String),
+  });
+  expect(sceneText(answer, answer.outcome)).toBe(
+    `${answer.outcome.examined.text}\n${seen.look.place.name}\n${seen.look.place.description}`,
+  );
   // Time passes here by itself, so nobody is offered to sleep it away.
   expect(seen.may.act).not.toContainEqual({ kind: "sleep" });
 
@@ -127,6 +160,7 @@ async function visit(call: Call, ada: string, ben: string, undo: boolean) {
   expect(elsewhere).toMatchObject({ error: true, value: { error: "not-yours" } });
   const heard = await play("play_look", {}, ben);
   expect(heard.speech).toMatchObject([{ text: "Up we go." }]);
+  expect(sceneText(heard).match(/“Up we go\.”/g)).toEqual(["“Up we go.”"]);
   const { eventIds } = heard.items.at(-1);
   const why = await play("play_why", { eventIds }, ben);
   expect(why.events).toMatchObject([{ eventId: eventIds[0] }]);
@@ -211,7 +245,7 @@ it("plays one pack as a town and as a private world with the same tools", {
 }, async () => {
   const start = await guestWorlds(onTestFinished);
   const media = { kind: "recording", transcript: "Wind, then a bell." } as const;
-  const { world, call } = await start("town", true, undefined, {
+  const host = await start("town", true, undefined, {
     time: "either",
     policy: ({ entities }) => ({
       notebook: true,
@@ -222,14 +256,15 @@ it("plays one pack as a town and as a private world with the same tools", {
     }),
   });
 
+  const { world, call } = host;
   const [ada, ben] = [await answered(call, "play_join", {}), await answered(call, "play_join", {})];
-  const town = await visit(call, ada.token, ben.token, false);
+  const town = await visit(host, ada.token, ben.token, false);
 
   const own = await answered(call, "play_start", { token: ben.token, key: "own" });
   expect(own.world.worldId).not.toBe(world.scope.worldId);
   const friend = await answered(call, "play_join", { invitation: own.invitation });
   expect(friend).toMatchObject({ as: "play", world: own.world });
-  expect(await visit(call, own.token, friend.token, true)).toEqual(town);
+  expect(await visit(host, own.token, friend.token, true)).toEqual(town);
 
   // Where time moves with play, every answer says so, and a player may let it pass.
   const timed = { token: ben.token, entry: "invited", time: "play", key: "timed" };

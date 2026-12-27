@@ -1,5 +1,5 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { guestAct, mountPlayView, sceneText } from "./index.js";
+import { guestAct, mountPlayView, outcomeText, perceptionText, sceneText } from "./index.js";
 
 const scene = document.querySelector<HTMLElement>("#scene")!;
 const choices = document.querySelector<HTMLElement>("#choices")!;
@@ -11,33 +11,43 @@ function read(result: Awaited<ReturnType<typeof client.callTool>>) {
   return JSON.parse(block.text);
 }
 
+async function retryAct(token: string, retry: string) {
+  if (!retry) throw new Error("Missing pending command");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Retry pending action";
+  choices.replaceChildren(button);
+  await new Promise<void>((resolve) => {
+    button.addEventListener("click", () => resolve(), { once: true });
+  });
+  choices.replaceChildren();
+  return client.callTool({ name: "play_act", arguments: { token, retry } });
+}
+
 async function play() {
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", location.origin)));
-  const start = read(await client.callTool({ name: "start_game", arguments: {} }));
-  const { gameId, token } = start;
-  document.querySelector<HTMLElement>("#opening")!.textContent = start.opening ?? "";
-  scene.textContent = start.answer.look.description;
-  const act = guestAct(client, start);
-  let result = await mountPlayView(choices, start, act);
-  while (result) {
-    const answer = read(result);
-    scene.textContent = sceneText(answer);
-    if (answer.outcome === "won") return;
-    const view = read(await client.callTool({ name: "look", arguments: { gameId, token } }));
-    result = await mountPlayView(
-      choices,
-      {
-        howTo: "What would you like to do next?",
-        suggestions: view.actions,
-        answer: view.answer,
-      },
-      act,
-    );
+  let view = read(await client.callTool({ name: "play_start", arguments: {} }));
+  let token = view.token;
+  document.querySelector<HTMLElement>("#opening")!.textContent = view.howTo ?? "";
+  scene.textContent = sceneText(view);
+  while (true) {
+    const result = await mountPlayView(choices, view, guestAct(client, token));
+    if (!result) return;
+    let answer = read(result);
+    while (answer.outcome?.status === "pending") {
+      scene.textContent = "The world has not confirmed your action yet.";
+      answer = read(await retryAct(token, answer.outcome.retry));
+    }
+    const news = [outcomeText(answer.outcome), perceptionText(answer)].filter(Boolean).join("\n");
+    scene.textContent = news;
+    token = answer.token ?? token;
+    view = read(await client.callTool({ name: "play_look", arguments: { token } }));
+    scene.textContent = [news, sceneText(view)].filter(Boolean).join("\n");
   }
 }
 
 play()
   .catch(() => {
-    scene.textContent = "The world could not answer. Please reload to start a new game.";
+    scene.append("\nThe world could not answer. Please reload to start a new world.");
   })
   .finally(() => client.close());

@@ -2,14 +2,18 @@
 
 From the repository root with workspace dependencies installed, run
 `node templates/play-view/build.mjs dist/play`. Serve the generated directory at
-`/play/` on the same origin as the world's guest `/mcp` endpoint. Open `/play/`
-to start a [guest](../../docs/world-and-play.md#player) game. Each reload starts a new game.
+`/play/` on the same origin as the world's guest `/mcp` endpoint. The world must
+allow [guest play](../../docs/protocols/mcp/guest-play.md). Each reload calls
+`play_start` to start a new private world for the [player](../../docs/world-and-play.md#player).
 
 [The page](index.html) loads [the entry point](main.ts), which uses the MCP client
-SDK to show the opening and suggestions. Tap a suggestion to send its typed action.
-After each answer the page offers the actions from a fresh look. The guest token
-stays in memory for this page.
+SDK. It offers exits and things to examine from the current look, plus listening,
+feeling around and waiting when available. A tap sends one typed `play_act`.
+While an action is pending, the only choice retries that same command.
+The page shows news from the act and the following `play_look` together.
+That look supplies the next choices. The token stays in page memory.
 
-A signed-in shared host can also import `mountPlayView` from [index.ts](index.ts)
-and pass a dedicated container, the shared join response and the member's existing
-act function. The promise resolves with the result of the first tap.
+A host can import `mountPlayView` from [index.ts](index.ts) and pass a dedicated
+container, a `play_join`, `play_start` or `play_look` response and its act function.
+The promise resolves with the result of the first tap or immediately if there
+are no choices.

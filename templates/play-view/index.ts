@@ -1,87 +1,78 @@
-type Named = { id: string; name: string };
-type Suggestion = {
-  kind: string;
-  exit?: string;
-  characterId?: string;
-  objectId?: string;
-};
-type Start<A extends Suggestion> = {
-  howTo: string;
-  suggestions: readonly A[];
-  answer: {
-    look: { ok: false } | { ok: true; entities: readonly Named[] };
-    people: readonly Named[];
-  };
+type Action = { kind: string; exit?: string; target?: string };
+type Speech = { speaker: { name: string }; kind: string; text: string };
+type Perceptions = {
+  items?: readonly ({ text: string } | { speech: Speech })[];
+  perceived?: readonly string[];
+  speech?: readonly Speech[];
 };
 
-function label(
-  { kind, exit, characterId, objectId }: Suggestion,
-  { look, people }: Start<Suggestion>["answer"],
-) {
-  switch (kind) {
-    case "status":
-      return "Check status";
-    case "inventory":
-      return "Check inventory";
-    case "examine":
-      return `Examine ${(look.ok && look.entities.find((thing) => thing.id === objectId)?.name) || objectId}`;
-    case "move":
-      return `Go ${exit}`;
-    case "talk":
-      return `Talk to ${people.find((person) => person.id === characterId)?.name ?? characterId}`;
-    case "shove":
-      return `Shove ${people.find((person) => person.id === characterId)?.name ?? characterId}`;
-    case "hush":
-      return `Ask ${people.find((person) => person.id === characterId)?.name ?? characterId} to keep quiet`;
-    case "pickup": {
-      const things = look.ok ? look.entities : [];
-      return `Pick up ${things.find((thing) => thing.id === objectId)?.name ?? objectId}`;
-    }
-    case "touch":
-      return "Feel around";
-    default:
-      return kind.charAt(0).toUpperCase() + kind.slice(1);
-  }
+function quote({ speaker, kind, text }: Speech) {
+  if (kind === "emote") return `${speaker.name} ${text}`;
+  return `${speaker.name} ${kind === "whisper" ? "whispers" : "says"}, “${text}”`;
 }
 
-export function sceneText(answer: {
-  observation?: string;
-  refusal?: { reason: string };
-  sounds?: readonly string[];
-  look: { description: string };
-  outcome: string;
+export function perceptionText({ items, perceived, speech }: Perceptions) {
+  // Ordered items already include the descriptions and dialogue, including private news.
+  const lines = items?.length
+    ? items.map((item) => ("speech" in item ? quote(item.speech) : item.text))
+    : [...(perceived ?? []), ...(speech ?? []).map(quote)];
+  return lines.join("\n");
+}
+
+type View = Perceptions & {
+  look: {
+    place: { name: string; description: string };
+    things: readonly { id: string; name: string }[];
+  };
+  may: { act: readonly Action[] };
+};
+
+export function outcomeText(outcome?: {
+  status: string;
+  examined?: { text: string };
+  reason?: string;
+  text?: string;
 }) {
-  return [
-    answer.observation,
-    answer.refusal?.reason,
-    ...(answer.sounds ?? []),
-    answer.look.description,
-    answer.outcome === "won" && "You have won.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  return outcome?.examined?.text ?? outcome?.reason ?? outcome?.text ?? outcome?.status;
+}
+
+export function sceneText(view: View, outcome?: Parameters<typeof outcomeText>[0]) {
+  const { name, description } = view.look.place;
+  return [outcomeText(outcome), perceptionText(view), name, description].filter(Boolean).join("\n");
 }
 
 type Button = EventTarget & { type: string; textContent: string | null };
 
-export async function mountPlayView<B, A extends Suggestion, R>(
+export async function mountPlayView<B, R>(
   root: {
     ownerDocument: { createElement(tag: "button"): B & Button };
     replaceChildren(...nodes: string[]): void;
     append(node: B): void;
   },
-  start: Start<A>,
-  act: (action: A) => Promise<R>,
+  view: View,
+  act: (action: Action) => Promise<R>,
 ) {
-  root.replaceChildren(start.howTo);
-  if (!start.suggestions.length) return;
+  root.replaceChildren();
+  // Some acts are templates. Only offer choices whose operands we can supply.
+  const choices = new Map<Action, string>();
+  for (const action of view.may.act) {
+    if (action.kind === "go" && action.exit) choices.set(action, `Go ${action.exit}`);
+    if (action.kind === "examine") {
+      for (const { id, name } of view.look.things)
+        choices.set({ kind: "examine", target: id }, `Examine ${name}`);
+    }
+    if (action.kind === "listen") choices.set(action, "Listen");
+    if (action.kind === "touch") choices.set(action, "Feel around");
+    if (action.kind === "wait") choices.set(action, "Wait");
+  }
+  if (!choices.size) return;
   // Resolving once ignores a second tap while the first turn is in flight.
-  const action = await new Promise<A>((resolve) => {
-    for (const suggestion of start.suggestions) {
+  const action = await new Promise<Action>((resolve) => {
+    for (const [choice, label] of choices) {
       const button = root.ownerDocument.createElement("button");
       button.type = "button";
-      button.textContent = label(suggestion, start.answer);
-      button.addEventListener("click", () => resolve(suggestion), { once: true });
+      button.textContent = label;
+      button.addEventListener("click", () => resolve(choice), { once: true });
       root.append(button);
     }
   });
@@ -92,8 +83,7 @@ export async function mountPlayView<B, A extends Suggestion, R>(
 /** Keep credentials in the call closure, outside the document. */
 export function guestAct<R>(
   client: { callTool(input: { name: string; arguments: Record<string, unknown> }): Promise<R> },
-  { gameId, token }: { gameId: string; token: string },
+  token: string,
 ) {
-  return (action: Suggestion) =>
-    client.callTool({ name: "act", arguments: { gameId, token, action } });
+  return (action: Action) => client.callTool({ name: "play_act", arguments: { token, action } });
 }
