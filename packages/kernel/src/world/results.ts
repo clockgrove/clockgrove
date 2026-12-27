@@ -121,7 +121,9 @@ export function physicalEmitter(context: WorldContext) {
     const map = input.search?.map;
     if (
       map?.playerNeeds?.harmSteps?.deepWater &&
-      (event.type === "character.arrived" || event.type === "lift.carried")
+      (event.type === "character.arrived" ||
+        event.type === "lift.carried" ||
+        event.type === "place.arrived")
     ) {
       const criticalHealth = input.pack.pack.policy.wellbeing?.criticalHealth;
       const before = context.workingState();

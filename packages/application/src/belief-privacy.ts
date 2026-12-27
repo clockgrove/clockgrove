@@ -128,7 +128,7 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
       return { ...event, payload, payloadHash: computePayloadHash(payload) };
     }
   }
-  if (CARGO_EVENTS.includes(event.type)) return withoutCarriedMinds(event);
+  if (CARGO_EVENTS.includes(event.type)) return withoutCarriedMinds(withoutActBelief(event));
   if (event.type === VISITOR_TRANSITION) return withoutFormerSelf(event);
   if (event.type !== "social.answered") return withoutActBelief(event);
   const recorded = event.payload as { readonly kernelEvent: CanonicalNode };

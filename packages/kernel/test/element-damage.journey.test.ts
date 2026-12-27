@@ -17,8 +17,8 @@ import { decideVisitorElement } from "../src/visitor/families/elements.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { initialWorldElements } from "../src/world/elements.js";
 import { advanceInput, environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
-
 import { movementInput, startPayload } from "./spatial.scenario.js";
+import { COMFORT_SPEC } from "./wellbeing.scenario.js";
 
 const description = (id: string) => ({ id, name: id, description: id });
 const names = ["base", "post", "deck", "prop", "roof", "lamp", "witness", "distant"];
@@ -246,10 +246,15 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
             : t,
       ),
     } as unknown as WorldState);
-  const ignite = (state: WorldState) =>
+  const ignite = (state: WorldState, collapse = false) =>
     decideVisitorElement(
-      base.template.pack.pack.policy,
-      map,
+      collapse
+        ? {
+            ...base.template.pack.pack.policy,
+            wellbeing: { schemaVersion: 1, ...COMFORT_SPEC.wellbeing },
+          }
+        : base.template.pack.pack.policy,
+      collapse ? { ...map, playerNeeds: { harmSteps: { collapse: 1700 } } } : map,
       { state, possessions: visitorsOf(state).held() },
       {
         personaId,
@@ -284,6 +289,11 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
     ok: false,
     reason:
       "The deck belongs to another player, who has not said you may. You could ask them first.",
+  });
+  expect(ignite(owned(true), true)).toMatchObject({
+    ok: false,
+    code: "no-harm",
+    reason: "Everyone present must agree before a player can be hurt.",
   });
   const lit = ignite(owned(true));
   if (!lit.ok) throw new Error(lit.reason);

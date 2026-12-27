@@ -53,7 +53,7 @@ export function recordTold(
   record: ControlRecord = {},
 ): WorldCommandAppend {
   let lifecycle = causedEvents(act, act.state, events);
-  const after = followed(act.state, lifecycle);
+  let after = followed(act.state, lifecycle);
   const criticalHealth = act.behavior.policy.wellbeing?.criticalHealth;
   if (act.policy.playerNeeds?.harmSteps?.deepWater && criticalHealth !== undefined) {
     const index = lifecycle.findIndex((e) => e.type === "lift.carried");
@@ -66,17 +66,14 @@ export function recordTold(
         criticalHealth,
       );
       if (!water.ok) return { ...refused(water), visitorDenial: "policy-denied" };
+      after = water.state;
       if (water.changes.length)
         lifecycle = lifecycle.map((e, i) =>
           i === index ? { ...e, waterHarm: { changes: water.changes, criticalHealth } } : e,
         );
     }
   }
-  const result = settleRaised(
-    act,
-    lifecycle,
-    lifecycle.some((e) => e.waterHarm) ? followed(act.state, lifecycle) : after,
-  );
+  const result = settleRaised(act, lifecycle, after);
   if (!result.ok) return refused(result);
   const warning = confirmFalls(act, result.record.notices);
   if (warning) return warning;

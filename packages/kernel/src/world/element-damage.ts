@@ -37,14 +37,15 @@ export function endangered(
   current: MobilityState,
   id: string,
   alight: readonly string[],
+  criticalHealth?: number,
 ) {
   const parts = current.state.structure;
-  if (!parts?.some((p) => p.id === id)) return [];
+  if (!parts?.some((p) => p.id === id)) return;
   const others = new Set(alight.filter((key) => parts.some((p) => p.id === key)));
   const first = others.values().next().value;
   const prior = first && loss(map, current, first, "fire", others)?.result;
-  const result = loss(map, prior && prior.ok ? prior : current, id, "fire", others.add(id))?.result;
-  return result?.ok ? [...result.affected] : [];
+  return loss(map, prior && prior.ok ? prior : current, id, "fire", others.add(id), criticalHealth)
+    ?.result;
 }
 
 /** Reserve one cascade at a time. Never expose a partially accepted collapse to the clock. */
@@ -130,8 +131,10 @@ export function structuralExposure(
     scene: {
       ...scene,
       soaked: (id: string) => soaked.add(id),
-      upholds: (id: string, by: string, alight: readonly string[]) =>
-        endangered(map, current, id, alight).some((key) => scene.spared(key, by)),
+      upholds: (id: string, by: string, alight: readonly string[]) => {
+        const plan = endangered(map, current, id, alight);
+        return !!plan?.ok && [...plan.affected].some((key) => scene.spared(key, by));
+      },
       burnThrough: (id: string, setter: string | undefined, carrier: string | undefined) =>
         accept(id, "fire", setter, carrier),
     },

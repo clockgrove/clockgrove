@@ -2558,7 +2558,9 @@ export function runWorld(
             const water =
               map?.playerNeeds?.harmSteps?.deepWater &&
               criticalHealth !== undefined &&
-              wet.water !== materials.water
+              wet.waters?.some(
+                (body, i) => body.level >= body.deepAt && materials.waters![i]!.level < body.deepAt,
+              )
                 ? settleHarm(
                     at,
                     map,
@@ -2598,9 +2600,11 @@ export function runWorld(
             for (const { target } of contact?.changes ?? [])
               if ("objectId" in target) victims.add(target.objectId);
           const sheltered = plan.records.length ? (plan.exposure.uncovered?.() ?? []) : [];
-          const uncovered = victims.size
-            ? current().entities.filter((e) => victims.has(e.objectId) || sheltered.includes(e))
-            : sheltered;
+          for (const actor of sheltered) victims.add(actor.objectId);
+          const uncovered =
+            victims.size > sheltered.length
+              ? current().entities.filter((e) => victims.has(e.objectId))
+              : sheltered;
           const plants = new Set(uncovered.length ? pendingPlants(elementTime) : []);
           const integrations = uncovered.reduce(
             (count, actor) =>
@@ -2617,7 +2621,8 @@ export function runWorld(
             integrateActor(actor, elementTime);
             if (plants.has(actor.objectId)) integratePlant(actor.objectId, elementTime);
           }
-          if (integrations && victims.size) plan = planExposure(current());
+          if (integrations && (plan.waterHarm || plan.records.some((r) => r.damage?.harm)))
+            plan = planExposure(current());
           const { wet, step, exposure, records, waterHarm } = plan;
           emit({
             ...event("elements.changed", elementTime, {

@@ -20,7 +20,7 @@ function carriesDamage(event: WorldSemanticEvent) {
 
 /** Kernel IDs are local to simulation. Bind every contact before sealing or
  * applying it, even when no player clock needs to advance. */
-export function bindResidentContacts(
+export function bindPhysicalContacts(
   batch: readonly WorldSemanticEvent[],
   request: JournalExecuteRequest,
   offset: number,

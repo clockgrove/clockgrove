@@ -64,15 +64,29 @@ export function decideVisitorElement(
   const ids = target ? [objectId, target.objectId] : [objectId];
   const denial = consentDenial(policy, state, visitor, ids);
   if (denial) return denial;
-  let protectedLoad: ReturnType<typeof consentDenial>;
+  let protectedLoad:
+    | ReturnType<typeof consentDenial>
+    | { readonly ok: false; readonly code: string; readonly reason: string };
   const scene = elementScene(
     state,
     behavior,
     { kind: "persona", personaId: visitor.personaId },
     (id, _, alight) => {
-      if (!state.structure || !policy.consent) return false;
-      const affected = endangered({ ...policy, spaceDefinitions: [] }, current, id, alight);
-      protectedLoad = consentDenial(policy, state, visitor, affected, undefined, true);
+      const collapse = policy.playerNeeds?.harmSteps?.collapse;
+      if (!state.structure || (!policy.consent && !collapse)) return false;
+      const plan = endangered(
+        { ...policy, spaceDefinitions: [] },
+        current,
+        id,
+        alight,
+        collapse ? behavior.wellbeing?.criticalHealth : undefined,
+      );
+      if (!plan) return false;
+      if (!plan.ok) {
+        if (collapse && plan.code === "no-harm") protectedLoad = plan;
+        return !!protectedLoad;
+      }
+      protectedLoad = consentDenial(policy, state, visitor, plan.affected, undefined, true);
       return !!protectedLoad;
     },
   );
