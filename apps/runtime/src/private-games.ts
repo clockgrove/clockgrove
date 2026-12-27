@@ -1088,6 +1088,25 @@ export function openPrivateGames(options: {
   });
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
+  // A private-only pass identifies a visitor in one particular living world. Keep
+  // the viewer stable across worlds so a new pass still replaces the previous one.
+  function passSubject(subject: string, world?: GuestWorld) {
+    return world ? JSON.stringify({ subject, world }) : subject;
+  }
+
+  function passGuest(holder: { subject: string; id: string | null }) {
+    if (holder.id !== null || sharedGuests) return { subject: holder.subject, world: undefined };
+    if (!privateGuests) return undefined;
+    try {
+      const scoped = JSON.parse(holder.subject) as { subject: unknown; world: unknown };
+      const world = guestWorld(scoped.world);
+      if (typeof scoped.subject === "string" && world) return { subject: scoped.subject, world };
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
   const admits = (world?: GuestWorld) =>
     world && world.worldId !== options.scope.worldId ? privateGuests : sharedGuests;
   const notShared = () =>
@@ -1137,7 +1156,7 @@ export function openPrivateGames(options: {
     if (gameId === null && !admits(world)) return notShared();
     const { subject, expiresAt } = verified;
     const issued = await store.issuePass(
-      { viewer: await viewerId(verified), subject, world, id: gameId },
+      { viewer: await viewerId(verified), subject: passSubject(subject, world), id: gameId },
       { credential, expiresAt },
     );
     if (!issued)
@@ -1177,10 +1196,14 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     const holder = await store.passHolder(pass);
     if (!holder) return refusedPass();
-    const world = guestWorld(holder.world);
+    const visitor = passGuest(holder);
+    if (!visitor) return refusedPass();
+    const { world } = visitor;
     if (holder.id === null && !admits(world)) return notShared();
-    const token = await mintGuest(holder.subject, world);
-    const { issuer, subject } = await verifier.verifyToken(token);
+    const token = await mintGuest(visitor.subject, world);
+    const carried = await verifier.verifyToken(token);
+    if ((await viewerId(carried)) !== holder.viewer) return refusedPass();
+    const { issuer, subject } = carried;
     const answered = await store.usePass(pass, endOld, (saved) => {
       const done = callRecord(call, "carried-on");
       if (!saved)

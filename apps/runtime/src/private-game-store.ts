@@ -1046,12 +1046,7 @@ export function openGameStore(db: GameSql, now: () => number) {
      * Undefined when they are not in that game, or their token ended meanwhile.
      */
     async issuePass(
-      {
-        viewer,
-        subject,
-        id,
-        world,
-      }: { viewer: string; subject: string; id: string | null; world?: unknown },
+      { viewer, subject, id }: { viewer: string; subject: string; id: string | null },
       token: { credential: string; expiresAt: number },
     ): Promise<{ pass: string; expiresAt: number } | undefined> {
       const pass = passWords();
@@ -1066,34 +1061,20 @@ export function openGameStore(db: GameSql, now: () => number) {
           if (!player) return undefined;
         }
         const expiresAt = time + PASS_MS;
-        keepPass(
-          viewer,
-          digest,
-          JSON.stringify({ subject, world }),
-          id,
-          asking,
-          token.expiresAt,
-          expiresAt,
-        );
+        keepPass(viewer, digest, subject, id, asking, token.expiresAt, expiresAt);
         return { pass, expiresAt };
       });
     },
     /** The guest an unused, unexpired pass carries, and into which game; using nothing. */
     async passHolder(
       pass: string,
-    ): Promise<
-      { subject: string; world?: unknown; viewer: string; id: string | null } | undefined
-    > {
+    ): Promise<{ subject: string; viewer: string; id: string | null } | undefined> {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess(() => {
         const row = passOf(digest);
         if (!row) return undefined;
         const id = row.game_id === null ? null : String(row.game_id);
-        const { subject, world } = JSON.parse(String(row.subject)) as {
-          subject: string;
-          world?: unknown;
-        };
-        return { subject, world, viewer: String(row.viewer), id };
+        return { subject: String(row.subject), viewer: String(row.viewer), id };
       });
     },
     /**
