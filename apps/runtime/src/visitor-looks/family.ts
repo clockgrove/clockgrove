@@ -123,7 +123,7 @@ export interface MapPart extends Ordered {
 
 /** What tells which acts a world has for one visitor. */
 export interface ActsRead
-  extends Pick<SightedRead, "authorization" | "installed" | "state" | "visitor"> {
+  extends Pick<SightedRead, "authorization" | "installed" | "state" | "visitor" | "resources"> {
   readonly roles: readonly string[];
   /** Whether the world's time moves with play, so that a player may let it pass. */
   readonly timed: boolean;

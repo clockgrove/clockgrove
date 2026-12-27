@@ -12,7 +12,7 @@ clock with `time` set to `play` and add this field beside
       "actorId": "port.keeper",
       "spaceId": "port.hall",
       "when": { "kind": "act", "label": "Corner the keeper" },
-      "model": { "alias": "resident", "maxCostMicrousd": 500 },
+      "model": { "alias": "resident", "maxCostMicrousd": 1000 },
       "choices": [
         { "id": "flee", "label": "Run outside", "effect": { "kind": "go", "exit": "outside" } },
         { "id": "bluff", "label": "Bluff", "effect": { "kind": "say", "line": "I have the key." } },

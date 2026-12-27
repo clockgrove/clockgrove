@@ -76,7 +76,7 @@ it("keeps a resident's reason private and replays the escape without inference",
                 ...point,
                 id: "corner",
                 when: { kind: "act", label: action.label },
-                model: { alias: RUBRIC_PILOT_MODEL.alias, maxCostMicrousd: 1000000 },
+                model: { alias: RUBRIC_PILOT_MODEL.alias, maxCostMicrousd: 1000 },
                 fallback: "hide",
               },
             ],
@@ -133,35 +133,38 @@ it("keeps a resident's reason private and replays the escape without inference",
         ),
       );
     const corner = (key: string) => submit(key, { action }, null, identity, "visitor.commons");
+    const operator = {
+      ...authorization,
+      privacyCeiling: decodePrivacyCeiling({
+        version: 1,
+        allowedCategories: ["public_scene", "operator_evidence"],
+      }),
+    };
     const inspect = (result: Awaited<ReturnType<typeof submit>>) =>
       withClient(fixture.environment, async (client) => {
-        const view = await inspectCommand(
-          {
-            ...authorization,
-            privacyCeiling: decodePrivacyCeiling({
-              version: 1,
-              allowedCategories: ["public_scene", "operator_evidence"],
-            }),
-          },
-          result.events[0]!.commandId,
-          {
-            transactions: new PostgreSqlPersistenceTransactionPort(client),
-            events: (reader) =>
-              new JournalRangeReader(
-                new PostgreSqlJournalRangeSource(client, reader),
-                JOURNAL_EVENT_REGISTRY,
-              ),
-          },
-        );
+        const view = await inspectCommand(operator, result.events[0]!.commandId, {
+          transactions: new PostgreSqlPersistenceTransactionPort(client),
+          events: (reader) =>
+            new JournalRangeReader(
+              new PostgreSqlJournalRangeSource(client, reader),
+              JOURNAL_EVENT_REGISTRY,
+            ),
+        });
         return view.events.find((event) => event.type === "visitor.decision")?.payload;
       });
     expect(await acts()).toEqual([]);
+    const before = (await read("")).cursor ?? "";
     const joined = await submit("join");
     expect(await inspect(joined)).toMatchObject({
       point: "welcome",
       choice: "bluff",
       reason: "No model requested",
     });
+    expect(
+      JSON.stringify((await read(before)).frames, (_, v) =>
+        typeof v === "bigint" ? String(v) : v,
+      ),
+    ).toContain("Help is coming.");
     expect(calls).toHaveLength(0);
     expect(await acts()).toEqual([action]);
     expect(await inspect(await corner("bad"))).toMatchObject({
@@ -194,11 +197,11 @@ it("keeps a resident's reason private and replays the escape without inference",
       options: { response_0: "Run away", response_1: "Bluff", response_2: "Stay quiet" },
     });
     await withClient(fixture.environment, async (client) => {
-      const replay = await verifyPartitionReplay(authorization, { ...target, ...route }, "exact", {
+      const replay = await verifyPartitionReplay(operator, { ...target, ...route }, "exact", {
         snapshots: new PostgreSqlSnapshotStore(client),
         artifacts: new PostgreSqlArtifactStore(client),
         events: new JournalRangeReader(
-          new PostgreSqlJournalRangeSource(client, authorization),
+          new PostgreSqlJournalRangeSource(client, operator),
           JOURNAL_EVENT_REGISTRY,
         ),
         birth: new PostgreSqlWorldProvisioningStore(client),
