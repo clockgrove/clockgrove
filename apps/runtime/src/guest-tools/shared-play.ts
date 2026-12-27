@@ -1,5 +1,5 @@
-import {livingAnswers, type LivingInputs} from "@clockgrove/contracts/client";
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
+import { type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
@@ -975,8 +975,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               presents,
             });
             const answer = turn.clip ? { ...result, clip: turn.clip } : result;
-            if (!clip && Object.hasOwn(livingAnswers,name)) {
-              livingAnswers[name as keyof LivingInputs](answer,name);
+            if (!clip && Object.hasOwn(livingAnswers, name)) {
+              livingAnswers[name as keyof LivingInputs](answer, name);
             }
             return {
               content: [

@@ -16,14 +16,37 @@ export interface LivingInputs {
     privateWorldId?: string;
     confirmation?: string;
   };
-  play_join: Entry & { invitation?: string; worldId?: string; worldName?: string; allowSkip?: boolean };
+  play_join: Entry & {
+    invitation?: string;
+    worldId?: string;
+    worldName?: string;
+    allowSkip?: boolean;
+  };
   play_worlds: { token?: string };
   play_invite: Player & { kind?: "play" | "watch" };
   play_remove: Player & { personId: string };
   play_leave: Player & { stepOut?: boolean; peer?: string; follow?: string };
-  play_look: Player & { placeId?: string; plot?: { plotId?: string; since?: string }; clip?: string };
-  play_act: Player & { action?: LivingAction; words?: string; toolId?: string; targetId?: string; retry?: string; ticket?: string; key?: string };
-  play_why: Player & { eventIds?: string[]; day?: number; gameId?: string; thing?: string; before?: string };
+  play_look: Player & {
+    placeId?: string;
+    plot?: { plotId?: string; since?: string };
+    clip?: string;
+  };
+  play_act: Player & {
+    action?: LivingAction;
+    words?: string;
+    toolId?: string;
+    targetId?: string;
+    retry?: string;
+    ticket?: string;
+    key?: string;
+  };
+  play_why: Player & {
+    eventIds?: string[];
+    day?: number;
+    gameId?: string;
+    thing?: string;
+    before?: string;
+  };
   play_hint: Player & { level?: "nudge" | "pointer" | "answer"; gameId?: string; backTo?: string };
   play_games: Player;
   play_undo: Player & { undoId?: string; answer?: "agree" | "decline"; key?: string };
@@ -34,85 +57,186 @@ export interface LivingInputs {
 }
 
 type ReadField<T> = (value: unknown, path: string) => T;
-const maybe = <T>(read: ReadField<T>) => (value: unknown, path: string) =>
-  value === undefined ? undefined : read(value, path);
-const nullable = <T>(read: ReadField<T>) => (value: unknown, path: string) =>
-  value === null ? null : read(value, path);
-const list = <T>(read: ReadField<T>) => (value: unknown, path: string) => array(value,path,read);
-const choice = <const T extends string>(...choices: T[]) => (value: unknown,path: string) => literal(value,choices,path);
-function flag(value: unknown,path: string) {
-  if (typeof value !== "boolean") throw new ContractDecodeError(path,"expected boolean");
+const maybe =
+  <T>(read: ReadField<T>) =>
+  (value: unknown, path: string) =>
+    value === undefined ? undefined : read(value, path);
+const nullable =
+  <T>(read: ReadField<T>) =>
+  (value: unknown, path: string) =>
+    value === null ? null : read(value, path);
+const list =
+  <T>(read: ReadField<T>) =>
+  (value: unknown, path: string) =>
+    array(value, path, read);
+const choice =
+  <const T extends string>(...choices: T[]) =>
+  (value: unknown, path: string) =>
+    literal(value, choices, path);
+function flag(value: unknown, path: string) {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected boolean");
   return value;
 }
 
 // Validate the common fields without stripping a world's own details or adding absent keys.
-function fields<T extends Record<string,ReadField<unknown>>>(shape:T) {
-  return (value:unknown,path:string) => {
-    const input = record(value,path);
-    for(const [key, read] of Object.entries(shape)) read(input[key],path+"."+key);
-    return input as {[K in keyof T]: ReturnType<T[K]>};
+function fields<T extends Record<string, ReadField<unknown>>>(shape: T) {
+  return (value: unknown, path: string) => {
+    const input = record(value, path);
+    for (const [key, read] of Object.entries(shape)) read(input[key], path + "." + key);
+    return input as { [K in keyof T]: ReturnType<T[K]> };
   };
 }
 
-function speed(value:unknown,path:string) {
-  if(typeof value!=="number" || !Number.isFinite(value)) throw new ContractDecodeError(path,"expected speed");
+function speed(value: unknown, path: string) {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new ContractDecodeError(path, "expected speed");
   return value;
 }
-const action = fields({kind:string}) as ReadField<LivingAction>;
-const named = fields({id:string,name:maybe(string),description:maybe(string)});
+const action = fields({ kind: string }) as ReadField<LivingAction>;
+const named = fields({ id: string, name: maybe(string), description: maybe(string) });
 const look = fields({
-  place:named, things:list(named), people:list(named),
-  exits:list(named), inventory:maybe(list(string)),
+  place: named,
+  things: list(named),
+  people: list(named),
+  exits: list(named),
+  inventory: maybe(list(string)),
 });
-const item = fields({eventIds:list(string), text:maybe(string)});
+const item = fields({ eventIds: list(string), text: maybe(string) });
 const state = {
-  may:maybe(fields({act:list(action),undo:flag})),
-  time:maybe(fields({moves:choice("play","own"),running:flag,speed:maybe(speed)})),
-  unobserved:maybe(record),
+  may: maybe(fields({ act: list(action), undo: flag })),
+  time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
+  unobserved: maybe(record),
 };
-const view = {...state,perceived:maybe(list(string)),speech:maybe(list(record)), look:maybe(look), items:maybe(list(item)),token:maybe(string)};
-const joined = {...view, token:string,personaId:maybe(string),opening:maybe(string),howTo:maybe(string),look};
-const world = fields({worldId:string,timelineId:string,spaceId:string});
-export const livingStart = fields({...joined,personaId:string,world,worldName:string,entry:choice("one","invited","anyone"),invitation:maybe(string)});
-const change = fields({...state,token:string,status:choice("waiting","agreed","given-up")});
-const confirm = fields({...state,token:string,status:choice("confirm"),question:string,confirmation:string});
-const refused = fields({status:choice("refused"),code:string,reason:string,confirm:maybe(string),undoId:maybe(string)});
-const accepted = fields({status:choice("committed","waiting","pending"),retry:maybe(string),id:maybe(string)});
-function outcome(value:unknown,path:string) {
-  return record(value,path).status === "refused" ? refused(value,path) : accepted(value,path);
+const view = {
+  ...state,
+  perceived: maybe(list(string)),
+  speech: maybe(list(record)),
+  look: maybe(look),
+  items: maybe(list(item)),
+  token: maybe(string),
+};
+const joined = {
+  ...view,
+  token: string,
+  personaId: maybe(string),
+  opening: maybe(string),
+  howTo: maybe(string),
+  look,
+};
+const world = fields({ worldId: string, timelineId: string, spaceId: string });
+export const livingStart = fields({
+  ...joined,
+  personaId: string,
+  world,
+  worldName: string,
+  entry: choice("one", "invited", "anyone"),
+  invitation: maybe(string),
+});
+const change = fields({ ...state, token: string, status: choice("waiting", "agreed", "given-up") });
+const confirm = fields({
+  ...state,
+  token: string,
+  status: choice("confirm"),
+  question: string,
+  confirmation: string,
+});
+const refused = fields({
+  status: choice("refused"),
+  code: string,
+  reason: string,
+  confirm: maybe(string),
+  undoId: maybe(string),
+});
+const accepted = fields({
+  status: choice("committed", "waiting", "pending"),
+  retry: maybe(string),
+  id: maybe(string),
+});
+function outcome(value: unknown, path: string) {
+  return record(value, path).status === "refused" ? refused(value, path) : accepted(value, path);
 }
-const turn = fields({...view,outcome});
-const score = fields({yours:maybe(integer),shared:maybe(integer),changes:maybe(list(fields({worth:integer,says:maybe(string)})))});
-const game = fields({id:string,score:maybe(nullable(score)),players:list(fields({id:string,name:string,you:flag,result:maybe(string),score:maybe(integer)})),ending:maybe(string),says:maybe(string)});
+const turn = fields({ ...view, outcome });
+const score = fields({
+  yours: maybe(integer),
+  shared: maybe(integer),
+  changes: maybe(list(fields({ worth: integer, says: maybe(string) }))),
+});
+const game = fields({
+  id: string,
+  score: maybe(nullable(score)),
+  players: list(
+    fields({ id: string, name: string, you: flag, result: maybe(string), score: maybe(integer) }),
+  ),
+  ending: maybe(string),
+  says: maybe(string),
+});
 
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {
-  play_start(value:unknown,path:string) {
-    const {status} = record(value,path);
-    if(status===undefined) return livingStart(value,path);
-    return status==="confirm" ? confirm(value,path) : change(value,path);
+  play_start(value: unknown, path: string) {
+    const { status } = record(value, path);
+    if (status === undefined) return livingStart(value, path);
+    return status === "confirm" ? confirm(value, path) : change(value, path);
   },
-  play_join:fields({...joined,as:maybe(choice("play","watch")),world:maybe(world),worldName:maybe(string),skipQuestion:maybe(string)}),
-  play_worlds:fields({private:flag,worlds:list(fields({name:string,worldId:string,keeper:flag,lastVisit:nullable(string),people:nullable(list(string))}))}),
-  play_invite:fields({...state,kind:choice("play","watch"),invitation:string}),
-  play_remove:fields({...state,removed:flag}),
-  play_leave:turn,
-  play_look:fields({...view,look}),
-  play_act:turn,
-  play_why:fields({...state,events:maybe(list(record)),entries:maybe(list(record)),score:maybe(nullable(score))}),
-  play_hint:fields({...state,hint:maybe(fields({text:maybe(string),action:maybe(action)})),outcome:maybe(outcome)}),
-  play_games:fields({...state,playing:list(game),ended:list(game)}),
-  play_undo:turn,
-  play_recap:fields({...state,opening:maybe(string),look,games:list(game),latest:list(item)}),
-  play_notebook(value:unknown,path:string) {
-    const page=fields({...state,entries:list(record)})(value,path);
-    const {entries,earlier,partial}=record(value,path);
-    decodeNotebookPage({version:1,entries,earlier,partial},path);
-    return page as Omit<typeof page,"entries"> & Omit<ReturnType<typeof decodeNotebookPage>,"version">;
+  play_join: fields({
+    ...joined,
+    as: maybe(choice("play", "watch")),
+    world: maybe(world),
+    worldName: maybe(string),
+    skipQuestion: maybe(string),
+  }),
+  play_worlds: fields({
+    private: flag,
+    worlds: list(
+      fields({
+        name: string,
+        worldId: string,
+        keeper: flag,
+        lastVisit: nullable(string),
+        people: nullable(list(string)),
+      }),
+    ),
+  }),
+  play_invite: fields({ ...state, kind: choice("play", "watch"), invitation: string }),
+  play_remove: fields({ ...state, removed: flag }),
+  play_leave: turn,
+  play_look: fields({ ...view, look }),
+  play_act: turn,
+  play_why: fields({
+    ...state,
+    events: maybe(list(record)),
+    entries: maybe(list(record)),
+    score: maybe(nullable(score)),
+  }),
+  play_hint: fields({
+    ...state,
+    hint: maybe(fields({ text: maybe(string), action: maybe(action) })),
+    outcome: maybe(outcome),
+  }),
+  play_games: fields({ ...state, playing: list(game), ended: list(game) }),
+  play_undo: turn,
+  play_recap: fields({
+    ...state,
+    opening: maybe(string),
+    look,
+    games: list(game),
+    latest: list(item),
+  }),
+  play_notebook(value: unknown, path: string) {
+    const page = fields({ ...state, entries: list(record) })(value, path);
+    const { entries, earlier, partial } = record(value, path);
+    decodeNotebookPage({ version: 1, entries, earlier, partial }, path);
+    return page as Omit<typeof page, "entries"> &
+      Omit<ReturnType<typeof decodeNotebookPage>, "version">;
   },
-  make_pass:fields({pass:string,expiresAt:string}),
-  use_pass:fields(joined),
-} satisfies Record<keyof LivingInputs,ReadField<object>>;
+  make_pass: fields({ pass: string, expiresAt: string }),
+  use_pass: fields(joined),
+} satisfies Record<keyof LivingInputs, ReadField<object>>;
 
 /** A tool error may include the token needed to resume without creating a second identity. */
-export const livingRefusal = fields({error:string,reason:maybe(string),status:maybe(integer),token:maybe(string)});
+export const livingRefusal = fields({
+  error: string,
+  reason: maybe(string),
+  status: maybe(integer),
+  token: maybe(string),
+});

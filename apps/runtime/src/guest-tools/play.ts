@@ -1,8 +1,8 @@
-import type {LivingInputs} from "@clockgrove/contracts/client";
 // The tools that play any world (issue 2187): a town, a private world and a game in either. Each does
 // its work with the code of the shared tools before it, and says in every answer how time moves in
 // the world and what the player may do there. The older tools go with the old private-game engine.
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
+import type { LivingInputs } from "@clockgrove/contracts/client";
 import { GAME_HINT_LEVELS, PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
@@ -399,7 +399,6 @@ const actSchemas = [...playedActs].map(([name, { description, properties, option
     ...(description !== undefined && { description: inPlay(description) }),
   } as JsonSchemaType;
 });
-
 
 definePlayTool<LivingInputs["play_act"]>({
   name: "play_act",
