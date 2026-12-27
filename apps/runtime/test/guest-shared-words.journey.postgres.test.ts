@@ -132,7 +132,8 @@ it("turns a guest's own words into one act of every family, or none", {
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
-  const slow = start("slow", true, undefined, { refereeScript, time: "play", tellDeeds: true });
+  const slow = start("slow", true, undefined, { refereeScript, time: "play" });
+  const witnesses = start("witnesses", true, undefined, { refereeScript, tellDeeds: true });
   const world = await start("hall", true, undefined, { refereeScript, ...lighthouseFor });
   const { call } = world;
   const { token } = (await call("shared_join")).value;
@@ -278,6 +279,9 @@ it("turns a guest's own words into one act of every family, or none", {
   await guild.call("shared_leave", { token: friend.token });
   await sayEach(guild, maker, { revoke, leave });
   await journalOf(guild).replays();
+
+  const watched = await witnesses;
+  await sayEach(watched, (await watched.call("shared_join")).value.token, casesOf("witnesses"));
 
   const unhurried = await slow;
   await sayEach(unhurried, (await unhurried.call("shared_join")).value.token, casesOf("paced"));
