@@ -59,7 +59,7 @@ it("remembers the local way and only the name seen before departure", async ({
           materials: [],
           recipes: [],
           settings: [],
-          quorum: 1,
+          quorum: 2,
         },
       })),
     );
