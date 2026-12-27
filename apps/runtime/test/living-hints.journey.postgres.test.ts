@@ -24,12 +24,12 @@ it("screens each level and gives the author's plain replies", async ({ onTestFin
   const nudge = "Look again.";
   const pointer = "Speak to the pilot in the tower.";
   const answer = "Take the hidden key.";
-  const { call } = await start("help", true, undefined, {
+  const { call, fixture } = await start("help", true, undefined, {
     time: "play",
     refereeScript: {
       [nudge]: { kind: "act", act: {}, answers: { first: "no" } },
       [pointer]: { kind: "act", act: {}, answers: { first: "yes" } },
-      [answer]: { refused: "referee-off" },
+      [answer]: { kind: "act", act: {}, answers: { first: "unknown" } },
     },
     policy: {
       games: [
@@ -54,6 +54,8 @@ it("screens each level and gives the author's plain replies", async ({ onTestFin
   expect((await ask("nudge")).hint.text).toBe("Look again.");
   expect((await ask("pointer")).hint.text).toBe("Think it over.");
   expect((await ask("answer")).hint.text).toBe("Think it over.");
+  await fixture!.runtime.query("UPDATE clockgrove.referee_budgets SET enabled = false");
+  expect((await ask("nudge")).hint.text).toBe("Think it over.");
   const alone = await begin("alone");
   expect((await alone("nudge")).outcome).toEqual({
     status: "refused",

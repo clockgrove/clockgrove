@@ -20,11 +20,14 @@ function question({ sight, state, visitor }: SightedRead, text: string) {
       .map((d) => d.objectId),
   );
   for (const item of policy.entities) if (found.has(item.id)) seen.add(item.name);
-  const names = [...policy.entities, ...policy.spaces].map((item) => item.name);
+  const names = new Set([
+    ...policy.entities.flatMap((item) => (item.group ? [item.name, item.group] : [item.name])),
+    ...policy.spaces.flatMap((room) => [room.name, ...room.exits.map((exit) => exit.name)]),
+  ]);
   return hintSpoilerDecision({
     text,
     seen: [...seen],
-    unseen: names.filter((name) => !seen.has(name)),
+    unseen: [...names].filter((name) => !seen.has(name)),
   });
 }
 
@@ -44,7 +47,14 @@ async function safe(read: SightedRead, text: string, words: WordsModel) {
       audience: { kind: "space", id: sight.anchor },
     },
     state: decision.state,
-    questions: { spoiler: decision.question },
+    questions: {
+      spoiler: {
+        ...decision.question,
+        instructions:
+          decision.question.instructions +
+          " Answer yes also for any thing, place or person not accounted for by seen, including aliases, hidden identifiers and uncertain references.",
+      },
+    },
   });
   if (!call || "code" in call) return false;
   const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
