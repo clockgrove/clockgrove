@@ -5,6 +5,7 @@ import "../src/world-commands.js";
 import { emptyVisitorSenses, lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { decodePrivateGameAnswer, decodeWorldLook } from "../../../packages/client/src/index.js";
+import { screenedHint } from "../src/living-hints.js";
 import { carryingLookFamily } from "../src/visitor-looks/families/carrying.js";
 import { elementsLookFamily } from "../src/visitor-looks/families/elements.js";
 import { sensingLookFamily } from "../src/visitor-looks/families/sensing.js";
@@ -18,7 +19,7 @@ const thing = (objectId: string, containerId?: string, kind = "open") => ({
   archetypeId: kind + "@1",
   ...(containerId && { containment: { containerId } }),
 });
-async function around({
+async function visitorRead({
   dark = false,
   blind = false,
   touch = true,
@@ -105,6 +106,10 @@ async function around({
     person: (await import("../src/world-commands.js")).publicVisitor,
     authorization: { principalId: "owner" },
   } as unknown as SightedRead;
+  return read;
+}
+async function around(options?: Parameters<typeof visitorRead>[0]) {
+  const read = await visitorRead(options);
   const { policy: map, anchor, possessions, observer } = read.sight;
   const view = lookAsVisitor(map, anchor, read.state, possessions, observer);
   const turn = await readVisitorTurn(read);
@@ -169,4 +174,29 @@ it("feels only personal and held conditions without vision", async () => {
     expect(none.raw.elements).toBeUndefined();
     expect(none.raw.self).toBeUndefined();
   }
+});
+
+it("counts only the visitor's own carried names as seen when screening a hint", async () => {
+  const read = await visitorRead();
+  let question = "";
+  await screenedHint(
+    read,
+    {
+      ok: true,
+      fallback: "Look again.",
+      hint: { gameId: "help", game: "Help", level: "nudge", text: "Use the rag." },
+    },
+    () => ({
+      alias: "referee",
+      plan({ state }) {
+        question = state;
+        return undefined;
+      },
+    }),
+  );
+  const { seen, unseen } = JSON.parse(question);
+  expect(seen).toContain("rag");
+  expect(unseen).not.toContain("rag");
+  expect(seen).not.toContain("other");
+  expect(unseen).toContain("other");
 });
