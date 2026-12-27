@@ -114,7 +114,9 @@ nothing more, including between places. The departure records prior deep
 exposure privately. The receiving place checks the party at the destination
 against the health and agreement they brought. A voluntary crossing that
 would hurt an unconsenting player is refused. Between places this returns
-the whole party and its cargo through the ordinary refusal protocol. A natural rise proceeds but withholds the unapproved injury.
+the whole party with its cargo and existing agreements. A successful move
+clears agreement for the new membership after the arrival check. A natural
+rise proceeds but withholds the unapproved injury.
 
 With `harmSteps.collapse`, each falling part can injure bodies where it lands.
 Check the whole cascade before accepting a support loss. A refused loss

@@ -278,7 +278,10 @@ export function placeBody(
       ...(tiredUntil !== undefined && { tiredUntil }),
       spaceId: placeAfter(transition),
       placedBy,
-      ...(body?.harmAgreement && stays && !crossing && { harmAgreement: body.harmAgreement }),
+      // A refusal restores the original membership. Only an accepted arrival changes it.
+      ...(body?.harmAgreement &&
+        stays &&
+        crossing !== "arrives" && { harmAgreement: body.harmAgreement }),
       ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
       ...(body?.standing && transition.kind !== "left" && stays && { standing: body.standing }),
       ...(crossing === "returns" && body?.coverId && { coverId: body.coverId }),

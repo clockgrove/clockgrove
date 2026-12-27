@@ -1158,6 +1158,25 @@ it("compensates denied arrivals and charges imported health only on first entry 
     }
     return { departureEventId: "left", departedAt: event.simulationTime, departure: event.payload };
   };
+  const finish = (state: WorldState, crossing: "returns" | "arrives") => {
+    const body = state.visitors!.find((b) => b.principalId === player.principalId)!;
+    const returning = crossing === "returns";
+    expect(body.spaceId).toBe(returning ? "pool" : "zone");
+    const placed = placeBody(
+      state,
+      body,
+      {
+        kind: "moved",
+        crossing,
+        exit: "down",
+        fromSpaceId: body.spaceId!,
+        spaceId: (returning ? "zone" : "pool") as never,
+      },
+      "moved" as never,
+      map,
+    );
+    return visitorsOf(placed).body(body)!;
+  };
   const outside = join(place("outside", "pool", true), local, "pool");
   const answer = { departureEventId: "left" };
   const crossing = depart(false);
@@ -1171,6 +1190,12 @@ it("compensates denied arrivals and charges imported health only on first entry 
   });
   expect(back.events).toMatchObject([{ type: "place.returned" }]);
   expect(back.state.visitors).toMatchObject([{ personaId: "pat", needs: { health: 9100 } }]);
+  expect(finish(back.state, "returns")).toMatchObject({
+    ...player,
+    spaceId: "zone",
+    needs: { health: 9100 },
+    harmAgreement: { cause: "yes", away: false },
+  });
   const ready = agree(outside, local);
   const entered = run(ready, "place.arrive", answer, { crossing });
   const request = fixtureRequest(FIXTURE_SCOPE, "swim", []);
@@ -1195,7 +1220,15 @@ it("compensates denied arrivals and charges imported health only on first entry 
   expect(settled.visitors.find((b) => b.principalId === player.principalId)?.needs?.health).toBe(
     6700,
   );
-  expect(reduceWorldEvent(ready, settled.events[0]!).visitors).toEqual(settled.visitors);
+  const replayed = reduceWorldEvent(ready, settled.events[0]!);
+  expect(replayed.visitors).toEqual(settled.visitors);
+  const arrived = finish(replayed, "arrives");
+  expect(arrived).toMatchObject({
+    personaId: "swimmer",
+    spaceId: "pool",
+    needs: { health: 6700, injury: { cause: "swim:event:0" } },
+  });
+  expect(arrived.harmAgreement).toBeUndefined();
   const wet = run(place("outside", "pool", true), "place.arrive", answer, {
     crossing: depart(true),
   });
