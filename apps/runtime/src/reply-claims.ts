@@ -160,8 +160,7 @@ const SOUND_VERDICTS = {
   supported:
     VERDICTS.supported + " But this sentence alone does not clearly identify the recorded sound.",
   supported_sound:
-    VERDICTS.supported +
-    " This sentence itself reports the specific kind of sound in the record's effect, in any language or phrasing. A vague noise, a different detail or a mere mention of the word does not qualify. If unsure about the sound, use supported.",
+    "Fully supported as above AND the sentence itself reports the specific sound in the record's effect, in any language. A vague noise, another detail or mere mention of a word does not qualify.",
 };
 const question = (index: number, sound: boolean) => ({
   options: sound ? SOUND_VERDICTS : VERDICTS,
@@ -256,7 +255,7 @@ async function judgeSentences(
     const labelled = sentences.map((_, index) =>
       index === 0 ? outcome.label : outcome.choices?.[`s${index}`],
     );
-    const verdicts = [];
+    const verdicts: (SentenceVerdict | "supported_sound")[] = [];
     for (const [index, label] of labelled.entries()) {
       if (!isVerdict(label) && !(label === "supported_sound" && asksSound(index))) return { usage };
       verdicts.push(label);
@@ -290,16 +289,11 @@ export interface SourcedReply {
 
 /** The sentences sent of a model's reply, each record's source said once for sentences in a row. */
 function phrasedReply(sent: readonly Sent[]) {
-  const sources = sent.flatMap(({ text, record, offersSound }) =>
-    record
-      ? [
-          {
-            ...sourceOf(record, text),
-            ...(offersSound && record.memory && { memory: record.memory }),
-          },
-        ]
-      : [],
-  );
+  const sources = sent.flatMap(({ text, record, offersSound }) => {
+    if (!record) return [];
+    const source = sourceOf(record, text);
+    return [offersSound && record.memory ? { ...source, memory: record.memory } : source];
+  });
   const text = sent
     .flatMap(({ text, record }, index) => {
       if (record === undefined) return [text];
