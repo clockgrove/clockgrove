@@ -53,10 +53,14 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   );
 
   expect(await carry(a, hammer)).toMatchObject(done);
-  expect(await own(b, hammer)).toMatchObject(beyond);
+  expect(await own(b, hammer)).toMatchObject({
+    ...beyond,
+    reason: `${beyond.reason} ${name} takes Hammer.`,
+  });
   expect(await own(a, hammer)).toMatchObject(done);
   expect(await carry(a, hammer, "give", b.personaId)).toMatchObject(done);
   expect(await carry(b, hammer, "drop")).toMatchObject(done);
+  await run(a, "shared_look");
   expect(await own(a, hammer)).toMatchObject(
     refused("not-yours", "The hammer belongs to another player."),
   );
