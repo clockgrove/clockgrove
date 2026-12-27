@@ -165,12 +165,13 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         changed: next,
         clockPolicy,
         announced: back.places.length > 0,
+        ...(returned && { visitorSpaceId: returned.anchor }),
         receipt: {
           undone: {
             acts,
             players,
             kept: told(act, { ...fact, kept: [...kept, ...otherKept] }),
-            ...(returned && { spaceId: returned }),
+            ...(returned && { spaceId: returned.memberRoom }),
           },
         },
       },

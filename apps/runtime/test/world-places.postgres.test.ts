@@ -878,6 +878,7 @@ it("takes a private world back from the place a player walked to, with who came 
     const back = (await act("other", 0, "undo-there", "commons", undo)).value;
     expect(back).toMatchObject({
       status: "committed",
+      visitorSpaceId: room(2),
       undone: { acts: 1, players: ["other-0-persona"], spaceId: room(2) },
     });
     expect(await standing()).toBe(`${room(2)} ${room(2)}`);

@@ -525,7 +525,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               worldId,
               timelineId,
               principalId,
-              request.authorizedSpaceId ?? request.route?.spaceId,
+              request.route?.spaceId,
             ],
           );
           if (!waiting.rows.length) throw new WaitingActTakenBackError();
@@ -952,7 +952,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           const taken = back?.takenBack;
-          let returned: SpaceId | undefined;
+          let returned: { memberRoom: SpaceId; anchor: SpaceId } | undefined;
           if (caller && taken && "acts" in taken && taken.places.length) {
             const { at, last } = await readPlayersElsewhere(this.client, place, caller.principalId);
             if (at && last) {
@@ -963,10 +963,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 last,
                 visitorPolicy?.entrySpaceId,
               );
-              returned = memberships.find(
+              const memberRoom = memberships.find(
                 (m) =>
                   m.worldMembershipId === last.worldMembershipId && m.personaId === last.personaId,
               )?.spaceId;
+              const anchor = last.steppedOut?.returnTo ?? standingIn(last);
+              if (memberRoom && anchor) returned = { memberRoom, anchor };
             }
           }
           const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
@@ -1054,7 +1056,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(sharedWorld && { sharedWorld }),
                 // One who came in after the point is not in the world it went back to, and agreed from here.
                 ...(back?.aggregate !== undefined && {
-                  visitorAnchor: asker ? asker.anchor : (visiting.visitorAnchor ?? null),
+                  visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,
                 }),
                 ...admitted,
                 ...(physicalBranch ? { physicalBranch: true } : {}),
