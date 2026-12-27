@@ -499,6 +499,7 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
 - Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
+  Give the score explanation by level in `hintCostSays`, for example `{"answer": "You paid for the solution."}`.
   Each level costs zero to 1,000,000 points (default zero). Only
   `allowNegativeHintScore: true` lets a hint take the score below zero.
   [Buying help](../../domain/docs/game-hints.md) survives undo.

@@ -314,7 +314,7 @@ export function decideGame(
   },
   action: GameAction,
   evidence?: AccountEvidence,
-): Refusal | { readonly ok: true; readonly fact: GameFact } {
+): Refusal | { readonly ok: true; readonly says?: string; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
   const alreadyPlays = (id: string) =>

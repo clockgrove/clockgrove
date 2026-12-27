@@ -137,7 +137,7 @@ export interface OptionDecision {
     action: GameOptionAction,
     /** What the command owner read of the record for the act, never the client's word. */
     evidence?: AccountEvidence,
-  ): { ok: false; code: string; reason: string } | { ok: true; fact: GameFact };
+  ): { ok: false; code: string; reason: string } | { ok: true; says?: string; fact: GameFact };
 }
 
 export interface OptionFact {
