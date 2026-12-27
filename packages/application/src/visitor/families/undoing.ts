@@ -5,7 +5,6 @@ import {
   type GamePerson,
   gameFactOf,
   keptThroughUndo,
-  samePerson,
   type UndoneFact,
   undoneFactOf,
   type WorldState,
@@ -83,11 +82,17 @@ function subjectName(act: VisitorAct, id: string) {
   return act.behavior.policy.stances?.subjects.find((subject) => subject.id === id)?.asked[0];
 }
 
+/** One player has another membership and persona in each place, so an undo knows them as the world does. */
+const earnedBy = ({ principalId }: VisitorAct, one: Pick<GamePerson, "principalId">) =>
+  one.principalId === principalId;
+
 const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }: UndoneFact) => [
-  ...kept.map(({ game, points, worth, credit }) => {
-    const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
-    return `${credit?.says ?? points}: ${worth} on ${name}`;
-  }),
+  ...kept
+    .filter((one) => earnedBy(act, one))
+    .map(({ game, points, worth, credit }) => {
+      const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
+      return `${credit?.says ?? points}: ${worth} on ${name}`;
+    }),
   ...(closures ?? []).map(
     ({ subjectId }) => `the subject “${subjectName(act, subjectId)}” stays closed`,
   ),
@@ -131,25 +136,20 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       const facts = place.facts ?? [];
       return { facts, kept: keptThroughUndo(act.policy.games, place.restoredGames, facts) };
     });
-    // A walk can change both membership and persona. Only the verified return
-    // identity can additionally claim points in another place.
-    const mine = (point: GamePerson) => samePerson(point, act);
-    const mineElsewhere = (point: GamePerson) =>
-      mine(point) || (returned?.visitor !== undefined && samePerson(point, returned.visitor));
-    const otherKept = elsewhere.flatMap((place) => place.kept.filter(mineElsewhere));
-    const reversed = (facts: readonly unknown[], stays: typeof kept, owns: typeof mine) =>
+    const otherKept = elsewhere.flatMap((place) => place.kept);
+    const reversed = (facts: readonly unknown[], stays: typeof kept) =>
       facts.flatMap((value) => {
         const point = gameFactOf(value);
         if (
           point?.action !== "game-points" ||
-          !owns(point) ||
+          !earnedBy(act, point) ||
           (!point.ending &&
             stays.some(
               (one) =>
                 one.gameId === point.gameId &&
                 !!one.hint === !!point.hint &&
                 one.points === point.points &&
-                samePerson(one, point),
+                earnedBy(act, one),
             ))
         )
           return [];
@@ -165,8 +165,8 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         ];
       });
     const scoreChanges = [
-      ...reversed(back.facts, kept, mine),
-      ...elsewhere.flatMap((place) => reversed(place.facts, place.kept, mineElsewhere)),
+      ...reversed(back.facts, kept),
+      ...elsewhere.flatMap((place) => reversed(place.facts, place.kept)),
     ];
     const retained = new Set(
       act.behavior.policy.stances?.subjects
@@ -212,7 +212,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
           undone: {
             acts,
             players,
-            kept: told(act, { ...fact, kept: [...kept.filter(mine), ...otherKept] }),
+            kept: told(act, { ...fact, kept: [...kept, ...otherKept] }),
             ...(returned && { spaceId: returned.memberRoom }),
           },
         },

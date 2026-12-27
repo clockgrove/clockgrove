@@ -65,8 +65,6 @@ import {
   VISITOR_ANSWER,
   VISITOR_JOIN,
   VISITOR_MOVE,
-  type VisitorIdentity,
-  visitorOf,
   visitorsJudged,
   visitorsOf,
   WaitingActTakenBackError,
@@ -954,9 +952,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           const taken = back?.takenBack;
-          let returned:
-            | { memberRoom: SpaceId; anchor: SpaceId; visitor: VisitorIdentity }
-            | undefined;
+          let returned: { memberRoom: SpaceId; anchor: SpaceId } | undefined;
           if (caller && taken && "acts" in taken && taken.places.length) {
             const { at, last } = await readPlayersElsewhere(this.client, place, caller.principalId);
             if (at && last) {
@@ -972,7 +968,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   m.worldMembershipId === last.worldMembershipId && m.personaId === last.personaId,
               )?.spaceId;
               const anchor = last.steppedOut?.returnTo ?? standingIn(last);
-              if (memberRoom && anchor) returned = { memberRoom, anchor, visitor: visitorOf(last) };
+              if (memberRoom && anchor) returned = { memberRoom, anchor };
             }
           }
           const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
