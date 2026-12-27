@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 55
 // test-claim: A guest's undo agreed elsewhere keeps the character's refusal and is unavailable during passage.
 // test-reason: Needs two live place owners, their PostgreSQL journal and a restarted MCP server.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -30,10 +30,10 @@ const talk = async (call: Call, token: string, text: string) => {
   return outcome.reply.text;
 };
 
-it.for(["before undo", "at the restored point"])(
-  "keeps a refusal across places with the pilot travelling %s",
+it.for(["at home", "travelling before undo", "travelling at the restored point"])(
+  "keeps a refusal across places with the pilot %s",
   async (when, { onTestFinished }) => {
-    const restoredInTransit = when === "at the restored point";
+    const restoredInTransit = when === "travelling at the restored point";
     const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
     const worker = bundleLocalWorker(directory);
@@ -120,9 +120,11 @@ it.for(["before undo", "at the restored point"])(
         const mine = await start();
         const { token, scope } = mine;
         const operator = { token: world.owner.credential, personaId: "persona-owner" };
-        await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
+        if (when !== "at home") {
+          await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
         WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
-        await command(scope, operator, "visitor.join");
+          await command(scope, operator, "visitor.join");
+        }
         const friend = (await call("play_join", { invitation: mine.invitation })).value;
         if (!restoredInTransit) {
           expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
@@ -143,18 +145,20 @@ it.for(["before undo", "at the restored point"])(
         );
         await deliver(scope.tenantId!, dispatch);
         expect((await call("play_look", away)).value.may.undo).toBe(true);
-        const revision = await sql(
-          `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
-        );
-        await command(
-          scope,
-          operator,
-          "place.depart",
-          { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
-          "committed",
-          "pilot-departs",
-          { partitionRevision: BigInt(revision) },
-        );
+        if (when !== "at home") {
+          const revision = await sql(
+            `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
+          );
+          await command(
+            scope,
+            operator,
+            "place.depart",
+            { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
+            "committed",
+            "pilot-departs",
+            { partitionRevision: BigInt(revision) },
+          );
+        }
         if (restoredInTransit) {
           // This is the act that will be undone. The pilot has left and hasn't heard the bluff yet.
           const said = await call("play_act", {
@@ -167,7 +171,7 @@ it.for(["before undo", "at the restored point"])(
         }
         const asked = (await call("play_undo", { token })).value.outcome;
         expect(asked.code).toBe("agreement-needed");
-        if (!restoredInTransit)
+        if (when === "travelling before undo")
           await command(
             scope,
             operator,
@@ -178,6 +182,12 @@ it.for(["before undo", "at the restored point"])(
         const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
           .value.outcome;
         expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
+        // Only the hall can hold it, or neither place while the pilot is on the way.
+        expect(
+          await sql(
+            `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND document::text LIKE '%"claimId"%'`,
+          ),
+        ).toBe(restoredInTransit ? "" : "beacon.hall");
         if (restoredInTransit) return { scope, token: moved.token };
         expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
         return { scope, token: friend.token };
@@ -190,13 +200,19 @@ it.for(["before undo", "at the restored point"])(
           )
         ).split("\n");
         expect(rooms).toHaveLength(2);
-        for (const spaceId of rooms) {
-          const request = { schemaVersion: 1, ...player.scope, spaceId };
-          const { journalHead } = await owner("journal", request);
-          const { replay } = await owner("journal", { ...request, replayTo: journalHead });
-          expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+        const replay = async () => {
+          for (const spaceId of rooms) {
+            const request = { schemaVersion: 1, ...player.scope, spaceId };
+            const { journalHead } = await owner("journal", request);
+            const { replay } = await owner("journal", { ...request, replayTo: journalHead });
+            expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+          }
+        };
+        await replay();
+        if (restoredInTransit) {
+          await deliver(player.scope.tenantId!, "pilot-departs");
+          await replay();
         }
-        if (restoredInTransit) await deliver(player.scope.tenantId!, "pilot-departs");
         expect(await talk(call, player.token, "What about the bell?")).toBe("No more about that.");
       });
     });

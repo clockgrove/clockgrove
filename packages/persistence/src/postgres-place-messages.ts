@@ -17,8 +17,8 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { PlaceDeparture } from "@clockgrove/domain";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
-import { cargoAfterUndo, KEPT_ON_WAY } from "./postgres-undo.js";
 import { record, text } from "./postgres-world-command.js";
+import { cargoAfterUndo, KEPT_ON_WAY } from "./undo-crossing.js";
 
 const WORLD_INPUTS = new Set<string>([CLOCK_POLICY_CHANGED, "weather.changed"]);
 
@@ -52,11 +52,7 @@ const COLUMNS = `event.event_id, event.command_id, event.event_type, event.world
        AND undo.partition_sequence > event.partition_sequence
        AND undo.event_type = 'ClockPolicyChanged' AND undo.payload->>'reason' = 'Undo'
      ORDER BY undo.partition_sequence DESC LIMIT 1), event.payload) ELSE event.payload END AS payload,
-  CASE WHEN event.event_type = 'place.departed' THEN
-    (SELECT ${KEPT_ON_WAY} FROM clockgrove.events AS left_for
-      WHERE (left_for.tenant_id,left_for.event_id) = (event.tenant_id,event.event_id)
-        AND EXISTS (SELECT FROM clockgrove.undo_lines AS l WHERE (l.tenant_id,l.timeline_id) = (event.tenant_id,event.timeline_id) AND l.line > 0))
-  END AS undo,
+  CASE WHEN event.event_type = 'place.departed' THEN ${KEPT_ON_WAY} END AS undo,
   event.attribution->>'causalRootActionId' AS root_action`;
 
 function placeEvent(value: unknown): RecordedPlaceEvent {

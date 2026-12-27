@@ -11,16 +11,15 @@ import {
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
-  applyKeptClosures,
-  closuresHere,
   type EngineKept,
   type GamesState,
   type PlaceCargo,
   type StancesState,
-  undoneFactOf,
 } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
+
+import { cargoAfterUndo, KEPT_ON_WAY } from "./undo-crossing.js";
 
 type Undone = Extract<TakenBack, { readonly acts: number }>;
 
@@ -115,18 +114,6 @@ export async function takeBack(
   };
 }
 
-/** An unanswered departure that predates the last undo travels with what that undo kept.
- * Each undo records the full set missing from the original cargo, including earlier undos. */
-export const KEPT_ON_WAY = `(SELECT undo.payload->'fact' FROM clockgrove.events AS undo
-  WHERE (undo.tenant_id, undo.timeline_id) = (left_for.tenant_id, left_for.timeline_id)
-    AND undo.journal_position > left_for.journal_position
-    AND undo.event_type = 'visitor.commons' AND undo.payload #>> '{fact,action}' = 'undone'
-  ORDER BY undo.journal_position DESC LIMIT 1)`;
-
-export function cargoAfterUndo(cargo: PlaceCargo, fact: unknown) {
-  return applyKeptClosures(cargo, closuresHere(cargo, undoneFactOf(fact)?.closures));
-}
-
 /**
  * The subjects closed to players by characters who are in another place or on the way to or from one. A message
  * is consumed only once it is answered, so who is on the way is found without reading old crossings.
@@ -142,14 +129,14 @@ async function subjectsClosedElsewhere(
        FROM clockgrove.partition_states AS state
       WHERE (state.tenant_id, state.timeline_id) = ($1, $2) AND state.partition_id <> $3
      UNION ALL
-     SELECT jsonb_path_query(left_for.payload -> 'kernelEvent',
+     SELECT jsonb_path_query(event.payload -> 'kernelEvent',
          'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1]'), true, ${beforeUndo ? KEPT_ON_WAY : "NULL::jsonb"}
        FROM clockgrove.event_dispatches AS message
        JOIN clockgrove.events AS told USING (tenant_id, event_id)
        JOIN clockgrove.events AS sent ON (sent.tenant_id, sent.command_id) = (told.tenant_id, told.command_id)
         AND sent.event_type IN ('place.departed', 'place.refused')
-       JOIN clockgrove.events AS left_for ON left_for.tenant_id = sent.tenant_id
-        AND left_for.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
+       JOIN clockgrove.events AS event ON event.tenant_id = sent.tenant_id
+        AND event.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
       WHERE (message.tenant_id, message.world_id, message.timeline_id) = ($1, $4, $2)
         AND message.channel = 'world-reactions' AND message.consumed_at IS NULL
         AND NOT EXISTS (SELECT FROM clockgrove.events AS answer

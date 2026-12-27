@@ -153,8 +153,7 @@ the player's own committed act consumes the summary.
 
 In a [private world](../private-worlds.md), `play_undo` takes back the player's last act: the world goes
 [back to just before it](../undo.md), for everyone in it. It is refused in a town, and where time runs on its own and
-anyone may enter. `may.undo` is about this player's own acts at this moment. While it is false they have nothing
-to take back, so offer no undo. While it is true `play_undo` takes the act back or asks the others about it.
+anyone may enter. `may.undo` is false between places. Offer undo only while it is true. While it is true `play_undo` takes the act back or asks the others about it.
 
 If others have acted since, the outcome is refused as `agreement-needed`, with `undoId` and `waiting`, the
 personas still to agree, though not one who only gave orders in secret. Every look then shows
