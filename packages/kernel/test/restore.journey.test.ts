@@ -1,0 +1,191 @@
+// test-tier: 0
+// test-seconds: 2
+// test-claim: A restore reverses just one loss, respects later mends, placement and bearing loads, and replays without the pack.
+
+import {
+  decodeCanonicalNode,
+  type EventId,
+  encodeCanonicalNode,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
+import { createWorldState, findEntity, withEntities, withoutThing } from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import { type DamageAct, decideDamage } from "../src/visitor/damage.js";
+import { withDamage } from "../src/visitor/damage-matter.js";
+import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import {
+  type BreakLoss,
+  decideRestore,
+  type RestoreEffect,
+  replayRestore,
+} from "../src/visitor/restore.js";
+import { initialWorldElements } from "../src/world/elements.js";
+import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
+import { mover, spatialFixture } from "./spatial.scenario.js";
+
+const id = (key: string) => key as ObjectId;
+const hammer = id("hammer"),
+  chair = id("chair"),
+  post = id("post"),
+  floor = id("floor"),
+  box = id("box");
+const personaId = "ann" as WorldPersonaId;
+const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const description = (id: string) => ({ id, name: id, description: id });
+const policy: InstalledMap = {
+  entrySpaceId: "zone",
+  spaces: [{ ...description("zone"), exits: [] }],
+  spaceDefinitions: [{ id: "zone", version: 1, parent: null }],
+  entities: [hammer, chair, post, floor, box].map(description),
+  mobility: {
+    bindings: [
+      {
+        scopeType: "world",
+        scopeId: "world",
+        policyId: "carry",
+        policyVersion: "1",
+        rules: { pickup: "allow", drop: "allow", moveWithinSpace: "allow" },
+      },
+    ],
+    archetypes: [{ id: "fixture.object", mobility: "world", container: { open: true } }],
+    acceptsGifts: [],
+  },
+  facts: [
+    ...[hammer, chair, post, floor].flatMap((subject) => [
+      { subject, fact: "mass", value: subject === hammer ? 3000 : 5000 },
+      { subject, fact: "material", value: subject === hammer ? "iron" : "wood" },
+    ]),
+    { subject: "visitor", fact: "mends", value: ["wood"] },
+  ],
+};
+const loose = { containment: { kind: "object", capacity: 1 } } as const;
+async function start(): Promise<MobilityState> {
+  const { partition } = await spatialFixture([
+    mover(hammer, [0n, 0n], loose),
+    mover(box, [2n, 0n], loose),
+    mover(chair, [2n, 0n], { containment: { ...loose.containment, containerId: box } }),
+    mover(post, [3n, 0n], loose),
+    mover(floor, [8n, 0n], loose),
+  ]);
+  return {
+    state: createWorldState({
+      ...partition.state,
+      structure: [
+        { id: post, part: "post", restsOn: [], joinedTo: [], bears: 5000 },
+        { id: floor, part: "floor", restsOn: [post], joinedTo: [], bears: 0 },
+      ],
+    }),
+    possessions: [{ objectId: hammer, holder: { kind: "persona", personaId } }],
+  };
+}
+function act(before: MobilityState, targetId: ObjectId, event: string, materialId?: ObjectId) {
+  const action: DamageAct = materialId
+    ? { kind: "mend", toolId: hammer, targetId, materialId }
+    : { kind: "hit", toolId: hammer, targetId };
+  const result = decideDamage(
+    withDamage(policy, before.state),
+    before,
+    visitor,
+    action,
+    event as EventId,
+  );
+  if (!result.ok) throw new Error(result.reason);
+  return { ...result, state: createWorldState(result.state) };
+}
+function restore(before: MobilityState, target: ObjectId, loss?: BreakLoss) {
+  const result = decideRestore(policy, before, personaId, target, "return" as EventId, loss);
+  if (!result.ok) throw new Error(result.reason);
+  const recorded = decodeCanonicalNode(encodeCanonicalNode(result.effect)) as RestoreEffect;
+  expect(createWorldState(replayRestore(before.state, recorded))).toEqual(
+    createWorldState(result.state),
+  );
+  expect(result.effect).toMatchObject({ personaId, cause: "return" });
+  return result;
+}
+
+it("returns the cracked chair to its box without undoing a mend, or sets it down if the box is gone or full", async () => {
+  const cracked = act(await start(), chair, "first");
+  const broken = act(cracked, chair, "second");
+  const loss = decodeCanonicalNode(encodeCanonicalNode(broken.effects.losses![0]!)) as BreakLoss;
+  const mended = act(act(broken, post, "mark"), post, "mend", id("chair.piece-1"));
+  const restored = restore(mended, chair, loss);
+  expect(restored.effect.removed).toEqual(["chair.heap", "chair.piece-2"]);
+  expect(findEntity(restored.state.entities, chair)).toEqual(
+    findEntity(cracked.state.entities, chair),
+  );
+  expect(findEntity(restored.state.entities, chair)?.damage).toEqual({
+    cause: "first",
+    step: "cracked",
+  });
+  expect(findEntity(restored.state.entities, post)?.damage).toMatchObject({
+    mass: 7000,
+    mended: true,
+  });
+  const other = mover("other", [2n, 0n], {
+    containment: { ...loose.containment, containerId: box },
+  });
+  for (const state of [
+    withoutThing(mended.state, box),
+    { ...mended.state, entities: withEntities(mended.state.entities, [["other", other]]) },
+  ]) {
+    const back = restore({ ...mended, state: createWorldState(state) }, chair, loss);
+    expect(back.effect.thing.containment).toEqual(loose.containment);
+    expect(back.effect.thing.pose).toEqual(mover(chair, [2n, 0n]).pose);
+  }
+});
+
+it("stands the fallen floor at its old site only on a present post with enough capacity", async () => {
+  const broken = act(act(await start(), post, "first"), post, "second");
+  const stand = (current: MobilityState) =>
+    decideRestore(policy, current, personaId, floor, "stand" as EventId);
+  expect(stand(broken)).toMatchObject({
+    ok: false,
+    code: "missing-support",
+    reason: "A standing support is missing. Put it back first.",
+  });
+  const supported = restore(broken, post, broken.effects.losses![0]!);
+  const weaker = createWorldState({
+    ...supported.state,
+    structure: supported.state.structure!.map((p) => (p.id === post ? { ...p, bears: 4999 } : p)),
+  });
+  expect(stand({ ...supported, state: weaker })).toMatchObject({ ok: false, code: "overloaded" });
+  const back = restore(supported, floor);
+  expect(back.effect.thing.pose).toEqual(mover(floor, [8n, 0n]).pose);
+  expect(back.effect.thing.damage).toEqual({ cause: "return" });
+  expect(stand(back)).toMatchObject({ ok: false, code: "not-lost" });
+});
+
+it("restores a burned vessel whole and dry without its liquid", async () => {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [["jug", null]],
+    segments: [[24000, 0, "mild"]],
+  });
+  const { needs: _, ...jug } = base.state.entities[0]!;
+  const elements = initialWorldElements(
+    {
+      entities: [{ id: "jug" }],
+      game: { fire: true },
+      elementClasses: [{ material: "linen", class: "cloth" }],
+      facts: Object.entries({
+        material: "linen",
+        heat: "burning",
+        capacity: 3,
+        holds: "oil",
+        amount: 2,
+      }).map(([fact, value]) => ({ subject: "jug", fact, value, status: "confirmed" })),
+    },
+    0n,
+    base.template.pack.pack.policy.decisionIntervalMs,
+  )!;
+  const state = createWorldState({ ...base.state, entities: [jug], elements });
+  expect(elements.things.jug?.amount).toBe(2);
+  const burned = runChain({ ...base, state, schedules: [] }, "burn", 3000n).world.state;
+  expect(burned.elements?.things.jug?.ash).toBe(true);
+  const back = restore({ state: burned, possessions: [] }, id("jug"));
+  expect(back.state.elements?.things.jug).toEqual({ wetness: "dry", heat: "cold" });
+  expect(back.effect.thing.damage).toEqual({ step: "whole", cause: "return" });
+  expect(back.state.elements?.spilled).toEqual(burned.elements?.spilled);
+});
