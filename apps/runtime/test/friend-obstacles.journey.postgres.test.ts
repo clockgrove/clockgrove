@@ -25,6 +25,9 @@ it("Explains refusals with witnessed changes to things, containers and exits",{t
  };
  const objectId="beacon.chair",axe="beacon.axe-01";
  const take={kind:"carry",act:"pickup",thingId:hammer};
+ const strike={kind:"use",use:"strike",toolId:hammer,targetId:"beacon.glass"};
+ await act(strike);
+ await refused(strike,"breaks Glass.");
  await act(take);
  await refused(take,"takes Hammer.");
  await act({kind:"put",objectId:hammer,containerId:chest});
@@ -36,8 +39,7 @@ it("Explains refusals with witnessed changes to things, containers and exits",{t
  await act({kind:"unfasten",target:chest});
  await act({kind:"bar",objectId,targetId:chest});
  await refused(put,"bars Chest with Chair.");
- await act({kind:"carry",act:"pickup",thingId:objectId});
- await act({kind:"brace",objectId,exit:"north"});
+ await act({kind:"carry",act:"pickup",thingId:objectId}); await act({kind:"carry",act:"drop",thingId:objectId});
  await refused({kind:"go",exit:"north"},"braces the way north with Chair.");
 
 });

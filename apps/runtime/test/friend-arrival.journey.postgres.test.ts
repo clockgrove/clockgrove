@@ -7,14 +7,14 @@ import {guestWorlds} from "./guest-shared-world.js";
 it("hears and sees a laden arrival across places",{timeout:60000},async({onTestFinished})=>{
 const hammer="beacon.hammer",hall="beacon.hall",gallery="beacon.gallery";
 const {call}=await (await guestWorlds(onTestFinished))("arrival",true,undefined,{
- behavior:{places:[{placeId:"beacon.below",spaces:[hall]},{placeId:"beacon.above",spaces:[gallery,"beacon.store","beacon.tower"]}]},
- policy:({spaces,entities})=>({carrying:true,spaces:spaces.map(room=>room.id===gallery?{...room,dark:true}:room),entities:entities.map(item=>item.id===hammer?{...item,light:true}:item)}),
+ behavior:{places:[{placeId:"beacon.below",spaces:[gallery,hall]},{placeId:"beacon.above",spaces:["beacon.store","beacon.tower"]}]},
+ policy:({spaces,entities})=>({carrying:true,spaces:spaces.map(room=>room.id==="beacon.tower"?{...room,dark:true}:room),entities:entities.map(item=>item.id===hammer?{...item,light:true}:item)}),
  facts:[{subject:hammer,fact:"mass",value:15000}]
 });
 const join=async()=>(await call("shared_join")).value;
 const a=await join(),b=await join();
 const go=async(token:string)=>{
- const {value}=await call("shared_go",{token,exit:"north"});
+ await call("shared_go",{token,exit:"north"}); const {value}=await call("shared_go",{token,exit:"up"});
  expect(value.outcome,value.outcome?.reason).toMatchObject({status:"committed"});
  return value.token??token;
 };
@@ -24,5 +24,5 @@ await call("play_act",{token:a.token,action:{kind:"light",target:hammer}});
 await go(a.token);
 const {value}=await call("shared_look",{token});
 const who="Guest "+a.personaId.slice(14,20);
-expect(value.perceived,value.error).toEqual([`${who} carries a light in. Light reaches you now.`,`${who} moved into Chart gallery. You hear heavy footsteps.`]);
+expect(value.perceived,value.error).toEqual([`${who} carries a light in. Light reaches you now.`,`${who} moved into Lantern room. You hear heavy footsteps.`]);
 });

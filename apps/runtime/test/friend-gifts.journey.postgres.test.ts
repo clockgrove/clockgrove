@@ -26,6 +26,6 @@ it("Identifies recipients, divided gifts and things taken from containers",{time
  expect((await call("shared_carry",{token:a.token,act:"give",thingId:hammer,toId:"beacon.master"})).value.outcome.status).toBe("committed");
  await act({kind:"carry",act:"pickup",thingId:objectId});
  await act({kind:"amount-give",objectId,quantity:3,to:b.personaId});
- expect(await seen()).toEqual(expect.arrayContaining([`${who} takes Hammer from Chest.`,`${who} gives Hammer to Keeper.`,`${who} gives three logs to ${name(b)}.`]));
+ expect(await seen()).toEqual(expect.arrayContaining([`${who} takes Hammer from Chest.`,`${who} gives Hammer to Keeper.`,`${who} gives a few logs to ${name(b)}.`]));
 
 });

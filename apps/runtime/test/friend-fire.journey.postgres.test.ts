@@ -8,11 +8,10 @@ it("Names the visitor or keeper who lights or puts out a flame",{timeout:60000},
  const hammer="beacon.hammer";
  const {call}=await (await guestWorlds(onTestFinished))("fire",true,undefined,{time:"play",
 
- policy:({entities})=>({game:{fire:true},entities:entities.map(item=>item.id===hammer?{...item,light:true}:item.id==="beacon.master"?{...item,manner:{heeds:["light","extinguish"]}}:item)}),
+ policy:({entities})=>({game:{fire:true},actLengths:{pickup:0,hold:0,pour:0,light:0,extinguish:0},entities:entities.map(item=>item.id===hammer?{...item,light:true}:item.id==="beacon.master"?{...item,manner:{heeds:["light","extinguish"]}}:item)}),
  facts:[{subject:"beacon.axe-01",fact:"amount",value:1},{subject:"beacon.axe-01",fact:"capacity",value:1},{subject:"beacon.axe-01",fact:"holds",value:"water"},{subject:"beacon.desk",fact:"material",value:"oak"}]
  });
- const join=async()=>(await call("shared_join")).value;
- const a=await join(),b=await join();
+ const a=(await call("start_world",{entry:"invited",time:"play"})).value,b=(await call("enter_world",{invitation:a.invitation})).value;
  const name=(p:typeof a)=>"Guest "+p.personaId.slice(14,20);
  const who=name(a);
  const act=async(action:object,p=a)=>{
