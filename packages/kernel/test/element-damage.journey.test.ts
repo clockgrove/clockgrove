@@ -75,15 +75,29 @@ async function yard(mode: "fire" | "water" | "storm" | "hold") {
     0n,
     1000n,
   )!;
+  const sheltered = mode === "storm";
   const entities = base.state.entities.map(({ needs, ...thing }, index) => ({
     ...thing,
-    ...(mode === "storm" && thing.objectId === "post" && { shelter: { rainProtection: 10000 } }),
-    ...(mode === "storm" && thing.objectId === "witness" && {
-      needs: needs!,
-      locationId: "post" as ObjectId,
-      selectedAction: { kind: "seek-shelter" as const, targetObjectId: "post" as ObjectId },
-    }),
-    pose: { ...thing.pose, coordinates: [fixedPoint(BigInt(index)), fixedPoint(0n)] as const },
+    ...(sheltered && thing.objectId === "post" && { shelter: { rainProtection: 10000 } }),
+    ...(sheltered &&
+      thing.objectId === "witness" && {
+        needs: needs!,
+        locationId: "post" as ObjectId,
+        selectedAction: { kind: "seek-shelter" as const, targetObjectId: "post" as ObjectId },
+      }),
+    pose: {
+      ...thing.pose,
+      coordinates: [
+        fixedPoint(
+          BigInt(
+            sheltered && thing.objectId === "witness"
+              ? base.state.entities.findIndex((t) => t.objectId === "post")
+              : index,
+          ),
+        ),
+        fixedPoint(0n),
+      ] as const,
+    },
     ...(thing.objectId === "distant" && { spaceId: "outside" as SpaceId }),
   }));
   const burning = (by: string) => ({
@@ -101,7 +115,11 @@ async function yard(mode: "fire" | "water" | "storm" | "hold") {
         ? { ...elements, things: { post: burning("persona:ann"), prop: burning("persona:bo") } }
         : elements,
   });
-  return { state, schedules: base.schedules.filter(item => mode === "storm" && item.payload.objectId === "witness"), template: { ...base.template, search: { map } } };
+  // Keep the shelter choice until after the break at 9 s.
+  const schedules = base.schedules
+    .filter((item) => sheltered && item.payload.objectId === "witness")
+    .map((item) => ({ ...item, dueAt: 12000n as typeof item.dueAt }));
+  return { state, schedules, template: { ...base.template, search: { map } } };
 }
 it("settles each fire after burning, with impacts, local witnesses, replay and live undo", async () => {
   const start = await yard("fire");
@@ -300,14 +318,31 @@ it("keeps residents dry until their shelter breaks in rain", async () => {
   const resident = findEntity(run.world.state.entities, "witness")!;
   expect(resident.locationId).toBeUndefined();
   expect(resident.needs?.wetness).toBe(1500);
-  expect(run.events.filter(e => e.simulationTime === 9000n).map(e => e.type)).toContain("needs.changed");
+  const atBreak = run.events.filter((e) => e.simulationTime === 9000n);
+  expect(atBreak[0]).toMatchObject({
+    type: "needs.changed",
+    payload: { objectId: "witness", wetness: 0 },
+  });
+  expect(atBreak[1]?.type).toBe("elements.changed");
 });
 
 it("allows shelter and choice cleanup while another object walks", async () => {
-  const start = await yard("storm");
+  const { world: start } = runChain(await yard("storm"), "before-walk", 8000n);
   const lamp = findEntity(start.state.entities, "lamp")!;
-  const outcome = executeWorldKernel(movementInput(advanceInput(start,"walk",9000n),"movement.start",
-    startPayload("lamp", {kind:"pose", pose:{...lamp.pose,coordinates:[fixedPoint(18006n), fixedPoint(0n)]}}, {observeUntil:9000n})),{mode:"test"});
+  const outcome = executeWorldKernel(
+    movementInput(
+      advanceInput(start, "walk", 9000n),
+      "movement.start",
+      startPayload("lamp", {
+        kind: "pose",
+        pose: {
+          ...lamp.pose,
+          coordinates: [fixedPoint(lamp.pose.coordinates[0] + 2000n), fixedPoint(0n)],
+        },
+      }),
+    ),
+    { mode: "test" },
+  );
   if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
   const resident = findEntity(outcome.result.state.entities, "witness")!;
   expect(resident.locationId).toBeUndefined();
