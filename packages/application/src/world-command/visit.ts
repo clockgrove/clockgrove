@@ -193,7 +193,12 @@ export function runVisit(
     if (denial) return { ...refused(denial), visitorDenial: "policy-denied" };
   }
   const anchor = locked.visitorAnchor ?? null;
-  const decided = admitted.decide(anchor, { state, senses });
+  const decided = admitted.decide(anchor, {
+    state,
+    senses,
+    amounts: behavior.policy.amounts,
+    possessions: locked.holdings?.possessions ?? [],
+  });
   if (!decided.ok) return declined(family, decided);
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;

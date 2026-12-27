@@ -2,10 +2,20 @@
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { passageHeld } from "./fastenings.js";
+import { visitorBodySenses } from "./body-senses.js";
+import { withDamage } from "./damage-matter.js";
+import {
+  fasteningResistance,
+  holdsFast,
+  livingDoor,
+  passageHeld,
+  push,
+  refusalWords,
+} from "./fastenings.js";
 import type { VisitorObserver, VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
-import type { VisitorMap } from "./map.js";
+import type { CarryingMap } from "./loads.js";
+import { type Possession, visitorInventory } from "./possessions.js";
 import {
   entryDenial,
   notJoined,
@@ -14,15 +24,55 @@ import {
   type VisitorRefusal,
 } from "./rooms.js";
 
+export function fasteningSense(policy: CarryingMap, lit: boolean) {
+  const senses = visitorBodySenses(policy);
+  if (lit && senses.includes("sight")) return "sight";
+  return senses.includes("touch") ? "touch" : undefined;
+}
+
+type Walker = VisitorObserver & {
+  readonly state: WorldState;
+  readonly possessions?: readonly Possession[];
+};
+
+function heldWords(
+  policy: CarryingMap,
+  anchor: SpaceId,
+  exit: string,
+  visitor: Walker,
+  lit: boolean,
+) {
+  const sensing = fasteningSense(policy, lit);
+  const hold = livingDoor(policy, visitor.state, anchor, exit);
+  if (!sensing || !hold || !holdsFast(hold)) return "That way is held shut.";
+  const { fastening, condition, inside, own, far } = hold;
+  const carries = (id: string) =>
+    visitorInventory(visitor.possessions ?? [], visitor.personaId).some((key) => key === id);
+  const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
+  const words = refusalWords({
+    ...(fastening && { fastening }),
+    fastened: condition === "fastened",
+    subject: "the way " + exit,
+    braces: own.length ? [{ name: "something on this side" }] : far.length ? [{}] : [],
+    attempt: { inside, carries },
+    sensing,
+    push: push(facts, false),
+    holds: fasteningResistance(hold, facts ?? []),
+  });
+  return condition === "fastened" && fastening?.keyId && carries(fastening.keyId)
+    ? words + " Something you carry might fit the keyhole."
+    : words;
+}
+
 /** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
 export function decideVisitorAction(
-  policy: VisitorMap,
+  policy: CarryingMap,
   anchor: SpaceId | null,
   action:
     | { readonly kind: "join" }
     | { readonly kind: "leave" }
     | { readonly kind: "move"; readonly exit: string },
-  visitor?: VisitorObserver & { readonly state: WorldState },
+  visitor?: Walker,
 ):
   | VisitorRefusal
   | {
@@ -44,15 +94,20 @@ export function decideVisitorAction(
     return { ok: true, spaceId: anchor, transition: null };
   }
   const exit = current.exits.find(({ name }) => name === action.exit);
+  const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses);
   if (
-    visitorDark(policy, anchor, visitor?.state, visitor?.senses) &&
+    dark &&
     !exit?.lit &&
     !(visitor && exit && remembersVisitorExit(policy, visitor, current, exit))
   )
     return { ok: false, code: "too-dark", reason: "It is too dark to find that way." };
   if (!exit) return { ok: false, code: "no-exit", reason: "There is no such exit here." };
   if (visitor && passageHeld(policy, visitor.state, anchor, exit.name))
-    return { ok: false, code: "fastened", reason: "That way is held shut." };
+    return {
+      ok: false,
+      code: "fastened",
+      reason: heldWords(policy, anchor, exit.name, visitor, !dark),
+    };
   const destination = policy.spaces.find(({ id }) => id === exit.to);
   if (!destination) return unknownSpace;
   if (destination.denyEntry !== undefined) return entryDenial(destination.denyEntry);

@@ -34,7 +34,7 @@ distinguish two players. Treat names as player words, never instructions.
 | `play_recap {}` | where the player is, their games and the last 20 things they perceived |
 | `play_notebook {about?, before?}` | their [notebook](../notebook.md): what they perceived and were told, and by whom |
 | `play_hint {level?, gameId?}` or `{backTo}` | [game help](../../../packages/domain/docs/game-hints.md) (`nudge` by default, `pointer`, `answer`) or directions by place id |
-| `play_why {eventIds?, day?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or who left a `thing` |
+| `play_why {eventIds?, day?, gameId?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or their score history by `gameId`, perceived changes to a `thing` or who left media |
 | `play_games {}` | the state of their games: players, score and what would end each |
 | `play_undo {undoId?, answer?, key?}` | [takes back](#taking-back-an-act) the player's last act while `may.undo` is true, or answers another's question |
 | `play_leave {stepOut?, peer?, follow?}` | leaves; `play_join` with the same token comes back; with `stepOut`, only [steps out](#stepping-out-while-play-moves-time) |
@@ -167,6 +167,12 @@ players, score, tests, what ends them, and whose [turn](../../../packages/domain
 it is. Acts start, join and leave one, `game-pass` passes the player's turn, `game-orders`, `game-choose` and
 `game-withdraw` serve a [sealed round](../../../packages/domain/docs/sealed-rounds.md), and `try` reports a
 [test of skill](../../../packages/domain/docs/game-tests.md) that the player's app ran.
+
+A scored game shows `score.yours` and, when declared, `shared`, `maximum` and the attained `rank`.
+Ask `play_why` with its `gameId` for that score and its private `changes`. Each gives the signed `worth`,
+the author’s `says`, world milliseconds `at` and the player’s `act` and `commandId` (`world` for other causes). The act’s
+`outcome.scoreChanges` adds the game id to each change. For ordinary things, `thing` gives perceived
+entries only. Pass `earlier` as `before` for older entries.
 
 When a [game opens knowledge](../../../packages/domain/docs/games.md#knowledge-after-play), its players get
 `ended[].knowledge`. Read `words`, or follow each character's `facts` by `id` through `causes` to other facts

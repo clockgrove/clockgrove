@@ -86,7 +86,19 @@ const keptKey = (one: KeptGamePoints) => JSON.stringify([one.game, personKey(one
 
 export interface GameSeat extends GamePerson {}
 
-export interface GamePlayer extends GameSeat {
+const credit = z.strictObject({
+  at: z.string().regex(/^[0-9]+$/u),
+  act: id,
+  commandId: id.optional(),
+  says: id,
+});
+const change = credit.extend({ worth: z.number().int() });
+const changes = z
+  .array(change)
+  .max(MAX_GAME_POINTS + 1)
+  .optional();
+type Scored = { readonly changes?: readonly z.infer<typeof change>[] };
+export interface GamePlayer extends GameSeat, Scored {
   readonly status: "playing" | "gave-up";
   /** They agree to stop. */
   readonly agrees: boolean;
@@ -128,10 +140,11 @@ export interface EndedGame {
   readonly ending: string;
   readonly name: string;
   readonly says: string;
-  readonly players: readonly (GameScore & {
-    readonly sideId?: string;
-    readonly result: GameResult;
-  })[];
+  readonly players: readonly (GameScore &
+    Scored & {
+      readonly sideId?: string;
+      readonly result: GameResult;
+    })[];
   readonly table?: GameTable;
 }
 
@@ -159,6 +172,7 @@ export interface GamesState {
 export interface KeptGamePoints extends GamePerson {
   readonly game: string;
   readonly points: string;
+  readonly credit?: z.infer<typeof credit> | undefined;
   readonly worth: number;
 }
 
@@ -196,8 +210,10 @@ export type GameFact =
   | (GamePerson & { readonly gameId: string } & GameOptionFacts[keyof GameOptionFacts])
   | (GamePerson & {
       readonly action: "game-points";
+      readonly ending?: true;
       readonly gameId: string;
       readonly points: string;
+      readonly credit?: z.infer<typeof credit> | undefined;
       readonly worth: number;
     })
   | (EndedGame & {
@@ -227,7 +243,7 @@ const endedFields = {
   name: id,
   says: id,
   players: distinct(
-    z.strictObject({ ...seatFields, score: points, result: results }),
+    z.strictObject({ ...seatFields, score: points, changes, result: results }),
     MAX_GAME_PLAYERS,
     personKey,
   ),
@@ -255,6 +271,7 @@ const gamesSchema = z.strictObject({
             agrees: z.boolean(),
             score: points,
             awarded: ids(MAX_GAME_POINTS),
+            changes,
           }),
           MAX_GAME_PLAYERS,
           personKey,
@@ -275,7 +292,13 @@ const gamesSchema = z.strictObject({
   tables: distinct(tableSchema, GAME_TABLES_KEPT, ({ key }) => key),
   forgotten: z.literal(true).optional(),
   kept: distinct(
-    z.strictObject({ ...personFields, game: id, points: id, worth: points }),
+    z.strictObject({
+      ...personFields,
+      game: id,
+      points: id,
+      worth: points,
+      credit: credit.optional(),
+    }),
     // Each player's points of each game this world's packs ever declared.
     Number.MAX_SAFE_INTEGER,
     keptKey,
@@ -314,7 +337,14 @@ const factSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("game-agree"), ...person }),
 
   ...optionFacts.map((fact) => fact.schema),
-  z.strictObject({ action: z.literal("game-points"), ...person, points: id, worth: points }),
+  z.strictObject({
+    action: z.literal("game-points"),
+    ending: z.literal(true).optional(),
+    ...person,
+    points: id,
+    worth: points,
+    credit: credit.optional(),
+  }),
   z.strictObject({
     action: z.literal("game-ended"),
     ...endedFields,
@@ -399,6 +429,9 @@ function takeKept(games: GamesState, game: string, players: readonly GamePlayer[
         ...player,
         score: theirs.reduce((sum, { worth }) => sum + worth, player.score),
         awarded: [...player.awarded, ...theirs.map(({ points }) => points)],
+        ...(theirs.length && {
+          changes: theirs.flatMap(({ credit, worth }) => (credit ? [{ ...credit, worth }] : [])),
+        }),
       };
     }),
   };
@@ -460,7 +493,18 @@ export function applyGameFact(
     return {
       ...games,
       open: games.open.filter((one) => one !== open),
-      ended: [...games.ended, { ...ended, ...kept, at: time }].slice(-GAME_ENDINGS_KEPT),
+      ended: [
+        ...games.ended,
+        {
+          ...ended,
+          ...kept,
+          at: time,
+          players: ended.players.map((player) => {
+            const prior = open.players.find((one) => samePerson(one, player))?.changes;
+            return prior ? { ...player, changes: prior } : player;
+          }),
+        },
+      ].slice(-GAME_ENDINGS_KEPT),
       tables: tables.filter((table) => table !== dropped),
       ...(dropped && !dropped.complete && { forgotten: true as const }),
       ...(stops && { over: fact.gameId }),
@@ -496,7 +540,11 @@ export function applyGameFact(
   }
   const handler = factsByAction.get(fact.action);
   const playing =
-    open.players.find((one) => samePerson(one, fact) && one.status === "playing") ??
+    open.players.find(
+      (one) =>
+        samePerson(one, fact) &&
+        (one.status === "playing" || (fact.action === "game-points" && fact.ending)),
+    ) ??
     // No such fact changes a player's own seat (`became`, `leave`).
     (handler?.whoever ? player(fact, time) : refuse("personaId", "not playing the game"));
   const became = (next: Partial<GamePlayer>) =>
@@ -550,7 +598,10 @@ export function applyGameFact(
     case "game-points":
       return became({
         score: playing.score + fact.worth,
-        awarded: [...playing.awarded, fact.points],
+        ...(!fact.ending && { awarded: [...playing.awarded, fact.points] }),
+        ...(fact.credit && {
+          changes: [...(playing.changes ?? []), { ...fact.credit, worth: fact.worth }],
+        }),
       });
 
     default: {
@@ -587,7 +638,9 @@ const undoneSchema = z.strictObject({
   action: z.literal("undone"),
   acts: count,
   players: z.array(id),
-  kept: z.array(z.strictObject({ ...person, game: id, points: id, worth: points })),
+  kept: z.array(
+    z.strictObject({ ...person, game: id, points: id, worth: points, credit: credit.optional() }),
+  ),
   closures: stanceClosures.optional(),
   engine: z.strictObject({ modelCalls: count, sent: count }),
 });
@@ -612,7 +665,7 @@ export function keptThroughUndo(
     const game = fact && games.get(fact.gameId);
     const found: readonly KeptPoints[] =
       fact?.action === "game-points"
-        ? game === undefined
+        ? fact.ending || game === undefined
           ? []
           : [
               {
@@ -620,6 +673,7 @@ export function keptThroughUndo(
                 gameId: fact.gameId,
                 game,
                 points: fact.points,
+                ...(fact.credit && { credit: fact.credit }),
                 worth: fact.worth,
               },
             ]

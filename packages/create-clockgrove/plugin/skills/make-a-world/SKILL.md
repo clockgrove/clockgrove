@@ -12,7 +12,7 @@ words. Use an overhead view of one place because they can play it quickly. Make 
 choices for them and invite changes. When a choice matters, suggest an answer and say why.
 Keep engine details to yourself. For an existing world, [resume](#resume-or-change-a-world)
 instead. For play through words, follow [text authoring](references/text.md) first because
-it changes look consent and replaces the browser handoff.
+it changes look consent. Build a scored living game and use `play_start` for private play. Skip the browser handoff.
 
 1. **Find the tools.** Use the harness file reader for setup, references and world files so
    no extra shell access is needed. In this skill and its references, resolve `<skill>` to
@@ -81,7 +81,7 @@ Before advising or changing anything, read the [session record and rules](refere
 saved play notes and [requests](references/requests.md). Run `node <skill>/scripts/session.mjs start` from the Git root.
 Run `node <skill>/scripts/session.mjs begin-reply` before each subsequent reply
 to clear the previous offer slot. Plan again
-before revising play. For a program that resumes guest games read [storytellers](references/storytellers.md).
+before revising play. For a program that resumes private worlds read [storytellers](references/storytellers.md).
 
 ## Plan runtime capabilities
 
