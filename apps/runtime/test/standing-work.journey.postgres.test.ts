@@ -19,6 +19,50 @@ import { perceptionReplayPorts } from "../src/perceptions.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
+it("ends work before its first completion on a rousing event", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, identity, sql, provisioned, visitors } = await visitorFixture(
+      fixture,
+      "standing",
+      undefined,
+      false,
+      async (source) => {
+        await editVisitorPolicy(source, (p) => ({ ...p, workActs: ["pickup"] }));
+      },
+    );
+    await submit("join");
+    await submit(
+      "work",
+      {
+        instruction: {
+          kind: "work",
+          type: "visitor.mobility",
+          payload: { action: { kind: "pickup", objectId: "beacon.hammer" } },
+        },
+      },
+      null,
+      identity,
+      "visitor.stand",
+    );
+    await withClient(fixture.environment, (client) =>
+      advanceDueWork(
+        { ...provisioned.partition, through: provisioned.world.birth.state.simulationTime + 1000n },
+        {
+          journal: new PostgreSqlWorldCommandJournal(client),
+          dueWork: new PostgreSqlDueWorkReader(client),
+          behavior: { ...provisioned.behavior, visitorPolicyFor: async () => visitors.policy },
+        },
+      ),
+    );
+    expect(
+      (
+        await sql(
+          "SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='work:event:0'",
+        )
+      ).trim(),
+    ).toBe("The hour strikes.");
+  });
+});
 for (const time of ["own", "play"] as const)
   it(`works by the clock and reports why it stopped (${time})`, async () => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -36,9 +80,6 @@ for (const time of ["own", "play"] as const)
           playerNeeds: {},
           workActs: ["amount-divide"],
           actLengths: { "amount-divide": 2000 },
-          rousing: [
-            { event: "amount.divided", when: { quantity: 1 }, text: "You split off a log." },
-          ],
         }));
       });
       const { submit, sql, identity, provisioned, visitors, authorization, target, route } = world;
@@ -81,7 +122,7 @@ for (const time of ["own", "play"] as const)
         expect(
           answer.commands
             .flatMap((c) => c.events)
-            .some((event) => event.type === "visitor.standing" || event.type === "amount.divided"),
+            .some((event) => event.type === "visitor.standing" || event.type === "visitor.commons"),
         ).toBe(false);
       };
       const ended = async (key: string) =>
@@ -93,7 +134,7 @@ for (const time of ["own", "play"] as const)
       const cuts = async () =>
         JSON.parse(
           await sql(
-            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided' AND command_id LIKE 'trusted:%'",
+            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='visitor.commons' AND command_id LIKE 'trusted:%'",
           ),
         );
       await submit("join");
@@ -129,15 +170,6 @@ for (const time of ["own", "play"] as const)
       await stand("deadline", { until: String(start + 7000n) });
       await advance(7000n);
       expect(await ended("deadline")).toBe("The time you set for work has come.");
-      await stand("listen");
-      await submit(
-        "sound",
-        { action: { ...action, quantity: 1 } },
-        null,
-        identity,
-        "visitor.commons",
-      );
-      expect(await ended("listen")).toBe("You split off a log.");
       await stand("thirst");
       await advance(60000n);
       expect(await ended("thirst")).toBe("You are too thirsty to keep working.");
