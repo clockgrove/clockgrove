@@ -524,6 +524,8 @@ With sound on, each [turn](../../../docs/world-and-play.md#words-with-no-special
 | `acts`, optional | Sound keys by act then thing handle, for example `{"pickup":{"stone":"scrape"},"light":{"lamp":"strike"},"extinguish":{"lamp":"hiss"},"put":{"stone":"clink"}}`. Putting on and in both use `put`. |
 | `ways`, optional | Sound keys by exit, for example `{"climb":"rungs"}`. The sound replaces footsteps. |
 
+On arrival in shared space, the narrator reads the place and names the people and things in the look, including local creations and what holds each contained thing. The picture can show a known way without naming its destination.
+
 The desk uses only the successful act on this answer. In shared space pass `command: { action, result }` on the SDK's `WorldTurn` for a move, pickup, put, drop, light change or fastening change. As on the play tools, only a committed act in this space counts. A light needs `lightChanged`, a fastening needs `fastened`, `open` or `forced`. Things in or on containers never count as falls. A drop uses the visible thing and the place's floor. An unmapped act adds no request. A move involving darkness uses plain footsteps unless its known way has a sound. Darkness selects no place sound or floor.
 
 A voice is one of two forms:

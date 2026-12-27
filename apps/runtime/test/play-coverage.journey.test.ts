@@ -88,7 +88,7 @@ const variants = {
   ],
   sounding: ["sing", "hum", "whistle", "call", "knock", "clap", "noise"],
   speech: ["say", "emote", "whisper"],
-  standing: ["lift", "follow", "task", "until", "wait", "stop"],
+  standing: ["lift", "follow", "task", "until", "wait", "work", "stop"],
   trades: ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"],
   undoing: ["undo", "undo-agree", "undo-decline"],
 } as const;

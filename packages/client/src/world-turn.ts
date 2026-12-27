@@ -61,6 +61,7 @@ const look = lenient(
     ),
   },
   {
+    made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),
@@ -76,7 +77,7 @@ const look = lenient(
     /** The handles of what the visitor carries. */
     inventory: list(string),
     /** Only a shared guest's look names who is here. */
-    people: list(decodePrivateGamePerson),
+    people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
     /** Only a shared guest's look names the characters it can talk with. */
     residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
@@ -211,7 +212,7 @@ export interface WorldTurn {
 export const decodeWorldTurnRecord = fields(
   {
     place: fields({ id: string, name: string, description: string }),
-    things: list(fields({ id: string, name: string }, { contained: yes })),
+    things: list(fields({ id: string, name: string }, { contained: yes, holder: string })),
     /** The handles of what the visitor carries, one for each thing. */
     carried: list(string),
     heard: list(decodeHeardSound),
@@ -230,6 +231,7 @@ export const decodeWorldTurnRecord = fields(
     ),
   },
   {
+    people: list(string),
     performed: fields({
       kind: choice(
         "move",
@@ -335,11 +337,15 @@ export function worldTurnRecord(
   return {
     ...(performed && { performed }),
     place: { id: look.spaceId, name: look.name, description: look.description },
-    things: look.entities.map(({ id, name, container }) => ({
-      id,
-      name,
-      ...(container && { contained: true as const }),
-    })),
+    ...(look.people?.length && { people: look.people.map((person) => person.name) }),
+    things: [
+      ...look.entities.map(({ id, name, container }) => ({
+        id,
+        name,
+        ...(container && { contained: true as const, holder: container.name }),
+      })),
+      ...(look.made ?? []).map(({ id, name }) => ({ id, name })),
+    ],
     carried: look.inventory ?? [],
     ...(look.withoutHearing && { withoutHearing: true }),
     heard: look.withoutHearing ? [] : (look.heard ?? []),

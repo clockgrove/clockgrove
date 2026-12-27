@@ -1007,6 +1007,7 @@ export class PostgreSqlCommandOwner {
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
+      reader: this.reader,
       authorization,
       state,
       installed,
@@ -1160,6 +1161,7 @@ export class PostgreSqlCommandOwner {
       installed,
       sight: await this.visitorSight(read),
       person: (id) => publicVisitor(state.document.state, id),
+      reader: read.reader,
     };
   }
 

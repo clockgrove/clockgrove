@@ -182,6 +182,24 @@ function gameTurn(
   };
 }
 
+function arrival({ place, things, people }: WorldTurnRecord) {
+  const here = [
+    ...(people ?? []),
+    ...things.map(({ name, holder }) => (holder ? `${name} in or on ${holder}` : name)),
+  ];
+  return [
+    { text: place.description },
+    ...(here.length ? [{ text: `Here: ${here.join(", ")}.` }] : []),
+  ];
+}
+
+function darkPlace(place: WorldTurnRecord["place"]) {
+  return (
+    (place.name === DARK_PLACE.name && place.description === DARK_PLACE.description) ||
+    (place.name === "Somewhere" && place.description === "You cannot see.")
+  );
+}
+
 /** A turn in the shared space: the place's description when it is new to them, then its own lines. */
 function worldTurn(
   turn: WorldTurnRecord,
@@ -195,19 +213,16 @@ function worldTurn(
   return {
     moment: ["world", turn, before],
     place: place.name,
-    dark: place.name === DARK_PLACE.name && place.description === DARK_PLACE.description,
+    dark: darkPlace(place),
     lines: [
-      ...(before === undefined || moved || before.place.name !== place.name
-        ? [{ text: place.description }]
-        : []),
+      ...(before === undefined || moved || before.place.name !== place.name ? arrival(turn) : []),
       ...turn.lines,
     ],
     heard: turn.heard,
     earlier: before?.heard ?? [],
     moved,
     performed: turn.performed,
-    fromDark:
-      before?.place.name === DARK_PLACE.name && before.place.description === DARK_PLACE.description,
+    fromDark: before !== undefined && darkPlace(before.place),
     ...(turn.withoutHearing && { withoutHearing: true }),
     door:
       turn.performed?.kind === "fasten" ||

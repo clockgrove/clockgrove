@@ -40,15 +40,15 @@ const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 
 /**
  * The personas a look lists as the people here. Only a shared guest's look lists who is here: a
- * signed-in visitor's look keeps its existing shape and never names another visitor's persona. The
- * guest can recognise voices in darkness, but that does not let them count cards in other hands.
+ * signed-in visitor's look keeps its existing shape and never names another visitor's persona. A
+ * sightless body learns speakers through actual hearings, never from silent presence.
  */
 export async function peopleHere(
   look: Look,
   sightOnly = false,
 ): ReturnType<typeof presentVisitors> {
   const { client, authorization, visitor, state, resources, view, guest, sight } = look;
-  if (!guest) return [];
+  if (!guest || !visitorBodySenses(sight.policy).includes("sight")) return [];
   const senses = visitorBodySenses(sight.policy);
   const dark = withoutSight(look);
   if (
