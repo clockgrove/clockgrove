@@ -1,0 +1,125 @@
+// test-tier: 0
+// test-seconds: 5
+// test-claim: MCP and HTTP page a live world's visible records in engine order under each place's inspection authority.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { actorDecodeOptions, readingOrder } from "@clockgrove/application";
+import { decodeEventBytes } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import type { JournalPage } from "../src/journal-inspector.js";
+import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
+import { packWith } from "./private-world-undo-fixture.js";
+import { nativeMcpApplication, nativeMcpClient } from "./world-owner/mcp.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("pages both places through MCP and HTTP under each membership", async ({ onTestFinished }) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "world-journal-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const upper = "beacon.upper";
+  const town: string[] = [];
+  const pack = await packWith(
+    path.resolve(import.meta.dirname, "../../../worlds/fixture"),
+    directory,
+    {
+      visitors: (policy) => {
+        for (const room of policy.spaces) if (room.id !== upper) town.push(room.id);
+      },
+      behavior: ({ policy }) => {
+        policy.places = [
+          { placeId: "town", spaces: town.sort() },
+          { placeId: "upper", spaces: [upper] },
+        ];
+      },
+    },
+  );
+  await runNativeWorldOwnerJourney(pack, async (owner) => {
+    const { scope, sql } = owner;
+    const app = nativeMcpApplication(owner);
+    const mcp = nativeMcpClient(
+      "journal-reader",
+      async () => "local-reader-session",
+      (request) => handleWorldMcpRequest(app, request),
+    );
+    const local = { schemaVersion: 1, ...scope };
+    const merged = { ...local, allPlaces: true, limit: 1 };
+    const http = (args: object) => owner.request("/v1/runtime/journal", args);
+    const tool = (args: Record<string, unknown>) => mcp.value("world_journal", args);
+    try {
+      await mcp.connect();
+      expect(await tool(merged)).toMatchObject({ ok: false, status: 403 });
+      await sql(
+        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-inspect')",
+      );
+      expect((await http(merged)).status).toBe(403);
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,'${upper}',principal_id,'upper-member',persona_id,roles,grants,
+        '{"version":1,"allowedCategories":["public_scene"]}',now() FROM clockgrove.world_memberships WHERE principal_id='principal-runtime'`);
+      expect(await tool(merged)).toMatchObject({ ok: false, status: 403 });
+      await sql(
+        `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}' WHERE space_id='${upper}'`,
+      );
+      expect((await http({ ...merged, limit: 101 })).status).toBe(400);
+      expect((await http({ ...merged, replayTo: "1" })).status).toBe(400);
+      const records = [];
+      const rows = [];
+      for (const [spaceId, placeId] of [
+        [scope.spaceId, "town"],
+        [upper, "upper"],
+      ] as const) {
+        const args = { ...local, spaceId };
+        const response = await http(args);
+        expect(response.status).toBe(200);
+        const page = response.body as JournalPage;
+        expect(await tool(args)).toMatchObject({ ok: true, value: page });
+        expect(page.events.length).toBeGreaterThan(0);
+        for (const event of page.events) expect(event).toMatchObject({ spaceId, placeId });
+        rows.push(...page.events);
+        const bytes: string[] = JSON.parse(
+          await sql(`SELECT json_agg(encode(event_bytes,'hex') ORDER BY partition_sequence)
+          FROM clockgrove.journal_events WHERE partition_id='${page.events[0]!.partitionId}' AND privacy_class IN ('operator_evidence','public_scene')`),
+        );
+        const record = bytes.map((hex) => {
+          const b = Buffer.from(hex, "hex");
+          return decodeEventBytes(b, actorDecodeOptions(b));
+        });
+        expect(page.events.map((e) => e.eventId)).toEqual(record.map((e) => e.eventId).reverse());
+        records.push(record);
+      }
+      const expected = readingOrder(records);
+      let cursor: JournalPage["cursor"];
+      for (const [i, event] of expected.entries()) {
+        const args = { ...merged, ...(cursor && { cursor }) };
+        const response = await http(args);
+        expect(response.status).toBe(200);
+        const page = response.body as JournalPage;
+        expect(await tool(args)).toMatchObject({ ok: true, value: page });
+        expect(page.events).toEqual([rows.find((row) => row.eventId === event.eventId)]);
+        cursor = page.cursor;
+        if (i + 1 < expected.length) expect(cursor).toHaveLength(2);
+      }
+      expect(cursor).toBeNull();
+      const hidden = rows.find((row) => row.spaceId === upper)!;
+      await sql(
+        `UPDATE clockgrove.events SET privacy_class='private_cognition' WHERE event_id='${hidden.eventId}'`,
+      );
+      const visible = (await tool({ ...merged, limit: 100 })).value as JournalPage;
+      expect(visible.events.map((row) => row.eventId)).toEqual(
+        expected.map((e) => e.eventId).filter((id) => id !== hidden.eventId),
+      );
+      expect(
+        await sql(
+          "SELECT string_agg(decision,',' ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='journal' AND principal_id='principal-runtime'",
+        ),
+      ).toBe(["deny", "deny", "deny", ...Array(5 + 2 * expected.length).fill("allow")].join(","));
+      await sql(
+        `INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,command_id,decision,reason_code) SELECT '${scope.tenantId}','principal-runtime','w','t','s','filler','deny','authority-mismatch' FROM generate_series(1,300)`,
+      );
+      expect((await http(merged)).status).toBe(429);
+      expect(await tool(merged)).toMatchObject({ ok: false, status: 429 });
+    } finally {
+      await mcp.client.close();
+    }
+  });
+});

@@ -1,0 +1,195 @@
+import {
+  AuthorizationRefusedError,
+  homeOf,
+  placesPolicyOf,
+  ReadingOrderError,
+  type RuntimeAuthorizationContext,
+  readingOrderPrefix,
+  type StoredEvent,
+  type WorldAuthorizationPort,
+} from "@clockgrove/application";
+import { ContractDecodeError } from "@clockgrove/contracts";
+import {
+  JOURNAL_WINDOW,
+  type PostgreSqlClient,
+  type PostgreSqlObjectHistoryReader,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { INSPECT_GRANT } from "./inspector.js";
+import type { JournalEventRow, JournalPage } from "./journal-inspector.js";
+import type { RuntimeScope } from "./types.js";
+
+export type JournalCursor = readonly { spaceId: string; after: string; head: string }[];
+export interface MergedRead {
+  readonly limit: number;
+  readonly cursor?: JournalCursor;
+}
+
+function invalid(): never {
+  throw new ContractDecodeError("request.allPlaces", "invalid merged journal window");
+}
+
+export function decodeMerged(input: Record<string, unknown>): { merged?: MergedRead } {
+  const { allPlaces, limit = JOURNAL_WINDOW, cursor } = input;
+  if (allPlaces === undefined && input.limit === undefined && cursor === undefined) return {};
+  if (
+    allPlaces !== true ||
+    input.beforeSequence !== undefined ||
+    input.replayTo !== undefined ||
+    typeof limit !== "number" ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > JOURNAL_WINDOW
+  )
+    invalid();
+  if (cursor === undefined) return { merged: { limit } };
+  if (!Array.isArray(cursor) || !cursor.length) invalid();
+  const position = (v: unknown): v is string =>
+    typeof v === "string" && /^(0|[1-9][0-9]{0,18})$/u.test(v);
+  return {
+    merged: {
+      limit,
+      cursor: cursor.map((value) => {
+        if (!value || typeof value !== "object" || Object.keys(value).length !== 3) invalid();
+        const { spaceId, after, head } = value;
+        if (
+          typeof spaceId !== "string" ||
+          !position(after) ||
+          !position(head) ||
+          BigInt(after) > BigInt(head)
+        )
+          invalid();
+        return { spaceId, after, head };
+      }),
+    },
+  };
+}
+
+export async function journalPlaces(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+) {
+  const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
+    authorization,
+    scope,
+    "policies",
+  );
+  const policy = placesPolicyOf(
+    installed.resources.map(({ content, path }) => ({ bytes: content, path })),
+    decodeResource,
+  );
+  return new Map(policy?.places?.map((place) => [homeOf(place), place.placeId]));
+}
+
+type Places = ReadonlyMap<string, string> | undefined;
+export function journalRow(
+  event: StoredEvent,
+  spaceId: string,
+  places: Places,
+  takenBack: boolean,
+): JournalEventRow {
+  return {
+    placeId: places?.get(spaceId) ?? spaceId,
+    spaceId,
+    partitionId: event.partitionId,
+    eventId: event.eventId,
+    type: event.type,
+    partitionSequence: event.partitionSequence.toString(),
+    simulationTime: event.simulationTime.toString(),
+    recordedAt: event.recordedAt,
+    privacyClass: event.privacyClass,
+    commandId: event.commandId,
+    causationId: event.causationId ?? null,
+    effectiveActorId: event.attribution.effectiveActorId,
+    causalRootActionId: event.attribution.causalRootActionId,
+    ruleFiringId: event.ruleFiringId ?? null,
+    decisionTraceId: event.decisionTraceId ?? null,
+    ...(takenBack && { takenBack: true as const }),
+  };
+}
+
+export async function mergedPage(
+  reader: WorldAuthorizationPort | undefined,
+  history: PostgreSqlObjectHistoryReader,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  places: Places,
+  { limit, cursor }: MergedRead,
+): Promise<JournalPage> {
+  const heads = await history.worldHeads(authorization, scope);
+  if (!heads.length || (cursor && cursor.length !== heads.length)) invalid();
+
+  const windows = [];
+  for (const [index, place] of heads.entries()) {
+    const { spaceId, partitionId } = place;
+    const saved = cursor?.[index];
+    if (saved && (saved.spaceId !== spaceId || BigInt(saved.head) > place.head)) invalid();
+    const head = saved ? BigInt(saved.head) : place.head;
+    const after = saved ? BigInt(saved.after) : 0n;
+    const partition = { ...scope, spaceId, partitionId };
+    let caller = authorization;
+    if (spaceId !== scope.spaceId) {
+      const member = await reader?.resolveWorld(authorization.principalId, partition);
+      if (
+        !member ||
+        member.banned ||
+        !member.grants.some((grant) => grant === INSPECT_GRANT) ||
+        !member.privacyCeiling.allowedCategories.includes("operator_evidence")
+      )
+        throw new AuthorizationRefusedError("place inspection refused");
+      caller = { ...authorization, privacyCeiling: member.privacyCeiling };
+    }
+    const end = after + BigInt(JOURNAL_WINDOW) < head ? after + BigInt(JOURNAL_WINDOW) : head;
+    const window = await history.read(caller, partition, end + 1n, after);
+    windows.push({
+      partition,
+      caller,
+      head,
+      after,
+      end,
+      events: [...window.events].reverse(),
+      takenBack: window.takenBack,
+    });
+  }
+
+  // A cause outside the lookahead can still hold back an entire place. Hidden causes never do.
+  const records = windows.map((w) => w.events);
+  const causes = records.flatMap((events) =>
+    events.flatMap((e) => (e.causationId ? [e.causationId] : [])),
+  );
+  const later = new Set<string>();
+  for (const w of windows)
+    for (const id of await history.laterCauses(w.caller, w.partition, w.end, w.head, causes))
+      later.add(id);
+
+  const byPartition = new Map(windows.map((w) => [w.partition.partitionId, w]));
+  const events: JournalEventRow[] = [];
+  // If a window runs out, its unseen successor might precede every other candidate.
+  const exhausted = (w: (typeof windows)[number]) => w.after === w.end && w.end < w.head;
+  for (const w of windows) if (!w.events.length) w.after = w.end;
+  if (!windows.some(exhausted)) {
+    for (const event of readingOrderPrefix(records, later)) {
+      const w = byPartition.get(event.partitionId)!;
+      events.push(journalRow(event, w.partition.spaceId, places, w.takenBack.has(event)));
+      w.after = event === w.events.at(-1) ? w.end : event.partitionSequence;
+      if (events.length === limit || exhausted(w)) break;
+    }
+    if (!events.length && windows.some((w) => w.after < w.head))
+      throw new ReadingOrderError("no readable next event");
+  }
+  return {
+    schemaVersion: 1,
+    journalHead: String(windows.reduce((sum, w) => sum + w.head, 0n)),
+    beforeSequence: null,
+    events,
+    cursor: windows.some((w) => w.after < w.head)
+      ? windows.map(({ partition, after, head }) => ({
+          spaceId: partition.spaceId,
+          after: String(after),
+          head: String(head),
+        }))
+      : null,
+  };
+}
