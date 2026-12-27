@@ -90,8 +90,7 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 
 ## Every store of a world
 
-`apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
-world must be added to one.
+`apps/runtime/test/undo-stores.postgres.test.ts` checks that these lists cover every world table.
 
 One that goes back is added to `undo_stores()` after the tables its rows refer to, gets the three
 `undo_` triggers, and `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
@@ -147,7 +146,8 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 **Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. [News](world-news.md) counts once a post of it succeeded; any other loses the
+`pilot_world_budgets`. Storyteller reports and their words stay in `living_reports` and `living_report_words`.
+[News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
