@@ -133,11 +133,17 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
   // During this journey Pat is still busy with an earlier act.
   const now = initial.simulationTime;
   const clockPolicy = harmSteps && {
-    ...createTimelineClockPolicy({
-      epoch: now, wallEpoch: "1970-01-01T00:00:00.000Z",
-      simulationMillisecondsPerWallMillisecond: 1, decisionIntervalMs: 100n,
-    }, now, 0n),
-    shared: {start: now, busy: [{personaId:"pat", until: now + 100n}]},
+    ...createTimelineClockPolicy(
+      {
+        epoch: now,
+        wallEpoch: "1970-01-01T00:00:00.000Z",
+        simulationMillisecondsPerWallMillisecond: 1,
+        decisionIntervalMs: 100n,
+      },
+      now,
+      0n,
+    ),
+    shared: { start: now, busy: [{ personaId: "pat", until: now + 100n }] },
   };
   let document = new LivePartition({
     state: initial,
