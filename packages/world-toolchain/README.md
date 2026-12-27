@@ -39,7 +39,9 @@ npx clockgrove world dev --pack pack --port 0
 ```
 
 The `clockgrove.world.ready` JSON line contains the origin, scope and player credential
-for your client. Keep it private. Press Ctrl-C to stop the world.
+for your client. Keep it private. Press Ctrl-C to stop. Run the same command again
+to resume from `saveDirectory`. Keep that folder private. To try pack changes without
+touching the save, add `--ephemeral`. That session disappears when you stop.
 
 To test object settlement, start the world as its owner with
 `npx clockgrove world dev --pack pack --port 0 --grant-player-move-object`.
@@ -106,8 +108,7 @@ Node.js 24 or newer and curl for the example download. The CLI needs no Git, Git
 or Chromium installation. Both `pack check` and `world dev` need Wrangler and a workerd-compatible
 machine. For `world dev`, put PostgreSQL 18 with pgvector 1.0.x or 0.8.6+ on `PATH`
 (Debian or Ubuntu with PGDG's repository: `apt-get install postgresql-18 postgresql-18-pgvector`).
-It needs no writable `/var/run/postgresql`, and where a sandbox refuses Unix sockets its
-PostgreSQL listens on a free `127.0.0.1` port instead.
+Saved worlds use password authentication on a free `127.0.0.1` PostgreSQL port.
 
 ## Stability
 

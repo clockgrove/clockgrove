@@ -7,7 +7,7 @@ export function spawnDevWorld(
   args: string[],
   workerScript = process.env.CLOCKGROVE_TEST_LOCAL_WORKER,
 ) {
-  return spawn(process.execPath, ["scripts/dev-world.mjs", "--port", "0", ...args], {
+  return spawn(process.execPath, ["scripts/dev-world.mjs", "--ephemeral", "--port", "0", ...args], {
     cwd: resolve(import.meta.dirname, "../../.."),
     stdio: "pipe",
     env: {

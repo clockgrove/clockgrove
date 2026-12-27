@@ -66,7 +66,7 @@ To run a local world that any client can connect to, you also need PostgreSQL 18
 pnpm dev:world
 ```
 
-When the world accepts connections, it prints one JSON line: the origin, the world's scope, and an owner and a player credential. Ctrl-C removes everything it made. Watch the world with the plain-text client:
+When the world accepts connections, it prints one JSON line: the origin, the world's scope, and an owner and a player credential. Ctrl-C keeps the world in `saveDirectory`. Use `--ephemeral` for a disposable run. Watch the world with the plain-text client:
 
 ```bash
 CLOCKGROVE_CREDENTIAL=<player credential> pnpm text-client --tenant <id> --world <id> --timeline <id> --space <id>
