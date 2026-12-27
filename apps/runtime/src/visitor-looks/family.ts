@@ -95,10 +95,8 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
-  /** A move judgment at this read's head, after releasing the command locks. */
-  moveJudge(
-    exit: string,
-  ): Promise<ReturnType<typeof import("@clockgrove/application").visitorMoveJudge> | undefined>;
+  readonly scope: import("../types.js").RuntimeScope;
+  readonly context: import("@clockgrove/contracts/trusted").TrustedExecutionContext;
   readonly installed: InstalledVisitorPolicy;
 }
 
