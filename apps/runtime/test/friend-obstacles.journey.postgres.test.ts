@@ -46,7 +46,7 @@ it("Explains refusals with witnessed changes to things, containers and exits", {
   const take = { kind: "carry", act: "pickup", thingId: hammer };
   const strike = { kind: "use", use: "strike", toolId: hammer, targetId: "beacon.glass" };
   await act(strike);
-  await refused(strike, "breaks Glass.");
+  await refused(strike, "strikes Glass with Hammer. It breaks.");
   await act(take);
   await refused(take, "takes Hammer.");
   await act({ kind: "put", objectId: hammer, containerId: chest });
