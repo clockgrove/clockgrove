@@ -51,7 +51,7 @@ async function lighthouse(hum: boolean): Promise<string> {
     spaces: policy.spaces.map((space) =>
       space.id === "beacon.upper" ? { ...space, dark: true } : space,
     ),
-    game: { points: [], win: { kind: "moved", spaceId: "beacon.tower" }, visitors: { maximum: 2 } },
+    livingOnly: true,
     ...(hum && {
       standingSounds: [
         {
