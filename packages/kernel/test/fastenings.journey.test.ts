@@ -123,7 +123,7 @@ it("clears both faces when a brace is put away, fetched, lifted or retired and s
   expect(held(world)).toEqual([true, true]);
   const yard = decodeOpaqueId("yard", "SpaceId");
   const damaged = world.entities.map((entity) =>
-    entity.objectId === "chair" ? { ...entity, damage: { mass: 10000 } } : entity,
+    entity.objectId === "chair" ? { ...entity, damage: { cause: "hit", mass: 10000 } } : entity,
   );
   expect(
     decideVisitorAction(
