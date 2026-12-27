@@ -11,6 +11,7 @@ import {
   commonsVisitorMap,
   crossingHelpDenial,
   decideVisitorAction,
+  meetsExitRequirement,
   type VisitorSenses,
   visitorInventory,
 } from "@clockgrove/kernel";
@@ -246,14 +247,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
       const requirement = exit?.requires;
       if (requirement) {
-        const { entityId, state: needed, reason } = requirement;
-        const satisfied =
-          needed === "opened"
-            ? state.entities.find(({ objectId }) => objectId === entityId)?.useCondition?.opened
-            : inventory.some(
-                (id) => id === entityId && (needed === "held" || act.senses.burning.includes(id)),
-              );
-        if (!satisfied)
+        const { reason } = requirement;
+        if (!meetsExitRequirement(state, inventory, act.senses.burning, requirement))
           return {
             ...refused({ code: "state-condition", reason }),
             visitorDenial: "policy-denied",

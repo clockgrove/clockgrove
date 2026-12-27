@@ -1584,7 +1584,7 @@ export class LiveWorld implements LiveRows<WorldState> {
       }
       for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
       // A lamp can reveal floodwater even when no actor is due to decide there.
-      if (elements?.waters || elements?.water.length)
+      if (seeds.flames || elements?.waters || elements?.water.length)
         for (const id of this.#indexes.keys("burning", "burning")) want(id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())

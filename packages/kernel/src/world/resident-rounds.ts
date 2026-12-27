@@ -19,6 +19,8 @@ import { visitorDark } from "../visitor/light.js";
 import { bodyKind } from "../visitor/loads.js";
 import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
+import { visitorInventory } from "../visitor/possessions.js";
+import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { sharedWorld } from "./ownership.js";
@@ -27,6 +29,7 @@ import { characterWalk } from "./pursuit.js";
 interface Due {
   round: ResidentRound;
   index: number;
+  completedLap: boolean;
   at: SimTimeMs;
 }
 export function nextRound(state: WorldState, map: InstalledMap | undefined, through: bigint) {
@@ -43,6 +46,7 @@ export function nextRound(state: WorldState, map: InstalledMap | undefined, thro
       due = {
         round,
         index: cursor?.index ?? 0,
+        completedLap: !!cursor?.completedLap,
         at: (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs,
       };
   }
@@ -67,7 +71,7 @@ function attempt(
   context: WorldContext,
   state: WorldState,
   map: InstalledMap,
-  { round, index }: Due,
+  { round, index, completedLap }: Due,
   schedules: WorldKernelInput["schedules"],
   mover: string | undefined,
 ) {
@@ -89,20 +93,63 @@ function attempt(
   const { objectId: actorId, spaceId } = actor;
   map = { ...map, ...withAmounts(map, context.input.pack.pack.policy.amounts, state) };
   const visitors = visitorsOf(state);
+  const senses = { ...emptyVisitorSenses, burning: visitors.burning() };
+  const { self, theirs } = actingAs({ state, possessions: visitors.held() }, actorId);
+  if (visitors.held().some(({ holder }) => holder.kind === "persona" && holder.personaId === self))
+    return;
+  // Only completed crossings can be remembered. A blocked walk never advances the index.
+  let room = round.startSpaceId;
+  const crossings = [];
+  for (const [i, previous] of round.steps.entries()) {
+    if (i === index && spaceId !== room) return;
+    if (i === index && !completedLap) break;
+    if (previous.kind !== "go") continue;
+    const to = map.spaces
+      .find((r) => r.id === room)
+      ?.exits.find((e) => e.name === previous.exit)?.to;
+    if (!to) return;
+    crossings.push({
+      kind: "moved" as const,
+      personaId: self,
+      fromSpaceId: room as SpaceId,
+      spaceId: to as SpaceId,
+      exit: previous.exit,
+    });
+    room = to;
+  }
   if (step.kind === "go") {
     const exit = map.spaces
       .find((room) => room.id === spaceId)
       ?.exits.find((e) => e.name === step.exit);
-    if (!exit) return;
+    if (
+      !exit ||
+      !decideVisitorAction(
+        map,
+        spaceId,
+        { kind: "move", exit: step.exit },
+        {
+          personaId: self,
+          senses: { ...senses, crossings },
+          state,
+          possessions: theirs.possessions,
+        },
+      ).ok
+    )
+      return;
+    if (
+      exit.requires &&
+      !meetsExitRequirement(
+        state,
+        visitorInventory(theirs.possessions, self),
+        senses.burning,
+        exit.requires,
+      )
+    )
+      return;
     const moves = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
     return moves?.length ? { moves, actions: [] } : undefined;
   }
   const person = characterHolder(actorId);
-  const senses = { ...emptyVisitorSenses, burning: visitors.burning() };
-  const { self, theirs } = actingAs({ state, possessions: visitors.held() }, actorId);
-  // A persona and a character may share the same opaque id. Never borrow that persona's hands.
-  if (visitors.held().some(({ holder }) => holder.kind === "persona" && holder.personaId === self))
-    return;
   const visitor = {
     personaId: self,
     asked: { by: self, body: bodyKind(actor) },
@@ -197,6 +244,8 @@ export function roundStep(
     payload: {
       actorId: round.actorId as ObjectId,
       index: next % round.steps.length,
+      ...(round.repeat &&
+        (due.completedLap || next === round.steps.length) && { completedLap: true as const }),
       nextAt:
         retired || when > MAX_TIME || (!round.repeat && next === round.steps.length)
           ? null

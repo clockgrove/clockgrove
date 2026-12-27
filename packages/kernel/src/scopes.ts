@@ -109,6 +109,10 @@ function roundThings(input: WorldKernelInput, through: unknown) {
 
     return [
       round.actorId,
+      ...input.search!.map.spaces.flatMap((room) =>
+        room.exits.flatMap((exit) => (exit.requires ? [exit.requires.entityId] : [])),
+      ),
+      ...(headerOf(input).structure ?? []).map((part) => part.id),
       ...round.steps.flatMap((step) =>
         step.kind === "go"
           ? []
@@ -567,6 +571,7 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
     ...(policy.utility?.wants ?? []),
   ])
     if (typeof placeId === "string") referenced.push(placeId);
+  if (input.search?.map.residentRounds?.length) seeds = { ...seeds, flames: true };
   // While time passes, declared processes fall due and a family may need its refuge.
   for (const { command } of policy.processes ?? [])
     if (command.type === "amount.settle") {

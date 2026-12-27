@@ -7,7 +7,7 @@ import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
 import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
 import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
-async function walk(mass = 1, blocked = false) {
+async function walk(mass = 1, blocked = false, lit = true) {
   const character = { conversationMode: "cognitive" } as const;
   const object = { containment: { kind: "object", capacity: 1 } } as const;
   const yard = { spaceId: "yard" as SpaceId };
@@ -17,11 +17,14 @@ async function walk(mass = 1, blocked = false) {
     mover("pin", [0n, 0n], object),
     mover("bell", [0n, 0n], { ...object, ...yard }),
     mover("letter", [0n, 0n], object),
+    mover("lamp", [0n, 0n], { spaceId: "loft" as SpaceId, ...(lit && { burning: true as const }) }),
     mover("witness", [0n, 0n], { ...character, ...yard }),
   ]);
   const name = (id: string) => ({ id, name: id, description: id });
-  const spaces = ["zone", "yard"].map((id) => ({
+  const spaces = ["zone", "yard", "loft"].map((id) => ({
     ...name(id),
+    ...(id === "loft" && { lights: ["zone"] }),
+    ...(id === "zone" && { dark: true }),
     exits: [
       {
         name: "across",
@@ -205,5 +208,11 @@ it("retains the offer when the replacement exceeds ordinary strength", async () 
 it("waits at a blocked named exit even when a parallel way is open", async () => {
   const { state } = await walk(1, true);
   expect(state.entities.find((e) => e.objectId === "courier")?.spaceId).toBe("zone");
+  expect(state.residentRounds).toEqual([{ actorId: "courier", index: 2, nextAt: 9000n }]);
+});
+
+it("cannot take or find an unfamiliar way when the adjacent lamp goes out", async () => {
+  const { state } = await walk(1, false, false);
+  expect(state.entities.find((e) => e.objectId === "pin")?.heldBy).toBeUndefined();
   expect(state.residentRounds).toEqual([{ actorId: "courier", index: 2, nextAt: 9000n }]);
 });
