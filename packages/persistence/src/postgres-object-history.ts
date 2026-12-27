@@ -166,6 +166,7 @@ export class PostgreSqlObjectHistoryReader {
     return withClientTransaction(this.client, { authorization }, async () => {
       const { rows } = await this.client.query(
         `SELECT space_id, partition_id, head_sequence::text FROM clockgrove.timeline_partitions
+         JOIN clockgrove.partition_states USING (tenant_id, world_id, timeline_id, partition_id, space_id)
          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 ORDER BY partition_id`,
         [scope.tenantId, scope.worldId, scope.timelineId],
       );
