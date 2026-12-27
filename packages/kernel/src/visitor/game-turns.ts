@@ -232,7 +232,9 @@ export function settleTurn(
   }
   const round = open.turn?.round;
   const holder = phase.rule === "ordered" ? nextPlayer(progress(), phase.first) : undefined;
-  const beginsTurn = holder && (complete || !previous || !samePerson(previous, holder));
+  const beginsTurn = phase.rule === "together"
+    ? complete || !open.turn
+    : holder && (complete || !previous || !samePerson(previous, holder));
   let deadline = complete || beginsTurn ? undefined : open.turn?.deadline;
   if (!deadline && phase.rule !== "free" && phase.deadlineMs && wallTime)
     deadline = String(wallTime() + BigInt(phase.deadlineMs));
@@ -307,7 +309,7 @@ export function settleMoves(
       record({
         ...told,
         ...(opened ? { news: "opened" as const } : to && { to }),
-        ...(began && fact.turn.holder && { beginsTurn: true as const }),
+        ...(began && (fact.turn.holder || gamePhase(game, now)?.rule === "together") && { beginsTurn: true as const }),
       });
     }
   return earned;

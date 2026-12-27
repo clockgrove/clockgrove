@@ -27,6 +27,7 @@ import {
   VISITOR_SOUND,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WAIT,
   type VisitorUsePayload,
   withBrought,
 } from "@clockgrove/application";
@@ -128,6 +129,7 @@ import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
 import { describeHandling } from "./scene-friends.js";
+import {owesMove,skipRequests,turnKey} from "./waiting-news.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -517,7 +519,7 @@ function describeRound(
   games: VisitorMap["games"],
   state: WorldState,
   reader: Parameters<typeof samePerson>[0],
-): { readonly category: string; readonly text: string } | undefined {
+): { readonly category: string; readonly text: string; readonly wait?:string } | undefined {
   if (event.type === VISITOR_HOLDING) {
     const fact = sealedFactOf(event.payload);
     return fact?.action === "round-told" && samePerson(fact.told, reader)
@@ -559,7 +561,7 @@ function describeRound(
     reminder: "still waits",
   }[news];
   const says = `Round ${turn.round} of ${game.name} ${waits} for your orders.`;
-  return { category: ROUND_TURN, text: `${says}${until}` };
+  return { category: ROUND_TURN, wait:turnKey(fact.gameId,turn), text: `${says}${until}` };
 }
 
 /** The perception policy an installed pack declares, if it does. */
@@ -623,7 +625,7 @@ export interface TransitionSubject {
 }
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
-export type PerceivedSource = { readonly eventId: string } & Partial<
+export type PerceivedSource = { readonly eventId: string; readonly wait?: string } & Partial<
   Pick<StoredEvent, "type" | "causationId" | "principalId" | "recordedAt" | "attribution">
 >;
 
@@ -1170,11 +1172,27 @@ export async function readScenePerceptions(
       event.attribution.personaId === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
     const spaceId = anchorIn(at);
+    if(event.type===CLOCK_POLICY_CHANGED && (event.payload as {reason:string}).reason===VISITOR_WAIT) {
+      const {clockPolicy}=event.payload as {clockPolicy:CanonicalNode};
+      const clock=decodeTimelineClockPolicy(decodeCanonicalNode(clockPolicy));
+      const request= !watching && skipRequests(clock,at,identity).find(({player})=>player.principalId===event.principalId && player.worldMembershipId===event.attribution.worldMembershipId && player.personaId===event.attribution.personaId);
+      if(request) await emit(event.partitionSequence,{...event,wait:request.wait},"skip",{
+        protocolVersion:1,type:"perception",cursor:position(event.partitionSequence),
+        resolverVersion:"visitor-skip@1",reasonCode:"direct-target",modality:"sound",
+        simulationTime:event.simulationTime,spaceId,detailLevel:"full",
+        description:"The others want to skip ahead and wait for your word."
+      });
+      continue;
+    }
     // Seat notices belong to the player even while their body is stepped out.
     const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
     if (opening) {
-      if (opening.turn.holder && samePerson(identity, opening.turn.holder))
-        await emit(event.partitionSequence, event, "turn", {
+      const open=at.games?.open.find(one=>one.gameId===opening.gameId);
+      const game=visitors?.games?.find(one=>one.id===open?.game);
+      const phase=open && game && gamePhase(game,open);
+      const present=phase?.rule==="together" && phase.waitFor==="present";
+      if ((opening.turn.holder || phase?.rule==="together") && owesMove(at,opening.gameId,opening.turn,identity,present))
+        await emit(event.partitionSequence, {...event, wait:turnKey(opening.gameId,opening.turn,present)}, "turn", {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
@@ -1191,7 +1209,7 @@ export async function readScenePerceptions(
     if (event.type === VISITOR_COMMONS || event.type === VISITOR_HOLDING) {
       const round = describeRound(event, visitors?.games, at, identity);
       if (round) {
-        await emit(event.partitionSequence, event, round.category, {
+        await emit(event.partitionSequence, round.wait ? {...event,wait:round.wait}:event, round.category, {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),

@@ -21,7 +21,7 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
   visitorDenial: "policy-denied",
 });
 
-/** The wait's clock change is its whole record: no one else notices that somebody waits. */
+/** The wait's clock change is its whole record: only players whose word is needed perceive a request. */
 export const waitingFamily: VisitorFamily<"waiting"> = {
   id: "waiting",
   commands: [VISITOR_WAIT],
