@@ -11,6 +11,7 @@ import { consentDenial } from "./owning.js";
 export interface Possession {
   readonly objectId: ObjectId;
   readonly holder: Holder;
+  readonly gift?: true;
 }
 
 /** The caller resolves the route, frame and recipient presence in this timeline. */
@@ -101,6 +102,8 @@ export type InstalledMap = CarryingMap & {
 };
 
 export interface Visitor {
+  /** An independent character has no player permissions. */
+  readonly resident?: boolean;
   readonly senses?: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -185,8 +188,9 @@ export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility"
 
 export function resolve(
   policy: InstalledMap,
-  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked">,
+  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked" | "resident">,
   action:
+    | { readonly kind: "moveWithinSpace" }
     | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
     | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
   objects: readonly WorldEntity[],
@@ -230,7 +234,7 @@ export function resolve(
       [...rooms].map((room) => room.id),
     ),
     ...matching("role", visitor.roles),
-    ...matching("persona", [visitor.asked?.by ?? visitor.personaId]),
+    ...matching("persona", visitor.resident ? [] : [visitor.asked?.by ?? visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),
     ...matching(
       "object",
@@ -245,7 +249,8 @@ export function resolve(
   }));
   if (!known) return { versions, denial: "The room hierarchy is unavailable." };
   const rules: Rule[] = [action.kind];
-  if (action.kind !== "crossSpace") rules.push("moveWithinSpace");
+  if (action.kind !== "crossSpace" && action.kind !== "moveWithinSpace")
+    rules.push("moveWithinSpace");
   for (const binding of chain) {
     const denied = rules.find((rule) =>
       binding.scopeType === "world"

@@ -102,6 +102,8 @@ export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
+  /** Only this recipient learns a hidden gift. Kept out of receipts. */
+  readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
   readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
@@ -134,6 +136,29 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
   if (!installed.spaceDefinitions)
     throw new TypeError("visitor mobility requires installed space definitions");
   return handsMap(installed);
+}
+
+/** A gift is felt by the one admitted recipient, even when someone else shares their persona. */
+export function giftDiscovery(
+  policy: VisitorMap,
+  { presentRecipient: to }: VisitorHoldings,
+  action: MobilityAction,
+) {
+  if (
+    action.kind !== "give" ||
+    action.recipient.kind !== "persona" ||
+    !to ||
+    to.recipientPersonaId !== action.recipient.personaId ||
+    !visitorItemById(policy, action.objectId)?.discoverBy
+  )
+    return {};
+  return {
+    learnedBy: {
+      personaId: to.recipientPersonaId,
+      principalId: to.recipientPrincipalId,
+      worldMembershipId: to.recipientWorldMembershipId,
+    },
+  };
 }
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
@@ -217,6 +242,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...giftDiscovery(policy, holdings, resolved),
       ...(resolved.kind !== "crossSpace" &&
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),

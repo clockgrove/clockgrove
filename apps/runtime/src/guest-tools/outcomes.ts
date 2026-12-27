@@ -1,5 +1,6 @@
 import { refereeWord } from "../private-game-view.js";
-import { guestFamilies } from "./listed-families.js";
+import type { GuestCommand, SentCommand } from "./family.js";
+import { guestCommands, guestFamilies } from "./listed-families.js";
 import { type Fields, list, message } from "./schema.js";
 
 /** A player reads the world's words, never how it rules (a referee, its model or budget). */
@@ -10,6 +11,20 @@ export function plain(code: unknown, reason: unknown) {
       ? refereeWord("referee-unavailable")
       : reason)
   );
+}
+
+// Keep receipt facts off the guest answer while a command awaits its matching look.
+const receipts = new WeakMap<Fields, Fields>();
+
+export function performedOf(command: GuestCommand | undefined, sent: SentCommand, outcome: Fields) {
+  if (!command) return;
+  const receipt = receipts.get(outcome) ?? {};
+  const underlying = command.underlying?.(sent, receipt);
+  if (underlying)
+    return guestCommands
+      .get(underlying.type)
+      ?.performed?.({ payload: underlying.payload, listener: sent.listener }, receipt);
+  return command.performed?.(sent, receipt);
 }
 
 /** What a committed command says of its act; one whose `status` is refused is the whole answer. */
@@ -24,15 +39,16 @@ export function committedOutcome(value: Fields, events: readonly Fields[]): Fiel
     },
     ...guestFamilies.map((family) => family.answered?.({ value, events, plain })),
   );
-  return said.status === "refused"
-    ? said
-    : {
-        status: "committed",
-        placeId: value.visitorSpaceId,
-        ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
-        ...said,
-        ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
-      };
+  if (said.status === "refused") return said;
+  const outcome = {
+    status: "committed",
+    placeId: value.visitorSpaceId,
+    ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
+    ...said,
+    ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
+  };
+  receipts.set(outcome, value);
+  return outcome;
 }
 
 /** An act that waits for an earlier one of the player's, in words and as data. */

@@ -107,8 +107,12 @@ export const holdingFacts = (state: WorldState, payload: unknown) =>
   });
 
 /** A thing came into `holder`'s hands or, for `null`, left whoever had it. */
-export const holderFacts = (state: WorldState, objectId: ObjectId, holder: Holder | null) =>
-  recorded(() => recordHolder(state, objectId, holder));
+export const holderFacts = (
+  state: WorldState,
+  objectId: ObjectId,
+  holder: Holder | null,
+  move?: Parameters<typeof recordHolder>[3],
+) => recorded(() => recordHolder(state, objectId, holder, move));
 
 /** What a recorded move says passed from one owner to another with the thing that moved. */
 export const passingFacts = (state: WorldState, payload: unknown) =>

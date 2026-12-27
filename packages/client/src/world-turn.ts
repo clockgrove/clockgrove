@@ -11,7 +11,6 @@ import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.
 import {
   decodeHeardSound,
   decodeMixDistance,
-  decodePerformed,
   decodePrivateGameLight,
   decodePrivateGamePerson,
 } from "./private-games.js";
@@ -82,6 +81,7 @@ const look = lenient(
     residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
     sounds: list(string),
+    withoutHearing: yes,
     /** Each of `sounds` by its description, with the exit a distant one comes through. */
     heard: list(decodeHeardSound),
     /** The visitor's acts that wait for an earlier one, and what came of those that waited. */
@@ -229,7 +229,23 @@ export const decodeWorldTurnRecord = fields(
       ),
     ),
   },
-  { performed: decodePerformed },
+  {
+    performed: fields({
+      kind: choice(
+        "move",
+        "pickup",
+        "put",
+        "light",
+        "extinguish",
+        "drop",
+        "fasten",
+        "unfasten",
+        "force",
+      ),
+      target: string,
+    }),
+    withoutHearing: yes,
+  },
 );
 export type WorldTurnRecord = ReturnType<typeof decodeWorldTurnRecord>;
 
@@ -298,6 +314,7 @@ export function worldTurnRecord(
     place: { id: look.spaceId, name: look.name, description: look.description },
     things: look.entities.map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],
+    ...(look.withoutHearing && { withoutHearing: true }),
     heard: look.heard ?? [],
     lines,
   };

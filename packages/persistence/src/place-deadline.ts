@@ -18,6 +18,7 @@ export function processDeadline({
   orders,
   trades,
   pursuits,
+  residentRounds,
   elements,
 }: LivePartition["head"]): bigint | null {
   const exposure = elements && elements.integratedAt + elements.intervalMs;
@@ -28,6 +29,7 @@ export function processDeadline({
     ...(claims ?? []).map(({ deadline }) => deadline),
     ...(orders ?? []).map(({ nextAt }) => nextAt),
     ...(trades ?? []).map(({ deadline }) => deadline),
+    ...(residentRounds ?? []).map(({ nextAt }) => nextAt),
     ...(pursuits ?? []).map(({ nextAt }) => nextAt),
   ]);
 }

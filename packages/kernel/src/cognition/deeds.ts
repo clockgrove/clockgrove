@@ -269,6 +269,18 @@ function deedOfEvent(
       into = outcome === "taken" ? actorId : placeId;
       break;
     }
+    case "resident.took":
+    case "resident.gave":
+    case "resident.dropped":
+      doerId = event.payload.actorId;
+      thingId = event.payload.objectId;
+      into =
+        event.type === "resident.gave"
+          ? event.payload.recipientId
+          : event.type === "resident.took"
+            ? doerId
+            : undefined;
+      break;
     case "order.tried": {
       const { orderId, objectId, fetched } = event.payload;
       if (fetched === undefined) return undefined;
@@ -352,6 +364,9 @@ function deedOfLift(
 
 /** The events that move a thing with all that is inside it, and those that move a thing at all. */
 const CARRIES: ReadonlySet<string> = new Set([
+  "resident.took",
+  "resident.gave",
+  "resident.dropped",
   "belief.acted",
   "containment.put",
   "containment.removed",

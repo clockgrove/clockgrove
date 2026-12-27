@@ -202,7 +202,8 @@ export async function recordedDeps(
   const answerRequest = (upload: string, sender?: string, forged = false) =>
     sign({ upload }, "media-answer+jwt", forged ? forger.privateKey : world.privateKey, sender);
   /** The world's pass for the kinds a Settings read allowed, as the world signs it. */
-  const worldPass = (media: string) => sign({ media }, "media-pass+jwt", world.privateKey);
+  const worldPass = (media: string, sender?: string) =>
+    sign({ media }, "media-pass+jwt", world.privateKey, sender);
   return {
     deps,
     calls,

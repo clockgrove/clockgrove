@@ -7,7 +7,7 @@ import {
   undoneFactOf,
   type WorldState,
 } from "@clockgrove/domain";
-import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
+import { recallFactOf, spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -100,6 +100,11 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs & {
     fact?: unknown;
   };
+  // The caller need not know a seed container's private id.
+  if (recallFactOf(payload.fact)) {
+    const shown = { ...payload, fact: { kind: "recalled" } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   // The undo fact carries every player's retained points for replay. Their own receipt tells them theirs.
   const undo = undoneFactOf(payload.fact);
   if (undo) {

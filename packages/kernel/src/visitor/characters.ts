@@ -172,6 +172,7 @@ function mayTake(
   character: WorldEntity,
   things: readonly WorldEntity[],
   to: SpaceId,
+  resident: boolean,
 ) {
   if (!policy.mobility || things.length === 0) return true;
   const ceilings = new Map(policy.mobility.archetypes.map(({ id, mobility }) => [id, mobility]));
@@ -184,7 +185,7 @@ function mayTake(
   });
   if (held) return false;
   const { objectId, spaceId } = character;
-  const bearer = { spaceId, personaId: objectId as string as WorldPersonaId, roles: [] };
+  const bearer = { resident, spaceId, personaId: objectId as string as WorldPersonaId, roles: [] };
   return resolve(policy, bearer, { kind: "crossSpace", spaceId: to }, things).denial === null;
 }
 
@@ -201,6 +202,7 @@ export function goingAlong(
   character: WorldEntity,
   to: SpaceId,
   sent = false,
+  namedExit?: string,
 ): readonly ObjectId[] | undefined {
   const from = character.spaceId;
   const held = heldByCharacter(possessions, character.objectId);
@@ -220,7 +222,7 @@ export function goingAlong(
   const things = state.entities.filter(
     (entity) => crossing.has(entity.objectId) || (loose && entity === character),
   );
-  if (!mayTake(policy, character, things, to)) return undefined;
+  if (!mayTake(policy, character, things, to, namedExit !== undefined)) return undefined;
   const takes = (exit: Exit) =>
     walkers.every(({ body, cargo }) => {
       if (climbDenial(policy, body, exit)) return false;
@@ -234,6 +236,7 @@ export function goingAlong(
     !sent &&
     !exits.some(
       (exit) =>
+        (namedExit === undefined || exit.name === namedExit) &&
         exit.to === to &&
         !passageHeld(policy, state, from, exit.name) &&
         !exit.way?.high &&
