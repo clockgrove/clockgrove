@@ -160,7 +160,8 @@ const SOUND_VERDICTS = {
   supported:
     VERDICTS.supported + " But this sentence alone does not clearly identify the recorded sound.",
   supported_sound:
-    VERDICTS.supported + " The sentence itself clearly reports the specific sound in the record's effect, in any language. A vague noise, another detail or mere mention of a word does not qualify.",
+    VERDICTS.supported +
+    " The sentence itself clearly reports the specific sound in the record's effect, in any language. A vague noise, another detail or mere mention of a word does not qualify.",
 };
 const question = (index: number, sound: boolean) => ({
   options: sound ? SOUND_VERDICTS : VERDICTS,
