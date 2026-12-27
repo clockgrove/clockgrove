@@ -127,8 +127,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       )
         return undefined;
       const parsed = playerNameSchema.optional().safeParse(name);
-      if (!parsed.success)
-        return undefined;
+      if (!parsed.success) return undefined;
       return (anchor, context) => {
         const decision = decideVisitorAction(
           mapFor(installed, personaId, anchor, context),
