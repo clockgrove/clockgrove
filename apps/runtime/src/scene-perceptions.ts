@@ -1166,8 +1166,8 @@ export async function readScenePerceptions(
       await hearThrough(last);
       return finish();
     }
-    const event: StoredEvent = entry.event;
-    const { kernelEvent, state: at } = entry;
+    const { event, kernelEvent, state: at } = entry;
+    const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
     await hearThrough(event.partitionSequence);
     const ownVisit =
       event.type === VISITOR_TRANSITION &&
@@ -1284,7 +1284,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
-      const actor = event.attribution.personaId;
+      const actor = actingPersona;
       if (!visitors || !actor || actor === personaId || !(await sees())) continue;
       const prior = observerIn(entry.before, heard !== undefined);
       const wasDark = prior && visitorDark(prior.policy, spaceId, entry.before, prior.senses);
@@ -1367,7 +1367,7 @@ export async function readScenePerceptions(
         );
         continue;
       }
-      const speakerPersonaId = event.attribution.personaId;
+      const speakerPersonaId = actingPersona;
       if (
         request.after !== undefined &&
         event.principalId === principalId &&
@@ -1640,7 +1640,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_SOUND) {
-      const makerId = event.attribution.personaId;
+      const makerId = actingPersona;
       if (!makerId) continue;
       // A shared guest is told of its own sound by the act's answer.
       if (
@@ -1682,7 +1682,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_EXAMINED) {
-      const lookerId = event.attribution.personaId;
+      const lookerId = actingPersona;
       const { objectId, spaceId: lookedAt } = decodeVisitorExamined(event);
       // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
       if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;

@@ -25,6 +25,8 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
     {
       time: "play",
       policy: ({ entities }) => ({
+        // Finish care before the first point of passive healing.
+        actLengths: { care: 1 },
         carrying: true,
         game: { harm: true },
         entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
