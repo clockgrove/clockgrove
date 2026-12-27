@@ -227,15 +227,15 @@ const perceivedEvent = fields({
   text: maybe(string),
   why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
 });
-const citation = { eventId: string, category: string, text: string };
-const publishedEvent = fields({ ...citation, why: fields({ causes: list(fields(citation)) }) });
+const published = { eventId: string, category: string, text: string };
+const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
 
+// One answer can mix personal perceptions with citations from the public gazette.
 function explainedEvent(value: unknown, path: string) {
-  const { why } = record(value, path);
-  if (why !== undefined) {
-    // A gazette citation has public causes but no personal perception of the event.
-    const evidence = record(why, path + ".why");
-    if (evidence.reasonCode === undefined && evidence.modality === undefined)
+  const event = record(value, path);
+  if (event.why !== undefined && event.private === undefined && event.speech === undefined) {
+    const why = record(event.why, path + ".why");
+    if (why.reasonCode === undefined && why.modality === undefined)
       return publishedEvent(value, path);
   }
   return perceivedEvent(value, path);
