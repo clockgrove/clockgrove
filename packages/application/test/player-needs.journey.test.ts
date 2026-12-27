@@ -31,7 +31,7 @@ const identity = (name: string) => ({
 const policy = {
   entrySpaceId: "zone",
   spaces: [{ id: "zone", name: "Room", description: "Room", exits: [] }],
-  entities: [],
+  entities: ["coat", "food", "water"].map((id) => ({ id, name: id, description: id })),
   playerNeeds: { clothing: ["coat"], diagnosis: "aid" },
   knowHow: [{ id: "aid", name: "First aid", opens: [] }],
   game: { harm: true },
@@ -180,6 +180,19 @@ function session(harm = true, offer = false) {
         },
       } as never,
       {
+        ...(type === "visitor.referee" && {
+          referee: {
+            alias: "judge",
+            words: {
+              alias: "words",
+              around: {
+                people: ["pat", "sam"].filter((id) => id !== name).map((id) => ({ id, name: id })),
+                residents: [],
+                passed: [],
+              },
+            },
+          },
+        }),
         dueWork: { pendingWork: async () => ({}) },
         behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
         ...(visiting && {
@@ -197,7 +210,10 @@ function session(harm = true, offer = false) {
               schedules: document.schedules,
               coveredHeadSequence: BigInt(journal.length),
               packContentHash: behavior.contentHash,
-              holdings: { possessions: [], presentPersonas: [] },
+              holdings: {
+                possessions: visitorsOf(document.state).held(),
+                presentPersonas: ["pat", "sam", "doc"].filter((id) => id !== name),
+              },
               visitorAnchor: body(name).spaceId,
               warningActHash: confirmCommandId && warnings.get(confirmCommandId),
             } as never);
@@ -251,6 +267,32 @@ it("reports needs at resident boundaries only to the player", async () => {
     fatal: false,
   });
   expect(check.events[0]!.payload).toEqual({ action: { kind: "condition" } });
+});
+
+it("offers only personal care and what the visitor sees of others", async () => {
+  const { advance, run } = session();
+  const menu = (name: string) =>
+    run(name, { action: "What now?" }, undefined, "visitor.referee").then(
+      () => expect.unreachable("expected a choice of acts"),
+      ({ prepared }) =>
+        prepared.request.menu.acts
+          .filter(({ type }: { type: string }) => type === "visitor.care")
+          .map(({ says }: { says: string }) => says),
+    );
+  expect(await menu("pat")).toEqual(["wear coat", "look at sam"]);
+  await run("pat", { kind: "wear", objectId: "coat" });
+  await run("pat", { kind: "injure", agree: ["harm"] });
+  await advance(1333n);
+  expect(await menu("pat")).toEqual([
+    "remove coat",
+    "eat from food",
+    "drink from water",
+    "treat myself",
+    "look at sam",
+  ]);
+  expect(await menu("sam")).toEqual(["look at pat", "treat pat"]);
+  await run("pat", { kind: "treat", personaId: "pat" });
+  expect(await menu("sam")).toEqual(["look at pat"]);
 });
 
 it("records personal crossings and consumes only held matching supplies on replay", async () => {
