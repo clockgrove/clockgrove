@@ -67,6 +67,10 @@ cognition is never broadcast.
 | `resolverVersion` | E.g. `clockgrove-audience-resolver@3` |
 | `perceived` | Unless `none`, includes `simulationTime`, `spaceId` and `regionIds`. Full adds `actorId` and `targetId` where known. Bystanders omit distant participants. Reduced may identify familiar sounds by `recognizedId`. |
 
+A helper's `perceived.wayHelp` records each exit, kind of help, beneficiary and
+state (`helping` or `ended`). A crossing and the support it uses share one perception.
+Full sight of `way.released` gives witnesses `releasedWays` and the actor.
+
 A standing sound stopping or returning carries `perceived.standingSound` on a
 `visitor.hearing` perception. The episode recalls those words alone, without the
 source room, maker or cause. Hearing it at a distance still forms an episode.

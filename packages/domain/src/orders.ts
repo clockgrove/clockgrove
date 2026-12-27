@@ -127,7 +127,12 @@ export type OrderEventData =
   /** The carrier is in the next room (`spaceId`), with everything `moved` names. */
   | Readonly<{
       type: "order.moved";
-      payload: OrderEventAt & Readonly<{ moved: readonly ObjectId[]; nextAt: SimTimeMs }>;
+      payload: OrderEventAt &
+        Readonly<{
+          tracks?: readonly import("./footprints.js").Track[];
+          moved: readonly ObjectId[];
+          nextAt: SimTimeMs;
+        }>;
     }>
   /** The carrier says the words of a `tell` to whom they are for, who alone hears them. */
   | Readonly<{

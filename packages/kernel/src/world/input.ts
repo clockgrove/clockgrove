@@ -141,6 +141,7 @@ export interface WorldKernelInput
   /** The installed rooms and their open exits, given to a `character.go`. */
   readonly rooms?: readonly CharacterRoom[];
   /** The exits a promised crossing or errand must still be able to take when it falls due. */
+  readonly ground?: import("../visitor/loads.js").CarryingMap;
   readonly passages?: Pick<VisitorMap, "spaces" | "fastenings">;
   /** Who and what goes along with a `character.go` beside what is inside them (`goingAlong`). */
   readonly along?: readonly ObjectId[];

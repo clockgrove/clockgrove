@@ -3378,17 +3378,12 @@ REVOKE ALL ON FUNCTION clockgrove.document_death_accessible(text,text,text,text,
 -- statement, so one snapshot. Each partition's cognition, pending schedules and clock policy match
 -- `readPartitionCognition`, `readPendingSchedules` and `readTimelineClockPolicy`; keep them in
 -- step. The caller reads each partition's state row next, under the same locks.
-CREATE FUNCTION clockgrove.fork_barrier(p_tenant text, p_world text, p_timeline text, p_kernel_events text[])
-RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+CREATE FUNCTION clockgrove.read_fork_cut(p_tenant text, p_world text, p_timeline text, p_kernel_events text[])
+RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO 'pg_catalog', 'clockgrove' AS $$
 DECLARE
   v_cut jsonb;
   v_partitions jsonb;
 BEGIN
-  PERFORM 1 FROM clockgrove.timeline_partitions
-   WHERE tenant_id = p_tenant AND timeline_id = p_timeline
-   ORDER BY tenant_id, timeline_id, partition_id FOR UPDATE;
-  -- Through the owner: 0091 lets only the world's system principal lock (or move) a cursor.
-  PERFORM clockgrove.lock_perception_cursors(p_tenant, p_timeline);
   -- Heads are the partitions holding state; a route-only partition has nothing to fork.
   SELECT jsonb_build_object(
     'heads', (SELECT coalesce(jsonb_agg(jsonb_build_object('partitionId', head.partition_id,
@@ -3489,6 +3484,20 @@ BEGIN
     INTO v_partitions
     FROM jsonb_array_elements(v_cut->'heads') WITH ORDINALITY AS head(value, ord);
   RETURN jsonb_build_object('cut', v_cut, 'partitions', v_partitions);
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.read_fork_cut(text,text,text,text[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.read_fork_cut(text,text,text,text[]) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.fork_barrier(p_tenant text, p_world text, p_timeline text, p_kernel_events text[])
+RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'clockgrove' AS $$
+BEGIN
+  PERFORM 1 FROM clockgrove.timeline_partitions
+   WHERE tenant_id = p_tenant AND timeline_id = p_timeline
+   ORDER BY tenant_id, timeline_id, partition_id FOR UPDATE;
+  -- Through the owner: 0091 lets only the world's system principal lock (or move) a cursor.
+  PERFORM clockgrove.lock_perception_cursors(p_tenant, p_timeline);
+  RETURN clockgrove.read_fork_cut(p_tenant,p_world,p_timeline,p_kernel_events);
 END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.fork_barrier(text,text,text,text[]) FROM PUBLIC;

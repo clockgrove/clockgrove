@@ -245,29 +245,46 @@ export function settleHarm(
     changes.push(change);
     return change;
   };
-  const hit = new Set(players.map(visitorKey));
-  const visitors = state.visitors?.map((body) => {
-    if (!hit.has(visitorKey(body))) return body;
-    return injured(
-      body,
-      record(identity(body), body.spaceId!, body.needs!.health),
-      criticalHealth,
-      state.simulationTime,
-    );
-  });
-  const struck = new Set(residents);
+  for (const body of players) record(identity(body), body.spaceId!, body.needs!.health);
+  for (const e of residents) record({ objectId: e.objectId }, location(state, e)!, e.health);
+  return { ok: true, changes, state: replayHarm(state, changes, criticalHealth) } as const;
+}
+
+/** Apply recorded contacts in order, independently of today's rules or agreement. */
+export function replayHarm(
+  state: WorldState,
+  changes: readonly HarmChange[],
+  criticalHealth: number,
+) {
+  const players = new Map<string, HarmChange[]>();
+  const residents = new Map<ObjectId, number>();
+  for (const change of changes) {
+    if ("objectId" in change.target) residents.set(change.target.objectId, change.to);
+    else {
+      const key = visitorKey(change.target);
+      const hits = players.get(key) ?? [];
+      hits.push(change);
+      players.set(key, hits);
+    }
+  }
+  const visitors = state.visitors?.map(
+    (body) =>
+      players
+        .get(visitorKey(body))
+        ?.reduce(
+          (current, change) => injured(current, change, criticalHealth, state.simulationTime),
+          body,
+        ) ?? body,
+  );
   const entries = state.wellbeing?.entries.map((e) => {
-    if (!struck.has(e)) return e;
-    const { to: health } = record({ objectId: e.objectId }, location(state, e)!, e.health);
-    return { ...e, health, ...(health === 0 && { healthRemainder: 0n }) };
+    const health = residents.get(e.objectId);
+    return health === undefined
+      ? e
+      : { ...e, health, ...(health === 0 && { healthRemainder: 0n }) };
   });
-  return {
-    ok: true,
-    changes,
-    state: createWorldState({
-      ...state,
-      ...(visitors && { visitors }),
-      ...(entries && { wellbeing: { entries } }),
-    }),
-  } as const;
+  return createWorldState({
+    ...state,
+    ...(visitors && { visitors }),
+    ...(entries && { wellbeing: { entries } }),
+  });
 }

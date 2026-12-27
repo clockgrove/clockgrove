@@ -2,20 +2,25 @@ import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "@clockgrove/
 import {
   characterHolder,
   createWorldState,
+  findEntity,
   isCharacter,
+  leaveTracks,
   type WorldPromise,
 } from "@clockgrove/domain";
 import {
   type AskedAct,
+  bodyKind,
   commonsVisitorMap,
   decideAskedAct,
   decideVisitorAction,
+  heldByCharacter,
   hidesVisitorItems,
   knownTo,
   resolveVisitorTarget,
   visitorDark,
   visitorItem,
   visitorItemById,
+  walkMarks,
 } from "@clockgrove/kernel";
 import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
@@ -440,7 +445,18 @@ export const askingFamily: VisitorFamily<"asking"> = {
         : action;
     const giver = { kind: "character", objectId: characterId } as const;
     const passes = giftPasses(state, act.behavior.policy, giver, action);
+    const marks =
+      action.kind === "crossSpace" && action.exit
+        ? walkMarks(
+            installedMap(installed),
+            state,
+            { kind: "moved", fromSpaceId: spaceId, spaceId: action.spaceId, exit: action.exit },
+            bodyKind(findEntity(state.entities, characterId)!),
+            heldByCharacter(current.possessions, characterId),
+          )
+        : {};
     const payload: MobilityPayload = {
+      ...marks,
       ...(done.kind !== "crossSpace" &&
         actsOfMove({ ...act, after: next }, held, done, characterId)),
       ...giftDiscovery(act.policy, held.holdings, action),
@@ -457,7 +473,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const left = settlingWhoLeft(act, {
       ok: true,
       evidence,
-      next,
+      next: leaveTracks(next, marks.tracks),
       inventory: publicVisitorInventory(act.policy, { state: next, possessions }, spaceId, {
         personaId,
         senses,

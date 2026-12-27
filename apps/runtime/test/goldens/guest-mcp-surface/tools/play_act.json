@@ -969,6 +969,30 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "strike"
+              },
+              "toolId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "toolId",
+              "targetId"
+            ],
+            "additionalProperties": false,
+            "description": "Strike a player with a held tool where agreed harm is allowed. Use the player's id from the people in your look as targetId."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "hit"
               },
               "toolId": {

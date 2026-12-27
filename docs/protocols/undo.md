@@ -143,12 +143,12 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** Model calls, reports and costs include `model_calls`,
-`feature_model_calls`, `living_reports`, `living_report_words`,
+**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) of calls already made
+(`living_reports`) and their optional protected text (`living_report_words`).
+Model calls and costs include `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Undo keeps [client reports](runs.md#living-client-reports) of calls already made
-(`living_reports`) and their optional words (`living_report_words`).
+`pilot_world_budgets`.
 
 [News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
@@ -161,14 +161,13 @@ taken-back events: `member_news_signals`, `member_news_places`, `member_news_add
 `ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Asking to delete media ends undo to before
 that moment, so nothing erased comes back.
 
-What a player wrote for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
+Player writing for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
 `game_writings`. It left this world when it was written, worlds born since hold their own copies, and its
 town's moderators may be reading it. An ending taken back takes no new writing. When the players reach an
 ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
 and writing again never crowds out what others left.
 
-**Stays: people and operators.** Client reports and their protected text stay in `living_reports` and
-`living_report_words`. `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
+**Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
 `moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,
 `moderation_case_keys`, `moderation_case_widenings`, `moderation_eval_labels`,
 `moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
@@ -176,10 +175,10 @@ and writing again never crowds out what others left.
 `visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
 `runtime_operator_actions`, `owner_placements`, `world_modes`, `clock_admissions`.
 
-**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_manifests`, `changesets`,
+**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_points`, `fork_row_changes`, `fork_manifests`, `changesets`,
 `compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,
 `preview_installation_denials`, `preview_model_binding_denials`, `kept_worlds`, `world_invitations`,
 `pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
 `birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
-[word-budget]: # (463)
+[word-budget]: # (467)

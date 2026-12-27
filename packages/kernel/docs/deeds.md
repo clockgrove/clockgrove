@@ -50,14 +50,14 @@ member holds only what the holder knows:
   otherwise than the deed is.
 
 The belief's own `confidence` is how sure the holder is that it happened. `deedWords` says a part's source, teller and confidence when
-any of them is not the deed's. Nothing yet makes a `trace` or `height`.
+any of them is not the deed's. Reduced sight can tell a visitor’s declared height without revealing a face.
 
 | Perceived | Believed |
 | --- | --- |
 | seen in full | everything, and who |
 | seen, the doer elsewhere | all but who |
 | seen, the thing or receiver elsewhere | nothing |
-| seen in reduced detail | the kind, the place and the time |
+| seen in reduced detail | the kind, place, time and visible height |
 | heard in the same room | the kind and place of a `forced`, `broke` or `shoved`; one shoved knows it was itself |
 | heard from the next room | that something was forced or broken, and which way |
 
@@ -212,3 +212,13 @@ range and perception checks apply. A listener who already knows that deed
 gets no repeat. New testimony can travel further on a later step.
 
 [word-budget]: # (89)
+
+## Reading force marks
+
+With a deed policy, a resident arriving by `character.go` can notice a broken
+fastening in full sight. It suspects force at two thirds of sight confidence.
+The belief dates from discovery and refers to the original event. A visible
+fresh trail suggests height, even as the resident's own steps replace it.
+Neither clue identifies a person.
+
+[word-budget]: # (65)

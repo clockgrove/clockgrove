@@ -4472,6 +4472,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         withHyperdrivePostgreSqlClient(connection, (client) =>
           preparePreviewExperiment(client, composeArtifactStore(env, client), input, parent),
         ),
+      forkAt: (input, parent) =>
+        withHyperdrivePostgreSqlClient(connection, async (client) => {
+          const forks = new PostgreSqlTimelineForks(client, {
+            artifacts: composeArtifactStore(env, client),
+          });
+          return (await forks.fork(parent, input)).branchTimelineId;
+        }),
       forkPreviewPair: (input, parent) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
           new PostgreSqlTimelineForks(client, {
