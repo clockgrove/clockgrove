@@ -10,15 +10,17 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { createPartitionSnapshot, SnapshotConflictError } from "@clockgrove/application";
+import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
+import { PostgreSqlArtifactStore, PostgreSqlSnapshotStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import { type Mine, packWith, undoing } from "./private-world-undo-fixture.js";
-import { growersModel, STILE, serving, wickerfold } from "./wickerfold-world.js";
-import { truthOf } from "./world-fixture.js";
+import { growersModel, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
+import { truthOf, withClient } from "./world-fixture.js";
 
 /** Where the record stands, and what its readers and the place's owner keep for themselves: an undo moves these on. */
 const MOVES_ON: Readonly<Record<string, string>> = {
@@ -245,6 +247,28 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             WHERE timeline_id = '${mine.scope.timelineId}' AND partition_sequence <= ${head}`);
         const written = await record();
 
+        // A snapshot sweep reads the completed hour, but its write arrives after undo and the next act.
+        const scope = {
+          tenantId: decodeOpaqueId(mine.scope.tenantId, "TenantId"),
+          worldId: decodeOpaqueId(mine.scope.worldId, "WorldId"),
+          timelineId: decodeOpaqueId(mine.scope.timelineId, "TimelineId"),
+          partitionId: decodeOpaqueId(
+            await sql(
+              `SELECT partition_id FROM clockgrove.partition_states WHERE timeline_id = '${mine.scope.timelineId}'`,
+            ),
+            "PartitionId",
+          ),
+        };
+        const system = {
+          tenantId: scope.tenantId,
+          principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
+          privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
+        };
+        const old = await withClient(fixture.environment, (client) =>
+          new PostgreSqlSnapshotStore(client).readCommitted(system, scope),
+        );
+        if (!old) throw new Error("missing partition");
+
         expect(await undo(mine)).toMatchObject({
           status: "committed",
           text: "Taken back.",
@@ -272,10 +296,33 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         await Promise.all(
           [mine, fresh].map(async (of) => {
             await water(of);
+            if (of === mine) {
+              await withClient(fixture.environment, async (client) => {
+                try {
+                  await createPartitionSnapshot(
+                    system,
+                    scope,
+                    {
+                      snapshots: new PostgreSqlSnapshotStore(client),
+                      artifacts: new PostgreSqlArtifactStore(client),
+                    },
+                    old,
+                  );
+                } catch (error) {
+                  if (!(error instanceof SnapshotConflictError)) throw error;
+                }
+              });
+              expect((await look(mine)).holding.pieces).toHaveLength(2);
+            }
             await hours(of, 1);
           }),
         );
         expect(unnamed(await held(mine))).toEqual(unnamed(await held(fresh)));
+        expect(
+          await sql(`SELECT simulation_time || ' ' || (covered_sequence >= covered_head_sequence)
+          FROM clockgrove.partition_states JOIN clockgrove.rule_pass_cursors USING (tenant_id, timeline_id, partition_id)
+          WHERE timeline_id = '${scope.timelineId}'`),
+        ).toBe(`${HOUR} true`);
       };
 
       const friends = async () => {
