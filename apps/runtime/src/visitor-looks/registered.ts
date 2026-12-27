@@ -41,11 +41,13 @@ export const glancedThings = (standing: Standing): readonly string[] =>
   lookFamilies.flatMap(({ glanced }) => glanced?.(standing) ?? []);
 
 /** Everything the families add to a look, in the order clients see it. */
-export async function lookFields(look: Look): Promise<Partial<LookFields>> {
+export async function lookFields(
+  look: Look & { readonly play: boolean },
+): Promise<Partial<LookFields>> {
   const fields: Partial<LookFields> = {};
-  const { watching } = look;
+  const { watching, play } = look;
   for (const part of lookParts) {
-    if (watching && part.playerOnly) continue;
+    if ((!play && part.playOnly) || (watching && part.playerOnly)) continue;
     Object.assign(fields, await part.show(look));
   }
   return fields;

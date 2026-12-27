@@ -1159,13 +1159,14 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     kept?: KeptLooks,
+    play = true,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
+    if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play);
     const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
-    return this.projectLook(read, context, sight);
+    return this.projectLook(read, context, sight, play);
   }
 
   /**
@@ -1263,9 +1264,10 @@ export class PostgreSqlCommandOwner {
   async lookWithState(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    play = true,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
     const read = await this.visitorRead(scope, context, "look");
-    const look = await this.projectLook(read, context, await this.visitorSight(read));
+    const look = await this.projectLook(read, context, await this.visitorSight(read), play);
     return { look, stored: read.state };
   }
 
@@ -1293,6 +1295,7 @@ export class PostgreSqlCommandOwner {
     },
     context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
+    play: boolean,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
@@ -1306,6 +1309,7 @@ export class PostgreSqlCommandOwner {
     if (!view.ok) return view;
 
     const fields = await lookFields({
+      play,
       client: this.client,
       authorization,
       visitor,

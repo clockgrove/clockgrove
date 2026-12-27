@@ -1997,6 +1997,14 @@ export async function submitOwnedWorldCommand(
   );
 }
 
+/** Both kept and rehydrated looks use the play surface installed on this deployment. */
+export function hasMemberPlay(env: RuntimeEnvironment) {
+  return Boolean(
+    (env as { LOCAL_MEMBER_PLAY?: string }).LOCAL_MEMBER_PLAY ||
+      (env.PRIVATE_GAME_DO && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION),
+  );
+}
+
 /** A live world's look, from the space owner that keeps its place in memory. */
 async function lookFromOwner(
   env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION">,
@@ -4662,7 +4670,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           await livedThrough(scope, context, true);
           return withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
-            async (owner) => (await owner.lookWithState(scope, context)).look,
+            async (owner) => (await owner.lookWithState(scope, context, hasMemberPlay(env))).look,
           );
         },
         visitorContext: async (asked, caller, revision) => {
@@ -4884,17 +4892,18 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     const games = env.PRIVATE_GAME_DO;
     const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
       .PRIVATE_GAMES;
-    const playGames = local
-      ? (inner: Request) => local.fetch(inner)
-      : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
-        ? (inner: Request) => {
-            const headers = new Headers(inner.headers);
-            headers.set(ADMITTED_HEADER, "1");
-            return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-              ownerObject(env, games, digest),
-            );
-          }
-        : undefined;
+    const playGames =
+      local && hasMemberPlay(env)
+        ? (inner: Request) => local.fetch(inner)
+        : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
+          ? (inner: Request) => {
+              const headers = new Headers(inner.headers);
+              headers.set(ADMITTED_HEADER, "1");
+              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+                ownerObject(env, games, digest),
+              );
+            }
+          : undefined;
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,

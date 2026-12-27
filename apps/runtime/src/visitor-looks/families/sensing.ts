@@ -151,6 +151,7 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
     },
     {
       order: 6,
+      playOnly: true,
       playerOnly: true,
       show(look) {
         const acts = playerActs(look);
@@ -159,6 +160,7 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
     },
     {
       order: 10,
+      playOnly: true,
       async show(look) {
         const people = await peopleHere(look);
         return people.length > 0 ? { people: visiblePeople(look, people) } : {};

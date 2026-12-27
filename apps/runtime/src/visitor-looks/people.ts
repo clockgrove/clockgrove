@@ -47,6 +47,7 @@ export async function peopleHere(
   sightOnly = false,
 ): ReturnType<typeof presentVisitors> {
   const { client, authorization, visitor, state, resources, view, sight } = look;
+  if (!sight.beside?.length) return [];
   const senses = visitorBodySenses(sight.policy);
   if (!senses.includes("sight")) return [];
   const dark = withoutSight(look);

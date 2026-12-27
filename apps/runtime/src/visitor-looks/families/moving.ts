@@ -17,6 +17,7 @@ export const movingLookFamily: LookFamily<"moving"> = {
   looks: [
     {
       order: 30,
+      playOnly: true,
       show(look) {
         const {
           view,

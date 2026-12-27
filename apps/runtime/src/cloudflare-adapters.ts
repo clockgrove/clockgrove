@@ -187,6 +187,7 @@ import {
   composeRuntime,
   composeWorldOwnerReader,
   durableObject,
+  hasMemberPlay,
   hintPerceivers,
   type IngestionWorkflowParams,
   ownerObject,
@@ -3304,7 +3305,10 @@ export class SpaceDO extends OwnerAdapter {
         await this.assertCommandRoute("space", scope, context, grant);
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
-          return { look: await owner.look(scope, context, this.looks), rested };
+          return {
+            look: await owner.look(scope, context, this.looks, hasMemberPlay(this.environment)),
+            rested,
+          };
         });
       }),
     );
