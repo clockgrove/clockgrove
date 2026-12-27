@@ -99,6 +99,25 @@ function fields<T extends Record<string, ReadField<unknown>>>(shape: T) {
   };
 }
 
+const publishedEvent = fields({ eventId: string, category: string, text: string });
+const explanation = fields({
+  eventId: string,
+  text: maybe(string),
+  why: maybe(fields({ reasonCode: maybe(string), modality: maybe(string), causes: list(record) })),
+});
+
+function explainedEvent(value: unknown, path: string) {
+  const event = explanation(value, path);
+  // Gazette citations carry public sentences and causes without a personal perception.
+  if (event.why && event.why.reasonCode === undefined) {
+    publishedEvent(value, path);
+    list(publishedEvent)(event.why.causes, path + ".why.causes");
+    if (event.why.modality !== undefined)
+      throw new ContractDecodeError(path + ".why.reasonCode", "expected a perception reason");
+  }
+  return event;
+}
+
 function speed(value: unknown, path: string) {
   if (typeof value !== "number" || !Number.isFinite(value))
     throw new ContractDecodeError(path, "expected speed");
@@ -249,15 +268,7 @@ export const livingAnswers = {
   play_act: turn,
   play_why: fields({
     ...state,
-    events: maybe(
-      list(
-        fields({
-          eventId: string,
-          text: maybe(string),
-          why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
-        }),
-      ),
-    ),
+    events: maybe(list(explainedEvent)),
     entries: maybe(list(record)),
     score: maybe(nullable(score)),
   }),
