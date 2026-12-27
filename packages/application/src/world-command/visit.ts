@@ -27,6 +27,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
+import { VISITOR_TRANSITION } from "../visitor/events.js";
 import { moveDenial, plainTry, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -355,7 +356,12 @@ export function runVisit(
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
-    return append.outcome === "committed" && (ended || append.events.some(isResidentEvidence))
+    return append.outcome === "committed" &&
+      (ended ||
+        append.events.some(
+          (event) =>
+            isResidentEvidence(event) || (state.waySupport && event.type === VISITOR_TRANSITION),
+        ))
       ? perceived(append)
       : append;
   };
