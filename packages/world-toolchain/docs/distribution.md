@@ -67,7 +67,8 @@ and Bellwater 24. Replay `walkthrough` with `pack walkthrough --pack . --game ID
 In this mode `complete` means the minimum was attained and `shortest` gives the act count.
 Only the witness is explored, so `routes.complete` stays false and there are no trap or
 closure claims. A different map, uncertain outcome, unavailable act or position limit can
-leave the minimum unsettled. Omit `--search shortest` for full analysis.
+leave the minimum unsettled. This also applies when a material fire already burns at the start,
+since it can light a passage without the lamp. Omit `--search shortest` for full analysis.
 
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,

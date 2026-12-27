@@ -90,21 +90,35 @@ it("proves and replays the shortest living retrievals within the CLI heap", asyn
       const fire = await hummingCaveSource();
       const path = "actors/torch.json";
       const subject = "cave.torch";
-      const torch = decodeResource(fire.resources["actors/lantern.json"]!, path) as Json;
+      const lantern = "actors/lantern.json";
+      const torch = decodeResource(fire.resources[lantern]!, lantern) as Json;
       torch.placement.space.id = "cave.mouth";
       fire.resources[path] = encodeResource({ ...torch, id: subject });
-      fire.manifest.actors.push({ id: subject, path, version: 1, sha256: await sha256Hex(fire.resources[path]) });
+      fire.manifest.actors.push({
+        id: subject,
+        path,
+        version: 1,
+        sha256: await sha256Hex(fire.resources[path]),
+      });
       fire.manifest.facts = [
         { subject, fact: "heat", status: "sealed", value: "burning" },
         { subject, fact: "material", status: "confirmed", value: "linen" },
       ];
       fire.manifest.elementClasses = [{ material: "linen", status: "confirmed", class: "cloth" }];
-      await writePack(cave, await editVisitorPolicy(fire, (policy) => ({
-        ...policy,
-        game: { fire: true },
-        entities: [...policy.entities, { id: subject, name: "torch", description: "A burning torch." }],
-      })));
-      expect(run("walkthrough", "--steps", JSON.stringify(marked.result.walkthrough))).toMatchObject({
+      await writePack(
+        cave,
+        await editVisitorPolicy(fire, (policy) => ({
+          ...policy,
+          game: { fire: true },
+          entities: [
+            ...policy.entities,
+            { id: subject, name: "torch", description: "A burning torch." },
+          ],
+        })),
+      );
+      expect(
+        run("walkthrough", "--steps", JSON.stringify(marked.result.walkthrough)),
+      ).toMatchObject({
         status: "ok",
         result: { ending: "home", steps: 7 },
       });

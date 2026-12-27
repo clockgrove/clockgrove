@@ -90,6 +90,8 @@ function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initi
     policy.spaces.every((s) => !s.lights?.length) &&
     state.entities.every(
       (e) =>
+        // Material flames can light a passage without a visitor carrying a lamp.
+        state.elements?.things[e.objectId]?.heat !== "burning" &&
         only(e, [
           "objectId",
           "archetypeId",
@@ -99,7 +101,8 @@ function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initi
           "resource",
           "conversationMode",
           "physics",
-        ]) && !e.containment?.containerId,
+        ]) &&
+        !e.containment?.containerId,
     )
   );
 }
