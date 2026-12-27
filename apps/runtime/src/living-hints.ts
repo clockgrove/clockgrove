@@ -1,42 +1,17 @@
-import { type gameHint, lookAsVisitor } from "@clockgrove/kernel";
+import type { gameHint } from "@clockgrove/kernel";
 import { hintSpoilerDecision } from "@clockgrove/model-gateway";
 import { reserveRefereeModelCall } from "@clockgrove/persistence";
-import { livingLook } from "./visitor-look.js";
+import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
-function question({ sight, state, visitor }: SightedRead, text: string) {
-  const { policy, observer, anchor, possessions } = sight;
-  const view = lookAsVisitor(policy, anchor, state, possessions, observer);
-  if (!view.ok) return;
-  const seen = new Set([view.name, ...view.entities.map((item) => item.name)]);
-  for (const item of livingLook({ state, sight, view }).carried) seen.add(item.name);
-  for (const exit of view.exits) {
-    seen.add(exit.name);
-    seen.add(exit.destination);
-  }
-  // A pack entry alone says nothing about who has found it.
-  const found = new Set<string>(
-    observer.senses.discoveries
-      .filter((d) => d.personaId === visitor.personaId)
-      .map((d) => d.objectId),
-  );
-  for (const item of policy.entities) if (found.has(item.id)) seen.add(item.name);
-  const names = new Set([
-    ...policy.entities.flatMap((item) => (item.group ? [item.name, item.group] : [item.name])),
-    ...policy.spaces.flatMap((room) => [room.name, ...room.exits.map((exit) => exit.name)]),
-  ]);
-  return hintSpoilerDecision({
-    text,
-    seen: [...seen],
-    unseen: [...names].filter((name) => !seen.has(name)),
-  });
-}
-
-async function safe(read: SightedRead, text: string, words: WordsModel) {
+async function safe(read: SightedRead, text: string, words: WordsModel | undefined) {
   const { client, authorization, visitor, sight } = read;
-  const decision = question(read, text);
-  if (!decision || !sight.anchor) return false;
+  const knowledge = hintKnowledge(read);
+  if (!knowledge || !sight.anchor) return false;
+  if (!words) return knownNames(text, knowledge);
+  const { seen, unseen } = knowledge;
+  const decision = hintSpoilerDecision({ text, seen, unseen });
   const call = words.plan({
     action: text,
     callId: crypto.randomUUID(),
@@ -76,7 +51,7 @@ export async function screenedHint(
   if (candidate.incomplete) return { ok: true as const, hint };
   try {
     const words = model?.();
-    if (words && (await safe(read, hint.text, words))) {
+    if (await safe(read, hint.text, words)) {
       if (!payment) return { ok: true as const, hint };
       return {
         ok: true as const,

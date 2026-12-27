@@ -1,0 +1,83 @@
+import { lookAsVisitor } from "@clockgrove/kernel";
+import { livingLook } from "./visitor-look.js";
+import type { SightedRead } from "./visitor-looks/family.js";
+
+export function hintKnowledge({ sight, state, visitor }: SightedRead) {
+  const { policy, observer, anchor, possessions } = sight;
+  const view = lookAsVisitor(policy, anchor, state, possessions, observer);
+  if (!view.ok) return;
+  const scene = livingLook({ state, sight, view });
+  const seen = new Set([view.name]);
+  const handles = new Set<string>();
+  for (const item of [...scene.view.entities, ...scene.carried, ...scene.made]) {
+    seen.add(item.name);
+    handles.add(item.id);
+  }
+  for (const exit of scene.ways) seen.add(exit.name);
+  for (const exit of view.exits) seen.add(exit.destination);
+  for (const crossing of observer.senses.crossings)
+    if (crossing.personaId === visitor.personaId) seen.add(crossing.exit);
+  const found = new Set<string>(
+    observer.senses.discoveries
+      .filter((d) => d.personaId === visitor.personaId)
+      .map((d) => d.objectId),
+  );
+  const names = new Set<string>();
+  const ids = new Set<string>();
+  for (const item of [...policy.entities, ...(policy.brought ?? [])]) {
+    if (found.has(item.id)) seen.add(item.name);
+    names.add(item.name);
+    if (item.group) names.add(item.group);
+    ids.add(item.id);
+  }
+  for (const room of policy.spaces) {
+    ids.add(room.id);
+    names.add(room.name);
+    for (const exit of room.exits) names.add(exit.name);
+  }
+  return { seen: [...seen], unseen: [...names].filter((name) => !seen.has(name)), ids, handles };
+}
+
+// Separate characters in scripts where a name need not be separated by spaces.
+function words(text: string) {
+  return text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(
+      /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])/gu,
+      " $1 ",
+    )
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
+    .trim();
+}
+
+export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeof hintKnowledge>>) {
+  const { seen, unseen, ids, handles } = knowledge;
+  const sentence = ` ${words(text)} `;
+  const mentions = (name: string) => name !== "" && sentence.includes(` ${name} `);
+  const known = new Set(seen.map(words));
+  const literal = text.normalize("NFKC").toLowerCase();
+  for (const id of ids) {
+    const key = words(id);
+    // "Beacon Hall" may be public even though "beacon.hall" is private.
+    if (
+      mentions(key) &&
+      (!known.has(key) ||
+        (literal.includes(id.toLowerCase()) &&
+          !seen.some((name) => name.toLowerCase() === id.toLowerCase())))
+    )
+      return false;
+  }
+  for (const match of sentence.matchAll(/ visitor (object|group) ([0-9]+)(?= )/g))
+    if (!handles.has(`visitor-${match[1]}-${match[2]}`)) return false;
+  const vocabulary = new Set([...known].flatMap((name) => name.split(" ")));
+  for (const name of unseen) {
+    const key = words(name);
+    if (known.has(key)) continue;
+    if (mentions(key)) return false;
+    // A shortened noun ("stone" for "singing stone") can still give it away.
+    const noun = key.split(" ").at(-1)!;
+    if (!vocabulary.has(noun) && mentions(noun)) return false;
+  }
+  return true;
+}
