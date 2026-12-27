@@ -192,6 +192,13 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly releasedWays?: readonly string[];
+  readonly wayHelp?: readonly {
+    readonly exit: string;
+    readonly help: "steady" | "hold-open" | "leg-up";
+    readonly beneficiary: string;
+    readonly state: "helping" | "ended";
+  }[];
   readonly lightActor?: "resident";
   readonly lightAction?: "light" | "put out" | "cover";
   readonly standingSound?: string;
@@ -308,6 +315,8 @@ function decodePerceived(
           "actorId",
           "actorIds",
           "targetId",
+          "wayHelp",
+          "releasedWays",
           "lightAction",
           "lightActor",
           "elementCues",
@@ -343,6 +352,23 @@ function decodePerceived(
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
+    ...(input.releasedWays === undefined
+      ? {}
+      : { releasedWays: array(input.releasedWays, `${path}.releasedWays`, string) }),
+    ...(input.wayHelp === undefined
+      ? {}
+      : {
+          wayHelp: array(input.wayHelp, `${path}.wayHelp`, (value, at) => {
+            const item = record(value, at);
+            exactKeys(item, ["exit", "help", "beneficiary", "state"], [], at);
+            return freeze({
+              exit: string(item.exit, `${at}.exit`),
+              beneficiary: string(item.beneficiary, `${at}.beneficiary`),
+              help: literal(item.help, ["steady", "hold-open", "leg-up"] as const, `${at}.help`),
+              state: literal(item.state, ["helping", "ended"] as const, `${at}.state`),
+            });
+          }),
+        }),
     ...(input.lightActor === undefined
       ? {}
       : { lightActor: literal(input.lightActor, ["resident"] as const, `${path}.lightActor`) }),

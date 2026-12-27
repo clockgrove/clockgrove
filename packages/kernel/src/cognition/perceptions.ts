@@ -656,6 +656,8 @@ export function perceiveWorldEvent(
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
       ...(bearers && { actorIds: bearers }),
+      ...(lapsed?.type === "way.released" &&
+        sense === "sight" && { releasedWays: lapsed.payload.exits }),
     };
     const draft = perceptionDraft({
       source: {
@@ -900,6 +902,34 @@ export function cognitionTime(time: bigint): number {
   return time > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(time);
 }
 
+/** A helper feels its own commitment. A simultaneous crossing may already have a perception. */
+export function wayDraft(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  source: { eventId: string; type: string },
+  observerId: string,
+  spaceId: string,
+  wayHelp: NonNullable<PerceivedEvent["wayHelp"]>,
+  existing?: CognitiveEventDraft,
+) {
+  if (existing) {
+    const prior = decodePerceptionRecorded(existing.payload);
+    if (prior.detailLevel === "full") {
+      const payload = { ...existing.payload, perceived: { ...prior.perceived, wayHelp } };
+      return { ...existing, payload, payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}` };
+    }
+  }
+  return perceptionDraft({
+    source: { ...source, simulationTime: state.simulationTime },
+    reason: { observerId, code: "direct-target", detailLevel: "full" },
+    modality: "touch",
+    resolverVersion: "way-help@1",
+    revision: state.revision,
+    policyVersion: policy.policyVersion,
+    perceived: { spaceId, regionIds: [], actorId: null, targetId: null, wayHelp },
+  });
+}
+
 function perceptionDraft(input: {
   readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
@@ -921,6 +951,8 @@ function perceptionDraft(input: {
     readonly targetId: string | null;
     readonly lightActor?: PerceivedEvent["lightActor"];
     readonly lightAction?: PerceivedEvent["lightAction"];
+    readonly releasedWays?: PerceivedEvent["releasedWays"];
+    readonly wayHelp?: PerceivedEvent["wayHelp"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
@@ -941,6 +973,9 @@ function perceptionDraft(input: {
               lightAction: perceived.lightAction,
               ...(perceived.lightActor && { lightActor: perceived.lightActor }),
             }),
+          ...(reason.detailLevel === "full" &&
+            perceived.releasedWays && { releasedWays: perceived.releasedWays }),
+          ...(perceived.wayHelp && { wayHelp: perceived.wayHelp }),
           ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,

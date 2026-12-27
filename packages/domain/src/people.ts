@@ -153,7 +153,22 @@ export type LearntBy =
 
 type Borne = { readonly objectId: ObjectId; readonly bearers: readonly Holder[] };
 
+/** Local agreements released together by one character. */
+export function heldWays(state: WorldState, objectId: ObjectId, spaceId: SpaceId) {
+  return (state.waySupport ?? []).filter(
+    (one) =>
+      one.agreed &&
+      one.spaceId === spaceId &&
+      one.helper.kind === "character" &&
+      one.helper.objectId === objectId,
+  );
+}
+
 export type PersonEventData =
+  | Readonly<{
+      type: "way.released";
+      payload: Readonly<{ objectId: ObjectId; spaceId: SpaceId; exits: readonly string[] }>;
+    }>
   | Readonly<{
       type: "person.learned";
       payload: Readonly<{ person: Holder; knowHow: string; by: LearntBy; source?: LearningSource }>;
@@ -478,6 +493,20 @@ export function reducePersonEvent(
   const fail = (path: string, message: string): never => {
     throw new DomainValidationError(`event.payload.${path}`, message);
   };
+  if (event.type === "way.released") {
+    const { objectId, spaceId, exits } = event.payload;
+    const held = heldWays(state, objectId, spaceId);
+    if (
+      !held.length ||
+      held.length !== exits.length ||
+      held.some((one, i) => one.exit !== exits[i])
+    )
+      return fail("exits", "must release the ways held here");
+    return withSupport(
+      state,
+      state.waySupport!.filter((one) => !held.includes(one)),
+    );
+  }
   if (event.type === "person.learned") {
     const { person, knowHow, source } = event.payload;
     return withPerson(state, person, ({ knowHow: known = [], lessons = [] }) => {

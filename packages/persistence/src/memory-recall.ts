@@ -74,6 +74,18 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
+  const experience = object(object(recall.perception)?.perceived);
+  if (Array.isArray(experience?.wayHelp)) {
+    return [
+      indexed,
+      ...experience.wayHelp.map((item) => {
+        const way = object(item);
+        return `I ${way?.state === "helping" ? "began" : "stopped"} helping ${text(way?.beneficiary)} at ${text(way?.exit)} (${text(way?.help)})`;
+      }),
+    ].join(". ");
+  }
+  if (type === "way.released" && Array.isArray(experience?.releasedWays))
+    return `${indexed}. I saw ${text(experience.actorId)} let go of ${experience.releasedWays.join(", ")}`;
   if (type === "visitor.sense") {
     const seen = object(object(recall.perception)?.perceived);
     const actor = text(seen?.actorId);

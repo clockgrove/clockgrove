@@ -325,7 +325,7 @@ export function runVisit(
             ),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
-              ended ||= lapses.length > 0;
+              ended ||= lapses.length > 0 || state.waySupport !== after.waySupport;
               return lapses;
             },
             ...(returning && { returning: true }),

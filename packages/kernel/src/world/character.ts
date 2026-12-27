@@ -7,6 +7,7 @@ import {
   entityIsActive,
   exchangesBrokenOff,
   hasCharacter,
+  heldWays,
   isCharacter,
   isCharacterText,
   orderCarriedBy,
@@ -107,7 +108,7 @@ export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, rea
     ],
     "character.teach": ["person.learned"],
     "character.lift": ["lift.asked", "lift.answered", "lift.raised", "person.worked"],
-    "character.let-go": ["lift.answered", "lift.set-down"],
+    "character.let-go": ["lift.answered", "lift.set-down", "way.released"],
   });
 
 export function isCharacterCommand(type: string): type is CharacterCommandType {
@@ -148,8 +149,12 @@ function runTogether(
   let decided:
     | { readonly ok: true; readonly events: readonly PersonEventData[] }
     | { readonly ok: false; readonly code: string };
-  if (type === "character.let-go") decided = decideLetGo(state, { person, spaceId });
-  else {
+  if (type === "character.let-go") {
+    const exits = heldWays(state, objectId, spaceId).map((one) => one.exit);
+    decided = exits.length
+      ? { ok: true, events: [{ type: "way.released", payload: { objectId, spaceId, exits } }] }
+      : decideLetGo(state, { person, spaceId });
+  } else {
     const path = type === "character.teach" ? "toId" : "personId";
     const other = personNamed(state, payload[path]!);
     if (other === undefined) return refuse(`payload.${path}`);

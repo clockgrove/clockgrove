@@ -10,15 +10,18 @@ import {
   decodePerceptionRecorded,
   type EpisodeRecordedPayload,
   isDeedKind,
+  type PerceivedEvent,
   RELATIONSHIP_TYPES,
   type RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
 import {
+  entityIsActive,
   findEntity,
   type LearnedCognition,
   type LearnedEntry,
   replayWorldEvents,
   validateLearnedCognition,
+  type WaySupport,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -42,6 +45,7 @@ import {
   type ObservedDeed,
   reviseDeedBelief,
 } from "./deeds.js";
+import { formEpisode } from "./episodes.js";
 import { guessRulesOf, reviseGuesses } from "./guesses.js";
 import {
   cognitionTime,
@@ -54,6 +58,7 @@ import {
   type SpeechSource,
   type UseSource,
   type WorldPerceptionPolicy,
+  wayDraft,
 } from "./perceptions.js";
 import { relationshipMagnitude } from "./regard.js";
 import {
@@ -224,6 +229,7 @@ function perceive(
         sourceRevision: Number(state.revision),
         commandId: source.commandId,
       });
+    const start = perceptions.length;
     const perceived = perceiveWorldEvent(state, source, perception, declared, done, before);
     for (const entry of perceived.perceptions) {
       perceptions.push(withSeekingFood(state, entry, seeking));
@@ -277,6 +283,17 @@ function perceive(
         });
       }
     }
+    if (before.waySupport !== state.waySupport)
+      perceptions.push(
+        ...withWayNotices(
+          before,
+          state,
+          { ...source, type: source.kernelEvent.type },
+          perception,
+          { seekingFood: seeking },
+          perceptions.splice(start),
+        ),
+      );
   }
   return { perceptions, state, ownerDeaths };
 }
@@ -383,6 +400,63 @@ export function perceiveVisitorSpeech(
     ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
     ...episodes,
   ];
+}
+
+/** Compare only accepted commitments. A crossing can consume several in one journal event. */
+export function withWayNotices(
+  before: WorldState,
+  state: WorldState,
+  source: { eventId: string; commandId: string; type: string },
+  policy: WorldPerceptionPolicy,
+  options: PerceiveOptions,
+  recorded: readonly PerceivedCognition[],
+) {
+  if (before.waySupport === state.waySupport) return recorded;
+  const notices = new Map<
+    string,
+    { spaceId: string; changes: NonNullable<PerceivedEvent["wayHelp"]>[number][] }
+  >();
+  function changed(
+    from: readonly WaySupport[] = [],
+    to: readonly WaySupport[] = [],
+    status: "helping" | "ended",
+  ) {
+    for (const one of from) {
+      if (!one.agreed || one.helper.kind !== "character" || to.includes(one)) continue;
+      const id = one.helper.objectId;
+      const actor = findEntity(state.entities, id);
+      if (!actor || !entityIsActive(actor) || !policy.actors.includes(id)) continue;
+      const notice = notices.get(id) ?? { spaceId: one.spaceId, changes: [] };
+      notice.changes.push({
+        exit: one.exit,
+        help: one.help,
+        beneficiary: one.forCharacterId ?? one.by,
+        state: status,
+      });
+      notices.set(id, notice);
+    }
+  }
+  changed(before.waySupport, state.waySupport, "ended");
+  changed(state.waySupport, before.waySupport, "helping");
+  const result = [...recorded];
+  for (const [id, { spaceId, changes }] of notices) {
+    const index = result.findIndex(
+      ({ draft }) => draft.actorId === id && draft.type === "PerceptionRecorded",
+    );
+    const draft = wayDraft(state, policy, source, id, spaceId, changes, result[index]?.draft);
+    const entry = withSeekingFood(
+      state,
+      { commandId: source.commandId, draft },
+      options.seekingFood === true,
+    );
+    if (index < 0) result.push(entry);
+    else result[index] = entry;
+    if (!result.some((one) => one.draft.actorId === id && one.draft.type === "EpisodeRecorded")) {
+      const episode = formEpisode(draft);
+      if (episode) result.push({ commandId: source.commandId, draft: episode });
+    }
+  }
+  return result;
 }
 
 function withSeekingFood(
