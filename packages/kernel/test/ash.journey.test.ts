@@ -4,7 +4,7 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, findEntity, type WorldState, withoutThing } from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { executeWorldKernel, LiveWorld } from "../src/index.js";
+import { decideVisitorAction, executeWorldKernel, LiveWorld } from "../src/index.js";
 import { visitorsOf } from "../src/visitor/bodies.js";
 import { decideDamage } from "../src/visitor/damage.js";
 import { visitorUseLimit } from "../src/visitor/effects.js";
@@ -35,9 +35,9 @@ const holder = { kind: "persona", personaId } as const;
 const box = "box" as ObjectId,
   coin = "coin" as ObjectId,
   hammer = "hammer" as ObjectId;
-const names = [box, coin, hammer, "jug", "board", "brace", "post"];
+const names = ["page", box, coin, hammer, "jug", "board", "brace", "post"];
 const named = (id: string) => ({ id, name: id, description: "Painted " + id });
-const fuel = [box, "board", "brace"];
+const fuel = ["page", box, "board", "brace"];
 const facts = names.flatMap((subject) =>
   Object.entries(
     fuel.includes(subject)
@@ -128,7 +128,7 @@ async function burn() {
     containment: {
       kind: "object" as const,
       capacity: 2,
-      ...(thing.objectId === coin && { containerId: box }),
+      ...((thing.objectId === coin || thing.objectId === "page") && { containerId: box }),
     },
     ...(thing.objectId === coin && {
       ownership: { owner: holder, by: "claim" as const, since: base.state.simulationTime },
@@ -224,6 +224,8 @@ it("ash has its own weight and appearance and cannot serve its former purposes",
 it("spills the player's coin loose for pickup where the box burned", async () => {
   const { before, after } = await burn();
   expect(pick(before, coin).ok).toBe(false);
+  expect(after.elements?.things.page?.ash).toBe(true);
+  expect(findEntity(after.entities, "page")?.containment).toEqual({ kind: "object", capacity: 2 });
   const loose = findEntity(after.entities, coin)!;
   expect(loose.containment?.containerId).toBeUndefined();
   expect(loose.pose).toEqual(findEntity(before.entities, box)?.pose);
@@ -233,6 +235,10 @@ it("spills the player's coin loose for pickup where the box burned", async () =>
 
 it("releases the passage, barred thing and both ends of a lost tie", async () => {
   const { before, after } = await burn();
+  const walk = (state: WorldState) =>
+    decideVisitorAction(policy, spaceId, { kind: "move", exit: "out" }, { ...visitor, state });
+  expect(walk(before)).toMatchObject({ code: "fastened" });
+  expect(walk(after).ok).toBe(true);
   expect(pick(before, "post")).toMatchObject({ code: "fastened" });
   expect(after.fastenings).toMatchObject({ bars: [], braces: [], latches: { chain: "broken" } });
   expect(pick(after, "post").ok).toBe(true);

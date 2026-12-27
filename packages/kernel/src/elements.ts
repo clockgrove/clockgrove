@@ -442,7 +442,7 @@ export function stepElements(
   }
   if (act?.kind === "hold") {
     if (act.objectId === act.targetId) return { ok: false, code: "invalid-action" };
-    const hot = !draft[act.objectId]?.ash && (act.lit || burning(draft[act.objectId]));
+    const hot = (exposure === "turn" || !draft[act.objectId]?.ash) && (act.lit || burning(draft[act.objectId]));
     if (!hot || !rules.materials.has(act.targetId) || draft[act.targetId]?.ash)
       return { ok: false, code: "no-effect" };
     const lit = burning(draft[act.targetId]);
@@ -615,8 +615,10 @@ export function stepElements(
       continue;
     }
     if (world.burnThrough && !world.burnThrough(id, thing.by, world.placedBy(id))) continue;
-    const { by } = thing;
-    draft[id] = { ...unlit(thing), wetness: "dry", heat: "charred", ash: true };
+    const { burnt: _, by, ...rest } = thing;
+    // The turn game remembers the heat to restore. Living ash is always dry and cold on return.
+    const remains = exposure === "turn" ? rest : { ...unlit(thing), wetness: "dry" as const };
+    draft[id] = { ...remains, heat: "charred", ash: true };
     const grams = world.mass(id);
     const ash = grams === undefined ? undefined : ashMass(grams);
     burned.push({ objectId: id, ...(by && { by }), ...(ash !== undefined && { ashGrams: ash }) });

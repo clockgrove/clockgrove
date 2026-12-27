@@ -42,6 +42,13 @@ interval checks the setter and carrier against current ownership, including inhe
 permissions and open rooms. An anonymous flame has nobody's permission. A protected source
 cannot spread or burn down while permission is withheld. Water can still extinguish it.
 
+Burnout leaves dry, charred ash weighing one hundredth of the original mass,
+rounded down to at least one gram when known. It gives no light and retains
+none of the original uses or writing. Direct contents fall loose at the
+outermost holder’s position with their ownership intact. Simultaneous losses
+use the same starting containment tree. A lost end releases a tie, and a lost
+bar or brace releases what it held. Restoration leaves the spills in place.
+
 ## Visitor contact
 
 A joined visitor uses `visitor.commons` with an action of kind `pour` or `hold`. The
