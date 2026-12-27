@@ -1,6 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 import { sensesOf, type VisitorOffer, visitorsOf } from "../../application/src/index.js";
-import { type GameDeclaration, TRY_RESULTS, type TryResult } from "../../domain/src/index.js";
+import {
+  type GameCondition,
+  type GameDeclaration,
+  TRY_RESULTS,
+  type TryResult,
+} from "../../domain/src/index.js";
 import { visitorDark, visitorHandle, visitorInView, visitorItem } from "../../kernel/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import { type Position, person } from "./play-world.js";
@@ -147,6 +152,12 @@ export function command(step: Step, gameId: string | undefined, offers: readonly
       const cmd = ordinary(plain, offers);
       if (!cmd) return;
       const { type, payload } = cmd;
+      if (
+        result &&
+        (!gameId ||
+          !["visitor.move", "visitor.mobility", "visitor.use", "visitor.sense"].includes(type))
+      )
+        return;
       return result
         ? { type: "visitor.try", payload: { gameId, result, type, action: payload } }
         : { type, payload };
@@ -184,33 +195,67 @@ function* handling(
   }
 }
 
-// These commands are offered even in rooms where they teach nothing.
-// A no-op sense must not turn a finite walk into an unbounded clock.
-function relevant(offer: VisitorOffer, policy: VisitorPolicy, game: GameDeclaration) {
-  const { kind } = offer.act;
-  if (offer.unseen || offer.whole || offer.asks || offer.resident) return false;
-  if (
-    [
-      "move",
-      "pickup",
-      "drop",
-      "leave",
-      "game-start",
-      "game-invite",
-      "game-pass",
-      "game-join",
-    ].includes(kind)
-  )
-    return false;
-  if (kind === "listen" || kind === "touch")
-    return (
-      policy.entities.some((item) => item.discoverBy === kind || item.group) ||
-      game.tests?.some(({ act }) => act.kind === "sensed" && act.sense === kind) ||
-      (game.start.on === "event" && game.start.type === "visitor.sense")
-    );
-  if (kind === "wait") return false;
-  if (kind === "brace" && !policy.fastenings && !policy.carrying) return false;
-  return true;
+// Follow declarations through boolean conditions and through the ways that
+// can lead to them. A tool or key need not itself occur in an ending.
+export function actionScope(
+  policy: VisitorPolicy,
+  game: GameDeclaration,
+  players: number,
+  objects: string[],
+) {
+  const conditions = new Set<GameCondition["is"]>();
+  function visit(c: GameCondition) {
+    if (c.is === "not") visit(c.of);
+    else if (c.is === "all" || c.is === "any") c.of.forEach(visit);
+    else conditions.add(c.is);
+  }
+  for (const { when } of [...game.endings, ...(game.score?.points ?? [])]) visit(when);
+  const exits = policy.spaces.flatMap((s) => s.exits);
+  const tested = (kind: string) => game.tests?.some(({ act }) => act.kind === kind);
+  const event = game.start.on === "event" ? game.start.type : undefined;
+  const use =
+    conditions.has("thing-state") ||
+    tested("use") ||
+    exits.some((e) => e.requires?.state === "opened");
+  const contents = conditions.has("thing-inside") || tested("put") || conditions.has("thing-in");
+  const light =
+    use || policy.spaces.some((s) => s.dark) || exits.some((e) => e.requires?.state === "burning");
+  const handling =
+    objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
+  const departure = players > 1 && (handling || game.turns || event);
+  const needed = handling || event || light || conditions.has("amount") || policy.carrying;
+  function relevant({ act: { kind }, type, unseen, whole, asks, resident }: VisitorOffer) {
+    if (unseen || whole || asks || resident) return false;
+    if (
+      [
+        "move",
+        "pickup",
+        "drop",
+        "leave",
+        "game-start",
+        "game-invite",
+        "game-pass",
+        "game-join",
+        "game-agree",
+        "game-give-up",
+      ].includes(kind)
+    )
+      return false;
+    if (type === event) return true;
+    if (kind === "listen" || kind === "touch")
+      return (
+        policy.entities.some((item) => item.discoverBy === kind || item.group) ||
+        game.tests?.some(({ act }) => act.kind === "sensed" && act.sense === kind)
+      );
+    if (type === "visitor.sense") return light || tested("sensed");
+    if (type === "visitor.mobility") return kind !== "put" || contents || policy.carrying;
+    if (type === "visitor.use" || type === "visitor.tear") return use;
+    if (["fasten", "unfasten", "force", "brace"].includes(kind))
+      return policy.fastenings?.length || policy.carrying;
+    if (kind.startsWith("amount-")) return conditions.has("amount");
+    return type === "visitor.commons" && (kind.startsWith("lift-") || kind.startsWith("carry-"));
+  }
+  return { needed, departure, relevant };
 }
 
 export async function* choices(
@@ -219,6 +264,7 @@ export async function* choices(
   game: GameDeclaration,
   players: number,
   objects: string[],
+  scope: ReturnType<typeof actionScope>,
   menu: (player: number) => Promise<readonly VisitorOffer[] | undefined>,
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
@@ -230,7 +276,7 @@ export async function* choices(
       yield [{ player, kind: "join" }];
       continue;
     }
-    const offers = await menu(player);
+    const offers = scope.needed ? await menu(player) : [];
     if (!offers) {
       yield "visitor menu unavailable";
       return;
@@ -241,15 +287,22 @@ export async function* choices(
       if (objects.length || game.tests?.length)
         yield* handling(policy, position, player, space!, objects);
       for (const offer of offers ?? []) {
-        if (relevant(offer, policy, game)) yield { kind: "offer", act: offer.act };
+        if (scope.relevant(offer)) yield { kind: "offer", act: offer.act };
       }
     }
     for (const action of actions()) {
       yield [{ player, ...action }];
-      if (open && game.tests?.length)
+      if (
+        open &&
+        game.tests?.length &&
+        (action.kind !== "offer" ||
+          ["put", "use", "listen", "touch", "light", "extinguish", "hide"].includes(
+            action.act.kind,
+          ))
+      )
         yield TRY_RESULTS.map((result) => ({ player, ...action, result }));
     }
-    if (players > 1) yield [{ player, kind: "leave" }];
+    if (scope.departure) yield [{ player, kind: "leave" }];
     if (!open) continue;
     if (game.turns) yield [{ player, kind: "game-pass" }];
     if (game.start.on !== "players" || open.players.length >= players) continue;
