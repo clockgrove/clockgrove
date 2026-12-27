@@ -106,6 +106,8 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       const mine = await start();
       const { token, scope } = mine;
       const operator = { token: world.owner.credential, personaId: "persona-owner" };
+      await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
+        WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
       await command(scope, operator, "visitor.join");
       const friend = (await call("play_join", { invitation: mine.invitation })).value;
       expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
@@ -137,8 +139,6 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       });
       expect((await call("play_look", away)).value.may.undo).toBe(true);
       // The pilot leaves after the bluff. The local worker leaves world reactions for us to deliver.
-      await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-move-object')
-        WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
       const revision = await sql(
         `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
       );
