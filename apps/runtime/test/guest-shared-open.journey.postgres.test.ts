@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 7.4
 // test-claim: A shared guest rejoining after 76 background moves, words and joins gets each as an
-//   item citing its journal event, opens only the whisper meant for it, and each guest's acts are
+//   item citing its journal event, opens whisper words only for their recipient, and each guest's acts are
 //   attributed to it
 
 import { expect, it } from "vitest";

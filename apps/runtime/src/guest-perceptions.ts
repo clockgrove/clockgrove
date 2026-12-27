@@ -75,7 +75,7 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
 
 /** What a guest reads again without consuming anything: the events they cite, or their latest ones. */
 export type GuestReread =
-  | { readonly changedThing: string }
+  | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
   | { readonly latest: number };
 
@@ -104,15 +104,16 @@ export async function readGuestPerceptions(
     watchedFrom = head;
   }
   // What a guest perceived begins at their join, or where they began to watch.
-  const changedThing = again && "changedThing" in again ? again.changedThing : undefined;
+  const changedThings =
+    again && "changedThings" in again ? new Set(again.changedThings) : undefined;
   let change: string | undefined;
-  const after = again && !changedThing ? (watchedFrom ?? 0n) : consumed;
+  const after = again && !changedThings ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   if (consumed !== null && after !== null && after < head) {
-    let admitted = !!changedThing || !again || watchedFrom !== null;
+    let admitted = !!changedThings || !again || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -134,11 +135,12 @@ export async function readGuestPerceptions(
             if (sequence <= consumed) admitted = true;
           },
           perceived(frame, sequence, source, category, subject, said) {
-            if (changedThing) {
+            if (changedThings) {
               if (
                 category === "handling" &&
                 frame.detailLevel === "full" &&
-                frame.targetId === changedThing
+                frame.targetId &&
+                changedThings.has(frame.targetId)
               )
                 change = frame.description;
               return;

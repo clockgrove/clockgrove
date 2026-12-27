@@ -582,16 +582,13 @@ const perceptionPolicies = new WeakMap<
   { readonly policy: WorldPerceptionPolicy | undefined }
 >();
 
-/**
- * Whether `personaId`, at `spaceId`, sees the other visitors there as a scene observer does: every
- * visitor without a perception policy, else only with its full sight (the roster's rule).
- */
-export function seesVisitorsAt(
+/** Whether the policy allows full detail at the shared visitor origin. */
+export function recognisesVisitorsAt(
   state: WorldState,
   installed: Pick<InstalledWorldResources, "resources">,
   spaceId: SpaceId,
   personaId: string,
-  modality: "sound" | "sight" = "sight",
+  modality: "sound" | "sight",
 ) {
   const policy = installedPerceptionPolicy(installed);
   if (!policy) return true;
@@ -1077,6 +1074,27 @@ export async function readScenePerceptions(
   };
   let torn: ReadonlySet<string> | undefined;
   let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined;
+  async function shownThing(
+    at: WorldState,
+    visitor: VisitorObserver | undefined,
+    objectId: string,
+  ) {
+    const known = visitors && visitorItemById(visitors, objectId);
+    if (known) return visitorItem(visitors!, visitor, known, true);
+    // The thing is named only as this listener's own senses show it.
+    let map: VisitorMap | undefined = visitors;
+    const thing = at.entities.find((entity) => entity.objectId === objectId);
+    // What an act divided off or made is named by the world's amounts, not by the pack.
+    if (map && thing?.made)
+      map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
+    // What a visitor brought is named by the bringing rules; the words on it are never read here.
+    if (map && thing && isBroughtArchetype(thing.archetypeId)) {
+      broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
+      map = withBrought(map, broughtHere ?? []);
+    }
+    const item = map && visitorItemById(map, objectId);
+    return map && item && visitorItem(map, visitor, item, true);
+  }
   for await (const entry of sceneHistory(
     client,
     authorization,
@@ -1159,7 +1177,15 @@ export async function readScenePerceptions(
           perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
       const act =
         visible &&
-        describeHandling(event, actor, spaceId, at, visitors, visitor, publicVisitor, !!light);
+        (await describeHandling(
+          event,
+          actor,
+          spaceId,
+          at,
+          (id) => shownThing(at, visitor, id),
+          publicVisitor,
+          !!light,
+        ));
       if (!act && !light) continue;
       await emit(
         event.partitionSequence,
@@ -1515,19 +1541,7 @@ export async function readScenePerceptions(
       // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
       if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
-      // The thing is named only as this listener's own senses show it.
-      let map: VisitorMap | undefined = visitors;
-      const thing = at.entities.find((entity) => entity.objectId === objectId);
-      // What an act divided off or made is named by the world's amounts, not by the pack.
-      if (map && thing?.made)
-        map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
-      // What a visitor brought is named by the bringing rules; the words on it are never read here.
-      if (map && thing && isBroughtArchetype(thing.archetypeId)) {
-        broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
-        map = withBrought(map, broughtHere ?? []);
-      }
-      const item = map && visitorItemById(map, objectId);
-      const shown = map && item && visitorItem(map, visitor, item, true);
+      const shown = await shownThing(at, visitor, objectId);
       await emit(
         event.partitionSequence,
         event,

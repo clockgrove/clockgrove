@@ -1,6 +1,6 @@
 import { visitorBodySenses, visitorDark } from "@clockgrove/kernel";
 import { presentVisitors } from "@clockgrove/persistence";
-import { seesVisitorsAt } from "../scene-perceptions.js";
+import { recognisesVisitorsAt } from "../scene-perceptions.js";
 import type { Look } from "./family.js";
 
 /**
@@ -19,7 +19,13 @@ export async function peopleHere(
     !senses.includes("sight");
   if (
     (dark && (sightOnly || !senses.includes("hearing"))) ||
-    !seesVisitorsAt(state, resources, view.spaceId, visitor.personaId, dark ? "sound" : "sight")
+    !recognisesVisitorsAt(
+      state,
+      resources,
+      view.spaceId,
+      visitor.personaId,
+      dark ? "sound" : "sight",
+    )
   )
     return [];
   return presentVisitors(client, authorization, visitor, sight.beside);

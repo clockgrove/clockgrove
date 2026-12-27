@@ -6,28 +6,18 @@ import {
 } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import {
-  type VisitorMap,
-  type VisitorObserver,
-  visitorItem,
-  visitorItemById,
-} from "@clockgrove/kernel";
+import type { visitorItem } from "@clockgrove/kernel";
 
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */
-export function describeHandling(
+export async function describeHandling(
   event: StoredEvent,
   actor: WorldPersonaId,
   here: SpaceId,
   state: WorldState,
-  map: VisitorMap,
-  observer: VisitorObserver | undefined,
+  shown: (id: string) => Promise<ReturnType<typeof visitorItem>>,
   person: (id: string) => { name: string },
   lightChanged: boolean,
 ) {
-  const shown = (id: string) => {
-    const item = visitorItemById(map, id);
-    return item && visitorItem(map, observer, item, true);
-  };
   const who = person(actor).name;
   if (event.type === VISITOR_SENSE) {
     const fact = decodeVisitorSense(event);
@@ -36,7 +26,7 @@ export function describeHandling(
       !state.entities.some((e) => e.objectId === fact.objectId && e.spaceId === here)
     )
       return;
-    const thing = shown(fact.objectId);
+    const thing = await shown(fact.objectId);
     return {
       text: `${who} ${fact.burning ? "lights" : "puts out"} ${thing?.name ?? "something"}.`,
       targetId: thing?.id,
@@ -50,7 +40,7 @@ export function describeHandling(
     return { text: `${who} carries a light ${here === spaceId ? "away" : "in"}.` };
   }
   if (spaceId !== here) return;
-  const thing = shown(action.objectId);
+  const thing = await shown(action.objectId);
   const what = thing?.name ?? "something";
   const targetId = thing?.id;
   switch (action.kind) {
@@ -60,17 +50,18 @@ export function describeHandling(
       return { text: `${who} drops ${what}.`, targetId };
     case "placeInContainer":
       return {
-        text: `${who} puts ${what} in ${shown(action.containerId)?.name ?? "something"}.`,
+        text: `${who} puts ${what} in ${(await shown(action.containerId))?.name ?? "something"}.`,
         targetId,
       };
     case "removeFromContainer":
       return {
-        text: `${who} takes ${what} from ${shown(action.containerId)?.name ?? "something"}.`,
+        text: `${who} takes ${what} from ${(await shown(action.containerId))?.name ?? "something"}.`,
         targetId,
       };
     case "give": {
       const to = action.recipient;
-      const name = to.kind === "persona" ? person(to.personaId).name : shown(to.objectId)?.name;
+      const name =
+        to.kind === "persona" ? person(to.personaId).name : (await shown(to.objectId))?.name;
       return { text: `${who} gives ${what} to ${name ?? "someone"}.`, targetId };
     }
   }

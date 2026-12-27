@@ -556,10 +556,19 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const look = await lookAt(token, scope);
       if (outcome.status === "refused" && typeof outcome.reason === "string") {
         const action = message(payload?.action);
-        const changedThing =
-          action?.objectId ?? action?.target ?? payload?.targetId ?? payload?.objectId;
-        if (typeof changedThing === "string") {
-          const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { changedThing });
+        const changedThings = [
+          action?.objectId,
+          action?.target,
+          action?.containerId,
+          payload?.targetId,
+          payload?.toolId,
+          payload?.objectId,
+        ].filter((id): id is string => typeof id === "string" && !!id);
+        if (changedThings.length) {
+          // The refusal and the look stand even when its explanation cannot be read.
+          const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
+            changedThings,
+          }).catch(() => ({ change: undefined }));
           if (typeof change === "string")
             outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
         }
