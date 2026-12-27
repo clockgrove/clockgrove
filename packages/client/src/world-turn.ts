@@ -210,16 +210,6 @@ export const decodeWorldTurnRecord = fields(
   {
     place: fields({ id: string, name: string, description: string }),
     things: list(fields({ id: string, name: string })),
-    light: decodePrivateGameLight,
-    load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
-    self: lenient({ wetness: integer, warm: flag, cold: flag }),
-    elements: list(
-      lenient({
-        id: string,
-        heat: choice("frozen", "cold", "warm", "hot", "burning", "charred"),
-        wetness: choice("dry", "damp", "soaked"),
-      }),
-    ),
     /** The handles of what the visitor carries, one for each thing. */
     carried: list(string),
     heard: list(decodeHeardSound),

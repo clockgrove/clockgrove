@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 0.2
 // test-claim: A living look and the desk share only perceived placements, light and contact.
+import "../src/world-commands.js";
 import { emptyVisitorSenses } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { decodePrivateGameAnswer, decodeWorldLook } from "../../../packages/client/src/index.js";
