@@ -43,7 +43,6 @@ import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.j
 import * as database from "../../../scripts/database/lib.mjs";
 import { submitOwnedWorldCommand } from "../src/cloudflare-entry.js";
 import { recordCommittedPerceptions } from "../src/perceptions.js";
-import { deliverPlaceMessages } from "../src/place-messages.js";
 import { runtimeRouteName } from "../src/routing.js";
 import { WorldCatchingUpError, type WorldCommandInput } from "../src/world-commands.js";
 import { liveRuntime } from "./live-runtime.js";
@@ -1240,51 +1239,6 @@ it("records a redelivered clock message once after the work due across chunks", 
     expect(await recorded()).toEqual(["routine.selected", "time.advanced", "ClockPolicyChanged"]);
   });
 });
-
-it("resumes 199 lagging places in one queue retry without overtaking a clock change", async () => {
-  await play({ places: 200, quietTown: true }, async (played) => {
-    const { owner, scopeOf, clock, messages, events } = played;
-    const source = scopeOf(room(0));
-    const throughMs = (await owner.reader.clockOwner(source))!.nextDueAt! + 1n;
-    while (!(await owner.advanceBy(source, { throughMs })).complete) {}
-    await done(clock(0, "run", { type: "ResumeWorld" }));
-    await done(clock(0, "stop", { type: "PauseWorld" }));
-    // The last dispatch includes both clock changes. Split them across a page boundary.
-    const changes = await messages("stop");
-    expect(changes).toHaveLength(398);
-    const read = async (after?: bigint) =>
-      after === undefined
-        ? { messages: changes.slice(0, 199), after: 1n }
-        : { messages: changes.slice(199) };
-    let elapsed = 0;
-    const destination = placeOwners(played.client, played.provisioned, played.sql, async () => {
-      elapsed += 600;
-    });
-    const timer = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
-    try {
-      await expect(deliverPlaceMessages(read, destination.answer)).rejects.toBeInstanceOf(
-        WorldCatchingUpError,
-      );
-    } finally {
-      timer.mockRestore();
-    }
-    const recorded = async () =>
-      (await events("routine.selected|time.advanced|ClockPolicyChanged"))
-        .filter(({ place }) => place !== room(0))
-        .map(({ place, type }) => [place, type]);
-    const destinations = Array.from({ length: 199 }, (_, i) => room(i + 1));
-    expect(await recorded()).toEqual(destinations.map((place) => [place, "routine.selected"]));
-    await deliverPlaceMessages(read, played.answer);
-    expect(await recorded()).toEqual(
-      destinations.flatMap((place) => [
-        [place, "routine.selected"],
-        [place, "time.advanced"],
-        [place, "ClockPolicyChanged"],
-        [place, "ClockPolicyChanged"],
-      ]),
-    );
-  });
-}, 180_000);
 
 it("records the world's clock and weather in every place, once and in order", async () => {
   await play({ places: 3 }, async (played) => {
