@@ -44,13 +44,13 @@ it("shows work and its results, leaving listeners only the sound and direction",
  await play({kind:"mend",...tools,materialId:axe});
  await play(hit);
  const broken=await play(hit);
- expect(broken).toContain("Desk breaks. board comes out. board comes out. splinters comes out.");
+ expect(broken,JSON.stringify(broken)).toContain("Desk breaks. Pieces: board, board, splinters.");
  await play({kind:"brace",objectId:hammer,exit:"north"});
  expect(await look(witness)).toEqual(expect.arrayContaining([
  `${who} unfastens the way north with Hammer.`,`${who} fastens the way north with Hammer.`,
  `${who} tries to force the way north, but it holds.`,`${who} forces open the way north with Hammer.`,
  `${who} strikes Desk with Hammer. Desk cracks.`,`${who} mends Desk with Hammer, using up Axe.`,
- "Desk breaks. board comes out. board comes out. splinters comes out.",`${who} braces the way north with Hammer.`]));
+ "Desk breaks. Pieces: board, board, splinters.",`${who} braces the way north with Hammer.`]));
  const distant=await look(away);
  expect(distant).toContain("You hear a sharp blow from the way “south”.");
  expect(JSON.stringify(distant)).not.toMatch(/Hammer|Desk|Axe/);
@@ -79,10 +79,10 @@ it("remembers what spilled in sight and names the presenter",async({onTestFinish
  expect(seen).toEqual(expect.arrayContaining([`${who} plays a recording: Fog.`,`${who} shows a photograph: A gull.`,`${who} puts something in Chest.`]));
  await act({kind:"carry",act:"pickup",thingId:hammer});
  for(let i=0;i<2;i++)await act({kind:"hit",toolId:hammer,targetId:chest});
- expect((await look(b.token)).perceived).toContain("Chest breaks. board comes out. board comes out. splinters comes out. Axe comes out.");
+ const spill=(await look(b.token)).perceived;expect(spill,JSON.stringify(spill)).toContain("Chest breaks. Pieces: board, board, splinters. Axe comes out.");
  await call("shared_go",{token:c.token,exit:"south"});
- expect(JSON.stringify((await look(b.token)).things)).toContain("visitor-object-9");
- expect(JSON.stringify((await look(c.token)).things)).not.toContain("visitor-object-9");
+ expect(JSON.stringify((await look(b.token)).look.things)).toContain("visitor-object-9");
+ expect(JSON.stringify((await look(c.token)).look.things)).not.toContain("visitor-object-9");
 });
 
 it("names the bearer who releases a load or leaves",async({onTestFinished})=>{

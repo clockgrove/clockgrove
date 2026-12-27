@@ -99,7 +99,7 @@ it("reads a guest's speech past the scene feed's replay window", async () => {
     const strike = (targetId: string) => ({ toolId: "beacon.hammer", targetId, use: "strike" });
     await submit("theirs", strike("beacon.glass"), 0n, alice, "visitor.use");
     const { items, perceived } = await readGuest();
-    expect(perceived).toEqual(["You hear a sound."]);
+    expect(perceived).toEqual(["You hear a crash here."]);
     expect(items).toMatchObject([{ category: "sound", eventIds: ["theirs:event:0"] }]);
     const own = await submit("own", strike("beacon.desk"), 1n, identity, "visitor.use");
     expect(own.events).toHaveLength(1);

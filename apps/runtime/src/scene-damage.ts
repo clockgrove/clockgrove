@@ -39,10 +39,10 @@ export async function visibleDamage(record:readonly unknown[]|undefined, here:st
 export async function visibleUse(payload:unknown,here:string,who:string,shown:Shown,person:(id:string)=>{name:string}){
   const {spaceId,targetId,toolId,materialId,use,kind,notice,condition,toolCondition,damage}=payload as Use;
   if(spaceId!==here || !use || notice) return;
-  const target=kind==="strike"? person(targetId):await shown(targetId);
+  const target=kind==="strike"? undefined:await shown(targetId);
   const tool=toolId && await shown(toolId);
   const material=materialId && await shown(materialId);
-  const what=target?.name??"something";
+  const what=kind==="strike"?person(targetId).name:target?.name??"something";
   const withTool=toolId?` with ${tool?tool.name:"something"}`:"";
   const using=materialId?`, using up ${material?material.name:"something"}`:"";
   let text=`${who} ${actions[use]} ${what}${withTool}${using}.`;
@@ -50,23 +50,34 @@ export async function visibleUse(payload:unknown,here:string,who:string,shown:Sh
   else if(condition?.mark && (use==="strike"||use==="pry")) text+=" It bears a mark.";
   if(toolCondition?.broken) text+=` ${tool?tool.name:"The tool"} breaks.`;
   text+=await visibleDamage(damage,here,shown);
-  return {text,targetId:target && "id" in target ? target.id : undefined,related:tool?tool.id:undefined};
+  return {text,targetId:target?.id,related:tool?tool.id:undefined};
 }
 
-export async function visibleNotice(notice:Pick<DamageNotice,"change"|"spilled">, shown:Shown){
+interface Notice {
+  change:{ objectId:string; to:string; on?:string; pieces?:readonly string[] };
+  spilled?:readonly string[];
+}
+
+export async function visibleNotice(notice:Notice, shown:Shown){
   const {change,spilled}=notice;
   const name=(await shown(change.objectId))?.name??"Something";
   const on=change.on && await shown(change.on);
   if(change.to==="fallen") return `${name} falls${on?` onto ${on.name}`:""}.`;
   let text=`${name} breaks.`;
-  for(const id of [...(change.pieces??[]),...(spilled??[])]){
+  const parts=[];
+  for(const id of change.pieces??[]){
+    const item=await shown(id);
+    if(item) parts.push(item.name);
+  }
+  if(parts.length) text+=" Pieces: "+parts.join(", ")+".";
+  for(const id of spilled??[]){
     const item=await shown(id);
     if(item) text+=` ${item.name} comes out.`;
   }
   return text;
 }
 
-export function soundOfUse(payload:unknown,notice:Pick<DamageNotice,"change">|undefined){
+export function soundOfUse(payload:unknown,notice:Notice|undefined){
   if(notice) return notice.change.to==="fallen"?"a heavy thud":"a crash";
   const {use,condition}=payload as Use;
   if(condition?.broken) return "a crash";

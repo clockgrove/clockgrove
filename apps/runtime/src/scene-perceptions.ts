@@ -2340,7 +2340,6 @@ export async function readScenePerceptions(
       });
       continue;
     }
-    if (!policy) continue;
     if (!kernelEvent || kernelEvent.type === "structure.damaged") {
       const damage = kernelEvent?.payload;
       const act =
@@ -2378,6 +2377,14 @@ export async function readScenePerceptions(
       const candidates = sides.flatMap(({ state, room, lit }) =>
         (["sight", "sound"] as const).flatMap((modality) => {
           if (modality === "sight" ? !(sight && lit && room===spaceId) : !hearing) return [];
+          if(!policy){
+            if(!visitors || event.type!==VISITOR_USE || !actingPersona) return [];
+            const local=room===spaceId;
+            if(!local && !hearsBeyond(state,visitors,policy,anchor,room,actingPersona,VISITOR_SOUNDS.noise.carries)) return [];
+            return [{room, modality,detailLevel:local?"full" as const:"reduced" as const,
+              simulationTime:event.simulationTime,resolverVersion:"visitor-handling@1",
+              reasonCode:local?"space-contents":"nearby-peer"}];
+          }
           const result = resolveAnchoredPerception(
             state,
             { eventId, commandId, targetId, spaceId: room, modality },
@@ -2412,6 +2419,7 @@ export async function readScenePerceptions(
       });
       continue;
     }
+    if(!policy) continue;
     const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
     let sensed = resolveAnchoredPerception(at, source, policy, anchor, visitor);
     const effects: string[] = [];

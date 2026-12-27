@@ -296,7 +296,7 @@ export function decideFastening(
       : {};
     return {
       ok: true,
-      change: { ...change, ...(door && {exit:target}), ...(toolId && {toolId}) },
+      change: { ...change, ...(door && {exit:target}), ...(toolId && {toolId}) } as FasteningChange,
       // Without a latch change the act would otherwise leave no record of which thing held.
       ...(id && !change.latch && { targetId: id }),
       outcome: result.ok ? "forced" : "held",

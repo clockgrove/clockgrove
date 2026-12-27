@@ -157,7 +157,7 @@ it("plays a found recording in reach and in light, and every visitor in the room
       targetId: "beacon.chest",
       media: { kind: "recording", text: transcript, assetId: "beacon.tape-01" },
     };
-    expect(heard).toMatchObject([[perception], [perception], []]);
+    expect(heard).toMatchObject([[perception], [{...perception,description:`A visitor plays a recording: ${transcript}`}], []]);
 
     // Something that holds no media is an ordinary refusal, recorded like any visitor denial.
     expect(await play("not-media", "beacon.hammer")).toMatchObject({

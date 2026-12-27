@@ -252,7 +252,7 @@ it("gives a brought thing's words, quoted, to each visitor in the room and to no
       targetId: sign.objectId,
       media: { kind: "photograph", text: SIGN },
     };
-    expect(await sign.seen()).toMatchObject([[frame], [frame], []]);
+    expect(await sign.seen()).toMatchObject([[frame], [{...frame,description:`A visitor shows a photograph: “${SIGN}”`}], []]);
     expect(await holding(sql, [SIGN])).toBe("");
 
     // The database gives the words only to a caller who was in the room when it was shown: Bob, a
@@ -356,12 +356,13 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const play = { token: a.token, target: thingId, key: "show-1" };
   const shown = await call("shared_play", play);
   const text = `A photograph shows: “${SIGN}”`;
+  const by=(id:string)=>`Guest ${id.slice(14,20)} shows a photograph: “${SIGN}”`;
   expect(shown.value.outcome).toMatchObject({ status: "committed" });
   expect(shown.value.perceived).toEqual([text]);
   expect(shown.value.items).toEqual([
     { category: "brought", text, eventIds: [expect.any(String)] },
   ]);
-  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(text);
+  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(by(a.personaId));
 
   // The kept answer is in the games' own store: it holds the events, never the words.
   const [directory] = await readdir(open.state);
@@ -371,11 +372,11 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   expect(kept!.answer).not.toContain("PLANTED-SIGN");
   expect((await call("shared_play", play)).value).toEqual(shown.value);
 
-  // The guest reads the pack's photograph and the brought one, captioned alike, in one answer.
+  // The guest reads the pack's photograph and the brought one, each attributed, in one answer.
   await call("shared_play", { token: b.token, target: "beacon.desk", key: "desk" });
   const again = { token: a.token, target: thingId, key: "show-2" };
   const both = await call("shared_play", again);
-  expect(both.value.perceived).toEqual([text, text]);
+  expect(both.value.perceived).toEqual([by(b.personaId), text]);
   expect(both.value.items).toMatchObject([{ category: "media" }, { category: "brought" }]);
 
   await items.settle(sender, scope, receipt, "erased");
@@ -392,7 +393,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   expect((await call("shared_play", again)).value).toEqual({
     ...both.value,
     media: closed,
-    perceived: [text, gone],
+    perceived: [by(b.personaId), gone],
     items: [both.value.items[0], { ...both.value.items[1], text: gone }],
   });
   const opened = await call("shared_open", {
