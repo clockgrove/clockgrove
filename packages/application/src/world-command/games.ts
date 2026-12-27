@@ -312,7 +312,9 @@ export function withGames(
       from,
       ...(actor && {
         actor,
-        act: isVisitorCommand(type) ? visitorActKind(type, payload) : "world",
+        ...(isVisitorCommand(type) && {
+          cause: { act: visitorActKind(type, payload), commandId: request.command.commandId },
+        }),
       }),
       ...(arrived !== undefined && {
         arrived: {

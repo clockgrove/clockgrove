@@ -21,6 +21,7 @@ export interface VisitorReceipt {
     gameId: string;
     at: string;
     act: string;
+    commandId?: CommandId;
     says: string;
     worth: number;
   }[];
@@ -239,6 +240,9 @@ function playReport(value: Readonly<Record<string, unknown>>): VisitorPlayReport
         const change = record(item, "change");
         return {
           act: string(change.act, "act"),
+          ...(change.commandId !== undefined && {
+            commandId: decodeOpaqueId(change.commandId, "CommandId"),
+          }),
           elapsedMs: decimal(change.elapsedMs, "elapsedMs"),
         };
       }),
@@ -283,6 +287,9 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
         return {
           gameId: string(change.gameId, "gameId"),
           act: string(change.act, "act"),
+          ...(change.commandId !== undefined && {
+            commandId: decodeOpaqueId(change.commandId, "CommandId"),
+          }),
           says: string(change.says, "says"),
           at: decimal(change.at, "at"),
           worth: change.worth,

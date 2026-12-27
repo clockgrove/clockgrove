@@ -109,7 +109,7 @@ type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | un
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
   readonly actor?: GamePerson;
-  readonly act?: string;
+  readonly cause?: { readonly act: string; readonly commandId: string };
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -436,7 +436,7 @@ export function settleGames(
   declared: readonly GameDeclaration[],
   before: GamesState | undefined,
   world: GameWorld,
-  { from, arrived, happened, mayStop, actor, act }: GameHappenings,
+  { from, arrived, happened, mayStop, actor, cause }: GameHappenings,
   tableOf: FindTable,
 ): { readonly games: GamesState | undefined; readonly facts: readonly GameFact[] } {
   const facts: GameFact[] = [];
@@ -450,7 +450,7 @@ export function settleGames(
   const credit = (player: GamePerson, says: string) => ({
     says,
     at: world.time.toString(),
-    act: actor && samePerson(player, actor) && act ? act : "world",
+    ...(actor && samePerson(player, actor) && cause ? cause : { act: "world" }),
   });
   const end = (
     game: GameDeclaration,
@@ -480,10 +480,11 @@ export function settleGames(
             worth: points,
             credit: credit(player, says),
           });
-    const players = open.players.map((player) => ({
+    const final = points ? games!.open.find((one) => one.gameId === open.gameId)! : open;
+    const players = final.players.map((player) => ({
       ...personOf(player),
       ...(player.sideId && { sideId: player.sideId }),
-      score: player.score + (named(player) ? points : 0),
+      score: player.score,
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
     // An act can both finish a turn and win, or settle a round and win. Nobody is up in a game that ended.

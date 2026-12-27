@@ -93,12 +93,15 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   );
   const move = () => ask("play_act", { token, action: { kind: "go", exit: "north" } });
   const answer = await move();
+  const commandId = answer.outcome.scoreChanges[0].commandId;
+  expect(commandId).toEqual(expect.any(String));
   const changes = [
     { worth: 3, says: "You reached the lookout." },
     { worth: -1, says: "You paid the stair toll." },
-  ].map((change) => ({ ...change, act: "move", at: expect.stringMatching(/^\d+$/u) }));
+  ].map((change) => ({ ...change, act: "move", commandId, at: expect.stringMatching(/^\d+$/u) }));
   const bonus = {
     gameId: "game-2",
+    commandId,
     act: "move",
     worth: 4,
     says: "First up!",
@@ -114,7 +117,7 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   expect((await ask("play_why", { token, gameId: "game-2" })).score).toEqual({
     name: "Finish",
     yours: 4,
-    changes: [{ act: "move", worth: 4, says: "First up!", at: bonus.at }],
+    changes: [{ act: "move", commandId, worth: 4, says: "First up!", at: bonus.at }],
   });
   const score = { ...zero, yours: 2, shared: 2, rank: "Scout", changes };
   expect((await view()).score).toEqual(score);
@@ -134,6 +137,11 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
     expect.objectContaining({ worth: -4, says: "First up!" }),
   );
   expect(await why()).toEqual(zero);
-  await move();
-  expect(await why()).toEqual(score);
+  const again = await move();
+  const second = again.outcome.scoreChanges[0].commandId;
+  expect(second).not.toBe(commandId);
+  expect(await why()).toEqual({
+    ...score,
+    changes: changes.map((change) => ({ ...change, commandId: second })),
+  });
 });

@@ -128,9 +128,11 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     }
     const kept = keptThroughUndo(act.policy.games, state.games, back.facts);
     const { acts, players, engine, returned } = back;
-    const otherKept = back.places.flatMap((place) =>
-      keptThroughUndo(act.policy.games, place.restoredGames, place.facts ?? []),
-    );
+    const elsewhere = back.places.map((place) => {
+      const facts = place.facts ?? [];
+      return { facts, kept: keptThroughUndo(act.policy.games, place.restoredGames, facts) };
+    });
+    const otherKept = elsewhere.flatMap((place) => place.kept);
     const reversed = (facts: readonly unknown[], stays: typeof kept) =>
       facts.flatMap((value) => {
         const point = gameFactOf(value);
@@ -148,6 +150,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
           {
             gameId: point.gameId,
             act: "undo",
+            commandId: act.commandId,
             at: state.simulationTime.toString(),
             worth: -point.worth,
             says: point.credit?.says ?? point.points,
@@ -156,7 +159,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       });
     const scoreChanges = [
       ...reversed(back.facts, kept),
-      ...back.places.flatMap((place) => reversed(place.facts ?? [], otherKept)),
+      ...elsewhere.flatMap((place) => reversed(place.facts, place.kept)),
     ];
     const retained = new Set(
       act.behavior.policy.stances?.subjects

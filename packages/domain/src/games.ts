@@ -86,7 +86,12 @@ const keptKey = (one: KeptGamePoints) => JSON.stringify([one.game, personKey(one
 
 export interface GameSeat extends GamePerson {}
 
-const credit = z.strictObject({ at: z.string().regex(/^[0-9]+$/u), act: id, says: id });
+const credit = z.strictObject({
+  at: z.string().regex(/^[0-9]+$/u),
+  act: id,
+  commandId: id.optional(),
+  says: id,
+});
 const change = credit.extend({ worth: z.number().int() });
 const changes = z
   .array(change)
