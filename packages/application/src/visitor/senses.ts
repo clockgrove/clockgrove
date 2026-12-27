@@ -220,8 +220,8 @@ function settle(input: Settlement | PhysicalSettlement) {
       policy,
       commandId,
       rooms,
-      new Set(burningSpaces(before, input.senses)),
-      new Set(burningSpaces(after, senses)),
+      new Set(burningSpaces(before, input.senses,policy)),
+      new Set(burningSpaces(after, senses,policy)),
       { before, after, ...residentListeners(input, after, resident) },
     )) {
       const { exit, distanceM } =

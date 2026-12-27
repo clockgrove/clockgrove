@@ -26,7 +26,7 @@ const go=async(token:string)=>{
  return value.token??token;
 };
 const token=await go(b.token);
-expect((await call("shared_look",{token})).value.look?.place.id).toBe("beacon.tower");
+expect((await call("shared_look",{token})).value.place?.id).toBe("beacon.tower");
 await call("shared_carry",{token:a.token,act:"pickup",thingId:hammer});
 await call("play_act",{token:a.token,action:{kind:"light",target:hammer}});
 await go(a.token);

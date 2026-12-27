@@ -131,7 +131,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
             sounds: audibleStandingSounds(
               policy,
               spaceId,
-              new Set(burningSpaces(state, senses)),
+              new Set(burningSpaces(state, senses,policy)),
               state,
             ),
           },

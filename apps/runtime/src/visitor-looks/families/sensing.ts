@@ -60,7 +60,7 @@ function heardIn(
   senses: VisitorSenses,
   changes: readonly VisitorHeard[],
 ) {
-  const heard = heardStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses)), state);
+  const heard = heardStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses,policy)), state);
   const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
   return {
     sounds: heard.map(({ text }) => text),
