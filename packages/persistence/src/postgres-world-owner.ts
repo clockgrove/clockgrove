@@ -263,6 +263,7 @@ export class PostgreSqlWorldOwnerReader {
     through: bigint,
   ) {
     // The next player command may start at the same instant the wait ended.
+    // A clock command can emit events attributed to a player acting on standing orders.
     const points = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
         `SELECT e.payload -> 'fact' AS fact
@@ -274,7 +275,11 @@ export class PostgreSqlWorldOwnerReader {
                 AND later.partition_sequence > asked.partition_sequence
                 AND later.command_id <> asked.command_id
                 AND (later.simulation_time > $6 OR
-                     (later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId'))
+                     EXISTS (
+                       SELECT 1 FROM clockgrove.command_receipts receipt
+                        WHERE receipt.tenant_id = later.tenant_id AND receipt.command_id = later.command_id
+                          AND receipt.attribution ? 'worldMembershipId' AND receipt.attribution ? 'personaId'
+                     ))
               ORDER BY later.partition_sequence LIMIT 1
            ) AS boundary ON true
            JOIN clockgrove.journal_events e
