@@ -1249,12 +1249,11 @@ it("resumes 199 lagging places in one queue retry without overtaking a clock cha
     while (!(await owner.advanceBy(source, { throughMs })).complete) {}
     await done(clock(0, "run", { type: "ResumeWorld" }));
     await done(clock(0, "stop", { type: "PauseWorld" }));
-    const run = (await messages("run")).filter(({ message }) => message.kind === "clock");
-    const stop = (await messages("stop")).filter(({ message }) => message.kind === "clock");
-    expect(run).toHaveLength(199);
-    expect(stop).toHaveLength(199);
+    // The last dispatch includes both clock changes. Split them across a page boundary.
+    const changes = await messages("stop");
+    expect(changes).toHaveLength(398);
     const read = async (after?: bigint) =>
-      after === undefined ? { messages: run, after: 1n } : { messages: stop };
+      after === undefined ? { messages: changes.slice(0, 199), after: 1n } : { messages: changes.slice(199) };
     let elapsed = 0;
     const destination = placeOwners(played.client, played.provisioned, played.sql, async () => {
       elapsed += 600;
