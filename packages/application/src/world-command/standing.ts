@@ -3,6 +3,7 @@ import {
   borneBy,
   type PersonEventData,
   personaHolder,
+  SPATIAL_MAX_TIME,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -22,7 +23,7 @@ import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
 import { actFor, attributedTo, withActs } from "./acting.js";
 import { appendControl } from "./record.js";
-import { jobOf, nextJob, pressing } from "./standing-work.js";
+import { jobOf, nextJob, pressing, spentSupply } from "./standing-work.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 function semantic(event: JournalEventDraft) {
@@ -120,7 +121,7 @@ export function withStanding(
       body.standing.cause !== original.standing?.cause
     )
       continue;
-    const { cause, instruction } = body.standing;
+    const { cause, instruction, due: deadline } = body.standing;
     const { principalId, worldMembershipId, personaId, spaceId } = body;
     const key = visitorKey(body);
     const roles = locked.visitorRoles[key];
@@ -179,9 +180,9 @@ export function withStanding(
       if (need) return { ended: need };
       if (instruction.until !== undefined && time >= BigInt(instruction.until))
         return { ended: "The time you set for work has come." };
-      if (!job || !body.standing || !("due" in body.standing) || !body.standing.due)
-        return { ended: "You cannot do that work here." };
-      if (time < BigInt(body.standing.due)) return;
+      if (!job || deadline === undefined) return { ended: "You cannot do that work here." };
+      if (time < BigInt(deadline)) return;
+      if (time === SPATIAL_MAX_TIME) return { ended: "No more time remains." };
       const busy = locked.clockPolicy?.shared?.busy.find((item) => item.personaId === personaId);
       if (busy && busy.until > time - job.takes)
         return { ended: "You were busy doing something else." };
@@ -236,6 +237,7 @@ export function withStanding(
         {},
         events.length,
       );
+    let completed = false;
     const act = (): WorldCommandAppend => {
       if ("ended" in response && response.ended !== undefined) return end(response.ended);
       if (!roles || borneBy(after.state, personaHolder(personaId), spaceId))
@@ -257,6 +259,7 @@ export function withStanding(
           return end(answer.refusal.reason);
         return end("You cannot do that now.");
       }
+      completed = true;
       return result;
     };
     const collect = (result: WorldCommandAppend) => {
@@ -283,19 +286,14 @@ export function withStanding(
     };
     const result = act();
     collect(result);
-    if (
-      instruction.kind === "work" &&
-      job &&
-      "takes" in response &&
-      result.events.some((event) => event.type !== "visitor.standing")
-    ) {
+    if (completed && instruction.kind === "work" && job) {
       const count = instruction.count;
-      const done = count === 1;
+      const stop = count === 1 ? "You finished the work you asked for." : spentSupply(result);
       const next = count === undefined ? instruction : { ...instruction, count: count - 1 };
       const due = nextJob(next, time, job.takes);
       collect(
-        done || BigInt(due) <= time
-          ? end(done ? "You finished the work you asked for." : "No more time remains.")
+        stop || BigInt(due) <= time
+          ? end(stop ?? "No more time remains.")
           : appendControl(
               attributed,
               { ...locked, document: after },

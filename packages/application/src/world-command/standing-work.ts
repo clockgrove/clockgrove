@@ -1,4 +1,5 @@
 import {
+  findEntity,
   SPATIAL_MAX_TIME,
   type StandingInstruction,
   type VisitorBody,
@@ -6,9 +7,10 @@ import {
 } from "@clockgrove/domain";
 import { VISITOR_ACT_KINDS, visitorActLength } from "@clockgrove/kernel";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
 import { ownDuration, visitorActKind } from "./play-time.js";
-import type { LockedPartitionState } from "./types.js";
+import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 type Job = Extract<StandingInstruction, { kind: "work" }>;
 type Worker = Pick<VisitorBody, "personaId"> & {
@@ -71,5 +73,30 @@ export function pressing(body: VisitorBody, { policy }: WorldBehaviorPack) {
     return "Your health needs urgent attention.";
   if (needs.thirst >= policy.wellbeing.urgentThirst) return "You are too thirsty to keep working.";
   if (needs.hunger >= policy.wellbeing.urgentHunger) return "You are too hungry to keep working.";
+  return;
+}
+
+/** Only inspect supplies the visitor actually drew from, as their own fact
+ * records them. Stop on the last measure even if the source refills later. */
+export function spentSupply(result: WorldCommandAppend) {
+  if (!result.after) return;
+  for (const event of result.events) {
+    if (event.type !== "visitor.commons" || !isRecord(event.payload)) continue;
+    const { fact } = event.payload;
+    if (!isRecord(fact)) continue;
+    const source =
+      fact.action === "plot-harvest"
+        ? fact.plantId
+        : fact.action === "plot-water" || fact.action === "plot-fill"
+          ? fact.fromObjectId
+          : undefined;
+    if (
+      typeof source === "string" &&
+      findEntity(result.after.state.entities, source)?.resource?.quantity === 0
+    )
+      return fact.action === "plot-harvest"
+        ? "There is nothing left to harvest."
+        : "There is no water left.";
+  }
   return;
 }

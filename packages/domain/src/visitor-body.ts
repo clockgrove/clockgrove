@@ -81,6 +81,9 @@ const standingTime = z
   .regex(/^(0|[1-9][0-9]{0,18})$/)
   .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString());
 
+// Visitor families decode their own operands. Keep their recursive JSON type
+// out of the world event path types.
+const operand: z.ZodType<unknown> = z.json();
 export const standingInstruction = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("lift"),
@@ -96,7 +99,7 @@ export const standingInstruction = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("work"),
     type: z.string().regex(/^visitor\.[a-z-]+$/),
-    payload: z.record(z.string(), z.json() as z.ZodType<unknown>),
+    payload: z.record(z.string(), operand),
     count: z.number().int().positive().optional(),
     until: standingTime.optional(),
   }),
@@ -105,12 +108,14 @@ export const standingInstruction = z.discriminatedUnion("kind", [
 ]);
 export type StandingInstruction = z.infer<typeof standingInstruction>;
 export const standingAct = z.union([
-  z.strictObject({
-    cause: id,
-    instruction: standingInstruction,
-    due: standingTime.optional(),
-    leader: id.optional(),
-  }),
+  z
+    .strictObject({
+      cause: id,
+      instruction: standingInstruction,
+      due: standingTime.optional(),
+      leader: id.optional(),
+    })
+    .refine((act) => (act.instruction.kind === "work") === (act.due !== undefined)),
   z.strictObject({ cause: id, ended: id, by: id }),
 ]);
 export type StandingAct = z.infer<typeof standingAct>;
