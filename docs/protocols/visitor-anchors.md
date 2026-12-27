@@ -558,11 +558,19 @@ persona and room and, for a sound from another room, the `exit` it was heard thr
 while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
+After the visitor hearings, each changed sound leaves a private `visitor.hearing`
+in each reached room with active declared listeners. Sound occlusion, inattention
+to sound and denied access exclude a listener before recording. The standing
+sound supplies the reach. The record holds the listeners’ ids, their room,
+whether the sound was distant and the words they heard, including the direction
+when known. It has no visitor identity or act. Only the visitor variant goes to
+the player feed. Replay uses the recorded audience and words.
+
 Both private types are `operator_evidence` and unavailable to actor subscriptions.
 The world's state holds what each says was found, lit or put out, and `sensesOf` gives
 one visitor their own crossings and discoveries with the flames everyone shares. A server
 that folds a public record reads the finds beside it and never sends them on. Hearings
-stay journal evidence, which `decodeVisitorHearing` checks by its payload hash.
+stay journal evidence. `decodeVisitorHearing` verifies the visitor variant by payload hash.
 Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in

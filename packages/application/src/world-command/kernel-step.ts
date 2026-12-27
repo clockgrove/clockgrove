@@ -14,6 +14,7 @@ import {
   describeOwnershipRefusal,
   describeTendingRefusal,
   type LearnedCognition,
+  observerCandidates,
   packOfPlace,
   type WorldBehaviorPack,
   type WorldState,
@@ -682,12 +683,17 @@ export function runKernel(
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
   const sensory =
-    placementPolicy?.standingSounds?.length && events.length && locked.visitorListeners?.length
+    placementPolicy?.standingSounds?.length &&
+    events.length &&
+    (locked.visitorListeners?.length || perception?.policy.actors.length)
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
           senses: locked.visitorSenses ?? emptyVisitorSenses,
-          listeners: locked.visitorListeners,
+          listeners: locked.visitorListeners ?? [],
+          ...(perception && { perceivers: perception.policy }),
+          occupants: (room) =>
+            world ? world.occupants(room) : observerCandidates(result.state.entities, { room }),
           commandId: command.commandId,
           firstEventIndex: events.length,
           principalId: request.authorization.principalId,
@@ -815,7 +821,7 @@ export function runKernel(
               ? result.place
               : locked.document.state,
             after,
-            events,
+            journalEvents,
             command.commandId,
           ),
           ...(world === undefined

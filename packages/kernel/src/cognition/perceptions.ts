@@ -30,6 +30,7 @@ import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
+  passiveSoundListener,
   RESOLVER_VERSION,
   resolveDelivery,
   resolveVisitorSpeechAudience,
@@ -103,12 +104,20 @@ export interface WorldPerceptionPolicy {
 
 const memberships = new WeakMap<readonly string[], ReadonlySet<string>>();
 
+// package-export
 export function declaredActors({ actors }: WorldPerceptionPolicy): ReadonlySet<string> {
   const existing = memberships.get(actors);
   if (existing) return existing;
   const ids = new Set(actors);
   if (Object.isFrozen(actors)) memberships.set(actors, ids);
   return ids;
+}
+
+const soundListeners = new WeakMap<object, (id: string) => boolean>();
+
+// package-export
+export function standingSoundListener({ policy }: WorldPerceptionPolicy) {
+  return soundListeners.get(policy) ?? passiveSoundListener(policy);
 }
 
 /**
@@ -158,7 +167,7 @@ export function perceptionPolicyOf(
   // Installed resources have already passed the pack validator.
   const visitors = installed.find(
     ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
-  )?.value as Pick<VisitorMap, "spaces"> | undefined;
+  )?.value as Pick<VisitorMap, "spaces" | "standingSounds"> | undefined;
   const deeds = installedDeedPolicy(installed);
   const behavior = installed.find(
     ({ value }) =>
@@ -166,6 +175,7 @@ export function perceptionPolicyOf(
   )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
   const actors = Object.freeze([...value.actors] as string[]);
   memberships.set(actors, new Set(actors));
+  if (visitors?.standingSounds?.length) soundListeners.set(policy, passiveSoundListener(policy));
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
@@ -705,6 +715,7 @@ export function perceiveElements(
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 // package-export
 export interface SpeechObserver {
+  readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
   readonly observerId: string;
   readonly modality: "sound" | "sight";
@@ -744,7 +755,7 @@ export function perceiveRecordedSpeech(
     .filter(({ observerId }) => declared.has(observerId))
     .sort((left, right) => compareText(left.observerId, right.observerId));
   const { type = VISITOR_SPEECH_EVENT_TYPE } = source;
-  for (const { observerId, modality, reasonCode, faintlyIn, sound } of observers) {
+  for (const { observerId, modality, reasonCode, faintlyIn, sound, standingSound } of observers) {
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -757,6 +768,7 @@ export function perceiveRecordedSpeech(
         detailLevel: faintlyIn === undefined ? "full" : "reduced",
       },
       modality,
+      ...(standingSound && { standingSound }),
       ...(sound && { sound }),
       resolverVersion:
         type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
@@ -829,6 +841,7 @@ export function cognitionTime(time: bigint): number {
 }
 
 function perceptionDraft(input: {
+  readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
   readonly source: {
     readonly eventId: string;
@@ -861,6 +874,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" &&

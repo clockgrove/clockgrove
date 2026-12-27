@@ -10,6 +10,7 @@ import {
   type RuntimeAuthorizationContext,
   type SequenceRange,
   VISITOR_FACT_TYPES,
+  VISITOR_HEARING,
   VISITOR_HOLDING,
   VISITOR_PERCEIVED_TYPES,
   VISITOR_REPLAYED_TYPES,
@@ -39,6 +40,8 @@ const perceivedTypes = new Set([...physicalTypes, ...VISITOR_PERCEIVED_TYPES]);
  * recovery reads it.
  */
 const evidenceCrosses = (type: string, payload: unknown, recovery: boolean) => {
+  if (type === VISITOR_HEARING)
+    return recovery && typeof payload === "object" && payload !== null && "observers" in payload;
   if (type === VISITOR_HOLDING) return recovery;
   if (type !== VISITOR_SENSE) return false;
   const kind = (payload as { kind?: unknown } | null)?.kind;

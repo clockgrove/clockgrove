@@ -2608,7 +2608,7 @@ export class SpaceDO extends OwnerAdapter {
     branch = false,
   ): Promise<void> {
     if (result.perceptions === undefined || result.outcome === "rejected") return;
-    const first = result.events[0];
+    const first = result.perceptions.hearingRange ?? result.events[0];
     if (first === undefined) return;
     const pass = this.timedPass("perception", first, first.commandId, async () => {
       let recorded = false;

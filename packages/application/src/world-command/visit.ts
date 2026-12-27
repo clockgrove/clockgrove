@@ -28,7 +28,7 @@ import { lostOffers } from "../visitor/lapsing.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
-import { settleVisitorSenses } from "../visitor/senses.js";
+import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
@@ -306,7 +306,10 @@ export function runVisit(
   const run = () => {
     const judged = () => family.run(sent, decided);
     const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
-    return ended && append.outcome === "committed" ? perceived(append) : append;
+    return append.outcome === "committed" &&
+      (ended || (installed.policy.standingSounds?.length && append.events.some(isResidentHearing)))
+      ? perceived(append)
+      : append;
   };
   // A response happens during the triggering step, without advancing the clock again.
   if (standing) return run();

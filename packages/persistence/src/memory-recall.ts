@@ -74,6 +74,10 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
+  if (type === "visitor.hearing") {
+    const line = text(object(object(recall.perception)?.perceived)?.standingSound);
+    return line ? `${indexed}. ${line}` : indexed;
+  }
   if (type === "visitor.commons") {
     // The ending of a game is told in its pack's words, and a piece played by its name; a change of
     // amounts has none.
