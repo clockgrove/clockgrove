@@ -594,6 +594,7 @@ export function decideLiftCarried(
         state,
         { kind: "moved", fromSpaceId: from, spaceId: crossing.spaceId, exit: exit.name },
         by.kind === "character" ? bodyKind(thingIn(state, by.objectId)!) : VISITOR_BODY_KIND,
+        [objectId, ...heldIn(current, by)],
       ),
       fromSpaceId: from,
       spaceId: crossing.spaceId,

@@ -1,11 +1,19 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { type Track, type VisitorBody, type WorldState, walkTracks } from "@clockgrove/domain";
+import {
+  borneBy,
+  personaHolder,
+  type Track,
+  type VisitorBody,
+  type WorldState,
+  walkTracks,
+} from "@clockgrove/domain";
 import {
   type PlaceHalf,
   placeAfter,
   placeBefore,
   type VisitorTransition,
   visitorAudience,
+  visitorInventory,
   visitorWitnesses,
   walkMarks,
 } from "@clockgrove/kernel";
@@ -33,7 +41,10 @@ export function witnessedVisit(
     VisitorAct,
     "policy" | "principalId" | "worldMembershipId" | "personaId" | "perception"
   > &
-    Partial<Pick<VisitorAct, "senses" | "installed">>,
+    Partial<Pick<VisitorAct, "senses" | "installed" | "current">> & {
+      readonly crossingInventory?: readonly string[];
+      readonly sharedPassenger?: boolean;
+    },
   after = state,
 ): WitnessedVisit {
   if (act) {
@@ -54,13 +65,25 @@ export function witnessedVisit(
     };
     const heardArrivals = footsteps(into),
       heardDepartures = footsteps(from);
+    const inventory = () => {
+      if (act.crossingInventory) return act.crossingInventory;
+      const held = visitorInventory(act.current?.possessions ?? [], act.personaId);
+      const lift =
+        transition.kind === "moved" &&
+        transition.crossing === "departs" &&
+        borneBy(state, personaHolder(act.personaId), transition.fromSpaceId);
+      return lift ? [...held, lift.objectId] : held;
+    };
     return {
       ...transition,
       ...(transition.kind === "moved" &&
+        !act.sharedPassenger &&
         walkMarks(
           act.installed?.facts ? { ...act.policy, facts: act.installed.facts } : act.policy,
           state,
           transition,
+          undefined,
+          inventory(),
         )),
       arrivals: into.seen,
       departures: from.seen,

@@ -9,7 +9,16 @@ export function walkMarks(
   state: WorldState,
   move: Extract<VisitorTransition, { kind: "moved" }>,
   body = VISITOR_BODY_KIND,
+  inventory: readonly string[] = [],
 ) {
+  if (
+    policy.carrying &&
+    inventory.some((id) => {
+      const propulsion = visitorFact(policy, id, "propulsion");
+      return propulsion && propulsion !== "pull";
+    })
+  )
+    return {};
   const height = visitorFact(policy, body, "height");
   const tracks: Track[] = [];
   function mark(spaceId: string, direction: Track["direction"], exit?: string) {
