@@ -58,6 +58,7 @@ export function meetResidents(
     id: string,
     type: "character.call" | "character.go" | "social.tell",
     payload: object,
+    cause = step.events[0]!.eventId,
   ) => {
     const { command } = request;
     const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
@@ -67,12 +68,14 @@ export function meetResidents(
         byActor: true,
         command: {
           ...command,
+          schemaVersion: 1,
+          simulationTime: after.state.simulationTime,
           type,
           payload,
           expected: { partitionRevision: state.revision },
           attribution: {
             effectiveActorId: id,
-            immediateCauseId: events.at(-1)!.eventId,
+            immediateCauseId: cause,
             causalRootActionId: command.attribution.causalRootActionId,
           },
         },
@@ -131,7 +134,9 @@ export function meetResidents(
         schemaVersion: 1,
         text: "Please come and help!",
       });
+      const summons = call?.events.find((event) => event.type === "character.called");
       if (
+        summons &&
         call?.perceptions?.perceptions?.some(({ draft }) => {
           if (draft.type !== "PerceptionRecorded" || draft.actorId !== fetchId) return false;
           const { sourceEventType, perceived } = decodePerceptionRecorded(draft.payload);
@@ -141,11 +146,16 @@ export function meetResidents(
           );
         })
       )
-        respond(fetchId, "character.go", {
-          schemaVersion: 1,
-          toSpaceId,
-          reason: "Answering a call for help",
-        });
+        respond(
+          fetchId,
+          "character.go",
+          {
+            schemaVersion: 1,
+            toSpaceId,
+            reason: "Answering a call for help",
+          },
+          summons.eventId,
+        );
     }
   }
   const nobody = new Set<string>();

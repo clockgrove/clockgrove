@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 10
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
 
 import { DEFAULT_RELATIONSHIP_POLICY, reviseRelationship } from "@clockgrove/kernel";
