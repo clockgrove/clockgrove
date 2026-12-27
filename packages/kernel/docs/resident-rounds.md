@@ -18,3 +18,9 @@ The resident can describe admitted personal episodes and directly seen gifts
 using visitor names. Missed steps and other people's memories supply no answers.
 
 [word-budget]: # (162)
+
+A strike checks the same reach, matter, agreement and wear as a visitor blow.
+The private step carries the result or refusal. Only the cursor survives in
+round state. Drops and collapses can carry their own contact effects. Replay
+applies recorded health changes. The player clock settles the preceding
+interval before charging a step and binds the injury to its journal event.

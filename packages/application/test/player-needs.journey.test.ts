@@ -47,11 +47,16 @@ function session(
   {
     tired = false,
     harmSteps,
-  }: { tired?: boolean; harmSteps?: { blow: number; fall?: number; collapse?: number } } = {},
+    round = false,
+  }: {
+    tired?: boolean;
+    round?: boolean;
+    harmSteps?: { residents?: boolean; blow: number; fall?: number; collapse?: number };
+  } = {},
 ) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
-  const physical = harmSteps?.fall || harmSteps?.collapse;
+  const physical = harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
   const coat = {
     ...(physical && {
       containment: { kind: "object", capacity: 1 },
@@ -76,7 +81,14 @@ function session(
           },
         }
       : pack;
-  const goods = offer ? [coat, { ...coat, objectId: "hat" }] : [coat];
+  const goods = round
+    ? [
+        coat,
+        { ...coat, objectId: "club", heldBy: { kind: "character", objectId: "exposed-weather" } },
+      ]
+    : offer
+      ? [coat, { ...coat, objectId: "hat" }]
+      : [coat];
   const parts = harmSteps?.collapse
     ? ["panel", "post"].map((objectId) => ({ ...coat, objectId }))
     : [];
@@ -142,9 +154,25 @@ function session(
   const installed = {
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
-    ...(parts.length && {
+    ...(round && {
+      residentRounds: [
+        {
+          actorId: "exposed-weather",
+          startSpaceId: "zone",
+          intervalMs: 100,
+          repeat: true,
+          steps: [{ kind: "strike", objectId: "club" }],
+        },
+      ],
+    }),
+    ...((parts.length || round || harmSteps?.residents) && {
       entities: [
         ...policy.entities,
+        ...["exposed-weather", ...(round ? ["club"] : [])].map((id) => ({
+          id,
+          name: id,
+          description: id,
+        })),
         ...parts.map(({ objectId: id }) => ({ id, name: id, description: id })),
       ],
     }),
@@ -262,6 +290,25 @@ function session(
             },
           },
         }),
+        ...(harmSteps?.residents && {
+          perception: {
+            policyFor: async () => ({
+              policyVersion: "eyes@1",
+              actors: ["exposed-weather", "sheltered-weather"],
+              modality: "sight",
+              modalities: {},
+              policy: {
+                version: 3,
+                modalities: [{ modality: "sight", range: 1000 }],
+                viewers: [],
+                subscribers: [],
+                attention: [],
+                occlusions: [],
+                access: [],
+              },
+            }),
+          },
+        }),
         dueWork: { pendingWork: async () => ({}) },
         behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
         ...(visiting && {
@@ -311,7 +358,13 @@ function session(
       );
       expect(replay.state).toEqual(document.state);
     } else expect(append.events).toEqual([]);
-    return { ...result, id, events: append.events, delta: append.projectionDelta };
+    return {
+      ...result,
+      id,
+      memories: append.perceptions?.perceptions?.map((e) => e.draft),
+      events: append.events,
+      delta: append.projectionDelta,
+    };
   }
   const menu = (name: string) =>
     run(name, { action: "What now?" }, undefined, "visitor.referee").then(
@@ -326,6 +379,9 @@ function session(
     run,
     body,
     revision: () => document.state.revision,
+    resident: () =>
+      document.state.wellbeing?.entries.find((e) => e.objectId === "exposed-weather")?.health,
+    uses: () => document.state.entities.find((e) => e.objectId === "club")?.damage?.uses,
     stock: (id: string) =>
       document.state.entities.find((e) => e.objectId === id)?.resource?.quantity,
     coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
@@ -636,4 +692,78 @@ it("requires agreement before lifting a support and charges one landing per body
   expect(lifted.events[1]?.payload).toMatchObject({
     notice: { change: { objectId: "panel", how: "collapse" } },
   });
+});
+
+it("replays a scheduled blow only after agreement and stops on withdrawal", async () => {
+  const { run, advance, body, uses } = session(true, false, false, {
+    round: true,
+    harmSteps: { blow: 2500 },
+  });
+  const choice = { kind: "harm-agreement", choice: "present" };
+  await run("doc", choice);
+  await run("pat", choice);
+  const missed = await advance(100n);
+  expect(missed.refusal).toBeUndefined();
+  expect(uses()).toBeUndefined();
+  const step = (batch: typeof missed) => batch.events.find((e) => e.type === "resident.stepped")!;
+  const payload = (batch: typeof missed) =>
+    decodeCanonicalNode((step(batch).payload as { kernelEvent: CanonicalNode }).kernelEvent);
+  expect(payload(missed)).toMatchObject({
+    payload: { refusal: "Everyone present must agree before a player can be hurt." },
+  });
+  await run("sam", choice);
+  const struck = await advance(200n);
+  expect(struck.refusal).toBeUndefined();
+  expect(uses()).toBe(1);
+  expect(body("doc").needs).toMatchObject({
+    health: 7500,
+    injury: { cause: step(struck).eventId },
+  });
+  expect(payload(struck)).toMatchObject({
+    payload: {
+      damage: {
+        harm: {
+          changes: [
+            {
+              kind: "blow",
+              actor: { objectId: "exposed-weather" },
+              target: identity("doc"),
+              from: 10000,
+              to: 7500,
+              cause: step(struck).eventId,
+            },
+          ],
+        },
+      },
+    },
+  });
+  await run("pat", { ...choice, choice: "withdraw" });
+  await advance(300n);
+  expect(uses()).toBe(1);
+});
+
+it("forms a direct memory for the resident who saw Pat strike them", async () => {
+  const { run, resident } = session(true, false, false, {
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await run(
+    "pat",
+    { action: { kind: "hit", toolId: "coat", targetId: "exposed-weather" } },
+    undefined,
+    "visitor.use",
+  );
+  expect(hit.refusal).toBeUndefined();
+  expect(resident()).toBe(8500);
+  expect(hit.memories).toMatchObject([
+    {
+      type: "PerceptionRecorded",
+      actorId: "exposed-weather",
+      payload: { perceived: { actorId: "pat", targetId: "exposed-weather", injury: "blow" } },
+    },
+    {
+      type: "EpisodeRecorded",
+      actorId: "exposed-weather",
+      payload: { participants: ["pat", "exposed-weather"], sourceEventId: hit.events[0]!.eventId },
+    },
+  ]);
 });

@@ -275,3 +275,16 @@ it("validates resident decisions against the living pack and its local menu", as
     }),
   );
 });
+
+it("reads a strike with a declared tool on a resident round", () => {
+  const steps = [{ kind: "strike", objectId: "port.pin" }];
+  const rounds = [{ ...round, steps }];
+  expect(
+    parseVisitorPolicy({
+      ...policy,
+      game: { harm: true },
+      playerNeeds: { harmSteps: { blow: 1500 } },
+      residentRounds: rounds,
+    }).residentRounds,
+  ).toEqual(rounds);
+});

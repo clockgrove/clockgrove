@@ -779,6 +779,7 @@ export interface SpeechObserver {
 export interface SpeechSource {
   readonly lightActor?: PerceivedEvent["lightActor"];
   readonly lightAction?: PerceivedEvent["lightAction"];
+  readonly injury?: PerceivedEvent["injury"];
   readonly actorId?: string;
   readonly failedTry?: true;
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
@@ -825,11 +826,13 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion: source.failedTry
-        ? "visitor.failed-try@1"
-        : type === VISITOR_SPEECH_EVENT_TYPE
-          ? VISITOR_SPEECH_RESOLVER_VERSION
-          : `${type}@1`,
+      resolverVersion: source.injury
+        ? "visitor.injury@1"
+        : source.failedTry
+          ? "visitor.failed-try@1"
+          : type === VISITOR_SPEECH_EVENT_TYPE
+            ? VISITOR_SPEECH_RESOLVER_VERSION
+            : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {
@@ -837,6 +840,7 @@ export function perceiveRecordedSpeech(
         regionIds: [],
         actorId: source.actorId ?? null,
         lightAction: source.lightAction,
+        injury: source.injury,
         lightActor: source.lightActor,
         targetId: source.targetId ?? null,
       },
@@ -921,6 +925,7 @@ function perceptionDraft(input: {
     readonly targetId: string | null;
     readonly lightActor?: PerceivedEvent["lightActor"];
     readonly lightAction?: PerceivedEvent["lightAction"];
+    readonly injury?: PerceivedEvent["injury"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
@@ -936,6 +941,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(reason.detailLevel === "full" && perceived.injury && { injury: perceived.injury }),
           ...(reason.detailLevel === "full" &&
             perceived.lightAction && {
               lightAction: perceived.lightAction,

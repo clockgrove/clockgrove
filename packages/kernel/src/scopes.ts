@@ -571,7 +571,12 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
     ...(policy.utility?.wants ?? []),
   ])
     if (typeof placeId === "string") referenced.push(placeId);
-  if (input.search?.map.residentRounds?.length) seeds = { ...seeds, flames: true };
+  if (input.search?.map.residentRounds?.length)
+    seeds = {
+      ...seeds,
+      flames: true,
+      ...(input.search.map.playerNeeds?.harmSteps && { allVisitors: true }),
+    };
   // While time passes, declared processes fall due and a family may need its refuge.
   for (const { command } of policy.processes ?? [])
     if (command.type === "amount.settle") {

@@ -1,10 +1,12 @@
 import {
   elapsedVitals,
   reduceWorldEvent,
+  replayHarm,
+  visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
-import { settlePlayerNeeds, type WorldSemanticEvent } from "@clockgrove/kernel";
+import { settlePlayerNeeds, type VisitorMap, type WorldSemanticEvent } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { controlEventId } from "./record.js";
 
@@ -15,15 +17,58 @@ export function settlePlayerClock(
   batch: readonly WorldSemanticEvent[],
   policy: WorldBehaviorPolicy,
   request: JournalExecuteRequest,
-  dangers: Parameters<typeof settlePlayerNeeds>[4],
+  rules: NonNullable<VisitorMap["playerNeeds"]>,
+  offset: number,
 ) {
   if (!before.visitors?.some((body) => body.spaceId && body.needs && !body.needs.diedBy)) return;
   let state = before;
   const events = batch.map((event, index) => {
     const previous = state;
+    const cause = controlEventId(request, offset + index);
+    // The kernel decided contact before the application integrated the interval.
+    // Charge the same approved steps against health at impact, in journal order.
+    if (
+      event.type === "resident.stepped" ||
+      event.type === "resident.dropped" ||
+      event.type === "resident.took"
+    ) {
+      const damage = event.payload.damage;
+      if (damage?.harm) {
+        const at = settlePlayerNeeds(
+          previous,
+          { ...previous, simulationTime: event.simulationTime },
+          policy,
+          cause,
+          rules.dangers,
+        );
+        const health = new Map(at.visitors?.map((b) => [visitorKey(b), b.needs?.health]));
+        const changes = damage.harm.changes.map((change) => {
+          if ("objectId" in change.target) return { ...change, cause };
+          const key = visitorKey(change.target);
+          const from = health.get(key)!;
+          const loss = rules.harmSteps?.[change.kind as "blow" | "fall" | "collapse"];
+          if (loss === undefined || from === undefined)
+            throw new Error("Missing resident contact terms");
+          const to = Math.max(0, from - loss);
+          health.set(key, to);
+          return { ...change, cause, from, to };
+        });
+        const harm = { ...damage.harm, changes };
+        const visitors = replayHarm(at, changes, harm.criticalHealth).visitors!;
+        const recorded = {
+          ...event,
+          payload: { ...event.payload, damage: { ...damage, harm } },
+          ...(previous.simulationTime !== event.simulationTime && {
+            playerVitals: elapsedVitals(visitors),
+          }),
+        } as WorldSemanticEvent;
+        state = reduceWorldEvent(previous, recorded);
+        return recorded;
+      }
+    }
     state = reduceWorldEvent(previous, event);
     if (state.simulationTime === previous.simulationTime) return event;
-    state = settlePlayerNeeds(previous, state, policy, controlEventId(request, index), dangers);
+    state = settlePlayerNeeds(previous, state, policy, cause, rules.dangers);
     return { ...event, playerVitals: elapsedVitals(state.visitors!) };
   });
   return { visitors: state.visitors!, events };

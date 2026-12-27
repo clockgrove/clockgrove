@@ -27,7 +27,7 @@ import {
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
-import { beforeDamage } from "./damage.js";
+import { beforeDamage, witnessedInjuries } from "./damage.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
@@ -396,6 +396,11 @@ export function perceiveDeeds(
 
 /** What a recorded claim, move or change of amounts did, seen by those with the light to see them. */
 export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
+  const damage = (event.payload as { damage?: readonly unknown[] }).damage;
+  const deeds = recoverDeeds(event);
+  return damage ? witnessedInjuries(event, damage, deeds) : deeds;
+}
+function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const acts = event.payload as RecordedActs;
   const { action, fact, prior } = event.payload as {
     readonly prior?: readonly unknown[];

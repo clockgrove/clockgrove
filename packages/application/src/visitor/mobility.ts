@@ -271,7 +271,7 @@ export function movePossessions(
         (effects.harm ||
           effects.changes.length ||
           settled?.state.structure !== state.structure) && {
-          damage: recordedDamage(effects),
+          damage: recordedDamage(effects, act),
         }),
       ...(passes.length > 0 && { passes }),
       ...mobilityWitnesses(act, broken ? beforeDamage(next, broken) : next, spaceId, resolved),
@@ -632,6 +632,6 @@ export function afterSupportChange(
   if (!result.ok) return result;
   if (!result.changes.length) return unchanged;
   const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
-  notices[0] = { ...notices[0]!, cascade: recordedDamage(result.effects) };
+  notices[0] = { ...notices[0]!, cascade: recordedDamage(result.effects, act) };
   return { ok: true, state: result.state, notices } as const;
 }

@@ -192,6 +192,7 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly injury?: "blow" | "fall" | "collapse";
   readonly lightActor?: "resident";
   readonly lightAction?: "light" | "put out" | "cover";
   readonly standingSound?: string;
@@ -277,6 +278,14 @@ export function decodePerceptionRecorded(
     (!perceived.actorId || !perceived.lightAction || perceived.lightAction === "cover")
   )
     throw new ContractDecodeError(path, "expected a resident switching a light");
+  if (
+    perceived?.injury &&
+    (input.modality !== "sight" ||
+      !perceived.actorId ||
+      !perceived.targetId ||
+      (input.sourceEventType !== "visitor.use" && input.sourceEventType !== "visitor.mobility"))
+  )
+    throw new ContractDecodeError(path, "expected a witnessed injury");
   if (perceived?.sound && input.modality !== "sound")
     throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({
@@ -308,6 +317,7 @@ function decodePerceived(
           "actorId",
           "actorIds",
           "targetId",
+          "injury",
           "lightAction",
           "lightActor",
           "elementCues",
@@ -343,6 +353,9 @@ function decodePerceived(
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
+    ...(input.injury === undefined
+      ? {}
+      : { injury: literal(input.injury, ["blow", "fall", "collapse"] as const, `${path}.injury`) }),
     ...(input.lightActor === undefined
       ? {}
       : { lightActor: literal(input.lightActor, ["resident"] as const, `${path}.lightActor`) }),

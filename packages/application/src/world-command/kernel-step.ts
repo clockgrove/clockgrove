@@ -684,7 +684,8 @@ export function runKernel(
           result.events,
           behavior.policy,
           request,
-          playerClock.dangers,
+          playerClock,
+          residentOffset ?? 0,
         )
       : undefined;
   // Retain the kernel's own rows for everything outside the visitor clock.

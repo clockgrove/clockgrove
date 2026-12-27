@@ -24,7 +24,13 @@ interface Transfer {
   readonly spaceId: SpaceId;
 }
 type RoundEvent =
-  | { readonly type: "resident.stepped"; readonly payload: ResidentRoundCursor }
+  | {
+      readonly type: "resident.stepped";
+      readonly payload: ResidentRoundCursor & {
+        readonly damage?: PhysicalDamage;
+        readonly refusal?: string;
+      };
+    }
   | { readonly type: "resident.took"; readonly payload: Transfer }
   | { readonly type: "resident.dropped"; readonly payload: Transfer }
   | {
@@ -79,14 +85,13 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
   },
   reduce(state, event, advanced) {
     if (event.type === "resident.stepped") {
+      const { damage, refusal: _, ...cursor } = event.payload;
       const others = (state.residentRounds ?? []).filter(
         (row) => row.actorId !== event.payload.actorId,
       );
       return {
-        ...advanced,
-        residentRounds: [...others, event.payload].sort((a, b) =>
-          compareNames(a.actorId, b.actorId),
-        ),
+        ...(damage ? replayPhysicalDamage(state, advanced, damage) : advanced),
+        residentRounds: [...others, cursor].sort((a, b) => compareNames(a.actorId, b.actorId)),
       };
     }
     const { actorId, objectId, spaceId } = event.payload;

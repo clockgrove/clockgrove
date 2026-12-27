@@ -3,11 +3,13 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { dividedClaims, withClaims } from "./claims.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { bracesAfter } from "./fastenings.js";
+import { type HarmChange, replayHarm } from "./harm.js";
 import { withoutChoicesOf, withoutThing } from "./without-thing.js";
 import type { WorldEntity, WorldState } from "./world.js";
 
 /** Only the physical changes a reducer needs, independent of who moved the thing. */
 export interface PhysicalDamage {
+  readonly harm?: { readonly changes: readonly HarmChange[]; readonly criticalHealth: number };
   readonly changes: readonly {
     readonly objectId: ObjectId;
     readonly made?: ObjectId;
@@ -77,5 +79,8 @@ export function replayPhysicalDamage(
   ]);
   const gone = new Set<string>(left.map(({ objectId }) => objectId));
   const settled = locateSupports(before, withoutChoicesOf({ ...state, entities }, gone));
-  return bracesAfter(before, settled);
+  const after = bracesAfter(before, settled);
+  return effects.harm
+    ? replayHarm(after, effects.harm.changes, effects.harm.criticalHealth)
+    : after;
 }

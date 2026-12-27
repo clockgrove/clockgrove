@@ -18,6 +18,7 @@ import {
   damageNotices,
   damageReceipt,
   recordedDamage,
+  witnessedInjuries,
 } from "../damage.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -201,7 +202,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       use: action.kind,
       spaceId: act.spaceId,
       personaId: act.personaId,
-      damage: recordedDamage(result.effects),
+      damage: recordedDamage(result.effects, act),
       revision: String(next.revision),
       simulationTime: String(next.simulationTime),
       ...(confirmCommandId && { confirmed: true }),
@@ -249,7 +250,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
           },
           options,
         );
-    if (damage) return () => [];
+    if (damage) return witnessedInjuries(event, damage) ?? (() => []);
     return undefined;
   },
 };

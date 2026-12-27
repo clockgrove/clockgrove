@@ -65,6 +65,15 @@ export function episodeSaliencePolicy(
         [sourceEventType]: SALIENCE_POLICY.threshold - SALIENCE_POLICY.participantBonus,
       },
     };
+  if (resolverVersion === "visitor.injury@1")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-witnessed-injury@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        [sourceEventType]: SALIENCE_POLICY.threshold,
+      },
+    };
   if (sourceEventType === "visitor.use")
     return {
       ...SALIENCE_POLICY,
