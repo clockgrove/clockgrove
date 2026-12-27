@@ -270,18 +270,6 @@ export const movingFamily: VisitorFamily<"moving"> = {
     if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
     if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
       return carryTogether(act, moved);
-    const criticalHealth = act.behavior.policy.wellbeing?.criticalHealth;
-    const water =
-      moved && act.policy.playerNeeds?.harmSteps?.deepWater && criticalHealth !== undefined
-        ? settleHarm(
-            placeBody(state, act, moved, act.eventId),
-            act.policy,
-            { kind: "deepWater", before: state },
-            act.eventId,
-            criticalHealth,
-          )
-        : undefined;
-    if (water && !water.ok) return { ...refused(water), visitorDenial: "policy-denied" };
     let settled: ReturnType<typeof settlingWhoLeft> | undefined;
     if (moved && inventory.length > 0) {
       const held = heldBy(act);
@@ -291,6 +279,42 @@ export const movingFamily: VisitorFamily<"moving"> = {
       settled = settlingWhoLeft(act, crossed);
     }
     const movement = settled?.movement;
+    const criticalHealth = act.behavior.policy.wellbeing?.criticalHealth;
+    const water =
+      moved && act.policy.playerNeeds?.harmSteps?.deepWater && criticalHealth !== undefined
+        ? settleHarm(
+            placeBody(movement?.next ?? state, act, moved, act.eventId),
+            act.policy,
+            { kind: "deepWater", before: state },
+            act.eventId,
+            criticalHealth,
+          )
+        : undefined;
+    if (water && !water.ok) return { ...refused(water), visitorDenial: "policy-denied" };
+    // Replay folds the old room's integration after the transition. Its absolute
+    // health must include the entry injury or it would heal the led resident.
+    if (water?.changes.length && settled?.lifecycle) {
+      const entries = new Map(
+        water.state.wellbeing?.entries.map((entry) => [entry.objectId, entry]),
+      );
+      settled = {
+        ...settled,
+        lifecycle: settled.lifecycle.map((event) => {
+          if (event.type !== "wellbeing.integrated") return event;
+          const entry = entries.get(event.payload.objectId);
+          return entry
+            ? {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  health: entry.health,
+                  healthRemainder: entry.healthRemainder,
+                },
+              }
+            : event;
+        }),
+      };
+    }
     const settlement = settling(act);
     const last = transition?.kind === "joined" ? locked.elsewhere?.last : undefined;
     // A name-only transfer would replace the returning body's knowledge and fatigue.

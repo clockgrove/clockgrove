@@ -137,9 +137,16 @@ function session(
   }));
   let start = createWorldState({
     ...state,
-    entities: [...state.entities, ...goods, ...parts, ...supplies].sort((a, b) =>
-      a.objectId < b.objectId ? -1 : 1,
-    ) as never,
+    entities: [
+      ...state.entities.map((e) =>
+        hazard === "enter" && harmSteps?.residents && e.objectId === "exposed-weather"
+          ? { ...e, useCondition: { lead: "coat" } }
+          : e,
+      ),
+      ...goods,
+      ...parts,
+      ...supplies,
+    ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) as never,
   });
   if (!unattended) {
     for (const name of ["pat", "doc", "sam"])
@@ -275,6 +282,7 @@ function session(
             scopeId: "world",
             rules: {
               ...(physical && { drop: "allow", pickup: "allow" }),
+              ...(hazard === "enter" && { crossSpace: "allow" }),
               give: "allow",
               moveWithinSpace: "allow",
             },
@@ -404,7 +412,12 @@ function session(
         ...(visiting && {
           visitors: {
             policy: installed,
-            spaceDefinitions: [{ id: "zone", version: 1 }],
+            spaceDefinitions: [
+              { id: "zone", version: 1 },
+              ...(hazard === "enter"
+                ? [{ id: "pool", version: 1, frame: state.spatialFrames[0] }]
+                : []),
+            ],
             contentHash: behavior.contentHash,
           },
         }),
@@ -996,6 +1009,19 @@ it("refuses a deep crossing until everyone agrees and applies one step on entry"
   await run("doc", { exit: "up" }, undefined, "visitor.move");
   await run("sam", { kind: "harm-agreement", choice: "withdraw" });
   expect((await enter()).refusal?.code).toBe("no-harm");
+});
+
+it("charges the visitor and the resident led into deep water together", async () => {
+  const { run, body, resident } = session(true, false, false, {
+    hazard: "enter",
+    harmSteps: { deepWater: 2400, residents: true },
+  });
+  for (const name of ["pat", "doc", "sam"])
+    await run(name, { kind: "harm-agreement", choice: "present" });
+  const moved = await run("pat", { exit: "down" }, undefined, "visitor.move");
+  expect(moved.refusal).toBeUndefined();
+  expect(body("pat").needs?.health).toBe(7600);
+  expect(resident()).toBe(7600);
 });
 
 it("charges a rising flood once at its journal event and keeps the victims private", async () => {
