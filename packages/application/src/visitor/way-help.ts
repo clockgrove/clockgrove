@@ -1,11 +1,12 @@
 import {
+  applyWayFact,
+  parseWayFact,
   personaHolder,
   sameHolder,
   standsIn,
-  supportSchema,
+  type WayFact,
   type WaySupport,
   type WorldState,
-  withSupport,
 } from "@clockgrove/domain";
 import { decideVisitorAction, visitorTargetDenial, wayHelperDenial } from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "./act.js";
@@ -14,7 +15,7 @@ import { recordFact, replayFact } from "./facts.js";
 import { findPerson, othersIn } from "./finding.js";
 import { handsMap } from "./mobility.js";
 import { offer, type VisitorScene } from "./offers.js";
-import { decodeAction, isRecord } from "./reading.js";
+import { decodeAction } from "./reading.js";
 
 type Help = WaySupport["help"];
 export type WayAction = { readonly personId: string; readonly exit: string } & (
@@ -36,43 +37,12 @@ export function readWayAction(action: unknown) {
   );
 }
 
-type WayFact = {
-  readonly action: "way-ask" | "way-answer" | "way-release";
-  readonly support: WaySupport;
-};
-function parseWayFact(value: unknown): WayFact | undefined {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).length !== 2 ||
-    !(
-      value.action === "way-ask" ||
-      value.action === "way-answer" ||
-      value.action === "way-release"
-    ) ||
-    !supportSchema.safeParse(value.support).success
-  )
-    return;
-  return value as unknown as WayFact;
-}
-function apply(state: WorldState, { action, support }: WayFact) {
-  const left = (state.waySupport ?? []).filter(
-    (one) =>
-      !(
-        one.by === support.by &&
-        one.spaceId === support.spaceId &&
-        one.exit === support.exit &&
-        one.help === support.help
-      ),
-  );
-  if (action === "way-ask" || (action === "way-answer" && support.agreed)) left.push(support);
-  return withSupport(state, left);
-}
 export const replayWay = (state: WorldState, payload: unknown) =>
-  replayFact(state, payload, parseWayFact, apply);
-function record(act: VisitorAct, action: WayFact["action"], support: WaySupport) {
-  const fact = { action, support };
-  return recordFact(act, { ok: true, state: apply(act.state, fact), fact });
+  replayFact(state, payload, parseWayFact, applyWayFact);
+function record(act: VisitorAct, fact: WayFact) {
+  return recordFact(act, { ok: true, state: applyWayFact(act.state, fact), fact });
 }
+
 function involved({ state, personaId, spaceId }: VisitorAct) {
   return state.waySupport?.filter(
     (one) =>
@@ -82,7 +52,7 @@ function involved({ state, personaId, spaceId }: VisitorAct) {
 }
 export function releaseWay(act: VisitorAct) {
   const mine = involved(act)?.find((one) => one.agreed || one.by === act.personaId);
-  return mine && record(act, "way-release", mine);
+  return mine && record(act, { action: "way-release", by: act.personaId, spaceId: act.spaceId });
 }
 const needs = (way: { high?: true; steady?: true } | undefined, kind: Help) =>
   kind === "leg-up" ? way?.high : way?.steady;
@@ -107,7 +77,8 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
     );
   if (replying && !pending)
     return refused({ code: "not-asked", reason: "They are not asking you for that help here." });
-  if (pending && action.kind === "decline") return record(act, "way-answer", pending);
+  if (pending && action.kind === "decline")
+    return record(act, { action: "way-answer", support: pending });
   const move = decideVisitorAction(policy, spaceId, { kind: "move", exit }, act);
   if (!move.ok) return refused(move);
   const way = policy.spaces
@@ -139,12 +110,13 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
     if (denied)
       return other.kind === "character" ? answeredNo(act, personId, denied) : refused(denied);
   }
-  return record(act, pending ? "way-answer" : "way-ask", support);
+  return record(act, { action: pending ? "way-answer" : "way-ask", support });
 }
 
 export function wayOffers(scene: VisitorScene) {
   const { act, exits, spaceId, policy } = scene;
   const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
+  if (!ways?.some(({ way }) => way?.steady || way?.high) && !act.state.waySupport) return [];
   const others = othersIn(scene);
   const ask = exits.flatMap(({ name: exit }) =>
     kinds

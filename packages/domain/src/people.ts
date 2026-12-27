@@ -33,7 +33,7 @@ export interface WaySupport {
 }
 
 const name = z.string().min(1).max(512);
-export const supportSchema = z.strictObject({
+const supportSchema = z.strictObject({
   spaceId: name,
   exit: name,
   by: name,
@@ -41,12 +41,59 @@ export const supportSchema = z.strictObject({
   help: z.enum(["leg-up", "steady", "hold-open"]),
   agreed: z.boolean(),
 });
+export type WayFact =
+  | { readonly action: "way-ask" | "way-answer"; readonly support: WaySupport }
+  | { readonly action: "way-release"; readonly by: WorldPersonaId; readonly spaceId: SpaceId };
+
+const wayFactSchema = z.union([
+  z.strictObject({ action: z.enum(["way-ask", "way-answer"]), support: supportSchema }),
+  z.strictObject({ action: z.literal("way-release"), by: name, spaceId: name }),
+]);
+export function parseWayFact(value: unknown): WayFact | undefined {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("action" in value) ||
+    typeof value.action !== "string" ||
+    !value.action.startsWith("way-")
+  )
+    return;
+  const parsed = wayFactSchema.safeParse(value);
+  return parsed.success ? (parsed.data as WayFact) : undefined;
+}
+
 export function validateSupport(value: unknown) {
   if (value !== undefined && !z.array(supportSchema).min(1).safeParse(value).success)
     throw new DomainValidationError("state.waySupport", "invalid way support");
 }
 
-export function withSupport(state: WorldState, support: readonly WaySupport[]): WorldState {
+/** A new ask supersedes a pending one for the same kind of help at the same exit. */
+export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
+  const open = state.waySupport ?? [];
+  if (fact.action === "way-release") {
+    const self = personaHolder(fact.by);
+    return withSupport(
+      state,
+      open.filter(
+        (one) =>
+          one.spaceId !== fact.spaceId ||
+          (one.by !== fact.by && !(one.agreed && sameHolder(one.helper, self))),
+      ),
+    );
+  }
+  const { support } = fact;
+  const left = open.filter(
+    (one) =>
+      one.by !== support.by ||
+      one.spaceId !== support.spaceId ||
+      one.exit !== support.exit ||
+      one.help !== support.help,
+  );
+  if (fact.action === "way-ask" || support.agreed) left.push(support);
+  return withSupport(state, left);
+}
+
+function withSupport(state: WorldState, support: readonly WaySupport[]): WorldState {
   const { waySupport: _, ...rest } = state;
   return support.length ? { ...rest, waySupport: support } : rest;
 }
@@ -273,11 +320,12 @@ export function withoutLiftsOf(
   gone:
     | {
         readonly person: Holder;
+        readonly from?: SpaceId | null;
         readonly others?: readonly { readonly spaceId: SpaceId | null }[];
       }
     | { readonly objectId: string },
 ): WorldState {
-  if ("person" in gone) state = leavingWay(state, gone.person);
+  if ("person" in gone && gone.from !== null) state = leavingWay(state, gone.person, gone.from);
   if (state.lifts === undefined) return state;
   if ("objectId" in gone)
     return withLifts(

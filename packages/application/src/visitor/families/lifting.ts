@@ -18,7 +18,6 @@ import { findOperands, findPerson, othersIn } from "../finding.js";
 import { installedMap } from "../mobility.js";
 import { movableKinds, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
-
 import {
   helpAtWay,
   readWayAction,
@@ -104,15 +103,13 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         peopleToLift(map, objectId) < 2
           ? []
           : others.flatMap(({ id: personId, name: who, person }) => {
-              // Of characters only those who do such things when asked are listed.
-              if (
-                person.kind === "character" &&
-                !mannerOf(map, person.objectId)?.heeds?.includes("lift") &&
-                !mannerOf(map, person.objectId)?.declines?.help.includes("lift")
-              )
+              const manner =
+                person.kind === "character" ? mannerOf(map, person.objectId) : undefined;
+              const authored = manner?.declines?.help.includes("lift");
+              if (person.kind === "character" && !authored && !manner?.heeds?.includes("lift"))
                 return [];
               const judged = decideLiftAsk(map, act.current, lifter, objectId, person, undefined);
-              if (!judged.ok && judged.code !== "declined") return [];
+              if (!judged.ok && !(authored && judged.code === "declined")) return [];
               const action = { kind: "lift", objectId: id, personId } as const;
               const says = `ask ${who} to lift ${name} with you`;
               return [offer(action, says, VISITOR_COMMONS, { action })];
@@ -130,7 +127,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             return offer(action, says, VISITOR_COMMONS, { action });
           });
         }),
-      ...(mine
+      ...(mine && !ways.some((one) => one.act.kind === "let-go")
         ? [
             offer(
               { kind: "let-go" },

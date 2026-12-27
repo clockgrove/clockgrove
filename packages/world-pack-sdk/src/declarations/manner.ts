@@ -33,8 +33,9 @@ export const ASKED_ACTS = [
   "hold",
 ] as const;
 
-/** A character's own rules for what visitors offer it and ask of it. */
 const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
+
+/** A character's own rules for what visitors offer it and ask of it. */
 export interface VisitorManner {
   readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
   /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */

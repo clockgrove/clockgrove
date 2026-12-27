@@ -65,7 +65,8 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
   if (parent || !inventory.includes(object.objectId))
     return refuse("not-held", "You are not carrying that object.");
   const recipient = action.recipient;
-  if (policy.carrying) {
+  const reserved = action.recipientSteadying ?? handsOnWays(state, recipient);
+  if (policy.carrying || (state.waySupport && reserved)) {
     const character = recipient.kind === "character" && entities.get(recipient.objectId);
     const kind = character ? bodyKind(character) : VISITOR_BODY_KIND;
     const theirs = possessions.flatMap(({ objectId, holder }) =>
@@ -83,7 +84,7 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
       carriedLoad(
         policy,
         state,
-        freeHands(bodyOf(policy, kind), action.recipientSteadying ?? handsOnWays(state, recipient)),
+        freeHands(bodyOf(policy, kind), reserved),
         [...theirs, object.objectId],
         action.recipientShared ?? sharedBy(state, recipient),
       ).band === "too-much"

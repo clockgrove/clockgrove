@@ -19,6 +19,7 @@ async function yard(manner: object = {}) {
               exits: [
                 ...space.exits,
                 { name: "wall", to: "beacon.gallery", way: { high: true } },
+                { name: "gate", to: "beacon.gallery", way: { steady: true } },
                 { name: "rope", to: "beacon.gallery", way: { steady: true } },
               ],
             },
@@ -63,11 +64,17 @@ it("supports crossings only with consent, for one leg up or while a helper stays
   expect((await ask("leg-up", "wall")).types).toEqual(["visitor.commons"]);
   expect((await go("wall")).code).toBe("out-of-reach");
   expect((await answer("steady", "rope")).code).toBe("not-asked");
+  await answer("leg-up", "wall", "decline");
+  expect((await answer("leg-up", "wall")).code).toBe("not-asked");
+  await ask("leg-up", "wall");
   expect((await answer("leg-up", "wall")).types).toEqual(["visitor.commons"]);
   expect(await go("wall")).toMatchObject({ code: undefined, types: ["VisitorTransition"] });
   expect(world.body("bo")?.spaceId).toBe("beacon.hall");
   await go("south");
   expect((await go("wall")).code).toBe("out-of-reach");
+  expect((await ask("leg-up", "wall", keeper)).types).toEqual(["visitor.commons"]);
+  expect((await go("wall")).types).toEqual(["VisitorTransition"]);
+  await go("south");
   expect((await ask("hold-open", "rope", keeper)).types).toEqual(["visitor.commons"]);
   for (let i = 0; i < 2; i++) {
     expect((await go("rope")).types).toEqual(["VisitorTransition"]);
@@ -106,8 +113,18 @@ it("letting go ends the named support and leaving cannot revive it", async () =>
       agreed: true,
     },
   ]);
+  await ask("hold-open", "gate");
+  expect((await answer("hold-open", "gate")).types).toEqual(["visitor.commons"]);
+  expect(
+    (
+      await world.act("bo", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.hammer" },
+      })
+    ).code,
+  ).toBe("too-much");
   expect((await go("rope", "bo")).code).toBe("unsteady");
   expect((await act("bo", { kind: "let-go" })).types).toEqual(["visitor.commons"]);
+  expect((await go("gate")).code).toBe("unsteady");
   expect((await go("rope")).code).toBe("unsteady");
   await ask("steady", "rope");
   await answer("steady", "rope");
