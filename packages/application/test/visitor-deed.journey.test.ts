@@ -970,6 +970,11 @@ it("keeps only sensed visitor acts in the talk record and recovered deeds", asyn
       expect(known.smith).toEqual([]);
       expect(tells("smith")).toEqual([]);
     }
+    const dropped = await lived(dark, [take, move({ kind: "drop", ...jar }, ["jar"])], birth, map);
+    expect(dropped.page.find((event) => event.type === "visitor.mobility" && event.payload.kind === "drop")?.payload).toMatchObject({
+      prior: expect.any(Array),
+      witnesses,
+    });
     const broken = await lived(dark, [strike], birth, map);
     if (!visible)
       expect(broken.tells("keeper")).toEqual([{ at: 100, atRevision: 8, placeId: hall }]);
