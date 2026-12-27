@@ -43,6 +43,7 @@ import {
   VISITOR_TRY,
   VISITOR_WITHDRAW,
 } from "../visitor/families.list.js";
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { isVisitorCommand } from "../visitor-command.js";
@@ -76,6 +77,7 @@ export function refusedAfterTheEnd(
   if (
     headOf(locked).games?.over === undefined ||
     AFTER_THE_END.has(type) ||
+    isHarmChoice({ type, payload }) ||
     // The act that ended it may be taken back, and the ending with it.
     undoActionOf(type, payload) !== undefined ||
     locked.physicalBranch ||
@@ -224,6 +226,7 @@ export function withGames(
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
+    (!response && isHarmChoice(request.command)) ||
     !policy?.games?.length ||
     act.outcome !== "committed" ||
     state === undefined ||

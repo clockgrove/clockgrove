@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { declare } from "../events/declaration.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
@@ -37,7 +38,14 @@ const facts = z
 
 declare module "../section.js" {
   interface WorldSections {
-    fastenings: { state: "fastenings"; command: "fastenings" };
+    fastenings: {
+      state: "fastenings";
+      command: "fastenings";
+      events: {
+        readonly type: "fastenings.opened";
+        readonly payload: { readonly ids: readonly string[] };
+      };
+    };
   }
 }
 declare module "../world.js" {
@@ -47,5 +55,11 @@ declare module "../world.js" {
 }
 export const fasteningsSection: WorldSection<"fastenings"> = {
   id: "fastenings",
+  events: { "fastenings.opened": declare(1, null, null, null) },
+  reduce(state, event, advanced) {
+    const before = state.fastenings ?? { braces: [], latches: {} };
+    const opened = Object.fromEntries(event.payload.ids.map((id) => [id, "open" as const]));
+    return { ...advanced, fastenings: { ...before, latches: { ...before.latches, ...opened } } };
+  },
   state: { fastenings: { check: (state) => validateOwnedPart(state.fastenings, facts.parse) } },
 };
