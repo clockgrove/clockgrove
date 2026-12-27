@@ -319,6 +319,79 @@ it("accepts a named gazette and refuses blank, oversized or extra gazette fields
   }
 });
 
+it("reports both spellings of conflicting visitor names", async () => {
+  const room = { ...hall, name: "Old Hall" };
+  const item = { id: "beacon.larder", name: "Old Hall", description: "A model." };
+  const shared = { ...policy, spaces: [room], entities: [item] };
+  expect((await validateWorldPack(await source(shared, true), ports)).ok).toBe(true);
+
+  const first = "manifest.policies[0].spaces[0].name";
+  for (const name of [
+    "OLD HALL",
+    "Old   Hall",
+    " Old Hall",
+    "a Old Hall",
+    "An Old Hall",
+    "the Old Hall",
+    "Old\u200b Hall",
+  ]) {
+    const pack = await source({ ...shared, entities: [{ ...item, name }] }, true);
+    const path = "manifest.policies[0].entities[0].name";
+    expect(await validateWorldPack(pack, ports)).toMatchObject({
+      ok: false,
+      error: {
+        code: "INVALID_POLICY",
+        path,
+        message: `"${name}" at ${path} conflicts with "Old Hall" at ${first}`,
+      },
+    });
+  }
+  const grouped = await source({ ...shared, entities: [{ ...item, group: "the old hall" }] }, true);
+  expect(await validateWorldPack(grouped, ports)).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[0].entities[0].group",
+      message:
+        '"the old hall" at manifest.policies[0].entities[0].group conflicts with "Old Hall" at manifest.policies[0].spaces[0].name',
+    },
+  });
+
+  const exits = ["out", "OUT"].map((name) => ({ name, to: hall.id }));
+  expect(() => parseVisitorPolicy({ ...policy, spaces: [{ ...room, exits }] })).toThrow(
+    '"OUT" at visitorPolicy.spaces[0].exits[1].name conflicts with "out" at visitorPolicy.spaces[0].exits[0].name',
+  );
+
+  const pack = await source(shared, true, true);
+  const entry = pack.manifest.policies[2]!;
+  const behavior = decodeResource(pack.resources[entry.path]!, entry.path) as { policy: object };
+  const kind = {
+    kind: "sheep",
+    one: "sheep",
+    many: "sheep",
+    description: "Woolly.",
+    mass: 12000,
+    splits: true,
+    archetypeId: "beacon.larder-kind@1",
+    names: ["Old hall"],
+  };
+  const bytes = encodeResource({
+    ...behavior,
+    policy: { ...behavior.policy, amounts: { schemaVersion: 1, kinds: [kind] } },
+  });
+  pack.resources[entry.path] = bytes;
+  entry.sha256 = await ports.sha256(bytes);
+  expect(await validateWorldPack(pack, ports)).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: "manifest.policies[2]#policy.amounts.kinds[0].names[0]",
+      message:
+        '"Old hall" at manifest.policies[2]#policy.amounts.kinds[0].names[0] conflicts with "Old Hall" at manifest.policies[0].spaces[0].name',
+    },
+  });
+});
+
 it("checks visitor routes, entry and descriptions against unambiguous pack identities", async () => {
   expect((await validateWorldPack(await source(policy), ports)).ok).toBe(true);
   const opening = "x".repeat(512);
