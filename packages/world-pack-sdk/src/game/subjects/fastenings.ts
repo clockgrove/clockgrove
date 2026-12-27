@@ -33,6 +33,7 @@ export function parseFastenings(
   value: unknown,
   path: string,
   visitor: Pick<VisitorPolicy, "spaces" | "entities">,
+  mode: "living" | "game" = "game",
 ): Fastening[] {
   if (!Array.isArray(value) || !value.length) fail(code, path, "expected a nonempty array");
   const entities = new Set(visitor.entities.map((item) => item.id));
@@ -43,7 +44,7 @@ export function parseFastenings(
     const entry = exact(
       raw,
       ["id", "kind", "on", "withstands"],
-      ["to", "keyId", "word", "fastened", "sealed"],
+      ["to", "keyId", "word", "fastened", "sealed", ...(mode === "living" ? ["allowWhisper"] : [])],
       at,
       code,
     );
@@ -92,6 +93,11 @@ export function parseFastenings(
     const word = Object.hasOwn(entry, "word") ? text(entry.word, `${at}.word`, code) : undefined;
     if (word !== undefined && (word.length > WORD_LIMIT || /[\r\n\u2028\u2029]/u.test(word)))
       fail(code, `${at}.word`, `expected one line of at most ${WORD_LIMIT} characters`);
+    if (
+      Object.hasOwn(entry, "allowWhisper") &&
+      (typeof entry.allowWhisper !== "boolean" || word === undefined)
+    )
+      fail(code, `${at}.allowWhisper`, "expected a boolean on a fastening with a word");
     const withstands = nonNegativeInteger(entry.withstands, `${at}.withstands`, code);
     if (!withstands) fail(code, `${at}.withstands`, "expected a positive integer");
     if (Object.hasOwn(entry, "fastened") && typeof entry.fastened !== "boolean")
@@ -108,6 +114,7 @@ export function parseFastenings(
       ...(to !== undefined && { to }),
       ...(keyId !== undefined && { keyId }),
       ...(word !== undefined && { word }),
+      ...(entry.allowWhisper === true && { allowWhisper: true }),
       withstands,
       fastened: entry.fastened !== false,
       ...(entry.sealed === true && { sealed: true as const }),
