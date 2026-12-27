@@ -39,7 +39,7 @@ it("remembers anonymous footsteps and only the handling done in light", async ()
         );
         return describeScene(livingSceneOf(scope, state), state, { actorId }, visit)
           .digest.split("\n")
-          .filter((line) => line.startsWith("You "));
+          .filter((line) => line.startsWith("You ") || line.startsWith("The visitor "));
       });
     const objectId = "beacon.hammer";
     const arrival = "You heard someone arrive.";
