@@ -4,6 +4,7 @@ import {
   createWorldState,
   type OwnershipPolicy,
   reduceWorldEvent,
+  splitIntoPlaces,
   visitorKey,
   type WorldEvent,
   type WorldState,
@@ -136,6 +137,7 @@ export async function living(
   const { spaces } = validated.value;
   if (typeof edit !== "function") facts = [...(validated.value.facts ?? [])];
   const declared = behaviorPackOf(validated.value, seeded.value.bundle.artifact)!;
+  let remote: string | undefined;
   const pack = {
     ...declared,
     policy: {
@@ -267,6 +269,11 @@ export async function living(
           } as never;
           const led = visitorsJudged(command, state.lifts, visitorsOf(state));
           append = step({
+            ...(remote && { elsewhere: {
+              memberships: [{ ...identity, spaceId: remote }],
+              present: false,
+              players: 0,
+            } }),
             characterAnswers,
             warningActHash,
             clockPolicy,
@@ -365,6 +372,14 @@ export async function living(
     act,
     policy,
     state: () => state,
+    separate(spaceId: string) {
+      remote = spaceId;
+      pack.policy.places = [
+        { placeId: "here", spaces: spaces.map(({id}) => id).filter(id => id !== spaceId) },
+        { placeId: "there", spaces: [spaceId] },
+      ];
+      state = splitIntoPlaces(pack.policy, state, spaces.map(({id,frame}) => ({spaceId:id,frameId:frame.frameId})))[0]!.state;
+    },
     critical(who: Player) {
       state = createWorldState({
         ...state,

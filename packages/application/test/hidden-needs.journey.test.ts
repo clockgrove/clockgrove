@@ -134,3 +134,22 @@ it("rejects unknown needs at the pack boundary", async () => {
       living((policy) => declare(policy, false, [{ when, piece, refusal: "No." }])),
     ).rejects.toThrow(`needs[0].${field}`);
 });
+
+it("refuses a crossing before the player departs for another place", async () => {
+  const spaceId = "beacon.gallery";
+  const world = await living(policy => declare(policy, false, [
+    { when: { kind: "moved", spaceId }, piece: "key", refusal: "Show your key." },
+  ]));
+  world.separate(spaceId);
+  for (const who of ["ada", "bo"] as const) expect((await world.join(who)).code).toBeUndefined();
+  for (const action of [
+    { kind: "game-start", game: "climb" },
+    { kind: "pass", pieceId: "key", personId: PLAYERS.bo },
+  ]) expect((await world.act("ada", "visitor.commons", {action})).code).toBeUndefined();
+  const before = world.state();
+  const answer = await world.act("ada", "visitor.move", {exit:"north"});
+  expect(answer.refusal).toMatchObject({code:"needs-piece",reason:"Show your key."});
+  expect(answer.events).toEqual([]);
+  expect(answer.append.perceptions).toBeUndefined();
+  expect(world.state()).toEqual(before);
+});
