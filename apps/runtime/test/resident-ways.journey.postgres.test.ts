@@ -174,6 +174,16 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
       expect(
         (await owner.request(`/scene/${pass}?${new URLSearchParams(scope)}`, null)).status,
       ).toBe(200);
+    expect(
+      await sql(
+        "SELECT string_agg(disposition||coalesce(reason,''),',') FROM clockgrove.rule_firings",
+      ),
+    ).toBe("committed");
+    expect(
+      await sql(
+        "SELECT attribution->>'effectiveActorId' FROM clockgrove.events WHERE event_type='way.released'",
+      ),
+    ).toBe(keeper);
     expect(await notices()).toEqual([...earlier, ...gate]);
     expect(
       JSON.parse(
