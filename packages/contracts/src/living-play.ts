@@ -241,6 +241,25 @@ const game = fields({
   says: maybe(string),
 });
 
+const perceivedEvent = fields({
+  eventId: string,
+  text: maybe(string),
+  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+});
+const published = { eventId: string, category: string, text: string };
+const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
+
+// One answer can mix personal perceptions with citations from the public gazette.
+function explainedEvent(value: unknown, path: string) {
+  const event = record(value, path);
+  if (event.why !== undefined && event.private === undefined && event.speech === undefined) {
+    const why = record(event.why, path + ".why");
+    if (why.reasonCode === undefined && why.modality === undefined)
+      return publishedEvent(value, path);
+  }
+  return perceivedEvent(value, path);
+}
+
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {
   play_start(value: unknown, path: string) {
