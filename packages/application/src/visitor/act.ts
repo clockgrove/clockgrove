@@ -193,6 +193,7 @@ export function settling(act: VisitorAct) {
     worldMembershipId,
     spaceId,
     commandId,
+    ...(act.perception && { perceivers: act.perception.policy }),
     listeners: act.locked.visitorListeners ?? [],
   };
 }

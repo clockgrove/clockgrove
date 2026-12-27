@@ -192,6 +192,7 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
   readonly elementCues?: readonly ElementCue[];
@@ -259,6 +260,11 @@ export function decodePerceptionRecorded(
     throw new ContractDecodeError(`${path}.sourceRevision`, "expected the source revision");
   const perceived =
     detailLevel === "none" ? undefined : decodePerceived(input.perceived, detailLevel, path);
+  if (
+    perceived?.standingSound !== undefined &&
+    (input.modality !== "sound" || input.sourceEventType !== "visitor.hearing")
+  )
+    throw new ContractDecodeError(path, "expected a standing sound hearing");
   if (perceived?.sound && input.modality !== "sound")
     throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({
@@ -286,8 +292,8 @@ function decodePerceived(
     input,
     ["simulationTime", "spaceId", "regionIds"],
     detailLevel === "full"
-      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels", "sound"]
-      : ["recognizedId", "sound"],
+      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels", "sound", "standingSound"]
+      : ["recognizedId", "sound", "standingSound"],
     path,
   );
   const actorId = optional(input, "actorId", string, path);
@@ -315,6 +321,9 @@ function decodePerceived(
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
+    ...(input.standingSound === undefined
+      ? {}
+      : { standingSound: string(input.standingSound, `${path}.standingSound`) }),
     ...(input.sound === undefined ? {} : { sound: decodeSoundCue(input.sound, path) }),
     regionIds: array(input.regionIds, `${path}.regionIds`, string),
     ...(actorId === undefined ? {} : { actorId }),

@@ -103,6 +103,7 @@ export interface WorldPerceptionPolicy {
 
 const memberships = new WeakMap<readonly string[], ReadonlySet<string>>();
 
+// package-export
 export function declaredActors({ actors }: WorldPerceptionPolicy): ReadonlySet<string> {
   const existing = memberships.get(actors);
   if (existing) return existing;
@@ -705,6 +706,7 @@ export function perceiveElements(
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 // package-export
 export interface SpeechObserver {
+  readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
   readonly observerId: string;
   readonly modality: "sound" | "sight";
@@ -744,7 +746,7 @@ export function perceiveRecordedSpeech(
     .filter(({ observerId }) => declared.has(observerId))
     .sort((left, right) => compareText(left.observerId, right.observerId));
   const { type = VISITOR_SPEECH_EVENT_TYPE } = source;
-  for (const { observerId, modality, reasonCode, faintlyIn, sound } of observers) {
+  for (const { observerId, modality, reasonCode, faintlyIn, sound, standingSound } of observers) {
     const draft = perceptionDraft({
       source: {
         eventId: source.eventId,
@@ -757,6 +759,7 @@ export function perceiveRecordedSpeech(
         detailLevel: faintlyIn === undefined ? "full" : "reduced",
       },
       modality,
+      ...(standingSound && { standingSound }),
       ...(sound && { sound }),
       resolverVersion:
         type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
@@ -829,6 +832,7 @@ export function cognitionTime(time: bigint): number {
 }
 
 function perceptionDraft(input: {
+  readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
   readonly source: {
     readonly eventId: string;
@@ -861,6 +865,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,
           ...(reason.detailLevel === "full" &&

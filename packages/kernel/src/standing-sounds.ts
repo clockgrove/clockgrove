@@ -165,9 +165,16 @@ export function standingSoundChanges(
   states?: {
     readonly before: WorldState | ThingLookup;
     readonly after: WorldState | ThingLookup;
+    /** Consult the room index only inside the sound's reach. Resolve a bearing only on demand. */
+    readonly reached?: (
+      room: string,
+      stopped: boolean,
+      heard: () => HeardSound,
+      words: string,
+    ) => void;
   },
 ): readonly SoundHearing[] {
-  if (!policy.standingSounds?.length || !listeners.size) return [];
+  if (!policy.standingSounds?.length || (!listeners.size && !states?.reached)) return [];
   const changes: SoundHearing[] = [];
   const prior = openings(policy, states?.before);
   const next = openings(policy, states?.after);
@@ -180,6 +187,15 @@ export function standingSoundChanges(
     const stopped = silent(next, sound, origin, after);
     if (stopped === silent(prior, sound, previous, before)) continue;
     const heard = routes(rooms, origin, sound.radius);
+    if (states?.reached) {
+      for (const [room, route] of heard)
+        states.reached(
+          room,
+          stopped,
+          () => heardAs(rooms, sound, origin, room, route.ways),
+          stopped ? sound.stopped : sound.returned,
+        );
+    }
     for (const personaId of personas) {
       const spaceId = listeners.get(personaId)!;
       if (heard.has(spaceId)) {

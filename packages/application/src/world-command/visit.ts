@@ -16,6 +16,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
+import { VISITOR_HEARING } from "../visitor/events.js";
 import { withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -306,7 +307,17 @@ export function runVisit(
   const run = () => {
     const judged = () => family.run(sent, decided);
     const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
-    return ended && append.outcome === "committed" ? perceived(append) : append;
+    return append.outcome === "committed" &&
+      (ended ||
+        append.events.some(
+          (event) =>
+            event.type === VISITOR_HEARING &&
+            event.payload &&
+            typeof event.payload === "object" &&
+            "observers" in event.payload,
+        ))
+      ? perceived(append)
+      : append;
   };
   // A response happens during the triggering step, without advancing the clock again.
   if (standing) return run();
