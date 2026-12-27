@@ -222,6 +222,25 @@ const game = fields({
   says: maybe(string),
 });
 
+const published = { eventId: string, category: string, text: string };
+const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
+const perceivedEvent = fields({
+  eventId: string,
+  text: maybe(string),
+  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+});
+
+function explainedEvent(value: unknown, path: string) {
+  // A Gazette citation has public causes, without a listener's reason or modality.
+  const { why } = record(value, path);
+  if (why !== undefined) {
+    const explanation = record(why, path + ".why");
+    if (explanation.reasonCode === undefined && explanation.modality === undefined)
+      return publishedEvent(value, path);
+  }
+  return perceivedEvent(value, path);
+}
+
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {
   play_start(value: unknown, path: string) {
@@ -249,15 +268,7 @@ export const livingAnswers = {
   play_act: turn,
   play_why: fields({
     ...state,
-    events: maybe(
-      list(
-        fields({
-          eventId: string,
-          text: maybe(string),
-          why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
-        }),
-      ),
-    ),
+    events: maybe(list(explainedEvent)),
     entries: maybe(list(record)),
     score: maybe(nullable(score)),
   }),
