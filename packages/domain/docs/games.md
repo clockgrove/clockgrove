@@ -3,7 +3,7 @@
 A [game](../../../docs/world-and-play.md#game) in a living world is a named set of players, goals
 written as conditions on the world, and endings. A whole private world can be one game, a town can
 hold many at once, and a farm needs none. Which pack fields declare one:
-[visitor policy](../../world-pack-sdk/docs/visitors.md#games).
+[visitor policy](../../world-pack-sdk/docs/visitor-policy/games.md).
 
 Code: `src/games.ts` (state and facts), `packages/kernel/src/visitor/families/games.ts` (rules and the
 view), `packages/application/src/world-command/games.ts` (what follows from an act).

@@ -1,7 +1,7 @@
 # Resident rounds
 
 A living world's visitor policy can give a character a walk and things to do along the way.
-Set the clock policy's `time` to `play`. Set `livingOnly` and `carrying` to true and declare [mobility](visitors.md#object-mobility).
+Set the clock policy's `time` to `play`. Set `livingOnly` and `carrying` to true and declare [mobility](visitor-policy/mobility.md).
 Add `residentRounds` beside `entities`. Here a courier takes a pin to the pier, leaves it
 for a loose bell and brings the bell home. The courier also tries to hand a letter to the keeper.
 

@@ -2,7 +2,7 @@
 
 Any private game can have characters, a cave's beside its own hermit and tinker, and an
 expedition's beside its light and treasure. A pack's
-[visitor policy](../../../packages/world-pack-sdk/docs/visitors.md) declares `game.characters`. Each
+[visitor policy](../../../packages/world-pack-sdk/docs/visitor-policy/single-player-game.md#characters) declares `game.characters`. Each
 character stands at its place. `people` lists those in the player's place as `kind: "inhabitant"`,
 and `talk`, `hush` and `shove` are offered there. In a pack without characters, each is refused
 `unknown-character`.
@@ -44,7 +44,7 @@ a refusal has none. Use `talk`, `say`, `give` and `wait` from the [action table]
 
 Each named character, thing and space in an answer (`people`, speakers, the `look` and its
 entities, `inventory` and `found`) carries `proper: true` or `article` next to its name when
-the pack [declared how the name reads](../../../packages/world-pack-sdk/docs/visitors.md), and
+the pack [declared how the name reads](../../../packages/world-pack-sdk/docs/visitor-policy/names.md), and
 nothing otherwise.
 
 [word-budget]: # (610)

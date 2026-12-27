@@ -17,7 +17,7 @@ is JSON text with the same `structuredContent`:
 `items` are the lead items: the first ten of the day's ranked feed, `rank` counting from 1.
 `category`, `eventIds` and the ranking are exactly the public feed's. `text` is the feed's text,
 except that it never names an entity the pack's
-[visitor policy](../../packages/world-pack-sdk/docs/visitors.md) keeps from visitors: one
+[visitor policy](../../packages/world-pack-sdk/docs/visitor-policy/discovery.md) keeps from visitors: one
 discovered by touch or listen reads "something", and a group's member reads as its group's name,
 by neither label nor id ([visitor senses](../../packages/kernel/docs/visitor-senses.md)). `names`
 lists only ids the visitor policy names publicly: its spaces, and entities that are neither
@@ -29,12 +29,12 @@ An item's `eventIds` work with `play_why {token,eventIds,day}` for any guest, wh
 or after the day. The events the guest perceived answer as before; the rest come from the paper.
 
 From the paper, each id that `day`'s public feed holds (all of it, not only the lead items) answers
-`{eventId,category,text,why:{causes}}`. `text` is that event's own sentence of its item, under the
+`{eventId,category,text,why:{reasonCode:"gazette",causes}}`. `text` is that event's own sentence of its item, under the
 same naming rule. `causes` follow each recorded cause while the same day's public feed holds it, as
 `{eventId,category,text}`. Other ids are left out, so hidden and unknown ids look the same.
 A day not finished is refused as below. The owner's `event_why` also takes the ids.
 
-The paper's identity is the pack's [`gazette`](../../packages/world-pack-sdk/docs/visitors.md#gazette)
+The paper's identity is the pack's [`gazette`](../../packages/world-pack-sdk/docs/visitor-policy/gazette.md)
 field. Without it the name is `The <worldId> Gazette` and the masthead is
 `Public news of <worldId>, one in-world day at a time.`
 

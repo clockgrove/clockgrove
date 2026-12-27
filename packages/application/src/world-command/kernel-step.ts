@@ -77,6 +77,7 @@ import {
   possessionsAndChanges,
   thingPairs,
 } from "./changes.js";
+import { conflictingHands } from "./crossing-hands.js";
 import {
   PlacesUnreadError,
   UtilityPrepared,
@@ -183,7 +184,9 @@ export function runKernel(
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
   visit?: Visit,
-  placementPolicy: InstalledVisitorPolicy["policy"] | undefined = resident?.map?.policy,
+  placementPolicy:
+    | (InstalledVisitorPolicy["policy"] & Pick<InstalledVisitorPolicy, "facts">)
+    | undefined = resident?.map?.policy,
   pick?: UtilityPick,
   searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
   /** What a place of many needs of the others: their rooms, or the event of one it answers. */
@@ -204,6 +207,8 @@ export function runKernel(
   if (message?.kind === "arrive" && message.crossing.departure.player !== undefined) {
     if (locked.admitsPlayer === undefined) throw new PlacesUnreadError();
     if (!locked.admitsPlayer) crossing = { ...message.crossing, refuse: "place.no-membership" };
+    else if (conflictingHands(locked, placementPolicy?.holdings))
+      crossing = { ...message.crossing, refuse: "place.already-here" };
   }
   if (place && !place.first && !message && request.command.type === "world.weather.set")
     return WORLD_INPUT_ELSEWHERE;

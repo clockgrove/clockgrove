@@ -27,7 +27,7 @@ function refusal(bringing: unknown) {
 }
 
 it("parses the documented declaration exactly", () => {
-  const doc = readFileSync(new URL("../docs/visitors.md", import.meta.url), "utf8");
+  const doc = readFileSync(new URL("../docs/visitor-policy/bringing.md", import.meta.url), "utf8");
   const fence = [...doc.matchAll(/```json\n([\s\S]*?)```/gu)]
     .map((match) => match[1] ?? "")
     .find((body) => body.includes('"bringing"'));

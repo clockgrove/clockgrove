@@ -127,7 +127,7 @@ The artifact's
 ### Published copies
 
 `clockgrove-web` and the game template publish the artifact to anyone. For each thing the pack
-carries a [file](../../world-pack-sdk/docs/visitors.md#found-media) for, their copy leaves out the
+carries a [file](../../world-pack-sdk/docs/visitor-policy/found-media.md) for, their copy leaves out the
 file's name, `assetId` and words, and the thing's `media` says `"withheld": true`. The copy passes `pack test` as its pack. Publishing refuses a pack that tells
 one of the three anywhere else, naming the thing and place, and an output that overlaps its source.
 Keep the full artifact private.

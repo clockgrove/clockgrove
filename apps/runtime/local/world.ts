@@ -12,7 +12,7 @@ import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "nod
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { provisionWorld } from "@clockgrove/application";
+import { placesPolicyOf, provisionWorld } from "@clockgrove/application";
 import {
   constructActorAddress,
   decodeActorTargetBinding,
@@ -428,6 +428,13 @@ export async function runLocalWorld(
     const { artifact, birth } = await localWorldBirth(source);
     if (options.storage === "saved")
       save = await openLocalSave(pack, artifact.contentHash, options);
+    // A visitor crossing between places arrives through a world reaction.
+    const reactions =
+      showcase ||
+      !!placesPolicyOf(
+        birth.resources.filter(({ kind }) => kind === "policies"),
+        decodeResource,
+      );
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
@@ -798,6 +805,10 @@ export async function runLocalWorld(
                 ...(showcase
                   ? {
                       COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
+                    }
+                  : {}),
+                ...(reactions
+                  ? {
                       WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
                       WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
                     }
@@ -812,6 +823,10 @@ export async function runLocalWorld(
                       ...(showcase
                         ? {
                             [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
+                          }
+                        : {}),
+                      ...(reactions
+                        ? {
                             [REACTIONS_QUEUE]: {
                               maxBatchTimeout: 0,
                               // Match the native owner's reaction retry ceiling.

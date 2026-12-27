@@ -1,6 +1,6 @@
 # @clockgrove/client
 
-This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private games and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
+This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private living worlds and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
 Requires Node.js 24 or newer.
 
@@ -89,7 +89,7 @@ The pure reducer (`initialConvergence(scope)`, `reduceProjection(state, action)`
 
 `ClientTelemetry` (`src/telemetry.ts`), `{ measure(name, category, value) }`, optionally receives reducer latency, scene recovery and socket errors; otherwise nothing is measured.
 
-HTTP calls (including games and tickets) forward W3C `traceparent` unchanged or generate one. Try `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()`. Object results and `ApiRefusal` expose `traceId` directly. Missing, invalid or inaccessible final `traceresponse` leaves the ID `undefined`.
+HTTP calls (including tickets) forward W3C `traceparent` unchanged or generate one. Try `const { value, traceId } = await world.say(access, actorId, "Hello", { traceparent }).withTrace()`. Object results and `ApiRefusal` expose `traceId` directly. Missing, invalid or inaccessible final `traceresponse` leaves the ID `undefined`.
 
 [word-budget]: # (66)
 
@@ -175,29 +175,40 @@ world.kill("SIGTERM"); // wait for its exit (code 0) before starting the next wo
 
 [word-budget]: # (306)
 
-## Play a private game
+## Play a private living world
+
+Connect the official MCP client to a [guest world](../../docs/protocols/mcp/guest-play.md).
+Use each player's own token and show them only their answers.
 
 ```ts
-import { PrivateGameClient } from "@clockgrove/client";
+import { LivingWorldClient } from "@clockgrove/client";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 
-const games = new PrivateGameClient(origin);
-const { answer, token } = await games.start();
-if (!token) throw new Error("Missing guest token");
-const next = await games.act(answer.gameId, token, { kind: "move", exit: "north" });
-if (next.refusal) console.log(await games.why(answer.gameId, token));
+const connection = new Client({ name: "reader", version: "1.0.0" });
+await connection.connect(new StreamableHTTPClientTransport(new URL("/mcp", origin)));
+const play = new LivingWorldClient(connection);
+const start = await play.start();
+if (!start.ok) console.log(start.reason);
+else {
+  const { token, look, may } = start.value;
+  console.log(look.place.name);
+  const move = may?.act.find(action => action.kind === "go");
+  if (move) {
+    const turn = await play.act(token, { action: move });
+    if (!turn.ok) console.log(turn.reason);
+    else if (turn.value.outcome.status === "refused") console.log(turn.value.outcome.reason);
+    else console.log(turn.value.look);
+  }
+}
+await connection.close();
 ```
 
-A program that plays for guests starts and resumes games over [`/mcp`](../../docs/protocols/private-games/programs.md), not through this client.
+Share the invitation with a friend for `play.join({ invitation })`. Use `recap(token)` to catch up.
+If the page includes `earlier`, read the previous page with `recap(token, { before: earlier })`. Use
+`games(token)` for scores. To switch apps, show only the player the single-use words from
+`pass(token)`. The next app calls `carryOn(pass)` and uses the returned token.
 
-Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`. [Another app](../../docs/protocols/private-games/carry-on.md): `pass(gameId, token)`, `carryOn(pass)`.
-
-[Players see only their perceptions](../../docs/protocols/private-games/perceptions.md). `whyEvent`/`whyRefusal` take one-based positions. Newer codes set `unknownCode: true`; HTTP errors throw `ApiRefusal`.
-
-Answers add `people`, `speech`, `explanations` (`whyDecisions`), AI-disclosed `ruling` (`decodeRefereeRuling`). Actions: `talk`, `say`, `give`, `wait`, `deposit`, `referee`; `visitorRequest` builds `use`/`referee`. `perceptions` long-polls; a game someone joined: `recall`.
-
-[Client calls](../../docs/protocols/private-games/client-calls.md) cover `recordCall`, `completeCall`, owner-only `calls`. Responses expose `callSequence`.
-
-[word-budget]: # (136)
+[word-budget]: # (158)
 
 ## Re-run a recorded model call
 

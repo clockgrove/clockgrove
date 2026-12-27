@@ -1,6 +1,6 @@
 # Declaring sides in a game
 
-The optional `sides` list belongs to one of the visitor policy's [games](visitors.md#games).
+The optional `sides` list belongs to one of the visitor policy's [games](visitor-policy/games.md).
 Players start the game (`start.on` is `players`) and only one instance can run at a time.
 Here is a game for up to three players, one in the north and up to two in the south.
 

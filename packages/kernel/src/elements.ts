@@ -211,6 +211,14 @@ export interface ElementWorld {
   readonly fireWithheld?: (id: string, setter: string | undefined) => boolean;
   /** Whether another visitor claimed the thing and has not let `by` damage it. */
   readonly spared: (id: string, by: string) => boolean;
+  /** Reserve the consequences of a living support burning out before committing ash. */
+  readonly burnThrough?: (
+    id: string,
+    setter: string | undefined,
+    carrier: string | undefined,
+  ) => boolean;
+  /** Sample immersion before the sun can dry the outer layer. */
+  readonly soaked?: (id: string) => void;
   /**
    * Whether burning the part `id` away, with the things `alight` gone too, would bring down a part
    * another visitor claimed and has not let `by` damage.
@@ -562,6 +570,7 @@ export function stepElements(
       if (rain) soaked = wetter(rules, draft, id, "rain") || soaked;
       if (immersed) soaked = wetter(rules, draft, id, "soak") || soaked;
       else if (water === "shallow") wetter(rules, draft, id, "splash");
+      if (water === "deep" && immersed && draft[id]?.wetness === "soaked") world.soaked?.(id);
       if (was && soaked) {
         putOut(rules, draft, id, rain ? "rain" : "water", changes);
         continue;
@@ -602,6 +611,7 @@ export function stepElements(
       draft[id] = { ...thing, burnt };
       continue;
     }
+    if (world.burnThrough && !world.burnThrough(id, thing.by, world.placedBy(id))) continue;
     const { burnt: _, by, ...rest } = thing;
     draft[id] = { ...rest, heat: "charred", ash: true };
     const grams = world.mass(id);

@@ -16,6 +16,7 @@ export {
   connectionTicket,
   TICKET_RENEW_MARGIN_MS,
 } from "./credentials.js";
+export * from "./living-world.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
 export * from "./media-pictures.js";
 export * from "./media-radio.js";

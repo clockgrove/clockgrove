@@ -82,7 +82,13 @@ export function goneTogether(
   const gone = new Set<string>();
   const walkers = new Set<string>();
   for (const event of events) {
-    if (event.type === "social.promise-kept" && event.payload.task) {
+    if (event.type === "structure.damaged" && event.payload.damage) {
+      // A structural fall, including its contents, is not a voluntary move.
+      for (const { objectId } of event.payload.damage.revised) {
+        gone.add(objectId);
+        walkers.add(objectId);
+      }
+    } else if (event.type === "social.promise-kept" && event.payload.task) {
       const { entities } = before();
       for (const id of withContents(entities, taskBodies(event.payload, entities))) {
         gone.add(id);

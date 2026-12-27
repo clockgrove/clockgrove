@@ -2,7 +2,7 @@
 // test-seconds: 10
 // test-claim: Characters perceive and remember a visitor's sound alike live and when the journal is
 //   read again after cognition failed, and one who only heard it is never told whose it was,
-//   and says so when asked how it knows
+//   and says so when asked how it knows, without playback when models are off
 
 import type { TalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -72,25 +72,36 @@ it("remembers a sound as it was heard, live and recovered", async () => {
       expect(reply.text).toContain("I heard visitor persona-runtime whistling");
       expect(reply.text).toContain("I heard someone singing, faintly, and could not tell who");
       expect(reply.text).toContain("It came from south");
-      // Its source says as little: it heard the singing, and never learned whose it was.
-      expect(reply.grounding?.sources?.find((s) => s.claim.includes("whistling"))?.memory).toEqual({
+      // Check the cues at perception. Scripted Talk has no judge to release them.
+      const perceived = async (id: string) =>
+        JSON.parse(
+          await owner.sql(
+            `SELECT json_build_object('witness', actor_id)::jsonb || (payload->'perceived'->'sound')
+         FROM clockgrove.cognitive_events WHERE command_id='${id}' AND actor_id='beacon.pilot'
+         AND event_type='PerceptionRecorded'`,
+          ),
+        );
+      expect(await perceived("near")).toEqual({
         witness: "beacon.pilot",
         effect: "whistling",
         distance: 0,
         lengthMs: 3000,
       });
+      expect(await perceived("lost")).toEqual({
+        witness: "beacon.pilot",
+        effect: "singing",
+        distance: 1,
+        bearing: "south",
+        lengthMs: 30000,
+      });
+      expect(reply.grounding?.sources?.some((s) => s.claim.includes("whistling"))).toBe(true);
+      expect(reply.grounding?.sources?.every((s) => s.memory === undefined)).toBe(true);
       const how = await say("how", "How do you know?");
+      expect(how.grounding?.sources?.every((s) => s.memory === undefined)).toBe(true);
       const sung = how.grounding?.sources?.filter(({ claim }) => claim.includes("singing"));
       expect(sung?.length).toBeGreaterThan(0);
       for (const source of sung ?? [])
         expect(source).toMatchObject({
-          memory: {
-            witness: "beacon.pilot",
-            effect: "singing",
-            distance: 1,
-            bearing: "south",
-            lengthMs: 30000,
-          },
           words: "I heard it and did not see who it was",
           how: { way: "heard", unknownWho: true },
         });

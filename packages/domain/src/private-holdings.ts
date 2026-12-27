@@ -29,14 +29,36 @@ export interface HoldingDeclaration {
   readonly game?: string;
 }
 
+/** The same private warning accompanies a deal and the holder's later looks. */
+export function handCrossing(declared: readonly HoldingDeclaration[] | undefined, holding: string) {
+  const rule = declared?.find((one) => one.id === holding);
+  const disposition = rule?.crossing ?? "return";
+  const notice = {
+    keep: rule?.game
+      ? "If you cross to another place, your hand stays here until you return, leave the world or the game ends."
+      : "If you cross to another place, your hand stays here until you return or leave the world.",
+    return: "If you cross to another place, your hand will go back to the deck.",
+    carry: "If you cross to another place, your hand will come with you.",
+  }[disposition];
+  return { disposition, notice };
+}
+
 /** The limits below are decisions of issue 2184: they bound what one act deals and a state holds. */
 export const MAX_HOLDINGS = 16;
+export const MAX_HELD_DECKS = MAX_HOLDINGS * (MAX_GAMES_AT_ONCE + 1);
 export const MAX_HOLDING_PIECES = 64;
 
 /** What one person holds of a deck, in the order it came to them. */
 export interface PrivateHand extends GamePerson {
   /** Nobody but its holder may be shown it; the world's owner reads it on record. */
   readonly for: "holder";
+  /** A departure locks the pieces until its answer, or until the holder comes back. */
+  readonly away?: {
+    readonly departure: string;
+    readonly crossing: NonNullable<HoldingDeclaration["crossing"]>;
+  };
+  /** A game hand carried beyond its table. */
+  readonly travelling?: true;
   readonly pieces: readonly string[];
 }
 
@@ -65,7 +87,20 @@ type OfDeck = { readonly holding: string; readonly gameId?: string };
 export type HoldingFact = OfDeck &
   (
     | {
+        readonly action: "reserved";
+        readonly by: GamePerson;
+        readonly away: NonNullable<PrivateHand["away"]>;
+      }
+    | {
+        readonly action: "restored";
+        readonly travelling?: true;
+        readonly by: GamePerson;
+        readonly to: GamePerson;
+      }
+    | { readonly action: "released"; readonly by: GamePerson }
+    | {
         readonly action: "dealt";
+        readonly travelling?: true;
         readonly by: GamePerson;
         readonly pieces: readonly string[];
         /** The pieces left after it. */
@@ -117,6 +152,8 @@ const deck = { holding: id, gameId: id.optional() };
 
 const face = z.enum(["up", "down"]);
 const tablePile = id.refine((value) => value !== "draw");
+const away = z.strictObject({ departure: id, crossing: z.enum(["keep", "return", "carry"]) });
+const travelling = z.literal(true).optional();
 const holdingsSchema = z
   .array(
     z
@@ -129,7 +166,15 @@ const holdingsSchema = z
           .max(MAX_HOLDING_PIECES)
           .optional(),
         hands: z
-          .array(z.strictObject({ ...person.shape, for: z.literal("holder"), pieces }))
+          .array(
+            z.strictObject({
+              ...person.shape,
+              for: z.literal("holder"),
+              pieces,
+              away: away.optional(),
+              travelling,
+            }),
+          )
           .min(1),
       })
       .refine(({ pile, hands, table, gameId }) => {
@@ -143,7 +188,7 @@ const holdingsSchema = z
       }, "a piece is in one place"),
   )
   .min(1)
-  .max(MAX_HOLDINGS * (MAX_GAMES_AT_ONCE + 1));
+  .max(MAX_HELD_DECKS);
 
 const factSchema = z.discriminatedUnion("action", [
   z.strictObject({
@@ -165,7 +210,17 @@ const factSchema = z.discriminatedUnion("action", [
     pile: id,
     spaceId: id,
   }),
-  z.strictObject({ action: z.literal("dealt"), ...deck, by: person, pieces, pile: pieces }),
+  z.strictObject({ action: z.literal("reserved"), ...deck, by: person, away }),
+  z.strictObject({ action: z.literal("restored"), ...deck, travelling, by: person, to: person }),
+  z.strictObject({ action: z.literal("released"), ...deck, by: person }),
+  z.strictObject({
+    action: z.literal("dealt"),
+    ...deck,
+    by: person,
+    pieces,
+    pile: pieces,
+    travelling,
+  }),
   z.strictObject({ action: z.literal("returned"), ...deck, by: person }),
   z.strictObject({ action: z.literal("cleared"), ...deck }),
   z.strictObject({
@@ -205,7 +260,7 @@ export const deckOf = (
 ): HeldDeck | undefined => held?.find((one) => ofDeck(one, { holding, gameId } as OfDeck));
 
 export const handIn = (deck: HeldDeck | undefined, who: GamePerson): PrivateHand | undefined =>
-  deck?.hands.find((hand) => samePerson(hand, who));
+  deck?.hands.find((hand) => !hand.away && samePerson(hand, who));
 
 /** `state` with these holdings, or without any once nothing is dealt. */
 export function withPrivateHoldings<
@@ -227,8 +282,13 @@ export function applyHoldingFact(
   };
   const others = held.filter((one) => one !== at);
   if (fact.action === "dealt") {
-    if (handIn(at, fact.by)) refuse("already dealt a hand");
-    const hand: PrivateHand = { ...personOf(fact.by), for: "holder", pieces: fact.pieces };
+    if (at?.hands.some((hand) => samePerson(hand, fact.by))) refuse("already dealt a hand");
+    const hand: PrivateHand = {
+      ...personOf(fact.by),
+      for: "holder",
+      pieces: fact.pieces,
+      ...(fact.travelling && { travelling: true }),
+    };
     const dealt: HeldDeck = {
       holding,
       ...(gameId !== undefined && { gameId }),
@@ -240,10 +300,36 @@ export function applyHoldingFact(
   }
   if (!at) return refuse("no such deck");
   if (fact.action === "cleared") return others.length ? others : undefined;
-  const from = handIn(at, fact.by);
-  if (!from) return refuse("holds no hand");
+
   const changed = (next: Partial<HeldDeck>) =>
     held.map((one) => (one === at ? { ...at, ...next } : one));
+  if (fact.action === "restored" || fact.action === "released") {
+    const hand = at.hands.find((one) => samePerson(one, fact.by));
+    if (!hand?.away) return refuse("no hand on the way");
+    const { away, ...present } = hand;
+    if (fact.action === "restored") {
+      if (fact.to.principalId !== hand.principalId) return refuse("different holder");
+      return changed({
+        hands: at.hands.map((one) =>
+          one === hand
+            ? { ...present, ...personOf(fact.to), ...(fact.travelling && { travelling: true }) }
+            : one,
+        ),
+      });
+    }
+    const hands = at.hands.filter((one) => one !== hand);
+    if (!hands.length) return others.length ? others : undefined;
+    return changed({
+      hands,
+      pile: away.crossing === "carry" ? at.pile : [...at.pile, ...hand.pieces],
+    });
+  }
+  const from = handIn(at, fact.by);
+  if (!from) return refuse("holds no hand");
+  if (fact.action === "reserved")
+    return changed({
+      hands: at.hands.map((one) => (one === from ? { ...one, away: fact.away } : one)),
+    });
   if (fact.action === "returned") {
     const hands = at.hands.filter((hand) => hand !== from);
     return hands.length ? changed({ hands, pile: [...at.pile, ...from.pieces] }) : refuse("last");

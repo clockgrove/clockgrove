@@ -1,12 +1,19 @@
 # Fastenings in a living world
 
-The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitors.md#fastenings).
+The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#fastenings).
 A visitor names an exit here or a reachable thing with `visitor.fasten {target}`,
 `visitor.unfasten {target}` or `visitor.force {target, toolId?}`. The key must be carried.
 A carried tool with `pry` doubles the push. `visitor.brace {objectId, exit}` sets down
 a carried thing against a way. Picking it up, putting it inside something,
 lifting it together, moving it away or removing it clears the brace. Returning
 the thing to the room leaves the passage clear until someone braces it again.
+
+For example, add `"word": "Silver morning"` to a lock. A visitor or resident
+saying that whole phrase in the thing's current room or at either paired face
+opens it. Case and runs of whitespace are ignored. Punctuation counts. Every
+matching fastening opens, leaving bars and braces in place. A whisper counts
+only with `"allowWhisper": true`. The audience stays the same. Clues never quote
+the declaration, and replay uses the recorded fastening ids.
 
 The world's `fastenings` records changed conditions by fastening id and braces by
 object and passage. Both faces share a condition. A force attempt checks
