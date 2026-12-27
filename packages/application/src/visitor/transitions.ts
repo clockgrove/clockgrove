@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import type { VisitorBody, WorldState } from "@clockgrove/domain";
+import { type Track, type VisitorBody, type WorldState, walkTracks } from "@clockgrove/domain";
 import {
   type PlaceHalf,
   placeAfter,
@@ -7,6 +7,7 @@ import {
   type VisitorTransition,
   visitorAudience,
   visitorWitnesses,
+  walkMarks,
 } from "@clockgrove/kernel";
 import { type CanonicalNode, decodeCanonicalNode } from "../canonical-node.js";
 import { computePayloadHash } from "../journal-verification.js";
@@ -15,6 +16,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { VisitorAct } from "./act.js";
 
 type WitnessedVisit = VisitorTransition & {
+  readonly tracks?: readonly Track[];
   readonly playerNeeds?: true;
   /** How they were when they left the world from another of its places. */
   readonly from?: PersonAsLeft;
@@ -31,7 +33,7 @@ export function witnessedVisit(
     VisitorAct,
     "policy" | "principalId" | "worldMembershipId" | "personaId" | "perception"
   > &
-    Partial<Pick<VisitorAct, "senses">>,
+    Partial<Pick<VisitorAct, "senses" | "installed">>,
   after = state,
 ): WitnessedVisit {
   if (act) {
@@ -54,6 +56,12 @@ export function witnessedVisit(
       heardDepartures = footsteps(from);
     return {
       ...transition,
+      ...(transition.kind === "moved" &&
+        walkMarks(
+          act.installed?.facts ? { ...act.policy, facts: act.installed.facts } : act.policy,
+          state,
+          transition,
+        )),
       arrivals: into.seen,
       departures: from.seen,
       ...(heardArrivals.length && { heardArrivals }),
@@ -149,6 +157,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       departures,
       spaceId,
       exit: payload.exit,
+      ...("tracks" in payload && { tracks: walkTracks.parse(payload.tracks) }),
       fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),
       ...("laden" in payload && payload.laden === true && { laden: true as const }),
       ...("crossing" in payload && { crossing: placeHalf(payload.crossing) }),

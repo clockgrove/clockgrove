@@ -1,0 +1,35 @@
+// package-export: *
+
+import { z } from "zod";
+import type { WorldState } from "./world.js";
+
+const name = z.string().min(1);
+const track = z.strictObject({
+  spaceId: name,
+  direction: z.enum(["from", "toward"]),
+  exit: name.optional(),
+  size: z.enum(["small", "medium", "large"]),
+  covered: z.literal(true).optional(),
+});
+export type Track = z.infer<typeof track>;
+const distinct = (items: readonly Track[]) =>
+  new Set(items.map((item) => item.spaceId)).size === items.length;
+
+// A walk can mark either end of one passage.
+export const walkTracks = z.array(track).min(1).max(2).refine(distinct);
+export const footprints = z
+  .array(track.extend({ at: z.bigint().nonnegative() }).readonly())
+  .refine(distinct)
+  .readonly();
+
+// Keep a trail through a day's investigation. Age is read against world time, even after sleep.
+export function freshPrints(state: WorldState) {
+  return state.footprints?.filter((print) => state.simulationTime - print.at < 86_400_000n) ?? [];
+}
+
+export function afterRain(state: WorldState): WorldState {
+  if (!state.footprints) return state;
+  const { footprints: _, ...rest } = state;
+  const sheltered = freshPrints(state).filter((print) => print.covered);
+  return sheltered.length ? { ...rest, footprints: sheltered } : rest;
+}

@@ -12,6 +12,7 @@ import { resolveVisitorSpeechAudience } from "../../perception/resolver.js";
 import { COUNTED_BY, sensesReaching } from "../body-senses.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
+import { forceMarks, thingFasteningHold } from "../fastenings.js";
 import { visitorDark } from "../light.js";
 import {
   type CarryingMap,
@@ -173,9 +174,19 @@ export function examineThing(
   const seen = senses.includes("sight");
   // What an act made or divided off already says how many it is in its description.
   const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
+  const marks =
+    seen &&
+    forceMarks(
+      thingFasteningHold(policy.fastenings ?? [], current.state.fastenings ?? {}, objectId),
+    );
   const text = [
     ...(seen ? [view.description] : []),
-    ...(more.length ? more.map(({ words }) => words) : ["You notice nothing more about it."]),
+    ...(marks ? [marks.trim()] : []),
+    ...(more.length
+      ? more.map(({ words }) => words)
+      : marks
+        ? []
+        : ["You notice nothing more about it."]),
   ].join(" ");
   return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
 }
