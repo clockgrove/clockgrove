@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 6.4
-// test-claim: A card number, IBAN, private key or API key sent through any private-game,
+// test-claim: A card number, IBAN, private key or API key sent through any private-world,
 //   shared-space or member door with models off is refused with its category, spends no turn and is
 //   found in no answer, log, exported trace, game file or database row, while the pack's own code
 //   passes
@@ -121,6 +121,7 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     style: `Measured. The vault opens to ${authored}.\n${authoredKey} opens the gate.`,
   };
   const open = await start("open", true, undefined, {
+    time: "either",
     policy: { narrator: { ...narrator, voices: [voice] } },
   });
   const { world, call, fixture, state } = open;
@@ -143,19 +144,43 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     ...extra,
   });
 
-  // Private game over HTTP.
-  const created = await send("/v1/private-games", { method: "POST", body: "{}" });
-  const { token } = created.body;
-  const game = `/v1/private-games/${created.body.answer.gameId}`;
+  const contextOf = async (credential: string, place: object) =>
+    (
+      await send("/v1/runtime/visitors/context", {
+        method: "POST",
+        headers: bearer(credential),
+        body: JSON.stringify({ version: 1, ...place }),
+      })
+    ).body as Record<string, string>;
+
+  // A private world over both doors. A refused act leaves the player's revision and look intact.
+  const started = (await tool("play_start", { time: "play" })).value;
+  const { token } = started;
+  expect(started.narrator.voices[0].style).toContain(authored);
+  const own = await guestScope(world.origin, token);
+  expect(own.worldId).toBe(started.world.worldId);
+  expect(own.worldId).not.toBe(world.scope.worldId);
+  const snapshot = async () => ({
+    context: await contextOf(token, own),
+    look: (await tool("play_look", { token })).value.look,
+  });
+  const before = await snapshot();
+  const say = (text: string) =>
+    send("/v1/runtime/commands", {
+      method: "POST",
+      headers: bearer(token),
+      body: JSON.stringify(visitorRequest(own as never, before.context, { kind: "say", text }).body),
+    });
+  expect(await say(`My card is ${card}.`)).toEqual({ status: 422, body: refusal("payment-card") });
+
+  // Game-only fields are screened before lookup, even without a game to read or act in.
+  const game = "/v1/private-games/absent";
   const act = (action: object, headers: Record<string, string> = {}) =>
     send(`${game}/act`, {
       method: "POST",
-      headers: bearer(token, headers),
+      headers: bearer(world.player.credential, headers),
       body: JSON.stringify(action),
     });
-  const read = async (path: string, viewer = token) =>
-    (await send(path, { headers: bearer(viewer) })).body;
-  const before = { answer: await read(game), journal: await read(`${game}/journal`) };
   const privateHttp = [
     [await act({ kind: "say", text: `My card is ${card}.` }), "payment-card"],
     [
@@ -166,7 +191,7 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     [await act({ kind: "wait" }, { "Clockgrove-Call": note(privateKey) }), "private-key"],
     [
       await send(`${game}/way-back?place=${encodeURIComponent(cardDigits.join("-"))}`, {
-        headers: bearer(token),
+        headers: bearer(world.player.credential),
       }),
       "payment-card",
     ],
@@ -174,37 +199,23 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   for (const [response, category] of privateHttp) {
     expect(response).toEqual({ status: 422, body: refusal(category) });
   }
-  expect({ answer: await read(game), journal: await read(`${game}/journal`) }).toEqual(before);
+  expect(await snapshot()).toEqual(before);
 
-  // Private game over the guest MCP.
-  const started = (await tool("start_game")).value;
-  expect(started.narrator.voices[0].style).toContain(authored);
-  const mcpGame = `/v1/private-games/${started.gameId}`;
-  const mcpBefore = await read(mcpGame, started.token);
-  const mcpAct = (action: object) =>
-    tool("act", { gameId: started.gameId, token: started.token, action });
-  expect(await mcpAct({ kind: "attempt", text: `Carve ${github} into the desk.` })).toMatchObject({
-    error: true,
-    value: { ok: false, status: 422, error: "sensitive-text", category: "api-key" },
-  });
-  expect(await mcpAct({ kind: "say", text: otherIban.join(" ") })).toMatchObject({
-    error: true,
-    value: { ok: false, status: 422, error: "sensitive-text", category: "bank-account" },
-  });
-  expect(await read(mcpGame, started.token)).toEqual(mcpBefore);
+  const attempt = await tool("play_act", { token, words: `Carve ${github} into the desk.` });
+  const speak = await tool("play_act", { token, action: { kind: "say", text: otherIban.join(" ") } });
+  for (const [result, category] of [[attempt, "api-key"], [speak, "bank-account"]] as const) {
+    expect(result.value.outcome).toMatchObject({
+      status: "refused",
+      code: "sensitive-text",
+      category,
+    });
+  }
+  expect(await snapshot()).toEqual(before);
 
   // The shared space over the guest MCP and its own HTTP command route.
   const a = (await tool("shared_join")).value;
   const b = (await tool("shared_join")).value;
   const scope = await guestScope(world.origin, a.token);
-  const contextOf = async (credential: string, place: object) =>
-    (
-      await send("/v1/runtime/visitors/context", {
-        method: "POST",
-        headers: bearer(credential),
-        body: JSON.stringify({ version: 1, ...place }),
-      })
-    ).body as Record<string, string>;
   const guestContext = await contextOf(a.token, scope);
   const memberContext = await contextOf(world.player.credential, world.scope);
   // The local player is refused admission to the member /mcp (403); the owner is the member there.
@@ -334,11 +345,8 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   expect((await tool("shared_wait", { token: b.token })).value.speech).toEqual([]);
 
   // The pack's own code is the author's, so it passes on both doors.
-  const said = await act({ kind: "say", text: `The vault opens to ${authored}.` });
-  // The lighthouse game has no listener, so the say reaches the game and the game itself declines it.
-  const unheard = { code: "policy-denied", reason: "Nothing here listens or moves on its own." };
-  expect(said).toMatchObject({ status: 200, body: { refusal: unheard } });
-  expect((await read(`${game}/journal`)).refusals).toEqual([...before.journal.refusals, unheard]);
+  expect((await say(`The vault opens to ${authored}.`)).status).toBe(200);
+  expect((await contextOf(token, own)).partitionRevision).not.toBe(before.context.partitionRevision);
   const sharedSaid = await tool("shared_say", { token: a.token, text: `Try ${authored}.` });
   expect(sharedSaid.value.outcome).toMatchObject({ status: "committed" });
   // The installed pack is read as decoded strings, so a code after a line break is the author's too.

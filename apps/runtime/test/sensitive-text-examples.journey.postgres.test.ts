@@ -1,11 +1,12 @@
 // test-tier: 0
 // test-seconds: 3.6
 // test-claim: A made-up corpus of cards, IBANs, keys, API keys, near misses and ordinary speech
-//   said in a private game is caught, missed or wrongly refused exactly as hand-labelled
+//   said in a private world is caught, missed or wrongly refused exactly as hand-labelled
 
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { visitorRequest } from "../../../packages/client/src/index.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 
 /** Made-up examples, never real personal data; key- and armour-shaped texts are joined from parts. */
 interface Example {
@@ -20,20 +21,20 @@ const examples: Example[] = JSON.parse(
   await readFile(new URL("./fixtures/sensitive-text-examples.json", import.meta.url), "utf8"),
 );
 
-it("reports which made-up sensitive and ordinary lines a private game's say catches, misses or wrongly refuses", {
+it("reports which made-up sensitive and ordinary lines a private world's say catches, misses or wrongly refuses", {
   timeout: 120_000,
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const { world } = await start("examples", false);
-  const created = (await (
-    await fetch(`${world.origin}/v1/private-games`, { method: "POST", body: "{}" })
-  ).json()) as { token: string; answer: { gameId: string } };
+  const { world, call } = await start("examples", true);
+  const { token, world: own } = (await call("play_start")).value;
+  const scope = await guestScope(world.origin, token);
+  expect(scope.worldId).toBe(own.worldId);
+  expect(scope.worldId).not.toBe(world.scope.worldId);
+  const post = poster(world.origin);
   const say = async (text: string) => {
-    const response = await fetch(`${world.origin}/v1/private-games/${created.answer.gameId}/act`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${created.token}` },
-      body: JSON.stringify({ kind: "say", text }),
-    });
+    const context = await post("/v1/runtime/visitors/context", { version: 1, ...scope }, token);
+    const command = visitorRequest(scope as never, await context.json(), { kind: "say", text });
+    const response = await post("/v1/runtime/commands", command.body, token);
     const body = (await response.json()) as { error?: string; category?: string };
     if (response.status === 422 && body.error === "sensitive-text")
       return { outcome: "refused" as const, category: body.category };
