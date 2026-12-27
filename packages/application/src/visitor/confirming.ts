@@ -75,7 +75,8 @@ export function confirming(
       const matches = this.matches();
       if (confirmed && matches) return;
       const names = foreseeableFalls(act, notices);
-      if (names.length) return warn(`${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`);
+      if (names.length)
+        return warn(`${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`);
       if (!matches) return this.mismatch();
       return loss ? warn(loss) : undefined;
     },
@@ -117,7 +118,7 @@ export function confirming(
                 : "nobody in this world can view or play it again"
             }.`
           : `This will permanently ${verb} ${target.name}.`;
-      return this.falls(notices,reason);
+      return this.falls(notices, reason);
     },
   };
 }

@@ -137,9 +137,14 @@ export const damageFamily: VisitorFamily<"damage"> = {
     if (!result.ok) return refused(result);
     const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
     const broken = result.changes.some((c) => c.objectId === targetId && c.to === "broken");
-    const warning = confirm.warning(targetId, broken ? { broken: true } : undefined, {
-      use: action.kind,
-    },notices);
+    const warning = confirm.warning(
+      targetId,
+      broken ? { broken: true } : undefined,
+      {
+        use: action.kind,
+      },
+      notices,
+    );
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
     const payload = {

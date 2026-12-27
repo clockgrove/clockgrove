@@ -209,7 +209,8 @@ export const usingFamily: VisitorFamily<"using"> = {
         ...(confirmCommandId !== undefined && { confirmed: true }),
         ...facts,
       },
-      notices=>confirm.warning(facts.targetId,facts.condition,{use:objectUse.use},notices),
+      (notices) =>
+        confirm.warning(facts.targetId, facts.condition, { use: objectUse.use }, notices),
     );
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
