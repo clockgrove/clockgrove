@@ -44,15 +44,19 @@ The conformance journey compares Node and workerd reports and verifies rejection
 
 ## Checking a living game
 
-Run `clockgrove pack winnability --pack . --game race` for a world- or player-start game in a pack with
-behavior and a play or either clock, without an opening run. The command seats ordinary players
-up to the game and world limits. It tries every player's exits and pickup and drop of listed
-movable objects, in breadth-first order. Time, joint play, points and endings follow world
-commands. Other acts are outside the verdict. Search and flat move, pickup and drop routes cannot handle roles or event starts.
-Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
-post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
-the solver stops before play, even if you selected a different game. It cannot enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
-`{ "complete": false, "stopped": "unsupported-turns" }`.
+Run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
+with behavior and a play or either clock, without an opening run. The check seats the required
+players with the first eligible role and explores optional arrivals, invitations and joins.
+Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
+The world command applies [turn restrictions](../../domain/docs/game-turns.md), including passes, to the acts and pieces the game governs.
+Secret orders, wall deadlines, resident seats, assigned starts, sides and simultaneous instances
+stop with a named limitation. Both commands refuse post-commit pack rules (`UNSUPPORTED_RULES`).
+
+The breadth-first search tries moves, pickups, drops and acts covered by declared skill tests
+within the listed scope. A step with `result` submits a skill claim. The same act without
+a claim remains a separate choice. `forcedWin` means the players can force some win
+in finitely many acts against every skill result. It is null when exploration stops before
+settling that question. A winning walkthrough alone shows what is possible.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
@@ -82,8 +86,9 @@ A partial search omits both lists because unexplored paths could still recover.
 Both `pack winnability --game race --steps JSON` and `pack walkthrough` accept a saved living
 golden's `steps` array. You can also supply flat acts such as
 `[{"player":1,"kind":"examine","target":"lamp"},{"player":2,"kind":"go","exit":"north"}]`.
-Omit `--game` on winnability when only one game is defined. Saved steps and routes beyond the search's three
-verbs run through the local guest tools with the same prerequisites as playtest replay.
+With `--steps`, omit `--game` on winnability when only one game is defined.
+Flat solver steps, including skill claims and joins, replay through world commands.
+Saved steps and routes containing guest-only acts run through the local guest tools with the same prerequisites as playtest replay.
 These tools handle turns, roles and event starts at runtime.
 They report the ending and step count. A refused act fails a handwritten route. A saved
 route can include expected refusals.

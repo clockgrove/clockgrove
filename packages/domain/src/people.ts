@@ -22,6 +22,109 @@ export interface PersonFacts {
 /** The most people one thing may take to lift, and the most one is asked of. */
 export const MOST_BEARERS = 16;
 
+/** A request at a particular way, and the hands committed when it is accepted. */
+export interface WaySupport {
+  readonly spaceId: SpaceId;
+  readonly exit: string;
+  readonly by: WorldPersonaId;
+  /** A second leg up requested for a resident bearing the same load. */
+  readonly forCharacterId?: ObjectId;
+  readonly helper: Holder;
+  readonly help: "leg-up" | "steady" | "hold-open";
+  readonly agreed: boolean;
+}
+
+const name = z.string().min(1).max(512);
+const supportSchema = z.strictObject({
+  spaceId: name,
+  exit: name,
+  by: name,
+  forCharacterId: name.optional(),
+  helper: holderSchema,
+  help: z.enum(["leg-up", "steady", "hold-open"]),
+  agreed: z.boolean(),
+});
+export type WayFact =
+  | { readonly action: "way-ask" | "way-answer"; readonly support: WaySupport }
+  | { readonly action: "way-release"; readonly by: WorldPersonaId; readonly spaceId: SpaceId };
+
+const wayFactSchema = z.union([
+  z.strictObject({ action: z.enum(["way-ask", "way-answer"]), support: supportSchema }),
+  z.strictObject({ action: z.literal("way-release"), by: name, spaceId: name }),
+]);
+export function parseWayFact(value: unknown): WayFact | undefined {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    !("action" in value) ||
+    typeof value.action !== "string" ||
+    !value.action.startsWith("way-")
+  )
+    return;
+  const parsed = wayFactSchema.safeParse(value);
+  return parsed.success ? (parsed.data as WayFact) : undefined;
+}
+
+export function validateSupport(value: unknown) {
+  if (value !== undefined && !z.array(supportSchema).min(1).safeParse(value).success)
+    throw new DomainValidationError("state.waySupport", "invalid way support");
+}
+
+/** A new ask supersedes a pending one for the same kind of help at the same exit. */
+export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
+  const open = state.waySupport ?? [];
+  if (fact.action === "way-release") {
+    const self = personaHolder(fact.by);
+    return withSupport(
+      state,
+      open.filter(
+        (one) =>
+          one.spaceId !== fact.spaceId ||
+          (one.by !== fact.by && !(one.agreed && sameHolder(one.helper, self))),
+      ),
+    );
+  }
+  const { support } = fact;
+  const left = open.filter(
+    (one) =>
+      one.by !== support.by ||
+      (one.agreed && one.forCharacterId !== support.forCharacterId) ||
+      one.spaceId !== support.spaceId ||
+      one.exit !== support.exit ||
+      one.help !== support.help,
+  );
+  if (fact.action === "way-ask" || support.agreed) left.push(support);
+  return withSupport(state, left);
+}
+
+function withSupport(state: WorldState, support: readonly WaySupport[]): WorldState {
+  const { waySupport: _, ...rest } = state;
+  return support.length ? { ...rest, waySupport: support } : rest;
+}
+
+/** A steady hand stays at the way after the person who asked has crossed. */
+function leavingWay(state: WorldState, person: Holder, room?: string, remains = false): WorldState {
+  if (!state.waySupport) return state;
+  const left = state.waySupport.filter((one) => {
+    if (room !== undefined && one.spaceId !== room) return true;
+    if (sameHolder(one.helper, person)) return remains;
+    if (person.kind === "character") return one.forCharacterId !== person.objectId;
+    if (one.by !== person.personaId) return true;
+    return one.agreed ? one.help !== "leg-up" : remains;
+  });
+  return left.length === state.waySupport.length ? state : withSupport(state, left);
+}
+
+export function handsOnWays(state: WorldState, person: Holder): number {
+  return (
+    state.waySupport?.reduce(
+      (n, one) =>
+        one.agreed && sameHolder(one.helper, person) ? n + (one.help === "leg-up" ? 2 : 1) : n,
+      0,
+    ) ?? 0
+  );
+}
+
 /** A lift of one thing by several people: asked for and agreed to, and then borne. */
 export interface Lift {
   readonly objectId: ObjectId;
@@ -206,6 +309,22 @@ export function validateLifts(value: unknown): void {
 
 /** The state with these lifts; the field is absent when there are none. */
 function withLifts(state: WorldState, lifts: readonly Lift[]): WorldState {
+  // A request on a resident's behalf lasts only while they bear the load together.
+  if (state.waySupport?.some((one) => one.forCharacterId)) {
+    state = withSupport(
+      state,
+      state.waySupport.filter(
+        ({ by, forCharacterId }) =>
+          !forCharacterId ||
+          lifts.some(
+            ({ up, bearers }) =>
+              up &&
+              includes(bearers, personaHolder(by)) &&
+              includes(bearers, characterHolder(forCharacterId)),
+          ),
+      ),
+    );
+  }
   const { lifts: _old, ...rest } = state;
   if (lifts.length === 0) return rest;
   return { ...rest, lifts: [...lifts].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) };
@@ -220,10 +339,18 @@ export function withoutLiftsOf(
   gone:
     | {
         readonly person: Holder;
+        readonly from?: SpaceId | null;
         readonly others?: readonly { readonly spaceId: SpaceId | null }[];
       }
     | { readonly objectId: string },
 ): WorldState {
+  if ("person" in gone && gone.from !== null)
+    state = leavingWay(
+      state,
+      gone.person,
+      gone.from,
+      gone.others?.some((body) => body.spaceId === gone.from),
+    );
   if (state.lifts === undefined) return state;
   if ("objectId" in gone)
     return withLifts(
@@ -300,7 +427,7 @@ function carried(
     return { ...body, spaceId, turn, crossings: known ? crossings : [...crossings, way] };
   });
   return {
-    ...state,
+    ...bearers.reduce((next, person) => leavingWay(next, person, fromSpaceId), state),
     entities: withEntities(entities, changed),
     ...(visitors && { visitors }),
   };

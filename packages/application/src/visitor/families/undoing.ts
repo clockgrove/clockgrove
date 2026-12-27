@@ -2,6 +2,8 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   applyKeptPoints,
   createWorldState,
+  type GamePerson,
+  gameFactOf,
   keptThroughUndo,
   type UndoneFact,
   undoneFactOf,
@@ -80,11 +82,17 @@ function subjectName(act: VisitorAct, id: string) {
   return act.behavior.policy.stances?.subjects.find((subject) => subject.id === id)?.asked[0];
 }
 
+/** One player has another membership and persona in each place, so an undo knows them as the world does. */
+const earnedBy = ({ principalId }: VisitorAct, one: Pick<GamePerson, "principalId">) =>
+  one.principalId === principalId;
+
 const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }: UndoneFact) => [
-  ...kept.map(({ game, points, worth }) => {
-    const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
-    return `${points}: ${worth} on ${name}`;
-  }),
+  ...kept
+    .filter((one) => earnedBy(act, one))
+    .map(({ game, points, worth, credit }) => {
+      const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
+      return `${credit?.says ?? points}: ${worth} on ${name}`;
+    }),
   ...(closures ?? []).map(
     ({ subjectId }) => `the subject “${subjectName(act, subjectId)}” stays closed`,
   ),
@@ -124,9 +132,39 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     }
     const kept = keptThroughUndo(act.policy.games, state.games, back.facts);
     const { acts, players, engine, returned } = back;
-    const otherKept = back.places.flatMap((place) =>
-      keptThroughUndo(act.policy.games, place.restoredGames, place.facts ?? []),
-    );
+    const elsewhere = back.places.map((place) => {
+      const facts = place.facts ?? [];
+      return { facts, kept: keptThroughUndo(act.policy.games, place.restoredGames, facts) };
+    });
+    const otherKept = elsewhere.flatMap((place) => place.kept);
+    const reversed = (facts: readonly unknown[], stays: typeof kept) =>
+      facts.flatMap((value) => {
+        const point = gameFactOf(value);
+        if (
+          point?.action !== "game-points" ||
+          !earnedBy(act, point) ||
+          (!point.ending &&
+            stays.some(
+              (one) =>
+                one.gameId === point.gameId && one.points === point.points && earnedBy(act, one),
+            ))
+        )
+          return [];
+        return [
+          {
+            gameId: point.gameId,
+            act: "undo",
+            commandId: act.commandId,
+            at: state.simulationTime.toString(),
+            worth: -point.worth,
+            says: point.credit?.says ?? point.points,
+          },
+        ];
+      });
+    const scoreChanges = [
+      ...reversed(back.facts, kept),
+      ...elsewhere.flatMap((place) => reversed(place.facts, place.kept)),
+    ];
     const retained = new Set(
       act.behavior.policy.stances?.subjects
         .filter((subject) => subject.undo === "kept")
@@ -167,6 +205,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         announced: back.places.length > 0,
         ...(returned && { visitorSpaceId: returned.anchor }),
         receipt: {
+          ...(scoreChanges.length && { scoreChanges }),
           undone: {
             acts,
             players,

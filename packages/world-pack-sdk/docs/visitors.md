@@ -23,7 +23,7 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   cannot answer a [guest](../../../docs/protocols/guest-talk.md), for instance past the
   owner's budget. Without one it says "I can't talk just now."
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
-  protocol's limit on spoken text). A private game's start response carries it.
+  protocol's limit on spoken text). Each player sees it verbatim before their first look in a town or private world and can reread it with `play_recap`.
 - Optional `maximumPlayers`, an integer from 1 to 1024, limits how many visitors have a place in the
   world at once. While it is full, a new visitor's join is refused until someone
   [leaves](../../../docs/protocols/visitor-anchors.md#leaving). Absent, any number may join.
@@ -403,8 +403,10 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 - `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
 - `keeps`: things it never gives up when asked.
-- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach` and `lift`. Without it, it
-  declines them all.
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach`, `lift`, `leg-up`, `steady` and `hold`. Without it, it
+  declines them all. A resident who heeds `hold` can hold a steady way open.
+- `declines: {help, line}` gives a resident's own refusal. The nonempty list `help` names
+  kinds of help from `lift`, `leg-up`, `steady` and `hold`. This answer takes priority over `heeds`.
 
 `wants` and `keeps` name listed entities or mobility archetypes.
 
@@ -490,10 +492,15 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?}`. Each of `points` is `{id, worth, when, undo?}` and is earned once per
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?}` and is earned once per
   player; `"undo": "kept"` keeps it with a player who [takes back](../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+  Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
+  Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
+  Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
   each level saying more. One with a `point` is passed over once the player has earned it.
+  Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
+  for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.

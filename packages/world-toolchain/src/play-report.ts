@@ -1,7 +1,4 @@
-export type Step = { player: number } & (
-  | { kind: "move"; exit: string }
-  | { kind: "pickup" | "drop"; objectId: string }
-);
+import type { Step } from "./play-actions.js";
 
 interface Edge {
   from: number;

@@ -142,7 +142,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     visitorFactsFor: async () => pack.facts,
   };
 
-  async function act(before: Position, player: number, type: string, payload: object) {
+  async function act(
+    before: Position,
+    player: number,
+    type: string,
+    payload: object,
+    role?: string,
+  ) {
     const identity = person(player);
     const sequence = before.sequence + 1;
     const id = `play-${sequence}`;
@@ -177,7 +183,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       inputs: {
         ...authorization,
         ...identity,
-        roles: [],
+        roles: role ? [decodeOpaqueId(role, "RoleId")] : [],
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });

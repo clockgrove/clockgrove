@@ -8,15 +8,18 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
 import {
   advanceGuestScenePosition,
+  claimGuestOpening,
   guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   presentVisitors,
 } from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
 import { HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
+import { visitorPolicyOf } from "./visitors.js";
 import {
   isWorldGuest,
   isWorldWatcher,
@@ -73,8 +76,9 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
   return events;
 }
 
-/** What a guest reads again without consuming anything: the events they cite, or their latest ones. */
-export type GuestReread =
+/** Entry consumes unread perceptions. Other selectors only reread them. */
+export type GuestPerceptionQuery =
+  | { readonly entering: true }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
   | { readonly latest: number };
@@ -86,8 +90,9 @@ export async function readGuestPerceptions(
   artifacts: ArtifactStore | undefined,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
-  again?: GuestReread,
+  query?: GuestPerceptionQuery,
 ) {
+  const again = query && !("entering" in query) ? query : undefined;
   const eventIds = again && "eventIds" in again ? again.eventIds : undefined;
   const { personaId, worldMembershipId } = context;
   if (!personaId || !worldMembershipId || !isWorldGuest(context))
@@ -96,7 +101,8 @@ export async function readGuestPerceptions(
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const head = stored.coveredHeadSequence;
-  let { consumed, watchedFrom } = await guestScenePosition(client, authorization, place);
+  const position = await guestScenePosition(client, authorization, place);
+  let { consumed, watchedFrom } = position;
   // A watcher never joins: they perceive from their first look on.
   if (consumed === null && isWorldWatcher(context)) {
     await advanceGuestScenePosition(client, authorization, place, head, true);
@@ -203,12 +209,33 @@ export async function readGuestPerceptions(
     }
   }
   if (again && "latest" in again)
-    return { version: 1 as const, perceived: [], speech: [], items: items.slice(-again.latest) };
+    return {
+      version: 1 as const,
+      perceived: [],
+      speech: [],
+      items: items.slice(-again.latest),
+      ...(position.opening !== null && !isWorldWatcher(context) && { opening: position.opening }),
+    };
+  let opening: string | undefined;
+  if (
+    query &&
+    "entering" in query &&
+    consumed !== null &&
+    position.opening === null &&
+    !isWorldWatcher(context)
+  ) {
+    const installed = await reader.installedResources(authorization, scope, "policies");
+    const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
+    const premise = visitorPolicyOf(policies)?.opening;
+    if (premise !== undefined && (await claimGuestOpening(client, authorization, place, premise)))
+      opening = premise;
+  }
   return {
     version: 1 as const,
     perceived,
     speech: heard,
     items,
+    ...(opening !== undefined && { opening }),
     ...(change && { change }),
     ...(eventIds && { events: openEvents(evidence, eventIds) }),
   };

@@ -5,6 +5,7 @@ import {
   characterHolder,
   fitPart,
   type Holder,
+  handsOnWays,
   isBorne,
   personaHolder,
   type WorldEntity,
@@ -176,10 +177,8 @@ function begin(
   const { objects, evidence, refuse, refusal } = examine(moving);
   if (refusal) return refusal;
 
-  const visitorBody = freeHands(
-    bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND),
-    visitor.steadying,
-  );
+  const reserved = visitor.steadying ?? handsOnWays(state, doerOf(visitor));
+  const visitorBody = freeHands(bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND), reserved);
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
     let at: WorldEntity | undefined = entities.get(id);
@@ -350,7 +349,7 @@ function begin(
         "too-much",
         `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,
       );
-    if (!policy.carrying) return undefined;
+    if (!policy.carrying && !(state.waySupport && reserved)) return undefined;
     const after = { ...state, entities: placed(undefined) };
     const load = carriedLoad(policy, after, visitorBody, [...inventory, id], shared);
     if (load.band === "too-much") {

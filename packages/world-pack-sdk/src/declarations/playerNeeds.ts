@@ -1,5 +1,6 @@
 import type { VisitorDeclaration } from "../declaration.js";
 import { fail } from "../errors.js";
+import { type PlaceDangerRules, readPlaceDangerRules } from "../validation/place-danger.js";
 import { list, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
 
@@ -13,7 +14,7 @@ declare module "../declaration.js" {
 declare module "../visitor-policy.js" {
   interface VisitorPolicy {
     /** Presence opts players into the world's resident needs rules. */
-    readonly playerNeeds?: {
+    readonly playerNeeds?: PlaceDangerRules & {
       /** Things that may be worn for warmth. */
       readonly clothing?: readonly string[];
       /** Know-how that lets an observer read the cause of visible symptoms. */
@@ -26,8 +27,15 @@ export const playerNeedsDeclaration: VisitorDeclaration<"playerNeeds"> = {
   id: "playerNeeds",
   policy: {
     playerNeeds: {
-      read(value, path, { entityIds, policy }) {
-        const row = exact(value, [], ["clothing", "diagnosis"], path, "INVALID_POLICY");
+      read(value, path, reading) {
+        const { entityIds, policy } = reading;
+        const row = exact(
+          value,
+          [],
+          ["clothing", "diagnosis", "dangers", "setback"],
+          path,
+          "INVALID_POLICY",
+        );
         const seen = new Set<string>();
         const clothing = Object.hasOwn(row, "clothing")
           ? list(row.clothing, `${path}.clothing`).map((item, i) => {
@@ -45,6 +53,7 @@ export const playerNeedsDeclaration: VisitorDeclaration<"playerNeeds"> = {
         return {
           ...(clothing !== undefined && { clothing }),
           ...(diagnosis !== undefined && { diagnosis }),
+          ...readPlaceDangerRules(row, path, reading),
         };
       },
     },

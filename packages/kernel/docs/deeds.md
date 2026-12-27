@@ -16,7 +16,7 @@ asked is its own deed.
 | Kind | What was done |
 | --- | --- |
 | `took` | ate, drained, carried off or handed on what is another's |
-| `forced` | opened with a tool what is another's |
+| `forced` | opened with a tool what is another's, or broke its fastening under an installed deed policy |
 | `broke` | broke or did away with what is another's |
 | `shoved` | laid hands on a person |
 | `gave` | gave something to, fed or bandaged another, even with theirs |

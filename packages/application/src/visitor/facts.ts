@@ -3,6 +3,7 @@ import {
   DomainValidationError,
   parseStallFact,
   parseVisitorElementFact,
+  parseWayFact,
   undoneFactOf,
   type WorldState,
 } from "@clockgrove/domain";
@@ -94,20 +95,39 @@ export function recordAmounts(
 
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
-  const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs & {
+    fact?: unknown;
+  };
   // The caller need not know a seed container's private id.
-  if (recallFactOf((payload as { fact?: unknown }).fact)) {
+  if (recallFactOf(payload.fact)) {
     const shown = { ...payload, fact: { kind: "recalled" } };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }
-  // Only the journal needs the seller identity and the private pile ids.
-  const stall = parseStallFact((payload as { fact?: unknown }).fact);
-  if (stall) {
-    const shown = { ...payload, fact: { action: stall.action } };
+  // The undo fact carries every player's retained points for replay. Their own receipt tells them theirs.
+  const undo = undoneFactOf(payload.fact);
+  if (undo) {
+    const shown = {
+      ...payload,
+      fact: {
+        ...undo,
+        kept: undo.kept.filter(
+          (point) =>
+            point.principalId === event.attribution.principalId &&
+            point.worldMembershipId === event.attribution.worldMembershipId &&
+            point.personaId === event.attribution.personaId,
+        ),
+      },
+    };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
+  // The participants and the seller identity are journal details.
+  const privateFact = parseWayFact(payload.fact) ?? parseStallFact(payload.fact);
+  if (privateFact) {
+    const shown = { ...payload, fact: { action: privateFact.action } };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }
   // A resolved contact names the setter and pack ids behind public handles.
-  const contact = parseVisitorElementFact((payload as { fact?: unknown }).fact);
+  const contact = parseVisitorElementFact(payload.fact);
   if (contact) {
     const shown = { ...payload, fact: { kind: contact.kind, act: { kind: contact.act.kind } } };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };

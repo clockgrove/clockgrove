@@ -5,7 +5,14 @@ may name one of the score's points ([the pack's fields](../../world-pack-sdk/doc
 
 `POST /v1/runtime/visitors/hint`, or `play_hint`, takes `{level?, gameId?}` and answers
 `{hint: {gameId, game, level, text}}`: the first hint for a point the player has not earned, or for no
-point. It reads and changes nothing. Refusals: `not-playing`, `no-hint`.
+point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The latter uses
+the game's optional `noHints` sentence.
+
+Only a referee decision that the words reveal nothing unknown releases the hint.
+The referee compares the hint with the player's view and discoveries under the usual
+model budget. A spoiler, an uncertain answer or no model gives the game's plain
+`hintFallback` or “Take another look around.” The author must keep both replies
+safe for everyone. They are shown verbatim.
 
 For directions, send `{backTo}` instead, with the id of a place the visitor has been.
 No game is needed. The reply is `{hint: {backTo, exits, text}}`. Follow the exit names
