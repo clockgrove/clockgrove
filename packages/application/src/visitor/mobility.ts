@@ -400,6 +400,7 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
     relationships: [], quiet: new Set(), away: new Set(),
   });
   if (choice.guard) return refused({code: "guarded", reason: "The owner is here and guarding their belongings."});
+  return undefined;
 }
 
 /** Moves one thing within the visitor's room and records it. */

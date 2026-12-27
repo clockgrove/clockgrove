@@ -19,7 +19,7 @@ function configure(mode:"guard"|"unseen"|"undeclared") {
   return async ({manifest,resources}:FixtureSource) => {
     const path = "policies/behavior.json";
     const behavior = decodeResource(resources[path]!,path) as {policy:{ownership:object}};
-    behavior.policy.ownership = {schemaVersion:1,belongings:[{objectId:hammer,owner:{kind:"character",objectId:owner}}]};
+    behavior.policy.ownership = {schemaVersion:1,open:["beacon.hall"],belongings:[{objectId:hammer,owner:{kind:"character",objectId:owner}}]};
     const replace = async (path:string,value:object) => {
       const bytes = encodeResource(value);
       resources[path]=bytes;
@@ -43,7 +43,7 @@ it.each(["guard","unseen","undeclared"] as const)("leaves %s play unchanged unle
   const {submit,sql}=await visitorFixture(fixture,"sight",undefined,true,configure(mode));
   await submit("join");
   const first=await submit("first",take);
-  expect(first.value).toMatchObject({status:"committed",eventCount:1});
+  expect(first.value,JSON.stringify(first.value)).toMatchObject({status:"committed",eventCount:1});
   expect(await sql(`SELECT string_agg(actor_id,',') FROM clockgrove.actor_beliefs WHERE payload->'proposition'->>'relation'='took'`)).toBe(mode==="unseen"?"":owner);
   expect((await submit("drop",drop)).value).toMatchObject({status:"committed"});
   const again=await submit("again",take);
