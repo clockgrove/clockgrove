@@ -352,7 +352,7 @@ const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
 export class WorldStartRefusedError extends Error {
   constructor(
     readonly code: WorldStartRefusal,
-    worlds: readonly string[] = [],
+    readonly worlds: readonly string[] = [],
   ) {
     super(
       START_REFUSALS[code] +

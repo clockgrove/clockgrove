@@ -173,6 +173,7 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:open_world",
       "db/schema/28_world_entry.sql:remove_player",
       "db/schema/28_world_entry.sql:world_invitations",
+      "db/schema/35_player_worlds.sql:player_worlds",
       "packages/application/src/world-start.ts",
     ],
   ],

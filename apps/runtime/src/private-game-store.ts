@@ -294,6 +294,10 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS guest_passes_game ON guest_passes(game_id);
     CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
+    CREATE TABLE IF NOT EXISTS pass_destinations (
+      digest TEXT PRIMARY KEY REFERENCES guest_passes(digest) ON DELETE CASCADE,
+      destination TEXT NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS ended_tokens (
       digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
     ) STRICT;
@@ -409,7 +413,8 @@ export function openGameStore(db: GameSql, now: () => number) {
   const lapsePasses = statement("DELETE FROM guest_passes WHERE expires_at <= ?");
   const forgetEnded = statement("DELETE FROM ended_tokens WHERE expires_at <= ?");
   const keepPass = statement("INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?, ?)");
-  const passOf = first("SELECT * FROM guest_passes WHERE digest = ?");
+  const keepDestination=statement("INSERT INTO pass_destinations VALUES (?, ?)");
+  const passOf = first("SELECT * FROM guest_passes LEFT JOIN pass_destinations USING (digest) WHERE digest = ?");
   const forgetPass = statement("DELETE FROM guest_passes WHERE digest = ?");
   const endToken = statement("INSERT OR IGNORE INTO ended_tokens VALUES (?, ?)");
   const ended = first("SELECT 1 FROM ended_tokens WHERE digest = ?");
@@ -1047,7 +1052,7 @@ export function openGameStore(db: GameSql, now: () => number) {
      */
     async issuePass(
       { viewer, subject, id }: { viewer: string; subject: string; id: string | null },
-      token: { credential: string; expiresAt: number },
+      token: { credential: string; expiresAt: number; destination?:string },
     ): Promise<{ pass: string; expiresAt: number } | undefined> {
       const pass = passWords();
       const [digest, asking] = await Promise.all([
@@ -1062,19 +1067,20 @@ export function openGameStore(db: GameSql, now: () => number) {
         }
         const expiresAt = time + PASS_MS;
         keepPass(viewer, digest, subject, id, asking, token.expiresAt, expiresAt);
+        if(token.destination) keepDestination(digest,token.destination);
         return { pass, expiresAt };
       });
     },
     /** The guest an unused, unexpired pass carries, and into which game; using nothing. */
     async passHolder(
       pass: string,
-    ): Promise<{ subject: string; viewer: string; id: string | null } | undefined> {
+    ): Promise<{ subject: string; viewer: string; id: string | null; destination?:string } | undefined> {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess(() => {
         const row = passOf(digest);
         if (!row) return undefined;
         const id = row.game_id === null ? null : String(row.game_id);
-        return { subject: String(row.subject), viewer: String(row.viewer), id };
+        return { subject: String(row.subject), viewer: String(row.viewer), id,...(typeof row.destination==="string" && {destination:row.destination}) };
       });
     },
     /**
