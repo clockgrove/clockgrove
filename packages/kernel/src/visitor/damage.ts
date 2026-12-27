@@ -13,6 +13,7 @@ import {
   physicalFields,
   replayPhysicalDamage,
   trackBreaks,
+  visitorKey,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
@@ -36,6 +37,7 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
+import { visitorBodySenses } from "./body-senses.js";
 import {
   fewer,
   fragments,
@@ -286,7 +288,21 @@ function settleDamage(
     const bindings = !single && state.assetBindings?.filter((b) => b.subjectId === id);
     const links =
       !single && state.structuralRelationships?.filter((r) => r.fromId === id || r.toId === id);
+    // Remember sight of the original even if its last loose fragment is later spent.
+    const seenBy =
+      visitorBodySenses(policy).includes("sight") &&
+      !visitorDark(policy, thing.spaceId, state, visitor.senses)
+        ? state.visitors
+            ?.filter(
+              (body) =>
+                body.spaceId === thing.spaceId &&
+                !body.steppedOut &&
+                visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id),
+            )
+            .map(visitorKey)
+        : undefined;
     wrecks.push({
+      ...(seenBy?.length && { seenBy }),
       cause,
       thing: one,
       source: id,

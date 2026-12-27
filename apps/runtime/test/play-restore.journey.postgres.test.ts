@@ -3,7 +3,7 @@
 // test-claim: Only the starter can confirm restoration, with support checks, game help and witness history.
 // test-reason: Exercises MCP, kept-world authority, the command transaction and PostgreSQL journal replay.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, poster } from "./guest-shared-world.js";
 
 const hammer = "beacon.hammer",
   chair = "beacon.chair",
@@ -40,7 +40,7 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call } = await start("restore", true, undefined, {
+  const { call, world } = await start("restore", true, undefined, {
     time: "play",
     facts,
     steadyWeather: true,
@@ -65,7 +65,11 @@ it("returns a broken support and then its fallen part, with a witnessed record",
     return result.value;
   };
   const town = await ask("play_join");
-  const { token, invitation } = await ask("play_start", {
+  const {
+    token,
+    invitation,
+    world: scope,
+  } = await ask("play_start", {
     token: town.token,
     key: "own",
     entry: "invited",
@@ -91,6 +95,10 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect((await play(restore(desk))).outcome).toMatchObject({
     code: "missing-support",
     reason: expect.stringContaining("support"),
+  });
+  expect((await ask("play_look", { token })).may.act).toContainEqual({ kind: "restore" });
+  expect((await ask("play_look", { token: friend.token })).may.act).not.toContainEqual({
+    kind: "restore",
   });
   const preview = (await play(restore(chair))).outcome;
   expect(preview).toMatchObject({
@@ -119,6 +127,18 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   });
   const whole = await act({ ...ash, confirm: ashes.confirm });
   expect(whole.elements).toContainEqual(
-    expect.objectContaining({ id: ash.targetId, wetness: "dry", heat: "cold" }),
+    // A play interval in the sun warms the cold, dry thing after its return.
+    { id: ash.targetId, wetness: "dry", heat: "warm" },
   );
+  const journal = async (body: object) => {
+    const response = await poster(world.origin)(
+      "/v1/runtime/journal",
+      { schemaVersion: 1, ...scope, ...body },
+      world.owner.credential,
+    );
+    return (await response.json()) as Record<string, unknown>;
+  };
+  expect(await journal({ replayTo: (await journal({})).journalHead })).toMatchObject({
+    replay: { status: "replayed", matchesLive: true },
+  });
 });

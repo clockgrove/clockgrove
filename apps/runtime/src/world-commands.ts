@@ -119,6 +119,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  restoreTargets,
   returnBody,
   STANCE_ANSWER,
   sensesOf,
@@ -136,6 +137,7 @@ import {
   type ClockOwnerState,
   databaseFailureClass,
   type HydratedWorldOwner,
+  mayRestore,
   mayUndo,
   type PlaceActGroup,
   type PlaceActOptions,
@@ -1060,17 +1062,33 @@ export class PostgreSqlCommandOwner {
       scope,
       context,
     );
-    const { policy, undo } = await withClientTransaction(
+    const { principalId } = authorization;
+    const self = { ...visitor, principalId };
+    const stored = state.document.state;
+    const visitors = visitorsOf(stored);
+    const room = visitors.body(self)?.spaceId;
+    const targets =
+      !watching && room && (stored.breaks || stored.structure || stored.elements)
+        ? restoreTargets(
+            { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+            { state: stored, possessions: visitors.held() },
+            { ...self, senses: sensesOf(visitors, self) },
+            room,
+          )
+        : undefined;
+    const { policy, undo, restore } = await withClientTransaction(
       this.client,
       { authorization },
       async () => {
         const policy = await readTimelineClockPolicy(this.client, visitor);
-        return { policy, undo: await mayUndo(this.client, visitor, policy) };
+        return {
+          policy,
+          undo: await mayUndo(this.client, visitor, policy),
+          restore: !!targets?.size && (await mayRestore(this.client, visitor, context.roles)),
+        };
       },
     );
-    const { principalId } = authorization;
-    const self = { ...visitor, principalId };
-    const stored = state.document.state;
+
     const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
     const current = steppedOut ? returnBody(stored, self) : stored;
     // More than one family may ask who is here, side by side: they share one read.
@@ -1097,7 +1115,7 @@ export class PostgreSqlCommandOwner {
       undo: undo && !watching,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
-      acts: watching ? [] : await openActs(world),
+      acts: watching ? [] : [...(await openActs(world)), ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

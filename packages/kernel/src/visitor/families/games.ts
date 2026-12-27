@@ -484,6 +484,7 @@ export function settleGames(
     const players = final.players.map((player) => ({
       ...personOf(player),
       ...(player.sideId && { sideId: player.sideId }),
+      ...(player.assisted && { assisted: true as const }),
       score: player.score,
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
@@ -831,6 +832,7 @@ export function gamesView(
   // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
   const named = <T extends GamePerson>(one: T) => {
     const { personaId: id, principalId: _principal, worldMembershipId: _member, ...rest } = one;
+    if (!is(one) && "assisted" in rest) delete rest.assisted;
     return { id, name: nameOf(id), you: is(one), ...rest };
   };
   const progress = (

@@ -4,14 +4,13 @@ import {
   encodeCanonicalNode,
   type ObjectId,
 } from "@clockgrove/contracts";
-import { createWorldState, findEntity, samePerson, type WorldState } from "@clockgrove/domain";
+import { createWorldState, samePerson, type WorldState } from "@clockgrove/domain";
 import {
   decideRestore,
   knownVisitorItem,
   type RestoreEffect,
   replayRestore,
-  visitorBodySenses,
-  visitorDark,
+  restoreTargets,
   visitorInView,
   visitorItemById,
 } from "@clockgrove/kernel";
@@ -35,28 +34,9 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
     ...refused({ code: "not-lost", reason: "There is nothing here to restore by that name." }),
     visitorDenial: "policy-denied",
   });
-  if (
-    !visitorBodySenses(policy).includes("sight") ||
-    visitorDark(policy, spaceId, state, act.senses)
-  )
-    return unavailable();
-  const view = visitorInView(policy, current, act, spaceId);
-  const shown = (id: string) => {
-    const item = visitorItemById(policy, id);
-    return item && knownVisitorItem(policy, act, item);
-  };
-  // A lost unit can be named by the group it came from, or by a surviving piece.
-  const named = (id: string) => shown(id)?.id === target;
-  const visible = [...(view?.keys() ?? [])].filter(named);
-  const loss = state.breaks?.findLast(
-    (b) =>
-      b.thing.spaceId === spaceId &&
-      (named(b.source) || visible.some((id) => b.pieces.includes(id as ObjectId))),
-  );
-  const id =
-    loss?.thing.objectId ??
-    (visible.length === 1 ? findEntity(state.entities, visible[0]!)?.objectId : undefined);
-  if (!id) return unavailable();
+  const choice = restoreTargets(policy, current, act, spaceId).get(target);
+  if (!choice) return unavailable();
+  const { id, name, loss } = choice;
   const result = decideRestore(
     handsMap(act.installed),
     current,
@@ -66,6 +46,11 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
     loss,
   );
   if (!result.ok) {
+    const view = visitorInView(policy, current, act, spaceId);
+    const shown = (id: string) => {
+      const item = visitorItemById(policy, id);
+      return item && knownVisitorItem(policy, act, item);
+    };
     const names =
       "supports" in result
         ? result.supports.flatMap((s) => (view?.has(s) ? (shown(s)?.name ?? []) : []))
@@ -95,7 +80,7 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
           ? "come back whole, cold, dry and empty"
           : "stand again at its original site";
     return confirm.warn(
-      `${shown(loss?.source ?? id)?.name ?? "The thing"} will ${change}.${help ? " This counts as help in your game." : ""}`,
+      `${name} will ${change}.${help ? " This counts as help in your game." : ""}`,
     );
   }
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });

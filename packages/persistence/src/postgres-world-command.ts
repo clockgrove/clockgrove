@@ -718,16 +718,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           );
           if (restoring(request.command)) {
             // Read with the caller's identity, before the physical step assumes the world's.
-            const right = await this.client.query(
-              `SELECT CASE WHEN EXISTS (
- SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2)
- THEN $2=ANY(clockgrove.my_kept_worlds($1)) ELSE $3::boolean END AS allowed`,
-              [key.tenantId, place.worldId, roles.some((role) => role === "owner")],
-            );
-            admitted = {
-              ...admitted,
-              canRestore: record(right.rows[0], "restore right").allowed === true,
-            };
+            admitted = { ...admitted, canRestore: await mayRestore(this.client, place, roles) };
           }
           if (
             type === VISITOR_ANSWER &&
@@ -1814,4 +1805,19 @@ export function restoring(command: JournalExecuteRequest["command"]) {
     command.type === "visitor.use" &&
     (command.payload as { action?: { kind?: unknown } })?.action?.kind === "restore"
   );
+}
+
+/** Like removing a player, a private world follows its keeper even if a town owner visits. */
+export async function mayRestore(
+  client: PostgreSqlClient,
+  scope: { tenantId: string; worldId: string },
+  roles: readonly string[],
+) {
+  const result = await client.query(
+    `SELECT CASE WHEN EXISTS (
+    SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2)
+    THEN $2=ANY(clockgrove.my_kept_worlds($1)) ELSE $3::boolean END AS allowed`,
+    [scope.tenantId, scope.worldId, roles.includes("owner")],
+  );
+  return record(result.rows[0], "restore right").allowed === true;
 }

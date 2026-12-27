@@ -10,6 +10,7 @@ import type { WorldEntity, WorldState } from "./world.js";
 export interface OutstandingBreak {
   readonly cause: EventId;
   readonly source: ObjectId;
+  readonly seenBy?: readonly string[];
   readonly thing: WorldEntity;
   readonly pieces: readonly ObjectId[];
   readonly claim?: WorldClaim;

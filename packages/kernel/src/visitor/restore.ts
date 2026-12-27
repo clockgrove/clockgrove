@@ -9,6 +9,8 @@ import {
   isBorne,
   type OutstandingBreak,
   trackBreaks,
+  type VisitorIdentity,
+  visitorKey,
   WORLD_MAX_THINGS,
   type WorldClaim,
   type WorldEntity,
@@ -24,9 +26,66 @@ import { holdersOf, nextFall, settlingOrder } from "../structures.js";
 import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
+import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
+import type { VisitorObserver } from "./knowledge.js";
+import { visitorDark } from "./light.js";
+import type { CarryingMap } from "./loads.js";
 import { fitDenial, isAmount } from "./loads.js";
 import type { InstalledMap, MobilityState } from "./possessions.js";
+import { visitorInView } from "./reach.js";
+import { knownVisitorItem, visitorItemById } from "./things.js";
+
+/** The menu and the locked command must agree on what a visitor can name. */
+export function restoreTargets(
+  policy: CarryingMap,
+  current: MobilityState,
+  who: VisitorObserver & VisitorIdentity,
+  spaceId: string,
+) {
+  const { state } = current;
+  const targets = new Map<string, { id: ObjectId; name: string; loss?: OutstandingBreak }>();
+  if (
+    policy.allowRestore === false ||
+    !visitorBodySenses(policy).includes("sight") ||
+    visitorDark(policy, spaceId, state, who.senses)
+  )
+    return targets;
+  const shown = (id: string) => {
+    const item = visitorItemById(policy, id);
+    return item && knownVisitorItem(policy, who, item);
+  };
+  const view = visitorInView(policy, current, who, spaceId);
+  if (!view) return targets;
+  const remains = new Map<string, ObjectId>();
+  for (const { entity } of view.values()) {
+    const { objectId: id, damage } = entity;
+    if (damage?.piece) {
+      const piece = damage.piece;
+      remains.set(piece.whole?.objectId ?? piece.origin ?? piece.from, id);
+    }
+    if (damage?.fallen || state.elements?.things[id]?.ash) {
+      const item = shown(id);
+      if (item) targets.set(item.id, { id, name: item.name });
+    }
+  }
+  const key = visitorKey(who);
+  for (const loss of state.breaks ?? []) {
+    if (loss.thing.spaceId !== spaceId) continue;
+    const id = loss.thing.objectId;
+    const piece = remains.get(id) ?? loss.pieces.find((p) => view.has(p));
+    if (!piece && !loss.seenBy?.includes(key)) continue;
+    const item = shown(loss.source);
+    if (!item) continue;
+    const choice = { id, name: item.name, loss };
+    targets.set(item.id, choice);
+    for (const p of loss.pieces) {
+      const fragment = view.has(p) && shown(p);
+      if (fragment) targets.set(fragment.id, choice);
+    }
+  }
+  return targets;
+}
 
 interface Attachments {
   readonly bindings?: NonNullable<WorldState["assetBindings"]>;
