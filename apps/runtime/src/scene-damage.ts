@@ -32,10 +32,14 @@ export async function visibleDamage(
   record: readonly unknown[] | undefined,
   here: string,
   shown: Shown,
+  hitTarget?: string,
 ) {
   if (!record) return "";
   const { changes } = decodeCanonicalNode(record) as DamageEffects;
-  let text = "";
+  let text =
+    hitTarget && !changes.some((change) => change.how === "blow" && change.objectId === hitTarget)
+      ? " It shows no new damage."
+      : "";
   for (const [index, change] of changes.entries()) {
     const prior = changes[index - 1];
     if (prior?.to === "fallen" && prior.on === change.objectId && prior.objectId === change.by)
@@ -87,7 +91,7 @@ export async function visibleUse(
   if (condition?.broken && use !== "tear") text += " It breaks.";
   else if (condition?.mark && (use === "strike" || use === "pry")) text += " It bears a mark.";
   if (toolCondition?.broken) text += ` ${tool ? tool.name : "The tool"} breaks.`;
-  text += await visibleDamage(damage, here, shown);
+  text += await visibleDamage(damage, here, shown, use === "hit" ? targetId : undefined);
   return { text, targetId: target?.id, related: tool?.id };
 }
 

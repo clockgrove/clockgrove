@@ -59,6 +59,10 @@ it("shows work and its results, leaving listeners only the sound and direction",
     return value.perceived;
   };
   const look = async (token: string) => (await call("play_look", { token })).value.perceived;
+  await play({ kind: "carry", act: "pickup", thingId: axe });
+  await play({ kind: "hit", toolId: axe, targetId: desk });
+  expect(await look(witness)).toContain(`${who} strikes Desk with Axe. It shows no new damage.`);
+  await play({ kind: "carry", act: "drop", thingId: axe });
   await play({ kind: "carry", act: "pickup", thingId: hammer });
   await play({ kind: "unfasten", target: "north" });
   await play({ kind: "go", exit: "north" }, away);
@@ -200,4 +204,31 @@ it("names the bearer who releases a load or leaves", async ({ onTestFinished }) 
   await lift();
   await call("shared_leave", { token: a.token });
   expect(await look()).toContain(`${name(a.personaId)} leaves, and Chest is set down.`);
+});
+
+it("reveals the very load that breaks a container", async ({ onTestFinished }) => {
+  const { call } = await (await guestWorlds(onTestFinished))("overload", true, undefined, {
+    policy: ({ entities }) => ({
+      entities: entities.map((item) => (item.id === axe ? { ...item, discoverBy: "touch" } : item)),
+    }),
+    facts: [
+      { subject: chest, fact: "mass", value: 100 },
+      { subject: chest, fact: "material", value: "wood" },
+      { subject: axe, fact: "mass", value: 5000 },
+      { subject: axe, fact: "material", value: "iron" },
+    ],
+  });
+  const { token } = (await call("shared_join")).value;
+  const witness = (await call("shared_join")).value.token;
+  for (const action of [
+    { kind: "touch" },
+    { kind: "carry", act: "pickup", thingId: "visitor-object-9" },
+    { kind: "put", objectId: "visitor-object-9", containerId: chest },
+  ]) {
+    const { value } = await call("play_act", { token, action });
+    expect(value.outcome).toMatchObject({ status: "committed" });
+  }
+  const look = (await call("shared_look", { token: witness })).value;
+  expect(look.perceived).toContain("Chest breaks into 2 boards and splinters. Axe comes out.");
+  expect(JSON.stringify(look.things)).toContain("visitor-object-9");
 });

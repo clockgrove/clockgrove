@@ -92,9 +92,12 @@ export function damageNotices(
         : undefined;
     const originLit = !visitorDark(map, origin, before, senses);
     // Only direct contents now lying loose came into view. A nested box keeps its secrets.
+    // The load that broke the container entered it during this same command.
+    const contents = new Set(entitiesInside(before.entities, objectId));
+    if (change.how === "load" && change.by) contents.add(change.by);
     const spilled =
       change.to === "broken" && !findEntity(after.entities, objectId)
-        ? [...entitiesInside(before.entities, objectId)].flatMap((id) => {
+        ? [...contents].flatMap((id) => {
             const loose = findEntity(after.entities, id);
             return loose && !loose.containment?.containerId && loose.spaceId === change.spaceId
               ? [loose.objectId]
