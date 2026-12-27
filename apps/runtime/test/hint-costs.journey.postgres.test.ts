@@ -38,6 +38,7 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
         },
         hints: [{ nudge, pointer, answer }],
         hintCosts: { pointer: 1, answer: 5 },
+        hintCostSays: { answer: "You bought the solution." },
         allowNegativeHintScore: id === "debt",
       })),
     },
@@ -79,10 +80,22 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   expect(await playing()).toEqual([]);
   expect(await act({ kind: "game-start", game: "plain" })).toMatchObject({ status: "committed" });
   expect((await playing())[0].players[0].score).toBe(0);
-  expect((await ask("answer", (await playing())[0].id)).text).toBe(answer);
+  const restarted = (await playing())[0].id;
+  expect((await ask("answer", restarted)).text).toBe(answer);
+  const restored = await call("play_why", { token, gameId: restarted });
+  expect(restored.value.score.changes).toContainEqual(
+    expect.objectContaining({
+      fromGameId: id,
+      worth: -1,
+      says: "You bought the solution.",
+    }),
+  );
   expect(await act({ kind: "game-start", game: "debt" })).toMatchObject({ status: "committed" });
   const debt = await ask("answer", (await playing())[1].id);
   expect(debt.cost).toBe(5);
-  expect(await act(debt.action)).toMatchObject({ status: "committed" });
+  const charge = { act: "game-hint", worth: -5, says: "You bought the solution." };
+  expect(await act(debt.action)).toMatchObject({ status: "committed", scoreChanges: [charge] });
+  const why = await call("play_why", { token, gameId: (await playing())[1].id });
+  expect(why.value.score.changes.at(-1)).toMatchObject(charge);
   expect((await playing())[1].players[0].score).toBe(-3);
 });

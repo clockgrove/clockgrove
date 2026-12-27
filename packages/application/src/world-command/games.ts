@@ -297,6 +297,10 @@ export function withGames(
   const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
+  // Resident turns share the sender's command. Bind the credit to the event of this act only.
+  const offset = response?.offset ?? 0;
+  const trigger = events[offset];
+  const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
   const settled = settleGames(
     policy.games,
     found.games,
@@ -348,6 +352,7 @@ export function withGames(
         actor,
         ...((response || isVisitorCommand(type)) && {
           cause: {
+            ...(trigger && { event: { id: trigger.eventId, sequence: sequence.toString() } }),
             act: response?.kind ?? visitorActKind(type, payload),
             commandId: request.command.commandId,
           },
@@ -433,8 +438,10 @@ export function withGames(
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   const scoreChanges = settled.facts.flatMap((fact) => {
     if (!sender) return [];
-    if (fact.action === "game-points" && fact.credit && samePerson(fact, sender))
-      return [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }];
+    if (fact.action === "game-points" && fact.credit && samePerson(fact, sender)) {
+      const { source: _source, ...credit } = fact.credit;
+      return [{ gameId: fact.gameId, ...credit, worth: fact.worth }];
+    }
     return [];
   });
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.

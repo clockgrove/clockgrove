@@ -94,6 +94,15 @@ const maxPayments = MAX_GAME_POINTS * GAME_HINT_LEVELS.length;
 const credit = z.strictObject({
   at: z.string().regex(/^[0-9]+$/u),
   act: id,
+  fromGameId: id.optional(),
+  source: z
+    .strictObject({
+      eventId: id,
+      sequence: z.string().regex(/^[0-9]+$/u),
+      ...personFields,
+      act: id,
+    })
+    .optional(),
   commandId: id.optional(),
   says: id,
 });
@@ -131,6 +140,7 @@ export interface GameScore extends GamePerson {
 
 /** The score several games between the same players have come to. */
 export interface GameTable {
+  readonly fromGameId?: string | undefined;
   /** The game and the players it is between (`gameTableKey`). */
   readonly key: string;
   readonly games: number;
@@ -239,6 +249,7 @@ const results = z.enum(["win", "loss", "neither"]);
 const seatFields = { ...personFields, ...fields("seat") };
 const people = (max: number) => distinct(z.strictObject(seatFields), max, personKey);
 const tableSchema = z.strictObject({
+  fromGameId: id.optional(),
   key: id,
   games: count.min(1),
   scores: distinct(z.strictObject({ ...personFields, score: points }), MAX_GAME_PLAYERS, personKey),
@@ -741,8 +752,13 @@ export function applyKeptPoints(state: WorldState, kept: readonly KeptPoints[]):
   const games = kept.reduce<GamesState>((held, { game, ...one }) => {
     if (playingIn(held, { game, ...one }))
       return applyGameFact(held, { action: "game-points", ...one }, state.simulationTime);
-    const { gameId: _gone, ...points } = one;
-    return { ...held, kept: [...(held.kept ?? []), { ...points, game }] };
+    const { gameId, ...points } = one;
+    const carried = {
+      ...points,
+      game,
+      ...(one.credit && { credit: { fromGameId: gameId, ...one.credit } }),
+    };
+    return { ...held, kept: [...(held.kept ?? []), carried] };
   }, state.games ?? NO_GAMES);
   return { ...state, games };
 }
