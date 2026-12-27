@@ -32,10 +32,10 @@ export function recoverPlayer(
       : state.entities;
   if (!moved) return;
   const entities = moved.map((item) => {
-    const { heldBy, burning, ...rest } = item;
     const dropped = drop.has(item.objectId);
-    const out = burning && carried && carried.has(item.objectId);
+    const out = item.burning && carried && carried.has(item.objectId);
     if (!dropped && !out) return item;
+    const { heldBy, burning, ...rest } = item;
     return { ...rest, ...(!dropped && heldBy && { heldBy }), ...(!out && burning && { burning }) };
   });
   const { standing, coverId, ...rest } = body;

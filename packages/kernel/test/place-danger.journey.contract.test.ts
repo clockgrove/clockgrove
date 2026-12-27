@@ -13,6 +13,7 @@ import {
 import { expect, it } from "vitest";
 import { placeBody, visitorsOf } from "../src/visitor/bodies.js";
 import { decideBodyAction } from "../src/visitor/families/care.js";
+import type { VisitorMap } from "../src/visitor/map.js";
 import { applyPlayerCare, observePlayer } from "../src/visitor/player-care.js";
 import { playerDangerWarnings, settlePlayerNeeds } from "../src/visitor/player-needs.js";
 import { advanceInput, applyCommand, COMFORT_SPEC, wellbeingWorld } from "./wellbeing.scenario.js";
@@ -49,14 +50,14 @@ const map = {
 const body = (state: WorldState, who = player) => visitorsOf(state).body(who)!;
 const fatal = { kind: "fatal", agree: ["harm", "fatal"] } as const;
 
-async function setup() {
+async function setup(policy: Pick<VisitorMap, "playerNeeds"> = map) {
   const world = await wellbeingWorld({ ...COMFORT_SPEC, hunger: 0 });
   const state = placeBody(
     world.state,
     player,
     { kind: "joined", spaceId: room },
     "join" as EventId,
-    map,
+    policy,
   );
   const schedules = new Map([[state.simulationTime, world.schedules]]);
   function advance(before: WorldState, time: bigint, rules?: typeof dangers) {
@@ -75,7 +76,7 @@ async function setup() {
 }
 
 it("leaves ordinary elapsed records unchanged", async () => {
-  const { state, advance } = await setup();
+  const { state, advance } = await setup({ playerNeeds: {} });
   const end = advance(state, 1000n);
   expect(elapsedVitals(end.visitors!)).toEqual([
     {
@@ -95,20 +96,20 @@ it("leaves ordinary elapsed records unchanged", async () => {
 it("tracks exposure across elapsed events, replay and same-clock reentry", async () => {
   const { state, advance } = await setup();
   expect(playerDangerWarnings(undefined, body(state), dangers)).toEqual(["Smoke."]);
-  const early = advance(state, 499n, dangers);
-  expect(playerDangerWarnings(body(state), body(early), dangers)).toEqual([]);
-  const warned = advance(early, 500n, dangers);
-  expect(playerDangerWarnings(body(early), body(warned), dangers)).toEqual(["Leave!"]);
-  expect(body(warned).needs?.health).toBe(10000);
   const joined = placeBody(
-    warned,
+    state,
     friend,
     { kind: "joined", spaceId: room },
     "friend" as EventId,
     map,
   );
+  const early = advance(joined, 499n, dangers);
+  expect(playerDangerWarnings(body(state), body(early), dangers)).toEqual([]);
+  const warned = advance(early, 500n, dangers);
+  expect(playerDangerWarnings(body(early), body(warned), dangers)).toEqual(["Leave!"]);
+  expect(body(warned).needs?.health).toBe(10000);
   const away = placeBody(
-    joined,
+    warned,
     friend,
     { kind: "moved", fromSpaceId: room, spaceId: hut, exit: "out" },
     "away" as EventId,
@@ -119,6 +120,8 @@ it("tracks exposure across elapsed events, replay and same-clock reentry", async
     { kind: "moved", fromSpaceId: hut, spaceId: room, exit: "in" },
     "back" as EventId,
   );
+  expect(body(back, friend).needs).not.toHaveProperty("exposureMs");
+  expect(playerDangerWarnings(body(away, friend), body(back, friend), dangers)).toEqual(["Smoke."]);
   const end = advance(back, 1000n, dangers);
   expect(body(end).needs).toMatchObject({ health: 0, healthRemainder: 0n, exposureMs: 1000 });
   expect(body(end).needs?.diedBy).toBeUndefined();
@@ -171,7 +174,10 @@ it("binds setback terms and separates dropped and kept lights at the fall", asyn
     entities: [...state.entities, ...things].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
   });
   const risk = advance(loaded, 1000n, dangers);
-  const act = (rule: typeof setback, warning?: string) =>
+  const act = (
+    rule: NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>,
+    warning?: string,
+  ) =>
     decideBodyAction(
       risk,
       { ...map, playerNeeds: { dangers, setback: rule } },
@@ -200,4 +206,15 @@ it("binds setback terms and separates dropped and kept lights at the fall", asyn
     heldBy,
   });
   expect(visitorsOf(end.state).burning()).toEqual([]);
+  const all = { ...setback, drop: "all" as const, extinguish: false };
+  const second = act(all);
+  if (second.ok || second.code !== "confirm-fatal") throw new Error("missing warning");
+  const dropped = act(all, second.warning);
+  if (!dropped.ok) throw new Error(dropped.code);
+  expect(visitorsOf(dropped.state).burning()).toEqual(["lamp", "torch"]);
+  for (const light of things) {
+    const item = dropped.state.entities.find((e) => e.objectId === light.objectId)!;
+    expect(item.spaceId).toBe(room);
+    expect(item.heldBy).toBeUndefined();
+  }
 });

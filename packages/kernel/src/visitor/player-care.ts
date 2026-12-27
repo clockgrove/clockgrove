@@ -14,7 +14,6 @@ import { visitorBodySenses } from "./body-senses.js";
 import { knownTo } from "./know-how.js";
 import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
-
 import { recoverPlayer } from "./player-setback.js";
 
 export type PlayerCare = "injure" | "lasting" | "fatal" | "treat";
