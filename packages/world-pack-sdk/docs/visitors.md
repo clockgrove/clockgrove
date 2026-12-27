@@ -8,7 +8,7 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   unique within the space. A return journey needs its own exit.
 - `entrySpaceId` names a listed space open to visitors. A space with a `denyEntry` message
   remains visible as a destination, but visitors cannot enter it. Write the reason for them.
-- `entities` lists public `id`, `name` and `description` records. Use current world placement
+- `entities` lists public `id`, `name` and `description` records. Use current [world](../../../docs/world-and-play.md#world) placement
   to determine which described actors are present.
 
 All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
