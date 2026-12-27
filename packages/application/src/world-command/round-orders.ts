@@ -1,3 +1,4 @@
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { roundRefusal, type SealedOrder, samePerson, sealedOrders } from "@clockgrove/domain";
 import { visitorActLength } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
@@ -49,7 +50,7 @@ const known = (
   installed: InstalledVisitorPolicy,
 ) => {
   const { type, payload } = order;
-  if (!ORDERED.has(type)) return false;
+  if (!ORDERED.has(type) || isHarmChoice(order)) return false;
   try {
     return familiesOf(type).some((family) =>
       family.decode({ type, payload, installed, personaId: act.personaId }),

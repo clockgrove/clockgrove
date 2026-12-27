@@ -12,6 +12,7 @@ import {
   executeWorldCommand,
   LivePartition,
   replayPartition,
+  withoutBeliefs,
   type WorldCommandAppend,
   type WorldCommandStep,
 } from "../src/index.js";
@@ -37,7 +38,7 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, offer = false, borrowed = false) {
+function session(harm = true, offer = false, borrowed = false, harmSteps?: { blow: number }) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
@@ -110,6 +111,7 @@ function session(harm = true, offer = false, borrowed = false) {
   });
   const installed = {
     ...policy,
+    ...(harmSteps && { playerNeeds: { ...policy.playerNeeds, harmSteps } }),
     ...(offer && {
       mobility: {
         acceptsGifts: [],
@@ -452,4 +454,23 @@ it("ends the offers of a player who dies", async () => {
   expect(late.refusal?.code).toBe("unknown-offer");
   expect(coatHolder()).toEqual({ kind: "persona", personaId: "pat" });
   expect(offers()).toEqual([]);
+});
+
+it("journals only the caller's current harm choice and replays repeated withdrawal", async () => {
+  const action = {kind: "harm-agreement", choice: "including-away"};
+  expect((await session().run("pat", action)).refusal?.code).toBe("no-harm");
+  const {run, body} = session(true, false, false, {blow: 1500});
+  const accepted = await run("pat", action);
+  const event = accepted.events[0]!;
+  expect(event.payload).toEqual({action, terms: expect.stringMatching(/^[a-f0-9]{64}$/u)});
+  expect(withoutBeliefs(event).payload).toEqual({});
+  expect(body().harmAgreement).toEqual({away: true, terms: (event.payload as {terms:string}).terms, cause: "act-1:event:0"});
+  expect(body("sam").harmAgreement).toBeUndefined();
+  await run("pat", {...action, choice: "present"});
+  expect(body().harmAgreement).toMatchObject({away: false, cause: "act-2:event:0"});
+  for (const name of ["sam","pat","pat"]) {
+    const withdrawn = await run(name, {...action, choice: "withdraw"});
+    expect(withdrawn.events[0]!.payload).toEqual({action:{kind:"harm-agreement",choice:"withdraw"}});
+    expect(!!body().harmAgreement).toBe(name === "sam");
+  }
 });

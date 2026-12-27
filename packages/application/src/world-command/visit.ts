@@ -1,3 +1,4 @@
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import {
   type AttributionEnvelope,
   decodeAttributionEnvelope,
@@ -323,6 +324,7 @@ export function runVisit(
         ),
       }
     : act;
+  if (isHarmChoice(request.command)) return family.run(sent, decided);
   const run = () => {
     const judged = () => family.run(sent, decided);
     const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);

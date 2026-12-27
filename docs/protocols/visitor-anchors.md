@@ -49,6 +49,10 @@ Its `kind` selects the following fields. A pack can set `actLengths.care`.
 - `wear` and `remove` take the held garment's `objectId`.
 - `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
   signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.
+- `harm-agreement` sets your own choice for the declared external harm steps. Send
+  `choice: "present"` for active play, `"including-away"` to include time stepped out in
+  the world, or `"withdraw"` to revoke immediately. Send this directly, even between
+  turns. It takes no game time. A change to steps or setback requires fresh agreement.
 - `injure`, `lasting` and `fatal` affect only your body. They require the game's harm rule and
   `agree: ["harm"]`, adding `"lasting"` or `"fatal"` for that consequence. At zero health,
   `fatal` first returns `confirmation-required`. Repeat with a fresh command ID and the warning's

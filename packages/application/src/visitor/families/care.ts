@@ -1,6 +1,9 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   type BodyAction,
+  chooseHarm,
+  type HarmChoice,
+  replayHarmChoice,
   canDressPlayer,
   consentDenial,
   decideBodyAction,
@@ -21,21 +24,25 @@ import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
+import { isHarmChoice } from "../harm-choice.js";
 import { frameOf } from "../mobility.js";
 import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 const CARE = "visitor.care";
+type Care = BodyAction | { readonly kind: "harm-agreement"; readonly choice: HarmChoice };
+
 declare module "../family.js" {
   interface VisitorFamilies {
-    care: { readonly care: BodyAction; readonly confirmCommandId?: string };
+    care: { readonly care: Care; readonly confirmCommandId?: string };
   }
 }
 
 function read(value: unknown) {
-  return decodeAction<BodyAction>(
+  return decodeAction<Care>(
     {
       condition: [],
+      "harm-agreement": ["choice"],
       eat: ["objectId"],
       drink: ["objectId"],
       wear: ["objectId"],
@@ -48,6 +55,7 @@ function read(value: unknown) {
     },
     value,
     (field, v) => {
+      if (field === "choice") return v === "present" || v === "including-away" || v === "withdraw";
       if (field === "agree")
         return (
           isStringArray(v) &&
@@ -211,6 +219,13 @@ export const careFamily: VisitorFamily<"care"> = {
   },
   run(act, { care: requested, confirmCommandId }) {
     const { state, policy, eventId } = act;
+    if (requested.kind === "harm-agreement") {
+      if (act.standingRoles || !isHarmChoice(act.request.command)) return unavailable("no-harm");
+      const result = chooseHarm(state, policy, act, requested.choice, eventId);
+      if (!result.ok) return { ...refused(result), visitorDenial: "policy-denied" };
+      const terms = result.digest;
+      return act.append(CARE, { action: requested, ...(terms && { terms }) });
+    }
     let care = requested;
     if ("objectId" in requested) {
       const held = visitorInventory(act.current.possessions, act.personaId);
@@ -318,6 +333,15 @@ export const careFamily: VisitorFamily<"care"> = {
       )
         throw new PartitionStateIntegrityError("malformed-document");
       if (action.kind === "condition" || action.kind === "observe") return state;
+      if (action.kind === "harm-agreement") {
+        const { terms } = payload;
+        if (action.choice === "withdraw" && terms !== undefined)
+          throw new PartitionStateIntegrityError("malformed-document");
+        const result = replayHarmChoice(state, visitorOf(event.attribution), action.choice,
+          decodeOpaqueId(event.eventId, "EventId"), typeof terms === "string" ? terms : undefined);
+        if (!result.ok) throw new PartitionStateIntegrityError("malformed-document");
+        return result.state;
+      }
       const recovery = recordedRecovery(payload, action);
       // Replay uses the choices accepted at this event, independent of later pack edits.
       const decide = (confirmed?: string) =>
