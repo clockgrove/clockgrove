@@ -27,13 +27,17 @@ it as refused, `taken-back`. What was sent before it still waits. A player who d
 revision and the journal's sequence only grow, so a cursor, a cache or a connected scene that asks for
 what is newer stays right. A scene resumed across an undo gets a snapshot.
 
+All of a world's [places](places.md#when-an-act-is-taken-back) go back together, to the same point, in one
+transaction. Every act and conversation turn in a private world takes the world's undo lock before any
+place's, shared, and an undo takes it alone, so each is done before an undo or after it.
+
 [word-budget]: # (148)
 
 ## What undo keeps
 
 A [stance subject](../../packages/kernel/docs/stances.md) marked `"undo": "kept"` stays closed to
 the group if a false claim closed it. The `undone` fact records the retained closures for replay.
-The reply names the subject. A true claim can still open it.
+The reply names the subject. A true claim can still open it. So it is wherever the character has gone since.
 
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
 who had them, such as hints counted against them. They are carried in the `undone` fact, so replay
@@ -65,10 +69,10 @@ does everyone's orders: whoever had given some must agree before a settled round
 | Code | When |
 | --- | --- |
 | `not-private` | The world is a town. |
-| `many-places` | The world is divided into [places](places.md), whoever asks or agrees. |
 | `world-goes-on` | Its time runs on its own and [anyone](private-worlds.md) may enter. |
 | `nothing-to-undo` | The caller has no act left to take back. |
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
+| `other-place` | Since the point, in another [place](places.md) of the world than the asker's, any player, the asker too, acted, left or came in, was given points, took an act back or sent an act that waits. |
 | `previewed` | A [preview](preview.md) was made of the world since the point. |
 
 [word-budget]: # (70)
@@ -124,8 +128,9 @@ within the stretch they were set aside in.
 
 **Follows by being derived or cut.** `snapshots` and `snapshot_cognition` that hold taken-back events are
 deleted, `retrieval_cache` is emptied, the thread in `channel_bindings` of a closed conversation is
-freed for the next one, the old one getting a new name, and an `event_dispatches` row still waiting is
-settled. So are the `waiting_acts` sent since the point, whoever sent them.
+freed for the next one, the old one getting a new name. An `event_dispatches` row of a taken-back act that still
+waits is settled, and one whose answer in another place was taken back waits again; only an undo may clear its
+`consumed_at`. The `waiting_acts` sent since the point are settled, whoever sent them.
 A photo or recording whose arrival was taken back leaves the search index at the next check (`media_search_items`).
 `timeline_partitions` and `streams` hold the head, which only grows; `member_feed_cursors` is a place in
 it. A place's memory of its state is dropped when the line moves on.

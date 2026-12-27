@@ -7,7 +7,7 @@ import type {
   RuntimeMetrics,
   WorldPartitionScope,
 } from "@clockgrove/application";
-import { NO_METRICS, recordMetric } from "@clockgrove/application";
+import { JournalRevisionConflictError, NO_METRICS, recordMetric } from "@clockgrove/application";
 import type { QueueChannel, QueueEnvelope, SpaceId, TenantId } from "@clockgrove/contracts";
 import { decodeOpaqueId, decodePrivacyCategory, QUEUE_CHANNELS } from "@clockgrove/contracts";
 
@@ -94,6 +94,8 @@ export class PostgreSqlDispatchStore implements DispatchStore {
       scope: WorldPartitionScope & { spaceId: SpaceId },
       through: bigint,
     ) => Promise<void>,
+    /** The line its messages for other places were answered on: an undo since may have taken those back. */
+    undoLine?: bigint,
   ): Promise<WorldReactionConsumption> {
     const attempt = (replayed: boolean) =>
       withClientTransaction(this.client, {}, async () => {
@@ -109,6 +111,15 @@ export class PostgreSqlDispatchStore implements DispatchStore {
           privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
         };
         await installAuthorization(this.client, authorization);
+        if (undoLine !== undefined) {
+          const locked = await this.client.query(
+            "SELECT clockgrove.hold_line($1, $2)::text AS line",
+            [message.tenantId, message.timelineId],
+          );
+          const line = BigInt(text(record(locked.rows[0], "undo line"), "line"));
+          if (line !== undoLine)
+            throw new JournalRevisionConflictError("undo-line", undoLine, line);
+        }
         const result = await this.client.query(
           `SELECT clockgrove.consume_world_reaction($1::jsonb,$2) AS disposition`,
           [JSON.stringify(message), replayed],

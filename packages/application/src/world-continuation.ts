@@ -2,12 +2,16 @@ import type { AttributionEnvelope, CommandEnvelope, CommandId } from "@clockgrov
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { GamePerson } from "@clockgrove/domain";
 import type { WorldContinuation } from "@clockgrove/kernel";
-import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { canonicalBytes, settledContinuation, sha256Hex } from "@clockgrove/kernel";
 
 import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
 import type { CanonicalNode } from "./canonical-node.js";
 import { CanonicalNodeError, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
-import { PartitionStateIntegrityError, plainValue } from "./partition-state.js";
+import {
+  type PartitionStateDocument,
+  PartitionStateIntegrityError,
+  plainValue,
+} from "./partition-state.js";
 
 const CONTINUATION_KIND = "clockgrove.world-continuation";
 const CONTINUATION_VERSION = 1;
@@ -24,6 +28,8 @@ export interface WorldContinuationRecord {
   readonly attribution: AttributionEnvelope;
   /** The number of the next chunk, from 1. */
   readonly chunk: number;
+  /** The undo line it goes on from, once an undo brought it back: what ran of it before keeps its IDs. */
+  readonly line?: bigint;
   readonly continuation: WorldContinuation;
   /** What the command's earlier chunks leave for its last to settle, in a world with games. */
   readonly games?: GamesBefore;
@@ -50,9 +56,17 @@ export interface EncodedWorldContinuation {
   readonly documentHash: string;
 }
 
-/** The trusted command ID of chunk `chunk` of the origin command. A retry derives the same ID. */
-export function continuationCommandId(originCommandId: string, chunk: number): CommandId {
-  return decodeOpaqueId(`${continuationIdPrefix(originCommandId)}${chunk}`, "CommandId");
+/**
+ * The trusted command ID of chunk `chunk` of the origin command, with the undo line it runs on when an
+ * undo brought the command back unfinished. A retry derives the same ID.
+ */
+export function continuationCommandId(
+  originCommandId: string,
+  chunk: number,
+  line?: bigint,
+): CommandId {
+  const on = line === undefined ? "" : `/${line}`;
+  return decodeOpaqueId(`${continuationIdPrefix(originCommandId)}${chunk}${on}`, "CommandId");
 }
 
 /** The origin's chunk IDs are this prefix and the chunk number, from 1 without gaps. */
@@ -60,21 +74,45 @@ export function continuationIdPrefix(originCommandId: string): string {
   return `${TRUSTED_ID_PREFIX}continue:${originCommandId}:`;
 }
 
+/** The origin, number and undo line that a chunk's ID names; `undefined` for any other command's ID. */
+export function continuationChunkOf(
+  commandId: string,
+): (Pick<WorldContinuationRecord, "chunk" | "line"> & { readonly origin: string }) | undefined {
+  const prefix = `${TRUSTED_ID_PREFIX}continue:`;
+  if (!commandId.startsWith(prefix)) return undefined;
+  const [, origin, number, line] =
+    /^(.+):([1-9]\d*)(?:\/(\d+))?$/su.exec(commandId.slice(prefix.length)) ?? [];
+  const chunk = Number(number);
+  if (origin === undefined || !Number.isSafeInteger(chunk))
+    throw new TypeError("malformed continuation command ID");
+  return { origin, chunk, ...(line !== undefined && { line: BigInt(line) }) };
+}
+
 /** Derives the next receipt ID from the ID of a command whose kernel call stopped. */
 export function nextContinuationCommandId(commandId: CommandId): CommandId {
-  const prefix = `${TRUSTED_ID_PREFIX}continue:`;
-  if (!commandId.startsWith(prefix)) return continuationCommandId(commandId, 1);
-  const boundary = commandId.lastIndexOf(":");
-  const chunk = Number(commandId.slice(boundary + 1));
-  if (boundary <= prefix.length || !Number.isSafeInteger(chunk) || chunk < 1)
-    throw new TypeError("malformed continuation command ID");
-  return continuationCommandId(commandId.slice(prefix.length, boundary), chunk + 1);
+  const stopped = continuationChunkOf(commandId);
+  if (stopped === undefined) return continuationCommandId(commandId, 1);
+  return continuationCommandId(stopped.origin, stopped.chunk + 1, stopped.line);
+}
+
+/** An unfinished command that an undo to `line` brought back, as it goes on from the state left there. */
+export function resumedContinuation(
+  record: WorldContinuationRecord,
+  line: bigint,
+  { state, schedules }: Pick<PartitionStateDocument, "state" | "schedules">,
+): EncodedWorldContinuation {
+  const continuation = { ...record.continuation, expectedRevision: state.revision };
+  return encodeWorldContinuation({
+    ...record,
+    line,
+    continuation: settledContinuation(continuation, state, schedules),
+  });
 }
 
 export function encodeWorldContinuation(record: WorldContinuationRecord): EncodedWorldContinuation {
   const value = { kind: CONTINUATION_KIND, version: CONTINUATION_VERSION, ...record };
   return {
-    commandId: continuationCommandId(record.originCommand.commandId, record.chunk),
+    commandId: continuationCommandId(record.originCommand.commandId, record.chunk, record.line),
     document: encodeCanonicalNode(value),
     documentHash: sha256Hex(canonicalBytes(value)),
   };
@@ -101,17 +139,18 @@ export function decodeWorldContinuation(stored: EncodedWorldContinuation): World
     typeof record.attribution !== "object" ||
     typeof record.continuation !== "object" ||
     typeof record.chunk !== "number" ||
-    continuationCommandId(String(record.originCommand?.commandId), record.chunk) !==
+    continuationCommandId(String(record.originCommand?.commandId), record.chunk, record.line) !==
       stored.commandId
   ) {
     throw new PartitionStateIntegrityError("malformed-document");
   }
-  const { originCommand, attribution, chunk, continuation, games, standing } =
+  const { originCommand, attribution, chunk, line, continuation, games, standing } =
     record as WorldContinuationRecord;
   return {
     originCommand,
     attribution,
     chunk,
+    ...(line !== undefined && { line }),
     continuation,
     ...(games && { games }),
     ...(standing && { standing }),

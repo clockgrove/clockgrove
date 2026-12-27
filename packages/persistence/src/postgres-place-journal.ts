@@ -129,7 +129,7 @@ interface PlaceMemory {
   readonly cognition: EncodedPartitionCognition | undefined;
   /** Who holds what, where each visitor is and what they know, every stepped act applied. */
   readonly visitors: PlaceVisitors;
-  /** Whether another place has said that two players have been in the world, which holds for good. */
+  /** Whether another place has said that two players have been in the world, which holds until an undo ends this memory. */
   sharedWorld: boolean;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;

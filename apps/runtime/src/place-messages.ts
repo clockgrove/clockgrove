@@ -1,4 +1,5 @@
 import {
+  JournalRevisionConflictError,
   type PlaceMessage,
   placeMessages,
   placesPolicyOf,
@@ -23,6 +24,8 @@ export type AnswerPlace = (
 /** What the command behind a dispatch recorded for other places, each with the place it is for. */
 export interface PlaceMessages {
   readonly messages: readonly { readonly scope: RuntimeScope; readonly message: PlaceMessage }[];
+  /** The line they were read on, in a world that can go back. */
+  readonly undoLine?: bigint;
   /** Where the next read goes on, when there are more. */
   readonly after?: bigint;
 }
@@ -47,8 +50,8 @@ export async function readPlaceMessages(
   );
   const { worldId, timelineId } = scope;
   return {
-    messages: events.flatMap(({ event, departed }) =>
-      placeMessages(policy?.places ?? [], event, departed).map((message) => ({
+    messages: events.flatMap(({ event, departed, line }) =>
+      placeMessages(policy?.places ?? [], event, departed, line).map((message) => ({
         scope: {
           tenantId,
           worldId,
@@ -58,6 +61,7 @@ export async function readPlaceMessages(
         message,
       })),
     ),
+    ...(read.undoLine !== undefined && { undoLine: read.undoLine }),
     ...(read.after !== undefined && { after: read.after }),
   };
 }
@@ -65,19 +69,27 @@ export async function readPlaceMessages(
 /**
  * Hands each message to the owner of the place it is for, one after another and in order, holding
  * nothing meanwhile. It throws when one is not taken, so the dispatch stays unconsumed and is
- * delivered again; what was taken already answers from its receipt.
+ * delivered again; what was taken already answers from its receipt. In a world that can go back it
+ * answers with the line it read on, the only one on which the dispatch is then consumed.
  */
 export async function deliverPlaceMessages(
   read: (after?: bigint) => Promise<PlaceMessages>,
   answer: AnswerPlace,
-): Promise<void> {
+): Promise<bigint | undefined> {
   let page: PlaceMessages | undefined;
+  let undoLine: bigint | undefined;
   do {
     page = await read(page?.after);
+    undoLine ??= page.undoLine;
+    // An undo since the first page may have taken back what that page was answered with, so this one
+    // no longer follows on from it: all of it is read again.
+    if (undoLine !== undefined && page.undoLine !== undefined && page.undoLine !== undoLine)
+      throw new JournalRevisionConflictError("undo-line", undoLine, page.undoLine);
     for (const { scope, message } of page.messages) {
       const { outcome } = await answer(scope, message);
       if (outcome === "rejected")
         throw new Error(`a place did not take message ${message.eventId}`);
     }
   } while (page.after !== undefined);
+  return undoLine;
 }

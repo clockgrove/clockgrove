@@ -15,7 +15,9 @@ const room: VisitCheck = ({ visit, request, locked, state, standing }) => {
   const { authorizedSpaceId: asked, command } = request;
   // Whom a removal takes out may have been known in any room, and who deletes a thing is judged by itself.
   if (locked.departing !== undefined || command.type === VISITOR_WITHDRAW) return undefined;
-  if (!state.place.first) {
+  // Whoever undoes or agrees stood here before the world went back (`takenBack`): it may not have them here
+  // yet, or have them dead.
+  if (!state.place.first && locked.takenBack === undefined) {
     const me = visitorKey(visitorOf(command.attribution));
     const here = (locked.live?.visitors ?? visitorsOf(state))
       .all()

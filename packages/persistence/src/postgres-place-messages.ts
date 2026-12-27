@@ -3,11 +3,20 @@ import type {
   RuntimeAuthorizationContext,
   WorldPartitionScope,
 } from "@clockgrove/application";
-import { isForOtherPlaces, PLACE_MESSAGE_EVENTS, refusedDeparture } from "@clockgrove/application";
+import {
+  type AnsweredOn,
+  CLOCK_POLICY_CHANGED,
+  isForOtherPlaces,
+  PLACE_MESSAGE_EVENTS,
+  refusedDeparture,
+  VISITOR_COMMONS,
+} from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
+
+const WORLD_INPUTS = new Set<string>([CLOCK_POLICY_CHANGED, "weather.changed"]);
 
 /** Decision: the world's inputs one read hands on; a place that missed more takes them page by page. */
 const WORLD_INPUTS_READ = 64;
@@ -20,14 +29,25 @@ export interface PlaceEvents {
   readonly events: readonly {
     readonly event: RecordedPlaceEvent;
     readonly departed?: RecordedPlaceEvent;
+    readonly line?: AnsweredOn;
   }[];
+  /** The line of a world that can go back. It is read with the first event, so whatever an undo changes
+   * between that and the last leaves an older line here, on which nothing is answered. */
+  readonly undoLine?: bigint;
   /** There are more inputs: the next read goes on after this one. */
   readonly after?: bigint;
 }
 
+/** A clock's change that an undo left on its way tells of the clock as that undo set it going again. */
 const COLUMNS = `event.event_id, event.command_id, event.event_type, event.world_id, event.timeline_id, event.space_id,
   event.partition_id, event.partition_sequence::text AS partition_sequence,
-  event.simulation_time::text AS simulation_time, event.payload,
+  event.simulation_time::text AS simulation_time,
+  CASE event.event_type WHEN 'ClockPolicyChanged' THEN coalesce((
+    SELECT jsonb_set(event.payload, '{clockPolicy}', undo.payload->'clockPolicy') FROM clockgrove.events AS undo
+     WHERE (undo.tenant_id, undo.timeline_id, undo.partition_id) = (event.tenant_id, event.timeline_id, event.partition_id)
+       AND undo.partition_sequence > event.partition_sequence
+       AND undo.event_type = 'ClockPolicyChanged' AND undo.payload->>'reason' = 'Undo'
+     ORDER BY undo.partition_sequence DESC LIMIT 1), event.payload) ELSE event.payload END AS payload,
   event.attribution->>'causalRootActionId' AS root_action`;
 
 function placeEvent(value: unknown): RecordedPlaceEvent {
@@ -70,7 +90,9 @@ export function readPlaceEvents(
     };
     await installAuthorization(client, authorization);
     const found = await client.query(
-      `SELECT ${COLUMNS} FROM clockgrove.event_dispatches AS dispatch
+      `SELECT ${COLUMNS}, (SELECT line.line::text FROM clockgrove.undo_lines AS line
+                WHERE (line.tenant_id, line.timeline_id) = (event.tenant_id, event.timeline_id)) AS undo_line
+         FROM clockgrove.event_dispatches AS dispatch
          JOIN clockgrove.events AS anchor USING (tenant_id, event_id)
          JOIN clockgrove.events AS event
            ON event.tenant_id = anchor.tenant_id AND event.command_id = anchor.command_id
@@ -91,8 +113,10 @@ export function readPlaceEvents(
     // A place's own speed and where play took its time are no other place's.
     const own = found.rows.map(placeEvent).filter(isForOtherPlaces);
     const crossings = own.filter(({ type }) => type.startsWith("place."));
-    const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent }[] = [];
-    const inputs = own.filter(({ type }) => !type.startsWith("place."));
+    const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent }[] = own
+      .filter(({ type }) => type === VISITOR_COMMONS)
+      .map((event) => ({ event }));
+    const inputs = own.filter((event) => WORLD_INPUTS.has(event.type));
     let next: bigint | undefined;
     if (inputs.length > 0) {
       const places = await client.query(
@@ -122,6 +146,7 @@ export function readPlaceEvents(
                      WHERE answer.tenant_id = $1 AND answer.timeline_id = $2
                        AND answer.partition_id = place.id
                        AND answer.event_type IN ('ClockPolicyChanged', 'weather.changed')
+                       AND answer.payload->>'reason' IS DISTINCT FROM 'Undo'
                        AND input.partition_id = $3
                      ORDER BY answer.partition_sequence DESC LIMIT 1) AS answered ON true))
             ORDER BY event.partition_sequence LIMIT ${WORLD_INPUTS_READ}`,
@@ -151,8 +176,45 @@ export function readPlaceEvents(
       );
       events.push({ event, departed: placeEvent(departure.rows[0]) });
     }
-    return events.length === 0
-      ? undefined
-      : { authorization, scope, events, ...(next !== undefined && { after: next }) };
+    if (events.length === 0) return undefined;
+    const undoLine = row.undo_line === null ? undefined : BigInt(text(row, "undo_line"));
+    const lines = undoLine && (await answersTakenBack(client, tenantId, events));
+    return {
+      authorization,
+      scope,
+      events: events.map((one) => ({
+        ...one,
+        ...(undoLine !== undefined && {
+          line: { undoLine, takenBack: (lines || undefined)?.get(one.event.eventId) ?? new Map() },
+        }),
+      })),
+      ...(undoLine !== undefined && { undoLine }),
+      ...(next !== undefined && { after: next }),
+    };
   });
+}
+
+/** How many answers to each event undos took back, by the space the place that gave them is named by. */
+async function answersTakenBack(
+  client: PostgreSqlClient,
+  tenantId: RuntimeAuthorizationContext["tenantId"],
+  events: PlaceEvents["events"],
+): Promise<ReadonlyMap<string, ReadonlyMap<string, number>>> {
+  const { rows } = await client.query(
+    `SELECT answer.causation_id, place.space_id, count(DISTINCT answer.command_id)::integer AS times
+       FROM clockgrove.journal_events AS answer
+       JOIN clockgrove.partition_states AS place USING (tenant_id, timeline_id, partition_id)
+       JOIN clockgrove.taken_back AS gone USING (tenant_id, timeline_id, partition_id)
+      WHERE answer.tenant_id = $1 AND answer.causation_id = ANY ($2::text[])
+        AND answer.partition_sequence > gone.after_sequence AND answer.partition_sequence <= gone.through_sequence
+      GROUP BY answer.causation_id, place.space_id`,
+    [tenantId, events.map(({ event }) => event.eventId)],
+  );
+  const counted = new Map<string, Map<string, number>>();
+  for (const value of rows) {
+    const row = record(value, "answers taken back");
+    const of = counted.get(text(row, "causation_id")) ?? new Map<string, number>();
+    counted.set(text(row, "causation_id"), of.set(text(row, "space_id"), Number(row.times)));
+  }
+  return counted;
 }

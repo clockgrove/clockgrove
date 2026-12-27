@@ -26,7 +26,6 @@ import { lifecycleChildId } from "@clockgrove/kernel";
 import {
   beginMediaDeletion,
   forgetBroughtMedia,
-  mayUndo,
   PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlKeptWorldStore,
@@ -352,30 +351,6 @@ it("keeps a player who has no membership of another place in the one they entere
     expect(await go("retire", chair, "object.retire")).toMatchObject(outside);
     expect(await go("north")).toMatchObject(done);
     expect(await go("up")).toMatchObject({ status: "refused", refusal: { code: "other-place" } });
-  });
-}, 60_000);
-
-it("refuses to take an act back in a private world of two places, changing nothing", async () => {
-  await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { authorization, sql, submit, target } = await visitorFixture(fixture, "places");
-    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
-      VALUES ('${target.tenantId}', '${target.worldId}', 'reader', false)`);
-    await submit("join");
-    await submit("hello", { text: "Hello." }, null, undefined, "visitor.say");
-    const kept = `SELECT json_agg(s), (SELECT json_agg(p) FROM clockgrove.undo_points p) FROM clockgrove.partition_states s`;
-    const before = await sql(kept);
-    const [got, may] = await withClient(fixture.environment, (client) =>
-      withClientTransaction(client, { authorization }, async () => {
-        // Another place is in the middle of a write: the refusal does not wait for it.
-        await client.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended(
-          'undo/${target.tenantId}/${target.timelineId}', 2172))`);
-        const undo = { action: { kind: "undo" } };
-        const { value } = await submit("u", undo, null, undefined, "visitor.commons");
-        return [value, await mayUndo(client, target, {} as never)];
-      }),
-    );
-    const refusal = { code: "many-places" };
-    expect([got, may, await sql(kept)]).toMatchObject([{ refusal }, false, before]);
   });
 }, 60_000);
 
@@ -813,6 +788,71 @@ it("turns a player back whose membership there is gone, though one elsewhere has
       jsonb_array_elements(value->1) field WHERE collection = 'visitor' AND field->>0 = 'spaceId'`);
     expect(JSON.parse(bodies)).toEqual([["string", room(1)]]);
     await act("mobility", { action: { kind: "drop", objectId: coin(0) } });
+    for (const [mismatches] of await played.replay(await played.records()))
+      expect(mismatches).toEqual([]);
+  });
+}, 60_000);
+
+it("takes a private world back from the place a player walked to, with who came there since", async () => {
+  const visitors = {
+    ...walking.visitors,
+    maximumPlayers: 2,
+    entities: [...walking.visitors.entities, { id: coin(2), name: "coin", description: "A coin." }],
+  };
+  await play({ ...walking, visitors }, async (played) => {
+    const { deliver, provisioned, scopeOf, sql, where } = played;
+    await using live = await liveRuntime(played);
+    const { tenantId, worldId } = scopeOf(room(0));
+    const me: string = provisioned.authorization.principalId;
+    await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
+        VALUES ('${tenantId}', '${worldId}', '${me}', false);
+      INSERT INTO clockgrove.tenant_principals VALUES ('${tenantId}', 'other')`);
+    for (const index of [0, 2]) {
+      await live.join(room(index), `me-${index}`, guest);
+      await live.join(room(index), `other-${index}`, guest, "other");
+    }
+    const act = async (who: string, index: number, key: string, type: string, fields: object) => {
+      const moves = ["mobility", "move"].includes(type);
+      const revision = moves ? await played.revisionOf(index) : undefined;
+      return live.submit(room(index), key, `visitor.${type}`, fields, revision, who);
+    };
+    for (const who of [me, "other"]) {
+      await done(act(who, 0, `${who}-join`, "join", {}));
+      await done(act(who, 0, `${who}-up`, "move", { exit: "on" }));
+    }
+    await done(act(me, 0, "me-out", "move", { exit: "on" }));
+    await deliver();
+    // The other player is on the way when the act is given that is taken back, and acts once there.
+    await done(act("other", 0, "other-out", "move", { exit: "on" }));
+    const pickup = { action: { kind: "pickup", objectId: coin(2) } };
+    await done(act(me, 2, "take", "mobility", pickup));
+    await deliver();
+    await done(act("other", 2, "hello", "say", { text: "Hello." }));
+    const undo = { action: { kind: "undo" } };
+    expect((await act(me, 2, "undo", "commons", undo)).value).toMatchObject({
+      refusal: { code: "agreement-needed", waiting: ["other-2-persona"] },
+    });
+    // They agree from where they stand, though the world it goes back to has them on the way.
+    const agree = { action: { kind: "undo-agree", undoId: "undo" } };
+    await done(act("other", 2, "yes", "commons", agree));
+    const standing = () =>
+      sql(`SELECT string_agg(regexp_replace(partition_id, '^.*:', ''), ' ' ORDER BY partition_id)
+        FROM clockgrove.partition_state_rows, jsonb_array_elements(value->1) field
+        WHERE collection = 'visitor' AND field->>0 = 'spaceId' AND field#>>'{1,0}' = 'string'`);
+    expect(await standing()).toBe(room(2));
+    await deliver();
+    expect(await standing()).toBe(`${room(2)} ${room(2)}`);
+    const arrivals = `SELECT count(*) FROM clockgrove.events WHERE payload->>'crossing' = 'arrives'`;
+    expect(await sql(arrivals)).toBe("2");
+    // The coin lies where it lay, to be taken again.
+    await done(act("other", 2, "take-too", "mobility", pickup));
+    await done(act("other", 2, "back", "move", { exit: "back" }));
+    await deliver();
+    expect((await where())[coin(2)]).toBe(room(0));
+    // An act cannot be taken back once its player has gone on to another place.
+    expect((await act("other", 0, "undo-there", "commons", undo)).value).toMatchObject({
+      refusal: { code: "other-place" },
+    });
     for (const [mismatches] of await played.replay(await played.records()))
       expect(mismatches).toEqual([]);
   });

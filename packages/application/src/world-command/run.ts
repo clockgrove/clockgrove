@@ -32,7 +32,7 @@ import {
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
-import { RefereePrepared, withBrought } from "../visitor/families.list.js";
+import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
@@ -63,6 +63,7 @@ import type {
   WorldCommandStep,
   WorldCommandValue,
 } from "./types.js";
+import { undoneElsewhere } from "./undone-elsewhere.js";
 import { visitorAnswer, withdrawGone } from "./visit.js";
 
 type InstalledPolicy = NonNullable<WorldCommandPorts["visitors"]>["policy"] | undefined;
@@ -107,6 +108,7 @@ export async function runWorldCommand(
       : undefined;
   const goes = behavior !== undefined && actsAmongPeople(command.type);
   const { placeMessage } = request;
+  const places = behavior?.policy?.places ?? [];
   const leaves =
     behavior?.policy?.places !== undefined &&
     (command.type === "character.go" ||
@@ -192,6 +194,9 @@ export async function runWorldCommand(
         : { status: "denied", reasonCode: authorityDecision.reasonCode },
     projectionDelta: null,
     ...(request.writing && { writing: request.writing }),
+    ...(places.length > 1 &&
+      undoActionOf(command.type, command.payload) && { everyPlace: true as const }),
+    ...(request.undoLine !== undefined && { undoLine: request.undoLine }),
     ...(request.byActor && { byActor: true }),
     ...(request.ruleFiringId && { ruleFiringId: request.ruleFiringId }),
     ...(request.authorizedSpaceId && { authorizedSpaceId: request.authorizedSpaceId }),
@@ -316,6 +321,8 @@ export async function runWorldCommand(
             );
         }
         const { place } = headOf(locked);
+        if (placeMessage?.kind === "undo")
+          throw new PlaceMessageRefusedError("undo: it is recorded with the undo itself");
         if (placeMessage?.kind === "clock")
           return settled(followClock(journalRequest, placeMessage, locked));
         // Removing someone already away changes only membership. Keep the caller's
@@ -475,9 +482,12 @@ export async function runWorldCommand(
             projectionDelta: null,
           };
         }
-        return folded.failure === undefined
-          ? append
-          : { ...append, learnedReadFailure: folded.failure };
+        const undone = undoneElsewhere(journalRequest, places, locked, append);
+        return {
+          ...append,
+          ...(undone && { elsewhere: undone }),
+          ...(folded.failure !== undefined && { learnedReadFailure: folded.failure }),
+        };
       }),
       learning,
       changesetId,

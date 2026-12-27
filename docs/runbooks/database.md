@@ -228,7 +228,7 @@ The adapter is `PostgreSqlDispatchStore`; `apps/runtime/test/dispatch-claims.pos
 
 ### World-reactions consumption and recovery
 
-Publication `status = delivered` means the Queue accepted the message. A non-null `event_dispatches.consumed_at` means a consumer verified and committed the batch, as the world's `system:world:<world_id>` principal (`consumed_principal_id`).
+Publication `status = delivered` means the Queue accepted the message. A non-null `event_dispatches.consumed_at` means a consumer verified and committed the batch, as the world's `system:world:<world_id>` principal (`consumed_principal_id`). Only an [undo](../protocols/undo.md) clears it again, for a message whose answer it took back.
 
 - `PostgreSqlDispatchStore.consumeWorldReaction` calls `consume_world_reaction` (`db/schema/07_actors.sql`). It checks the envelope against the committed events, which it counts without what visitors privately sensed or hold unseen (`visitor.hearing`, `visitor.sense`, `visitor.holding`), in whatever order those lie among the public ones. It records one disposition, and returns `duplicate` on redelivery or `invalid` for inconsistent input. Database errors propagate for transport retry.
 - `due_world_reaction_principals` lets scheduled reconciliation find due work after a lost hint. Autonomous claims and settles require the principal's world to match the dispatch's.

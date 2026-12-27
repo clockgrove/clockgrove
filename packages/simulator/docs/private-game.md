@@ -204,6 +204,14 @@ first search stopped. `routes.checked` gives the number of steps both searches t
 check always finishes on the cave, on the cave engine fixture and on the solver test’s nine-room graph.
 Orchard itself plays in a private living world. Its game is `orchard`.
 
+The private Lighthouse fixture uses `--game climb`. North wins one point in the gallery game.
+North then up wins two in the tower game. Taking the hammer first earns the tool point
+instead of the gallery point in the hammer game. The living walkthrough identifies player 1
+on each move because the checker also supports joint play. Guest moves use `go` and pickup
+uses `carry`. The world clock replaces turn counts, and `play_games` reports the ending
+and each player's score. With no referee, the three free-form attempts before the gallery
+move return `unavailable` from the living command instead of `referee-off` from the old engine.
+
 When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
 Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
 remain and take every action, recall (of a thing another holds, or one a visitor who left carried last), every gift of a carried thing to a visitor beside them,

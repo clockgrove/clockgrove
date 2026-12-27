@@ -5810,7 +5810,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
               after,
             ),
           );
-        await deliverPlaceMessages(read, async (scope, message) => {
+        const undoLine = await deliverPlaceMessages(read, async (scope, message) => {
           const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
           if (owner.answerPlace === undefined) throw new Error("place owner unavailable");
           return owner.answerPlace(scope, message);
@@ -5839,6 +5839,7 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
                     ),
                   ),
               ),
+              undoLine,
             ),
         );
         if (disposition === "invalid") throw new QueueMessageRefusedError("inconsistent");

@@ -106,9 +106,10 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import {
   afterWorldCommandCommit,
   installAuthorization,
+  withAtomicWorldCommands,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { holdLine, takeBack, talkTakenBack } from "./postgres-undo.js";
+import { holdLine, otherPlaces, takeBack, talkTakenBack } from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -426,12 +427,42 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     const undo = undoActionOf(command.type, command.payload) !== undefined;
     for (let lost = 0; ; lost += 1)
       try {
-        return await this.#execute(...act);
+        return await (act[0].everyPlace ? this.#everyPlace(...act) : this.#execute(...act));
       } catch (error) {
         const deadlocked = (error as { readonly code?: unknown } | null)?.code === "40P01";
         if (!undo || !deadlocked || lost === UNDO_RETRIES) throw error;
       }
   }
+
+  /** An undo and what every other place records of it, as one transaction. */
+  #everyPlace(
+    ...[request, ...rest]: Parameters<WorldCommandJournal["executeWorldCommand"]>
+  ): Promise<JournalExecuteResult> {
+    return withAtomicWorldCommands(this.client, request.authorization, async (scoped) => {
+      const { notifier, testHooks, timeouts, fence, clockPolicyVersion, ownerGeneration, metrics } =
+        this;
+      const caller = new PostgreSqlWorldCommandJournal(
+        scoped,
+        notifier,
+        testHooks,
+        timeouts,
+        fence,
+        clockPolicyVersion,
+        ownerGeneration,
+        metrics,
+      );
+      const result = await caller.#execute(request, ...rest);
+      for (const other of caller.#elsewhere) {
+        const journal = new PostgreSqlWorldCommandJournal(scoped, notifier, {}, timeouts);
+        const { events } = await journal.#execute(other.request, other.step);
+        if (events.length === 0) throw new Error("a place recorded nothing of an undo");
+      }
+      return result;
+    });
+  }
+
+  /** What other places have yet to record of the act this wrote. */
+  #elsewhere: NonNullable<WorldCommandAppend["elsewhere"]> = [];
 
   async #execute(
     request: JournalExecuteRequest,
@@ -682,7 +713,12 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         // not have them in it yet. One who is not here takes nothing back, and is refused as in any act.
         const asker =
           undo && caller && (await standsNow(this.client, key, opened.aggregate, caller));
-        const back = undo && left && asker && (await takeBack(this.client, undo, left));
+        const others = request.everyPlace ? await otherPlaces(this.client, place) : [];
+        const back =
+          undo &&
+          left &&
+          asker &&
+          (await takeBack(this.client, place, undo, { ...left, places: others, ...asker }));
         const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
@@ -960,12 +996,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                       }
                     : {}),
                 ...locked,
-                ...(back && {
-                  takenBack:
-                    back.aggregate && asker?.closures
-                      ? { ...back.takenBack, closures: asker.closures }
-                      : back.takenBack,
-                }),
+                ...(back && { takenBack: back.takenBack }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
                 ...(isVisitorCommand(request.command.type) && !standing.length
@@ -1108,6 +1139,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           ? await withVisitorEvidence(this.client, request.authorization, appendCommand)
           : await appendCommand();
         written = append;
+        this.#elsewhere = append.elsewhere ?? [];
         // The graph the committed events project, in this transaction, as the world's system
         // principal (issue 543); the caller's authorization is restored after it.
         if (append.outcome === "committed" && append.graph !== undefined) {

@@ -2746,6 +2746,8 @@ export class PostgreSqlCommandOwner {
     target: ClockAdvanceTarget,
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
+    /** The undo line every step must still find the world on. */
+    undoLine?: bigint,
   ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
@@ -2761,8 +2763,15 @@ export class PostgreSqlCommandOwner {
       let stop = false;
       try {
         const result = due
-          ? await this.dueWorkStep(current, scope, ownerGeneration, nextThrough(current))
-          : await this.dueWorkStep(current, scope, ownerGeneration, through, true);
+          ? await this.dueWorkStep(
+              current,
+              scope,
+              ownerGeneration,
+              nextThrough(current),
+              false,
+              undoLine,
+            )
+          : await this.dueWorkStep(current, scope, ownerGeneration, through, true, undoLine);
         commands.push(...result.commands);
         onStep?.(result.commands);
         stop = result.status === "refused" || result.status === "idle";
@@ -2915,6 +2924,7 @@ export class PostgreSqlCommandOwner {
     ownerGeneration: bigint | undefined,
     through: bigint,
     settle = false,
+    undoLine?: bigint,
   ) {
     const { authorization, policy } = owner;
     return advanceDueWork(
@@ -2929,6 +2939,7 @@ export class PostgreSqlCommandOwner {
         through,
         maxCommands: 1,
         settle,
+        ...(undoLine !== undefined && { undoLine }),
       },
       {
         journal: new PostgreSqlWorldCommandJournal(
@@ -3035,7 +3046,13 @@ export class PostgreSqlCommandOwner {
       if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
       const { authorization, policy, partitionId, streamId, routingEpoch } = owner;
       const reach = async (throughMs: bigint) => {
-        const { complete } = await this.advanceTo(scope, { throughMs }, ownerGeneration);
+        const { complete } = await this.advanceTo(
+          scope,
+          { throughMs },
+          ownerGeneration,
+          undefined,
+          message.undoLine,
+        );
         if (!complete) throw new WorldCatchingUpError();
       };
       // A clock stops, starts or turns here at the world time it did in the first place.

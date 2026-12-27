@@ -11,6 +11,7 @@ import {
   type PlaceEventData,
   type PlayerCrossing,
   placeOfSpace,
+  undoneFactOf,
 } from "@clockgrove/domain";
 import { canonicalBytes, type PlaceCrossing, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
@@ -22,15 +23,19 @@ import {
   isWorldClockControl,
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
-import { VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
 import { homeOf } from "../world-places.js";
 import { TRUSTED_COMMAND_ISSUED_AT, type WorldCommandRequest } from "./types.js";
 
 // What one place of a world records because of what another recorded
 // ([places](../../../../docs/protocols/places.md)).
 
-/** Events that another place answers. Of the clock's changes only the world's own are for others. */
+/**
+ * Events that another place answers. Of what players share only an undo is one, and of the clock's
+ * changes only the world's own are.
+ */
 export const PLACE_MESSAGE_EVENTS = Object.freeze([
+  VISITOR_COMMONS,
   "place.departed",
   "place.refused",
   CLOCK_POLICY_CHANGED,
@@ -52,13 +57,15 @@ export interface RecordedPlaceEvent {
 export const PLACE_CLOCK = "place.clock";
 
 /**
- * Whether an event of `PLACE_MESSAGE_EVENTS` is for others: of the clock's, only the world's are, and
- * what the first place hands on of them.
+ * Whether an event of `PLACE_MESSAGE_EVENTS` is for others: of what players share, only an undo; of the
+ * clock's, only the world's are, and what the first place hands on of them.
  */
 export const isForOtherPlaces = ({
   type,
   payload,
 }: Pick<RecordedPlaceEvent, "type" | "payload">): boolean => {
+  if (type === VISITOR_COMMONS)
+    return undoneFactOf((payload as { readonly fact?: unknown }).fact) !== undefined;
   if (type !== CLOCK_POLICY_CHANGED) return true;
   const { reason } = payload as { readonly reason: unknown };
   return reason === PLACE_CLOCK || isWorldClockControl(reason);
@@ -76,11 +83,17 @@ export type PlaceMessage = Readonly<{
   rootActionId: RecordedPlaceEvent["rootActionId"];
   /** The command that recorded the event answered. */
   commandId: CommandId;
+  /** The line of a world that can go back, as the event was read: it is answered on no other. */
+  undoLine?: bigint;
+  /** How many answers of this place to the event undos took back: the next is another command. */
+  takenBack?: number;
 }> &
   (
     | Readonly<{ kind: "arrive" | "return"; crossing: PlaceCrossing }>
     | Readonly<{ kind: "clock"; clockPolicy: TimelineClockPolicy }>
     | Readonly<{ kind: "weather"; rainIntensity: number }>
+    /** Recorded with the undo itself: its delivery finds the receipt, and wakes the place's owner to it. */
+    | Readonly<{ kind: "undo" }>
   );
 
 const kernelEventOf = <T>({ payload }: Pick<RecordedPlaceEvent, "payload">): T =>
@@ -101,15 +114,10 @@ export function crossingPlayer(
   return kernelEventOf<Recorded<"place.departed">>(event).payload.player;
 }
 
-/** The command, in the other place, that answers a crossing's event once it is delivered. */
-export function crossingAnswer(event: StoredEvent): CommandId | undefined {
-  const { eventId, type } = event;
-  if (type !== "place.departed" && type !== "place.refused") return undefined;
-  const { payload } = kernelEventOf<Recorded<"place.departed" | "place.refused">>(event);
-  return placeMessageCommandId({
-    eventId,
-    toPlaceId: "toPlaceId" in payload ? payload.toPlaceId : payload.fromPlaceId,
-  });
+/** Where a world that can go back stood as an event was read, and the answers to it taken back, by place. */
+export interface AnsweredOn {
+  readonly undoLine: bigint;
+  readonly takenBack: ReadonlyMap<string, number>;
 }
 
 /**
@@ -133,6 +141,7 @@ export function placeMessages(
   places: readonly PlaceDeclaration[],
   event: RecordedPlaceEvent,
   departed?: RecordedPlaceEvent,
+  line?: AnsweredOn,
 ): readonly PlaceMessage[] {
   const from = placeOfSpace({ places }, event.spaceId);
   const to = (place: PlaceDeclaration) => ({
@@ -142,6 +151,7 @@ export function placeMessages(
     at: event.simulationTime as SimTimeMs,
     rootActionId: event.rootActionId,
     commandId: event.commandId,
+    ...(line && { undoLine: line.undoLine, takenBack: line.takenBack.get(homeOf(place)) ?? 0 }),
   });
   const named = (placeId: string) => {
     const place = places.find((item) => item.placeId === placeId);
@@ -180,6 +190,10 @@ export function placeMessages(
       },
     ];
   }
+  if (event.type === VISITOR_COMMONS)
+    return places
+      .filter((place) => place !== from)
+      .map((place) => ({ ...to(place), kind: "undo" }) as const);
   const others = places.slice(1).map(to);
   const first = places[0];
   if (event.type === CLOCK_POLICY_CHANGED) {
@@ -210,13 +224,16 @@ const PLACE_MESSAGE_ID_PREFIX = `${TRUSTED_ID_PREFIX}place:`;
 export const answersAnotherPlace = (commandId: string): boolean =>
   commandId.startsWith(PLACE_MESSAGE_ID_PREFIX);
 
-/** `trusted:place:<digest>`: the one command with which a place answers one event of another. */
+/** `trusted:place:<digest>`: the one command with which a place answers one event of another, once more
+ * after each answer an undo took back. */
 export function placeMessageCommandId({
   eventId,
   toPlaceId,
-}: Pick<PlaceMessage, "eventId" | "toPlaceId">): CommandId {
+  takenBack = 0,
+}: Pick<PlaceMessage, "eventId" | "toPlaceId" | "takenBack">): CommandId {
+  const answered = [eventId, toPlaceId, ...(takenBack > 0 ? [takenBack] : [])];
   return decodeOpaqueId(
-    `${PLACE_MESSAGE_ID_PREFIX}${sha256Hex(canonicalBytes([eventId, toPlaceId]))}`,
+    `${PLACE_MESSAGE_ID_PREFIX}${sha256Hex(canonicalBytes(answered))}`,
     "CommandId",
   );
 }
@@ -238,10 +255,12 @@ export function placeMessageCommand(
       ? ["world.weather.set", { schemaVersion: 2, rainIntensity: message.rainIntensity }]
       : message.kind === "clock"
         ? [PLACE_CLOCK, { schemaVersion: 1, clockEventId: message.eventId }]
-        : [
-            `place.${message.kind}`,
-            { schemaVersion: 1, departureEventId: message.crossing.departureEventId },
-          ];
+        : message.kind === "undo"
+          ? ["place.undo", { schemaVersion: 1, undoneEventId: message.eventId }]
+          : [
+              `place.${message.kind}`,
+              { schemaVersion: 1, departureEventId: message.crossing.departureEventId },
+            ];
   return {
     schemaVersion: 1,
     commandId,
