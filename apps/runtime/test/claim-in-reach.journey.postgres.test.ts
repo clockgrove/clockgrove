@@ -27,7 +27,10 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
     (await run(who, "shared_carry", { act, thingId, ...(toId && { toId }) })).outcome;
   const done = { status: "committed" };
   const refused = (code: string, reason: string) => ({ status: "refused", code, reason });
-  const beyond = refused("target-unreachable", "Choose a thing within reach.");
+  const beyond = refused(
+    "target-unreachable",
+    "Choose a thing within reach that nobody else is holding.",
+  );
   expect((await run(away, "shared_go", { exit: "north" })).outcome).toMatchObject(done);
   expect(await own(away, desk)).toMatchObject(beyond);
   expect(await carry(a, desk)).toMatchObject({ status: "refused" });
@@ -42,9 +45,11 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   expect(absent.perceived.join(" ")).not.toContain("claims");
   expect(absent.owners).toBeUndefined();
   expect(await own(away, desk)).toMatchObject(beyond);
-  expect(await own(b, desk)).toMatchObject(refused("not-yours", "Desk belongs to another player."));
+  expect(await own(b, desk)).toMatchObject(
+    refused("not-yours", "The desk belongs to another player."),
+  );
   expect(await own(a, chest)).toMatchObject(
-    refused("policy-denied", "Chest is for everyone here, and stays so."),
+    refused("policy-denied", "The chest is for everyone here, and stays so."),
   );
 
   expect(await carry(a, hammer)).toMatchObject(done);
@@ -53,7 +58,7 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   expect(await carry(a, hammer, "give", b.personaId)).toMatchObject(done);
   expect(await carry(b, hammer, "drop")).toMatchObject(done);
   expect(await own(a, hammer)).toMatchObject(
-    refused("not-yours", "Hammer belongs to another player."),
+    refused("not-yours", "The hammer belongs to another player."),
   );
   expect((await run(b, "shared_look")).owners).toContainEqual(
     expect.objectContaining({ id: hammer, by: "gift", yours: true }),

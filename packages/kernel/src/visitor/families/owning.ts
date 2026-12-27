@@ -4,6 +4,7 @@ import {
   claimOn,
   claimTerm,
   type Holder,
+  hasCharacter,
   holderKey,
   isCharacter,
   MAX_ALLOWED,
@@ -64,7 +65,7 @@ export function decideVisitorOwning(
   const unseen = visitorTargetDenial(policy, state, spaceId, objectId, seen);
   if (unseen) return unseen;
   const thing = state.entities.find((entity) => entity.objectId === objectId);
-  if (thing === undefined || isCharacter(thing))
+  if (thing === undefined || hasCharacter(thing))
     return refuse("target-unreachable", "Choose a thing here.");
   if (action.kind === "own-claim") {
     const item = visitorItemById(policy, objectId);
@@ -80,7 +81,10 @@ export function decideVisitorOwning(
       (thing.containment?.containerId &&
         !visitorInView(policy, { state, possessions }, visitor, spaceId)?.has(objectId))
     )
-      return refuse("target-unreachable", "Choose a thing within reach.");
+      return refuse(
+        "target-unreachable",
+        "Choose a thing within reach that nobody else is holding.",
+      );
   }
   const me = { kind: "persona", personaId } as const;
   // Tending renews the personal claim without granting use of the side's property.
