@@ -1,6 +1,7 @@
 import { CLIENT_PRESENTS, ContractDecodeError, literal } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { readMediaSettings, renderTurn } from "../../media-desk.js";
+import { turnArt } from "../../turn-art.js";
 import { guestRadio, turnRadio } from "../../turn-radio.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
@@ -41,9 +42,16 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             name: "visitorTurn",
             scopeApart: true,
             ask: async (read, scope, context, { turnMedia, presents = "text" }) => {
-              const asked = literal(turnMedia, CLIENT_PRESENTS, "turnMedia");
+              const asked = literal(
+                turnMedia,
+                [...CLIENT_PRESENTS, "painting", "strip"] as const,
+                "turnMedia",
+              );
               if (asked === "text")
-                throw new ContractDecodeError("turnMedia", "expected pictures, sound or both");
+                throw new ContractDecodeError(
+                  "turnMedia",
+                  "expected pictures, sound, both, painting or strip",
+                );
               const shows = literal(presents, CLIENT_PRESENTS, "presents");
               const { mediaDesk } = server.bindings;
               const radio = guestRadio.get(request);
@@ -63,6 +71,19 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 return { answer: { version: 1, ...(await sound) }, ok: true };
               const turn = await read(scope, context);
               if (!turn.ok) return { answer: turn, ok: false };
+              if (asked === "painting" || asked === "strip") {
+                const content = await turnArt(
+                  desk,
+                  asked,
+                  shows === "pictures" || shows === "both",
+                  scope,
+                  context,
+                  grant,
+                  server.bindings.worldCommands!,
+                  turn.answer,
+                );
+                return { answer: { version: 1, content }, ok: true };
+              }
               const content = await renderTurn(
                 desk,
                 { pictures: asked !== "sound", sound: !sound && asked !== "pictures" },
