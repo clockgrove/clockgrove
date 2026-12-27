@@ -506,7 +506,6 @@ export function moveThing(
       : undefined;
   if (!moved.ok) {
     const felt = moved.code === "anchored" || moved.code === "too-much" ? lifted() : undefined;
-    if(accepting&&moved.code==="too-much")return refusedMovement({...moved,reason:"You cannot carry this gift. Check the weight and your free hands."});
     return refusedMovement(felt ? { ...moved, reason: `${moved.reason} ${felt.text}` } : moved);
   }
   if (
