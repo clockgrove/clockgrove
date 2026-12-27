@@ -1,6 +1,8 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: Living game points follow the listener and the doer, including repeated uses and drops. Packs reject absent subjects.
+import {decodeResource,encodeResource} from "@clockgrove/world-pack-sdk";
+import {type Json,sha256Hex} from "../../simulator/test/fixtures/lamp-hall.js";
 import {expect,it} from "vitest";
 import {hummingCaveSource} from "../../simulator/test/fixtures/humming-cave.js";
 import {editVisitorPolicy} from "../../simulator/test/fixtures/winnability.js";
@@ -12,7 +14,20 @@ const hut = "cave.hut";
 const strike = {is:"acted", act:"strike", thing:shelf};
 const point = (id:string,when:object)=>({id,when,worth:1});
 async function pack(extra:object[] = []) {
-  return editVisitorPolicy(await hummingCaveSource(), policy=>({
+  const source = await hummingCaveSource();
+  const type = "clockgrove.physics";
+  source.manifest.components.push({type, version:1});
+  for (const name of ["portable","shelf"]) {
+    const path = `archetypes/${name}.json`;
+    const definition = decodeResource(source.resources[path]!, path) as Json;
+    const movable = name === "portable";
+    definition.components[type] = {type,version:1,state:{
+      movable,mass: movable ? 500 : 30000, material: movable ? "steel" : "wood", breakable:false,shape:"box",
+    }};
+    source.resources[path] = encodeResource(definition);
+    source.manifest.archetypes.find((entry:Json)=>entry.path===path).sha256=await sha256Hex(source.resources[path]);
+  }
+  return editVisitorPolicy(source, policy=>({
     ...policy,
     entities:policy.entities.map(item=>item.id===lamp?{...item,toolUses:["strike"]}:item.id===shelf?
       {...item, targetUses:["strike"],visitorUses:["strike"],discoverBy:"touch"}:item),
@@ -56,7 +71,10 @@ it("scores only the listener or actor and wins with a subset of earned points", 
   expect(awards()).toEqual([["heard","felt","quiet","back"],["quiet","back"]]);
   const hit=()=>act("visitor.use",{use:"strike",toolId:lamp,targetId:"visitor-object-2"});
   await hit();
+  const target = () => world.state().entities.find(item=>item.objectId===shelf)!.useCondition;
+  const before = target();
   await hit();
+  expect(target()).toEqual(before);
   expect(awards()[0]).toEqual(["heard","felt","quiet","back","hit","again"]);
   expect(players().map(p=>p.score)).toEqual([7,2]);
   await act("visitor.mobility",{action:{kind:"drop",objectId:lamp}});
