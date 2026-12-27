@@ -41,12 +41,21 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
     const { personaId } = visitor;
     const isSelf = (one: Holder) => sameHolder(one, personaHolder(personaId));
     const lifts = openLifts(state);
-    const here = state.visitors?.find(
-      (body) =>
-        body.personaId === personaId && body.worldMembershipId === visitor.worldMembershipId,
-    )?.spaceId;
+    const visitors = visitorsOf(state);
+    const body = visitors.body({ ...visitor, principalId: authorization.principalId });
+    const here = body?.spaceId;
     const support = state.waySupport?.filter((one) => one.spaceId === here) ?? [];
-    const ways = policy.spaces.find((room) => room.id === here)?.exits ?? [];
+    const room = policy.spaces.find((room) => room.id === here);
+    const ways =
+      room?.exits.filter((exit) => {
+        if (!here || !(exit.way?.high || exit.way?.steady)) return false;
+        const senses = sensesOf(visitors, body);
+        return (
+          exit.lit ||
+          !visitorDark(policy, here, state, senses) ||
+          remembersVisitorExit(policy, { personaId, senses }, room, exit)
+        );
+      }) ?? [];
     const held = support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
     return [
       ...(ways.some((e) => e.way?.high) ? actsOf("leg-up") : []),
