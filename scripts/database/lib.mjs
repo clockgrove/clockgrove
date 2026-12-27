@@ -131,6 +131,21 @@ export async function withDisposableDatabase(
   }, deadlineMs);
 }
 
+/** A saved local world always owns its server, even when launched by a database test.
+ * @param {{directory:string, password:string, resume:boolean}} save
+ */
+export function withSavedDatabase(save) {
+  return async (operation, { deadlineMs }) =>
+    withSubprocessDeadline(async () => {
+      const cluster = await startPostgresCluster({ save });
+      try {
+        return await operation(cluster.fixture("clockgrove"));
+      } finally {
+        await cluster.stop();
+      }
+    }, deadlineMs);
+}
+
 /** The environment variable through which a Vitest run's workers find its shared database server. */
 export const sharedServerVariable = "CLOCKGROVE_TEST_DATABASE_SERVER";
 /** The comment the shared server sets on a fresh copy of its migrated baseline; see `applyMigrations`. */

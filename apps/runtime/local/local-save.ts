@@ -3,9 +3,7 @@ import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-// @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { startPostgresCluster } from "../../../scripts/database/lib.mjs";
-import type { LocalDatabaseFixture, LocalWorldOptions } from "./world.js";
+import type { LocalWorldOptions } from "./world.js";
 
 /** The CLI alone opts in. The lookup key stays fixed when the author edits the pack. */
 export async function openLocalSave(pack: string, contentHash: string, options: LocalWorldOptions) {
@@ -68,16 +66,7 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
       mcp: encoded(keys.mcp),
       signing: String(keys.signing),
       webhook: String(keys.webhook),
-      async withDatabase(run: (fixture: LocalDatabaseFixture) => Promise<void>) {
-        const cluster = await startPostgresCluster({
-          save: { directory: root, password: keys.password, resume },
-        });
-        try {
-          await run(cluster.fixture("clockgrove"));
-        } finally {
-          await cluster.stop();
-        }
-      },
+      database: { directory: root, password: String(keys.password), resume },
       async publish() {
         if (published) return;
         const pending = manifest + ".pending";

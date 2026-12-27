@@ -4,7 +4,7 @@
 // test-reason: Crosses CLI process lifetimes, real Worker guest credentials and PostgreSQL crash recovery.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -86,8 +86,7 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   expect(recap.time.moves).toBe("play");
   expect(await first.stop()).toBe(0);
 
-  const manifest = join(pack, "manifest.json");
-  const original = await readFile(manifest, "utf8");
+  const original = structuredClone(source);
   source.manifest.version = "9.0.0";
   await writePack(pack, await editVisitorPolicy(source, (policy) => policy));
   await expect(launch()).rejects.toThrow("Pack changed");
@@ -95,7 +94,7 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   expect(fresh.saveDirectory).toBeUndefined();
   expect((await fresh.play("play_start")).look.place.id).toBe("cave.hut");
   expect(await fresh.stop()).toBe(0);
-  await writeFile(manifest, original);
+  await writePack(pack, original);
   const second = await launch();
   expect(second.saveDirectory).toBe(directory);
   expect(await second.play("play_recap", { token })).toEqual(recap);

@@ -34,7 +34,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import {
@@ -524,9 +524,12 @@ export async function runLocalWorld(
         : {}),
     };
     const provided = options.database;
+    const saved = save?.database;
     const withDatabase = provided
       ? (run: (fixture: LocalDatabaseFixture) => Promise<void>) => run(provided.fixture)
-      : (save?.withDatabase ?? withDisposableDatabase);
+      : saved
+        ? withSavedDatabase(saved)
+        : withDisposableDatabase;
     await withDatabase(
       async (fixture: LocalDatabaseFixture) => {
         if (!provided) await applyMigrations(fixture.tools, fixture.environment);
