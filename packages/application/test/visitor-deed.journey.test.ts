@@ -719,7 +719,9 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
   ]);
   // An unclear sight tells what was done, not to what, nor what went along inside.
   expect(told(lit.known.smith!)).toEqual(
-    told(lit.known.keeper!).slice(0, -1).map(([first]) => [first!.split(" ")[0]]),
+    told(lit.known.keeper!)
+      .slice(0, -1)
+      .map(([first]) => [first!.split(" ")[0]]),
   );
   expect(lit.known.porter).toEqual([]);
   // The departure adds an episode, but only deeds change beliefs.

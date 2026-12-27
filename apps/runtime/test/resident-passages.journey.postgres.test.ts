@@ -59,6 +59,7 @@ it("remembers the local way and only the name seen before departure", async ({
           payload: { schemaVersion: 1, ...fields },
         });
         expect(result.status, JSON.stringify(result.body)).toBe(200);
+        expect(JSON.stringify(result.body)).not.toContain("arrivalWay");
       };
       const scene = async (path: string, fields: Record<string, string> = {}) => {
         const result = await owner.request(
