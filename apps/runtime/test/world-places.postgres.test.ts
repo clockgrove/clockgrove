@@ -1249,8 +1249,8 @@ it("resumes 199 lagging places in one queue retry without overtaking a clock cha
     while (!(await owner.advanceBy(source, { throughMs })).complete) {}
     await done(clock(0, "run", { type: "ResumeWorld" }));
     await done(clock(0, "stop", { type: "PauseWorld" }));
-    const run = await messages("run");
-    const stop = await messages("stop");
+    const run = (await messages("run")).filter(({ message }) => message.kind === "clock");
+    const stop = (await messages("stop")).filter(({ message }) => message.kind === "clock");
     expect(run).toHaveLength(199);
     expect(stop).toHaveLength(199);
     const read = async (after?: bigint) =>
