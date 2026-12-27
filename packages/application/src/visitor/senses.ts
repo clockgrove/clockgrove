@@ -225,7 +225,12 @@ function settle(input: Settlement | PhysicalSettlement) {
       { before, after, ...residentListeners(input, after, resident) },
     )) {
       const { exit, distanceM } =
-        standingSoundHeard(policy, hearing.soundId, hearing.spaceId, hearing.kind === "sound-stopped" ? before : after) ?? {};
+        standingSoundHeard(
+          policy,
+          hearing.soundId,
+          hearing.spaceId,
+          hearing.kind === "sound-stopped" ? before : after,
+        ) ?? {};
       append(VISITOR_HEARING, {
         ...hearing,
         ...recipients.get(hearing.personaId)!,

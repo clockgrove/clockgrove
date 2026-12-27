@@ -82,9 +82,10 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     );
     return recordFact(act, decision, {
       perceive: element.kind === "hold",
-      ...(decision.ok && act.policy.standingSounds?.length && {
-        settlement: { ...settling(act), action: { kind: "use", after: decision.state } },
-      }),
+      ...(decision.ok &&
+        act.policy.standingSounds?.length && {
+          settlement: { ...settling(act), action: { kind: "use", after: decision.state } },
+        }),
     });
   },
   recover(event) {

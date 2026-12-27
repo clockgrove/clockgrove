@@ -499,7 +499,10 @@ export function thingsOf(
   const lookup = (objectId: string) => version.item("thing", objectId) as ReturnType<ThingLookup>;
   // Fastenings live in the header. Reading them needs no entity scan or state assembly.
   const { fastenings, elements } = version.current?.() ?? {};
-  return Object.assign(lookup, { ...(fastenings && { fastenings }), ...(elements && { elements }) });
+  return Object.assign(lookup, {
+    ...(fastenings && { fastenings }),
+    ...(elements && { elements }),
+  });
 }
 
 /** The items of one collection in a state, by key. Walks the collection. */

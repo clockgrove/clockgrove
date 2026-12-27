@@ -41,7 +41,12 @@ function source(sound: StandingSound, things?: WorldState | ThingLookup) {
       ? things(entityId)
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
-  if (entity?.useCondition?.broken || entity?.useCondition?.consumed || entity?.damage?.step === "broken") return undefined;
+  if (
+    entity?.useCondition?.broken ||
+    entity?.useCondition?.consumed ||
+    entity?.damage?.step === "broken"
+  )
+    return undefined;
   return entity?.spaceId;
 }
 
@@ -200,8 +205,12 @@ export function standingSoundChanges(
         if (!range || !from) continue;
         for (const [room, route] of range) {
           if (other?.has(room)) continue;
-          states.reached(room, stopped, () => heardAs(rooms, sound, from, room, route.ways),
-            stopped ? sound.stopped : sound.returned);
+          states.reached(
+            room,
+            stopped,
+            () => heardAs(rooms, sound, from, room, route.ways),
+            stopped ? sound.stopped : sound.returned,
+          );
         }
       }
     }
@@ -211,7 +220,10 @@ export function standingSoundChanges(
       if (stopped === !!entered?.has(spaceId)) continue;
       changes.push({
         kind: stopped ? "sound-stopped" : "sound-returned",
-        soundId: sound.id, personaId, spaceId, commandId,
+        soundId: sound.id,
+        personaId,
+        spaceId,
+        commandId,
         text: stopped ? sound.stopped : sound.returned,
       });
     }

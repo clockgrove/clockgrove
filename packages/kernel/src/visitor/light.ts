@@ -24,7 +24,11 @@ export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSe
       const entity = state(id);
       // Physical settlement shares the pre-act flame ids across both versions.
       // A process can spend the last fuel without moving the light.
-      return entity && (entity.burning || state.elements?.things[id]?.heat === "burning") && exposed(entity) ? [entity.spaceId] : [];
+      return entity &&
+        (entity.burning || state.elements?.things[id]?.heat === "burning") &&
+        exposed(entity)
+        ? [entity.spaceId]
+        : [];
     });
   }
   const burning = new Set<string>();
