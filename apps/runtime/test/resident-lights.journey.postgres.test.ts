@@ -122,7 +122,10 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       await move("removeFromContainer");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId } });
       await act("south", "visitor.move", { exit: "south" });
+      expect((await fault(true)).status).toBe(200);
       await act("physical", "containment.put", { objectId, containerId });
+      expect((await fault(false)).status).toBe(200);
+      await act("after", "visitor.sense", { action: { kind: "listen" } });
       expect(await seen()).toEqual([
         ...pair("dark", "put out"),
         ...pair("bright", "light"),
@@ -140,7 +143,7 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
         text: "Who changed the light?",
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
-      expect((reply.body as TalkReceipt).reply.text).toContain("I saw someone cover beacon.hammer");
+      expect((reply.body as TalkReceipt).reply.text).toContain("I saw beacon.hammer being covered");
       for (const action of ["light", "put out", "cover"])
         expect((reply.body as TalkReceipt).reply.text).toContain(
           `I saw visitor persona-runtime ${action} beacon.hammer`,

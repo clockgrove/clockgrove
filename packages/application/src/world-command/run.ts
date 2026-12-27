@@ -152,7 +152,7 @@ export async function runWorldCommand(
     timedMap ||
     settles ||
     placementPolicy?.standingSounds?.length ||
-    command.type === "containment.put"
+    (placementPolicy && command.type === "containment.put")
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =

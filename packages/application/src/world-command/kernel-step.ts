@@ -457,7 +457,7 @@ export function runKernel(
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   // Without standing sounds the command has no listener roster or locked sense list.
   const placed =
-    command.type === "containment.put"
+    placementPolicy && command.type === "containment.put"
       ? thingsOf(basis)((command.payload as { objectId: string }).objectId)
       : undefined;
   const beforePlacement =

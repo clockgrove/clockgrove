@@ -226,9 +226,8 @@ from the journal rebuilds it.
 
 ### The search projection
 
-The same pass writes one `clockgrove.cognitive_search` row for each version-2 `BeliefRevised` and
-`EpisodeRecorded` it inserts, class `private_cognition`, scoped by tenant, world, timeline
-and actor. It holds:
+Each version-2 belief revision or episode adds a private cognition row to
+`clockgrove.cognitive_search`, scoped by tenant, world, timeline and actor.
 
 - the source kind (`belief` or `episode`) and its ID;
 - the revision (1 for an episode), event ID, epistemic label and actor sequence;
@@ -238,13 +237,11 @@ and actor. It holds:
 `clockgrove.cognitive_search_text` renders the text from the payload alone:
 
 - belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`; one about a deed says who did what (`deedWords`);
-- episode: `episode <source event type> <participants> in <space>`. A witnessed
-  light change adds `light` after `visitor.sense` so the resident can find it by subject.
-  Its full sight perception records `lightAction`, the target and any identified actor.
+- episode: `episode <source event type> <participants> in <space>`. Witnessed lights
+  use `visitor.sense light`. Full sight records `lightAction`, target and any identified actor.
 
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
-`system:world:<world>`; the pass and any rebuild insert from it. The writer policy admits a row only
-beside the event it indexes, in the same transaction, with exactly that event's fields. No row is
+`system:world:<world>`; the pass and any rebuild insert from it. Writers must match the indexed event's transaction and fields. No row is
 updated; [deleting media](media-desk.md#deleting-it) removes its rows.
 
 Readers need `private_cognition` or participation in a session addressing the actor.

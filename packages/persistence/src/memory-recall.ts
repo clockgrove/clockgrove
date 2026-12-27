@@ -79,9 +79,9 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     const actor = text(seen?.actorId);
     const target = text(seen?.targetId);
     const action = text(seen?.lightAction);
-    return action && target
-      ? `${indexed}. I saw ${actor ? "visitor " + actor : "someone"} ${action} ${target}`
-      : indexed;
+    if (!target || !action) return indexed;
+    if (actor) return `${indexed}. I saw visitor ${actor} ${action} ${target}`;
+    return action === "cover" ? `${indexed}. I saw ${target} being covered` : indexed;
   }
   if (type === "visitor.hearing") {
     const line = text(object(object(recall.perception)?.perceived)?.standingSound);
