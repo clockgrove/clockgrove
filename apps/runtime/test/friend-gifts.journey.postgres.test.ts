@@ -28,4 +28,12 @@ it("Identifies recipients, divided gifts and things taken from containers",{time
  await act({kind:"amount-give",objectId,quantity:3,to:b.personaId});
  expect(await seen()).toEqual(expect.arrayContaining([`${who} takes Hammer from Chest.`,`${who} gives Hammer to Keeper.`,`${who} gives a few logs to ${name(b)}.`]));
 
+ const received=(await call("shared_look",{token:b.token})).value.look.inventory[0];
+ for(let i=0;i<4;i++){
+ const {value}=await call("play_act",{token:a.token,action:{kind:"amount-divide",objectId,quantity:2}});
+ const part=value.look.inventory.find((id:string)=>id!==objectId);
+ await act({kind:"put",objectId:part,containerId:chest});
+ }
+ const {value}=await call("play_act",{token:b.token,action:{kind:"put",objectId:received,containerId:chest}});
+ expect(value.outcome).toMatchObject({status:"refused",code:"full",reason:expect.stringContaining(who+" puts a few logs in Chest.")});
 });

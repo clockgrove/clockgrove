@@ -39,7 +39,7 @@ it("Explains refusals with witnessed changes to things, containers and exits",{t
  await act({kind:"unfasten",target:chest});
  await act({kind:"bar",objectId,targetId:chest});
  await refused(put,"bars Chest with Chair.");
- await act({kind:"carry",act:"pickup",thingId:objectId}); await act({kind:"carry",act:"drop",thingId:objectId});
+ await act({kind:"carry",act:"pickup",thingId:objectId}); await act({kind:"brace",objectId,exit:"north"});
  await refused({kind:"go",exit:"north"},"braces the way north with Chair.");
 
 });
