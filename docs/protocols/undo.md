@@ -147,7 +147,10 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 **Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. [News](world-news.md) counts once a post of it succeeded; any other loses the
+`pilot_world_budgets`. Client reports of calls already made (`living_reports`) and their optional words
+(`living_report_words`) also stay.
+
+[News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
