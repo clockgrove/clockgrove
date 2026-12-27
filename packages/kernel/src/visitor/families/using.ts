@@ -2,7 +2,25 @@ import type { EventId } from "@clockgrove/contracts";
 import { mediaInHand } from "../brought-held.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
+import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
+import type { MobilityState } from "../possessions.js";
+import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
+import { visitorWitnesses } from "../witnesses.js";
+
+/** A bare-handed shove leaves only a deed. The resident must still be within reach. */
+export function decideVisitorShove(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Here,
+  characterId: string,
+) {
+  const found = resolveVisitorTarget(policy, current, visitor, characterId);
+  if (!found.ok) return found;
+  const { spaceId } = visitor;
+  if (!visitorWitnesses(current.state, spaceId).arrivals.includes(found.objectId)) return unknown;
+  return { ok: true, transition: { spaceId, targetId: found.objectId, use: "shove" } } as const;
+}
 
 export function decideVisitorUse(...args: Parameters<typeof visitorUseLimit>) {
   const [policy, current, visitor] = args;
@@ -56,5 +74,5 @@ declare module "../family.js" {
 
 export const usingFamily: VisitorFamily<"using"> = {
   id: "using",
-  lengths: { tear: 10_000, use: 60_000 },
+  lengths: { shove: 0, tear: 10_000, use: 60_000 },
 };

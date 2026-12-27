@@ -40,8 +40,8 @@ export type TendingUse = (typeof TENDING_USES)[number];
 /** A recorded use's effects: on its target, and on the thing used when that was used up. */
 export interface RecordedUse {
   readonly spaceId: SpaceId;
-  /** `tear` is done with the visitor's own hands, so it names no `toolId`. */
-  readonly use?: ObjectUse | TendingUse | "tear";
+  /** `tear` and `shove` are done with the visitor's own hands, so it names no `toolId`. */
+  readonly use?: ObjectUse | TendingUse | "tear" | "shove";
   readonly toolId?: ObjectId;
   readonly targetId: ObjectId;
   /** The target's condition after it; absent when nothing marks it any more. */
@@ -113,6 +113,7 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
     throw new Error("Missing visitor use target in recorded space.");
+  if (transition.use === "shove") return state;
   const entities = [...state.entities];
   const taken = (thing: WorldEntity, { kind, quantity }: AmountLoss): WorldEntity => {
     if (thing.resource?.kind !== kind || thing.resource.quantity < quantity)

@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
+  decideVisitorShove,
   decideVisitorUse,
   type RecordedUse,
   replayVisitorUse,
@@ -20,6 +21,8 @@ import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
+export const VISITOR_SHOVE = "visitor.shove";
+
 /** Tears up or breaks a photo, recording or film in hand: recorded as a use, `tear`, that no tool made. */
 export const VISITOR_TEAR = "visitor.tear";
 
@@ -28,6 +31,7 @@ type ObjectUse = Parameters<typeof decideVisitorUse>[3];
 declare module "../family.js" {
   interface VisitorFamilies {
     using:
+      | { readonly shove: ObjectId }
       | { readonly objectUse: ObjectUse; readonly confirmCommandId?: string }
       | { readonly tear: { readonly target: string }; readonly confirmCommandId?: string };
   }
@@ -62,7 +66,10 @@ function recordUse(
   after: WorldState,
   facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
 ): WorldCommandAppend {
-  const result = afterSupportChange(act, after);
+  const result =
+    facts.use === "shove"
+      ? ({ ok: true, state: after, notices: [] } as const)
+      : afterSupportChange(act, after);
   if (!result.ok) return refused(result);
   const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
   const deed = deedOfUse({ ...act, after: next }, facts);
@@ -104,10 +111,14 @@ function tear(act: VisitorAct, target: string, confirmCommandId?: string): World
 
 export const usingFamily: VisitorFamily<"using"> = {
   id: "using",
-  commands: [VISITOR_USE, VISITOR_TEAR],
+  commands: [VISITOR_SHOVE, VISITOR_USE, VISITOR_TEAR],
   events: [VISITOR_USE],
   perceived: true,
   decode({ type, payload }) {
+    if (type === VISITOR_SHOVE)
+      return holdsOnly(payload, "characterId")
+        ? joined({ shove: decodeOpaqueId(payload.characterId, "ObjectId") })
+        : undefined;
     if (type === VISITOR_TEAR) {
       const { target, confirmCommandId: _, ...rest } = payload;
       return holdsOnly({ ...rest, target }, "target") && validSpeechText(target)
@@ -131,6 +142,15 @@ export const usingFamily: VisitorFamily<"using"> = {
     return joined({ objectUse, ...confirmation });
   },
   offers: ({ act, things }) => [
+    ...things.flatMap(({ id, name, entity }) =>
+      entity.conversationMode && decideVisitorShove(act.policy, act.current, act, id).ok
+        ? [
+            offer({ kind: "shove", characterId: id }, `shove ${name}`, VISITOR_SHOVE, {
+              characterId: id,
+            }),
+          ]
+        : [],
+    ),
     ...things.flatMap((tool) =>
       (tool.item.toolUses ?? []).flatMap((use) =>
         things.flatMap((target) =>
@@ -158,6 +178,10 @@ export const usingFamily: VisitorFamily<"using"> = {
   ],
   reads: ({ payload }, { world }) => (world.structure ? undefined : { named: textsIn(payload) }),
   run(act, decided) {
+    if ("shove" in decided) {
+      const result = decideVisitorShove(act.policy, act.current, act, decided.shove);
+      return result.ok ? recordUse(act, act.state, result.transition) : refused(result);
+    }
     if ("tear" in decided) return tear(act, decided.tear.target, decided.confirmCommandId);
     const { objectUse, confirmCommandId } = decided;
     const { policy, current } = act;
