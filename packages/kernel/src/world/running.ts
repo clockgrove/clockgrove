@@ -2243,6 +2243,7 @@ export function runWorld(
     if (run === undefined || shelterChanged) run = buildRun();
     shelterChanged = false;
     let engine = run;
+    let drained: EnvironmentRun | undefined;
     while (true) {
       if (tradesEnd() && !fireTrades(current().simulationTime)) {
         complete = false;
@@ -2327,11 +2328,18 @@ export function runWorld(
           ? dwellBarrier
           : (barrier ?? target);
       armedDue = undefined;
-      let drain = engine.drain(
-        processQueue(),
-        limit,
-        Math.max(1, payload.maxEvents - context.eventCount()),
-      );
+      const queue = processQueue();
+      const first = queue[0];
+      // After a full drain the systems already stand at this instant. For
+      // simultaneous decisions the world owns the sorted tail, so dispatch
+      // only the head instead of hashing a continuation we never consume.
+      let drain =
+        drained === engine &&
+        first?.dueAt === cursor &&
+        cursor <= limit &&
+        !queue.some((item) => item.supersedes !== undefined)
+          ? { time: cursor, groups: [], dispatched: dispatchWorldDecision(first), commit() {} }
+          : engine.drain(queue, limit, Math.max(1, payload.maxEvents - context.eventCount()));
       let pulled = true;
       while (pulled) {
         pulled = false;
@@ -2440,6 +2448,7 @@ export function runWorld(
         continue;
       }
       drain.commit();
+      drained = engine;
       if (drain.time > cursor) cursor = drain.time;
       const item =
         drain.dispatched === undefined

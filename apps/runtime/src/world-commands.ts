@@ -2738,7 +2738,7 @@ export class PostgreSqlCommandOwner {
    * never changes the policy. When the time or step budget runs out, resume
    * with the same absolute target until `complete` is true.
    * It moves this one space's partition only. `onStep` gets each committed step's results as it
-   * commits, as the alarm's activation hands each step to the scene fanout.
+   * finishes refreshing the clock, before any further step starts.
    */
   async advanceBy(
     scope: RuntimeScope,
@@ -2775,6 +2775,7 @@ export class PostgreSqlCommandOwner {
         current.continuation || (current.nextDueAt !== null && current.nextDueAt <= through);
       if (!due && current.simulationTime >= through) break;
       let stop = false;
+      let committed: readonly WorldCommandResult[] | undefined;
       try {
         const result = due
           ? await this.dueWorkStep(
@@ -2787,7 +2788,7 @@ export class PostgreSqlCommandOwner {
             )
           : await this.dueWorkStep(current, scope, ownerGeneration, through, true, undoLine);
         commands.push(...result.commands);
-        onStep?.(result.commands);
+        committed = result.commands;
         stop = result.status === "refused" || result.status === "idle";
       } catch (error) {
         if (
@@ -2799,9 +2800,15 @@ export class PostgreSqlCommandOwner {
           throw error;
         this.retried(scope);
       }
-      const next = await this.reader.clockOwner(scope, ownerGeneration);
-      if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-      owner = next;
+      try {
+        const next = await this.reader.clockOwner(scope, ownerGeneration);
+        if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+        owner = next;
+      } finally {
+        // The refresh is part of the timed step. Even a failed refresh cannot
+        // undo the commit or suppress its local fanout.
+        if (committed) onStep?.(committed);
+      }
       budget.slowestMs = Math.max(budget.slowestMs, performance.now() - started);
       if (stop) break;
     }
