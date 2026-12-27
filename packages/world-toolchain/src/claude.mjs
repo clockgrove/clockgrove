@@ -133,29 +133,7 @@ export async function playClaude({
         reported.push(event.error);
       if (event?.type === "assistant" && typeof event.message?.model === "string")
         model = event.message.model;
-      if (!Array.isArray(event?.message?.content)) continue;
-      for (const block of event.message.content) {
-        if (
-          event.type === "assistant" &&
-          block?.type === "tool_use" &&
-          tools.includes(block.name)
-        ) {
-          calls.set(block.id, {
-            name: block.name.slice(prefix.length),
-            input: block.input,
-            answer: null,
-            error: false,
-          });
-        }
-        if (event.type === "user" && block?.type === "tool_result") {
-          const call = calls.get(block.tool_use_id);
-          if (call) {
-            if (nextCall) call.order = nextCall();
-            call.answer = readAnswer(block.content);
-            call.error = block.is_error === true || call.answer?.ok === false;
-          }
-        }
-      }
+      collect(calls, event, tools, nextCall);
     }
     const ending = await finished;
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
@@ -306,4 +284,36 @@ function redact(record, tokens, scrub) {
     return JSON.stringify(scrub(text));
   });
   return JSON.parse(cleaned);
+}
+
+/** @param {Map<string,any>} calls @param {any} event @param {string[]} tools @param {(()=>number)|undefined} nextCall */
+function collect(calls, event, tools, nextCall) {
+  if (!Array.isArray(event?.message?.content)) return;
+  for (const block of event.message.content) {
+    if (event.type === "assistant" && block?.type === "tool_use" && tools.includes(block.name)) {
+      calls.set(block.id, {
+        name: block.name.slice(prefix.length),
+        input: block.input,
+        answer: null,
+        error: false,
+      });
+    }
+    if (event.type === "user" && block?.type === "tool_result") {
+      const call = calls.get(block.tool_use_id);
+      if (call) {
+        if (nextCall) call.order = nextCall();
+        call.answer = readAnswer(block.content);
+        call.error = block.is_error === true || call.answer?.ok === false;
+      }
+    }
+  }
+}
+
+/** Read the same tool pairs the recorder counted, from a player's redacted transcript.
+ * @param {string} text @param {string[]} names */
+export function recordedCalls(text, names) {
+  const calls = new Map();
+  const tools = names.map((name) => prefix + name);
+  for (const line of text.split("\n")) collect(calls, parse(line), tools, undefined);
+  return [...calls.values()];
 }

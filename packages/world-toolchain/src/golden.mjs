@@ -1,7 +1,8 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { sharedCalls } from "./group-playtest.mjs";
 import { bind, livingSteps, remember, visitorOf } from "./living-record.mjs";
 import { openWorld, WorldStartError } from "./playtest.mjs";
 
@@ -214,6 +215,8 @@ export async function saveGolden(args) {
   let record;
   try {
     record = JSON.parse(await readFile(file, "utf8"));
+    if (record?.mode === "shared" && record.won === true)
+      record.calls = await sharedCalls(dirname(file), record);
   } catch {
     console.error(`Could not read the playtest record ${file}.`);
     return 1;
@@ -377,6 +380,7 @@ async function play(client, steps, route) {
   const count = route?.players ?? Math.max(1, ...steps.map((step) => step.seated ?? 1));
   /** @type {ReturnType<typeof visitorOf>[]} */
   const visitors = [];
+  /** @type {string|undefined} */
   let invitation;
   let ending;
   for (const [index, step] of steps.entries()) {

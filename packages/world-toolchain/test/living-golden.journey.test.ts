@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 55
 // test-claim: A two-player living win replays private-word-free acts through MCP and winnability, and identifies changed state.
 // test-reason: Installed CLI starts a real Worker and PostgreSQL for each replay.
 import { execFile, execFileSync } from "node:child_process";
@@ -37,9 +37,13 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     ...[2, 1].map((player) => ({
       name: "play_join",
       player,
-      answer: { look: hut, token: "private-" + player },
+      answer: {
+        look: { ...hut, people: player === 1 ? [{ id: "private-person-2", name: "guest" }] : [] },
+        personaId: "private-person-" + player,
+        token: "private-" + player,
+      },
     })),
-    act(2, { kind: "say", text: "private-speech" }, hut),
+    act(1, { kind: "whisper", personId: "private-person-2", text: "private-speech" }, hut),
     act(1, { kind: "examine", target: "cave.key" }, hut),
     act(2, { kind: "go", exit: "mouth" }, mouth),
     act(
@@ -66,12 +70,45 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
       },
     },
   ];
+  const streams = [[], []] as string[][];
+  const callOrder = calls.map((call) => {
+    const events = streams[call.player - 1]!;
+    const index = events.length / 2;
+    const input = "input" in call ? call.input : {};
+    events.push(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: String(index), name: "mcp__world__" + call.name, input },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: String(index),
+              content: JSON.stringify(call.answer),
+            },
+          ],
+        },
+      }),
+    );
+    return [call.player, index];
+  });
+  for (const [index, events] of streams.entries())
+    await writeFile(join(cwd, `player-${index + 1}.jsonl`), events.join("\n"));
   await writeFile(
     join(cwd, "win.json"),
     JSON.stringify({
       pack: { id: cave.manifest.id, version: cave.manifest.version },
       won: true,
-      calls,
+      mode: "shared",
+      players: [{ player: 1 }, { player: 2 }],
+      callOrder,
       cost: 42,
       model: "private-model",
     }),
@@ -84,7 +121,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   expect(
     golden.steps.map(({ player, action }: { player: number; action: object }) => [player, action]),
   ).toEqual([
-    [1, { kind: "say" }],
+    [2, { kind: "whisper", personId: { player: 1 } }],
     [2, { kind: "examine", target: { name: "key" } }],
     [1, { kind: "move", exit: "mouth" }],
     [1, { kind: "pickup", objectId: { name: "singing stone", description: "stone" } }],

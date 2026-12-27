@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { livingPrompt, livingTools, playClaude } from "./claude.mjs";
+import { livingPrompt, livingTools, playClaude, recordedCalls } from "./claude.mjs";
 import { goalProgress, notRuled, stopHookSource } from "./goal-reach.mjs";
 import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception-check.mjs";
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
@@ -480,22 +480,23 @@ export async function groupPlaytest(args) {
         calls,
       };
     });
-    // Keep the private record in the same directory as its per-player transcripts.
-    // A goal being met is independent of a game ending in a win.
-    if (config.shared && sessions.some(({ session }) => session?.won)) {
-      const calls = sessions
-        .flatMap(({ session, player }) =>
-          (session?.calls ?? [])
-            .filter((/** @type {any} */ call) => call.order !== undefined)
-            .map((/** @type {any} */ call) => ({ ...call, player })),
-        )
-        .sort((a, b) => a.order - b.order);
-      await writeFile(join(directory, "win.json"), JSON.stringify({ pack, won: true, calls }), {
-        flag: "wx",
-        mode: 0o600,
-      });
-    }
+    // The transcripts already hold the private answers. Keep only their interleaving.
+    const won = config.shared && sessions.some(({ session }) => session?.won);
     const report = {
+      ...(won && {
+        won,
+        callOrder: players
+          .flatMap(({ player, calls }) =>
+            calls.map((/** @type {any} */ call, /** @type {number} */ index) => ({
+              player,
+              index,
+              order: call.order,
+            })),
+          )
+          .filter((call) => call.order !== undefined)
+          .sort((a, b) => a.order - b.order)
+          .map(({ player, index }) => [player, index]),
+      }),
       setId,
       app: config.app,
       toolchainVersion,
@@ -652,4 +653,20 @@ function spokenVerb(kind) {
   if (kind === "whisper") return "whispered";
   if (kind === "emote") return "emoted";
   return typeof kind === "string" && kind ? kind : "said";
+}
+
+/** @param {string} directory @param {any} report */
+export async function sharedCalls(directory, report) {
+  const players = [];
+  for (const { player } of report.players) {
+    if (!Number.isSafeInteger(player) || player !== players.length + 1)
+      throw new Error("Invalid player");
+    players.push(
+      recordedCalls(await readFile(join(directory, `player-${player}.jsonl`), "utf8"), townTools),
+    );
+  }
+  return report.callOrder.map((/** @type {[number,number]} */ [player, index]) => ({
+    ...players[player - 1][index],
+    player,
+  }));
 }
