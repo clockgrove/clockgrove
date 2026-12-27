@@ -63,7 +63,7 @@ export function decideVisitorElement(
     return unknown;
   const denial = consentDenial(policy, state, visitor, [objectId], undefined, "damage");
   if (denial) return denial;
-  let protectedLoad: ReturnType<typeof consentDenial>;
+  let protectedLoad: ReturnType<typeof fireDenial>;
   const scene = elementScene(
     state,
     behavior,
