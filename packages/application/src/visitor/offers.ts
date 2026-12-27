@@ -152,7 +152,10 @@ export function visitorScene(
   // A known way is still a target when it is held shut.
   const room = visitorSpace(policy, spaceId);
   const exits = lit
-    ? look.exits.map(({ name, destination }) => ({ name, description: destination === undefined ? "a way out" : `to ${destination}` }))
+    ? look.exits.map(({ name, destination }) => ({
+        name,
+        description: destination === undefined ? "a way out" : `to ${destination}`,
+      }))
     : (room?.exits ?? []).flatMap((exit) =>
         (sight && exit.lit) || (room && remembersVisitorExit(policy, act, room, exit))
           ? [{ name: exit.name, description: "a way out, in the dark" }]

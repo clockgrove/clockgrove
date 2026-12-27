@@ -20,13 +20,19 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
       { subject: desk, fact: "script", value: runes.name },
       { subject: desk, fact: "writing", value: second },
     ],
-    policy: ({spaces}) => ({
-      spaces: spaces.map(room => room.id !== "beacon.hall" ? room : {
-        ...room,
-        exits: room.exits.map(exit => exit.name === "north"
-          ? {...exit, destinationLesson: cipher.id}
-          : {...exit, showsDestination: true})
-      }),
+    policy: ({ spaces }) => ({
+      spaces: spaces.map((room) =>
+        room.id !== "beacon.hall"
+          ? room
+          : {
+              ...room,
+              exits: room.exits.map((exit) =>
+                exit.name === "north"
+                  ? { ...exit, destinationLesson: cipher.id }
+                  : { ...exit, showsDestination: true },
+              ),
+            },
+      ),
       knowHow: [
         {
           ...cipher,
@@ -95,10 +101,10 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const told = { ...note, id, source: "told", writing: words };
   expect((await look(b.token)).knowHow).toEqual([told]);
   expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
-  const store = {id:"east", to:"beacon.store", name:"Oil store"};
-  const gallery = {id:"north", to:"beacon.gallery", name:"Chart gallery"};
+  const store = { id: "east", to: "beacon.store", name: "Oil store" };
+  const gallery = { id: "north", to: "beacon.gallery", name: "Chart gallery" };
   expect((await look(a.token)).exits).toEqual([gallery, store]);
-  expect((await look(b.token)).exits).toEqual([{id:"north"}, store]);
+  expect((await look(b.token)).exits).toEqual([{ id: "north" }, store]);
   await teach(cipher.id);
   expect((await look(b.token)).exits).toEqual([gallery, store]);
   expect((await examine(b.token)).text).toContain(words);

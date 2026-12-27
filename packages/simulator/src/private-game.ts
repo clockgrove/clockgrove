@@ -3744,7 +3744,8 @@ export function createPrivateGameWorld(
       const room = policy.spaces.find(({ id }) => id === spaceId)!;
       const exits = room.exits
         .filter(
-          (exit) => !dark || exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
+          (exit) =>
+            !dark || exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
         )
         .map(({ name, to }) => {
           const destination = policy.spaces.find(({ id }) => id === to)!;

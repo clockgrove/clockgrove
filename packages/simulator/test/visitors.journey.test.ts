@@ -99,10 +99,16 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     if (result.transition) history.push(result.transition);
     anchor = result.spaceId;
     const personaId = decodeOpaqueId("visitor", "WorldPersonaId");
-    return lookAsVisitor(policy, anchor, state, [], {personaId, senses:{
-      discoveries: [], burning: [],
-      crossings: history.flatMap(step => step.kind === "moved" ? [{...step, personaId}] : [])
-    }});
+    return lookAsVisitor(policy, anchor, state, [], {
+      personaId,
+      senses: {
+        discoveries: [],
+        burning: [],
+        crossings: history.flatMap((step) =>
+          step.kind === "moved" ? [{ ...step, personaId }] : [],
+        ),
+      },
+    });
   }
 
   const north = { kind: "move", exit: "north" } as const;
@@ -121,10 +127,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     spaceId: "beacon.hall",
     name: "Lighthouse hall",
     description: "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
-    exits: [
-      { name: "north" },
-      { name: "east" },
-    ],
+    exits: [{ name: "north" }, { name: "east" }],
     entities: [
       {
         id: "beacon.master",
@@ -156,10 +159,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     spaceId: "beacon.gallery",
     name: "Chart gallery",
     description: "A brass rail holds old charts flat against the sea breeze.",
-    exits: [
-      { name: "south", to: "beacon.hall", destination: "Lighthouse hall" },
-      { name: "up" },
-    ],
+    exits: [{ name: "south", to: "beacon.hall", destination: "Lighthouse hall" }, { name: "up" }],
     entities: [
       {
         id: "beacon.pilot",

@@ -64,7 +64,11 @@ export function commonsVisitorMap<P extends VisitorMap>(
     const room = state.rooms.find((entry) => entry.spaceId === space.id);
     const added = state.rooms
       .filter((entry) => entry.fromSpaceId === space.id)
-      .map((entry) => ({ name: entry.exit, to: entry.spaceId, showsDestination: ownersOf(state, entry.spaceId).includes(personaId) }));
+      .map((entry) => ({
+        name: entry.exit,
+        to: entry.spaceId,
+        showsDestination: ownersOf(state, entry.spaceId).includes(personaId),
+      }));
     let next = added.length > 0 ? { ...space, exits: [...space.exits, ...added] } : space;
     if (room) {
       const { denyEntry: _denied, article: _article, proper: _proper, ...open } = next;
