@@ -82,7 +82,8 @@ function* steps(
       },
     };
   }
-  if (!things.size) return;
+  // Even a race may require putting a heavy or room-bound possession down.
+  if (!things.size && !visitorInventory(possessions, observer.personaId).length) return;
   if (discover)
     for (const kind of ["listen", "touch"] as const) {
       yield {
@@ -172,7 +173,15 @@ function advance(read: SightedRead, at: Position, act: Act) {
   const { spaceDefinitions = [] } = read.installed;
   const { state, possessions } = at;
   let { here, senses } = at;
-  const visitor = { personaId, senses, spaceId: here, roles: read.roles, presentPersonas: [] };
+  const visitor = {
+    personaId,
+    senses,
+    spaceId: here,
+    roles: read.roles,
+    presentPersonas: (state.visitors ?? [])
+      .filter((body) => body.spaceId === here && body.personaId !== personaId)
+      .map((body) => body.personaId),
+  };
   if (act.kind === "wait") return { here, senses, state, possessions };
   if (act.kind === "sense") {
     const result = decideLivingSense(policy, at, visitor, act.action);
@@ -262,6 +271,9 @@ function scopeOf(game: GameDeclaration, read: SightedRead, start: bigint) {
   }
   for (const { when } of [...game.endings, ...(game.score?.points ?? [])]) visit(when);
   const dark = policy.spaces.some((room) => room.dark);
+  const needsLight =
+    dark ||
+    policy.stateConditions?.some((rule) => rule.dark !== undefined && things.has(rule.entityId));
   for (const room of policy.spaces)
     for (const { requires } of room.exits) {
       if (!requires) continue;
@@ -269,7 +281,12 @@ function scopeOf(game: GameDeclaration, read: SightedRead, start: bigint) {
       if (requires.state === "opened") uses.add(requires.entityId);
     }
   for (const item of policy.entities) {
-    if ((dark && item.light) || (uses.size && item.toolUses)) things.add(item.id);
+    if ((needsLight && item.light) || (uses.size && item.toolUses)) things.add(item.id);
+  }
+  // Reaching an item in a container may first require discovering its parent.
+  for (const id of things) {
+    const parent = read.state.entities.find((e) => e.objectId === id)?.containment?.containerId;
+    if (parent) things.add(parent);
   }
   const discover = policy.entities.some((item) => things.has(item.id) && item.discoverBy);
   return { things, elapsed, complete, uses, thresholds, start, dark, discover };
@@ -301,6 +318,8 @@ export function walkthroughHint(
   const queue: Position[] = [
     { here: anchor, state, possessions, senses, time: state.simulationTime, games: state.games },
   ];
+  // Once the last elapsed condition holds, clock differences cannot change a result.
+  // Crossings affect future moves only where darkness can hide a way.
   const visited = new Set<string>();
   let remaining = config.maxAttempts;
   for (const at of queue) {

@@ -745,7 +745,7 @@ export const forgottenTables = (
     return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
   });
 
-/** The hint a game's player is at: the first for a point they have not earned, or for none. */
+/** Select the player's written hint or request a walkthrough only for their current game. */
 export function gameHint(
   declared: readonly GameDeclaration[] = [],
   games: GamesState | undefined,

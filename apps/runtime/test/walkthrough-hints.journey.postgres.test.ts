@@ -35,9 +35,15 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       "There is no way back.": cleared,
       "Pick up Hammer.": cleared,
       "Wait 5 minutes.": cleared,
+      "Feel around here.": cleared,
+      "Pick up Axe.": cleared,
     },
     policy: (policy) => ({
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
+      ),
       games: [
+        game("hidden", { is: "player-holds", thing: "beacon.axe-01" }),
         game("race", atTower),
         game("patience", { is: "elapsed", ms: 300000 }),
         game("limited", atTower, 1),
@@ -96,4 +102,9 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   expect(took.value.outcome, took.text).toMatchObject({ status: "committed" });
   expect(await fetch.ask()).toBe("Go through the “stairs” exit.");
   expect(await (await play("patience")).ask()).toBe("Wait 5 minutes.");
+  const hidden = await play("hidden");
+  expect(await hidden.ask()).toBe("Feel around here.");
+  const felt = await call("play_act", { token: hidden.token, action: { kind: "touch" } });
+  expect(felt.value.outcome, felt.text).toMatchObject({ status: "committed" });
+  expect(await hidden.ask()).toBe("Pick up Axe.");
 });

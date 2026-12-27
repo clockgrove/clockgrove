@@ -44,7 +44,12 @@ export function currentHint(game: GameDeclaration, player: GamePlayer, level: Ga
     : game.allowNegativeHintScore
       ? price
       : Math.min(price, Math.max(0, player.score));
-  return { text: hint?.[level] ?? "", points, cost, quote: `${points} for ${cost}` };
+  return {
+    text: hint?.[level] ?? game.hintFallback ?? "Take another look around.",
+    points,
+    cost,
+    quote: `${points} for ${cost}`,
+  };
 }
 
 // Cap work on a synchronous hint read below the CLI's 1000-position search, counting refusals too.
