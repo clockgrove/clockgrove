@@ -273,7 +273,12 @@ async function lived(
       // An act on amounts is remembered for its deed, never as the ending of a game.
       if (draft.type === "EpisodeRecorded" && type === "visitor.commons")
         expect(draft.payload).toMatchObject({
-          salience: { policyVersion: "clockgrove-deed-salience@1" },
+          salience: {
+            policyVersion:
+              draft.payload.sourceEventType === "visitor.mobility"
+                ? "clockgrove-salience@2"
+                : "clockgrove-deed-salience@1",
+          },
         });
     }
     const told = append.events.map((event) => commonsReceipt(event as never));
