@@ -99,6 +99,7 @@ import {
   type VisitorObserver,
   visitorBodySenses,
   visitorDark,
+  visitorInView,
   visitorItem,
   visitorItemById,
   visitorSoundComesBy,
@@ -700,7 +701,8 @@ function noteHandling(
   }
   if (event.type === VISITOR_USE) {
     const use = event.payload as VisitorUsePayload;
-    if (!use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
+    if (!use.asked && use.use && !("restoration" in use))
+      handled(use.targetId, `used ${use.use} on`);
   }
 }
 
@@ -1747,6 +1749,29 @@ export async function readScenePerceptions(
       );
       continue;
     }
+    if (event.type === VISITOR_USE && "restoration" in (event.payload as object)) {
+      const { targetId, spaceId: where } = event.payload as VisitorUsePayload;
+      if (where !== spaceId || dark || !visitors || !(await sees())) continue;
+      if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
+      const current = { state: at, possessions: await holdingsIn(at) };
+      if (!visitorInView(visitors, current, visitor, spaceId)?.has(targetId)) continue;
+      const shown = await shownThing(at, visitor, targetId);
+      if (shown)
+        await emit(event.partitionSequence, event, "restore", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-restore@1",
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          targetId: shown.id,
+          description: `${shown.name} was restored.`,
+        });
+      continue;
+    }
     if (event.type === VISITOR_EXAMINED) {
       const lookerId = actingPersona;
       const { objectId, spaceId: lookedAt } = decodeVisitorExamined(event);
@@ -2069,8 +2094,7 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      const restored = event.type === VISITOR_USE && "restoration" in (event.payload as object);
-      if (!act || (own && !restored)) continue;
+      if (!act || own) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
       const { notice } = act;
@@ -2085,8 +2109,8 @@ export async function readScenePerceptions(
                 ? [{ state: at, room: actedAt, lit: notice.lit }]
                 : []),
             ]
-          : [{ state: at, room: actedAt, lit: restored && !dark }];
-      const sight = (notice || restored) && (await sees());
+          : [{ state: at, room: actedAt, lit: false }];
+      const sight = notice && (await sees());
       const candidates = sides.flatMap(({ state, room, lit }) =>
         (["sight", "sound"] as const).flatMap((modality) => {
           if (modality === "sight" && !(sight && lit)) return [];
@@ -2096,7 +2120,7 @@ export async function readScenePerceptions(
             policy,
             anchor,
             // Anonymous damage sight uses the recorded light, not the room after the fall.
-            modality === "sight" && notice ? undefined : visitor,
+            modality === "sight" ? undefined : visitor,
           );
           return result ? [result] : [];
         }),
@@ -2105,10 +2129,6 @@ export async function readScenePerceptions(
       const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
       if (!heard || !reasonCode) continue;
       const { modality, detailLevel, simulationTime, resolverVersion } = heard;
-      const returned =
-        restored && modality === "sight" && detailLevel === "full"
-          ? await shownThing(at, visitor, targetId)
-          : undefined;
       // The sound names neither who acted nor on what.
       await emit(partitionSequence, event, modality, {
         protocolVersion: 1,
@@ -2120,10 +2140,8 @@ export async function readScenePerceptions(
         resolverVersion,
         reasonCode,
         detailLevel,
-        ...(returned && { targetId: returned.id }),
-        description: returned
-          ? `${returned.name} was restored.`
-          : modality === "sight" && notice
+        description:
+          modality === "sight" && notice
             ? notice.change.to === "fallen"
               ? "Something falls."
               : "Something breaks."
