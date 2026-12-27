@@ -451,10 +451,14 @@ export function withWayNotices(
     );
     if (index < 0) result.push(entry);
     else result[index] = entry;
-    if (!result.some((one) => one.draft.actorId === id && one.draft.type === "EpisodeRecorded")) {
-      const episode = formEpisode(draft);
-      if (episode) result.push({ commandId: source.commandId, draft: episode });
-    }
+    // The validator scores the complete perception, including the helper's participation.
+    const episode = formEpisode(draft);
+    if (!episode) continue;
+    const prior = result.findIndex(
+      (one) => one.draft.actorId === id && one.draft.type === "EpisodeRecorded",
+    );
+    if (prior < 0) result.push({ commandId: source.commandId, draft: episode });
+    else result[prior] = { ...result[prior]!, draft: episode };
   }
   return result;
 }
