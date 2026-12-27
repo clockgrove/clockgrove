@@ -213,11 +213,11 @@ it("binds the warning for a visible load to the pickup, player and current scene
     await submit("join");
     await submit("alice-join", undefined, null, alice);
     const action = { kind: "pickup", objectId: "beacon.chair" };
-    const lift = (key: string, confirmCommandId?: string, actor = identity) =>
+    const lift = (key: string, revision: bigint, confirmCommandId?: string, actor = identity) =>
       submit(
         key,
         { action, ...(confirmCommandId && { confirmCommandId }) },
-        null,
+        revision,
         actor,
         "visitor.mobility",
       );
@@ -225,26 +225,31 @@ it("binds the warning for a visible load to the pickup, player and current scene
       events: [],
       value: { refusal: { code: "confirmation-required", reason: "This will bring down Hammer." } },
     };
-    expect(await lift("warn")).toMatchObject(warning);
-    expect(await lift("other", "warn", alice)).toMatchObject(warning);
+    expect(await lift("warn", 0n)).toMatchObject(warning);
+    expect(await lift("other", 0n, "warn", alice)).toMatchObject(warning);
     expect(
       await submit(
         "different",
         { action: { ...action, objectId: "beacon.axe-01" }, confirmCommandId: "warn" },
-        null,
+        0n,
         identity,
         "visitor.mobility",
       ),
     ).toMatchObject({ events: [], value: { refusal: { code: "invalid-input" } } });
     expect(
-      (await submit("change", { kind: "pickup", objectId: "beacon.axe-01" })).value.status,
+      (await submit("change", { kind: "pickup", objectId: "beacon.axe-01" }, 0n)).value.status,
     ).toBe("committed");
-    expect(await lift("again", "warn")).toMatchObject(warning);
-    const fall = await lift("yes", "again");
+    expect(await lift("again", 1n, "warn")).toMatchObject(warning);
+    const read = await sceneReader(fixture, world);
+    const { cursor } = await read();
+    const fall = await lift("yes", 1n, "again");
     expect(fall.value.status).toBe("committed");
     expect(fall.events.at(-1)?.payload).toMatchObject({
       notice: { change: { objectId: "beacon.hammer", to: "fallen" } },
     });
+    expect((await read(cursor)).frames).toContainEqual(
+      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+    );
   });
 });
 
@@ -279,7 +284,9 @@ it("sees the last light fall out of the gallery on replay", async () => {
     expect(frames).toContainEqual(
       expect.objectContaining({ modality: "sight", description: "Something falls." }),
     );
-    expect(JSON.stringify(frames)).not.toContain("beacon.chair");
+    expect(
+      JSON.stringify(frames, (_, value) => (typeof value === "bigint" ? String(value) : value)),
+    ).not.toContain("beacon.chair");
   });
 });
 
