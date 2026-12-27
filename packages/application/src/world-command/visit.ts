@@ -124,6 +124,10 @@ export function visitorPlace(
     referenced: new Set(),
     receivers: new Set(named),
   };
+  // A vote can start someone else’s requested rest in another room.
+  if (type === "visitor.wait" && policy.tiredness?.warm)
+    for (const choice of locked.clockPolicy?.skip ?? [])
+      if (choice.until !== undefined) place.personas.push(choice.personaId);
   for (const read of visitReads) read(context, place);
   const { receivers: _, referenced, ...seeds } = place;
   return { ...seeds, named: [...named], referenced: [...referenced] };

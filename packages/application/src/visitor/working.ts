@@ -54,6 +54,11 @@ export function afterPractice(
   record: ControlRecord = {},
 ): ControlRecord {
   const { policy, personaId } = act;
+  if (
+    command.type === "visitor.wait" &&
+    (record.receipt?.waitingFor || record.receipt?.allowSkip !== undefined)
+  )
+    return record;
   const person = personaHolder(personaId);
   const made = record.changed ?? record.movement?.next ?? act.state;
   if (!personIn(made, person)) return record;

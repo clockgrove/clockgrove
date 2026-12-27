@@ -690,7 +690,10 @@ it("clears outstanding work only on warm rest in a declared room", async () => {
   await world.join("bo");
   const pending = await wait();
   expect(world.body("ada")?.tiredUntil).toBe(world.now() + 600000n);
-  await world.act("bo", "visitor.wait", { allowSkip: true }, pending.clock);
+  expect((await world.act("bo", "visitor.wait", { allowSkip: true }, pending.clock)).types).toEqual(
+    ["ClockPolicyChanged", "person.worked"],
+  );
+  expect(world.body("bo")?.tiredUntil).toBeUndefined();
   expect(world.body("ada")?.tiredUntil).toBe(world.now());
 });
 
