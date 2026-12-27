@@ -5,7 +5,7 @@ import type { Position } from "./play-world.js";
 // Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
 // placement event is attribution only. Keep inventory, discoveries and scores.
 function positionParts({ document, clock }: Position, world: Position["document"]["state"]) {
-  const { simulationTime, revision, visitors, entities, ...state } = world;
+  const { simulationTime, revision, visitors, gifts, entities, ...state } = world;
   // A solo player always starts the next act at now. With another player,
   // the same move can overlap an earlier act and leave a decision pending.
   const shared = visitors && visitors.length > 1 && clock.shared;
@@ -35,6 +35,8 @@ function positionParts({ document, clock }: Position, world: Position["document"
         catchUpClass,
       }),
     ),
+    // Walkthrough replies select a person. Their menu resolves the current offer id.
+    gifts: gifts?.map(({id,...gift})=>gift)??[],
     visitors: visitors?.map(({ placedBy, ...body }) => body) ?? [],
     randomState: document.randomState,
   };
