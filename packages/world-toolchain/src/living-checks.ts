@@ -5,15 +5,16 @@ import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelo
 import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
+import { choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
 import { playClocks } from "./play-clocks.js";
+import { playOutcomes } from "./play-outcomes.js";
 import { playPositions } from "./play-positions.js";
-import { playReport, type Step } from "./play-report.js";
+import { playReport } from "./play-report.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
 const DEFAULT_POSITIONS = 1000;
 
-type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
 type PlaySteps = (
   pack: string,
   acts: ToolStep[],
@@ -22,50 +23,6 @@ type PlaySteps = (
   failure?: { index: number; kind: string; difference: string } | undefined;
   ending?: { ending: string; players: { result: string }[] };
 }>;
-function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return;
-  }
-  if (!Array.isArray(value)) return;
-  const result: Step[] = [];
-  const acts: ToolStep[] = [];
-  for (const step of value) {
-    if (
-      !step ||
-      typeof step !== "object" ||
-      Array.isArray(step) ||
-      !Number.isSafeInteger(step.player) ||
-      step.player < 1
-    )
-      return;
-    const { player, ...action } = step;
-    if (step.action) {
-      if (
-        typeof step.action.kind !== "string" ||
-        (step.seated !== undefined && (!Number.isSafeInteger(step.seated) || step.seated < player))
-      )
-        return;
-      acts.push(step);
-      continue;
-    }
-    if (typeof step.kind !== "string" || !step.kind) return;
-    acts.push({ player, action });
-    if (!["move", "pickup", "drop"].includes(step.kind)) continue;
-    if (Object.keys(step).length !== 3) return;
-    if (step.kind === "move" && typeof step.exit === "string" && step.exit) result.push(step);
-    else if (
-      (step.kind === "pickup" || step.kind === "drop") &&
-      typeof step.objectId === "string" &&
-      step.objectId
-    )
-      result.push(step);
-    else return;
-  }
-  return result.length === acts.length ? result : { acts };
-}
 
 function failure(code: string, message: string, result: unknown = null) {
   return failed({ code, path: "game", message }, result);
@@ -88,23 +45,15 @@ async function check(
     return usage("MALFORMED_VALUE", "--steps", "expected a JSON array of walkthrough steps");
   const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
-  const { policy, act } = world;
-  const usesSolver = !replay || Array.isArray(replay);
-  const turnGame = policy.games?.find(({ turns }) => turns);
-  if (usesSolver && turnGame)
-    return failure("INCOMPLETE", `Turns were not enforced for game ${turnGame.id}.`, {
-      complete: false,
-      stopped: "unsupported-turns",
-    });
+  const { policy } = world;
   const game =
     replay && !options["--game"] && policy.games?.length === 1
       ? policy.games[0]
       : policy.games?.find(({ id }) => id === options["--game"]);
-  if (!game || (usesSolver && (game.start.on === "event" || game.players.roles)))
-    return failure(
-      "UNSUPPORTED_GAME",
-      "Select a world- or player-start game open to ordinary players.",
-    );
+  if (!game) return failure("UNSUPPORTED_GAME", "Select a declared game.");
+  const role = game.players.roles?.[0];
+  const act = (before: Position, player: number, type: string, payload: object) =>
+    world.act(before, player, type, payload, role);
   const players = Math.min(game.players.max, policy.maximumPlayers ?? game.players.max);
   if (players < game.players.min)
     return failure("TOO_FEW_PLAYERS", "The world cannot seat enough players.");
@@ -112,7 +61,7 @@ async function check(
     .filter((e) => e.result === "win" || e.others === "win")
     .map((e) => e.id);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
-  if (!usesSolver) {
+  if (replay && !Array.isArray(replay)) {
     if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
     const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
@@ -133,6 +82,27 @@ async function check(
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
+  for (const other of policy.games ?? []) {
+    const unsupported = other.turns?.phases.find(
+      (p) => p.rule === "sealed" || ("deadlineMs" in p && p.deadlineMs !== undefined),
+    );
+    const reason = unsupported
+      ? `phase ${unsupported.id} needs ${unsupported.rule === "sealed" ? "secret orders" : "a wall deadline"}`
+      : other.turns?.characters?.length
+        ? "resident seats"
+        : other.starts
+          ? "assigned starts"
+          : other.sides
+            ? "sides"
+            : other.atOnce > 1
+              ? "concurrent games"
+              : undefined;
+    if (reason)
+      return failure("INCOMPLETE", `Cannot settle ${other.id}: ${reason}.`, {
+        complete: false,
+        stopped: reason,
+      });
+  }
   let initial = world.initial;
   const ending = (p: Position) => p.document.state.games?.ended.find((e) => e.game === game.id);
   function awards(p: Position) {
@@ -141,7 +111,10 @@ async function check(
     return [...new Set(p.awards.filter((a) => a.gameId === instance?.gameId).map((a) => a.points))];
   }
   const initialAwards = new Set<string>();
-  let seated = 0;
+  // A route that uses an optional player without an arrival starts fully seated.
+  const implicitSeats =
+    replay?.some((s) => s.player > game.players.min) && !replay.some((s) => s.kind === "join");
+  const seated = implicitSeats ? players : game.players.min;
   async function enter(player: number, action?: object) {
     const joined = action
       ? await act(initial, player, "visitor.commons", { action })
@@ -152,17 +125,16 @@ async function check(
     for (const point of awards(initial)) initialAwards.add(point);
     return undefined;
   }
-  for (let player = 1; player <= players; player++) {
+  for (let player = 1; player <= seated; player++) {
     const failed = await enter(player);
     if (failed) return failed;
-    if (game.start.on === "world") seated++;
     if (ending(initial)) break;
   }
   if (game.start.on === "players") {
     const failed = await enter(1, { kind: "game-start", game: game.id });
     if (failed) return failed;
-    seated = 1;
-    for (let player = 2; player <= players && !ending(initial); player++) {
+
+    for (let player = 2; player <= seated && !ending(initial); player++) {
       const gameId = initial.document.state.games?.open.find(
         (open) => open.game === game.id,
       )?.gameId;
@@ -171,23 +143,25 @@ async function check(
         (await enter(1, { kind: "game-invite", gameId, personaId: person(player).personaId })) ??
         (await enter(player, { kind: "game-join", gameId }));
       if (refused) return refused;
-      seated++;
     }
   }
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
   const play = (position: Position, step: Step) => {
-    const { player, ...action } = step;
-    return action.kind === "move"
-      ? act(position, player, "visitor.move", { exit: action.exit })
-      : act(position, player, "visitor.mobility", { action });
+    const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
+    const { type, payload } = command(step, gameId);
+    return act(position, step.player, type, payload);
   };
   const won = (p: Position) =>
     ending(p)?.players.some((player) => player.result === "win") ?? false;
   if (replay) {
     let position = initial;
     for (const [index, step] of replay.entries()) {
-      if (ending(position) || step.player > seated)
+      if (
+        ending(position) ||
+        step.player > players ||
+        (step.kind === "game-invite" && step.guest > players)
+      )
         return failure("INVALID_STEP", "Game ended or player absent.", { index });
       const next = await play(position, step);
       if (!next.position) return failure("STEP_FAILED", next.refusal ?? next.stopped, { index });
@@ -209,23 +183,15 @@ async function check(
       .map((e) => String(e.objectId)),
   );
   const objects = policy.entities.filter((item) => movable.has(item.id)).map((item) => item.id);
-  function* candidates(position: Position): Generator<Step> {
-    for (let player = 1; player <= seated; player++) {
-      const space = position.document.state.visitors?.find(
-        (v) => v.personaId === person(player).personaId,
-      )?.spaceId;
-      for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
-        yield { player, kind: "move", exit: exit.name };
-      for (const objectId of objects)
-        for (const kind of ["pickup", "drop"] as const) yield { player, kind, objectId };
-    }
-  }
+  const outcomes = playOutcomes();
+  const acts = new Set(["move", "pickup", "drop"]);
   const positions = playPositions(clocks);
   const report = playReport(game.score?.points.map((point) => point.id) ?? [], goals, [
     ...initialAwards,
   ]);
   const { visits } = report;
   const pending = new Map<number, Position>();
+  let started = false;
   function admit(position: Position) {
     const index = visits.length;
     const known = positions.find(position, index);
@@ -233,6 +199,7 @@ async function check(
     if (index >= limit) return;
     const end = ending(position);
     const open = position.document.state.games?.open.find((g) => g.game === game?.id);
+    started ||= !!open || !!end;
     visits.push({
       awarded: open?.players.flatMap((player) => player.awarded) ?? [],
       elapsedMs: elapsed(position),
@@ -250,41 +217,56 @@ async function check(
   search: for (const [from, position] of pending) {
     pending.delete(from);
     let advanced = false;
-    for (const step of candidates(position)) {
-      attempts++;
-      const next = await play(position, step);
-      if (next.stopped) {
-        stopped = next.stopped;
+    for (const group of choices(position, policy, game, players, objects)) {
+      const successors: number[] = [];
+      for (const step of group) {
+        acts.add("result" in step ? "try" : step.kind);
+        attempts++;
+        const next = await play(position, step);
+        if (next.stopped) {
+          stopped = next.stopped;
+          break search;
+        }
+        if (!next.position) {
+          if (step.kind === "move" && !step.result)
+            report.blocked.push({ from, step, reason: next.refusal });
+          continue;
+        }
+        const to = admit(next.position);
+        if (to === undefined) {
+          stopped = "max-positions";
+          break search;
+        }
+        const spaceId =
+          position.document.state.visitors?.find(
+            (v) => v.personaId === person(step.player).personaId,
+          )?.spaceId ?? null;
+        report.connect({
+          from,
+          to,
+          step,
+          spaceId,
+          durationMs: (
+            next.position.document.state.simulationTime - position.document.state.simulationTime
+          ).toString(),
+          awards: awards(next.position),
+        });
+        successors.push(to);
+        advanced = true;
+      }
+      if (successors.length && successors.length !== group.length) {
+        stopped = "unsettled-skill";
         break search;
       }
-      if (!next.position) {
-        if (step.kind === "move") report.blocked.push({ from, step, reason: next.refusal });
-        continue;
-      }
-      const to = admit(next.position);
-      if (to === undefined) {
-        stopped = "max-positions";
-        break search;
-      }
-      const spaceId =
-        position.document.state.visitors?.find((v) => v.personaId === person(step.player).personaId)
-          ?.spaceId ?? null;
-      report.connect({
-        from,
-        to,
-        step,
-        spaceId,
-        durationMs: (
-          next.position.document.state.simulationTime - position.document.state.simulationTime
-        ).toString(),
-        awards: awards(next.position),
-      });
-      advanced = true;
+      outcomes.choice(from, successors);
     }
     if (!advanced) visits[from]!.deadEnd = true;
   }
+  if (!stopped && game.start.on === "event" && !started)
+    stopped = `event not observed: ${game.start.type}`;
   const result = {
-    scope: { game: game.id, players: seated, acts: ["move", "pickup", "drop"], objects },
+    scope: { game: game.id, players, seated, ...(role && { role }), acts: [...acts], objects },
+    forcedWin: outcomes.forced(visits, !stopped),
     positions: visits.length,
     attempts,
     complete: !stopped,
