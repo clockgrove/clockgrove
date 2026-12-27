@@ -30,7 +30,11 @@ export type InspectorAccess = {
   readonly reasonCode: InspectorAccessReason;
 } & (
   | { readonly subject?: "causal-chain"; readonly commandId: string }
-  | { readonly subject: "agent-runs"; readonly commandId?: undefined; readonly entryId?: "rerun" | "private-worlds" }
+  | {
+      readonly subject: "agent-runs";
+      readonly commandId?: undefined;
+      readonly entryId?: "rerun" | "private-worlds";
+    }
   | {
       readonly subject:
         | "runtime-state"

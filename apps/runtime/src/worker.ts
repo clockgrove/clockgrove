@@ -200,10 +200,10 @@ import { OwnerMailboxError } from "./mailbox.js";
 import type { McpRuntimePort } from "./mcp.js";
 import type { MediaDeskPort, Openable } from "./media-desk.js";
 import type { ModelCallPage, ModelCallSearch } from "./model-calls.js";
-import type { OwnerWorldQuery, OwnerWorldPage } from "./owner-worlds.js";
 import type { ModelCostQuery } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
 import { DayFeedRefusedError, EntitySelectionUnavailableError } from "./observation.js";
+import type { OwnerWorldPage, OwnerWorldQuery } from "./owner-worlds.js";
 import { SpaceDO } from "./owners.js";
 import {
   PERSONAL_DETAILS_HEADER,

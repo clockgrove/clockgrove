@@ -30,7 +30,10 @@ const OBJECT =
 export const WORLD_KINDS = [
   [
     "An inspecting owner lists only live private worlds started from their town.",
-    ["db/schema/37_owner_worlds.sql:kept_worlds_town_idx", "db/schema/37_owner_worlds.sql:owner_worlds"],
+    [
+      "db/schema/37_owner_worlds.sql:kept_worlds_town_idx",
+      "db/schema/37_owner_worlds.sql:owner_worlds",
+    ],
   ],
   [
     "A game's voluntary writing goes only to later private worlds from the same town and pack.",

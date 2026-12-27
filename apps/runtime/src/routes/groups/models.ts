@@ -21,7 +21,14 @@ export const modelsRoutes: RouteGroup<"models"> = {
       logs: "causal_chain_inspection_answered",
       right: { grant: INSPECT_GRANT, access: "read" },
       handle: (server, request, note, right) =>
-        runRead(server, request, note, right, decodeOwnerWorldQuery, server.bindings.runs?.ownerWorlds),
+        runRead(
+          server,
+          request,
+          note,
+          right,
+          decodeOwnerWorldQuery,
+          server.bindings.runs?.ownerWorlds,
+        ),
     }),
     route({
       path: "/v1/runtime/model-costs/query",
