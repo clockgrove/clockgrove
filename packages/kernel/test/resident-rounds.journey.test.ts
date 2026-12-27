@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Play time drives witnessed resident exchanges under visitor load and reach rules, with exact event replay.
-import type { SpaceId } from "@clockgrove/contracts";
+import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
 import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
@@ -215,4 +215,26 @@ it("cannot take or find an unfamiliar way when the adjacent lamp goes out", asyn
   const { state } = await walk(1, false, false);
   expect(state.entities.find((e) => e.objectId === "pin")?.heldBy).toBeUndefined();
   expect(state.residentRounds).toEqual([{ actorId: "courier", index: 2, nextAt: 9000n }]);
+});
+
+it("retires a due cursor when its actor or installed round is gone", async () => {
+  const { map, base } = await walk();
+  const cursor = { actorId: "courier" as ObjectId, index: 1, nextAt: 2000n as SimTimeMs };
+  for (const missing of ["actor", "map"]) {
+    const fixture = missing === "actor" ? await spatialFixture() : base;
+    const state = { ...fixture.partition.state, residentRounds: [cursor] };
+    const input = movementInput(fixture, "world.advance", {
+      schemaVersion: 1, targetTime: 3000n, maxInputs: 1024, maxEvents: 100,
+    });
+    const result = executeWorldKernel({
+      ...input, partition: { ...fixture.partition, state },
+      search: missing === "actor" ? { map } : undefined,
+    } as WorldKernelInput, { mode: "test" });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.result.state.simulationTime).toBe(3000n);
+    expect(result.result.state.residentRounds).toEqual([{ ...cursor, nextAt: null }]);
+    const replay = LiveWorld.from(state);
+    for (const event of result.result.events) replay.replay(event);
+    expect(replay.state).toEqual(result.result.state);
+  }
 });

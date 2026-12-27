@@ -133,6 +133,7 @@ it("sends a character that walks on into another place out of this one", async (
     place: { placeId: "inside", first: true },
     exchanges: [{ actorId: GOER, personaId: "player", until: 60_000n as SimTimeMs }],
     stances: { ended: [heardTrue(GOER), heardTrue("stayer")], closed: [heardFalse(GOER)] },
+    residentRounds: [{ actorId: GOER, index: 1, nextAt: tiredUntil }],
     pursuits: [trail(GOER, "zone", base.partition.state.simulationTime)],
   });
   const walking = done(
@@ -169,6 +170,7 @@ it("sends a character that walks on into another place out of this one", async (
   expect(left.state.elements).toMatchObject({ fuels: [], things: {} });
   expect(left.state.stances).toEqual({ ended: [heardTrue("stayer")], closed: [] });
   expect(left.state.pursuits).toEqual([]);
+  expect(left.state.residentRounds).toEqual([]);
 
   // The other place, which has a room of its own there, records them with what they hold.
   const departureEventId = "left" as EventId;
@@ -177,7 +179,7 @@ it("sends a character that walks on into another place out of this one", async (
     const crossing = { departureEventId, departedAt: here.simulationTime, departure };
     return done(step(state, "place.arrive", { departureEventId }, { crossing }));
   };
-  const { exchanges: _, stances: _stances, pursuits: _pursuits, ...empty } = here;
+  const { exchanges: _, stances: _stances, pursuits: _pursuits, residentRounds: _rounds, ...empty } = here;
   const there = createWorldState({
     ...empty,
     place: { placeId: "outside" },
