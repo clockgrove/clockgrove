@@ -22,7 +22,9 @@ export function carrierDenial(
   to: SpaceId,
   way: { readonly bears?: number } = {},
 ) {
-  const carriers = inventory.filter((id) => visitorFact(policy, id, "propulsion"));
+  const carriers = inventory.filter(
+    (id) => !state.elements?.things[id]?.ash && visitorFact(policy, id, "propulsion"),
+  );
   if (!carriers.length) return;
   const id = carriers[0]!;
   if (carriers.length > 1)

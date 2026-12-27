@@ -14,6 +14,7 @@ import {
   type PlaceEventData,
   type PlayerCrossing,
   pendingTaskOf,
+  solidEnd,
   type VisitorBody,
   WORLD_MAX_THINGS,
   type WorldBehaviorPolicy,
@@ -137,6 +138,8 @@ export function departureClearance(
     fastenings.some(
       (item) =>
         item.to !== undefined &&
+        solidEnd(state, item.on.entityId) &&
+        solidEnd(state, item.to) &&
         moving.has(item.on.entityId) !== moving.has(item.to) &&
         fasteningCondition(state.fastenings ?? {}, item) === "fastened",
     )

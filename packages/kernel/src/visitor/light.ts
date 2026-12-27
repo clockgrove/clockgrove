@@ -30,6 +30,7 @@ export function burningSpaces(
       // Physical settlement shares the pre-act flame ids across both versions.
       // A process can spend the last fuel without moving the light.
       return entity &&
+        !state.elements?.things[id]?.ash &&
         (entity.burning || state.elements?.things[id]?.heat === "burning") &&
         exposed(entity)
         ? [entity.spaceId]
@@ -55,6 +56,7 @@ export function burningSpaces(
   for (const entity of state.entities) {
     visit();
     if (
+      !state.elements?.things[entity.objectId]?.ash &&
       (op(burning.has(entity.objectId)) ||
         state.elements?.things[entity.objectId]?.heat === "burning") &&
       (exposed(entity) ||

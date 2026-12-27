@@ -86,8 +86,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const map = handsMap(act.installed);
     const solid = things.filter(
       ({ objectId, entity }) =>
-        entity.physics ||
-        (visitorFact(map, objectId, "mass") && visitorFact(map, objectId, "material")),
+        !act.state.elements?.things[objectId]?.ash &&
+        (entity.physics ||
+          (visitorFact(map, objectId, "mass") && visitorFact(map, objectId, "material"))),
     );
     const materials = solid.map(({ id, name }) => ({
       value: id,

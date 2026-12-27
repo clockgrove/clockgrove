@@ -275,6 +275,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     by?: string,
   ) {
     const { objectId: id, damage } = thing;
+    if (state.elements?.things[id]?.ash) return;
     // A blow has one target. A fall or a load meets every unit of a group.
     const single = (how === "blow" || how === "wear") && isGroup(policy, thing);
     const matter = substance(policy, thing, !single);
@@ -469,7 +470,12 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (new Set(ids).size !== ids.length) return refuse("same-object", "Choose different things.");
     const view = visitorInView(policy, current, visitor, spaceId);
     for (const id of ids) {
-      if (!view?.has(id) || get(id)?.useCondition?.consumed || isBorne(state, id))
+      if (
+        !view?.has(id) ||
+        state.elements?.things[id]?.ash ||
+        get(id)?.useCondition?.consumed ||
+        isBorne(state, id)
+      )
         return refuse("target-unreachable", "That is out of reach.");
       const denial = visitorTargetDenial(
         policy,
@@ -607,7 +613,9 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     ({ state, possessions } = moved);
     if (act.kind === "drop" || act.kind === "placeInContainer") {
       const thing = get(act.kind === "drop" ? act.objectId : act.containerId)!;
-      const matter = substance(policy, thing, act.kind === "placeInContainer");
+      const matter =
+        !state.elements?.things[thing.objectId]?.ash &&
+        substance(policy, thing, act.kind === "placeInContainer");
       if (matter) {
         if (act.kind === "drop" && visitor.contact && policy.playerNeeds?.harmSteps?.fall)
           contacts.push({

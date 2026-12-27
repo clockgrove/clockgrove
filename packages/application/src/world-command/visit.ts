@@ -150,6 +150,7 @@ export function visitorPlace(
   return {
     ...seeds,
     ...(canReveal && { allVisitors: true }),
+    fastenings: policy.fastenings,
     named: [...named],
     referenced: [...referenced],
   };

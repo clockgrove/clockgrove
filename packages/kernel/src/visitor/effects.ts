@@ -202,6 +202,8 @@ export function visitorUseLimit(
       "target-unreachable",
       closedAround(policy, current, here, targetId) ?? "Choose a loose target in this space.",
     );
+  if (state.elements?.things[toolId]?.ash || state.elements?.things[targetId]?.ash)
+    return refuse("unusable", "Only ash remains.");
   if (!toolPolicy.toolUses?.includes(use))
     return refuse("tool-unsupported", "The tool does not support that use.");
   if (!targetPolicy.targetUses?.includes(use))

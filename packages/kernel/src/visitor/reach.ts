@@ -223,7 +223,7 @@ export function holdView(
     return bar ? `It is barred by ${name(bar.objectId)}. Move the bar first.` : "";
   }
   function shut(id: string) {
-    const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id);
+    const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state);
     const bar = barWords(id);
     if (!bar && (hold?.condition !== "fastened" || hold.fastening.to)) return "";
     if (!sight && !senses.includes("touch")) return "Something holds it shut.";
@@ -238,7 +238,12 @@ export function holdView(
   }
   function tie(t: { objectId: string; to: string }, from: string) {
     if (!sight && !senses.includes("touch")) return "Something holds it fast.";
-    const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, t.objectId);
+    const hold = thingFasteningHold(
+      policy.fastenings ?? [],
+      state.fastenings ?? {},
+      t.objectId,
+      state,
+    );
     const other = from === t.to ? t.objectId : t.to;
     return describeHold(hold, "it", () => name(other)).trim() || `It is tied to ${name(other)}.`;
   }

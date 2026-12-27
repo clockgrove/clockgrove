@@ -20,8 +20,10 @@ import {
   visitorSpace,
 } from "./rooms.js";
 import {
+  ASH_DESCRIPTION,
   knownVisitorItem,
   nameReading,
+  visitorHandle,
   visitorItem,
   visitorItemById,
   visitorItemsOf,
@@ -135,8 +137,10 @@ function look(
       if (item.group && !sightless) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        return [view];
+        if (view.id !== visitorHandle(policy, item)) return [view];
       }
+      if (!sightless && state.elements?.things[item.id]?.ash)
+        return [{ ...view, description: ASH_DESCRIPTION }];
       // Its article may count an amount, and its condition is told by sight.
       if (sightless)
         return [
@@ -155,7 +159,7 @@ function look(
             describeAmount(policy, entity) +
             describeUseCondition(entity.useCondition) +
             describeHold(
-              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id),
+              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
               view.name,
               nameOf,
             ) +
@@ -196,7 +200,10 @@ export function lookAsVisitorOnLiveWorld(
   holders: HolderLookup = new Map(),
   visitor?: VisitorObserver,
 ): Look {
-  const place = anchor === null ? undefined : live.place({ spaces: lookSpaces(policy, anchor) });
+  const place =
+    anchor === null
+      ? undefined
+      : live.place({ spaces: lookSpaces(policy, anchor), fastenings: policy.fastenings });
   if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
   try {
     return look(policy, anchor, place.state, [], holders, visitor);
