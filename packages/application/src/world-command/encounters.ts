@@ -109,9 +109,11 @@ export function meetResidents(
       quiet: new Set(resident(holderId)?.quietFor),
       ...(listenerId && { listenerId }),
     });
+  // A helper must recognize the caller through ordinary perception before choosing to move.
   const called = new Set<string>();
   if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch"))
     for (const holder of actors) {
+      if (!known.get(holder)?.size) continue;
       const toSpaceId = resident(holder)!.spaceId;
       const away = new Set(
         actors.filter((id) => !called.has(id) && resident(id)?.spaceId !== toSpaceId),
@@ -153,6 +155,7 @@ export function meetResidents(
     }
   }
   if (!acts.length) return step;
+  // Triggering a step gives no right to read the other residents’ conversation.
   const combined = withActs(acting, step, acts, {
     after,
     state,

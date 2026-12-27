@@ -165,6 +165,11 @@ export interface PlaceRecord {
   readonly step: WorldCommandStep;
 }
 
+interface DeedEvidence {
+  readonly beliefs: readonly BeliefRevisedPayload[];
+  readonly relationships: readonly RelationshipRevisedPayload[];
+}
+
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   /** Offline exploration only. Never decoded from a visitor command. */
@@ -245,13 +250,10 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
-  readonly encounters?: Omit<NonNullable<LockedPartitionState["discretion"]>, "personaId">;
+  /** Current deeds and directed ties for residents who can meet or call for help. */
+  readonly encounters?: DeedEvidence;
   /** Private evidence for an answer about the requesting persona. */
-  readonly discretion?: {
-    readonly personaId: string;
-    readonly beliefs: readonly BeliefRevisedPayload[];
-    readonly relationships: readonly RelationshipRevisedPayload[];
-  };
+  readonly discretion?: DeedEvidence & { readonly personaId: string };
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];

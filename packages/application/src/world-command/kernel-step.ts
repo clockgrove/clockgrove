@@ -448,11 +448,10 @@ export function runKernel(
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   const possessions = locked.holdings?.possessions ?? [];
+  const facts = firing?.facts ?? resident?.map?.facts;
   const map = placementPolicy && {
     ...placementPolicy,
-    ...((firing?.facts ?? resident?.map?.facts) && {
-      facts: firing?.facts ?? resident?.map?.facts,
-    }),
+    ...(facts && { facts }),
     spaceDefinitions: rooms ?? places?.spaces ?? [],
   };
   const actor = attribution.effectiveActorId;

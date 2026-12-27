@@ -1600,19 +1600,24 @@ async function readDeedEvidence(
   branch: boolean,
   personaId?: string,
 ) {
+  // Read ties only to possible listeners, helpers and the people named by these deeds.
+  const targets = (column: string) =>
+    personaId === undefined
+      ? `(${column}=ANY($4::text[]) OR ${column} IN (SELECT payload->'deed'->'doer'->>'personId' FROM recent))`
+      : `${column}=$5`;
   const edges = branch
     ? `SELECT DISTINCT ON (actor_id,payload->>'relationshipId') payload,event_id AS revision_event_id
          FROM cognitive_overlay
         WHERE actor_id=ANY($4::text[]) AND event_type='RelationshipRevised'
-          AND ($5::text IS NULL OR payload->>'toActorId'=$5)
+          AND ${targets("payload->>'toActorId'")}
         ORDER BY actor_id,payload->>'relationshipId',read_sequence DESC`
     : `SELECT payload,revision_event_id FROM clockgrove.actor_relationships
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-          AND actor_id=ANY($4::text[]) AND ($5::text IS NULL OR to_actor_id=$5)`;
+          AND actor_id=ANY($4::text[]) AND ${targets("to_actor_id")}`;
   // Keep the ordinary decision bound per resident, applied after filtering to the asker.
   const result = await client.query(
-    `${branch ? inheritedBeliefs : ""}
-     SELECT 'belief' AS kind, held.payload FROM unnest($4::text[]) AS actor(actor_id)
+    `${branch ? inheritedBeliefs + "," : "WITH"} recent AS (
+     SELECT held.payload FROM unnest($4::text[]) AS actor(actor_id)
      CROSS JOIN LATERAL (
        SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
         WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
@@ -1623,7 +1628,8 @@ async function readDeedEvidence(
         ORDER BY (belief.payload->'deed'->>'at')::bigint DESC,
                  (belief.payload->'deed'->>'atRevision')::numeric DESC NULLS LAST, belief.belief_id
         LIMIT $6
-     ) AS held
+     ) AS held)
+     SELECT 'belief' AS kind, payload FROM recent
      UNION ALL
      SELECT 'edge' AS kind, edge.payload FROM (${edges}) AS edge
       WHERE true ${stillRemembered("edge.revision_event_id")}`,
@@ -1633,7 +1639,7 @@ async function readDeedEvidence(
     const beliefs = [];
     const relationships = [];
     for (const value of result.rows) {
-      const row = record(value, "discretion");
+      const row = record(value, "deed evidence");
       if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
       else relationships.push(decodeRelationshipRevised(row.payload));
     }
