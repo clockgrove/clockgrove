@@ -713,6 +713,18 @@ deployment.
 
 [word-budget]: # (730)
 
+### Quiet town
+
+Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` for 128, 1,280 and
+12,800 residents across 2, 8 and 64 places. Each row reports total and slowest place advance
+in milliseconds (`elapsed`, `max`) and persisted events per resident. Live calls the local clock
+at half-day intervals. A fresh owner settles the next day in one call per place. Each call must
+finish within the 1,000 ms inline budget. The 250 ms activation gate controls starting another
+command. These are quiet days between decision rounds. The target is at most one event per
+resident per day including shared clock, light and weather events.
+
+[word-budget]: # (110)
+
 ### Deployed busy place
 
 The hot-space curve above, measured on staging. Dispatch Qualification with

@@ -21,6 +21,8 @@ const day = 86_400_000n;
 it.each([128, 1280, 12800])(
   "advances %i residents by place",
   async (size) => {
+    // Split even the smallest town. Keep at most 200 residents together so a
+    // single cold place fits the inline deadline, rounding up to an even split.
     const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
     const world = await placesWorld({ places, quietTown: true });
     const start = world.birth.state.simulationTime;
@@ -87,11 +89,16 @@ it.each([128, 1280, 12800])(
           }
           const elapsed = performance.now() - first;
           const end = start + (mode === "live" ? day : 2n * day);
-          const events: string[] = JSON.parse(
+          const byPlace: Record<string, string[]> = JSON.parse(
             await sql(
-              `SELECT json_agg(event_type ORDER BY event_type) FROM clockgrove.events WHERE simulation_time > ${end - day} AND simulation_time <= ${end}`,
+              `SELECT json_object_agg(space_id, types) FROM (
+                SELECT space_id, json_agg(event_type ORDER BY event_type COLLATE "C") AS types
+                FROM clockgrove.events WHERE simulation_time > ${end - day} AND simulation_time <= ${end}
+                GROUP BY space_id
+              ) AS writes`,
             ),
           );
+          const events = Object.values(byPlace).flat();
           const max = Math.max(...chunks);
           process.stdout.write(
             "town " +
@@ -113,14 +120,16 @@ it.each([128, 1280, 12800])(
             "time.advanced",
             ...(mode === "live" ? ["time.advanced"] : []),
           ];
-          expect(events).toEqual(scopes.flatMap(() => perPlace).sort());
+          expect(byPlace).toEqual(
+            Object.fromEntries(scopes.map(({ spaceId }) => [spaceId, perPlace.toSorted()])),
+          );
           expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
           expect(events.length).toBeLessThanOrEqual(size);
           expect(
             await sql(
-              "SELECT count(*) FROM clockgrove.partition_state_rows WHERE collection='thing'",
+              `SELECT count(*) FROM (SELECT partition_id FROM clockgrove.partition_state_rows WHERE collection='thing' GROUP BY partition_id HAVING count(*) = ${size / places}) AS full_places`,
             ),
-          ).toBe(String(size));
+          ).toBe(String(places));
         }
       });
     });
