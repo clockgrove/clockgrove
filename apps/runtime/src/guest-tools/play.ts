@@ -340,23 +340,15 @@ definePlayedAct("touch", {
   optional: [],
   run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "touch" } }),
 });
-for (const kind of ["put", "take-out"])
-  definePlayedAct(kind, {
-    description:
-      kind === "put"
-        ? "Put a thing you hold into a container."
-        : "Take a thing out of a container.",
-    properties: { objectId: text, containerId: text },
-    optional: [],
-    run: (shared, { token, objectId, containerId }) =>
-      shared.act(String(token), "mobility", {
-        action: {
-          kind: kind === "put" ? "placeInContainer" : "removeFromContainer",
-          objectId,
-          containerId,
-        },
-      }),
-  });
+definePlayedAct("put", {
+  description: "Put a thing you hold into a container.",
+  properties: { objectId: text, containerId: text },
+  optional: [],
+  run: (shared, { token, objectId, containerId }) =>
+    shared.act(String(token), "mobility", {
+      action: { kind: "placeInContainer", objectId, containerId },
+    }),
+});
 
 for (const name of ["fasten", "unfasten", "force"]) {
   definePlayedAct(name, {
