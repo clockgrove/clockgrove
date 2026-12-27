@@ -14,7 +14,9 @@ import { guestWorlds, poster, type World } from "./guest-shared-world.js";
 
 // A twenty-minute day: the local clock advance steps through every minute of it.
 const DAY_MS = 1_200_000;
-const short = { dayLengthMs: BigInt(DAY_MS) };
+// Each paused chunk settles its tide reports before the next advance. Keep the keeper
+// among the ten leads even when every decision takes a separate chunk.
+const short = { dayLengthMs: BigInt(DAY_MS), tideIntervalMs: BigInt(DAY_MS / 2) };
 const gazette = {
   name: "The Beacon Ledger",
   masthead: "Charts, weather and comings and goings on the point.",

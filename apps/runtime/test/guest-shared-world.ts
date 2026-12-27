@@ -110,6 +110,7 @@ export async function startWorld(
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
     dayLengthMs?: bigint;
     decisionAndTideIntervalMs?: bigint;
+    tideIntervalMs?: bigint;
     time?: ClockTime;
     /** The facts of its things, sorted by subject then fact; confirmed ones, unless they say. */
     facts?: readonly object[];
@@ -132,6 +133,7 @@ export async function startWorld(
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;
+    const tideIntervalMs = extra.tideIntervalMs ?? decisionIntervalMs;
     if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes);
     const rewrite = async (path: string, resource: unknown, entries = manifest.policies) => {
@@ -139,10 +141,10 @@ export async function startWorld(
       const entry = entries.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
     };
-    if (decisionIntervalMs !== undefined) {
+    if (tideIntervalMs !== undefined) {
       const path = "rules/on-tide.json";
       const tide = decodeResource(resources[path]!, path) as { trigger: { everyMs: bigint } };
-      tide.trigger.everyMs = decisionIntervalMs;
+      tide.trigger.everyMs = tideIntervalMs;
       await rewrite(path, tide, manifest.rules);
     }
     if (extra.time !== undefined || decisionIntervalMs !== undefined) {
