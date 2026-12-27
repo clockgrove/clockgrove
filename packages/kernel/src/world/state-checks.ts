@@ -323,7 +323,7 @@ export function registerWorldChecks(
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },
     }),
-    // Report the specific actor refusal when a resident would also fill the last world slot.
+    // Report the specific actor refusal when a resident would exceed both limits.
     preconditions.register({
       name: "world.actor-limit",
       version: 1,

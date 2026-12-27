@@ -184,9 +184,11 @@ it("a pending birth keeps its lifecycle slot, so a world of 12,799 actors refuse
   const lifecycle = start.state.lifecycle!;
   const conceived = {
     ...start,
+    schedules: start.schedules.map((item) => ({ ...item, dueAt: founder.state.simulationTime })),
     state: createWorldState({
       ...start.state,
       simulationTime: founder.state.simulationTime,
+      environment: founder.state.environment!,
       lifecycle: {
         ...lifecycle,
         entries: [

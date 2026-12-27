@@ -641,8 +641,13 @@ export function lifecycleDisagreement(
       continue;
     }
     if (entry.bornAt + kind.lifespanMs <= now) return `${at}.death`;
+    // Both records are in actor order. Keep matching by identity even for malformed inputs.
+    const needs = policy.wellbeing === undefined ? undefined : state.wellbeing?.entries;
+    const paired = needs?.[index];
     const health =
-      policy.wellbeing === undefined ? undefined : state.wellbeing?.entries[index]?.health;
+      paired?.objectId === entry.objectId
+        ? paired.health
+        : needs?.find((candidate) => candidate.objectId === entry.objectId)?.health;
     if (health !== undefined && health <= kind.deathHealth) return `${at}.death`;
     const gestation = entry.gestation;
     if (gestation !== null) {
