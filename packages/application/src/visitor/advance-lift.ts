@@ -12,6 +12,7 @@ import type { VisitorAct } from "./act.js";
 import { settleRaised } from "./bearing.js";
 import { visitorOf } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import { VISITOR_TRANSITION, VISITOR_USE } from "./events.js";
 import { installedMap } from "./mobility.js";
 
@@ -95,6 +96,8 @@ export function advanceLift(
     after,
   );
   if (!result.ok) return;
+  const warning = confirmFalls(act, result.record.notices);
+  if (warning) return warning;
   const append = act.append(VISITOR_TRANSITION, null, result.record);
   // The helper's reply is what bears their name, and what falls because the thing went up. The asker's
   // own act may hold more than the ask: its return to play, an offer it ends, or whoever goes after them.
@@ -112,11 +115,13 @@ export function advanceLift(
         ? { ...event, principalId, attribution }
         : event,
   );
+  const hidden = new Set(append.privateResponses);
+  const extra = [...replied, ...fell].filter((event) => !hidden.has(event.eventId));
   const answered = append.stableResult as { readonly eventCount: number };
   return act.perceiveEvents({
     ...append,
     events,
-    stableResult: { ...answered, eventCount: answered.eventCount - replied.length - fell.length },
-    privateResponses: [...replied, ...fell].map((event) => event.eventId),
+    stableResult: { ...answered, eventCount: answered.eventCount - extra.length },
+    privateResponses: [...hidden, ...extra.map((event) => event.eventId)],
   });
 }

@@ -205,6 +205,62 @@ async function sceneReader(
     );
 }
 
+it("binds the warning for a visible load to the pickup, player and current scene", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "falling-light");
+    const { submit, identity } = world;
+    const alice = await addAlice(world);
+    await submit("join");
+    await submit("alice-join", undefined, null, alice);
+    const action = { kind: "pickup", objectId: "beacon.chair" };
+    const lift = (key: string, revision: bigint, confirmCommandId?: string, actor = identity) =>
+      submit(
+        key,
+        { action, ...(confirmCommandId && { confirmCommandId }) },
+        revision,
+        actor,
+        "visitor.mobility",
+      );
+    const warning = {
+      events: [],
+      value: { refusal: { code: "confirmation-required", reason: "This will bring down Hammer." } },
+    };
+    expect(await lift("warn", 0n)).toMatchObject(warning);
+    expect(await lift("other", 0n, "warn", alice)).toMatchObject(warning);
+    expect(
+      await submit(
+        "different",
+        { action: { ...action, objectId: "beacon.axe-01" }, confirmCommandId: "warn" },
+        0n,
+        identity,
+        "visitor.mobility",
+      ),
+    ).toMatchObject({ events: [], value: { refusal: { code: "invalid-input" } } });
+    expect(
+      (await submit("change", { kind: "pickup", objectId: "beacon.axe-01" }, 0n)).value.status,
+    ).toBe("committed");
+    expect(await lift("again", 1n, "warn")).toMatchObject(warning);
+    const read = await sceneReader(fixture, world);
+    const { cursor } = await read();
+    const fall = await lift("yes", 1n, "again");
+    expect(fall.value.status).toBe("committed");
+    expect(fall.events.map(({ type }) => type)).toEqual(["visitor.mobility"]);
+    expect(fall.value).toMatchObject({ eventCount: 1 });
+    expect(
+      JSON.parse(
+        await world.sql(
+          "SELECT payload FROM clockgrove.events WHERE command_id='yes' AND event_type='visitor.use'",
+        ),
+      ),
+    ).toMatchObject({
+      notice: { change: { objectId: "beacon.hammer", to: "fallen" } },
+    });
+    expect((await read(cursor)).frames).toContainEqual(
+      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+    );
+  });
+});
+
 it("sees the last light fall out of the gallery on replay", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const world = await visitorFixture(fixture, "falling-light");
@@ -228,12 +284,29 @@ it("sees the last light fall out of the gallery on replay", async () => {
     const read = await sceneReader(fixture, world);
     const { cursor } = await read();
     const fall = await submit("lift", { kind: "pickup", objectId: "beacon.chair" }, 3n, alice);
-    expect(fall.events.at(-1)?.payload).toMatchObject({
+    expect(fall.value.status).toBe("committed");
+    expect(fall.events.map(({ type }) => type)).toEqual(["visitor.mobility"]);
+    expect(fall.value).toMatchObject({ eventCount: 1 });
+    expect(fall.events[0]!.payload).not.toHaveProperty("damage");
+    expect(
+      JSON.stringify(fall, (_, value) => (typeof value === "bigint" ? String(value) : value)),
+    ).not.toContain(objectId);
+    expect(
+      JSON.parse(
+        await world.sql(
+          "SELECT payload FROM clockgrove.events WHERE command_id='lift' AND event_type='visitor.use'",
+        ),
+      ),
+    ).toMatchObject({
       notice: { origin: "beacon.gallery", originLit: true },
     });
-    expect((await read(cursor)).frames).toContainEqual(
+    const { frames } = await read(cursor);
+    expect(frames).toContainEqual(
       expect.objectContaining({ modality: "sight", description: "Something falls." }),
     );
+    expect(
+      JSON.stringify(frames, (_, value) => (typeof value === "bigint" ? String(value) : value)),
+    ).not.toContain("beacon.chair");
   });
 });
 

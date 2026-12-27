@@ -29,6 +29,7 @@ import {
   exchangesLeft,
   personNamed,
 } from "../visitor/lifts.js";
+import { visitorDark } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import { withOwners } from "../visitor/owning.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
@@ -154,7 +155,13 @@ function runTogether(
     if (other === undefined) return refuse(`payload.${path}`);
     decided =
       type === "character.teach"
-        ? decideTeaching(policy, state, { person, spaceId }, payload.knowHow!, other)
+        ? decideTeaching(
+            policy,
+            state,
+            { person, spaceId, canShow: () => !visitorDark(policy, spaceId, state) },
+            payload.knowHow!,
+            other,
+          )
         : decideLiftAsk(
             policy,
             { state, possessions },

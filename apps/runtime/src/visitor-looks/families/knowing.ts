@@ -8,7 +8,7 @@ declare module "../family.js" {
   }
   interface LookFields {
     /** In a world with know-how: what the visitor knows how to do, by the id teaching it names. */
-    readonly knowHow: readonly { readonly id: string; readonly name: string }[];
+    readonly knowHow: ReturnType<typeof knownTo>;
     /** In a world where work tires: how tired the visitor is; at `limit` they can do no more. */
     readonly tiredness: { readonly level: number; readonly limit: number };
   }

@@ -572,7 +572,15 @@ export function describeHold(hold: FasteningHold | undefined, subject: string) {
           hold.fastening.to && "another thing",
         )
       : "";
-  return words + (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "");
+  return (
+    words +
+    forceMarks(hold) +
+    (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "")
+  );
+}
+
+export function forceMarks(hold: FasteningHold | undefined) {
+  return hold?.condition === "broken" ? " The fastening bears marks of force." : "";
 }
 
 /** A deferred crossing remembers its destination. Check the doors again at departure. */

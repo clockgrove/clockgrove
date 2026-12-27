@@ -21,6 +21,9 @@ export const peopleDeclaration: VisitorDeclaration<"people"> = {
   id: "people",
   policy: {
     knowHow: { order: 162, read: (value, at, { entityIds }) => parseKnowHow(value, at, entityIds) },
-    tiredness: { order: 164, read: parseTiredness },
+    tiredness: {
+      order: 164,
+      read: (value, at, { spaceIds }) => parseTiredness(value, at, spaceIds),
+    },
   },
 };
