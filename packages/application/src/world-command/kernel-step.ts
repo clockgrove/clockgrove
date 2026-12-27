@@ -184,7 +184,9 @@ export function runKernel(
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
   visit?: Visit,
-  placementPolicy: InstalledVisitorPolicy["policy"] | undefined = resident?.map?.policy,
+  placementPolicy:
+    | (InstalledVisitorPolicy["policy"] & Pick<InstalledVisitorPolicy, "facts">)
+    | undefined = resident?.map?.policy,
   pick?: UtilityPick,
   searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
   /** What a place of many needs of the others: their rooms, or the event of one it answers. */

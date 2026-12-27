@@ -20,6 +20,7 @@ import {
   type HeardSound,
   type MobilityState,
   replayVisitorSense,
+  residentUses,
   type SoundHearing,
   standingSoundChanges,
   standingSoundHeard,
@@ -209,7 +210,9 @@ function settle(input: Settlement | PhysicalSettlement) {
     // a distinct local key and restore the real recipient before recording it.
     const recipients = new Map<WorldPersonaId, Visitor>();
     const rooms = new Map<WorldPersonaId, SpaceId>();
-    for (const { personaId, principalId, worldMembershipId, spaceId } of listeners) {
+    let mover: { personaId: WorldPersonaId; fromSpaceId: SpaceId } | undefined;
+    for (const listener of listeners) {
+      const { personaId, principalId, worldMembershipId, spaceId } = listener;
       const key = decodeOpaqueId(
         JSON.stringify([personaId, principalId, worldMembershipId]),
         "WorldPersonaId",
@@ -217,6 +220,8 @@ function settle(input: Settlement | PhysicalSettlement) {
       if (rooms.has(key)) throw new TypeError("Duplicate visitor anchor");
       recipients.set(key, { personaId, principalId, worldMembershipId });
       rooms.set(key, spaceId);
+      if (action.kind === "move" && sameVisitor(input, listener))
+        mover = { personaId: key, fromSpaceId: action.transition.fromSpaceId };
     }
     const resident: ResidentHearing[] = [];
     for (const hearing of standingSoundChanges(
@@ -225,10 +230,21 @@ function settle(input: Settlement | PhysicalSettlement) {
       rooms,
       new Set(burningSpaces(before, input.senses, policy)),
       new Set(burningSpaces(after, senses, policy)),
-      { before, after, ...residentListeners(input, after, resident) },
+      {
+        before,
+        after,
+        trackSource: true,
+        ...(mover && { crossing: mover }),
+        ...residentListeners(input, before, after, resident),
+      },
     )) {
       const { exit, distanceM } =
-        standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
+        standingSoundHeard(
+          policy,
+          hearing.soundId,
+          hearing.spaceId,
+          hearing.kind === "sound-stopped" ? before : after,
+        ) ?? {};
       append(VISITOR_HEARING, {
         ...hearing,
         ...recipients.get(hearing.personaId)!,
@@ -251,6 +267,7 @@ function settle(input: Settlement | PhysicalSettlement) {
 /** Use the post-act room index. A physical step keeps that index on the live world. */
 function residentListeners(
   input: Settlement | PhysicalSettlement,
+  before: WorldState | ThingLookup,
   after: WorldState | ThingLookup,
   evidence: ResidentHearing[],
 ) {
@@ -266,12 +283,23 @@ function residentListeners(
             { room },
           );
   return {
-    reached(room: string, stopped: boolean, heard: () => HeardSound, words: string) {
+    reached(
+      room: string,
+      stopped: boolean,
+      heard: () => HeardSound,
+      words: string,
+      continuousFrom?: string,
+    ) {
       const observers = occupants(room)
         .filter((id) => {
           if (!declared.has(id) || !listens(id)) return false;
+          if (continuousFrom !== undefined) {
+            const prior =
+              typeof before === "function" ? before(id) : findEntity(before.entities, id);
+            if (prior?.spaceId === continuousFrom) return false;
+          }
           const entity = typeof after === "function" ? after(id) : findEntity(after.entities, id);
-          return entity && entityIsActive(entity);
+          return entity && entityIsActive(entity) && residentUses(input.policy, entity, "hearing");
         })
         .sort();
       if (!observers.length) return;

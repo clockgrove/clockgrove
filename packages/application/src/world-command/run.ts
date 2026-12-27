@@ -151,6 +151,7 @@ export async function runWorldCommand(
     goes ||
     timedMap ||
     settles ||
+    placementPolicy?.standingSounds?.length ||
     (placeMessage && "crossing" in placeMessage && installed?.carrying)
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
@@ -515,7 +516,9 @@ export async function runWorldCommand(
                 ...(request.inLine && { inLine: request.inLine }),
               }
             : undefined,
-          placementPolicy,
+          placementPolicy?.standingSounds?.length && facts
+            ? { ...placementPolicy, facts }
+            : placementPolicy,
           pickFor(locked),
           timedMap && spaces
             ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }

@@ -1,22 +1,34 @@
-import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
+  type AttributionEnvelope,
+  decodeAttributionEnvelope,
+  type ObjectId,
+  type SpaceId,
+} from "@clockgrove/contracts";
+
+import {
+  borneBy,
   type CommandWorld,
+  personaHolder,
+  relocated,
+  sameHolder,
   type VisitorIdentity,
   visitorKey,
   type WorldBehaviorPack,
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  emptyVisitorSenses,
   type PlaceSeeds,
   returnBody,
   sensesOf,
   type VisitorSenses,
+  visitorInventory,
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
-import { withdrawal } from "../visitor/families.list.js";
+import { moveDenial, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -25,11 +37,12 @@ import type {
   VisitorPayload,
 } from "../visitor/family.js";
 import { lostOffers } from "../visitor/lapsing.js";
+import { frameOf } from "../visitor/mobility.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
-import type { AdmittedVisitorAct } from "../visitor-command.js";
+import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
@@ -432,4 +445,89 @@ export function withdrawGone(
     return refusal;
   }
   return appendControl(request, locked, withdrawn.type, withdrawn.payload, withdrawn.record);
+}
+
+/** Judge known exits with the admitted move itself. Each branch gets its own document, never the
+ * mutable live partition. No part of the resulting append is written. */
+export function visitorMoveJudge(
+  request: JournalExecuteRequest & { route: NonNullable<JournalExecuteRequest["route"]> },
+  locked: LockedPartitionState,
+  installed: InstalledVisitorPolicy,
+  behavior: WorldBehaviorPack,
+) {
+  const { live: _live, ...snapshot } = locked;
+  const attribution = decodeAttributionEnvelope({
+    ...request.command.attribution,
+    authorityDecisionId: request.authorityDecision.authorityDecisionId,
+  });
+  const senses = snapshot.visitorSenses ?? emptyVisitorSenses;
+  const possessions = snapshot.holdings?.possessions ?? [];
+  const personaId = request.authorityDecision.inputs.personaId!;
+  return (from: SpaceId, exit: string, projected?: WorldState) => {
+    const state = projected ?? snapshot.document.state;
+    const command = {
+      ...request.command,
+      expected: { partitionRevision: state.revision },
+      payload: { schemaVersion: 1, exit },
+    };
+    const asked = { ...request, command };
+    const admitted = admitVisitorAct(asked, installed);
+    const move = admitted.decide(from, {
+      state,
+      senses,
+      possessions,
+      amounts: behavior.policy.amounts,
+    });
+    if (!move.ok || move.transition?.kind !== "moved") return;
+    const { spaceId } = move;
+    if (!projected) {
+      const denial = moveDenial(
+        { state, policy: installed.policy, personaId, senses },
+        move.transition,
+        visitorInventory(possessions, personaId),
+      );
+      return { spaceId, reason: denial?.reason };
+    }
+    const result = runVisit(
+      { admitted, installed, referee: undefined },
+      asked,
+      {
+        ...snapshot,
+        visitorAnchor: from,
+        revision: state.revision,
+        document: { ...snapshot.document, state },
+      },
+      attribution,
+      behavior,
+      state,
+      senses,
+      undefined,
+      snapshot.sharedWorld === true || visitorsOf(state).shared(),
+    );
+    if (result.outcome === "committed") return { spaceId, state: result.after?.state };
+    const answer = result.stableResult as { refusal?: { reason?: string } };
+    const reason = answer.refusal?.reason;
+    if (!reason) return undefined;
+    // Ask about the next exit with the same load. Never assume the player dropped a particular
+    // thing, acquired a key or received help to get past this one.
+    const person = personaHolder(personaId);
+    const lift = borneBy(state, person, from);
+    const party = lift?.bearers ?? [person];
+    const cargo = possessions
+      .filter(({ holder }) => party.some((one) => sameHolder(one, holder)))
+      .map(({ objectId }) => objectId);
+    if (lift) cargo.push(lift.objectId);
+    for (const one of party) if (one.kind === "character") cargo.push(one.objectId);
+    const entities = relocated(state, cargo, { spaceId, frameId: frameOf(installed, spaceId) });
+    if (!entities) return { spaceId, reason };
+    const visitors = state.visitors?.map((body) =>
+      body.spaceId === from &&
+      (lift
+        ? party.some((one) => sameHolder(one, personaHolder(body.personaId)))
+        : visitorKey(body) === visitorKey(actingPlayer(asked)))
+        ? { ...body, spaceId }
+        : body,
+    );
+    return { spaceId, reason, state: { ...state, entities, ...(visitors && { visitors }) } };
+  };
 }
