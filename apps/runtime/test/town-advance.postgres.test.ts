@@ -3,60 +3,127 @@
 // test-claim: Place owners commit quiet live and sleeping days through 12,800 residents within the inline budget.
 // test-reason: Building and journaling a town at all three scales needs the nightly runner.
 
-import {seedProjectionHash} from "@clockgrove/application";
-import {decodeOpaqueId} from "@clockgrove/contracts";
-import {createWorldState} from "@clockgrove/domain";
-import {createWorldSchedules,createDeterministicIdSource} from "@clockgrove/kernel";
-import {expect,it} from "vitest";
-import {applyMigrations,withDisposableDatabase,
-// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { seedProjectionHash } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { createWorldState } from "@clockgrove/domain";
+import { createDeterministicIdSource, createWorldSchedules } from "@clockgrove/kernel";
+import { expect, it } from "vitest";
+import {
+  applyMigrations,
+  withDisposableDatabase,
+  // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
-import {CATCH_UP_BUDGET_MS,PostgreSqlCommandOwner} from "../src/world-commands.js";
-import {placesWorld,room,placeOwners} from "./places-fixture.js";
-import {type DatabaseFixture,provisionTestWorld,truthOf,withClient} from "./world-fixture.js";
+import { CATCH_UP_BUDGET_MS, PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { placeOwners, placesWorld, room } from "./places-fixture.js";
+import { type DatabaseFixture, provisionTestWorld, truthOf, withClient } from "./world-fixture.js";
 
 const day = 86_400_000n;
-it.each([128,1280,12800])("advances %i residents by place",async size=>{
-  const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
-  const world = await placesWorld({places,quietTown:true});
-  const start = world.birth.state.simulationTime;
-  // Sample between decision rounds, as in the kernel's quiet month.
-  const dueAt=start+3n*day;
-  const original=world.birth.state;
-  const entities=Array.from({length:size},(_,i)=>({...original.entities[i%places]!,objectId:decodeOpaqueId("places.resident-"+String(i).padStart(5,"0"),"ObjectId")}));
-  const state=createWorldState({...original,entities,wellbeing:{entries:entities.map(({objectId})=>({...original.wellbeing!.entries[0]!,objectId}))}});
-  const schedules=createWorldSchedules(state,world.behavior,createDeterministicIdSource({commandId:decodeOpaqueId(world.birth.genesisCommandId,"CommandId"),eventIndex:0,randomStream:"genesis"})).map(decision=>({...decision,dueAt,idempotencyKey:decision.id+":"+dueAt}));
-  expect(schedules).toHaveLength(size);
-  const birth={...world.birth,state,schedules,expectedSeedProjectionHash:seedProjectionHash({...world.birth,state,schedules})};
-  await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
-    await applyMigrations(fixture.tools,fixture.environment);
-    const played=await provisionTestWorld(fixture,{...world,birth,genesis:{seed:async()=>({ok:true,birth})}},"principal-places");
-    const sql=truthOf(fixture);
-    await withClient(fixture.environment,async client=>{
-      const {scopeOf}=placeOwners(client,played,sql);
-      const scopes=Array.from({length:places},(_,i)=>scopeOf(room(i)));
-      for(const mode of ["live","sleep"] as const){
-        const owner=new PostgreSqlCommandOwner(client);
-        const chunks:number[]=[];
-        const first= performance.now();
-        for(const offset of mode==="live"?[day/2n,day]:[2n*day]){
-          for(const scope of scopes){
-            const throughMs=start+offset;
-            const before=performance.now();
-            const result=await owner.advanceBy(scope,{throughMs});
-            chunks.push(performance.now()-before);
-            expect(result.complete).toBe(true);
-            expect(result.simulationTime).toBe(throughMs);
-          }
-        }
-        const elapsed=performance.now()-first;
-        const end=start+(mode==="live"?day:2n*day);
-        const events:string[]=JSON.parse(await sql(`SELECT json_agg(event_type ORDER BY event_type) FROM clockgrove.events WHERE simulation_time > ${end-day} AND simulation_time <= ${end}`));
-        console.log({size,places,mode,elapsed,max:Math.max(...chunks),events:events.length,perResident:events.length/size,types:[...new Set(events)]});
-        expect(Math.max(...chunks)).toBeLessThan(CATCH_UP_BUDGET_MS);
-        expect(events.length).toBeLessThanOrEqual(size);
-        expect(await sql("SELECT count(*) FROM clockgrove.partition_state_rows WHERE collection='thing'")).toBe(String(size));
-      }
+it.each([128, 1280, 12800])(
+  "advances %i residents by place",
+  async (size) => {
+    const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
+    const world = await placesWorld({ places, quietTown: true });
+    const start = world.birth.state.simulationTime;
+    // Sample between decision rounds, as in the kernel's quiet month.
+    const dueAt = start + 3n * day;
+    const original = world.birth.state;
+    const entities = Array.from({ length: size }, (_, i) => ({
+      ...original.entities[i % places]!,
+      objectId: decodeOpaqueId("places.resident-" + String(i).padStart(5, "0"), "ObjectId"),
+    }));
+    const entries = entities.map(({ objectId }) => ({
+      ...original.lifecycle!.entries[0]!,
+      objectId,
+      householdId: objectId,
+    }));
+    const state = createWorldState({
+      ...original,
+      entities,
+      lifecycle: { entries, households: entries.map((entry) => entry.householdId) },
+      wellbeing: {
+        entries: entities.map(({ objectId }) => ({ ...original.wellbeing!.entries[0]!, objectId })),
+      },
     });
-  });
-},180_000);
+    const schedules = createWorldSchedules(
+      state,
+      world.behavior,
+      createDeterministicIdSource({
+        commandId: decodeOpaqueId(world.birth.genesisCommandId, "CommandId"),
+        eventIndex: 0,
+        randomStream: "genesis",
+      }),
+    ).map((decision) => ({ ...decision, dueAt, idempotencyKey: decision.id + ":" + dueAt }));
+    expect(schedules).toHaveLength(size);
+    const birth = {
+      ...world.birth,
+      state,
+      schedules,
+      expectedSeedProjectionHash: seedProjectionHash({ ...world.birth, state, schedules }),
+    };
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const played = await provisionTestWorld(
+        fixture,
+        { ...world, birth, genesis: { seed: async () => ({ ok: true, birth }) } },
+        "principal-places",
+      );
+      const sql = truthOf(fixture);
+      await withClient(fixture.environment, async (client) => {
+        const { scopeOf } = placeOwners(client, played, sql);
+        const scopes = Array.from({ length: places }, (_, i) => scopeOf(room(i)));
+        for (const mode of ["live", "sleep"] as const) {
+          const owner = new PostgreSqlCommandOwner(client);
+          const chunks: number[] = [];
+          const first = performance.now();
+          for (const offset of mode === "live" ? [day / 2n, day] : [2n * day]) {
+            for (const scope of scopes) {
+              const throughMs = start + offset;
+              const before = performance.now();
+              const result = await owner.advanceBy(scope, { throughMs });
+              chunks.push(performance.now() - before);
+              expect(result.complete).toBe(true);
+              expect(result.simulationTime).toBe(throughMs);
+            }
+          }
+          const elapsed = performance.now() - first;
+          const end = start + (mode === "live" ? day : 2n * day);
+          const events: string[] = JSON.parse(
+            await sql(
+              `SELECT json_agg(event_type ORDER BY event_type) FROM clockgrove.events WHERE simulation_time > ${end - day} AND simulation_time <= ${end}`,
+            ),
+          );
+          const max = Math.max(...chunks);
+          process.stdout.write(
+            "town " +
+              JSON.stringify({
+                size,
+                places,
+                mode,
+                elapsed,
+                max,
+                events: events.length,
+                perResident: events.length / size,
+              }) +
+              "\n",
+          );
+          const perPlace = [
+            "environment.phase-changed",
+            "environment.phase-changed",
+            "weather.transitioned",
+            "time.advanced",
+            ...(mode === "live" ? ["time.advanced"] : []),
+          ];
+          expect(events).toEqual(scopes.flatMap(() => perPlace).sort());
+          expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
+          expect(events.length).toBeLessThanOrEqual(size);
+          expect(
+            await sql(
+              "SELECT count(*) FROM clockgrove.partition_state_rows WHERE collection='thing'",
+            ),
+          ).toBe(String(size));
+        }
+      });
+    });
+  },
+  180_000,
+);

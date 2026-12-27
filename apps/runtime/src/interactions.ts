@@ -260,13 +260,11 @@ export function sayAudience(
   return outcome?.ok
     ? {
         resolverVersion: outcome.value.resolverVersion,
-        observers: outcome.value.reasons
-          .filter(isInclusion)
-          .map((reason) => ({
-            observerId: reason.observerId,
-            reason: reason.code,
-            detailLevel: reason.detailLevel,
-          })),
+        observers: outcome.value.reasons.filter(isInclusion).map((reason) => ({
+          observerId: reason.observerId,
+          reason: reason.code,
+          detailLevel: reason.detailLevel,
+        })),
       }
     : { resolverVersion: RESOLVER_VERSION, observers: [] };
 }
