@@ -42,7 +42,26 @@ it("remembers the local way and only the name seen before departure", async ({
       await sha256Hex(updated);
     await writePack(
       directory,
-      await editVisitorPolicy(fixture, ({ bringing: _bringing, ...policy }) => policy),
+      await editVisitorPolicy(fixture, ({ bringing: _bringing, ...policy }) => ({
+        ...policy,
+        spaces: policy.spaces.map((space) => ({
+          ...space,
+          exits:
+            space.id === "beacon.store"
+              ? []
+              : space.exits.filter((exit) => exit.to !== "beacon.store"),
+        })),
+        commons: {
+          builderRoles: ["world-guest"],
+          residentRoles: ["world-guest"],
+          claimable: ["beacon.gallery"],
+          lots: ["beacon.store"],
+          materials: [],
+          recipes: [],
+          settings: [],
+          quorum: 1,
+        },
+      })),
     );
   }
   await runNativeWorldOwnerJourney(
@@ -72,6 +91,18 @@ it("remembers the local way and only the name seen before departure", async ({
       await act("north", "visitor.move", { exit: "north" });
       await scene("perception-passes");
       await scene("perception-fault", { on: "true" });
+      await act("claim", "visitor.commons", { action: { kind: "claim" } });
+      await act("build", "visitor.commons", {
+        action: {
+          kind: "build",
+          exit: "studio",
+          returnExit: "out",
+          name: "Studio",
+          description: "A drawing room.",
+        },
+      });
+      await act("inside", "visitor.move", { exit: "studio" });
+      await act("outside", "visitor.move", { exit: "out" });
       await act("south", "visitor.move", { exit: "south" });
       await act("back", "visitor.move", { exit: "north" });
       const memories = async () =>
@@ -83,7 +114,16 @@ it("remembers the local way and only the name seen before departure", async ({
         );
       const expected = ["beacon.master", "beacon.pilot"].flatMap((actor) => {
         const sight = actor === "beacon.pilot";
-        return ["north", "south", "back", "leave"].map((key) => [
+        return (
+          [
+            ["north", "arrival", "south"],
+            ["inside", "departure", "studio"],
+            ["outside", "arrival", "studio"],
+            ["south", "departure", "south"],
+            ["back", "arrival", "south"],
+            ["leave", "departure", null],
+          ] as const
+        ).map(([key, direction, way]) => [
           actor,
           key,
           sight ? "sight" : "sound",
@@ -92,14 +132,14 @@ it("remembers the local way and only the name seen before departure", async ({
             spaceId: "beacon.gallery",
             regionIds: [],
             passage: {
-              direction: key === "south" || key === "leave" ? "departure" : "arrival",
-              ...(key !== "leave" && { way: "south" }),
+              direction,
+              ...(way && { way }),
               ...(sight && { name: "Ada Snow" }),
             },
           },
         ]);
       });
-      expect(await memories()).toEqual([expected[0], expected[4]]);
+      expect(await memories()).toEqual([expected[0], expected[6]]);
       await owner.replace(true);
       await scene("perception-fault", { on: "false" });
       await act("leave", "visitor.leave");
