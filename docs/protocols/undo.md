@@ -90,11 +90,10 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 
 ## Every store of a world
 
-`apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
-world must be added to one.
+`apps/runtime/test/undo-stores.postgres.test.ts` checks that these lists cover every world table.
 
-One that goes back is added to `undo_stores()` after the tables its rows refer to, gets the three
-`undo_` triggers, and `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
+A restored table follows its dependencies in `undo_stores()` and gets the three
+`undo_` triggers. `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
 on it. All are in `db/schema/30_undo.sql` or beside the table.
 
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
@@ -144,8 +143,9 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** App reports: `living_reports`, `living_report_words`.
-Model calls and costs: `model_calls`, `feature_model_calls`,
+**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) and
+their protected text in `living_reports` and `living_report_words`.
+Model calls and costs include `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
 `pilot_world_budgets`. [News](world-news.md) counts once a post of it succeeded; any other loses the

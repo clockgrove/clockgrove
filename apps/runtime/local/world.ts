@@ -77,6 +77,7 @@ const wranglerPackage = require.resolve("wrangler/package.json");
 const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
 /** The production entry with the MCP installation operator composed (./world-entry.ts). */
 const ENTRY = path.resolve(import.meta.dirname, "world-entry.ts");
+export const HOSTED_ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
 /** The compatibility date and flags of the deployed Worker (infra/wrangler/*.json). */
 const COMPATIBILITY_DATE = "2026-10-01";
 const COMPATIBILITY_FLAGS = ["nodejs_compat"];
@@ -335,12 +336,15 @@ function adminConnection(environment: Readonly<Record<string, string>>): string 
 
 /**
  * Bundle the local Worker, or another `entry` such as the hosted one, under the caller's temporary
- * directory and return its entry path. Inside a Vitest run whose global setup built the local Worker
- * (test/local-worker-setup.ts), every process of the run uses that one build.
+ * directory and return its entry path. Vitest runs share the build of the entry their global setup prepared.
  */
 export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<string> {
-  const built = process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
-  if (built && entry === ENTRY) return built;
+  if (process.env.VITEST) {
+    if (entry === ENTRY && process.env.CLOCKGROVE_TEST_LOCAL_WORKER)
+      return process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
+    if (entry === HOSTED_ENTRY && process.env.CLOCKGROVE_TEST_HOSTED_WORKER)
+      return process.env.CLOCKGROVE_TEST_HOSTED_WORKER;
+  }
   const output = path.join(owner, "bundle");
   const config = path.join(owner, "wrangler.json");
   await writeFile(
@@ -377,7 +381,9 @@ export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<s
     },
   );
   if (bundled.error !== undefined || bundled.status !== 0)
-    throw new Error(`the Worker did not bundle:\n${bundled.stderr}`);
+    throw new Error(
+      `the Worker did not bundle (${bundled.error ?? bundled.signal ?? bundled.status}):\n${bundled.stderr}`,
+    );
   const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
   if (entries.length !== 1 || entries[0] === undefined)
     throw new Error(`the Worker bundle has ${entries.length} entries`);

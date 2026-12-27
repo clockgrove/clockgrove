@@ -2870,7 +2870,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     AND e.event_id = r.position_entry->>'eventId'
     AND (e.event_type = 'visitor.holding'
       OR e.event_type = 'visitor.hearing' AND e.payload ? 'observers'
-      OR e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered')
+      OR e.event_type = 'visitor.sense' AND e.payload->>'kind' IN ('discovered','light-seen'))
   ORDER BY r.position_order
 $$;
 REVOKE ALL ON FUNCTION clockgrove.recovery_replay_positions(text,text,text,text,bigint,bigint) FROM PUBLIC;
