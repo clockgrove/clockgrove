@@ -275,3 +275,33 @@ it("validates resident decisions against the living pack and its local menu", as
     }),
   );
 });
+
+it("reads a strike with a declared tool on a resident round", () => {
+  const steps = [{ kind: "strike", objectId: "port.pin" }];
+  const rounds = [{ ...round, steps }];
+  expect(() => parseVisitorPolicy({ ...policy, residentRounds: rounds })).toThrow(
+    /strike requires/u,
+  );
+  expect(
+    parseVisitorPolicy({
+      ...policy,
+      game: { harm: true },
+      playerNeeds: { harmSteps: { blow: 1500 } },
+      residentRounds: rounds,
+    }).residentRounds,
+  ).toEqual(rounds);
+});
+
+it("requires resident harm permission to name a resident as a strike target", () => {
+  const steps = [{ kind: "strike", objectId: "port.pin", targetId: "port.keeper" }];
+  const residentRounds = [{ ...round, steps }];
+  const read = (residents: boolean) =>
+    parseVisitorPolicy({
+      ...policy,
+      game: { harm: true },
+      playerNeeds: { harmSteps: { blow: 1500, residents } },
+      residentRounds,
+    });
+  expect(() => read(false)).toThrow(/permission/u);
+  expect(read(true).residentRounds).toEqual(residentRounds);
+});

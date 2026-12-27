@@ -77,14 +77,16 @@ function worldFull({ policy, locked, principalId, worldMembershipId, personaId }
   return others.length + (locked.elsewhere?.players ?? 0) >= policy.maximumPlayers;
 }
 
-const readsAs = (name: string) =>
-  name
+const readsAs = (name: string, skeleton: (text: string) => string) => {
+  const normalized = name
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .normalize("NFKC")
     .trim()
-    .replace(/\s+/gu, " ")
-    .toLowerCase()
-    .toUpperCase();
+    .replace(/\s+/gu, " ");
+  // Fold after mapping too, since capitalizing Greek ν first loses its resemblance to v.
+  const folded = normalized.toLowerCase().toUpperCase();
+  return { spelling: skeleton(normalized).toUpperCase(), folded: skeleton(folded) };
+};
 
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
@@ -97,11 +99,15 @@ function unavailable(act: VisitorAct, chosen?: string) {
       return refused({ code: "name-fixed", reason: "You already have a name in this world." });
     return;
   }
-  const key = readsAs(chosen ?? fallback ?? "A visitor");
+  const skeleton = act.installed.playerNameSkeleton;
+  if (!skeleton) throw new TypeError("player name comparison unavailable");
+  const key = readsAs(chosen ?? fallback ?? "A visitor", skeleton);
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
-      return label && readsAs(label) === key;
+      if (!label) return false;
+      const other = readsAs(label, skeleton);
+      return other.spelling === key.spelling || other.folded === key.folded;
     })
   )
     return refused({

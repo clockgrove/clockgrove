@@ -1,7 +1,7 @@
 # Resident decisions
 
-This is the pack declaration for a living resident's responses. Runtime support follows in
-the living play change. Use a clock with `time` set to `play` and add this field beside
+This is the pack declaration for a living resident's responses. Use a
+clock with `time` set to `play` and add this field beside
 `entities` in a visitor policy with `livingOnly` set to true.
 
 ```json
@@ -12,7 +12,7 @@ the living play change. Use a clock with `time` set to `play` and add this field
       "actorId": "port.keeper",
       "spaceId": "port.hall",
       "when": { "kind": "act", "label": "Corner the keeper" },
-      "model": { "alias": "resident", "maxCostMicrousd": 500 },
+      "model": { "alias": "resident", "maxCostMicrousd": 1000 },
       "choices": [
         { "id": "flee", "label": "Run outside", "effect": { "kind": "go", "exit": "outside" } },
         { "id": "bluff", "label": "Bluff", "effect": { "kind": "say", "line": "I have the key." } },
@@ -35,5 +35,16 @@ speech. A move names a local exit within the same place and grants no right of p
 Choose a speech or silence id as the fallback so it remains possible with every door shut.
 
 Omit `model` for the fallback alone. Otherwise name a configured model alias and set
-a positive integer ceiling in millionths of a US dollar per call. The example ceiling
-illustrates the units. A missing or unusable answer selects the fallback.
+a positive integer ceiling in millionths of a US dollar per call. The example matches the gateway’s default per-call reservation. A smaller ceiling
+can refuse the call before dispatch. A missing or unusable answer selects the fallback.
+
+Joining or moving into the room triggers an arrival if the resident sees or hears it.
+An act requires the visitor to recognize the resident and the resident to see the gesture.
+Use the offered `{ "kind": "encounter", "label": "Corner the keeper" }` as the
+`action` of `visitor.commons`. In the client, send `{ kind: "commons", action }`. Like an emote, it takes no time by default. The
+response happens with it. Only the perceived trigger and choice labels go to the model.
+It selects a response and a motive. If the exit is blocked the fallback applies.
+
+Inspect the command with operator evidence access to read the `visitor.decision` event
+for the resident, trigger, point, choice and reason. The scene feed carries a call or
+departure to those who perceived it. Replay applies the recorded effects directly.

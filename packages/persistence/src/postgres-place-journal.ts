@@ -579,6 +579,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // A guard may have learned of a wrong since the last act, even without a decision due.
       learning?.discretion !== undefined ||
       learning?.encounters !== undefined ||
+      // A pending model receipt and a private response must both use the lone journal.
+      (visitorPolicy?.residentDecisions?.length &&
+        ["visitor.commons", "visitor.move", "visitor.join", "visitor.try"].includes(
+          request.command.type,
+        )) ||
       learning?.guards !== undefined ||
       act.alone === true ||
       this.#unbatched ||

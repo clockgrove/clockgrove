@@ -64,12 +64,13 @@ function together(parts: readonly (object | undefined)[]): Record<string, unknow
 }
 
 /** The lighthouse with what every family's case needs in it. */
+const pacedPolicy = together(said.filter((one) => one.world === "paced").map((one) => one.policy));
 const lighthouseFor = {
   facts: said.flatMap(({ facts = [] }) => facts),
   stacks: Object.assign({}, ...said.map(({ stacks }) => stacks)),
   behavior: together(said.map((one) => one.behavior)),
   policy: (policy: VisitorPolicy) => ({
-    ...together(said.map((one) => one.policy)),
+    ...together(said.filter((one) => one.world !== "paced").map((one) => one.policy)),
     entities: policy.entities.map((item) => ({
       ...item,
       ...together(said.map(({ things }) => things?.[item.id])),
@@ -132,7 +133,11 @@ it("turns a guest's own words into one act of every family, or none", {
   const start = await guestWorlds(onTestFinished);
   const market = start("market", true, tallowmere, { refereeScript });
   const green = start("green", true, wickerfold, { refereeScript });
-  const slow = start("slow", true, undefined, { refereeScript, time: "play" });
+  const slow = start("slow", true, undefined, {
+    refereeScript,
+    time: "play",
+    policy: pacedPolicy,
+  });
   const witnesses = start("witnesses", true, undefined, { refereeScript, tellDeeds: true });
   const world = await start("hall", true, undefined, { refereeScript, ...lighthouseFor });
   const { call } = world;

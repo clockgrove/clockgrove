@@ -8,8 +8,8 @@ The kernel checks character passage and visitor mobility using the resident's
 body, inventory and sight. Both swap actions must pass in order and fit the
 advance budget before either commits.
 
-Only successful transfers produce perceptions. Private steps record progress
-and deadline without target or outcome. Departure removes local progress.
+Only successful contacts and transfers produce perceptions. Ordinary steps
+record progress and deadline privately. Departure removes local progress.
 A missing actor or step clears a due deadline through a private step.
 
 Include the walker in the perception policy. Full personal handling forms a direct
@@ -18,3 +18,11 @@ The resident can describe admitted personal episodes and directly seen gifts
 using visitor names. Missed steps and other people's memories supply no answers.
 
 [word-budget]: # (162)
+
+A strike checks the same reach, matter, agreement and wear as a visitor blow.
+The private step carries the result or refusal. Only the cursor survives in
+round state. Drops and collapses can carry their own contact effects. Replay
+applies recorded health changes. The player clock settles the preceding
+interval before charging a step and binds the injury to its journal event.
+A resident who sees who hurt them forms a direct episode. The recognition
+decision is recorded at contact so recovery cannot reveal a hidden attacker.

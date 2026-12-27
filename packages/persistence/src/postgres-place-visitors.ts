@@ -15,6 +15,7 @@ import {
   standingIn,
   usesVisitorSenses,
   VISITOR_BROUGHT,
+  VISITOR_DECISION,
   VISITOR_HEARING,
   VISITOR_HOLDING,
   VISITOR_SENSE,
@@ -263,7 +264,12 @@ export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boo
 }
 
 export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
-  return type === VISITOR_SENSE || type === VISITOR_HEARING || type === VISITOR_HOLDING;
+  return (
+    type === VISITOR_DECISION ||
+    type === VISITOR_SENSE ||
+    type === VISITOR_HEARING ||
+    type === VISITOR_HOLDING
+  );
 }
 
 /** Where the events of `append` end in its partition, when the command's result does not show it. */

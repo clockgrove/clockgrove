@@ -13,8 +13,24 @@ export function namesActBelief(document: unknown): boolean {
 /** The journal needs exact vitals for replay. Public readers get the physical event alone. */
 export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) {
   const node = payload.kernelEvent;
-  if (!Array.isArray(node) || !JSON.stringify(node).includes('"playerVitals"')) return payload;
+  if (!Array.isArray(node) || !/"(playerVitals|harm|refusal)"/u.test(JSON.stringify(node)))
+    return payload;
   const { playerVitals, ...event } = decodeCanonicalNode(node) as Record<string, unknown>;
+  if (
+    typeof event.type === "string" &&
+    event.type.startsWith("resident.") &&
+    isRecord(event.payload)
+  ) {
+    const { refusal, damage, ...rest } = event.payload;
+    if (refusal !== undefined || (isRecord(damage) && damage.harm)) {
+      event.payload = rest;
+      if (event.type !== "resident.stepped" && isRecord(damage)) {
+        const { harm: _, ...physical } = damage;
+        event.payload = { ...rest, damage: physical };
+      }
+      return { ...payload, kernelEvent: encodeCanonicalNode(event) };
+    }
+  }
   return playerVitals === undefined
     ? payload
     : { ...payload, kernelEvent: encodeCanonicalNode(event) };
