@@ -22,7 +22,7 @@ A declaration can also name clothing and the knowledge used to interpret symptom
   grants no diagnosis.
 - [Stepping out](visitors.md#stepping-out) uses the existing `steppedOutBody` field.
 
-The declaration accepts no other fields. A pack cannot give a player's consent to lasting
+A pack cannot give a player's consent to lasting
 harm or death.
 
 [word-budget]: # (145)
@@ -30,7 +30,7 @@ harm or death.
 ## Danger and recovery declarations
 
 With `game.harm` set to true, the SDK accepts either or both of these fields in
-`playerNeeds`. This describes the pack data. Runtime adoption follows separately.
+`playerNeeds`. See [visitor care](../../../docs/protocols/visitor-anchors.md) for warnings and confirmation.
 
 ```json
 {

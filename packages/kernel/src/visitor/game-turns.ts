@@ -14,16 +14,8 @@ import {
   type OpenGame,
   personOf,
   samePerson,
-  turnRefusal,
 } from "@clockgrove/domain";
 import { openRound, roundDue, sealedView, settleRound } from "./sealed-rounds.js";
-
-type Character = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
-export type CharacterChoice = (
-  seat: Character,
-  gameId: string,
-  phase: string,
-) => string | undefined;
 
 // A game identity only. It has no visitor body, credential or world grant.
 // package-export
@@ -114,8 +106,6 @@ export function settleTurn(
   present: (who: GamePerson) => boolean,
   wallTime: (() => bigint) | undefined,
   record: (fact: GameFact) => void,
-  canAgree: (player: GamePlayer) => boolean,
-  choose?: CharacterChoice,
 ): number {
   const initial = gamePhase(game, open);
   if (!game.turns || !initial || open.since === undefined) return 0;
@@ -165,45 +155,11 @@ export function settleTurn(
     apply({ ...previous, gameId: open.gameId, kind: "game-pass", duration: 0, together: false });
   }
 
-  const characters = game.turns.characters ?? [];
   let reset = false;
   const progress = () => ({
     ...open,
     turn: { phase: phase.id, seats, ...(!reset && previous && { holder: previous }) },
   });
-  const reply = (character: Character, player: GamePlayer) => {
-    const who = characterSeat(character.actorId);
-    const { gameId } = open;
-    const picked = character.model && choose?.(character, gameId, phase.id);
-    const action = character.model?.options.find((kind) => kind === picked) ?? character.fallback;
-    const play = (kind: typeof action) => {
-      record({ action: kind, ...who, gameId });
-      apply({ ...who, gameId, kind, duration: 0, together: phase.rule === "together" });
-    };
-    play(action === "game-agree" && !canAgree(player) ? "game-pass" : action);
-    if (!seats.some((one) => samePerson(one, who) && one.done)) play("game-pass");
-  };
-  // Rotation may wrap through the character list. Each reply finishes one seat.
-  const orderedReplies = () => {
-    if (phase.rule !== "ordered") return;
-    for (const _seat of characters) {
-      const next = nextPlayer(progress(), phase.first);
-      if (!next) break;
-      const character = characters.find((one) => samePerson(characterSeat(one.actorId), next));
-      if (!character) break;
-      reply(character, next);
-    }
-  };
-  if (phase.rule === "ordered") {
-    if (!advance) orderedReplies();
-  } else if (changed && !expired) {
-    for (const character of characters) {
-      if (phase.rule === "free" && seats.some((one) => one.done)) break;
-      const who = characterSeat(character.actorId);
-      const player = active.find((one) => samePerson(one, who));
-      if (player && !turnRefusal(game, progress(), who, 0)) reply(character, player);
-    }
-  }
   const waiting =
     phase.rule === "together" && phase.waitFor === "present" ? active.filter(present) : active;
   const complete =
@@ -228,7 +184,6 @@ export function settleTurn(
     }
     reset = true;
     seats.length = 0;
-    orderedReplies();
   }
   const round = open.turn?.round;
   const holder = phase.rule === "ordered" ? nextPlayer(progress(), phase.first) : undefined;
@@ -270,8 +225,6 @@ export function settleMoves(
   present: (who: GamePerson) => boolean,
   wallTime: (() => bigint) | undefined,
   record: (fact: GameFact) => void,
-  canAgree: (player: GamePlayer) => boolean,
-  choose?: CharacterChoice,
 ): number {
   const facts: GameFact[] = [];
   let now = open;
@@ -282,7 +235,7 @@ export function settleMoves(
     facts.push(fact);
   };
   const settle = (made: readonly GameMove[]) => {
-    earned += settleTurn(game, now, made, present, wallTime, keep, canAgree, choose);
+    earned += settleTurn(game, now, made, present, wallTime, keep);
   };
   // A sealed round asks whoever follows its leavers, or goes on to the next phase, once for them all.
   let asks = gamePhase(game, open)?.rule === "sealed";
@@ -357,7 +310,6 @@ export function afterMoves(
     };
     leaveRound(one, mine, keep);
     if (quitting(game, games.open[0]!)) return closed ? games.open : [];
-    // Whatever a character chooses, its turn is over: only how is left to the settlement.
     settleMoves(
       game,
       games.open[0]!,
@@ -366,7 +318,6 @@ export function afterMoves(
       (who) => isCharacter(who) || present(who),
       wallTime,
       keep,
-      () => false,
     );
     const [left] = games.open;
     return !closed && quitting(game, left!) ? [] : [left!];

@@ -271,7 +271,10 @@ export function takingTime(
   const { action } = isRecord(act.payload) ? act.payload : {};
   const gone =
     act.type === "visitor.leave" ||
-    (act.type === "visitor.care" && isRecord(action) && action.kind === "fatal");
+    (!policy.playerNeeds?.setback &&
+      act.type === "visitor.care" &&
+      isRecord(action) &&
+      action.kind === "fatal");
   if (gone && changed.skip?.some(({ until }) => until !== undefined)) {
     const roster = players ?? visitorListeners;
     if (!roster) throw new TypeError("placed visitors unavailable");

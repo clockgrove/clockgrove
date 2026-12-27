@@ -316,6 +316,53 @@ definePlayedAct("put", {
     }),
 });
 
+for (const name of ["fasten", "unfasten", "force"]) {
+  definePlayedAct(name, {
+    description:
+      name === "force"
+        ? "Force a way or thing, optionally with a pry tool."
+        : name === "fasten"
+          ? "Fasten a way or thing."
+          : "Unfasten a way or thing.",
+    properties: { target: text, ...(name === "force" && { toolId: text }) },
+    optional: name === "force" ? ["toolId"] : [],
+    run: (shared, { token, ...fields }) => shared.act(String(token), name, fields),
+  });
+}
+definePlayedAct("brace", {
+  description: "Brace an exit with a thing you hold or a carrier here.",
+  properties: { objectId: text, exit: text },
+  optional: [],
+  run: (shared, { token, ...fields }) => shared.act(String(token), "brace", fields),
+});
+definePlayedAct("bar", {
+  description: "Bar a container or closed thing (targetId) with a rigid object (objectId).",
+  properties: { objectId: text, targetId: text },
+  optional: [],
+  run: (shared, { token, ...fields }) => shared.act(String(token), "bar", fields),
+});
+for (const name of ["hit", "mend"]) {
+  definePlayedAct(name, {
+    description:
+      (name === "hit"
+        ? "Hit a thing with a tool you hold."
+        : "Mend a thing with a held tool and matching material.") +
+      " Only after agreeing to a warning, repeat with its confirm.",
+    properties: {
+      toolId: text,
+      targetId: text,
+      ...(name === "mend" && { materialId: text }),
+      confirm: text,
+    },
+    optional: ["confirm"],
+    run: (shared, { token, confirm, ...fields }) =>
+      shared.act(String(token), "use", {
+        action: { kind: name, ...fields },
+        ...(confirm !== undefined && { confirmCommandId: confirm }),
+      }),
+  });
+}
+
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ticket: _ticket, ...fields } = properties;
   return {
@@ -333,7 +380,15 @@ interface Acting {
 }
 definePlayTool<Acting>({
   name: "play_act",
-  commands: ["visitor.sense", "visitor.mobility"],
+  commands: [
+    "visitor.sense",
+    "visitor.mobility",
+    "visitor.fasten",
+    "visitor.unfasten",
+    "visitor.force",
+    "visitor.brace",
+    "visitor.bar",
+  ],
   keyed: true,
   opens: true,
   turns: true,

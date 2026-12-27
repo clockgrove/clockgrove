@@ -49,7 +49,7 @@ import {
   nextRelease,
   registryPackageUrl,
   sameContents,
-  untilListed,
+  untilServed,
 } from "../../scripts/ci/npm-release.mjs";
 import {
   CALIBRATION_REFERENCE_MS,
@@ -115,19 +115,24 @@ it("npm releases raise the minor version only when contents beyond the stamped f
     expect(await sameContents(changed, released, directory)).toBe(false);
   }));
 
-it("a release goes on waiting for npm to list its version after a dropped connection", async () => {
+it("a release waits until npm lists its version and serves the archive", async () => {
   const listing = (versions) => async () => Response.json({ name: "clockgrove", versions });
+  const dist = { tarball: "https://registry.npmjs.org/clockgrove/-/clockgrove-0.8.0.tgz" };
   const answers = [
     async () => {
       throw new TypeError("fetch failed");
     },
     async () => new Response(null, { status: 503 }),
     listing({ "0.7.0": {} }),
-    listing({ "0.7.0": {}, "0.8.0": {} }),
+    listing({ "0.8.0": { dist } }),
+    async () => new Response(null, { status: 404 }),
+    listing({ "0.8.0": { dist } }),
+    async (url, { method }) =>
+      new Response(null, { status: `${method} ${url}` === `HEAD ${dist.tarball}` ? 200 : 500 }),
   ];
-  vi.stubGlobal("fetch", () => answers.shift()());
+  vi.stubGlobal("fetch", (...request) => answers.shift()(...request));
   try {
-    await untilListed("clockgrove", "0.8.0", 1);
+    await untilServed("clockgrove", "0.8.0", 1);
   } finally {
     vi.unstubAllGlobals();
   }

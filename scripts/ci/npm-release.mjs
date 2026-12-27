@@ -67,18 +67,26 @@ async function publishedVersions(name) {
   return result.versions;
 }
 
-/** Waits until npm lists a version it accepted. A read that fails is asked again: the version is out. */
-export async function untilListed(name, version, delayMs = 15_000) {
+/**
+ * Waits until npm lists a version it accepted and serves its archive, which can come minutes later.
+ * A read that fails is asked again: the version is out.
+ */
+export async function untilServed(name, version, delayMs = 15_000) {
   for (;;) {
-    const versions = await publishedVersions(name).catch((error) => {
-      console.log(`npm did not answer: ${error.cause?.message ?? error.message}`);
-      return {};
-    });
-    if (Object.hasOwn(versions, version)) break;
-    console.log(`Waiting for npm to list ${name}@${version}`);
+    const served = await publishedVersions(name)
+      .then(async (versions) => {
+        const archive = versions[version]?.dist.tarball;
+        return Boolean(archive) && (await fetch(archive, { method: "HEAD" })).ok;
+      })
+      .catch((error) => {
+        console.log(`npm did not answer: ${error.cause?.message ?? error.message}`);
+        return false;
+      });
+    if (served) break;
+    console.log(`Waiting for npm to serve ${name}@${version}`);
     await sleep(delayMs);
   }
-  console.log(`npm lists ${name}@${version}`);
+  console.log(`npm serves ${name}@${version}`);
 }
 
 async function digest(file) {
@@ -291,7 +299,7 @@ async function publish(output, scratch) {
   }
   // The next run's build reads npm; hold this run's concurrency group until npm serves every
   // version published here, so that build never decides against a stale listing.
-  for (const { name, version } of staged) await untilListed(name, version);
+  for (const { name, version } of staged) await untilServed(name, version);
 }
 
 if (import.meta.main) {

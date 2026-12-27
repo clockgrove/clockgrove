@@ -74,12 +74,18 @@ async function advance(
   credential: string,
   to: { spanMs: number } | { throughMs: number },
 ): Promise<{ status: number; body: any }> {
-  const response = await fetch(ready.clock.advance, {
-    method: "POST",
-    headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
-    body: JSON.stringify({ ...ready.scope, ...to }),
-  });
-  return { status: response.status, body: await response.json() };
+  let commands = 0;
+  for (;;) {
+    const response = await fetch(ready.clock.advance, {
+      method: "POST",
+      headers: { authorization: `Bearer ${credential}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...ready.scope, ...to }),
+    });
+    const body = (await response.json()) as { commands: number; complete: boolean };
+    if (!response.ok || !("throughMs" in to)) return { status: response.status, body };
+    commands += body.commands;
+    if (body.complete !== false) return { status: response.status, body: { ...body, commands } };
+  }
 }
 
 /** Resolves once `done()` holds, polling every 50 ms. */

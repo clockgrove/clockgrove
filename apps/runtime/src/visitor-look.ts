@@ -20,6 +20,7 @@ export type LivingScene = {
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
   residents: ReadonlySet<string>;
+  inView: NonNullable<ReturnType<typeof visitorInView>>;
   shown: ReadonlyMap<string, Thing>;
 };
 
@@ -102,6 +103,7 @@ export function livingLook(read: Read): LivingScene {
     lighting: { light, ...(flames.size && { burning: [...flames] }) },
     carried,
     residents,
+    inView,
     shown,
   };
   scenes.set(read, scene);
