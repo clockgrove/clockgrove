@@ -8,7 +8,9 @@ import {
   VISITOR_SENSE,
   VISITOR_USE,
 } from "../visitor/events.js";
+import { usingFamily } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
+import type { GamesBefore } from "../world-continuation.js";
 import { visitorActKind } from "./play-time.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -26,11 +28,12 @@ export function withActEvidence(
   let act = visitorActKind(type, payload);
   let thing: string | undefined;
   // Read the resolved operand. A handle can differ between two players.
-  if (type === VISITOR_USE || type === VISITOR_MOBILITY) {
-    const recorded = result.events.find((event) => event.type === type)?.payload;
+  const recordedType = usingFamily.commands.includes(type) ? VISITOR_USE : type;
+  if (recordedType === VISITOR_USE || recordedType === VISITOR_MOBILITY) {
+    const recorded = result.events.find((event) => event.type === recordedType)?.payload;
     if (isRecord(recorded)) {
       if (
-        type === VISITOR_USE &&
+        recordedType === VISITOR_USE &&
         typeof recorded.use === "string" &&
         typeof recorded.targetId === "string"
       ) {
@@ -38,7 +41,7 @@ export function withActEvidence(
         thing = recorded.targetId;
       }
       if (
-        type === VISITOR_MOBILITY &&
+        recordedType === VISITOR_MOBILITY &&
         isRecord(recorded.action) &&
         typeof recorded.action.objectId === "string" &&
         typeof recorded.action.kind === "string"
@@ -80,7 +83,7 @@ export function withActEvidence(
 }
 
 /** A change belongs to each recorded listener, even when the world itself caused it. */
-export function listenerEvidence({ type, payload }: JournalEventDraft): Evidence[] {
+export function listenerEvidence({ type, payload }: JournalEventDraft): GamesBefore["hearings"] {
   if (type !== VISITOR_HEARING || !isRecord(payload)) return [];
   const { personaId, principalId, worldMembershipId, kind, soundId } = payload;
   return typeof personaId === "string" &&

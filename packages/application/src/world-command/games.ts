@@ -234,16 +234,31 @@ export function withGames(
   const from = earlier?.from ?? began;
   const recent = response ? events.slice(response.offset) : events;
   const starts = startsOf(policy.games, recent, earlier);
+  const hearings = [...(earlier?.hearings ?? []), ...recent.flatMap(listenerEvidence)];
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
-  if (act.continuation)
+  if (act.continuation) {
+    // Sound conditions check presence. Repeated changes need no additional history.
+    const distinct = new Map(
+      hearings.map((fact) => [
+        JSON.stringify([
+          fact.principalId,
+          fact.worldMembershipId,
+          fact.personaId,
+          fact.is,
+          fact.sound,
+        ]),
+        fact,
+      ]),
+    );
     return {
       ...act,
       continuation: encodeWorldContinuation({
         ...decodeWorldContinuation(act.continuation),
-        games: { from, starts },
+        games: { from, starts, hearings: [...distinct.values()] },
       }),
     };
+  }
   if (
     !events.length &&
     !gameEvidence?.length &&
@@ -284,7 +299,7 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...recent.flatMap(listenerEvidence)],
+      evidence: [...(gameEvidence ?? []), ...hearings],
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(gameMoves && { moves: gameMoves }),
       inOrder: !response && request.command.type === "world.game-deadline",
