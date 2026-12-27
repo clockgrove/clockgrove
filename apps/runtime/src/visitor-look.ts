@@ -16,7 +16,7 @@ import type { Look } from "./visitor-looks/family.js";
 type Room = Look["view"];
 type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
 export type LivingScene = {
-  view: Omit<Room, "entities"> & { entities: Thing[] };
+  view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
   residents: ReadonlySet<string>;
