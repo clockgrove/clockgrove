@@ -3,24 +3,21 @@
 // test-claim: An owner reopens an earlier transaction on a playable, isolated and expiring branch.
 // test-reason: A native command must resume the historical queue and recorded random streams.
 
-import { AuthorizationRefusedError } from "@clockgrove/application";
+import type { ForkManifest } from "@clockgrove/application";
 import {
   decodeConversationSession,
   decodeConversationTranscript,
   decodeOpaqueId,
 } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import {
-  PostgreSqlArtifactStore,
-  PostgreSqlBranchTimelines,
-  PostgreSqlTimelineForks,
-} from "@clockgrove/persistence";
+import { PostgreSqlArtifactStore, PostgreSqlBranchTimelines } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
 import { enablePreviewInspection } from "./world-owner/authoring.js";
-import { fixtureForkAuthor, fixtureForkRequest } from "./world-owner/fork.js";
+import { fixtureForkAuthor } from "./world-owner/fork.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("reopens a recorded choice without changing or notifying live play", async () => {
@@ -90,8 +87,23 @@ it("reopens a recorded choice without changing or notifying live play", async ()
       );
       const boundary = 9_072_000_000n;
       await advance(live, "kept-choice", boundary);
-      const position = await owner.sql(
+      const pending = await owner.sql(
         `SELECT journal_position FROM clockgrove.events WHERE command_id='kept-choice' AND event_type='lifecycle.conceived'`,
+      );
+      expect(
+        (await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null)).body,
+      ).toEqual({ settled: true });
+      await owner.sql(
+        "UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-operate') WHERE principal_id='principal-runtime'",
+      );
+      const control = await owner.submit({
+        ...advanceCommand(owner.world, "settled", boundary, null),
+        type: "DisableRule",
+        payload: { schemaVersion: 1, ruleId: "fixture.on-choice" },
+      });
+      expect(control.status, JSON.stringify(control.body)).toBe(200);
+      const position = await owner.sql(
+        "SELECT journal_position FROM clockgrove.events WHERE command_id='settled' AND event_type='RuleControlChanged'",
       );
       const hash = () =>
         owner.sql(
@@ -112,42 +124,57 @@ it("reopens a recorded choice without changing or notifying live play", async ()
 (SELECT jsonb_agg(to_jsonb(b)) FROM clockgrove.pilot_world_budgets b))`);
       await withClient(owner.fixture.environment, async (client) => {
         const artifacts = new PostgreSqlArtifactStore(client);
-        const forks = new PostgreSqlTimelineForks(client, { artifacts });
-        const fork = (id: string, journalPosition = position) =>
-          forks.fork(context, { ...fixtureForkRequest(owner, id), journalPosition });
+        const sdk = new WorldClient("http://local.test", {
+          fetch: (input, init) => owner.fetch(new Request(input, init)),
+        });
+        const fork = (forkRequestId: string, journalPosition = position) =>
+          sdk.forkAt(
+            owner.token,
+            { ...decodeBrowserScope(owner.scope), forkRequestId, journalPosition },
+            new AbortController().signal,
+          );
         await role("member");
-        await expect(fork("copy")).rejects.toBeInstanceOf(AuthorizationRefusedError);
+        await expect(fork("copy")).rejects.toMatchObject({ status: 403 });
         await role("owner");
         const before = await unchanged();
         await expect(fork("missing", "9223372036854775807")).rejects.toMatchObject({
-          code: "fork_point_unavailable",
+          reason: "fork_point_unavailable",
         });
         const copy = await fork("copy");
         await role("member");
-        await expect(fork("copy")).rejects.toBeInstanceOf(AuthorizationRefusedError);
+        await expect(fork("copy")).rejects.toMatchObject({ status: 403 });
         await role("owner");
-        expect((await fork("copy")).manifestHash).toBe(copy.manifestHash);
-        await expect(fork("copy", "1")).rejects.toMatchObject({ code: "fork_request_conflict" });
-        expect(copy.manifest.partitionHeads.find((h) => h.spaceId === spaceId)?.stateHash).toBe(
+        expect(await fork("copy")).toEqual(copy);
+        await expect(fork("copy", "1")).rejects.toMatchObject({ reason: "fork_request_conflict" });
+        const manifest: ForkManifest = JSON.parse(
+          await owner.sql(
+            `SELECT manifest FROM clockgrove.fork_manifests WHERE branch_timeline_id='${copy.timelineId}'`,
+          ),
+        );
+        expect(manifest.partitionHeads.find((h) => h.spaceId === spaceId)?.stateHash).toBe(
           original,
         );
         expect(
-          copy.manifest.randomState.flatMap((r) => r.streams).find((s) => s.name === "lifecycle"),
+          manifest.randomState.flatMap((r) => r.streams).find((s) => s.name === "lifecycle"),
         ).toMatchObject({ draws: "1", state: ["66453493", "-83558395", "160", "320"] });
         expect(
           await owner.sql(
             `SELECT count(*) FROM clockgrove.inspector_accesses WHERE principal_id='principal-runtime' AND subject='journal' AND reason_code='served'`,
           ),
         ).toBe("1");
+        await expect(fork("unsettled", pending)).rejects.toMatchObject({
+          status: 409,
+          reason: "fork_point_unavailable",
+        });
         expect(JSON.stringify(copy)).not.toContain(text);
-        const hidden = await post("conversations/read", copy.branchTimelineId, { sessionId });
+        const hidden = await post("conversations/read", copy.timelineId, { sessionId });
         expect(hidden.status).toBe(403);
         expect(JSON.stringify(hidden.body)).not.toContain(text);
-        await advance(copy.branchTimelineId, "independent", boundary + 300000n);
+        await advance(copy.timelineId, "independent", boundary + 300000n);
         expect(await unchanged()).toBe(before);
         expect(
           await owner.sql(
-            `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${copy.branchTimelineId}' AND space_id='${spaceId}'`,
+            `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${copy.timelineId}' AND space_id='${spaceId}'`,
           ),
         ).toBe(String(boundary + 300000n));
         expect(
@@ -156,16 +183,16 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           ),
         ).toBe("1");
         for (let index = 1; index < 8; index++) await fork("slot-" + index);
-        await expect(fork("over-limit")).rejects.toMatchObject({ code: "branch_limit" });
+        await expect(fork("over-limit")).rejects.toMatchObject({ reason: "branch_limit" });
         const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
-        await branches.archive(context, copy.branchTimelineId);
+        await branches.archive(context, copy.timelineId);
         expect(await branches.retireNextArchived()).toBe(false);
         await fork("released-slot");
-        await owner.sql(fixtureArchiveAgeSql(copy.branchTimelineId, "7 days"));
+        await owner.sql(fixtureArchiveAgeSql(copy.timelineId, "7 days"));
         expect(await branches.retireNextArchived()).toBe(true);
-        await expect(fork("copy")).rejects.toMatchObject({ code: "timeline_missing" });
+        await expect(fork("copy")).rejects.toMatchObject({ reason: "timeline_missing" });
       });
     },
-    { modelRoutes: false },
+    { modelRoutes: false, ruleExecution: "on" },
   );
 });

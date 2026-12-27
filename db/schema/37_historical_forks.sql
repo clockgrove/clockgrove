@@ -38,7 +38,8 @@ BEGIN
     -- The snapshot includes active transactions even in unrelated databases. Reserve
     -- 256 characters for two bounds and ten full-width xid8s with separators so normal
     -- concurrency doesn't vary the write size. format's minimum width never truncates.
-    jsonb_set(clockgrove.read_fork_cut(NEW.tenant_id, NEW.world_id, NEW.timeline_id, ARRAY[]::text[]),
+    jsonb_set(clockgrove.read_fork_cut(NEW.tenant_id, NEW.world_id, NEW.timeline_id,
+      ARRAY(SELECT event_type FROM clockgrove.event_type_uses WHERE use = 'replayed')),
       '{cut,snapshot}', to_jsonb(format('%-256s', pg_current_snapshot())))
     || jsonb_build_object('states', (
       SELECT jsonb_object_agg(saved.partition_id, to_jsonb(saved)) FROM (

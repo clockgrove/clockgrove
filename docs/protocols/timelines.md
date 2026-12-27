@@ -46,6 +46,11 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
 ## Opening an earlier point
 
+Call `WorldClient.forkAt(credential, request, signal)` with the live browser scope,
+`forkRequestId` and `journalPosition`. It posts those fields with `version: 1` to
+`/v1/runtime/previews/fork` and returns just the new browser scope. A cut with
+unprocessed rule events is incomplete even if live has since caught up.
+
 An owner can add `"journalPosition": "123"` to a single fork. Use the positive decimal
 position of a visible event on live. The whole transaction is included across places.
 A journal inspection requires `runtime:world-inspect`, public scene access and world-wide
@@ -58,7 +63,7 @@ Later commands and background work stay out. Current membership governs access. 
 returned branch as usual. A missing, unreadable, taken-back or incomplete point gives
 `fork_point_unavailable`.
 
-[word-budget]: # (112)
+[word-budget]: # (162)
 
 ## The barrier
 
