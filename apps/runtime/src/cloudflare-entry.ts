@@ -599,14 +599,10 @@ function mediaDeskPort(
     // Each world is named apart within its issuer (worldIssuer).
     signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
-    mode: async (scope, context) =>
-      (
-        await withCommandOwner(connection, (owner) =>
-          owner.personalDetailsWorld(worldAuthorization(context), scope),
-        )
-      ).open
-        ? "open"
-        : "invited",
+    mode: (scope, context) =>
+      withCommandOwner(connection, (owner) =>
+        owner.mediaIntakeMode(worldAuthorization(context), scope),
+      ),
     items: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
