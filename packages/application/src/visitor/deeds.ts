@@ -304,6 +304,8 @@ function deedOfMove(
       ? undefined
       : recorded(act, { kind: to === ownerId ? "returned" : "gave", ownerId: to, thingId });
   switch (action.kind) {
+    case "recall":
+      return undefined;
     case "pickup":
     case "removeFromContainer":
       return taken();

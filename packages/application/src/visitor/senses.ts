@@ -47,6 +47,7 @@ const physicalActs = [
   "pickup",
   "drop",
   "give",
+  "recall",
   "placeInContainer",
   "removeFromContainer",
   "use",

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
-import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
+
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
@@ -82,15 +82,19 @@ it("searches and replays recall only for a player who knows the thing at entry",
     [pickup, move, recall],
     [pickup, move, leave, recall],
   ]) {
+    const played = replay([...path, take]);
+    expect(played, JSON.stringify(played)).toMatchObject({ result: { steps: path.length + 1 } });
     let from = 0;
     for (const step of path) {
       const edge = checked.result.routes.edges.find(
         (e: { from: number; step: unknown }) => e.from === from && isDeepStrictEqual(e.step, step),
       );
-      expect(edge, JSON.stringify(step)).toBeDefined();
+      expect(
+        edge,
+        JSON.stringify({ from, step, stopped: checked.result.stopped, acts: checked.result.acts }),
+      ).toBeDefined();
       from = edge.to;
     }
-    expect(replay([...path, take])).toMatchObject({ result: { steps: path.length + 1 } });
   }
   for (const path of [
     [pickup, { ...recall, player: 1 }],
