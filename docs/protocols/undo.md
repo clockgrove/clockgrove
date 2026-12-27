@@ -90,8 +90,7 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 
 ## Every store of a world
 
-`apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
-world must be added to one.
+`apps/runtime/test/undo-stores.postgres.test.ts` checks that these lists cover every world table.
 
 One that goes back is added to `undo_stores()` after the tables its rows refer to, gets the three
 `undo_` triggers, and `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
@@ -164,7 +163,8 @@ town's moderators may be reading it. An ending taken back takes no new writing. 
 ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
 and writing again never crowds out what others left.
 
-**Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
+**Stays: people and operators.** Client reports and their protected text stay in `living_reports` and
+`living_report_words`. `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
 `moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,
 `moderation_case_keys`, `moderation_case_widenings`, `moderation_eval_labels`,
 `moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
