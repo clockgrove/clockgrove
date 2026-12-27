@@ -1,7 +1,13 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: One party crosses or returns intact with a joint load, eligible followers and private instructions.
-import { decodeCanonicalNode, type VisitorBody, withoutBeliefs } from "@clockgrove/application";
+import { randomUUID } from "node:crypto";
+import {
+  broughtObjectId,
+  decodeCanonicalNode,
+  type VisitorBody,
+  withoutBeliefs,
+} from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -15,7 +21,13 @@ const person = (name: string) => ({
   worldMembershipId: decodeOpaqueId(`${name}-member`, "WorldMembershipId"),
   personaId: decodeOpaqueId(`${name}-persona`, "WorldPersonaId"),
 });
-const [ada, bo, cal, dee] = [person("reader"), person("bo"), person("cal"), person("dee")];
+const [ada, bo, cal, dee, eve] = [
+  person("reader"),
+  person("bo"),
+  person("cal"),
+  person("dee"),
+  person("eve"),
+];
 
 it("returns or admits a party with its load and private instructions", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -35,7 +47,7 @@ it("returns or admits a party with its load and private instructions", async () 
         );
       },
     );
-    for (const { principalId, worldMembershipId, personaId } of [bo, cal, dee])
+    for (const { principalId, worldMembershipId, personaId } of [bo, cal, dee, eve])
       await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','${principalId}');
  INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
  SELECT tenant_id,world_id,timeline_id,space_id,'${principalId}','${worldMembershipId}','${personaId}',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
@@ -52,10 +64,15 @@ it("returns or admits a party with its load and private instructions", async () 
     const stand = (key: string, by: typeof ada, instruction: object) =>
       act(key, by, { instruction }, "visitor.stand");
     await sql(`INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
- SELECT tenant_id,world_id,timeline_id,'beacon.store',principal_id,membership_id||'-above',persona_id||'-above',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id IN ('reader','bo','cal')`);
-    for (const by of [ada, bo, cal, dee]) await act(`${by.principalId}-here`, by);
+ SELECT tenant_id,world_id,timeline_id,'beacon.store',principal_id,membership_id||'-above',persona_id||'-above',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id IN ('reader','bo','cal','eve')`);
+    for (const by of [ada, bo, cal, dee, eve]) await act(`${by.principalId}-here`, by);
+    const item = randomUUID();
+    await sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
+      SELECT tenant_id,world_id,'${item}','eve','photo','words','A boat' FROM clockgrove.worlds`);
+    await act("photo", eve, { item }, "visitor.bring");
     const follow = { kind: "follow", personaId: bo.personaId };
     await stand("walk", ada, follow);
+    await stand("with-photo", eve, follow);
     await stand("blocked", dee, follow);
     const load = { objectId: "beacon.chest" };
     await act(
@@ -87,8 +104,15 @@ it("returns or admits a party with its load and private instructions", async () 
     };
     const at = async (room: string) => {
       const present = await bodies();
-      expect(Object.keys(present).sort()).toEqual(["bo", "cal", "dee", "reader"]);
+      expect(Object.keys(present).sort()).toEqual(["bo", "cal", "dee", "eve", "reader"]);
       for (const key of ["reader", "bo", "cal"]) expect(present[key]?.spaceId).toBe(room);
+      expect(present.eve?.spaceId).toBe("beacon.gallery");
+      const [photo] = JSON.parse(
+        await sql(
+          `SELECT json_agg(value) FROM clockgrove.partition_state_rows WHERE collection='thing' AND row_key='${broughtObjectId(item)}'`,
+        ),
+      );
+      expect(decodeCanonicalNode(photo)).toMatchObject({ spaceId: "beacon.gallery" });
       expect(present.dee?.spaceId).toBe("beacon.gallery");
       expect(present.cal?.standing).toMatchObject({ instruction: wait });
       const [thing] = JSON.parse(
