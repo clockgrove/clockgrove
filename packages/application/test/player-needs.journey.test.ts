@@ -310,7 +310,11 @@ function session(
           },
         }),
         dueWork: { pendingWork: async () => ({}) },
-        behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
+        behavior: {
+          behaviorFor: async () => behavior,
+          visitorPolicyFor: async () => installed,
+          spacesFor: async () => [{ id: "zone", version: 1 }],
+        },
         ...(visiting && {
           visitors: {
             policy: installed,
