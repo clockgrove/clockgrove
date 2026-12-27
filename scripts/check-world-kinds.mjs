@@ -16,7 +16,7 @@ const SOURCE = /^(?:apps|packages)\/(?!simulator\/)[^/]+\/src\/.+\.ts$/u;
 /** Where an act is decided: the same rules for every world, so no test of its kind. */
 const DECIDES = /^packages\/(?:contracts|domain|kernel|world-pack-sdk)\//u;
 const PRIVATE =
-  /\b(?:kept_worlds|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|world-overseer|isWorldOnlooker|refuseOnlooker|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
+  /\b(?:kept_worlds|invited_players|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|world-overseer|isWorldOnlooker|refuseOnlooker|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
 const BRANCH_SQL = /'(?:live|branch)'/u;
 const BRANCH_TS =
   /\bkind\s*(?:=|<>|IS (?:NOT )?DISTINCT FROM)\s*'(?:live|branch)'|["'`]branch:|\b(?:kind|timelineKind)\)? [!=]== "(?:live|branch)"|\?\.kind [!=]== "(?:live|branch)"|"live" \| "branch"/u;
@@ -178,6 +178,15 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:world_leader",
       "db/schema/35_player_worlds.sql:player_worlds",
       "packages/application/src/world-start.ts",
+    ],
+  ],
+  [
+    "Only players in a world closed to strangers can confirm personal details.",
+    [
+      "apps/runtime/src/world-commands.ts",
+      "db/schema/28_world_entry.sql:invited_players",
+      "db/schema/30_world_act_preparation.sql:prepare_world_act",
+      "packages/persistence/src/postgres-world-act.ts",
     ],
   ],
   [

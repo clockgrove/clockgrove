@@ -24,6 +24,8 @@ export interface Fastening {
   readonly keyId?: string;
   /** The word that opens and fastens it, from either side. */
   readonly word?: string;
+  /** A living fastening also hears whispers when explicitly enabled. */
+  readonly allowWhisper?: boolean;
   /** The force it stands before it breaks, in kilogram-force. */
   readonly withstands: number;
   /** Whether it starts fastened; default true. */

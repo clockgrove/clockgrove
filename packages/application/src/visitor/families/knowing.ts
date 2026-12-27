@@ -53,7 +53,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     const { act, policy, state, things } = scene;
     if (!policy.knowHow) return [];
     const self = personaHolder(act.personaId);
-    const teacher = { person: self, spaceId: act.spaceId };
+    const teacher = { person: self, spaceId: act.spaceId, canShow: () => lit };
     const lit = !visitorDark(policy, act.spaceId, state, act.senses);
     return [
       ...knownTo(policy, state, self).flatMap(({ id: knowHow, name }) =>
@@ -105,7 +105,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     const taught = decideTeaching(
       policy,
       state,
-      { person: self, spaceId },
+      { person: self, spaceId, canShow: () => !visitorDark(policy, spaceId, state, senses) },
       knowing.knowHow,
       learner,
       who,

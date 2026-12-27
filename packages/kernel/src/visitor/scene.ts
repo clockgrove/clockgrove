@@ -6,6 +6,7 @@ import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
+import { describePrints } from "./footprints.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
@@ -100,6 +101,7 @@ function look(
     description: sightless
       ? "You cannot see."
       : current.description +
+        describePrints(state, anchor) +
         current.exits
           .map(({ name }) =>
             describeHold(livingDoor(policy, state, anchor, name), "the way " + name),

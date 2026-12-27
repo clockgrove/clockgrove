@@ -12,6 +12,7 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
+import type { DamageNotice } from "../damage.js";
 import { deedOfUse, perceiveUse, perceivingUse, type RecordedDeed } from "../deeds.js";
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
@@ -66,12 +67,15 @@ function recordUse(
   act: VisitorAct,
   after: WorldState,
   facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
+  check?: (notices: readonly DamageNotice[]) => WorldCommandAppend | undefined,
 ): WorldCommandAppend {
   const result =
     facts.use === "shove"
       ? ({ ok: true, state: after, notices: [] } as const)
       : afterSupportChange(act, after);
   if (!result.ok) return refused(result);
+  const warning = check?.(result.notices);
+  if (warning) return warning;
   const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
   const deed = deedOfUse({ ...act, after: next }, facts);
   const payload: VisitorUsePayload = {
@@ -198,19 +202,23 @@ export const usingFamily: VisitorFamily<"using"> = {
     });
     if (protectedTarget) return protectedTarget;
     const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
-    if (!confirm.matches()) return confirm.mismatch();
     const settled = decideVisitorUse(policy, current, act, action, act.eventId);
     if (!settled.ok) return refused(settled);
     const { personaId: _persona, ...facts } = settled.transition;
     const person = personaHolder(act.personaId);
     const tired = facts.use !== "consume" && tooTired(act, person);
     if (tired) return tired;
-    const warned = confirm.warning(facts.targetId, facts.condition, { use: objectUse.use });
-    if (warned) return warned;
-    return recordUse(worked(act, person, facts), settled.state, {
-      ...(confirmCommandId !== undefined && { confirmed: true }),
-      ...facts,
-    });
+
+    return recordUse(
+      worked(act, person, facts),
+      settled.state,
+      {
+        ...(confirmCommandId !== undefined && { confirmed: true }),
+        ...facts,
+      },
+      (notices) =>
+        confirm.warning(facts.targetId, facts.condition, { use: objectUse.use }, notices),
+    );
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
   // For every family that records a use.

@@ -1,6 +1,7 @@
 // package-export: *
 
 import {
+  entityIsActive,
   type Fastening,
   findEntity,
   returnExit,
@@ -310,6 +311,40 @@ export function fasteningCondition(turn: FasteningState, fastening: Fastening): 
       : undefined;
   return latched ?? (fastening.fastened ? "fastened" : "open");
 }
+/** Resolve the whole utterance once, before any of the matching locks opens. */
+export function spokenFastenings(
+  policy: Pick<VisitorMap, "spaces" | "fastenings">,
+  state: WorldState,
+  spaceId: string,
+  speech: { readonly kind: "say" | "whisper" | "emote"; readonly text: string },
+) {
+  if (!policy.fastenings || speech.kind === "emote") return;
+  const ids: string[] = [];
+  for (const item of policy.fastenings) {
+    if (
+      !item.word ||
+      item.sealed ||
+      (speech.kind === "whisper" && !item.allowWhisper) ||
+      !sameWord(item.word, speech.text) ||
+      fasteningCondition(state.fastenings ?? {}, item) !== "fastened"
+    )
+      continue;
+    const { on } = item;
+    if ("entityId" in on) {
+      const thing = findEntity(state.entities, on.entityId);
+      if (!thing || !entityIsActive(thing) || thing.spaceId !== spaceId) continue;
+    } else if (on.spaceId !== spaceId) {
+      const destination = policy.spaces
+        .find((room) => room.id === on.spaceId)
+        ?.exits.find((exit) => exit.name === on.exit)?.to;
+      if (destination !== spaceId || returnExit(policy.spaces, on.spaceId, on.exit) === undefined)
+        continue;
+    }
+    ids.push(item.id);
+  }
+  return ids.length ? ({ type: "fastenings.opened", payload: { ids } } as const) : undefined;
+}
+
 /** The braces whose things still lie loose where they were set. */
 export function activeBraces(turn: MobilityState & FasteningState): Brace[] {
   return (turn.braces ?? []).filter((brace) => {
@@ -537,7 +572,15 @@ export function describeHold(hold: FasteningHold | undefined, subject: string) {
           hold.fastening.to && "another thing",
         )
       : "";
-  return words + (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "");
+  return (
+    words +
+    forceMarks(hold) +
+    (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "")
+  );
+}
+
+export function forceMarks(hold: FasteningHold | undefined) {
+  return hold?.condition === "broken" ? " The fastening bears marks of force." : "";
 }
 
 /** A deferred crossing remembers its destination. Check the doors again at departure. */

@@ -45,6 +45,11 @@ export type GameCondition =
   | { readonly is: "player-holds-piece"; readonly piece: string }
   | { readonly is: "player-laid"; readonly piece: string; readonly pile: string }
   | { readonly is: "move-is"; readonly pieces: readonly string[] }
+  | { readonly is: "sensed"; readonly thing: string }
+  | { readonly is: "sensed" | "sound-stopped" | "sound-returned"; readonly sound: string }
+  | { readonly is: "dropped"; readonly thing: string; readonly space?: string }
+  | { readonly is: "acted"; readonly act: string; readonly thing?: string }
+  | { readonly is: "earned"; readonly point: string }
   | { readonly is: "score"; readonly atLeast: number }
   | { readonly is: "elapsed"; readonly ms: number }
   /** Of the act just done alone: the player's client claimed this result of the test for it. */
@@ -101,10 +106,11 @@ declare module "../games.js" {
     readonly atOnce: number;
     readonly score?: {
       readonly name: string;
-      /** Points a player gets once in a game, when the condition first holds for them. */
+      /** Points earned once per player unless explicitly repeated for each matching act. */
       readonly points: readonly {
         readonly id: string;
         readonly worth: number;
+        readonly repeat?: true;
         readonly says?: string;
         readonly when: GameCondition;
         /** `kept`: a player who takes back the act that brought the points still has them. */
@@ -142,34 +148,46 @@ interface Counted {
 }
 
 /** Whether a condition cannot hold, or cannot fail when `holds` is false, at `score` with nothing claimed. */
-function unmet(condition: GameCondition, score: number, holds = true): boolean {
+function unmet(
+  condition: GameCondition,
+  score: number,
+  earned: ReadonlySet<string>,
+  holds = true,
+): boolean {
   switch (condition.is) {
+    case "earned":
+      return holds && !earned.has(condition.point);
     case "tried":
       return holds;
     case "score":
       return score >= condition.atLeast !== holds;
     case "not":
-      return unmet(condition.of, score, !holds);
+      return unmet(condition.of, score, earned, !holds);
     case "all":
     case "any":
       // One part is enough to fail `all` or to hold `any`; the other way takes every part.
       return (condition.is === "all") === holds
-        ? condition.of.some((part) => unmet(part, score, holds))
-        : condition.of.every((part) => unmet(part, score, holds));
+        ? condition.of.some((part) => unmet(part, score, earned, holds))
+        : condition.of.every((part) => unmet(part, score, earned, holds));
     default:
       return false;
   }
 }
 
 /** A score a player can reach claiming nothing: each point in turn that can be earned at the score so far. */
-function unclaimedScore(points: NonNullable<GameDeclaration["score"]>["points"]): number {
+function unclaimedScore(
+  points: NonNullable<GameDeclaration["score"]>["points"],
+  earned: Set<string>,
+): number {
   const left = new Set(points);
+  earned.clear();
   let score = 0;
   for (;;) {
-    const open = [...left].filter(({ when }) => !unmet(when, score));
+    const open = [...left].filter(({ when }) => !unmet(when, score, earned));
     // One that a higher score would put out of reach is earned first.
-    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY)) ?? open[0];
+    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY, earned)) ?? open[0];
     if (!next) return score;
+    earned.add(next.id);
     score += next.worth;
     left.delete(next);
   }
@@ -234,6 +252,7 @@ export const option: GameOption = {
       { raw, at, record, fail, isRecord, text, thing, space, whole, oneOf, each, distinct, told },
       { tests, question, starts, turns },
     ) => {
+      const earned = new Set<string>();
       function condition(input: unknown, at: string, counted: Counted): GameCondition {
         counted.conditions += 1;
         if (counted.conditions > MAX_GAME_CONDITIONS)
@@ -242,6 +261,37 @@ export const option: GameOption = {
         const fields = (needed: string[], optional: string[] = []) =>
           record(input, at, ["is", ...needed], optional);
         switch (is) {
+          case "sensed":
+          case "sound-stopped":
+          case "sound-returned": {
+            if (is === "sensed" && isRecord(input) && "thing" in input)
+              return { is, thing: thing(fields(["thing"]).thing, `${at}.thing`) };
+            const sound = text(fields(["sound"]).sound, `${at}.sound`, CODE);
+            if (!policy.sounds?.has(sound)) fail(CODE, `${at}.sound`, "expected a standing sound");
+            return { is, sound };
+          }
+          case "dropped": {
+            const row = fields(["thing"], ["space"]);
+            return {
+              is,
+              thing: thing(row.thing, `${at}.thing`),
+              ...(row.space !== undefined && { space: space(row.space, `${at}.space`) }),
+            };
+          }
+          case "acted": {
+            const row = fields(["act"], ["thing"]);
+            return {
+              is,
+              act: text(row.act, `${at}.act`, CODE),
+              ...(row.thing !== undefined && { thing: thing(row.thing, `${at}.thing`) }),
+            };
+          }
+          case "earned": {
+            const point = text(fields(["point"]).point, `${at}.point`, CODE);
+            if (!earned.has(point))
+              fail(CODE, `${at}.point`, "expected an earlier point independent of skill claims");
+            return { is, point };
+          }
           case "account-held":
             fields([]);
             if (!counted.question) fail(CODE, at, "expected a question in this game");
@@ -397,16 +447,30 @@ export const option: GameOption = {
           input.points === undefined
             ? []
             : each(input.points, `${at}.score.points`, MAX_GAME_POINTS, (point, inner) => {
-                const given = record(point, inner, ["id", "worth", "when"], ["undo", "says"]);
+                const given = record(
+                  point,
+                  inner,
+                  ["id", "worth", "when"],
+                  ["undo", "says", "repeat"],
+                );
                 const loss = typeof given.worth === "number" && given.worth < 0;
                 const worth = loss
                   ? -whole(-Number(given.worth), `${inner}.worth`, 1, MAX_GAME_WORTH)
                   : whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH);
+                const id = text(given.id, `${inner}.id`, CODE);
+                const when = condition(given.when, `${inner}.when`, counted);
+                earned.add(id);
+                if (
+                  given.repeat !== undefined &&
+                  (given.repeat !== true || when.is !== "acted" || given.undo !== undefined)
+                )
+                  fail(CODE, `${inner}.repeat`, "expected true on an undoable act point");
                 return {
-                  id: text(given.id, `${inner}.id`, CODE),
+                  id,
                   worth,
                   ...(given.says !== undefined && { says: told(given.says, `${inner}.says`) }),
-                  when: condition(given.when, `${inner}.when`, counted),
+                  when,
+                  ...(given.repeat === true && { repeat: true as const }),
                   ...(given.undo !== undefined && {
                     undo: oneOf(given.undo, `${inner}.undo`, ["kept"]),
                   }),
@@ -456,7 +520,7 @@ export const option: GameOption = {
 
       // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
       counted.tests = undefined;
-      if (tests) counted.unclaimed = unclaimedScore(score?.points ?? []);
+      if (tests) counted.unclaimed = unclaimedScore(score?.points ?? [], earned);
       const optional = [
         "who",
         "others",

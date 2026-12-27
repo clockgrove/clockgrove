@@ -30,7 +30,7 @@ RETURNS TABLE(tenant_member boolean, standing text, status text, result jsonb, a
     command_bytes bytea, needed_status text, needed_command_bytes bytea, ready boolean, mode text,
     reason text, partition_id text, space_id text, stream_id text, routing_epoch text, revision text,
     timeline_kind text, branch_member jsonb, admission jsonb, resource_kinds text[],
-    resource_paths text[], resource_contents bytea[])
+    resource_paths text[], resource_contents bytea[], invited_players boolean)
     LANGUAGE plpgsql VOLATILE SECURITY INVOKER SET search_path TO pg_catalog AS $$
 #variable_conflict use_column
 DECLARE
@@ -53,7 +53,7 @@ BEGIN
     RETURN QUERY SELECT false, NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::bytea,
       NULL::text, NULL::bytea, false, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
       NULL::text, NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[],
-      NULL::bytea[];
+      NULL::bytea[], NULL::boolean;
     RETURN;
   END IF;
   IF p_external_identity_id IS NOT NULL THEN
@@ -81,7 +81,7 @@ BEGIN
     RETURN QUERY SELECT true, v_standing, v_answered.status, v_answered.result,
       v_answered.attribution, v_answered.command_bytes, v_needed.status, v_needed.command_bytes,
       NULL::boolean, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text,
-      NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[], NULL::bytea[];
+      NULL::text, NULL::text, NULL::jsonb, NULL::jsonb, NULL::text[], NULL::text[], NULL::bytea[], NULL::boolean;
     RETURN;
   END IF;
   SELECT EXISTS (SELECT 1 FROM clockgrove.worlds world
@@ -124,7 +124,9 @@ BEGIN
          v_act.stream_id, v_act.routing_epoch, v_act.revision, v_act.kind,
          clockgrove.physical_branch_member(
            p_tenant_id, p_world_id, p_timeline_id, p_space_id, p_principal_id),
-         v_admission, installed.kinds, installed.paths, installed.contents
+         v_admission, installed.kinds, installed.paths, installed.contents,
+         CASE WHEN p_judge_call IS NOT NULL THEN clockgrove.invited_players(
+           p_tenant_id, p_world_id, p_timeline_id, p_space_id) END
     FROM (SELECT array_agg(resource.resource_kind ORDER BY resource.path) AS kinds,
                  array_agg(resource.path ORDER BY resource.path) AS paths,
                  array_agg(resource.content ORDER BY resource.path) AS contents

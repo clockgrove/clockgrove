@@ -1426,6 +1426,26 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  const deciding = new Map<string, string>();
+  visitorPolicy?.residentDecisions?.forEach((point, i) => {
+    const at = visitorPolicyLoc + ".residentDecisions[" + i + "]";
+    if (clockPolicy.time !== "play")
+      fail(
+        "INVALID_POLICY",
+        visitorPolicyLoc + ".residentDecisions",
+        "resident decisions require time to move with play",
+      );
+    if (!actorIds.has(point.actorId)) fail("INVALID_POLICY", at + ".actorId", "expected an actor");
+    deciding.set(point.actorId, at);
+    point.choices.forEach(({ effect }, j) => {
+      if (effect.kind === "go" && leavesPlace(point.spaceId, effect.exit))
+        fail(
+          "INVALID_POLICY",
+          at + ".choices[" + j + "].effect.exit",
+          "expected an exit within this place",
+        );
+    });
+  });
   if (visitorPolicy?.residentRounds && clockPolicy.time !== "play")
     fail(
       "INVALID_POLICY",
@@ -1870,6 +1890,18 @@ export async function validateWorldPackSource(
       item.traitRefs,
       item.overrides,
     );
+    const point = deciding.get(item.located.entry.id);
+    if (
+      point &&
+      (!item.placement ||
+        (!resolved.state.components["clockgrove.needs"] &&
+          !resolved.state.components["clockgrove.conversation-mode"]))
+    )
+      fail(
+        "INVALID_POLICY",
+        point + ".actorId",
+        "expected a placed character with needs or conversation",
+      );
     const assigned = rounds.get(item.located.entry.id);
     if (assigned) {
       const at = `${visitorPolicyLoc}.residentRounds[${assigned.i}]`;

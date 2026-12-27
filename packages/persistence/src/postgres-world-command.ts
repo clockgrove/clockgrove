@@ -1039,6 +1039,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const fields = request.command.payload;
           if (
             (request.command.type === "visitor.commons" ||
+              request.command.type === "visitor.mobility" ||
+              request.command.type === "visitor.ask" ||
+              request.command.type === "visitor.brace" ||
+              request.command.type === "visitor.bar" ||
               request.command.type === "visitor.use" ||
               request.command.type === "visitor.care" ||
               request.command.type === "visitor.tear" ||

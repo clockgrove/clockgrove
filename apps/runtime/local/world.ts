@@ -106,11 +106,19 @@ export interface LocalDatabaseFixture {
   ): Promise<T>;
 }
 
+// A restarted Worker must be able to read the conversation artifacts of the same test database.
+const fixtureArtifacts = new WeakMap<LocalDatabaseFixture, string>();
+
 export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
   readonly storage?: "saved" | "ephemeral";
   /** Caller-owned disposable database with a schema already installed, for restart journeys. */
-  readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
+  readonly database?: {
+    fixture: LocalDatabaseFixture;
+    mode: "provision" | "resume";
+    /** The journey delivers pending dispatches through the place owner itself. */
+    manualReactions?: boolean;
+  };
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
@@ -428,19 +436,19 @@ export async function runLocalWorld(
     const { artifact, birth } = await localWorldBirth(source);
     if (options.storage === "saved")
       save = await openLocalSave(pack, artifact.contentHash, options);
-    // A visitor crossing between places arrives through a world reaction.
-    const reactions =
-      showcase ||
-      !!placesPolicyOf(
+    // A departure is delivered to the other place by the world-reactions consumer.
+    const divided =
+      placesPolicyOf(
         birth.resources.filter(({ kind }) => kind === "policies"),
         decodeResource,
-      );
+      ) !== undefined;
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
     if (firstSpace === undefined) throw new Error("the pack declares no space");
     const scenario =
       options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
+    const consumeEffects = scenario?.externalEffects !== "held";
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const issuers: TrustedIssuerSetting[] = [
@@ -696,10 +704,15 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const artifactKey =
+            save?.artifact ??
+            ((provided?.mode === "resume" && fixtureArtifacts.get(provided.fixture)) ||
+              randomBytes(32).toString("base64url"));
+          if (provided) fixtureArtifacts.set(provided.fixture, artifactKey);
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
-            keys: { "local-kek-1": save?.artifact ?? randomBytes(32).toString("base64url") },
+            keys: { "local-kek-1": artifactKey },
           });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
@@ -802,46 +815,34 @@ export async function runLocalWorld(
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
-                ...(showcase
-                  ? {
-                      COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
-                    }
-                  : {}),
-                ...(reactions
-                  ? {
-                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
-                      WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
-                    }
-                  : {}),
+                ...(showcase && { COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE }),
+                ...((showcase || divided) && {
+                  WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                  WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
+                }),
                 EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
                 EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
               },
-              queueConsumers:
-                scenario?.externalEffects === "held"
-                  ? {}
-                  : {
-                      ...(showcase
-                        ? {
-                            [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
-                          }
-                        : {}),
-                      ...(reactions
-                        ? {
-                            [REACTIONS_QUEUE]: {
-                              maxBatchTimeout: 0,
-                              // Match the native owner's reaction retry ceiling.
-                              maxRetries: 30,
-                              deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
-                            },
-                            [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
-                          }
-                        : {}),
-                      [EXTERNAL_EFFECTS_QUEUE]: {
-                        maxBatchTimeout: 0,
-                        maxRetries: EXTERNAL_EFFECTS_RETRIES,
-                        deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
-                      },
+              queueConsumers: {
+                ...(!provided?.manualReactions &&
+                  (divided || (showcase && consumeEffects)) && {
+                    [REACTIONS_QUEUE]: {
+                      maxBatchTimeout: 0,
+                      // Match the native owner's reaction retry ceiling.
+                      maxRetries: 30,
+                      deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
                     },
+                    [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                  }),
+                ...(consumeEffects && {
+                  ...(showcase && { [INDEXING_QUEUE]: { maxBatchTimeout: 0 } }),
+                  [EXTERNAL_EFFECTS_QUEUE]: {
+                    maxBatchTimeout: 0,
+                    maxRetries: EXTERNAL_EFFECTS_RETRIES,
+                    deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+                  },
+                }),
+              },
               bindings: {
                 ...bindings,
                 LOCAL_TOWN_WORLD_ID: scope.worldId,

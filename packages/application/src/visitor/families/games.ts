@@ -232,7 +232,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
               at: state.simulationTime.toString(),
               act: commons.kind,
               commandId: act.commandId,
-              says: decision.fact.points,
+              says: decision.says ?? decision.fact.points,
             },
           }
         : decision.fact;

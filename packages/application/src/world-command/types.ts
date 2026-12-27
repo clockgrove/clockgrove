@@ -36,6 +36,7 @@ import {
   type BeliefPolicy,
   type GameMove,
   type GameTry,
+  type GameWorld,
   type HoldingsRead,
   MAX_EVENTS_PER_CALL,
   type RelationshipPolicy,
@@ -351,8 +352,10 @@ export interface WorldCommandAppend {
   readonly after?: PartitionStateDocument;
   /** What the act has dealt so far, for its games to ask of, not yet in `state` or `events`. */
   readonly dealt?: Dealt;
-  /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
+  /** Only for the games settling this command. */
+  readonly gameEvidence?: GameWorld["evidence"];
   readonly gameMoves?: readonly GameMove[];
+  /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
   readonly tried?: {
     readonly fact: GameTry;
     readonly at: SimTimeMs;
