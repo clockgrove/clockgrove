@@ -793,7 +793,13 @@ it("turns a player back whose membership there is gone, though one elsewhere has
   });
 }, 60_000);
 
-it("takes a private world back from the place a player walked to, with who came there since", async () => {
+it.each([false, true])(
+  "takes a private world back from the place a player walked to, with who came there since (already home at undo point: %s)",
+  undoAcrossPlaces,
+  60_000,
+);
+
+async function undoAcrossPlaces(alreadyHome: boolean) {
   const visitors = {
     ...walking.visitors,
     maximumPlayers: 2,
@@ -905,7 +911,16 @@ it("takes a private world back from the place a player walked to, with who came 
         "other",
       ),
     );
+    const walkOut = async (key: string) => {
+      await done(act("other", 0, key, "move", { exit: "on" }));
+      await deliver();
+    };
+    if (alreadyHome) {
+      await done(act("other", 2, "early-home", "move", { exit: "back" }));
+      await deliver();
+    }
     await done(act(me, 2, "before", "say", { text: "Before." }));
+    if (alreadyHome) await walkOut("visit");
     const start = { action: { kind: "game-start", game: "garden" } };
     await done(act("other", 2, "start", "commons", start));
     await done(act("other", 2, "again", "mobility", pickup));
@@ -940,11 +955,15 @@ it("takes a private world back from the place a player walked to, with who came 
       undone: {
         players: ["other-0-persona", "me-0-persona"],
         kept: ["hint: 1 on Visits"],
-        spaceId: room(2),
+        ...(alreadyHome ? {} : { spaceId: room(2) }),
       },
     });
     await deliver();
     expect(await points()).toBe("");
+    if (alreadyHome) {
+      expect(await standing()).toBe(`${room(0)} ${room(2)}`);
+      await walkOut("revisit");
+    }
     expect(await standing()).toBe(`${room(2)} ${room(2)}`);
     expect(
       await sql(
@@ -957,7 +976,7 @@ it("takes a private world back from the place a player walked to, with who came 
     for (const [mismatches] of await played.replay(await played.records()))
       expect(mismatches).toEqual([]);
   });
-}, 60_000);
+}
 
 it("takes a player out of the world wherever they walked to, and what they gave goes with who has it", async () => {
   await play(walking, async (played) => {
