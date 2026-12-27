@@ -14,6 +14,7 @@ import {
   type RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
 import {
+  findEntity,
   type LearnedCognition,
   type LearnedEntry,
   replayWorldEvents,
@@ -44,6 +45,7 @@ import {
 import { guessRulesOf, reviseGuesses } from "./guesses.js";
 import {
   cognitionTime,
+  declaredActors,
   type PerceptionSourceEvent,
   perceiveRecordedSpeech,
   perceiveWorldEvent,
@@ -203,7 +205,7 @@ function perceive(
   readonly state: WorldState;
   readonly ownerDeaths: ReadonlyMap<string, RelationshipOwnerDeath>;
 } {
-  const declared = new Set(perception.actors);
+  const declared = declaredActors(perception);
   const perceptions: PerceivedCognition[] = [];
   let state = stateBefore;
   const ownerDeaths = new Map<string, RelationshipOwnerDeath>();
@@ -292,7 +294,7 @@ export function perceiveVisitorUse(
     state,
     source,
     policy,
-    new Set(policy.actors),
+    declaredActors(policy),
   );
   return [
     ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
@@ -319,7 +321,7 @@ export function perceiveVisitorDeed(
   policy: WorldPerceptionPolicy,
   options: PerceiveOptions = {},
 ): PerceivedCognition[] {
-  const declared = new Set(policy.actors);
+  const declared = declaredActors(policy);
   const by = (modality: "sight" | "sound") =>
     perceiveWorldEvent(state, { ...source, modality }, policy, declared, deeds);
   const heard = audible ? by("sound") : { perceptions: [], episodes: [] };
@@ -371,7 +373,7 @@ function withSeekingFood(
 }
 
 function seekingFoodOf(state: WorldState, actorId: string): string | undefined {
-  const action = state.entities.find((entity) => entity.objectId === actorId)?.selectedAction;
+  const action = findEntity(state.entities, actorId)?.selectedAction;
   return action?.kind === "seek-food" ? action.targetObjectId : undefined;
 }
 
@@ -699,7 +701,7 @@ function holderOf(
       (demonstratedObjectId !== undefined && participant !== demonstratedObjectId)
     )
       continue;
-    const entity = state.entities.find((candidate) => candidate.objectId === participant);
+    const entity = findEntity(state.entities, participant);
     if (entity?.resource === undefined) continue;
     const { kind, quantity } = entity.resource;
     return {

@@ -1,3 +1,4 @@
+import { ObserverIndex } from "./spatial/observer-index.js";
 import type { WorldEntity } from "./world.js";
 
 type Entities = readonly WorldEntity[];
@@ -69,6 +70,7 @@ export function changesFrom(from: Entities, entities: Entities): EntityChanges |
 
 /** Which things of a list are found by what they name, for the checks a change to one sets off. */
 interface References {
+  readonly observers: ObserverIndex;
   /** The things standing in, or seeking, the thing with an id. */
   readonly naming: Map<string, Set<string>>;
   /** The things directly inside the thing with an id. */
@@ -117,6 +119,7 @@ function mention(
 
 function place(references: References, entity: WorldEntity | undefined, joins: boolean): void {
   if (entity === undefined) return;
+
   if (references.mention !== undefined) mention(references.mention, entity, joins);
   const { objectId, locationId, selectedAction, authoredComponentIds } = entity;
   if (locationId !== undefined) put(references.naming, locationId, objectId, joins);
@@ -143,13 +146,17 @@ function place(references: References, entity: WorldEntity | undefined, joins: b
 /** The references of a whole list, read from every thing in it. */
 function referencesIn(entities: Entities): References {
   const references: References = {
+    observers: new ObserverIndex(),
     naming: new Map(),
     inside: new Map(),
     crossing: new Map(),
     component: new Map(),
     regional: new Set(),
   };
-  for (const entity of entities) place(references, entity, true);
+  for (const entity of entities) {
+    place(references, entity, true);
+    references.observers.update(undefined, entity);
+  }
   return references;
 }
 
@@ -177,7 +184,10 @@ export function indexChanged(from: Entities, entities: Entities, changes: Entity
 function move(references: References, changes: EntityChanges, to: "before" | "after"): void {
   const from = to === "after" ? "before" : "after";
   for (const change of changes.values()) place(references, change[from], false);
-  for (const change of changes.values()) place(references, change[to], true);
+  for (const change of changes.values()) {
+    place(references, change[to], true);
+    references.observers.update(change[from], change[to]);
+  }
 }
 
 /**
@@ -273,3 +283,26 @@ export function orderedAround(entities: Entities, id: string): boolean {
 
 /** Where a thing stands in the list, for the path a refusal names. */
 export const entityIndex = (entities: Entities, id: string): number => locate(entities, id).at;
+
+/** Conservative spatial candidates for a single event. Results are detached from the moving index. */
+// package-export
+export function observerCandidates(
+  entities: Entities,
+  request:
+    | {
+        readonly pose: Parameters<ObserverIndex["near"]>[0];
+        readonly radius: bigint;
+        readonly spaceId?: string;
+      }
+    | { readonly room: string; readonly first?: boolean }
+    | { readonly shelters: string }
+    | { readonly burning: true },
+): readonly string[] {
+  const index = referencesOf(entities).observers;
+  if ("pose" in request) return index.near(request.pose, request.radius, request.spaceId);
+  if ("burning" in request) return [...index.burning];
+  if ("shelters" in request) return [...(index.shelters.get(request.shelters) ?? [])];
+  const ids = index.rooms.get(request.room);
+  if (!ids) return [];
+  return request.first ? ids.slice(0, 1) : ids.slice();
+}

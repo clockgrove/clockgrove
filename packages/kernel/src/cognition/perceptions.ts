@@ -14,6 +14,7 @@ import {
 import {
   type ElementChange,
   entityIsActive,
+  findEntity,
   type OwnershipPolicy,
   replayWorldEvents,
   sameCoordinates,
@@ -29,9 +30,8 @@ import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
-  perceptionStateAtEvent,
   RESOLVER_VERSION,
-  resolveAudience,
+  resolveDelivery,
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
@@ -72,7 +72,7 @@ function outermost(entities: WorldState["entities"], id: string): string {
   const seen = new Set<string>();
   for (let at = id; !seen.has(at); ) {
     seen.add(at);
-    const inside = entities.find(({ objectId }) => objectId === at)?.containment?.containerId;
+    const inside = findEntity(entities, at)?.containment?.containerId;
     if (inside === undefined) return at;
     at = inside;
   }
@@ -99,6 +99,16 @@ export interface WorldPerceptionPolicy {
   readonly deeds?: DeedPolicy;
   /** Whose things are whose, as the pack's behavior policy says. */
   readonly ownership?: OwnershipPolicy;
+}
+
+const memberships = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+export function declaredActors({ actors }: WorldPerceptionPolicy): ReadonlySet<string> {
+  const existing = memberships.get(actors);
+  if (existing) return existing;
+  const ids = new Set(actors);
+  if (Object.isFrozen(actors)) memberships.set(actors, ids);
+  return ids;
 }
 
 /**
@@ -154,6 +164,8 @@ export function perceptionPolicyOf(
     ({ value }) =>
       (value as { type?: unknown } | null)?.type === "clockgrove.world-behavior-policy",
   )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
+  const actors = Object.freeze([...value.actors] as string[]);
+  memberships.set(actors, new Set(actors));
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
@@ -162,7 +174,7 @@ export function perceptionPolicyOf(
       coveredMap: { spaces: visitors.spaces },
     }),
     policyVersion: `${only.id}@${only.version}`,
-    actors: value.actors as string[],
+    actors,
     ...(value.knownSounds && { knownSounds: value.knownSounds }),
     modality: value.modality,
     modalities: modalities as Record<string, string>,
@@ -220,7 +232,7 @@ export function foldWorldPerceptions(
   events: readonly PerceptionSourceEvent[],
   policy: WorldPerceptionPolicy,
 ): { readonly perceptions: RecordedPerception[]; readonly state: WorldState } {
-  const declared = new Set(policy.actors);
+  const declared = declaredActors(policy);
   const perceptions: RecordedPerception[] = [];
   const agreed = agreedTransfers(events);
   let state = stateBefore;
@@ -264,7 +276,7 @@ export function worldPerceptionInput(
       event.type === "lifecycle.died" && name === "actor"
         ? event.payload.objectId
         : worldEventRole(event, name);
-    return id !== null && entities.some((entity) => entity.objectId === id) ? id : null;
+    return id !== null && findEntity(entities, id) ? id : null;
   };
   const actorId = role("actor");
   const arrival =
@@ -276,8 +288,7 @@ export function worldPerceptionInput(
       : {}),
   };
   const spaceOf = (id: string | null): string | null => {
-    const entity =
-      id === null ? undefined : entities.find((candidate) => candidate.objectId === id);
+    const entity = id === null ? undefined : findEntity(entities, id);
     return typeof entity?.spaceId === "string" ? entity.spaceId : null;
   };
   const subjectId =
@@ -338,9 +349,7 @@ function idWithin(
   id: string | null,
   spaceId: string,
 ): string | null {
-  return entities.some((entity) => entity.objectId === id && entity.spaceId === spaceId)
-    ? id
-    : null;
+  return id !== null && findEntity(entities, id)?.spaceId === spaceId ? id : null;
 }
 
 /**
@@ -508,10 +517,8 @@ export function perceiveWorldEvent(
     // Nothing is seen of it: each resident who was party to the offer is told, wherever they are.
     const { from, to } = lapsed.payload;
     const told = [from, to].flatMap((one) => {
-      const body =
-        one.kind === "character" &&
-        state.entities.find((entity) => entity.objectId === one.objectId && entityIsActive(entity));
-      if (!body) return [];
+      const body = one.kind === "character" && findEntity(state.entities, one.objectId);
+      if (!body || !entityIsActive(body)) return [];
       const observer = {
         observerId: body.objectId,
         modality: "sound",
@@ -541,9 +548,9 @@ export function perceiveWorldEvent(
   if (!("event" in input)) return result;
   const { event, recipientId } = input;
   const { modality, spaceId, regionIds, actorId, targetId } = event;
-  const outcome = resolveAudience(
+  const outcome = resolveDelivery(
     event,
-    perceptionStateAtEvent(state),
+    state,
     policy.policy,
     roomAcoustics(policy, spaceId, state),
   );
@@ -659,7 +666,7 @@ export function perceiveElements(
     readonly contact: string | readonly ElementChange[];
   },
   policy: WorldPerceptionPolicy,
-  declared: ReadonlySet<string> = new Set(policy.actors),
+  declared: ReadonlySet<string> = declaredActors(policy),
 ) {
   const perceptions: RecordedPerception[] = [];
   const formed: RecordedPerception[] = [];
@@ -730,7 +737,7 @@ export function perceiveRecordedSpeech(
   source: SpeechSource,
   policy: WorldPerceptionPolicy,
 ): { readonly perceptions: RecordedPerception[]; readonly episodes: RecordedPerception[] } {
-  const declared = new Set(policy.actors);
+  const declared = declaredActors(policy);
   const perceptions: RecordedPerception[] = [];
   const episodes: RecordedPerception[] = [];
   const observers = source.observers
@@ -777,11 +784,11 @@ function observedArrivalTarget(
   state: WorldState,
   actorId: string | null,
 ): { readonly kind: "shelter" | "empty-food"; readonly objectId: string } | null {
-  const actor = state.entities.find((entity) => entity.objectId === actorId);
+  const actor = actorId === null ? undefined : findEntity(state.entities, actorId);
   const action = actor?.selectedAction;
-  if (actor === undefined || action === undefined) return null;
+  if (actor === undefined || action?.targetObjectId === undefined) return null;
   if (action.kind === "seek-shelter" && state.weather.rainIntensity > 0) {
-    const shelter = state.entities.find((entity) => entity.objectId === action.targetObjectId);
+    const shelter = findEntity(state.entities, action.targetObjectId);
     return shelter !== undefined &&
       (shelter.shelter?.rainProtection ?? 0) > 0 &&
       shelterMatches(actor, shelter) &&
@@ -792,7 +799,7 @@ function observedArrivalTarget(
       : null;
   }
   if (action.kind !== "seek-food") return null;
-  const holder = state.entities.find((entity) => entity.objectId === action.targetObjectId);
+  const holder = findEntity(state.entities, action.targetObjectId);
   return holder !== undefined &&
     entityIsActive(holder) &&
     holder.resource?.kind === "food" &&

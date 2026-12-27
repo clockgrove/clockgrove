@@ -2,6 +2,9 @@
 
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
+  findEntity,
+  livesKept,
+  observerCandidates,
   PERCEIVABLE_EVENT_TYPES,
   placeOf,
   positionAt,
@@ -10,6 +13,7 @@ import {
   type SpatialRegion,
   semanticHierarchyIssues,
   shelterMatches,
+  WORLD_MAX_THINGS,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -51,19 +55,19 @@ export const PERCEPTION_EVENT_VERSION = 1;
 export function perceptionStateAtEvent(state: WorldState): unknown {
   return {
     ...state,
-    entities: state.entities.map((entity) =>
-      entity.movement?.status !== "active"
-        ? entity
-        : {
-            ...entity,
-            pose: {
-              ...entity.pose,
-              coordinates: positionAt(entity.movement.segment, state.simulationTime),
-            },
-          },
-    ),
+    entities: state.entities.map((entity) => atTime(entity, state.simulationTime)),
   };
 }
+
+function atTime(entity: WorldEntity, time: bigint) {
+  return entity.movement?.status !== "active"
+    ? entity
+    : {
+        ...entity,
+        pose: { ...entity.pose, coordinates: positionAt(entity.movement.segment, time) },
+      };
+}
+
 /**
  * Version 2 drops `spaces`: ancestor places come from the state's declared semantic hierarchy.
  * Version 3 adds `attention`, the observers whose attention is elsewhere (Wave 6 RW-0605). A version
@@ -256,8 +260,8 @@ function text(value: unknown, path: string): string {
 function nullableText(value: unknown, path: string): string | null {
   return value === null ? null : text(value, path);
 }
-function list(value: unknown, path: string): readonly unknown[] {
-  if (!Array.isArray(value) || value.length > 4096) return stop("invalid-input", path);
+function list(value: unknown, path: string, limit = 4096): readonly unknown[] {
+  if (!Array.isArray(value) || value.length > limit) return stop("invalid-input", path);
   return value;
 }
 function unique(seen: Set<string>, id: string, path: string): void {
@@ -456,12 +460,13 @@ function parsePose(value: unknown, path: string): Pose {
   };
 }
 
-function parseState(value: unknown): StateInput {
+function parseState(value: unknown, entityLimit = WORLD_MAX_THINGS): StateInput {
   if (!isRecord(value)) return stop("invalid-input", "sourceState");
   if (typeof value.revision !== "bigint" || value.revision < 0n)
     return stop("invalid-input", "sourceState.revision");
   const seen = new Set<string>();
-  const observers = list(value.entities, "sourceState.entities").map((item, index): Observer => {
+  const entities = list(value.entities, "sourceState.entities", entityLimit);
+  const observers = entities.map((item, index): Observer => {
     const at = `sourceState.entities[${index}]`;
     if (!isRecord(item)) return stop("invalid-input", at);
     const id = text(item.objectId, `${at}.objectId`);
@@ -597,14 +602,117 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
+// Only delivery may discard out-of-range exclusions. The diagnostic API below
+// must still explain every candidate in the caller's complete source state.
+function deliveryState(
+  world: WorldState,
+  event: EventInput,
+  policy: PolicyInput,
+  options: ResolveAudienceOptions,
+) {
+  const { entities } = world;
+  // Unowned lists can change between reads and have no reusable revision index.
+  if (!Object.isFrozen(entities)) return perceptionStateAtEvent(world);
+  const selected = new Map<string, WorldEntity>();
+  const add = (id: string | null | undefined) => {
+    if (id == null) return;
+    const entity = selected.get(id) ?? findEntity(entities, id);
+    if (entity) selected.set(id, entity);
+    return entity;
+  };
+  const addAll = (ids: readonly string[]) => {
+    for (const id of ids) add(id);
+  };
+  const first = (room: string) => add(observerCandidates(entities, { room, first: true })[0]);
+  const actor = add(event.actorId);
+  const target = add(event.targetId);
+  const subject = add(event.subjectId ?? event.actorId ?? event.targetId);
+  add(subject?.containment?.containerId);
+  if (subject?.spaceId !== event.spaceId) first(event.spaceId);
+  const { anchor, listener, soundNeighbors } = options;
+  for (const placed of [anchor, listener]) {
+    if (!placed) continue;
+    add(placed.observerId); // Preserve collision refusals.
+    first(placed.spaceId);
+  }
+  if (anchor || listener) add(entities[0]?.objectId);
+  let pose: Pose | undefined = subject && atTime(subject, world.simulationTime).pose;
+  if (!pose && anchor) {
+    const reference = first(anchor.spaceId) ?? actor ?? target ?? entities[0];
+    pose =
+      anchor.pose ??
+      (reference && { ...reference.pose, coordinates: reference.pose.coordinates.map(() => 0n) });
+  }
+  const telling = directed(event);
+  const range = policy.ranges.get(event.modality);
+  if (pose && range !== undefined && !telling) {
+    const regions = world.spatialRegions ?? [];
+    const place = placeOf(regions, pose.frameId, pose.frameVersion, pose.coordinates);
+    const across =
+      event.regionIds.length > 0 ||
+      (place !== undefined && regionAncestors(regions, place).length > 0);
+    addAll(
+      observerCandidates(entities, {
+        pose,
+        radius: BigInt(range),
+        ...(!across && { spaceId: event.spaceId }),
+      }),
+    );
+  }
+  if (!telling && event.type !== "visitor.sound" && event.type !== "elements.changed")
+    addAll(policy.subscribers);
+  if (soundNeighbors && carriesSound(event)) {
+    const reach = policy.ranges.get("sound") ?? -1;
+    for (const room of soundNeighbors.keys()) {
+      const cost = soundNeighbors instanceof Map ? soundNeighbors.get(room) : 1;
+      if (room !== event.spaceId && cost <= reach) addAll(observerCandidates(entities, { room }));
+    }
+  }
+  if (policy.weatherRanges.length) {
+    for (const placed of [anchor, listener])
+      if (placed) addAll(observerCandidates(entities, { shelters: placed.spaceId }));
+    for (const entity of [...selected.values()]) add(entity.locationId);
+  }
+  return perceptionStateAtEvent({
+    ...world,
+    entities: [...selected.values()].sort((a, b) => compareText(a.objectId, b.objectId)),
+  });
+}
+
+function directed(event: EventInput) {
+  return (
+    event.type === "social.told" ||
+    event.type === "social.taught" ||
+    event.type === "order.told" ||
+    event.type === "social.lead-offered"
+  );
+}
+
+function carriesSound(event: EventInput) {
+  return (
+    !directed(event) &&
+    event.type !== "social.demonstrated" &&
+    event.type !== "visitor.speech" &&
+    event.type !== "confrontation.resolved" &&
+    (event.modality === "sound" ||
+      (event.modality === "sight" && event.type === "containment.removed"))
+  );
+}
+
+type Source = { world: WorldState } | { input: unknown };
+
 function resolve(
   event: EventInput,
-  stateValue: unknown,
+  source: Source,
   policyValue: unknown,
   options: ResolveAudienceOptions,
 ): AudienceResolution {
-  const state = parseState(stateValue);
+  const delivery = "world" in source ? source.world : undefined;
+  let stateValue = "input" in source ? source.input : undefined;
+  const complete = delivery ? undefined : parseState(stateValue);
   const policy = parsePolicy(policyValue);
+  if (delivery) stateValue = deliveryState(delivery, event, policy, options);
+  const state = complete ?? parseState(stateValue, delivery && livesKept(delivery));
   if (event.sourceRevision !== state.revision)
     return stop("revision-conflict", "event.sourceRevision", PERCEPTION_CHECKS.sourceRevision);
 
@@ -636,7 +744,11 @@ function resolve(
   const viewerIds = new Set(policy.viewers.map((viewer) => viewer.viewerId));
   const knownSpaces = new Set<string>(state.observers.map((observer) => observer.spaceId));
   const known = (id: string, path: string, viewers = false): void => {
-    if (!byId.has(id) && !(viewers && viewerIds.has(id)))
+    if (
+      !byId.has(id) &&
+      !(viewers && viewerIds.has(id)) &&
+      !(delivery && findEntity(delivery.entities, id))
+    )
       stop("precondition-failed", path, PERCEPTION_CHECKS.observer);
   };
   if (
@@ -665,11 +777,7 @@ function resolve(
 
   // Candidate sources: only active objects of the source-revision state are ever considered.
   const sources = new Map<string, Set<CandidateSource>>();
-  const telling =
-    event.type === "social.told" ||
-    event.type === "social.taught" ||
-    event.type === "order.told" ||
-    event.type === "social.lead-offered";
+  const telling = directed(event);
   const add = (id: string, source: CandidateSource): void => {
     if (byId.get(id)?.active !== true || (telling && id !== event.targetId)) return;
     sources.set(id, (sources.get(id) ?? new Set()).add(source));
@@ -730,13 +838,7 @@ function resolve(
   const neighbors = options.soundNeighbors;
   const waysTo = (spaceId: string): number =>
     neighbors instanceof Map ? (neighbors.get(spaceId) ?? 0) : 1;
-  const audible =
-    neighbors !== undefined &&
-    !telling &&
-    !localStatement &&
-    event.type !== "confrontation.resolved" &&
-    (event.modality === "sound" ||
-      (event.modality === "sight" && event.type === "containment.removed"));
+  const audible = neighbors !== undefined && carriesSound(event);
   if (audible) {
     for (const observer of byId.values()) {
       if (
@@ -981,7 +1083,7 @@ export function resolveElementAudience(
         modality,
         regionIds: [],
       },
-      perceptionStateAtEvent(state),
+      { world: state },
       policy,
       {
         ...options,
@@ -1074,7 +1176,7 @@ function visitorAudience(
     regionIds: [],
   };
   try {
-    return resolve(event, perceptionStateAtEvent(state), policy, options).perceptions.filter(
+    return resolve(event, { world: state }, policy, options).perceptions.filter(
       ({ observerId }) => observerId !== actorId,
     );
   } catch (error) {
@@ -1094,10 +1196,29 @@ export function resolveAudience(
   policy: unknown,
   options: ResolveAudienceOptions = {},
 ): AudienceOutcome {
+  return outcome(event, { input: sourceState }, policy, options);
+}
+
+/** Included and inattentive observers for delivery in a canonical world. */
+export function resolveDelivery(
+  event: unknown,
+  world: WorldState,
+  policy: unknown,
+  options: ResolveAudienceOptions = {},
+): AudienceOutcome {
+  return outcome(event, { world }, policy, options);
+}
+
+function outcome(
+  event: unknown,
+  source: Source,
+  policy: unknown,
+  options: ResolveAudienceOptions,
+): AudienceOutcome {
   try {
     return Object.freeze({
       ok: true,
-      value: deepFreeze(resolve(parseEvent(event), sourceState, policy, options)),
+      value: deepFreeze(resolve(parseEvent(event), source, policy, options)),
     });
   } catch (error) {
     try {
