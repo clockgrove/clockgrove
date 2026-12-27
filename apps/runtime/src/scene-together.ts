@@ -9,6 +9,7 @@ type Together = Extract<
       | "lift.raised"
       | "lift.carried"
       | "lift.set-down"
+      | "way.released"
       | "person.learned";
   }
 >;
@@ -19,6 +20,7 @@ const TOGETHER: ReadonlySet<string> = new Set<Together["type"]>([
   "lift.raised",
   "lift.carried",
   "lift.set-down",
+  "way.released",
   "person.learned",
 ]);
 
@@ -77,6 +79,15 @@ export function describeTogether(
     });
   const seen = line("sight");
   const told = line("social");
+  if (type === "way.released") {
+    const actor = nameOf(payload.objectId);
+    if (actor && payload.spaceId === spaceId && here(payload.objectId))
+      return seen(`${actor} lets go of ${listed(payload.exits)}.`, {
+        kind: "character",
+        objectId: payload.objectId,
+      });
+    return;
+  }
   if (type === "person.learned") {
     const { person, knowHow: id, by } = payload;
     return isSelf(person) && by.kind === "taught"
