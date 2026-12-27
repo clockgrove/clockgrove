@@ -9,7 +9,6 @@ import {
   type VisitorMap,
   visitorsOf,
 } from "@clockgrove/kernel";
-import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
@@ -87,8 +86,9 @@ function recordedRecovery(payload: Readonly<Record<string, unknown>>, action: Bo
   };
 }
 
-function consequence(setback?: Setback) {
+function consequence(policy: VisitorMap, setback?: Setback) {
   if (!setback) return "This will end your body's life permanently.";
+  const room = policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!;
   const losses =
     setback.drop === "all"
       ? "all your possessions"
@@ -96,11 +96,7 @@ function consequence(setback?: Setback) {
         ? "the possessions specified by the game"
         : "";
   return [
-    "You will die and wake in " +
-      setback.wakeSpaceId +
-      " with " +
-      (10000 - setback.healthCost) +
-      " health.",
+    "You will die and wake in " + room.name + " with " + (10000 - setback.healthCost) + " health.",
     losses && "You will drop " + losses + ".",
     setback.extinguish && "Your lights will go out.",
   ]
@@ -149,12 +145,15 @@ export const careFamily: VisitorFamily<"care"> = {
       if (!confirmCommandId) {
         const body = visitorsOf(state).body(act)!;
         const texts = playerDangerWarnings(undefined, body, policy.playerNeeds?.dangers);
-        return confirm.warn([...texts, consequence(setback)].join(" "));
+        return confirm.warn([...texts, consequence(policy, setback)].join(" "));
       }
       if (!confirm.matches()) return confirm.mismatch();
       warning = result.warning;
-      const confirmed = decide(warning);
-      if (!confirmed.ok) return unavailable(confirmed.code);
+      // Recovery can refuse if retained possessions cannot travel to the wake room.
+      if (recovery) {
+        const confirmed = decide(warning);
+        if (!confirmed.ok) return unavailable(confirmed.code);
+      }
     }
     if (care.kind === "observe") {
       const target = localPlayer(state, act, care.personaId);
@@ -189,11 +188,6 @@ export const careFamily: VisitorFamily<"care"> = {
       // A death ends the offers they were party to.
       care.kind === "fatal" ? { changed: state } : {},
     );
-  },
-  receipt(event) {
-    if (!isRecord(event.payload) || !("setback" in event.payload)) return event;
-    const { setback, wakeFrameId, ...payload } = event.payload;
-    return { ...event, payload, payloadHash: computePayloadHash(payload) };
   },
   facts: {
     [CARE]: (state, event) => {

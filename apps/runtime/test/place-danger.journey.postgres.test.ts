@@ -82,6 +82,13 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
     hammer: { burning: true, heldBy: { personaId: mine.personaId } },
   });
   const stale = await ask();
+  expect(
+    await sql(
+      `SELECT result#>>'{value,refusal,reason}' FROM clockgrove.command_receipts WHERE command_id='${stale}'`,
+    ),
+  ).toBe(
+    "Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will drop the possessions specified by the game. Your lights will go out.",
+  );
   expect(await rows()).toEqual(before);
   await confirm(stale);
   const recovered = await rows();
@@ -96,7 +103,9 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(await rows()).toEqual(before);
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
   await command(scope, mine, "visitor.care", { action, confirmCommandId: stale }, "invalid-input");
-  await confirm(await ask());
+  const personal = await ask();
+  await command(scope, friend, "visitor.care", { action, confirmCommandId: personal }, "not-fatal");
+  await confirm(personal);
   const seen = await look(friend);
   expect(seen.items).toContainEqual(
     expect.objectContaining({ category: "fall", personId: mine.personaId, placeId: hall }),

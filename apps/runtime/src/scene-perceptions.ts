@@ -416,8 +416,9 @@ export const HOLDING_ALONE = "holding-alone";
 const ROUND_TURN = "turn";
 const ROUND = "round";
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
-export const DANGER = "danger";
 export const ROUND_ALONE = "round-alone";
+/** A warning felt by one body alone. */
+export const DANGER = "danger";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
 const CAPTION_LIMIT = 4096;
@@ -1256,7 +1257,7 @@ export async function readScenePerceptions(
         !fallen?.spaceId ||
         visitorKey(actor) === visitorKey(identity) ||
         fallen.spaceId !== spaceId ||
-        !(event.payload as { warning?: string }).warning ||
+        (event.payload as { action: { kind: string } }).action.kind !== "fatal" ||
         !(await sees())
       )
         continue;
