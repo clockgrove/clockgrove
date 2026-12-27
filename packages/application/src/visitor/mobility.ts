@@ -30,6 +30,7 @@ import {
   DEFAULT_RELATIONSHIP_POLICY,
   decideVisitorMobility,
   deedChoices,
+  feltOnLift,
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
@@ -55,6 +56,7 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import {
   applyDamage,
   beforeDamage,
@@ -471,7 +473,14 @@ export function moveThing(
   hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
 ): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
-  if (!moved.ok) return refusedMovement(moved);
+  const lifted = () =>
+    action.kind === "pickup"
+      ? feltOnLift(act.policy, act.current, act, action.objectId)
+      : undefined;
+  if (!moved.ok) {
+    const felt = moved.code === "anchored" || moved.code === "too-much" ? lifted() : undefined;
+    return refusedMovement(felt ? { ...moved, reason: `${moved.reason} ${felt.text}` } : moved);
+  }
   if (
     action.kind === "pickup" ||
     action.kind === "removeFromContainer" ||
@@ -483,6 +492,8 @@ export function moveThing(
     const denial = guardedPickup(act, action.objectId);
     if (denial) return { ...denial, mobility: moved.evidence };
   }
+  const warning = confirmFalls(act, moved.notices);
+  if (warning) return warning;
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.
   const placed =
@@ -518,10 +529,12 @@ export function moveThing(
       ...(placed && hold),
     },
   };
+  const examined = lifted();
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     ...(gone?.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
     ...(moved.notices && { notices: moved.notices }),
+    ...(examined && { receipt: { examined } }),
     ...(fell && { receipt: { fallen: true } }),
     ...(placed && hold.barTarget && { receipt: { fastening: "barred" } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },

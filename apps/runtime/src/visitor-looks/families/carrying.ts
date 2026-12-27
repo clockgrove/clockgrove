@@ -27,7 +27,9 @@ export const carryingLookFamily: LookFamily<"carrying"> = {
     policy.mobility
       ? [
           ...actsOf("carry", "use", "ask"),
-          ...(policy.mobility.archetypes.some((item) => item.container) ? actsOf("put") : []),
+          ...(policy.mobility.archetypes.some((item) => item.container)
+            ? actsOf("put", "take-out")
+            : []),
         ]
       : [],
   looks: [

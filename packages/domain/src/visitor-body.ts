@@ -41,8 +41,15 @@ export interface VisitorBody extends VisitorIdentity {
   /** Chosen on first join, local to this world. */
   readonly playerName?: string;
   readonly needs?: PlayerNeeds;
+  /** Private to this membership and placement, never shared through the persona. */
+  readonly harmAgreement?: {
+    readonly terms: string;
+    readonly away: boolean;
+    readonly cause: EventId;
+  };
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
+  readonly lessons?: readonly { readonly id: string; readonly source: LearningSource }[];
   readonly tiredUntil?: SimTimeMs;
   /** The declaring event. Only an out-of-play body needs its room saved for return. */
   readonly steppedOut?: {
@@ -99,6 +106,8 @@ export const holderSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("character"), objectId: id }).readonly(),
 ]);
 
+const learningSource = z.enum(["shown", "read", "told", "worked-out"]);
+export type LearningSource = z.infer<typeof learningSource>;
 export const knowHowSchema = z
   .array(id)
   .min(1)
@@ -230,8 +239,12 @@ const visitorBodySchema = z.strictObject({
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),
+  lessons: z.array(z.strictObject({ id, source: learningSource })).optional(),
   tiredUntil: tiredUntilSchema.optional(),
   needs: playerNeedsSchema.optional(),
+  harmAgreement: z
+    .strictObject({ terms: z.string().regex(/^[a-f0-9]{64}$/u), away: z.boolean(), cause: id })
+    .optional(),
 });
 
 /** The key of a visitor's row, exact for any three ids. */
@@ -241,6 +254,9 @@ export const visitorKey = (visitor: VisitorIdentity): string =>
 export function validateVisitorBody(body: VisitorBody): void {
   if (
     !visitorBodySchema.safeParse(body).success ||
+    (body.lessons !== undefined &&
+      (new Set(body.lessons.map(({ id }) => id)).size !== body.lessons.length ||
+        body.lessons.some(({ id }) => !body.knowHow?.includes(id)))) ||
     (body.coverId !== undefined && body.spaceId === null) ||
     (body.steppedOut &&
       (body.steppedOut.mode === "out"

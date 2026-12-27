@@ -1,8 +1,10 @@
+import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import {
   type GameDeclaration,
   type GameHintLevel,
   gamePhase,
   type OpenGame,
+  samePerson,
 } from "@clockgrove/domain";
 import {
   decideGame,
@@ -13,13 +15,86 @@ import {
   gamesView,
   lookAsVisitor,
 } from "@clockgrove/kernel";
-import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
-import { withGameWritings } from "../../game-carryover.js";
+import {
+  PostgreSqlWorldOwnerReader,
+  readGameTable,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import { screenedHint } from "../../living-hints.js";
+import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
-import type { LookFamily } from "../family.js";
+import type { LookFamily, SightedRead } from "../family.js";
 import { wayBack } from "../way-back.js";
+
+/** Match only events whose scene actually identified the performer to this player. */
+async function scoreWitnesses(read: SightedRead) {
+  const { client, context, scope, stored, head, installed, state, visitor, authorization } = read;
+  const player = { ...visitor, principalId: authorization.principalId };
+  const wanted = new Set<string>();
+  let after = head;
+  let through = 0n;
+  const seen = new Map<string, { id: string; name: string; text: string }>();
+  if (!state.games) return seen;
+  for (const game of [...state.games.open, ...state.games.ended]) {
+    if (!game.players.some((p) => samePerson(player, p))) continue;
+    const shared = installed.policy.games?.find((g) => g.id === game.game)?.score?.shared;
+    for (const p of game.players) {
+      const mine = samePerson(player, p);
+      if (!mine && !shared) continue;
+      for (const change of p.changes ?? []) {
+        const { source } = change;
+        if (!source || samePerson(source, player)) continue;
+        wanted.add(source.eventId);
+        const sequence = BigInt(source.sequence);
+        if (sequence <= after) after = sequence - 1n;
+        if (sequence > through) through = sequence;
+      }
+    }
+  }
+  if (!wanted.size) return seen;
+  await readScenePerceptions(
+    client,
+    new PostgreSqlWorldOwnerReader(client),
+    context,
+    {
+      principalId: context.principalId,
+      acknowledgedRevision: null,
+      connectionVersion: 1,
+      audience: { ...scope, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
+    },
+    {
+      stored,
+      after,
+      describe: false,
+      cues: [],
+      guestEvidence: {
+        page: { through, complete: () => !wanted.size },
+        joined() {},
+        perceived(frame, _sequence, source, _category, subject, said, people) {
+          if (!wanted.has(source.eventId) || frame.detailLevel !== "full") return;
+          const actor = source.attribution?.personaId;
+          const id =
+            subject?.personId ??
+            said?.id ??
+            ("speech" in frame ? frame.speech.speakerPersonaId : undefined) ??
+            (people?.some((p) => p.kind === "persona" && p.personaId === actor)
+              ? actor
+              : undefined);
+          if (!id) return;
+          const name =
+            source.attribution?.principalId === "game-character"
+              ? (installed.policy.entities.find((e) => e.id === id)?.name ?? id)
+              : read.person(id).name;
+          seen.set(source.eventId, { id, name, text: frame.description });
+          wanted.delete(source.eventId);
+        },
+      },
+    },
+  );
+  return seen;
+}
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -28,7 +103,8 @@ declare module "../family.js" {
   interface LookFields {
     /** The visible room description including any writing received at birth. */
     readonly description: string;
-    /** The game whose ending stopped this world: no act is open here any more. */
+    /** Only an ending player may still write for later worlds. */
+    readonly writingActs: Awaited<ReturnType<typeof writingOffers>>;
     readonly over: string;
   }
   interface LookReads {
@@ -40,7 +116,7 @@ declare module "../family.js" {
       gameId?: string,
       backTo?: string,
       model?: () => WordsModel | undefined,
-    ): Promise<Awaited<ReturnType<typeof screenedHint>> | ReturnType<typeof wayBack>>;
+    ): Promise<Awaited<ReturnType<typeof screenedHint>> | Awaited<ReturnType<typeof wayBack>>>;
   }
 }
 
@@ -90,6 +166,12 @@ export const gamesLookFamily: LookFamily<"games"> = {
           ...(["game-pass", "game-give-up", "game-agree"] as const).flatMap((kind) =>
             may({ kind, gameId }) ? [{ kind, gameId }] : [],
           ),
+          ...(game?.question &&
+          open.since !== undefined &&
+          !open.accountHeld &&
+          open.players.some((one) => one.status === "playing" && samePerson(one, player))
+            ? [{ kind: "game-account", gameId }]
+            : []),
           ...roundActs(game, open)
             .filter(may)
             .map(({ kind, round }) => ({ kind, gameId, round })),
@@ -102,6 +184,19 @@ export const gamesLookFamily: LookFamily<"games"> = {
     ];
   },
   looks: [
+    {
+      order: 89,
+      async show({ playingGuest, state, client, authorization, visitor, sight }) {
+        if (
+          !playingGuest ||
+          !state.games?.ended.length ||
+          !sight.policy.games?.some((game) => game.endings.some((e) => e.carryover))
+        )
+          return {};
+        const writingActs = await writingOffers(client, authorization, visitor);
+        return writingActs.length ? { writingActs } : {};
+      },
+    },
     {
       order: 90,
       async show({ client, authorization, visitor, sight, state }) {
@@ -153,6 +248,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
         player,
         (id) => person(id).name,
         (key) => tables.get(key),
+        await scoreWitnesses(read),
       );
       return withGameKnowledge(read, view);
     },

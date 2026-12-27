@@ -70,6 +70,7 @@ export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export {
   type AnsweredOn,
   answersAnotherPlace,
+  cargoAfterUndo,
   crossingPlayer,
   isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
@@ -120,7 +121,7 @@ export {
   type WorldPerceptionSource,
   type WorldRoute,
 } from "./world-command/types.js";
-export { perceptionNames } from "./world-command/visit.js";
+export { perceptionNames, visitorMoveJudge } from "./world-command/visit.js";
 
 export function previewStepCommandId(fence: PreviewRunFence, timelineId: TimelineId) {
   return decodeOpaqueId(

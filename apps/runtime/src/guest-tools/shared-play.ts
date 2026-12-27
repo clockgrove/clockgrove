@@ -154,6 +154,7 @@ const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
 export interface Claim {
+  readonly operation: string;
   /**
    * Stores the command bytes before they are submitted; answers the bytes to submit. `cleared`
    * keeps them after their text was committed, in place of the marker kept before. `replaces` are
@@ -564,14 +565,40 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const look = await lookAt(token, scope);
       if (outcome.status === "refused" && typeof outcome.reason === "string") {
         const action = message(payload?.action);
-        const changedThings = [
-          action?.objectId,
-          action?.target,
-          action?.containerId,
-          payload?.targetId,
-          payload?.toolId,
-          payload?.objectId,
-        ].filter((id): id is string => typeof id === "string" && !!id);
+        // Match the failed operand. The other thing may have changed in plain sight too.
+        const target = action?.targetId ?? payload?.targetId;
+        const tool = action?.toolId ?? payload?.toolId;
+        const object = action?.objectId ?? payload?.objectId;
+        const way = action?.exit ?? payload?.exit;
+        const container = action?.containerId ?? action?.into;
+        const named = action?.target ?? payload?.target;
+        const operands = () => {
+          switch (outcome.code) {
+            case "full":
+              return [container];
+            case "inaccessible":
+              return [container ?? target ?? object];
+            case "tool-unreachable":
+              return [tool];
+            case "target-unreachable":
+              return [target];
+            case "not-held":
+            case "wrong-placement":
+              return [object];
+            case "fastened":
+              return [way ?? named ?? container ?? object];
+            case "confirmation-required":
+            case "missing-physics":
+            case "tool-unsupported":
+            case "target-unsupported":
+              return [];
+            default:
+              return [object, target, tool, way, container, named];
+          }
+        };
+        const changedThings = operands().filter(
+          (id): id is string => typeof id === "string" && !!id,
+        );
         if (changedThings.length) {
           // The refusal and the look stand even when its explanation cannot be read.
           const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
@@ -712,6 +739,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run({
+          operation: String(claimed.operation),
           async keep(bytes, listener, { cleared = false, replaces } = {}) {
             // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
             // text is never kept, cleared or not.
@@ -753,6 +781,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   // charge (`charge` is once per exchange), never the guest authorization or the world scope.
   return {
     retrySecret: guest.retrySecret,
+    refused,
     required,
     observe,
     perceptions,
@@ -907,7 +936,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
           },
           rest as Args,
-          { ...context, key: chosen },
+          { ...context, key: chosen, claim },
         );
         return made;
       },

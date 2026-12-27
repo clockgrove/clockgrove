@@ -61,14 +61,14 @@ defineSharedTool<Args>({
       action[field] = args[field];
     }
     for (const field of taken?.optional ?? [])
-      if (args[field] !== undefined) action[field] = args[field];
+      if (field !== "confirm" && args[field] !== undefined) action[field] = args[field];
     // A name or description refused for personal details is sent again with its ticket, apart from
     // the action (docs/protocols/personal-details.md).
     const result: Fields = await perform(
       token,
       await scopeOf(token),
       "commons",
-      { action },
+      { action, ...(args.confirm !== undefined && { confirmCommandId: args.confirm }) },
       undefined,
       args.ticket,
     );

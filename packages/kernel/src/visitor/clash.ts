@@ -7,8 +7,9 @@ import {
 } from "../random.js";
 import { amountDecision } from "./amounts.js";
 import { visitorDark } from "./light.js";
+import type { VisitorMap } from "./map.js";
 import { consentDenial } from "./owning.js";
-import type { InstalledMap, MobilityState, Visitor } from "./possessions.js";
+import type { MobilityState, Visitor } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
@@ -18,9 +19,9 @@ const unavailable = refuse("unavailable", "Choose two visible groups ready to cl
 /** Check both sides before describing even the odds. The menu never draws. */
 export function prepareClash(
   world: WorldBehaviorPolicy,
-  policy: InstalledMap,
+  policy: VisitorMap,
   current: MobilityState,
-  visitor: Visitor,
+  visitor: Pick<Visitor, "personaId" | "spaceId" | "senses" | "asked">,
   id: string,
 ) {
   const { state, possessions } = current;

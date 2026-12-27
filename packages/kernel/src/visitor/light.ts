@@ -1,6 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "../live-world/world-rows.js";
+import { withFastenings } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
@@ -15,26 +16,51 @@ export function exposed(entity: WorldEntity) {
 
 /** The spaces lit by what burns. Given a lookup, reads only the things that burn. */
 // package-export
-export function burningSpaces(state: WorldState | ThingLookup, senses: VisitorSenses) {
-  if (typeof state === "function")
-    return senses.burning.flatMap((id) => {
+export function burningSpaces(
+  state: WorldState | ThingLookup,
+  senses: VisitorSenses,
+  policy?: VisitorMap,
+) {
+  if (typeof state === "function") {
+    const sources = new Set<string>(senses.burning);
+    for (const { id } of state.elements?.fuels ?? [])
+      if (state.elements?.things[id]?.heat === "burning") sources.add(id);
+    return [...sources].flatMap((id) => {
       const entity = state(id);
       // Physical settlement shares the pre-act flame ids across both versions.
       // A process can spend the last fuel without moving the light.
-      return entity?.burning && exposed(entity) ? [entity.spaceId] : [];
+      return entity &&
+        (entity.burning || state.elements?.things[id]?.heat === "burning") &&
+        exposed(entity)
+        ? [entity.spaceId]
+        : [];
     });
+  }
   const burning = new Set<string>();
   for (const id of senses.burning) {
     visit();
     op(burning.add(id));
   }
+  // An explicit lid can uncover the flame without anyone removing it from the box.
+  const lids = policy?.fastenings && withFastenings(policy, state).mobility?.lids;
+  const open =
+    lids &&
+    new Set(
+      lids.flatMap((lid) => {
+        const box = lid.open && findEntity(state.entities, lid.objectId);
+        return box && exposed(box) ? [box.objectId] : [];
+      }),
+    );
   const spaces: SpaceId[] = [];
   for (const entity of state.entities) {
     visit();
     if (
       (op(burning.has(entity.objectId)) ||
         state.elements?.things[entity.objectId]?.heat === "burning") &&
-      exposed(entity)
+      (exposed(entity) ||
+        (entity.containment?.containerId &&
+          open?.has(entity.containment.containerId) &&
+          (!entity.lifecycle || entity.lifecycle.status === "active")))
     )
       spaces.push(entity.spaceId);
   }
@@ -49,7 +75,7 @@ export function lighting(policy: VisitorMap, state: WorldState, senses: VisitorS
   const burning = () => {
     if (flames) return flames;
     flames = new Set();
-    for (const id of burningSpaces(state, senses)) {
+    for (const id of burningSpaces(state, senses, policy)) {
       visit();
       op(flames.add(id));
     }

@@ -403,7 +403,7 @@ export type AskedAction =
   | { kind: "quiet" }
   | HandledThing
   | { kind: "go"; exit: string }
-  | { kind: "take"; objectId: string }
+  | { kind: "take" | "light" | "extinguish"; objectId: string }
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
@@ -417,8 +417,8 @@ export type VisitorAction =
     }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
-  | { kind: "bar"; objectId: string; targetId: string }
-  | { kind: "brace"; objectId: string; exit: string }
+  | { kind: "bar"; confirmCommandId?: string; objectId: string; targetId: string }
+  | { kind: "brace"; confirmCommandId?: string; objectId: string; exit: string }
   | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
   | { kind: "join"; allowSkip?: boolean }
   | { kind: "wait"; allowSkip: boolean }
@@ -448,8 +448,12 @@ export type VisitorAction =
   | { kind: "tear"; target: string; confirmCommandId?: string }
   /** Answers one with the visitor's own, in their hands. */
   | { kind: "reply"; target: string; with: string }
-  | { kind: "mobility"; action: HandledThing | { kind: "pickup"; objectId: string } }
-  | { kind: "ask"; characterId: string; action: AskedAction }
+  | {
+      kind: "mobility";
+      confirmCommandId?: string;
+      action: HandledThing | { kind: "pickup"; objectId: string };
+    }
+  | { kind: "ask"; confirmCommandId?: string; characterId: string; action: AskedAction }
   | {
       kind: "referee";
       action: string;

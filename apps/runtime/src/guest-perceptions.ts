@@ -182,17 +182,11 @@ export async function readGuestPerceptions(
           joined(sequence) {
             if (sequence <= consumed) admitted = true;
           },
+          changed(text, ids) {
+            if (changedThings && ids.some((id) => id && changedThings.has(id))) change = text;
+          },
           perceived(frame, sequence, source, category, subject, said) {
-            if (changedThings) {
-              if (
-                category === "handling" &&
-                frame.detailLevel === "full" &&
-                frame.targetId &&
-                changedThings.has(frame.targetId)
-              )
-                change = frame.description;
-              return;
-            }
+            if (changedThings) return;
             if (!admitted || (again && sequence > consumed)) return;
             if (complete()) return;
             const speech = "speech" in frame ? frame.speech : undefined;

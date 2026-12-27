@@ -1103,7 +1103,7 @@ touch the stone. Take the found stone through the mouth to the hut and put it on
   treats the already lit lantern as a no-op, where the turn engine refused it.
 - Use `go` for move and `carry` for pickup. Discovery supplies a visitor handle for both pickup
   and `put`, keeping the hidden object's identity private.
-- The shelf condition belongs to the game. Read the shared win and point in `play_games`
+- Each listener scores when the hum returns in the seep. Read the shared win and shelf point in `play_games`
   after placement. Carrying the stone home alone scores nothing.
 
 ## Play the humming stone cave

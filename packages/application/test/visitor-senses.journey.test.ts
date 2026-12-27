@@ -264,6 +264,51 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     frameId: state.spatialFrames[0]!.frameId,
   });
   if (!carry.ok) throw new Error(carry.reason);
+  // A sounding actor crosses with the visitor. Only the stationary listeners hear a change.
+  const crossing = settleVisitorSenses({
+    ...visitor(),
+    current,
+    policy: {
+      ...policy,
+      standingSounds: [
+        {
+          id: "tick",
+          entityId: "lamp",
+          radius: 0,
+          description: "Tick.",
+          stopped: "Gone.",
+          returned: "Back.",
+        },
+      ],
+    },
+    perceivers: {
+      policyVersion: "senses@1",
+      actors: ["lamp", "hidden-key"],
+      modality: "sound",
+      modalities: {},
+      policy: {
+        version: 3,
+        modalities: [{ modality: "sound", range: 1 }],
+        viewers: [],
+        subscribers: [],
+        attention: [],
+        occlusions: [],
+        access: [],
+      },
+    },
+    commandId: "cross" as CommandId,
+    action: { kind: "move", after: carry.state, transition: move.transition },
+    listeners: [
+      { ...actor, spaceId: cave },
+      { ...second, spaceId: cave },
+    ],
+    firstEventIndex: 2,
+  });
+  if (!crossing.ok) throw new Error(crossing.reason);
+  expect(crossing.events.map((event) => event.payload)).toMatchObject([
+    { ...second, kind: "sound-returned", text: "Back." },
+    { observers: ["hidden-key"], standingSound: "I heard a sound stop: Tick. Gone." },
+  ]);
   const stop = {
     kind: "sound-stopped",
     text: "Silence.",

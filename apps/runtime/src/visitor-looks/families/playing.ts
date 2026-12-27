@@ -20,7 +20,7 @@ declare module "../family.js" {
 export const playingLookFamily: LookFamily<"playing"> = {
   id: "playing",
   reads: {
-    visitorLeft: ({ client, replay, ...read }, artifacts, target, before) =>
+    visitorLeft: ({ client, ...read }, artifacts, target, before) =>
       readVisitorLeft(
         client,
         {
@@ -29,11 +29,11 @@ export const playingLookFamily: LookFamily<"playing"> = {
           perceivedMedia: (id) =>
             perceivedMedia(
               client,
-              replay.reader,
+              read.reader,
               artifacts(client),
-              replay.context,
-              replay.scope,
-              replay.stored,
+              read.context,
+              read.scope,
+              read.stored,
               id,
             ),
         },

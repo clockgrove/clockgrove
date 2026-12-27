@@ -12,6 +12,7 @@ CREATE TABLE clockgrove.game_writings (
   words text NOT NULL CHECK (char_length(words) BETWEEN 1 AND 280),
   ordinal bigint GENERATED ALWAYS AS IDENTITY,
   recent boolean NOT NULL DEFAULT true,
+  operation_id text CHECK (char_length(operation_id) = 64),
   PRIMARY KEY (tenant_id, event_id),
   FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.journal_events
 );
@@ -20,11 +21,13 @@ ALTER TABLE clockgrove.game_writings FORCE ROW LEVEL SECURITY;
 CREATE INDEX game_writings_recent ON clockgrove.game_writings
   (tenant_id, town, pack_hash, game, ending, ordinal DESC) WHERE recent;
 CREATE INDEX game_writings_source ON clockgrove.game_writings (tenant_id, world_id);
+CREATE UNIQUE INDEX game_writings_operation ON clockgrove.game_writings
+  (tenant_id, world_id, principal_id, operation_id) WHERE operation_id IS NOT NULL;
 CREATE INDEX game_offers ON clockgrove.journal_events (tenant_id, world_id, timeline_id, (payload #>> '{fact,gameId}'))
   WHERE event_type='visitor.commons' AND payload #>> '{fact,action}'='game-ended'
     AND payload #>> '{fact,carryover,kind}'='writing';
 
-CREATE FUNCTION clockgrove.leave_game_writing(t text,w text,tl text,s text,instance text,said text)
+CREATE FUNCTION clockgrove.leave_game_writing(t text,w text,tl text,s text,instance text,said text,op text DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   person text := clockgrove.runtime_principal_id();
@@ -71,10 +74,15 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended(
     jsonb_build_array(t,source,build,fact->>'game',fact->>'ending')::text,2209));
   INSERT INTO clockgrove.game_writings
-    (tenant_id,world_id,event_id,principal_id,town,pack_hash,game,ending,destination,words)
-    VALUES (t,w,ending_event,person,source,build,fact->>'game',fact->>'ending',fact #>> '{carryover,space}',said)
+    (tenant_id,world_id,event_id,principal_id,town,pack_hash,game,ending,destination,words,operation_id)
+    VALUES (t,w,ending_event,person,source,build,fact->>'game',fact->>'ending',fact #>> '{carryover,space}',said,op)
     ON CONFLICT DO NOTHING;
-  IF NOT FOUND THEN RETURN false; END IF;
+  IF NOT FOUND THEN
+    -- A lost answer may be recovered only by the original publication. Never review it twice.
+    RETURN op IS NOT NULL AND EXISTS (SELECT FROM clockgrove.game_writings g
+      WHERE (g.tenant_id,g.world_id,g.event_id,g.principal_id,g.operation_id,g.words)
+        = (t,w,ending_event,person,op,said));
+  END IF;
   -- A writing of an ending since taken back stays until the world is ended again: then it gives its place to this one.
   UPDATE clockgrove.game_writings g SET recent=false WHERE (g.tenant_id,g.world_id)=(t,w) AND g.recent
     AND NOT EXISTS (SELECT FROM clockgrove.events e WHERE (e.tenant_id,e.event_id)=(t,g.event_id));
@@ -91,8 +99,8 @@ BEGIN
   END IF;
   RETURN true;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
 -- open_world sets the town once, in the birth transaction. A retry never selects again.
 ALTER TABLE clockgrove_birth.kept_worlds ADD COLUMN game_writings jsonb[] NOT NULL DEFAULT '{}';
@@ -123,3 +131,34 @@ RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_ca
 $$;
 REVOKE ALL ON FUNCTION clockgrove.read_game_writings(text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.read_game_writings(text,text,text,text,text) TO clockgrove_runtime;
+
+-- Only the ending player's unspent offers. Never return another writer or the writing.
+CREATE FUNCTION clockgrove.game_writing_offers(t text,w text,tl text,s text)
+RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT e.payload #>> '{fact,gameId}'
+  FROM clockgrove.events e
+  JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+  JOIN clockgrove_birth.kept_worlds k USING (tenant_id,world_id)
+  CROSS JOIN (
+    SELECT m.principal_id,m.membership_id,m.persona_id
+    FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id)=(t,w,tl,s)
+      AND m.principal_id=clockgrove.runtime_principal_id() AND clockgrove.membership_in_force(m)
+      AND 'runtime:world-command'=ANY(m.grants)
+      AND NOT (m.roles && ARRAY['actor','world-watcher','world-overseer'])
+  ) player
+  WHERE (e.tenant_id,e.world_id,e.timeline_id)=(t,w,tl) AND l.kind='live' AND l.state='active'
+    AND k.town_world_id IS NOT NULL AND NOT k.expiring
+    AND clockgrove.runtime_can_access(t,'public_scene')
+    AND e.event_type='visitor.commons' AND e.payload #>> '{fact,action}'='game-ended'
+    AND e.payload #>> '{fact,carryover,kind}'='writing'
+    AND e.payload #> '{fact,players}' @> jsonb_build_array(jsonb_build_object(
+      'principalId',player.principal_id,'worldMembershipId',player.membership_id,'personaId',player.persona_id))
+    AND NOT EXISTS (SELECT FROM clockgrove.game_writings g WHERE g.tenant_id=t AND g.event_id=e.event_id)
+    AND NOT EXISTS (SELECT FROM clockgrove.world_mode(t,w,tl,s) WHERE mode IN ('read_only','paused'))
+    AND NOT EXISTS (SELECT FROM clockgrove.visitor_moderator_actions a
+      WHERE a.tenant_id=t AND a.world_id=w AND a.speaker=player.principal_id AND a.action='mute')
+  ORDER BY e.partition_sequence
+$$;
+REVOKE ALL ON FUNCTION clockgrove.game_writing_offers(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.game_writing_offers(text,text,text,text) TO clockgrove_runtime;

@@ -599,14 +599,10 @@ function mediaDeskPort(
     // Each world is named apart within its issuer (worldIssuer).
     signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
-    mode: async (scope, context) =>
-      (
-        await withCommandOwner(connection, (owner) =>
-          owner.personalDetailsWorld(worldAuthorization(context), scope),
-        )
-      ).open
-        ? "open"
-        : "invited",
+    mode: (scope, context) =>
+      withCommandOwner(connection, (owner) =>
+        owner.mediaIntakeMode(worldAuthorization(context), scope),
+      ),
     items: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
@@ -5825,7 +5821,8 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
         const undoLine = await deliverPlaceMessages(read, async (scope, message) => {
           const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
           if (owner.answerPlace === undefined) throw new Error("place owner unavailable");
-          return owner.answerPlace(scope, message);
+          // Workerd RPC needs plain records. Canonical events decode to null-prototype objects.
+          return owner.answerPlace(scope, structuredClone(message));
         });
         const disposition = await withHyperdrivePostgreSqlClient(
           env.HYPERDRIVE?.connectionString ?? "",

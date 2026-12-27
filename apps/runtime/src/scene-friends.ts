@@ -4,6 +4,7 @@ import {
   type MobilityPayload,
   type StoredEvent,
   VISITOR_BROUGHT,
+  VISITOR_COMMONS,
   VISITOR_FASTENING,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
@@ -16,8 +17,19 @@ import {
   visitorOf,
 } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { parseOwningFact, type WorldState } from "@clockgrove/domain";
-import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
+import {
+  parseOwningFact,
+  parseVisitorElementFact,
+  returnExit,
+  type WorldState,
+} from "@clockgrove/domain";
+import {
+  type FasteningChange,
+  type RecordedUse,
+  type VisitorMap,
+  type visitorItem,
+  visitorsOf,
+} from "@clockgrove/kernel";
 
 export function claimedThing(payload: unknown) {
   const fact = (payload as { fact?: { action?: unknown } })?.fact;
@@ -116,25 +128,132 @@ export function placedThing(event: StoredEvent) {
   return action.objectId;
 }
 
+export function contactOf(payload: unknown) {
+  const fact = (payload as { fact?: { kind?: unknown } })?.fact;
+  return fact?.kind === "elements" ? parseVisitorElementFact(fact)?.act : undefined;
+}
+
+type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;
+interface Handling {
+  text: string;
+  targetId?: string | undefined;
+  related?: string | undefined;
+  resident?: string | undefined;
+}
+
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */
 export async function describeHandling(
   event: StoredEvent,
   actor: WorldPersonaId,
   here: SpaceId,
   state: WorldState,
-  shown: (id: string) => Promise<ReturnType<typeof visitorItem>>,
+  before: WorldState,
+  map: VisitorMap,
+  shown: Shown,
   person: (id: string) => { name: string },
   lightChanged: boolean,
   claim?: string,
-) {
-  const who = person(actor).name;
+): Promise<Handling | undefined> {
+  const sense = event.type === VISITOR_SENSE ? decodeVisitorSense(event) : undefined;
+  const asked =
+    sense?.kind === "light-changed"
+      ? sense.asked
+      : event.type === VISITOR_MOBILITY || event.type === VISITOR_USE
+        ? (event.payload as MobilityPayload).asked
+        : undefined;
+  const resident = asked ? await shown(asked) : undefined;
+  if (asked && !resident) return;
+  const who = resident?.name ?? person(actor).name;
+  if (event.type === VISITOR_COMMONS && !claim) {
+    const act = contactOf(event.payload);
+    if (!act) return;
+    const id = act.kind === "hold" ? act.targetId : act.into;
+    if (!id || !state.entities.some((e) => e.objectId === id && e.spaceId === here)) return;
+    const was = before.elements?.things[id]?.heat === "burning";
+    const burning = state.elements?.things[id]?.heat === "burning";
+    const thing = await shown(id);
+    if (was !== burning)
+      return {
+        text: `${who} ${burning ? "lights" : "puts out"} ${thing?.name ?? "something"}.`,
+        targetId: thing?.id,
+      };
+    if (
+      act.kind === "pour" &&
+      state.elements?.things[id]?.amount !== before.elements?.things[id]?.amount
+    )
+      return { text: `${who} pours into ${thing?.name ?? "something"}.`, targetId: thing?.id };
+    return;
+  }
+  if (event.type === VISITOR_USE) {
+    const { targetId, spaceId, condition } = event.payload as RecordedUse;
+    if (spaceId !== here) return;
+    const was = before.entities.find((e) => e.objectId === targetId);
+    const now = state.entities.find((e) => e.objectId === targetId);
+    if (
+      !was ||
+      was.useCondition?.broken ||
+      !(condition?.broken || now?.useCondition?.broken || !now)
+    )
+      return;
+    const target = await shown(targetId);
+    return {
+      text: `${who} breaks ${target?.name ?? "something"}.`,
+      targetId: target?.id,
+      resident: resident?.id,
+    };
+  }
+  const brace = async (objectId: string, exit: string) => {
+    const board = await shown(objectId);
+    const cover = map.spaces
+      .find((room) => room.id === here)
+      ?.exits.find((e) => e.name === exit)
+      ?.way?.covers?.includes(objectId);
+    return {
+      text: `${who} ${cover ? "covers" : "braces"} the way ${exit} with ${board?.name ?? "something"}.`,
+      targetId: board?.id,
+      related: exit,
+    };
+  };
+  const bar = async (id: string, objectId: string) => {
+    const target = await shown(id),
+      board = await shown(objectId);
+    return {
+      text: `${who} bars ${target?.name ?? "something"} with ${board?.name ?? "something"}.`,
+      targetId: target?.id,
+      related: board?.id,
+    };
+  };
+  if (event.type === VISITOR_FASTENING) {
+    if (!before.visitors?.some((v) => v.personaId === actor && v.spaceId === here)) return;
+    const change = event.payload as FasteningChange;
+    if (change.bar) return bar(change.bar.targetId, change.bar.objectId);
+    if (change.tipped) return brace(change.tipped.objectId, change.tipped.exit);
+    const latch = change.latch;
+    const on = map.fastenings?.find((f) => f.id === latch?.id)?.on;
+    if (latch && on) {
+      const verb = { fastened: "fastens", open: "unfastens", broken: "breaks the fastening on" }[
+        latch.condition
+      ];
+      if ("entityId" in on) {
+        const target = await shown(on.entityId);
+        return { text: `${who} ${verb} ${target?.name ?? "something"}.`, targetId: target?.id };
+      }
+      const exit = on.spaceId === here ? on.exit : returnExit(map.spaces, on.spaceId, on.exit);
+      if (exit) return { text: `${who} ${verb} the way ${exit}.`, related: exit };
+    }
+    if (change.displaced?.length) {
+      const board = await shown(change.displaced[0]!);
+      return { text: `${who} shifts ${board?.name ?? "something"} aside.`, targetId: board?.id };
+    }
+    return;
+  }
   if (claim) {
     const thing = await shown(claim);
     if (!thing) return;
     return { text: `${who} claims ${thing.name}.`, targetId: thing.id };
   }
-  if (event.type === VISITOR_SENSE) {
-    const fact = decodeVisitorSense(event);
+  if (sense) {
+    const fact = sense;
     if (
       fact.kind !== "light-changed" ||
       !state.entities.some((e) => e.objectId === fact.objectId && e.spaceId === here)
@@ -144,29 +263,55 @@ export async function describeHandling(
     return {
       text: `${who} ${fact.burning ? "lights" : "puts out"} ${thing?.name ?? "something"}.`,
       targetId: thing?.id,
+      resident: resident?.id,
     };
   }
-  const { action, asked, spaceId, personaId } = event.payload as MobilityPayload;
-  if (asked || personaId !== actor) return;
+  const { action, barTarget, bracedAt, spaceId, personaId } = event.payload as MobilityPayload;
+  if (personaId !== actor) return;
   if (action.kind === "crossSpace") {
     if (here !== spaceId && here !== action.spaceId) return;
     if (!lightChanged) return;
-    return { text: `${who} carries a light ${here === spaceId ? "away" : "in"}.` };
+    return {
+      resident: resident?.id,
+      text: `${who} carries a light ${here === spaceId ? "away" : "in"}.`,
+    };
   }
   if (spaceId !== here) return;
+  if (barTarget) return bar(barTarget, action.objectId);
+  if (bracedAt) return brace(action.objectId, bracedAt);
   const thing = await shown(action.objectId);
-  const what = thing?.name ?? "something";
+  const what =
+    thing && "article" in thing ? `${thing.article} ${thing.name}` : (thing?.name ?? "something");
   const targetId = thing?.id;
   switch (action.kind) {
-    case "pickup":
-      return { text: `${who} takes ${what}.`, targetId };
+    case "pickup": {
+      const cover = before.fastenings?.braces.find(
+        (b) => b.objectId === action.objectId && b.spaceId === here && !b.support,
+      );
+      if (
+        cover &&
+        map.spaces
+          .find((room) => room.id === here)
+          ?.exits.find((e) => e.name === cover.exit)
+          ?.way?.covers?.includes(action.objectId)
+      )
+        return {
+          text: `${who} uncovers the way ${cover.exit} by lifting ${what}.`,
+          targetId,
+          resident: resident?.id,
+        };
+      return { text: `${who} takes ${what}.`, targetId, resident: resident?.id };
+    }
     case "drop":
-      return { text: `${who} drops ${what}.`, targetId };
-    case "placeInContainer":
+      return { text: `${who} drops ${what}.`, targetId, resident: resident?.id };
+    case "placeInContainer": {
+      const box = await shown(action.containerId);
       return {
-        text: `${who} puts ${what} in ${(await shown(action.containerId))?.name ?? "something"}.`,
+        related: box?.id,
+        text: `${who} puts ${what} in ${box?.name ?? "something"}.`,
         targetId,
       };
+    }
     case "removeFromContainer":
       return {
         text: `${who} takes ${what} from ${(await shown(action.containerId))?.name ?? "something"}.`,
@@ -174,9 +319,15 @@ export async function describeHandling(
       };
     case "give": {
       const to = action.recipient;
+      if (asked && to.kind === "character" && to.objectId === asked)
+        return { text: `${who} takes ${what}.`, targetId, resident: resident?.id };
       const name =
         to.kind === "persona" ? person(to.personaId).name : (await shown(to.objectId))?.name;
-      return { text: `${who} gives ${what} to ${name ?? "someone"}.`, targetId };
+      return {
+        text: `${who} gives ${what} to ${name ?? "someone"}.`,
+        targetId,
+        resident: resident?.id,
+      };
     }
   }
 }

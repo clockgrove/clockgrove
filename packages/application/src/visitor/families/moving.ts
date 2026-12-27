@@ -13,6 +13,7 @@ import {
   decideVisitorAction,
   meetsExitRequirement,
   type VisitorSenses,
+  type VisitorTransition,
   visitorInventory,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
@@ -112,6 +113,28 @@ function unavailable(act: VisitorAct, chosen?: string) {
       code: "name-taken",
       reason: "Another player in this world already has that name. Choose a different name.",
     });
+  return undefined;
+}
+
+/** Conditions on a known passage, in the order the walker encounters them. */
+export function moveDenial(
+  {
+    policy,
+    state,
+    personaId,
+    senses,
+  }: Pick<VisitorAct, "policy" | "state" | "personaId" | "senses">,
+  moved: Extract<VisitorTransition, { kind: "moved" }>,
+  inventory: readonly string[],
+) {
+  const exit = policy.spaces
+    .find(({ id }) => id === moved.fromSpaceId)
+    ?.exits.find(({ name }) => name === moved.exit);
+  if (!exit) return;
+  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+  if (denied) return denied;
+  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
+    return { code: "state-condition", reason: exit.requires.reason };
   return undefined;
 }
 
@@ -239,21 +262,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const moved = transition?.kind === "moved" ? transition : undefined;
     const inventory = moved ? visitorInventory(locked.holdings?.possessions ?? [], personaId) : [];
     if (moved) {
-      const exit = act.policy.spaces
-        .find(({ id }) => id === moved.fromSpaceId)
-        ?.exits.find(({ name }) => name === moved.exit);
-      const denied =
-        exit && crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+      const denied = moveDenial(act, moved, inventory);
       if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
-      const requirement = exit?.requires;
-      if (requirement) {
-        const { reason } = requirement;
-        if (!meetsExitRequirement(state, inventory, act.senses.burning, requirement))
-          return {
-            ...refused({ code: "state-condition", reason }),
-            visitorDenial: "policy-denied",
-          };
-      }
     }
     if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
     if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
@@ -287,6 +297,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
             ...((playerName ?? last?.playerName) && { playerName: playerName ?? last?.playerName }),
             ...(last?.needs && { needs: last.needs }),
             ...(last?.knowHow && { knowHow: last.knowHow }),
+            ...(last?.lessons && { lessons: last.lessons }),
             ...(last?.tiredUntil !== undefined && { tiredUntil: last.tiredUntil }),
           }),
         }),

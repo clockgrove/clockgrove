@@ -72,6 +72,8 @@ export type WorldActAnswer<TResult> =
       readonly mode: WorldModeState;
       /** Where the act goes; absent, the space has no one stored place: `route` says what to answer. */
       readonly place?: WorldOwnerRoute & { readonly revision: bigint };
+      /** Only the starter and invitees may play. Asked for judged text. */
+      readonly invitedPlayers?: boolean;
       /** The timeline's stored kind. */
       readonly timelineKind?: string;
       /** On a branch, the caller as `physical_branch_member` has it; absent, no member. */
@@ -140,6 +142,7 @@ export async function askForWorldAct<TResult>(
     ...(row.partition_id === null
       ? {}
       : { place: { ...routeOf(row), revision: BigInt(text(row, "revision")) } }),
+    ...(typeof row.invited_players === "boolean" ? { invitedPlayers: row.invited_players } : {}),
     ...(typeof row.timeline_kind === "string" ? { timelineKind: row.timeline_kind } : {}),
     ...(row.branch_member === null ? {} : { branchMember: row.branch_member as BranchMember }),
     ...(row.admission === null ? {} : { admission: record(row.admission, "usage admission") }),

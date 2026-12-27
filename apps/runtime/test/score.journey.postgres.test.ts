@@ -123,7 +123,20 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   expect((await view()).score).toEqual(score);
   const why = async (by = token) => (await ask("play_why", { token: by, gameId })).score;
   expect(await why()).toEqual(score);
-  expect(await why(other)).toEqual({ ...zero, shared: 2 });
+  const mover = initial.players.find((p: { you: boolean }) => p.you);
+  expect(await why(other)).toEqual({
+    ...zero,
+    shared: 2,
+    unseenWorth: 0,
+    sharedChanges: [3, -1].map((worth) => ({
+      worth,
+      at: bonus.at,
+      act: "move",
+      actor: { id: mover.id, name: mover.name },
+      player: mover.id,
+      description: `${mover.name} left Lighthouse hall.`,
+    })),
+  });
   expect(JSON.stringify(await view(other))).not.toMatch(/lookout|stair toll/u);
   expect(JSON.stringify([initial, answer, await view()])).not.toMatch(
     /secret|Hidden lantern|Keeper/u,

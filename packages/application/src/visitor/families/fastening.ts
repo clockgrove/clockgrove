@@ -20,6 +20,7 @@ import {
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
+import { withoutConfirmation } from "../confirming.js";
 import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap, moveThing } from "../mobility.js";
@@ -66,14 +67,14 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       kind === "bar" &&
       typeof objectId === "string" &&
       typeof targetId === "string" &&
-      holdsOnly(payload, "objectId", "targetId")
+      holdsOnly(withoutConfirmation(payload), "objectId", "targetId")
     )
       return joined({ fastening: { kind, objectId, targetId } });
     if (
       kind === "brace" &&
       typeof objectId === "string" &&
       typeof exit === "string" &&
-      holdsOnly(payload, "objectId", "exit")
+      holdsOnly(withoutConfirmation(payload), "objectId", "exit")
     )
       return joined({ fastening: { kind, objectId, exit } });
     if (typeof target !== "string") return;

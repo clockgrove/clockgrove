@@ -1,12 +1,22 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  type Holder,
   type PlaceCargo,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import { followBinding, standingResponse, type VisitorTransition } from "@clockgrove/kernel";
+import {
+  bodyOf,
+  carriedLoad,
+  followBinding,
+  standingResponse,
+  VISITOR_BODY_KIND,
+  type VisitorTransition,
+  visitorInventory,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
@@ -60,11 +70,35 @@ export function withPlayer(
     current = act;
   }
   for (const { body, as } of party) {
+    // Cargo still uses the identities from before the crossing.
+    const holds = (holder: Holder) =>
+      holder.kind === "persona" && holder.personaId === body.personaId;
+    const lift = cargo.lifts?.find(({ bearers }) => bearers.some(holds));
+    const crossingInventory = cargo.entities.flatMap(({ objectId, heldBy }) =>
+      heldBy && holds(heldBy) ? [objectId] : [],
+    );
+    if (lift) crossingInventory.push(lift.objectId);
     const visitor = back || departed ? body : as;
     const after = current.after!;
     const state = after.state;
     const from = body.spaceId!;
+    const policy = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
+    const laden =
+      !departed &&
+      policy.carrying &&
+      (state.lifts?.some(
+        (lift) =>
+          lift.up &&
+          lift.bearers.some((one) => one.kind === "persona" && one.personaId === visitor.personaId),
+      ) ||
+        carriedLoad(
+          policy,
+          state,
+          bodyOf(policy, VISITOR_BODY_KIND),
+          visitorInventory(visitorsOf(state).held(), visitor.personaId),
+        ).band !== "easy");
     const transition: VisitorTransition = {
+      ...(laden && { laden: true }),
       kind: "moved",
       fromSpaceId: back ? to : from,
       spaceId: back ? from : to,
@@ -83,7 +117,9 @@ export function withPlayer(
         VISITOR_TRANSITION,
         witnessedVisit(transition, state, {
           ...visitor,
-          policy: { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+          crossingInventory,
+          sharedPassenger: !!lift && visitorKey(body) !== visitorKey(departure.cargo.visitor),
+          policy,
           perception,
         }),
         {
