@@ -240,7 +240,7 @@ export function rosterSkip(player: VisitorAct, act: TimedAct) {
     changed,
     roster.filter((visitor) => visitorKey(visitor) !== key),
   );
-  if (ready) return { next: playedClockPolicy(ready, end, player.commandId), resting };
+  return ready ? { next: playedClockPolicy(ready, end, player.commandId), resting } : undefined;
 }
 
 /**
