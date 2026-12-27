@@ -201,6 +201,7 @@ export function goingAlong(
   character: WorldEntity,
   to: SpaceId,
   sent = false,
+  namedExit?: string,
 ): readonly ObjectId[] | undefined {
   const from = character.spaceId;
   const held = heldByCharacter(possessions, character.objectId);
@@ -234,6 +235,7 @@ export function goingAlong(
     !sent &&
     !exits.some(
       (exit) =>
+        (namedExit === undefined || exit.name === namedExit) &&
         exit.to === to &&
         !passageHeld(policy, state, from, exit.name) &&
         !exit.way?.high &&

@@ -1,0 +1,113 @@
+import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
+import { declare } from "../events/declaration.js";
+import { characterHolder, fitPart } from "../people.js";
+import type { WorldSection } from "../section.js";
+import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
+import { compareNames, validateOwnedPart } from "../state-checks.js";
+
+interface Cursor {
+  readonly actorId: ObjectId;
+  readonly index: number;
+  readonly nextAt: SimTimeMs | null;
+}
+interface Transfer {
+  readonly actorId: ObjectId;
+  readonly objectId: ObjectId;
+  readonly spaceId: SpaceId;
+}
+type RoundEvent =
+  | { readonly type: "resident.stepped"; readonly payload: Cursor }
+  | { readonly type: "resident.took"; readonly payload: Transfer }
+  | { readonly type: "resident.dropped"; readonly payload: Transfer }
+  | {
+      readonly type: "resident.gave";
+      readonly payload: Transfer & { readonly recipientId: ObjectId };
+    };
+
+declare module "../section.js" {
+  interface WorldSections {
+    residentRounds: { state: "residentRounds"; command: "residentRounds"; events: RoundEvent };
+  }
+}
+declare module "../world.js" {
+  interface WorldState {
+    readonly residentRounds?: readonly Cursor[];
+  }
+}
+const cursors = z
+  .array(
+    z.strictObject({
+      actorId: z.string().min(1),
+      index: z.number().int().nonnegative(),
+      nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
+    }),
+  )
+  .refine((rows) =>
+    rows.every((row, i) => !i || compareNames(rows[i - 1]!.actorId, row.actorId) < 0),
+  );
+const handling = declare(1, ["payload", "actorId"], ["payload", "objectId"], null);
+export const residentRoundsSection: WorldSection<"residentRounds"> = {
+  id: "residentRounds",
+  state: {
+    residentRounds: {
+      check(state) {
+        validateOwnedPart(state.residentRounds, cursors.parse);
+      },
+      change(before, next) {
+        if (next.residentRounds !== before.residentRounds)
+          validateOwnedPart(next.residentRounds, cursors.parse);
+      },
+    },
+  },
+  events: {
+    "resident.stepped": declare(1, ["payload", "actorId"], null, null),
+    "resident.took": handling,
+    "resident.dropped": handling,
+    "resident.gave": handling,
+  },
+  reduce(state, event, advanced) {
+    if (event.type === "resident.stepped") {
+      const others = (state.residentRounds ?? []).filter(
+        (row) => row.actorId !== event.payload.actorId,
+      );
+      return {
+        ...advanced,
+        residentRounds: [...others, event.payload].sort((a, b) =>
+          compareNames(a.actorId, b.actorId),
+        ),
+      };
+    }
+    const { actorId, objectId, spaceId } = event.payload;
+    const thing = state.entities.find((e) => e.objectId === objectId);
+    const here = (id: ObjectId) =>
+      state.entities.some((e) => e.objectId === id && e.spaceId === spaceId);
+    if (
+      !thing ||
+      thing.spaceId !== spaceId ||
+      !here(actorId) ||
+      thing.containment?.containerId ||
+      (event.type === "resident.took"
+        ? thing.heldBy !== undefined
+        : thing.heldBy?.kind !== "character" || thing.heldBy.objectId !== actorId) ||
+      (event.type === "resident.gave" && !here(event.payload.recipientId))
+    )
+      throw new DomainValidationError("event.payload.objectId", "invalid resident transfer");
+    const { heldBy: _, ...loose } = thing;
+    const moved =
+      event.type === "resident.dropped"
+        ? loose
+        : {
+            ...loose,
+            heldBy: characterHolder(
+              event.type === "resident.gave" ? event.payload.recipientId : actorId,
+            ),
+          };
+    return fitPart(
+      { ...advanced, entities: state.entities.map((e) => (e === thing ? moved : e)) },
+      objectId,
+      event.type === "resident.dropped",
+    );
+  },
+};

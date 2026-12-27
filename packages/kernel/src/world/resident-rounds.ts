@@ -1,0 +1,168 @@
+import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import {
+  characterHolder,
+  isCharacter,
+  openExchanges,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
+import { visitorsOf } from "../visitor/bodies.js";
+import { actingAs, busyWith, promisedDenial } from "../visitor/characters.js";
+import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
+import { tiredDenial, workDone } from "../visitor/know-how.js";
+import { emptyVisitorSenses } from "../visitor/knowledge.js";
+import { bearingDenial } from "../visitor/lifts.js";
+import { visitorDark } from "../visitor/light.js";
+import { bodyKind } from "../visitor/loads.js";
+import { decideVisitorMobility } from "../visitor/mobility.js";
+import { withOwners } from "../visitor/owning.js";
+import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
+import { characterRooms } from "./character.js";
+import type { WorldContext, WorldKernelInput } from "./input.js";
+import { MAX_TIME } from "./limits.js";
+import { sharedWorld } from "./ownership.js";
+import { characterWalk } from "./pursuit.js";
+
+interface Due {
+  round: ResidentRound;
+  index: number;
+  at: SimTimeMs;
+}
+export function nextRound(state: WorldState, map: InstalledMap | undefined, through: bigint) {
+  let due: Due | undefined;
+  if (!map?.residentRounds) return;
+  const cursors = new Map(state.residentRounds?.map((row) => [row.actorId, row]));
+  for (const round of map.residentRounds) {
+    const cursor = cursors.get(round.actorId);
+    const interval = BigInt(round.intervalMs);
+    const at = cursor ? cursor.nextAt : interval;
+    if (at === null || at > through || !state.entities.some((e) => e.objectId === round.actorId))
+      continue;
+    if (!due || at < due.at || (at === due.at && round.actorId < due.round.actorId))
+      due = {
+        round,
+        index: cursor?.index ?? 0,
+        at: (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs,
+      };
+  }
+  return due;
+}
+
+type Effect = Pick<WorldEvent, "type" | "payload">;
+function attempt(
+  context: WorldContext,
+  state: WorldState,
+  map: InstalledMap,
+  { round, index }: Due,
+  schedules: WorldKernelInput["schedules"],
+  mover: string | undefined,
+) {
+  const step = round.steps[index]!;
+  const actor = state.entities.find((e) => e.objectId === round.actorId);
+  if (
+    !isCharacter(actor) ||
+    actor.objectId === mover ||
+    actor.heldBy ||
+    actor.containment?.containerId ||
+    actor.useCondition?.lead ||
+    busyWith(actor) ||
+    promisedDenial(map, state, actor.objectId) ||
+    bearingDenial(map, state, actor.objectId) ||
+    openExchanges(state).some((e) => e.actorId === actor.objectId)
+  )
+    return;
+  const { objectId: actorId, spaceId } = actor;
+  const visitors = visitorsOf(state);
+  if (step.kind === "go") {
+    const exit = map.spaces
+      .find((room) => room.id === spaceId)
+      ?.exits.find((e) => e.name === step.exit);
+    if (!exit) return;
+    const rooms = characterRooms(
+      map,
+      map.spaceDefinitions.flatMap(({ id, frame }) =>
+        frame && (!state.place || state.spatialFrames.some((f) => f.frameId === frame.frameId))
+          ? [{ id, frame }]
+          : [],
+      ),
+      state,
+    );
+    const moves = characterWalk(context, state, schedules, actor, map, rooms, exit.to, exit.name);
+    return moves?.length ? { moves, actions: [] } : undefined;
+  }
+  const person = characterHolder(actorId);
+  const senses = { ...emptyVisitorSenses, burning: visitors.burning() };
+  const { self, theirs } = actingAs({ state, possessions: visitors.held() }, actorId);
+  const visitor = {
+    personaId: self,
+    asked: { by: self, body: bodyKind(actor) },
+    together: [person],
+    resident: true,
+    roles: [],
+    presentPersonas: [],
+    spaceId: spaceId as SpaceId,
+    senses,
+  };
+  const policy = withOwners(map, context.input.pack.pack.policy.ownership, sharedWorld(state));
+  const actions: Effect[] = [];
+  let current = theirs;
+  function tryAct(action: MobilityAction) {
+    const result = decideVisitorMobility(policy, current, visitor, action);
+    if (!result.ok) return false;
+    current = result;
+    return true;
+  }
+  const objectId = step.objectId as ObjectId;
+  const payload = { actorId, spaceId, objectId };
+  if (step.kind === "drop" || step.kind === "swap") {
+    const leave = step.kind === "drop" ? objectId : (step.leaveId as ObjectId);
+    if (!tryAct({ kind: "drop", objectId: leave })) return;
+    actions.push({ type: "resident.dropped", payload: { ...payload, objectId: leave } });
+  }
+  if (step.kind === "give") {
+    const recipientId = step.recipientId as ObjectId;
+    if (
+      visitorDark(policy, spaceId, state, senses) ||
+      !tryAct({ kind: "give", objectId, recipient: characterHolder(recipientId) })
+    )
+      return;
+    actions.push({ type: "resident.gave", payload: { ...payload, recipientId } });
+  }
+  if (step.kind === "take" || step.kind === "swap") {
+    if (
+      visitorDark(policy, spaceId, state, senses) ||
+      tiredDenial(policy, state, person) ||
+      !tryAct({ kind: "pickup", objectId })
+    )
+      return;
+    actions.push({ type: "resident.took", payload }, ...workDone(policy, state, person));
+  }
+  return { moves: [], actions };
+}
+
+export function roundStep(
+  context: WorldContext,
+  state: WorldState,
+  map: InstalledMap,
+  due: Due,
+  schedules: WorldKernelInput["schedules"],
+  mover: string | undefined,
+) {
+  const result = attempt(context, state, map, due, schedules, mover);
+  const { round, index, at } = due;
+  const next = !result && round.steps[index]?.kind === "go" ? index : index + 1;
+  const when = at + BigInt(round.intervalMs);
+  const actions: Effect[] = result?.actions ?? [];
+  actions.push({
+    type: "resident.stepped",
+    payload: {
+      actorId: round.actorId as ObjectId,
+      index: next % round.steps.length,
+      nextAt:
+        when > MAX_TIME || (!round.repeat && next === round.steps.length)
+          ? null
+          : (when as SimTimeMs),
+    },
+  });
+  return { moves: result?.moves ?? [], actions };
+}

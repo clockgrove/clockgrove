@@ -101,6 +101,8 @@ export type InstalledMap = CarryingMap & {
 };
 
 export interface Visitor {
+  /** An independent character has no player permissions. */
+  readonly resident?: boolean;
   readonly senses?: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -230,7 +232,7 @@ export function resolve(
       [...rooms].map((room) => room.id),
     ),
     ...matching("role", visitor.roles),
-    ...matching("persona", [visitor.asked?.by ?? visitor.personaId]),
+    ...matching("persona", visitor.resident ? [] : [visitor.asked?.by ?? visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),
     ...matching(
       "object",

@@ -233,7 +233,7 @@ export function searchMove(
   last: Pursuit,
   mover: string | undefined,
 ) {
-  const { input, command } = context;
+  const { input } = context;
   const map = input.search?.map;
   const actor = state.entities.find((thing) => thing.objectId === last.objectId);
   if (!map || !isCharacter(actor) || actor.objectId === mover) return;
@@ -246,13 +246,37 @@ export function searchMove(
     map.spaceDefinitions.flatMap(({ id, frame }) => (frame && here(frame) ? [{ id, frame }] : [])),
     state,
   );
+  return characterWalk(context, state, schedules, actor, map, rooms, last.spaceId);
+}
+
+export function characterWalk(
+  context: WorldContext,
+  state: WorldState,
+  schedules: WorldKernelInput["schedules"],
+  actor: WorldEntity,
+  map: NonNullable<WorldKernelInput["search"]>["map"],
+  rooms: ReturnType<typeof characterRooms>,
+  destination: string,
+  exit?: string,
+) {
+  const { input, command } = context;
   const ways = new Map(
     rooms.map(({ id, exits }) => [id, { exits: exits.map((to) => ({ name: to, to })) }]),
   );
-  const first = routes(ways, actor.spaceId, ways.size).get(last.spaceId)?.exit;
+  const first =
+    exit === undefined
+      ? routes(ways, actor.spaceId, ways.size).get(destination)?.exit
+      : destination;
   if (!first) return;
   const toSpaceId = decodeOpaqueId(first, "SpaceId");
-  const along = goingAlong(map, { state, possessions: visitorsOf(state).held() }, actor, toSpaceId);
+  const along = goingAlong(
+    map,
+    { state, possessions: visitorsOf(state).held() },
+    actor,
+    toSpaceId,
+    false,
+    exit,
+  );
   if (!along) return;
   const { continuation: _continuation, ...base } = input;
   const attribution = { ...input.attribution, effectiveActorId: actor.objectId };
@@ -274,7 +298,11 @@ export function searchMove(
         simulationTime: state.simulationTime,
         expected: { partitionRevision: state.revision },
         type: "character.go",
-        payload: { schemaVersion: 1, toSpaceId, reason: "Following a trail." },
+        payload: {
+          schemaVersion: 1,
+          toSpaceId,
+          reason: exit === undefined ? "Following a trail." : "Walking a round.",
+        },
       },
     },
   } as unknown as WorldKernelInput);
