@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: Authenticated player care, warning receipts absence and physical contacts produce replayable body facts.
+// test-claim: Authenticated player care, warning receipts, absence and physical contacts produce replayable body facts.
 
 import { createWorldState, OFFER_STANDS_MS } from "@clockgrove/domain";
 import { placeBody, recordHolder, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";

@@ -35,8 +35,10 @@ import { fullerObservations, type WorldPerceptionPolicy } from "../cognition/per
 import { landing, lossesOf, nextFall, settlingOrder } from "../structures.js";
 import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
+import { screenedByCover } from "../world/pursuit.js";
 import { gestatingCount } from "../world/things.js";
 import { canCarry } from "./amounts.js";
+import { visitorBodySenses } from "./body-senses.js";
 import {
   fewer,
   fragments,
@@ -467,6 +469,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         if (
           action.targetId === personaId ||
           targets?.length !== 1 ||
+          !visitorBodySenses(policy).includes("sight") ||
+          screenedByCover(state, spaceId, targets[0]!.coverId) ||
           visitorDark(policy, spaceId, state, visitor.senses)
         )
           return refuse("target-unreachable", "That player is out of reach.");

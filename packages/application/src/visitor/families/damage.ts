@@ -4,6 +4,7 @@ import {
   type DamageAct,
   decideDamage,
   perceiveDamage,
+  visitorBodySenses,
   visitorDark,
   visitorFact,
 } from "@clockgrove/kernel";
@@ -48,7 +49,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
   events: [VISITOR_USE],
   perceived: true,
   receipt: damageReceipt,
-  decode({ payload }) {
+  decode({ payload, installed }) {
     const { confirmCommandId: _, ...rest } = payload;
     if (!holdsOnly(rest, "action")) return;
     const damage = decodeAction<Strike>(
@@ -66,6 +67,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
             : "ObjectId",
         ),
     );
+    if (damage?.kind === "strike" && !installed.policy.playerNeeds?.harmSteps?.blow) return;
     return damage && joined({ damage, ...confirmationOf(payload) });
   },
   offers({ things, act, people }) {
@@ -86,19 +88,22 @@ export const damageFamily: VisitorFamily<"damage"> = {
       steps?.residents && steps.blow
         ? [...solid, ...things.filter((t) => isCharacter(t.entity) && !solid.includes(t))]
         : solid;
-    const blows = steps?.blow
-      ? solid
-          .filter((t) => t.held)
-          .flatMap((tool) =>
-            people.flatMap((target) => {
-              if (target.id === act.personaId) return [];
-              const action = { kind: "strike", toolId: tool.id, targetId: target.id };
-              return [
-                offer(action, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action }),
-              ];
-            }),
-          )
-      : [];
+    const blows =
+      steps?.blow &&
+      visitorBodySenses(map).includes("sight") &&
+      !visitorDark(map, act.spaceId, act.state, act.senses)
+        ? solid
+            .filter((t) => t.held)
+            .flatMap((tool) =>
+              people.flatMap((target) => {
+                if (target.id === act.personaId) return [];
+                const action = { kind: "strike", toolId: tool.id, targetId: target.id };
+                return [
+                  offer(action, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action }),
+                ];
+              }),
+            )
+        : [];
     return [
       ...blows,
       ...solid

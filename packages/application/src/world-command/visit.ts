@@ -95,7 +95,8 @@ export function visitorPlace(
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
   // A landing needs every voter and every body in the landing room.
-  if (policy.playerNeeds?.harmSteps) return undefined;
+  const steps = policy.playerNeeds?.harmSteps;
+  if (steps?.fall || (steps?.collapse && world.structure)) return undefined;
   if (
     locked.players?.some(
       (p) =>
