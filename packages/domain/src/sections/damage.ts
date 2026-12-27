@@ -1,3 +1,4 @@
+import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
 import {
   materialQuantitySchema,
@@ -6,7 +7,9 @@ import {
   spatialTransformSchema,
   spatialTransformWireSchema,
 } from "../components/catalog/index.js";
+import { declare } from "../events/declaration.js";
 import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS } from "../matter.js";
+import { type PhysicalDamage, replayPhysicalDamage } from "../physical-damage.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
@@ -105,7 +108,36 @@ const damage = z
 
 declare module "../section.js" {
   interface WorldSections {
-    damage: { thing: "damage"; state: "structure"; command: "structure" };
+    damage: {
+      thing: "damage";
+      state: "structure";
+      command: "structure";
+      events: {
+        readonly type: "structure.damaged";
+        readonly payload: {
+          readonly cause: EventId;
+          readonly root: string;
+          readonly loss: "fire" | "water";
+          readonly setter?: string;
+          readonly damage?: PhysicalDamage;
+          readonly change?: {
+            readonly objectId: ObjectId;
+            readonly spaceId: SpaceId;
+            readonly how: string;
+            readonly from: string;
+            readonly to: string;
+            readonly by?: string;
+            readonly on?: string;
+          };
+          readonly notice?: {
+            readonly prior: readonly unknown[];
+            readonly origin: SpaceId;
+            readonly originLit: boolean;
+            readonly lit: boolean;
+          };
+        };
+      };
+    };
   }
 }
 declare module "../world.js" {
@@ -119,6 +151,11 @@ declare module "../world.js" {
 
 export const damageSection: WorldSection<"damage"> = {
   id: "damage",
+  events: { "structure.damaged": declare(1, null, null, null) },
+  reduce(state, event, advanced) {
+    const { damage } = event.payload;
+    return damage ? replayPhysicalDamage(state, advanced, damage) : advanced;
+  },
   state: {
     structure: {
       check: (state) => validateOwnedPart(state.structure, structure.parse),

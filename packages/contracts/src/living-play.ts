@@ -222,20 +222,20 @@ const game = fields({
   says: maybe(string),
 });
 
-const published = { eventId: string, category: string, text: string };
-const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
 const perceivedEvent = fields({
   eventId: string,
   text: maybe(string),
   why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
 });
+const published = { eventId: string, category: string, text: string };
+const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
 
+// One answer can mix personal perceptions with citations from the public gazette.
 function explainedEvent(value: unknown, path: string) {
-  // A Gazette citation has public causes, without a listener's reason or modality.
-  const { why } = record(value, path);
-  if (why !== undefined) {
-    const explanation = record(why, path + ".why");
-    if (explanation.reasonCode === undefined && explanation.modality === undefined)
+  const event = record(value, path);
+  if (event.why !== undefined && event.private === undefined && event.speech === undefined) {
+    const why = record(event.why, path + ".why");
+    if (why.reasonCode === undefined && why.modality === undefined)
       return publishedEvent(value, path);
   }
   return perceivedEvent(value, path);

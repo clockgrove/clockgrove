@@ -56,6 +56,20 @@ rule histories distinct, so loops may exhaust the position limit. A pending comm
 unfinished transition or more than 4096 rule commands per act (one kernel firing page)
 leaves the check incomplete.
 
+For a shortest win alone, add `--search shortest`, for example
+`clockgrove pack winnability --pack examples/world-packs/bellwater --game bellwater --search shortest`.
+This checks retrievals along one branch of a tree of two-way passages. The prize must return to
+the entrance, in hand or inside a fixed container. The checker counts unavoidable crossings,
+acquisitions, placements, openings, discoveries and light changes in `lowerBound`. It tries to
+meet that bound through the visitor's own acts. Humming Cave needs 10 acts, Expedition 13
+and Bellwater 24. Replay `walkthrough` with `pack walkthrough --pack . --game ID --steps JSON`.
+
+In this mode `complete` means the minimum was attained and `shortest` gives the act count.
+Only the witness is explored, so `routes.complete` stays false and there are no trap or
+closure claims. A different map, uncertain outcome, unavailable act or position limit can
+leave the minimum unsettled. This also applies when a material fire already burns at the start,
+since it can light a passage without the lamp. Omit `--search shortest` for full analysis.
+
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
 joint lifts and fastenings. In shared games with handling or seat dependencies it also tries
@@ -475,9 +489,10 @@ record is unreadable, not won, the golden exists or a wording is missing or misp
 usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
-with one step per played `play_act` or `act` call of the game whose answer set the win; the record's other
-worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
-present), and the receipt's `status`. A score read adds the `observer` slot and game definition
+with one step per `play_act`, `play_undo`, `play_leave` or `act` call in the winning game.
+A returning visitor's `play_join` is a step that reuses their slot and replay token.
+The record's other worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
+entered), and the receipt's `status` when present. `afterJoin` counts arrivals through the score read. A score read adds the `observer` slot and game definition
 when available. The last step checks that observer's win.
 `outcome` is the refusal code, or `playing` or `won`.
 `place` is the answer's look name, `carried` the sorted inventory names and `score` the
@@ -493,7 +508,10 @@ entity on replay fails that step rather than picking one. A player target uses i
 Tokens, game instance ids, model, costs and the agent's own words stay out of the golden.
 Use repeatable `--wording STEP=TEXT` for attempts, speech, whispers, talk, emotes, writing and
 orders. Ruled attempts require it. Other omitted wording and player-created labels use fixed substitutes.
-A change in effect fails the check. Media still needs to be available.
+Saving reports steps with substitute wording. Unsupported fields, personal uploads and ambiguous
+operands fail at save time with the step and field. Offers, votes and dealt pieces use the
+acting player's observations. A paid hint keeps its level and accepts a new quote during replay.
+A change in effect fails the check.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
@@ -506,7 +524,7 @@ moves as `go`, pickups, drops and deposits as `carry`, and other acts directly t
 `play_act`. Retries and confirmations use fresh receipts. Only recorded scores are checked
 through `play_games`.
 
-A golden with a ruled step is live. Without `--live` it is listed as
+A golden with a ruled step or a paid hint is live. Hints need the live world to screen their text before quoting a price. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.
 `--live --repeats N` plays the others first, still in a world with the referee off, then each
 live golden N times in a second world. Only that world gets the author's

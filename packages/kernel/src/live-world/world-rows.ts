@@ -490,7 +490,7 @@ export interface WorldVersion {
 }
 
 /** A thing by id, with the same version's passage placements when reading a world. */
-export type ThingLookup = Pick<WorldState, "fastenings"> &
+export type ThingLookup = Pick<WorldState, "fastenings" | "elements"> &
   ((objectId: string) => WorldState["entities"][number] | undefined);
 
 export function thingsOf(
@@ -498,8 +498,11 @@ export function thingsOf(
 ): ThingLookup {
   const lookup = (objectId: string) => version.item("thing", objectId) as ReturnType<ThingLookup>;
   // Fastenings live in the header. Reading them needs no entity scan or state assembly.
-  const fastenings = version.current?.().fastenings;
-  return fastenings ? Object.assign(lookup, { fastenings }) : lookup;
+  const { fastenings, elements } = version.current?.() ?? {};
+  return Object.assign(lookup, {
+    ...(fastenings && { fastenings }),
+    ...(elements && { elements }),
+  });
 }
 
 /** The items of one collection in a state, by key. Walks the collection. */
@@ -1595,6 +1598,9 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const id of this.visitors.burning()) want(id);
       }
       for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
+      if (elements)
+        for (const part of (header.state as Partial<WorldState>).structure ?? [])
+          want(part.id, true);
       // A lamp can reveal floodwater even when no actor is due to decide there.
       if (seeds.flames || elements?.waters || elements?.water.length)
         for (const id of this.#indexes.keys("burning", "burning")) want(id);

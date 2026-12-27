@@ -53,6 +53,9 @@ export type ElementChange =
   | { readonly kind: "put-out"; readonly objectId: string; readonly by: "water" | "rain" }
   | {
       readonly kind: "burned";
+      /** Private link from a living support to the resulting falls. */
+      readonly cause?: string;
+      readonly setter?: string;
       readonly objectId: string;
       /** The ash left, and the rest that left as smoke and heat, when its mass is known. */
       readonly ashGrams?: number;
