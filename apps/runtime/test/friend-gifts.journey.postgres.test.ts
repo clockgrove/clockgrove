@@ -41,7 +41,7 @@ it("Identifies recipients, divided gifts and things taken from containers", {
   await act({ kind: "carry", act: "pickup", thingId: objectId });
   await act({ kind: "amount-give", objectId, quantity: 3, to: b.personaId });
   const pending = (await call("shared_look", { token: b.token })).value;
-  expect(pending.inventory).toEqual([]);
+  expect(pending.inventory).toBeUndefined();
   expect(pending.perceived).toEqual(
     expect.arrayContaining([
       `${who} takes Hammer from Chest.`,
