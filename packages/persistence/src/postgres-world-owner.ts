@@ -23,7 +23,12 @@ import {
 import type { GamesState } from "@clockgrove/domain";
 import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
-import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import {
+  DUE_ORDER,
+  readContinuation,
+  readPendingSchedules,
+  STANDING_DUE,
+} from "./postgres-schedules.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
@@ -176,7 +181,7 @@ export class PostgreSqlWorldOwnerReader {
                    THEN head.head_sequence::text END AS unsettled_rule_head,`
                 }
 
-                least(state.next_process_due_at, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
+                least(state.next_process_due_at, ${STANDING_DUE}, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
                   WHERE schedule.tenant_id = state.tenant_id
                     AND schedule.timeline_id = state.timeline_id
                     AND schedule.partition_id = state.partition_id
