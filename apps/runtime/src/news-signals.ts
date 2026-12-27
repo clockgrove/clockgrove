@@ -38,7 +38,7 @@ import type { RuntimeScope } from "./types.js";
 import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
-import { isWorldWatcher, worldAuthorization } from "./world-commands.js";
+import { worldAuthorization } from "./world-commands.js";
 import { holdNews, type KeptNews, mayStillSend, signalWorldNews } from "./world-news.js";
 import {
   type NewsByKind,
@@ -199,9 +199,10 @@ async function tellMember(
   { principalId, lookedThrough, actedAt, waiting: before, warned, ...scope }: DueMember,
   told: { sent: number; failed: number },
 ) {
-  const context = await memberContext(sweep, principalId, scope);
+  const member = await memberContext(sweep, principalId, scope);
   // Banned, or let in no longer: they stay claimed for a while, and are sent nothing.
-  if (context === undefined) return;
+  if (member === undefined) return;
+  const { context, canPlay } = member;
   const authorization = worldAuthorization(context);
   const at = [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId];
   const { news, signals } = await keptNews(client, authorization, at);
@@ -214,9 +215,10 @@ async function tellMember(
     stored && context.personaId
       ? await claimsDue(sweep.reader, authorization, scope, stored, context.personaId, warned)
       : [];
-  const waits = stored
-    ? await currentWaits(client, authorization, scope, context, stored)
-    : new Set<string>();
+  const waits =
+    stored && canPlay
+      ? await currentWaits(client, authorization, scope, context, stored)
+      : new Set<string>();
   const applies = ({ kind, wait }: News) =>
     (kind !== "turn" && kind !== "skip") || (!!wait && waits.has(wait));
   // A claim's warning is read afresh below: tended since, it is no news.
@@ -506,7 +508,7 @@ async function currentWaits(
 ) {
   const { principalId, personaId, worldMembershipId } = context;
   const waits = new Set<string>();
-  if (!personaId || !worldMembershipId || isWorldWatcher(context)) return waits;
+  if (!personaId || !worldMembershipId) return waits;
   const reader = { principalId, personaId, worldMembershipId };
   const {
     document: { state },
@@ -607,7 +609,7 @@ async function memberContext(
   { world, codeVersion }: NewsSweep,
   principalId: PrincipalId,
   scope: RuntimeScope,
-): Promise<TrustedExecutionContext | undefined> {
+): Promise<{ context: TrustedExecutionContext; canPlay: boolean } | undefined> {
   const authority = await world.resolveWorld(principalId, scope);
   if (
     authority === undefined ||
@@ -618,7 +620,7 @@ async function memberContext(
     !authority.privacyCeiling.allowedCategories.includes("public_scene")
   )
     return undefined;
-  return constructTrustedExecutionContext({
+  const context = constructTrustedExecutionContext({
     version: 1,
     ...scope,
     principalId,
@@ -635,4 +637,5 @@ async function memberContext(
     codeVersion,
     protocolVersion: 1,
   });
+  return { context, canPlay: authority.grants.some((grant) => grant === "runtime:world-command") };
 }
