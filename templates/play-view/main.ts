@@ -13,31 +13,22 @@ function read(result: Awaited<ReturnType<typeof client.callTool>>) {
 
 async function play() {
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", location.origin)));
-  const start = read(await client.callTool({ name: "start_game", arguments: {} }));
-  const { gameId, token } = start;
-  document.querySelector<HTMLElement>("#opening")!.textContent = start.opening ?? "";
-  scene.textContent = start.answer.look.description;
-  const act = guestAct(client, start);
-  let result = await mountPlayView(choices, start, act);
-  while (result) {
+  let view = read(await client.callTool({ name: "play_start", arguments: {} }));
+  let token = view.token;
+  document.querySelector<HTMLElement>("#opening")!.textContent = view.howTo ?? "";
+  scene.textContent = sceneText(view);
+  while (true) {
+    const result = await mountPlayView(choices, view, guestAct(client, token));
+    if (!result) return;
     const answer = read(result);
-    scene.textContent = sceneText(answer);
-    if (answer.outcome === "won") return;
-    const view = read(await client.callTool({ name: "look", arguments: { gameId, token } }));
-    result = await mountPlayView(
-      choices,
-      {
-        howTo: "What would you like to do next?",
-        suggestions: view.actions,
-        answer: view.answer,
-      },
-      act,
-    );
+    token = answer.token ?? token;
+    view = read(await client.callTool({ name: "play_look", arguments: { token } }));
+    scene.textContent = sceneText(view, answer.outcome);
   }
 }
 
 play()
   .catch(() => {
-    scene.textContent = "The world could not answer. Please reload to start a new game.";
+    scene.textContent = "The world could not answer. Please reload to start a new world.";
   })
   .finally(() => client.close());
