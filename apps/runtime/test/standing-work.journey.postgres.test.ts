@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Standing work uses its player's grant, object and elapsed time on either clock, recording private stops and replayable effects.
-import { executeWorldCommand, verifyPartitionReplay } from "@clockgrove/application";
+import { advanceDueWork, verifyPartitionReplay } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
@@ -17,12 +17,7 @@ import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/win
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { perceptionReplayPorts } from "../src/perceptions.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import {
-  advanceCommand,
-  commandRequest,
-  type DatabaseFixture,
-  withClient,
-} from "./world-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 for (const time of ["own", "play"] as const)
   it(`works by the clock and reports why it stopped (${time})`, async () => {
@@ -62,23 +57,21 @@ for (const time of ["own", "play"] as const)
           "visitor.stand",
         );
       const advance = async (ms: bigint) => {
-        const command = advanceCommand(
-          provisioned.world,
-          `trusted:advance:work-${ms}`,
-          start + ms,
-          null,
-        );
         const answer = await withClient(fixture.environment, (client) =>
-          executeWorldCommand(commandRequest(provisioned, command), {
-            journal: new PostgreSqlWorldCommandJournal(client),
-            behavior: { ...provisioned.behavior, visitorPolicyFor: async () => visitors.policy },
-          }),
-        );
-        expect(answer.value).not.toHaveProperty("refusal");
-        expect(
-          answer.events.some(
-            (event) => event.type === "visitor.standing" || event.type === "amount.divided",
+          advanceDueWork(
+            { ...provisioned.partition, through: start + ms, settle: true },
+            {
+              dueWork: new PostgreSqlDueWorkReader(client),
+              journal: new PostgreSqlWorldCommandJournal(client),
+              behavior: { ...provisioned.behavior, visitorPolicyFor: async () => visitors.policy },
+            },
           ),
+        );
+        expect(answer.status).toBe("advanced");
+        expect(
+          answer.commands
+            .flatMap((c) => c.events)
+            .some((event) => event.type === "visitor.standing" || event.type === "amount.divided"),
         ).toBe(false);
       };
       const ended = async (key: string) =>
