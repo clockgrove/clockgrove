@@ -31,96 +31,103 @@ const talk = async (call: Call, token: string, text: string) => {
   return outcome.reply.text;
 };
 
-it.for(["at home", "travelling before undo", "travelling at the restored point"])(
-  "keeps a refusal across places with the pilot %s",
-  async (when, { onTestFinished }) => {
-    const restoredInTransit = when === "travelling at the restored point";
-    const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    const worker = bundleLocalWorker(directory);
-    const source = path.resolve(import.meta.dirname, "../../../worlds/fixture");
-    const spaces: string[] = [];
-    const pack = await packWith(
-      source,
-      directory,
-      {
-        clock: (policy) => {
-          policy.time = "play";
-        },
-        visitors: (policy) => {
-          policy.sharedGuests = true;
-          for (const room of policy.spaces) if (room.id !== upper) spaces.push(room.id);
-        },
-        behavior: ({ policy }) => {
-          policy.places = [
-            { placeId: "town", spaces: spaces.sort() },
-            { placeId: "upper", spaces: [upper] },
-          ];
-          policy.stances = {
-            schemaVersion: 1,
-            subjects: [
-              {
-                id: "bell",
-                undo: "kept",
-                asked: ["the bell"],
-                facts: [
-                  {
-                    id: "rang",
-                    claims: [
-                      { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
-                      { id: "no", says: "It was silent.", heard: ["it was silent"] },
-                    ],
-                  },
-                ],
-              },
-            ],
-            characters: [
-              {
-                actorId: pilot,
-                believes: ["yes"],
-                subjects: [
-                  {
-                    subject: "bell",
-                    stance: "tell",
-                    tell: { says: "It rang.", claims: ["yes"] },
-                    closed: { says: "No more about that.", claims: [] },
-                  },
-                ],
-              },
-            ],
-          };
+it("keeps refusals across places at rest and on either side of a crossing", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const worker = bundleLocalWorker(directory);
+  const source = path.resolve(import.meta.dirname, "../../../worlds/fixture");
+  const spaces: string[] = [];
+  const pack = await packWith(
+    source,
+    directory,
+    {
+      clock: (policy) => {
+        policy.time = "play";
+      },
+      visitors: (policy) => {
+        policy.sharedGuests = true;
+        for (const room of policy.spaces) if (room.id !== upper) spaces.push(room.id);
+      },
+      behavior: ({ policy }) => {
+        policy.places = [
+          { placeId: "town", spaces: spaces.sort() },
+          { placeId: "upper", spaces: [upper] },
+        ];
+        policy.stances = {
+          schemaVersion: 1,
+          subjects: [
+            {
+              id: "bell",
+              undo: "kept",
+              asked: ["the bell"],
+              facts: [
+                {
+                  id: "rang",
+                  claims: [
+                    { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
+                    { id: "no", says: "It was silent.", heard: ["it was silent"] },
+                  ],
+                },
+              ],
+            },
+          ],
+          characters: [
+            {
+              actorId: pilot,
+              believes: ["yes"],
+              subjects: [
+                {
+                  subject: "bell",
+                  stance: "tell",
+                  tell: { says: "It rang.", claims: ["yes"] },
+                  closed: { says: "No more about that.", claims: [] },
+                },
+              ],
+            },
+          ],
+        };
+      },
+    },
+    {
+      archetypes: {
+        pilot: (resource) => {
+          resource.components["clockgrove.conversation-mode"].state.mode = "interpreted";
         },
       },
-      {
-        archetypes: {
-          pilot: (resource) => {
-            resource.components["clockgrove.conversation-mode"].state.mode = "interpreted";
-          },
-        },
-      },
-    );
-    await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-      const sql = truthOf(fixture);
-      const serve = serving(fixture, worker, pack, path.join(directory, "games"));
-      // The local worker leaves world reactions for the test to deliver through the place owner.
-      const deliver = (tenantId: string, dispatch: string) =>
-        withClient(fixture.environment, async (client) => {
-          const owner = new PostgreSqlCommandOwner(client, NO_METRICS);
-          const { messages } = await readPlaceMessages(
-            client,
-            decodeOpaqueId(tenantId, "TenantId"),
-            dispatch + ":dispatch:world-reactions",
-          );
-          const [arrival] = messages;
-          expect(
-            await owner.answerPlace(arrival!.scope, arrival!.message, () => BigInt(Date.now())),
-          ).toMatchObject({ outcome: "committed" });
-        });
-      const player = await serve("provision", async (world, call) => {
+    },
+  );
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const sql = truthOf(fixture);
+    const serve = serving(fixture, worker, pack, path.join(directory, "games"));
+    // The local worker leaves world reactions for the test to deliver through the place owner.
+    const deliver = (tenantId: string, dispatch: string) =>
+      withClient(fixture.environment, async (client) => {
+        const owner = new PostgreSqlCommandOwner(client, NO_METRICS);
+        const { messages } = await readPlaceMessages(
+          client,
+          decodeOpaqueId(tenantId, "TenantId"),
+          dispatch + ":dispatch:world-reactions",
+        );
+        const [arrival] = messages;
+        expect(
+          await owner.answerPlace(arrival!.scope, arrival!.message, () => BigInt(Date.now())),
+        ).toMatchObject({ outcome: "committed" });
+      });
+    const players = await serve("provision", async (world, call) => {
+      const saved = [];
+      for (const when of [
+        "at home",
+        "travelling before undo",
+        "travelling at the restored point",
+      ]) {
+        const restoredInTransit = when === "travelling at the restored point";
         const { command } = undoing(world, call, sql);
         const mine = (await call("play_start", { entry: "invited" })).value;
         const { token } = mine;
         const scope = await guestScope(world.origin, token);
+        const departure = `pilot-departs-${scope.worldId}`;
         const operator = { token: world.owner.credential, personaId: "persona-owner" };
         if (when !== "at home") {
           await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
@@ -157,7 +164,7 @@ it.for(["at home", "travelling before undo", "travelling at the restored point"]
             "place.depart",
             { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
             "committed",
-            "pilot-departs",
+            departure,
             { partitionRevision: BigInt(revision) },
           );
         }
@@ -168,7 +175,7 @@ it.for(["at home", "travelling before undo", "travelling at the restored point"]
             action: { kind: "say", text: "Is anyone there?" },
           });
           expect(said.value.outcome.status).toBe("committed");
-          await deliver(scope.tenantId!, "pilot-departs");
+          await deliver(scope.tenantId!, departure);
           expect(await talk(call, moved.token, "It was silent.")).toBe("No more about that.");
         }
         expect((await call("play_look", { token })).value.may.undo).toBe(true);
@@ -191,12 +198,19 @@ it.for(["at home", "travelling before undo", "travelling at the restored point"]
             `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND document::text LIKE '%"claimId"%'`,
           ),
         ).toBe(restoredInTransit ? "" : "beacon.hall");
-        if (restoredInTransit) return { scope, token: moved.token };
-        expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
-        return { scope, token: friend.token };
-      });
-      await serve("resume", async (world, call) => {
-        const { owner } = undoing(world, call, sql);
+        if (!restoredInTransit)
+          expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
+        saved.push({
+          scope,
+          token: restoredInTransit ? moved.token : friend.token,
+          pending: restoredInTransit ? departure : undefined,
+        });
+      }
+      return saved;
+    });
+    await serve("resume", async (world, call) => {
+      const { owner } = undoing(world, call, sql);
+      for (const player of players) {
         const rooms = (
           await sql(
             `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${player.scope.worldId}' ORDER BY space_id`,
@@ -212,12 +226,12 @@ it.for(["at home", "travelling before undo", "travelling at the restored point"]
           }
         };
         await replay();
-        if (restoredInTransit) {
-          await deliver(player.scope.tenantId!, "pilot-departs");
+        if (player.pending) {
+          await deliver(player.scope.tenantId!, player.pending);
           await replay();
         }
         expect(await talk(call, player.token, "What about the bell?")).toBe("No more about that.");
-      });
+      }
     });
-  },
-);
+  });
+});
