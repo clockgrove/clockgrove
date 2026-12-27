@@ -5,7 +5,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TalkReceipt } from "@clockgrove/contracts";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
@@ -25,6 +27,18 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   if (!isNativeWorldOwnerChild()) {
     const fixture = await buildVisitorWorldSource(true);
+    const path = "policies/disclosure.json";
+    const resource = encodeResource({
+      type: "clockgrove.disclosure-policy",
+      schemaVersion: 1,
+      actors: ["beacon.master", "beacon.pilot"].map((actorId) => ({ actorId, withhold: [] })),
+    });
+    fixture.resources[path] = resource;
+    fixture.manifest.policies.push({
+      id: "beacon.disclosure",
+      path,
+      sha256: await sha256Hex(resource),
+    });
     await writePack(
       directory,
       await editVisitorPolicy(fixture, (p) => ({
@@ -65,7 +79,6 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         );
         expect(result.status, key + JSON.stringify(result.body)).toBe(200);
         expect(JSON.stringify(result.body)).not.toContain('"handling"');
-        await pass();
       };
       const move = (key: string, kind: string, extra: object = {}) =>
         act(key, "visitor.mobility", { action: { kind, objectId: "beacon.hammer", ...extra } });
@@ -120,12 +133,7 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         seen("call", "called back"),
         seen("hidden", "picked up", { thing: "something" }),
       ];
-      expect(
-        await memories(),
-        await sql(
-          `SELECT json_agg(json_build_array(command_id,event_type,payload->'handling')) FROM clockgrove.events WHERE command_id IN ('accept','call','hidden')`,
-        ),
-      ).toEqual(expected);
+      expect(await memories()).toEqual(expected);
       await owner.replace(true);
       await pass();
       await expectHistoryReplayInert(owner);
@@ -133,6 +141,7 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
       const created = await post("conversations/create", { actorId: "beacon.master" });
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
       const reply = await post("talk", {
         sessionId,
