@@ -12,8 +12,7 @@ const stderrBytes = 8192;
 export const livingTools = ["play_start", "play_look", "play_act", "play_games"];
 export const livingPrompt =
   'Play this world unaided. Call play_start once with entry "one". Pass its token to play_look, play_act and play_games. Use only ids from your look. Check play_games after each action for your score and ending.';
-const defaultPrompt =
-  "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look. Explore, solve the game and maximize the score. Stop when you win.";
+const defaultPrompt = livingPrompt + " Solve the game and maximize your score. Stop when you win.";
 
 /**
  * @param {{url:string, signal:AbortSignal, secrets:string[], tools?:string[], prompt?:string,
@@ -25,7 +24,7 @@ export async function playClaude({
   url,
   signal,
   secrets,
-  tools: names = ["start_game", "look", "act"],
+  tools: names = livingTools,
   prompt = defaultPrompt,
   maxTurns,
   stopHook,
@@ -164,10 +163,6 @@ export async function playClaude({
     const gameIds = new Set();
     const worlds = new Map();
     for (const call of calls.values()) {
-      if (call.name === "start_game" && typeof call.answer?.token === "string") {
-        credentials.add(call.answer.token);
-        if (typeof call.answer.gameId === "string") gameIds.add(call.answer.gameId);
-      }
       if (call.name === "play_start" && typeof call.answer?.world?.worldId === "string") {
         gameIds.add(call.answer.world.worldId);
         if (call.answer.token) worlds.set(call.answer.token, call.answer.world.worldId);
@@ -187,14 +182,12 @@ export async function playClaude({
       if (call.name === "play_start" && typeof call.answer?.invitation === "string")
         credentials.add(call.answer.invitation);
       if (
-        (call.name === "shared_join" || call.name === "play_start") &&
+        (call.name === "play_join" || call.name === "play_start") &&
         typeof call.answer?.token === "string"
       )
         credentials.add(call.answer.token);
       if (call.error) toolErrors++;
-      if (call.name === "act" || call.name === "play_act") actions++;
-      const answer = call.answer?.answer ?? call.answer;
-      if (answer?.outcome === "playing" || answer?.outcome === "won") last = answer;
+      if (call.name === "play_act") actions++;
     }
     const paths = [home, homedir()].filter(Boolean).sort((a, b) => b.length - a.length);
     /** @param {string} text */
@@ -229,7 +222,7 @@ export async function playClaude({
       actions,
       won: last?.outcome === "won",
       score: Number.isFinite(last?.score) ? last.score : null,
-      maximumScore: Number.isFinite(last?.maximumScore) ? last.maximumScore : null,
+      maximumScore: /** @type {number | null} */ (null),
     };
   } finally {
     await rm(home, { recursive: true, force: true });

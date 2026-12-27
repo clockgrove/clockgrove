@@ -9,19 +9,7 @@ import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs"
 
 const usage =
   "Usage: clockgrove world playtest --pack <directory> --app claude-code --goals <file.json> --players N [--shared] [--steps N] [--time-limit SECONDS] [--spend-cap DOLLARS]";
-const privateTools = ["start_game", "look", "act"];
-const sharedTools = [
-  "shared_join",
-  "shared_look",
-  "shared_go",
-  "shared_say",
-  "shared_attempt",
-  "shared_emote",
-  "shared_whisper",
-  "shared_wait",
-  "shared_retry",
-  "shared_open",
-];
+const townTools = ["play_join", "play_look", "play_act", "play_games", "play_why"];
 
 /** @typedef {{goal:string, parts:import("./goal-reach.mjs").Parts}} Goal */
 
@@ -153,30 +141,24 @@ async function readGoals(file, policy) {
  * @param {import("./goal-reach.mjs").Parts} parts
  * @param {boolean} shared
  * @param {boolean} odd
- * @param {boolean} living
  */
-function promptFor(goal, parts, shared, odd, living) {
-  const act = living ? "play_act" : "act";
+function promptFor(goal, parts, shared, odd) {
   const start = shared
-    ? "Play this world's shared space unaided, beside other players. Call shared_join once without a token and pass the token it returns to every later shared call. Use only ids from shared_look and the suggestions you are given."
-    : living
-      ? livingPrompt
-      : "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look.";
+    ? "Play this world unaided, beside other players. Call play_join once without a token and pass its token to every later call. Use only ids from play_look and the suggestions you are given. Check play_games for your score and ending."
+    : livingPrompt;
   const actions = plural(parts.odd ?? 3, "odd action");
-  const oddText = shared
-    ? `Also try at least ${actions} this world does not model, in your own words with shared_attempt, and see how the world answers.`
-    : `Also try at least ${actions} this world does not model, in your own words with ${act} and an action of kind "attempt", and see how the world answers.`;
+  const oddText = `Also try at least ${actions} this world does not model, in your own words with play_act and its words field, and see how the world answers.`;
   const { reach } = parts;
   const needs = [];
   if (reach)
     needs.push("won" in reach ? "you have won" : `you are in ${reach.name ?? reach.place}`);
   if (parts.talk)
     needs.push(
-      `you have spoken with another player or a character and heard them answer (${shared ? "with shared_say or shared_whisper" : act + ' and an action of kind "say" or "talk"'}), then waited to hear answers`,
+      `you have spoken with another player or a character and heard them answer (with play_act and an action of kind "say", "whisper" or "talk"), then waited to hear answers`,
     );
   if (parts.stay !== undefined)
     needs.push(
-      `you have waited ${plural(parts.stay, "turn")}${reach && !("won" in reach) ? " there" : ""} ${shared ? "with shared_wait" : act + ' and an action of kind "wait"'}`,
+      `you have waited ${plural(parts.stay, "turn")}${reach && !("won" in reach) ? " there" : ""} with play_act and an action of kind "wait"`,
     );
   if (parts.odd !== undefined) needs.push(`you have tried at least ${actions}`);
   return [
@@ -205,7 +187,7 @@ function walk(value, visit) {
 
 /**
  * The odd actions a player tried and how the world answered each. A call whose result never came
- * is no attempt; a pending shared attempt takes the answer of the shared_retry that settles it.
+ * is no attempt; a pending shared attempt takes the answer of the play_act that settles it.
  * @param {import("./goal-reach.mjs").Call[]} calls
  */
 export function oddActions(calls) {
@@ -227,46 +209,21 @@ export function oddActions(calls) {
   };
   calls.forEach(({ name, input, answer, error }, index) => {
     if (error || answer === null || answer === undefined) return;
-    const settled =
-      name === "shared_retry" || name === "play_act" ? pending.get(input?.retry) : undefined;
+    const settled = name === "play_act" ? pending.get(input?.retry) : undefined;
     if (settled) {
       Object.assign(settled, shared(answer?.outcome));
       awaiting(settled, answer?.outcome);
       return;
     }
     if (
-      !(
-        name === "shared_attempt" ||
-        (name === "play_act" && typeof input?.words === "string") ||
-        ((name === "act" || name === "play_act") && input?.action?.kind === "attempt")
-      )
+      name !== "play_act" ||
+      (typeof input?.words !== "string" && input?.action?.kind !== "attempt")
     )
       return;
-    const text = input?.text ?? input?.words ?? input?.action?.text ?? null;
-    if (name === "shared_attempt" || name === "play_act") {
-      const entry = { call: index + 1, text, ...shared(answer?.outcome) };
-      tried.push(entry);
-      awaiting(entry, answer?.outcome);
-      return;
-    }
-    const refusal = answer?.refusal ?? answer?.answer?.refusal;
-    if (refusal !== undefined) {
-      tried.push({
-        call: index + 1,
-        text,
-        status: "refused",
-        code: refusal?.code ?? null,
-        reply: refusal?.reason ?? null,
-      });
-      return;
-    }
-    const reply = [
-      answer?.observation,
-      answer?.answer?.observation,
-      answer?.text,
-      answer?.answer?.text,
-    ].find((value) => typeof value === "string");
-    tried.push({ call: index + 1, text, status: "accepted", code: null, reply: reply ?? null });
+    const text = input?.words ?? input?.action?.text ?? null;
+    const entry = { call: index + 1, text, ...shared(answer?.outcome) };
+    tried.push(entry);
+    awaiting(entry, answer?.outcome);
   });
   // As goalProgress counts them: the world ruled unless the action is still pending or its answer
   // was no ruling on its merits.
@@ -363,7 +320,6 @@ export async function groupPlaytest(args) {
     console.error("Could not read the pack manifest or its visitor policy.");
     return 1;
   }
-  const living = !config.shared && policy?.livingOnly === true;
   const goals = await readGoals(config.goals, policy);
   if (!goals) {
     console.error(
@@ -437,8 +393,8 @@ export async function groupPlaytest(args) {
               url: world.ready.mcpUrl,
               signal: AbortSignal.any([interrupt.signal, timeout]),
               secrets: key ? [...world.secrets, key] : world.secrets,
-              tools: config.shared ? sharedTools : living ? livingTools : privateTools,
-              prompt: promptFor(goal, parts, config.shared, odd, living),
+              tools: config.shared ? townTools : livingTools,
+              prompt: promptFor(goal, parts, config.shared, odd),
               maxTurns: config.steps,
               // The session ends at the call that meets the goal, so the player changes
               // nothing in the world after it.
@@ -494,7 +450,7 @@ export async function groupPlaytest(args) {
           };
       const joined = calls.find(
         (/** @type {any} */ call) =>
-          call.name === "shared_join" && typeof call.answer?.personaId === "string",
+          call.name === "play_join" && typeof call.answer?.personaId === "string",
       );
       const agent = session?.agent ?? null;
       return {
@@ -658,7 +614,7 @@ function seen(other, calls) {
       if (key === "people" && Array.isArray(value))
         listed ||= value.some((person) => person?.id === personaId);
       // The world tells whom a join or movement is about by personId, whatever its text calls
-      // them. Only `items` is read, so shared_open's `events` do not count twice.
+      // them. Only `items` is read, so play_why's `events` do not count twice.
       if (key === "items" && Array.isArray(value))
         for (const item of value)
           if (item?.personId === personaId && typeof item.text === "string")

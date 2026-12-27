@@ -58,8 +58,8 @@ process.exitCode = 126;
 `;
 const refused = `
 started();
-const answer = {gameId:"g", token:${JSON.stringify(token)}, answer:{outcome:"playing", score:0, maximumScore:1}};
-console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__start_game",id:"1",input:{}}]}}));
+const answer = {world:{worldId:"w"}, token:${JSON.stringify(token)}};
+console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__play_start",id:"1",input:{}}]}}));
 console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"1",content:[{type:"text",text:JSON.stringify(answer)}]}]}}));
 const secrets = planted + " " + answer.token;
 console.log(JSON.stringify({type:"result",subtype:"success",is_error:true,result:"Claude AI usage limit reached " + secrets}));
@@ -75,8 +75,8 @@ setTimeout(() => {}, 20_000);
 // Reports a tool error naming its home folder, then a missing API key.
 const missingKey = `
 started();
-console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__start_game",id:"1",input:{}},{type:"tool_use",name:"mcp__world__look",id:"2",input:{}}]}}));
-const answer = {gameId:"g", token:${JSON.stringify(token)}, answer:{outcome:"playing", score:0, maximumScore:1}};
+console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__play_start",id:"1",input:{}},{type:"tool_use",name:"mcp__world__play_look",id:"2",input:{}}]}}));
+const answer = {world:{worldId:"w"}, token:${JSON.stringify(token)}};
 const error = "Error: cannot read " + process.env.HOME + "/.claude/settings.json";
 console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"1",content:[{type:"text",text:JSON.stringify(answer)}]},{type:"tool_result",tool_use_id:"2",content:[{type:"text",text:error}]}]}}));
 process.stderr.write("API key not found. Please log in.\\n");
@@ -91,7 +91,7 @@ console.log(JSON.stringify({type:"result",subtype:"error_during_execution",is_er
 const sharedJoin = `
 started();
 const token = ${JSON.stringify(token)};
-console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__shared_join",id:"1",input:{}},{type:"tool_use",name:"mcp__world__shared_look",id:"2",input:{token}}]}}));
+console.log(JSON.stringify({type:"assistant",message:{model:"scripted-player",content:[{type:"tool_use",name:"mcp__world__play_join",id:"1",input:{}},{type:"tool_use",name:"mcp__world__play_look",id:"2",input:{token}}]}}));
 console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:"1",content:[{type:"text",text:JSON.stringify({personaId:"persona-guest-1", token})}]},{type:"tool_result",tool_use_id:"2",content:[{type:"text",text:"No visitor holds " + token}]}]}}));
 console.log(JSON.stringify({type:"result",subtype:"success",is_error:true,result:"Stopped holding " + token}));
 process.stderr.write(token + "\\n");
@@ -161,7 +161,7 @@ it("states each failed, refused or timed-out run with a short redacted reason", 
 
   const limited = await run(refused);
   expect(limited.line).toMatch(/^agent failed \(refused for login or usage\): .*usage limit/u);
-  expect(limited.agent).toMatchObject({ score: 0, maximumScore: 1, actions: 0 });
+  expect(limited.agent).toMatchObject({ score: null, maximumScore: null, actions: 0 });
   expect(limited.verdict).toMatchObject({
     outcome: "failed",
     failure: { reason: "refused", exitCode: 1 },
@@ -182,7 +182,7 @@ it("states a login refusal, an error result and an unstartable agent apart, with
   expect(refusal.line).toBe(
     "agent failed (refused for login or usage): API key not found. Please log in.",
   );
-  expect(refusal.agent).toMatchObject({ score: 0, maximumScore: 1, actions: 0 });
+  expect(refusal.agent).toMatchObject({ score: null, maximumScore: null, actions: 0 });
   expect(refusal.verdict.failure).toMatchObject({
     reason: "refused",
     exitCode: 1,
@@ -222,10 +222,10 @@ it("states a login refusal, an error result and an unstartable agent apart, with
 it("keeps a shared player's token out of its calls, transcript events and failure", async () => {
   const { run } = await standIn();
   // `run` checks that the whole result, its events included, never holds the token.
-  const { agent, line } = await run(sharedJoin, { tools: ["shared_join", "shared_look"] });
+  const { agent, line } = await run(sharedJoin, { tools: ["play_join", "play_look"] });
   expect(agent.calls).toMatchObject([
-    { name: "shared_join", answer: { personaId: "persona-guest-1", token: "[redacted]" } },
-    { name: "shared_look", answer: "No visitor holds [redacted]" },
+    { name: "play_join", answer: { personaId: "persona-guest-1", token: "[redacted]" } },
+    { name: "play_look", answer: "No visitor holds [redacted]" },
   ]);
   expect(line).toBe("agent failed (exited with code 1): Stopped holding [redacted] [redacted]");
 });

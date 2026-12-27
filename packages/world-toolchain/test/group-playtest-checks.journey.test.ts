@@ -19,12 +19,12 @@ it("checks names at a sentence's end and knows a private guest as itself", async
       personaId: null,
       calls: [
         {
-          name: "look",
+          name: "play_look",
           answer: { people: [{ id: "guest-7", name: "you" }], place: { id: "beacon.hall" } },
         },
-        { name: "act", answer: answer("You carry nothing.") },
-        { name: "act", answer: answer("You can see beacon.master.") },
-        { name: "act", answer: answer("A beacon.master.kind stands here.") },
+        { name: "play_act", answer: answer("You carry nothing.") },
+        { name: "play_act", answer: answer("You can see beacon.master.") },
+        { name: "play_act", answer: answer("A beacon.master.kind stands here.") },
       ],
     },
   ];
@@ -48,8 +48,8 @@ it("checks names at a sentence's end and knows a private guest as itself", async
     calls,
   });
   const told = [
-    { name: "shared_wait", answer: { perceived: ["You hear Guest 4bdb35 nearby."] } },
-    { name: "shared_wait", answer: { perceived: [`You hear ${unseen} nearby.`] } },
+    { name: "play_act", answer: { perceived: ["You hear Guest 4bdb35 nearby."] } },
+    { name: "play_act", answer: { perceived: [`You hear ${unseen} nearby.`] } },
   ];
   const named = checkPerception({
     vocabulary,
@@ -72,21 +72,26 @@ it("credits a pending action at the retry that settles it and never an unanswere
     outcome: { status: "pending", code: "owner_mailbox_timeout", retry },
   });
   const retry = (token: string, answer: unknown) => ({
-    name: "shared_retry",
+    name: "play_act",
     input: { token: "guest-token", retry: token },
     answer,
     error: false,
   });
   const shared = [
-    { name: "shared_join", input: {}, answer: { personaId: "p-1" }, error: false },
-    { name: "shared_say", input: { text: "Hello." }, answer: pending("r-say"), error: false },
-    { name: "shared_attempt", input: { text: "Juggle." }, answer: pending("r-odd"), error: false },
+    { name: "play_join", input: {}, answer: { personaId: "p-1" }, error: false },
+    {
+      name: "play_act",
+      input: { action: { kind: "say", text: "Hello." } },
+      answer: pending("r-say"),
+      error: false,
+    },
+    { name: "play_act", input: { words: "Juggle." }, answer: pending("r-odd"), error: false },
     retry("r-say", { outcome: { status: "committed", text: "You said: Hello." } }),
     retry("r-odd", pending("r-odd-2")),
     retry("r-odd-2", { outcome: { status: "refused", code: "no", reason: "You cannot juggle." } }),
     {
-      name: "shared_wait",
-      input: {},
+      name: "play_act",
+      input: { action: { kind: "wait" } },
       answer: {
         outcome: { status: "waited" },
         speech: [{ kind: "say", text: "Hi there.", speaker: { id: "p-2", name: "Ann" } }],
@@ -106,14 +111,14 @@ it("credits a pending action at the retry that settles it and never an unanswere
   ]);
   // The session ended before these results came: no wait, speech or attempt is credited.
   const cut = [
-    { name: "act", input: { action: { kind: "wait" } }, answer: null, error: false },
+    { name: "play_act", input: { action: { kind: "wait" } }, answer: null, error: false },
     {
-      name: "act",
+      name: "play_act",
       input: { action: { kind: "attempt", text: "Fly." } },
       answer: null,
       error: false,
     },
-    { name: "shared_wait", input: {}, answer: null, error: false },
+    { name: "play_act", input: { words: "Fly." }, answer: null, error: false },
   ];
   expect(goalProgress({ stay: 1, odd: 1 }, cut)).toEqual([
     { part: "stay", turns: 1, stayed: 0, met: false, call: null },

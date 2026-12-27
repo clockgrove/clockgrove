@@ -180,9 +180,9 @@ A program without a trusted credential keeps using the guest token.
 `clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]`
 starts one disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
-Each fresh session on a living-only pack uses `play_start` with entry `one`, `play_look`,
+Each fresh session uses `play_start` with entry `one`, `play_look`,
 `play_act` and `play_games`. The last tool shows the player's own win and score. The run
-uses the private world id as its game id. Other packs use `start_game`, `look` and `act`.
+uses the private world id as its game id.
 Attempts run in sequence
 (default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
 bounds the agent session in seconds; world start-up has ten minutes.
@@ -257,7 +257,7 @@ list still means no judge spend.
 
 In `costs`, `agent` uses Claude Code's result cost rounded to the nearest
 microdollar and includes cache reads and writes in input tokens. Before shutdown
-the runner reads each game's `world` from the [game cost total](../../../docs/protocols/private-games/model-costs.md)
+the runner reads each game's `world` from the [model cost query](../../../docs/protocols/model-costs.md) scoped to that world
 with the local owner's credential. An unavailable part is null. The
 `judges` array holds one total per judge and starts empty (no judge spend).
 Totals use `calls`, `knownCostMicrousd`, `unknownCalls`, `inputTokens` and
@@ -274,8 +274,8 @@ selects this mode and `--runs` is rejected. The goals file is a non-empty JSON a
 (N a positive integer), each with at least one of `reach`, `talk`, `stay` and `odd` and no other
 key, every place a space of the pack's visitor policy; player k gets goal
 (k-1) mod length. Each player is a fresh Claude Code session using the same tools as a solo run
-in its own private world, or with `--shared` the
-ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp/older-tools.md)
+in its own private world. With `--shared` each calls `play_join` in place of `play_start`
+and can also use `play_why` in the world they share
 (the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
 repository does, and the World playtest workflow's defaults play it shared, passing the key and
 its `referee-spend-cap` input). Player 1 is also
@@ -297,14 +297,14 @@ Each part is checked from the player's own calls and the world's answers, with n
 
 - `place`: an answer showed a `place` with the goal's id or its private handle
   `visitor-place-<index in the policy's spaces>`, or a `look` with the place's name, as a
-  private move's answer gives it; `won`: a `won` outcome or a `play_games` ending with `you: true` and `result: win` on the same player.
-- `talk`: met at the first call by which the player has both spoken (a committed `shared_say`
-  or `shared_whisper`, or a committed `play_act` of kind `say`, `whisper` or `talk`, or an accepted `act` of kind `say` or `talk`) and heard someone
+  move's answer gives it. A win requires a `play_games` ending with `you: true` and `result: win` on the same player.
+- `talk`: met at the first call by which the player has both spoken (a committed `play_act`
+  of kind `say`, `whisper` or `talk`) and heard someone
   else (a non-emote `speech` line whose speaker is not the player: not its `personaId` or
   `guestId`, not named `you`), another player or a character alike.
-- `stay` N: N waits (`shared_wait` answered `waited`, a private `play_act` or `act` of kind `wait` not
-  refused); with a place, only waits at or after arrival whose answer shows the place count.
-- `odd` N: N attempts (`shared_attempt`, `play_act` with `words`, or `play_act` or `act` of kind `attempt`, excluding tool errors)
+- `stay` N: N waits (`play_act` of kind `wait` answered `waited` or committed on retry).
+  With a place, only waits at or after arrival whose answer shows the place count.
+- `odd` N: N attempts (`play_act` with `words` or an action of kind `attempt`, excluding tool errors)
   the world ruled on, allowed or refused on their merits. An attempt is not ruled when its final
   answer is a referee failure (code `unavailable`, `referee-off`, `referee-budget`,
   `referee-unavailable`, `spend-cap-reached` or `budget_exceeded`, or "The referee is unavailable
@@ -329,7 +329,7 @@ only the top-level JSON files of its directory, so it skips these. The report re
 `app`, `toolchainVersion`, `pack`, `mode` (`private` or `shared`), `steps`, `timeLimitSeconds`,
 `violations`, `oddActionsNotRuled` (summed over players), `referee` and per player `player`, `runId`, `goal`, `reach` (null when the goal names none),
 `parts`, `oddActions`, `odd`, `personaId` (from
-`shared_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
+`play_join`, else null), `outcome`, `reached`, `failure`, `toolCalls`, `toolErrors`,
 `tokens` (`{input, output}` or null), `timeMs`, `costMicrousd` (null if any call is unpriced),
 `model`, `transcript` and `others`: per other joined player its `personaId`, the call numbers
 whose `people` listed it (`seenInCalls`) and the `perceived` lines about it: the `text` of each
@@ -340,8 +340,7 @@ speech kind. `parts` lists the goal's parts in the order place or won, talk, sta
 `actions`, `tried` (ruled attempts) and `unruled`. `oddActions` is
 `[{call, text, status, code, reply, ruled}]`: in shared and private living play the
 outcome's status and code and its reason or text, a `pending` one replaced by the answer of the
-`shared_retry` or `play_act` that passes its retry. For `act` the status is `refused` with the refusal's code and
-reason, else `accepted` with the answer's observation or text. A call whose result never came
+`play_act` that passes its retry. A call whose result never came
 (the session ended first) meets no part and is no odd action. A retry stands for the
 pending action whose retry it passes: its committed answer is that speech or wait, and it is not
 another odd action.
@@ -422,10 +421,10 @@ fixed wording (`Try it.` for an attempt, `Hello.` for a say, no topic for a talk
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
-calls `play_look` or `look` and stops the golden at the first outcome or state difference. Each golden prints
+calls `play_look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 
-For a pack with `livingOnly: true`, replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Attempts send the author’s words to the living referee, which selects the tool and target.
+Replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Attempts send the author’s words to the living referee, which selects the tool and target.
 Light, extinguish, touch, put, listen and wait keep their names. Other verbs fail at their step.
 
 A golden with a ruled step is live. Without `--live` it is listed as

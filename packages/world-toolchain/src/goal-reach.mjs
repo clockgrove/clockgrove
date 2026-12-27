@@ -129,7 +129,7 @@ export function goalProgress(parts, given) {
   };
   /** @param {Call} call */
   const status = (call) => call.answer?.outcome?.status;
-  // A shared action the world left pending is settled by the shared_retry that passes its retry:
+  // A shared action the world left pending is settled by the play_act that passes its retry:
   // that retry stands for the action itself. A call whose result never came is no answer.
   /** @type {Map<string, Call>} */
   const pending = new Map();
@@ -137,8 +137,7 @@ export function goalProgress(parts, given) {
   const origins = [];
   const calls = given.map((call) => {
     const origin =
-      (call.name === "shared_retry" || call.name === "play_act") &&
-      typeof call.input?.retry === "string"
+      call.name === "play_act" && typeof call.input?.retry === "string"
         ? pending.get(call.input.retry)
         : undefined;
     const retry = call.answer?.outcome?.retry;
@@ -156,15 +155,12 @@ export function goalProgress(parts, given) {
       : { ...call, error };
   });
   /** @param {Call} call */
-  const refused = (call) =>
-    call.answer?.refusal !== undefined || call.answer?.answer?.refusal !== undefined;
-  /** @param {Call} call */
   const kind = (call) =>
     typeof call.input?.words === "string" ? "attempt" : call.input?.action?.kind;
   const self = new Set();
   for (const call of calls) {
     if (
-      (call.name === "shared_join" || call.name === "play_start") &&
+      (call.name === "play_join" || call.name === "play_start") &&
       typeof call.answer?.personaId === "string"
     )
       self.add(call.answer.personaId);
@@ -175,12 +171,9 @@ export function goalProgress(parts, given) {
   /** @param {Call} call */
   const spoke = (call) =>
     !call.error &&
-    ((call.name === "play_act" &&
-      ["say", "talk", "whisper"].includes(kind(call)) &&
-      status(call) === "committed") ||
-      ((call.name === "shared_say" || call.name === "shared_whisper") &&
-        status(call) === "committed") ||
-      (call.name === "act" && (kind(call) === "say" || kind(call) === "talk") && !refused(call)));
+    call.name === "play_act" &&
+    ["say", "talk", "whisper"].includes(kind(call)) &&
+    status(call) === "committed";
   /** @param {Call} call */
   const heard = (call) => {
     let found = false;
@@ -240,10 +233,9 @@ export function goalProgress(parts, given) {
     calls.forEach((call, i) => {
       const waited =
         !call.error &&
-        ((call.name === "shared_wait" &&
-          status(call) === (call.retried ? "committed" : "waited")) ||
-          (call.name === "play_act" && kind(call) === "wait" && status(call) === "waited") ||
-          (call.name === "act" && kind(call) === "wait" && !refused(call)));
+        call.name === "play_act" &&
+        kind(call) === "wait" &&
+        status(call) === (call.retried ? "committed" : "waited");
       if (!waited) return;
       if (
         reach &&
@@ -260,26 +252,14 @@ export function goalProgress(parts, given) {
     const actions = parts.odd;
     // An attempt counts once the world rules on it, allowing or refusing it on its merits.
     /** @param {Call} call */
-    const unruledAnswer = (call) =>
-      notRuled(
-        call.name === "act"
-          ? (call.answer?.refusal ?? call.answer?.answer?.refusal)
-          : call.answer?.outcome,
-      );
+    const unruledAnswer = (call) => notRuled(call.answer?.outcome);
     let tried = 0;
     let unruled = 0;
     let index = -1;
     const answered = new Set();
     const waiting = new Set();
     calls.forEach((call, i) => {
-      if (
-        call.error ||
-        !(
-          call.name === "shared_attempt" ||
-          ((call.name === "act" || call.name === "play_act") && kind(call) === "attempt")
-        )
-      )
-        return;
+      if (call.error || call.name !== "play_act" || kind(call) !== "attempt") return;
       const attempt = origins[i] ?? given[i];
       if (answered.has(attempt)) return;
       if (status(call) === "pending") {
