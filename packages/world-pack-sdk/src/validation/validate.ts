@@ -1426,6 +1426,12 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  if (visitorPolicy?.residentRounds && clockPolicy.time !== "play")
+    fail(
+      "INVALID_POLICY",
+      visitorPolicyLoc + ".residentRounds",
+      "resident rounds require time to move with play",
+    );
   const games = visitorPolicy?.games;
   const legacy = visitorPolicy?.game;
   if (
@@ -1832,6 +1838,9 @@ export async function validateWorldPackSource(
     behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
   );
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
+  const rounds = new Map(
+    visitorPolicy?.residentRounds?.map((round, i) => [round.actorId, { round, i }]),
+  );
   for (const item of actorDefinitions) {
     const resolved = probe(
       item.located.loc,
@@ -1840,6 +1849,15 @@ export async function validateWorldPackSource(
       item.traitRefs,
       item.overrides,
     );
+    const assigned = rounds.get(item.located.entry.id);
+    if (assigned) {
+      const at = `${visitorPolicyLoc}.residentRounds[${assigned.i}]`;
+      const components = resolved.state.components;
+      if (!components["clockgrove.needs"] && !components["clockgrove.conversation-mode"])
+        fail("INVALID_POLICY", at + ".actorId", "expected a character with needs or conversation");
+      if (item.placement?.space.id !== assigned.round.startSpaceId)
+        fail("INVALID_POLICY", at + ".startSpaceId", "expected the resident's initial space");
+    }
     if (
       inputs.has(item.located.entry.id) &&
       !resourceSchema.safeParse(resolved.state.components["clockgrove.resource"]?.state).success
