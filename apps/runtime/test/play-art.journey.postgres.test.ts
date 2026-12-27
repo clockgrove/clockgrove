@@ -54,11 +54,14 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const ada = await tool("play_join", { name: "Ada" });
       const { token } = ada;
       const content = () => (JSON.parse(answers.at(-1)!) as Body).content.slice(1);
-      const image = { type: "image", mimeType: "image/png", data: fixture.painting.media.base64 };
+      const image = { type: "image", mimeType: "image/png", data: expect.any(String) };
       const painting = { token, turnMedia: "painting", presents: "pictures" };
       await tool("play_look", painting);
       expect(content()[0].text).toContain("Painting: Made by AI.");
       expect(last.carried).toEqual(image);
+      expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
+        true,
+      );
       expect(last.caching).toContain("no-store");
       const bo = await tool("play_join", { name: "Bo" });
       for (const text of captions)
@@ -69,7 +72,11 @@ it("paints the visitor's look and only their recent perceptions through the budg
         "Private comic strip: Made by AI. A comic strip of 6 panels. 1. One. 2. Two. 3. Three. 4. Four. 5. Five. 6. Six.",
       );
       expect(last.carried).toEqual(image);
+      expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
+        true,
+      );
 
+      const delivered = last.carried;
       const scope = { version: 1, ...live.scope };
       const request = {
         scope,
@@ -81,7 +88,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const direct = async (who: string) =>
         (await (await post("/v1/runtime/visitors/turn", request, who)).json()) as Body;
       const made = art.calls.length;
-      expect((await direct(token)).content[1]).toEqual(image);
+      expect((await direct(token)).content[1]).toEqual(delivered);
       expect(art.calls.length).toBe(made);
       const other = await direct(bo.token);
       expect(other.content).toEqual([
