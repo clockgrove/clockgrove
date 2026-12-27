@@ -12,9 +12,11 @@ it("releases known names without a model and keeps discoveries personal", async 
     modelsOff: true,
     time: "play",
     policy: (policy) => ({
-      entities: policy.entities.map((item) =>
-        item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
-      ),
+      entities: policy.entities.map((item) => {
+        if (item.id === "beacon.axe-01") return { ...item, discoverBy: "touch" };
+        if (item.id === "beacon.master") return { ...item, name: "Bettany Crake", discoverBy: "listen" };
+        return item;
+      }),
       games: [
         {
           id: "tools",
@@ -32,11 +34,22 @@ it("releases known names without a model and keeps discoveries personal", async 
               result: "neither",
             },
           ],
+          score: {
+            name: "Tools",
+            points: [{ id: "hammer", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } }],
+          },
           hints: [
+            {
+              point: "hammer",
             {
               nudge: "Look at the Hammer.",
               pointer: "Pick up the AXE!",
               answer: "Use beacon.axe-01.",
+            },
+            {
+              nudge: "Use beacon.hammer.",
+              pointer: "Ask Bettany for the key.",
+              answer: "Take the axes.",
             },
           ],
           hintFallback: "Look again.",
@@ -70,4 +83,7 @@ it("releases known names without a model and keeps discoveries personal", async 
   expect(await ada.ask("pointer")).toBe("Pick up the AXE!");
   expect(await ada.ask("answer")).toBe("Look again.");
   expect(await bo.ask("pointer")).toBe("Look again.");
+  await bo.act({ kind: "pickup", objectId: "beacon.hammer" });
+  const replies = [await bo.ask("nudge"), await bo.ask("pointer"), await bo.ask("answer")];
+  expect(replies).toEqual(["Use beacon.hammer.", "Look again.", "Look again."]);
 });
