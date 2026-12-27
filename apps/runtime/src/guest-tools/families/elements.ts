@@ -6,6 +6,7 @@ declare module "../family.js" {
     elements: true;
   }
   interface GuestLook {
+    readonly self?: unknown;
     readonly elements?: readonly unknown[];
   }
 }
@@ -13,6 +14,7 @@ export const elementsGuestFamily: GuestFamily<"elements"> = {
   id: "elements",
   look: {
     fields: {
+      self: { order: 37, value: (seen) => seen.self },
       elements: {
         order: 36,
         value: ({ elements }) =>

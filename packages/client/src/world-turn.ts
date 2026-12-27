@@ -2,6 +2,7 @@
 // them: their look after the turn, and what they perceived since the one before.
 import {
   ContractDecodeError,
+  integer,
   record,
   type ScenePerception,
   string,
@@ -11,6 +12,7 @@ import {
   decodeHeardSound,
   decodeMixDistance,
   decodePerformed,
+  decodePrivateGameLight,
   decodePrivateGamePerson,
 } from "./private-games.js";
 import {
@@ -42,15 +44,36 @@ function lenient<R extends Fields, O extends Fields = Record<never, never>>(
   );
 }
 
+function flag(value: unknown, path: string) {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
+  return value;
+}
 const look = lenient(
   {
     spaceId: string,
     name: string,
     description: string,
     exits: list(lenient({ name: string }, { to: string, destination: string })),
-    entities: list(lenient({ id: string, name: string, description: string })),
+    entities: list(
+      lenient(
+        { id: string, name: string, description: string },
+        { lit: flag, container: lenient({ id: string, name: string }) },
+      ),
+    ),
   },
   {
+    light: decodePrivateGameLight,
+    /** Public handles of visible flames, including lights in hand. */
+    burning: list(string),
+    load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
+    self: lenient({ wetness: integer, warm: flag, cold: flag }),
+    elements: list(
+      lenient({
+        id: string,
+        heat: choice("frozen", "cold", "warm", "hot", "burning", "charred"),
+        wetness: choice("dry", "damp", "soaked"),
+      }),
+    ),
     /** The handles of what the visitor carries. */
     inventory: list(string),
     /** Only a shared guest's look names who is here. */

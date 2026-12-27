@@ -7,6 +7,8 @@ declare module "../family.js" {
     sensing: true;
   }
   interface GuestLook {
+    readonly light?: unknown;
+    readonly burning?: unknown;
     readonly place: {
       readonly id: unknown;
       readonly name: unknown;
@@ -54,6 +56,8 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       });
     },
     fields: {
+      burning: { order: 12, value: (seen) => seen.burning },
+      light: { order: 11, value: (seen) => seen.light },
       place: {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
@@ -66,7 +70,13 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       things: {
         order: 30,
         value: (seen) =>
-          list(seen.entities).map(({ id, name, description }) => ({ id, name, description })),
+          list(seen.entities).map(({ id, name, description, container, lit }) => ({
+            id,
+            name,
+            description,
+            container,
+            lit,
+          })),
       },
       people: {
         order: 60,
