@@ -25,3 +25,22 @@ Diagnostic lines use a 1,024-character preview with a truncation marker. Publica
 and split into bodies of at most 60,000 UTF-8 bytes (a conservative margin below GitHub's
 65,536-character limit). Every failing file and test remains represented; overflow follows as
 comments on the same issue.
+
+## Repair Objectives on main
+
+Runtime, Tier 1 and full Qualification report jobs share a GitHub Actions concurrency group.
+Each reads its open red label before publishing. The first failure creates a P0 Bug with
+the Objective, local route, Claude builder and Codex reviewer labels in one request.
+Configure `RED_ALERT_TOKEN` before enabling these jobs. Use a fine-grained token owned by a
+maintainer with push access, limited to this repository and Issues read/write. Pendulum checks
+the author's access. Only creation uses that token. The job token publishes later evidence
+as comments so the Objective text stays fixed.
+
+Qualification's timing artifacts carry failed assertion names alongside file durations.
+A matching path and full Vitest name in another open Objective's evidence shares its work.
+Hidden digests preserve exact names across Markdown escaping and overflow comments.
+File errors match only the same file error. Missing results establish no match.
+
+A passing level removes its red label from shared work or closes the last alert.
+Only an open `qualification-red` holds merges. A closed issue is outside the local
+dispatcher's open Objective queue.

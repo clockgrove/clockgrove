@@ -30,10 +30,18 @@ export default class TestTimingReporter {
     this.save();
   }
   record(module) {
+    // Match Vitest's JSON reporter, which joins suite names with spaces.
+    const failedTests = Array.from(module.children.allTests("failed"), (test) => {
+      const names = [test.name];
+      for (let parent = test.parent; parent.type === "suite"; parent = parent.parent)
+        names.unshift(parent.name);
+      return names.join(" ");
+    });
     this.projectFiles(module.project).set(module.moduleId, {
       file: path.relative(root, module.moduleId).replaceAll("\\", "/"),
       seconds: module.diagnostic().duration / 1000,
       result: module.state(),
+      ...(failedTests.length && { failedTests }),
     });
   }
   onTestRunEnd(modules, errors, reason) {

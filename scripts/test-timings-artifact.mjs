@@ -24,6 +24,7 @@ export async function assembleTimings(directory) {
   const facts = await json(path.join(directory, "versions.json"));
   Object.assign(facts, await toolchainVersions());
   const files = new Map();
+  const failures = [];
   let complete = true;
   let errors = 0;
   const reports = (await readdir(directory)).filter((name) => /^run-.*\.json$/u.test(name)).sort();
@@ -32,7 +33,8 @@ export async function assembleTimings(directory) {
     const report = await json(path.join(directory, name));
     complete &&= report.complete;
     errors += report.errors;
-    for (const observation of report.files) {
+    for (const { failedTests, ...observation } of report.files) {
+      if (failedTests) failures.push({ file: observation.file, tests: failedTests });
       const prior = files.get(observation.file);
       files.set(
         observation.file,
@@ -53,6 +55,7 @@ export async function assembleTimings(directory) {
     ...facts,
     complete: complete && reports.length > 0,
     errors,
+    failures,
     files: [...files.values()].sort((a, b) => a.file.localeCompare(b.file)),
   };
   await put(path.join(directory, "timings.json"), artifact);

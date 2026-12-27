@@ -269,6 +269,12 @@ export default { plugins: testTimingPlugins(), test: { projects: ["failed", "pas
     expect(durations.map(({ result }) => result).sort()).toEqual(["failed", "passed"]);
     expect(durations.every(({ milliseconds }) => milliseconds > 0)).toBe(true);
     const artifact = JSON.parse(readFileSync(path.join(timings, "timings.json"), "utf8"));
+    expect(artifact.failures).toEqual([
+      {
+        file: path.relative(root, path.join(directory, "shared.fixture.mjs")),
+        tests: ["uses the project's outcome"],
+      },
+    ]);
     expect(artifact.files).toEqual([
       {
         file: path.relative(root, path.join(directory, "shared.fixture.mjs")),
