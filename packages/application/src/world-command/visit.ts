@@ -139,7 +139,12 @@ export function visitorPlace(
       if (choice.until !== undefined) place.personas.push(choice.personaId);
   for (const read of visitReads) read(context, place);
   const { receivers: _, referenced, ...seeds } = place;
-  return { ...seeds, named: [...named], referenced: [...referenced] };
+  return {
+    ...seeds,
+    fastenings: policy.fastenings,
+    named: [...named],
+    referenced: [...referenced],
+  };
 }
 
 function actingPlayer(request: JournalExecuteRequest) {

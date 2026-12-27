@@ -6,6 +6,7 @@ import {
   carriedAlong,
   createWorldState,
   type Elsewhere,
+  type Fastening,
   PRIVATE_STATE_FIELDS,
   physicalWorldState,
   reducePlaceEvent,
@@ -372,6 +373,8 @@ export interface StagedRows {
 /** What an act names, for the place it runs on: things, and whole spaces. */
 export interface PlaceSeeds {
   readonly [beforeDeadline]?: boolean;
+  /** Policy ties may exist even when the world has no material rules. */
+  readonly fastenings?: readonly Fastening[] | undefined;
   /** Things read with their whole space. */
   readonly things?: readonly string[];
   readonly spaces?: readonly string[];
@@ -1663,6 +1666,19 @@ export class LiveWorld implements LiveRows<WorldState> {
       for (const other of this.#indexes.keys("location", id)) want(other, true);
       for (const other of this.#indexes.keys("container", id)) want(other, true);
     }
+    // Check the opposite end without admitting its room or following unrelated chains.
+    const ends = new Set<string>();
+    const counterpart = (a: string, b: string) => {
+      if (things.has(a)) ends.add(b);
+      if (things.has(b)) ends.add(a);
+    };
+    if (seeds.fastenings) {
+      for (const { on, to } of seeds.fastenings)
+        if ("entityId" in on && to !== undefined) counterpart(on.entityId, to);
+    } else {
+      for (const { objectId, to } of elements?.ties ?? []) counterpart(objectId, to);
+    }
+    for (const id of ends) want(id);
     const ids = this.#thingsInOrder(things.keys(), seeds.sought === true);
     const state: Record<string, unknown> = { ...header.state };
     for (const collection of WORLD_ROW_COLLECTIONS) {

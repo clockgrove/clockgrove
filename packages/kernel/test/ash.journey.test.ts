@@ -281,6 +281,19 @@ it("releases the passage, barred thing and both ends of a lost tie", async () =>
       ),
     });
     expect(pick(broken, left).ok).toBe(true);
+    for (const source of [plain, broken]) {
+      const remote = LiveWorld.from(
+        createWorldState({
+          ...source,
+          entities: source.entities.map((e) =>
+            e.objectId === gone ? { ...e, spaceId: "yard" as SpaceId } : e,
+          ),
+        }),
+      );
+      const place = remote.place({ spaces: [spaceId], fastenings: policy.fastenings });
+      expect(pick(place.state, left).ok).toBe(source === broken);
+      place.release();
+    }
   }
 });
 

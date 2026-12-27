@@ -196,7 +196,10 @@ export function lookAsVisitorOnLiveWorld(
   holders: HolderLookup = new Map(),
   visitor?: VisitorObserver,
 ): Look {
-  const place = anchor === null ? undefined : live.place({ spaces: lookSpaces(policy, anchor) });
+  const place =
+    anchor === null
+      ? undefined
+      : live.place({ spaces: lookSpaces(policy, anchor), fastenings: policy.fastenings });
   if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
   try {
     return look(policy, anchor, place.state, [], holders, visitor);
