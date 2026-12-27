@@ -147,7 +147,14 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   const invited = await owner("play_join", { invitation, name: "Ray" });
   expect(invited).toMatchObject({ opening, look: { people: [{ name: "Amy" }] } });
   expect((await owner("play_recap", { token: invited.token })).opening).toBe(opening);
+  // Town owners retain their protected membership even when they also play.
   expect(await account("play_remove", { token, personId: invited.personaId })).toMatchObject({
+    error: "removal-refused",
+  });
+  const invite = await account("play_invite", { token });
+  const friend = (await call("play_join", { invitation: invite.invitation, name: "Sam" })).value;
+  expect(friend.opening).toBe(opening);
+  expect(await account("play_remove", { token, personId: friend.personaId })).toMatchObject({
     removed: true,
   });
 });
