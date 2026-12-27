@@ -72,8 +72,11 @@ export const option: GameOption = {
       fields: ["gameId", "quote"],
       decide(game, open, member, action, _evidence, perceived) {
         if (action.kind === "game-hint") {
+          // All levels refer to the same first unearned point in this snapshot.
+          let allowed: boolean | undefined;
+          const check = (point: string) => (allowed ??= perceived?.(point) ?? false);
           for (const level of GAME_HINT_LEVELS) {
-            const offer = currentHint(game, member, level, perceived);
+            const offer = currentHint(game, member, level, check);
             if (offer?.cost && offer.quote === action.quote)
               return {
                 ok: true,

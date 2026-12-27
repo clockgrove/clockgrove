@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 12
+// test-seconds: 14
 // test-claim: Unperceived goals withhold neutral words and prices, and an ambiguous winning act gives the author's fallback.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -82,16 +82,17 @@ it("requires personal discovery before help or payment and falls back for ambigu
   });
   const buy = { kind: "game-hint", gameId, quote: "hint 1 answer for 2" };
   await act(ada.token, buy, "refused");
+  await act(ada.token, { kind: "game-start", game: "fetch" });
+  const fetchId = (await call("play_games", { token: ada.token })).value.playing.find(
+    (g: { id: string }) => g.id !== gameId,
+  ).id;
+  expect((await ask(ada.token, fetchId, "pointer")).text).toBe("Pay attention to Hammer.");
   await act(ada.token, { kind: "touch" });
   expect((await ask(ada.token, gameId, "nudge")).text).toBe("Try both.");
   expect((await ask(bo.token, gameId, "nudge")).text).toBe("Think again.");
   expect(await ask(ada.token, gameId)).toMatchObject({ cost: 2, action: buy });
   await act(ada.token, buy);
   expect((await ask(ada.token, gameId)).text).toBe("Take both.");
-  await act(ada.token, { kind: "game-start", game: "fetch" });
-  const fetchId = (await call("play_games", { token: ada.token })).value.playing.find(
-    (g: { id: string }) => g.id !== gameId,
-  ).id;
   expect(await ask(ada.token, fetchId)).toEqual({
     gameId: fetchId,
     game: "Fetch",

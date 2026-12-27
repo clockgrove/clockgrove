@@ -1,7 +1,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { GameCondition, GameDeclaration, GamePlayer } from "@clockgrove/domain";
 import { visitorBodySenses } from "./body-senses.js";
-import type { VisitorObserver } from "./knowledge.js";
+import { discoveries, type VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
@@ -32,9 +32,7 @@ export function perceivedGoal(
     if (crossing.crossing !== "departs" && crossing.crossing !== "returns")
       places.add(crossing.spaceId);
   }
-  const known = new Set<string>();
-  for (const discovery of senses.discoveries)
-    if (discovery.personaId === personaId) known.add(discovery.objectId);
+  const known = new Set(discoveries(observer));
   const lit =
     visitorBodySenses(policy).includes("sight") &&
     !visitorDark(policy, anchor, current.state, senses);
@@ -48,14 +46,11 @@ export function perceivedGoal(
       known.add(id);
     }
   }
+  const items = [...known].map((id) => visitorItemById(policy, id));
   const hasTool = (target: string, use: string) =>
-    [...known].some(
-      (id) => id !== target && visitorItemById(policy, id)?.toolUses?.some((kind) => kind === use),
-    );
+    items.some((item) => item && item.id !== target && item.toolUses?.some((kind) => kind === use));
   const knowsSense = (sense: string) =>
-    sense === "listen" ||
-    sense === "touch" ||
-    [...known].some((id) => visitorItemById(policy, id)?.light);
+    sense === "listen" || sense === "touch" || items.some((item) => item?.light);
   function perceived(c: GameCondition): boolean {
     switch (c.is) {
       case "all":
