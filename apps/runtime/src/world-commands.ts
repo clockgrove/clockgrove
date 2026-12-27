@@ -2735,9 +2735,8 @@ export class PostgreSqlCommandOwner {
    * Local clock advance (issue 679): runs the due work and lazy settle the alarm would run to move
    * simulation time forward by `spanMs`, or up to the absolute `throughMs`, one transaction per step,
    * at most `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and
-   * never changes the policy. Request a single step to yield after each transaction and resume
-   * with the same absolute target. Otherwise the usual local bound applies. In either case,
-   * `complete` is false when the step bound stopped it short of the target.
+   * never changes the policy. When the time or step budget runs out, resume
+   * with the same absolute target until `complete` is true.
    * It moves this one space's partition only. `onStep` gets each committed step's results as it
    * commits, as the alarm's activation hands each step to the scene fanout.
    */
@@ -2746,12 +2745,11 @@ export class PostgreSqlCommandOwner {
     target: ClockAdvanceTarget,
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
-    chunk?: "single-step",
   ) {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner?.policy.time === "play")
       throw new AuthorizationRefusedError("time here moves only with what the player does");
-    return this.advanceTo(scope, target, ownerGeneration, onStep, undefined, chunk);
+    return this.advanceTo(scope, target, ownerGeneration, onStep);
   }
 
   /** `advanceBy` for the world's own work, which someone coming from another place brings to any clock. */
@@ -2762,15 +2760,15 @@ export class PostgreSqlCommandOwner {
     onStep?: (commands: readonly WorldCommandResult[]) => void,
     /** The undo line every step must still find the world on. */
     undoLine?: bigint,
-    chunk?: "single-step",
   ) {
+    const budget = newCatchUpBudget();
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
-    const stepLimit = chunk === "single-step" ? 1 : LOCAL_ADVANCE_MAX_COMMANDS;
-    for (let steps = 0; steps < stepLimit; steps++) {
+    while (!spent(budget, LOCAL_ADVANCE_MAX_COMMANDS)) {
+      const started = performance.now();
       const current: ClockOwnerState = owner;
       if (current.previewStopped) throw new BranchRefusedError("branch_stopped");
       const due =
@@ -2804,6 +2802,7 @@ export class PostgreSqlCommandOwner {
       const next = await this.reader.clockOwner(scope, ownerGeneration);
       if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
       owner = next;
+      budget.slowestMs = Math.max(budget.slowestMs, performance.now() - started);
       if (stop) break;
     }
     const complete = clockAdvanceComplete(owner, through);
@@ -4164,9 +4163,9 @@ const newCatchUpBudget = (staleBatches = 0): CatchUpBudget => ({
 });
 
 /** Counts a step about to start and tells whether the step count or latency budget is spent. */
-function spent(budget: CatchUpBudget): boolean {
+function spent(budget: CatchUpBudget, limit = OVERDUE_DEADLINE_LIMIT): boolean {
   const over =
-    budget.used >= OVERDUE_DEADLINE_LIMIT ||
+    budget.used >= limit ||
     (budget.used > 0 &&
       performance.now() - budget.startedAt - budget.uncountedMs + budget.slowestMs >
         CATCH_UP_BUDGET_MS);

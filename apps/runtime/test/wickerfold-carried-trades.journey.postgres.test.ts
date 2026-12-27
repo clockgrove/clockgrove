@@ -18,7 +18,7 @@ import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { visitor } from "./guest-shared-world.js";
-import { type Call, HOUR, serving } from "./wickerfold-world.js";
+import { advanceWickerfold, type Call, HOUR, serving } from "./wickerfold-world.js";
 
 it("lets Wickerfold guests without a plot trade what they carry, and tells both when an offer lapses", {
   timeout: 300_000,
@@ -71,17 +71,7 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
     };
 
     const before = await serve("provision", async (world, call) => {
-      const advance = async (throughMs: number) => {
-        const response = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await response.json()).toMatchObject({ complete: true });
-      };
+      const advance = advanceWickerfold(world);
       const post = async (route: string, fields: object) => {
         const response = await fetch(`${world.origin}${route}`, {
           method: "POST",

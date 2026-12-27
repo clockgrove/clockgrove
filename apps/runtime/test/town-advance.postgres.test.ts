@@ -27,7 +27,7 @@ it.each(cases)(
   async ({ size, load }) => {
     const quiet = load === "quiet";
     // Keep the original quiet curve. For simultaneous decisions, four full
-    // 16-input transactions per place require continuation across chunks.
+    // 16-input transactions per place can span multiple chunks.
     const places = quiet ? (size === 128 ? 2 : size === 1280 ? 8 : 64) : size / 64;
     const world = await placesWorld({ places, quietTown: true });
     const original = world.birth.state;
@@ -82,21 +82,26 @@ it.each(cases)(
           for (const offset of mode === "live" ? [day / 2n, day] : [quiet ? 2n * day : day]) {
             for (const scope of scopes) {
               const throughMs = start + offset;
+              let commands = 0;
               for (let step = 0; ; step++) {
                 // Four decision batches and at most one final clock settlement.
                 expect(step).toBeLessThan(5);
                 const before = performance.now();
-                const result = await owner.advanceBy(
-                  scope,
-                  { throughMs },
-                  undefined,
-                  undefined,
-                  quiet ? undefined : "single-step",
-                );
-                chunks.push(performance.now() - before);
+                let lastStart = before;
+                let lastCommit = before;
+                const result = await owner.advanceBy(scope, { throughMs }, undefined, () => {
+                  lastStart = lastCommit;
+                  lastCommit = performance.now();
+                });
+                const after = performance.now();
+                chunks.push(after - before);
+                const finalStep = lastCommit - lastStart;
+                expect(after - before).toBeLessThanOrEqual(CATCH_UP_BUDGET_MS + finalStep);
+                commands += result.commands.length;
                 if (quiet) expect(result.complete).toBe(true);
-                else expect(result.commands).toHaveLength(1);
+                expect(result.commands.length).toBeGreaterThan(0);
                 if (!result.complete) continue;
+                expect(commands).toBe(!quiet && (offset === day / 2n || mode === "sleep") ? 5 : 1);
                 expect(result.simulationTime).toBe(throughMs);
                 break;
               }
@@ -151,7 +156,7 @@ it.each(cases)(
           expect(byPlace).toEqual(
             Object.fromEntries(scopes.map(({ spaceId }) => [spaceId, perPlace.toSorted()])),
           );
-          expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
+          if (quiet) expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
           expect(events.length).toBeLessThanOrEqual(size * (quiet ? 1 : 3.1));
           const census = await sql(`SELECT json_object_agg(space_id, residents) FROM (
             SELECT space_id, count(*) AS residents FROM clockgrove.partition_state_rows

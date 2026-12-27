@@ -717,9 +717,10 @@ deployment.
 
 Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` at 128, 1,280 and
 12,800 residents. Live advances twice a day. Sleep settles a whole day. For simultaneous daily
-decisions, each place has 64 residents. Call `advanceBy` with `"single-step"` and repeat the
-same absolute target until complete. Each chunk commits one command (up to 16 inputs) within
-1,000 ms. The 250 ms gate controls starting another command. The first decision day targets
+decisions, each place has 64 residents. Repeat the same absolute target until complete.
+Every place advance runs its first step. It starts another only if elapsed time plus the
+slowest step so far fits in 1,000 ms, up to 32 steps. A call may overrun by one step.
+A place message waits for redelivery when catch-up stops short. The first decision day targets
 3.1 events per resident including needs, wellbeing and routine. Between rounds the target is
 one, measured across 2, 8 and 64 places. Rows report total and maximum call times in ms.
 

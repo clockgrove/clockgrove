@@ -818,10 +818,13 @@ it("replays and installs the same branch-addressed cut with inherited schedule l
       });
       expect(retried).toEqual(admitted);
       expect(retryKinds).toEqual(["branch"]);
-      const advanced = await branchOwner.advanceBy(
-        { ...liveScope, timelineId: scope.timelineId },
-        { throughMs: start + interval * 2n },
-      );
+      const advance = () =>
+        branchOwner.advanceBy(
+          { ...liveScope, timelineId: scope.timelineId },
+          { throughMs: start + interval * 2n },
+        );
+      let advanced = await advance();
+      while (!advanced.complete) advanced = await advance();
       expect(advanced.complete).toBe(true);
       const consumed = await readSchedule(inheritedKey);
       // A later branch command may replace the occurrence before completing it.

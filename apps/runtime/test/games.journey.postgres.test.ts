@@ -409,12 +409,17 @@ it.concurrent(
         await act(a, "plot-fill", draw),
       ]).toEqual(["committed", "committed", "committed"]);
       const advanced = { ...scope, throughMs: 3 * HOUR };
-      const moved = await post(
-        new URL(world.clock.advance).pathname,
-        advanced,
-        world.owner.credential,
-      );
-      expect(await moved.json()).toMatchObject({ complete: true });
+      for (;;) {
+        const moved = await post(
+          new URL(world.clock.advance).pathname,
+          advanced,
+          world.owner.credential,
+        );
+        const result = (await moved.json()) as { complete: boolean };
+        if (result.complete === false) continue;
+        expect(result).toMatchObject({ complete: true });
+        break;
+      }
       expect((await games(a)).ended[2]).toMatchObject({
         ending: "too-late",
         players: [{ id: a.personaId, result: "loss" }],
