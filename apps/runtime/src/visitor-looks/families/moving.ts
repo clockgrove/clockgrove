@@ -30,9 +30,7 @@ export const movingLookFamily: LookFamily<"moving"> = {
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
         const enterable = livingLook(look)
           .ways.filter(
-            ({ name }) =>
-              !watching &&
-              canOfferMove(policy, view.spaceId, name, walker, inventory),
+            ({ name }) => !watching && canOfferMove(policy, view.spaceId, name, walker, inventory),
           )
           .map(({ name }) => name);
         return { enterable };

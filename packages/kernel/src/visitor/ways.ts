@@ -144,12 +144,7 @@ export function decideVisitorAction(
 
 /** Conditions on a known passage, in the order the walker encounters them. */
 export function moveDenial(
-  {
-    policy,
-    state,
-    personaId,
-    senses,
-  }: Walker & { readonly policy: CarryingMap },
+  { policy, state, personaId, senses }: Walker & { readonly policy: CarryingMap },
   moved: Extract<VisitorTransition, { kind: "moved" }>,
   inventory: readonly string[],
 ) {
@@ -165,8 +160,17 @@ export function moveDenial(
 }
 
 /** A perceived passage may still require help, an opened barrier or a particular load. */
-export function canOfferMove(policy: CarryingMap, from: SpaceId, exit: string, walker: Walker, inventory: readonly string[]) {
-  const move = decideVisitorAction(policy, from, {kind: "move", exit}, walker);
-  return move.ok && move.transition?.kind === "moved" &&
-    !moveDenial({...walker, policy}, move.transition, inventory);
+export function canOfferMove(
+  policy: CarryingMap,
+  from: SpaceId,
+  exit: string,
+  walker: Walker,
+  inventory: readonly string[],
+) {
+  const move = decideVisitorAction(policy, from, { kind: "move", exit }, walker);
+  return (
+    move.ok &&
+    move.transition?.kind === "moved" &&
+    !moveDenial({ ...walker, policy }, move.transition, inventory)
+  );
 }
