@@ -2217,6 +2217,8 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     if (event.type !== VISITOR_TRANSITION) return event;
     const {
+      heardArrivals: _heardArrivals,
+      heardDepartures: _heardDepartures,
       arrivals: _arrivals,
       departures: _departures,
       from: _from,

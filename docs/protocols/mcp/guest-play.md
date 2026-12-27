@@ -10,9 +10,9 @@ and in a [game](../../../packages/domain/docs/games.md) in either.
 
 Add the connector `RUNTIME_ORIGIN/mcp` (no OAuth) in the chat app; in Claude, also on a phone, Settings →
 Connectors. No account is needed. [Hosted](../private-games/hosted.md) worlds and `pnpm dev:world` answer
-both protocol versions. The world's visitor policy must set
-[`sharedGuests: true`](../../../packages/world-pack-sdk/docs/visitors.md#guests-in-the-shared-space);
-otherwise every tool here answers `guests-not-shared`, and only the [older tools](older-tools.md) play.
+both protocol versions. The [visitor policy](../../../packages/world-pack-sdk/docs/visitors.md#guests-in-the-shared-space)
+controls town entry with `sharedGuests` and private worlds with `privateGuests`. A closed town
+can still offer `play_start`, invitations and passes for private worlds.
 
 [word-budget]: # (54)
 

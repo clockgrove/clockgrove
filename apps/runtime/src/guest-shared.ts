@@ -134,10 +134,14 @@ export async function guestJoin(
     body = JSON.parse((await readBody(MAX_BODY_BYTES)) ?? "");
   } catch {}
   const named = body as Record<string, unknown> | null | undefined;
+  const privateEntry = named?.privateEntry === true;
   if (
     typeof named !== "object" ||
     named === null ||
-    Object.keys(named).sort().join() !== SCOPE_KEYS.join() ||
+    Object.keys(named)
+      .filter((key) => !privateEntry || key !== "privateEntry")
+      .sort()
+      .join() !== SCOPE_KEYS.join() ||
     SCOPE_KEYS.some((key) => named[key] !== scope[key as keyof GuestScope])
   ) {
     note.outcome = "refused";
@@ -151,6 +155,7 @@ export async function guestJoin(
   let admitted: Awaited<ReturnType<NonNullable<IdentityLinkPort["admitGuest"]>>>;
   try {
     admitted = await links.admitGuest(token.issuer, token.subject, {
+      privateEntry,
       tenantId: scope.tenantId,
       worldId: scope.worldId,
       timelineId: scope.timelineId,

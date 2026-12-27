@@ -419,6 +419,9 @@ const askedOf = (state: WorldState, person: Holder, objectId: ObjectId, by: Hold
       lift.bearers.some((one) => sameHolder(one, by)),
   );
 
+/** A reply operand scoped to the asker and the invited player. */
+export const PENDING_LIFT = "pending-lift";
+
 /** Agreeing to a lift one was asked to join. */
 export function decideLiftAccept(
   policy: InstalledMap,
@@ -428,11 +431,17 @@ export function decideLiftAccept(
   by: Holder,
   /** Of the visitors who agreed before. */
   rolesOf: VisitorRoles,
+  reply?: typeof PENDING_LIFT,
 ) {
   const lift = askedOf(current.state, lifter.person, objectId, by);
   if (lift === undefined) return refuse("not-asked", "They are not asking you to lift that now.");
-  const denied = unable(policy, current, lifter, objectId);
-  return denied ?? agreeing(policy, current, lift, lifter, rolesOf);
+  // A named reply still requires discovery. An unnamed invitation guides the helper by touch.
+  const helper =
+    reply === PENDING_LIFT
+      ? { ...lifter, senses: knowing(lifter.person, lifter, objectId).senses }
+      : lifter;
+  const denied = unable(policy, current, helper, objectId);
+  return denied ?? agreeing(policy, current, lift, helper, rolesOf);
 }
 
 /** Saying no to a lift one was asked to join. */
