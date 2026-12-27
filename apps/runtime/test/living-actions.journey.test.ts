@@ -11,7 +11,7 @@ const {project,visitorOf,bind}=await import(new URL("../../../packages/world-too
 it("accounts for every field registered for play_act",()=>{
  expect(playedActs.has("game-hint")).toBe(true);
  const visitor=visitorOf({personaId:"self",look:{holding:{pieces:[{id:"card",name:"Ace"}]}},playing:[{id:"initial",game:{id:"race"}}]});
- visitor.here=new Set();
+
  for(const [kind,{properties}] of playedActs){
   for(const field of Object.keys(properties)){
    if(["token","ticket"].includes(field))continue;
@@ -48,6 +48,7 @@ it("names unsafe steps, keeps built exits separate and seats a last observer",()
  const steps=save(build("left"),build("right"),{kind:"go",exit:"left"},{kind:"go",exit:"home"},{kind:"go",exit:"right"});
  expect(steps[0].action.exit).not.toBe(steps[1].action.exit);
  expect(steps[2].action.exit).toBe(steps[0].action.exit);
+ expect(steps[3].action.exit).toBe(steps[0].action.returnExit);
  expect(steps[4]).toMatchObject({afterJoin:2,observer:2,action:{exit:steps[1].action.exit}});
  expect(JSON.stringify(steps)).not.toMatch(/Private|Mine|left|right|home/u);
 });

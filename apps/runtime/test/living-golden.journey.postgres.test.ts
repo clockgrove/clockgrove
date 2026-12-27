@@ -1,13 +1,18 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 57
 // test-claim: Real multiplayer wins survive a trade, vote, paid hint, undo and change of place.
 // test-reason: Four private games run through guest MCP on a Worker with PostgreSQL.
+import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {expect,it} from "vitest";
 import {guestWorlds} from "./guest-shared-world.js";
 
-const {goldenSteps,play}=await import(new URL("../../../packages/world-toolchain/src/golden.mjs",import.meta.url).href);
+const {saveGolden,play}=await import(new URL("../../../packages/world-toolchain/src/golden.mjs",import.meta.url).href);
 
 it("saves and replays a market win and a travelling friend's win",async({onTestFinished})=>{
+ const directory=await mkdtemp(join(tmpdir(),"living-wins-"));
+ onTestFinished(()=>rm(directory,{recursive:true,force:true}));
  const start=await guestWorlds(onTestFinished);
  const pointer="Take a closer look.";
  const {call,client}=await start("wins",true,undefined,{
@@ -83,10 +88,13 @@ it("saves and replays a market win and a travelling friend's win",async({onTestF
  const score=game==="market"?1:2;
  const won={result:"win",you:true,score};
  expect((await run(1,"play_games")).ended[0].players).toContainEqual(expect.objectContaining(won));
- const saved=JSON.stringify(goldenSteps({calls,won:true}));
+ const record=join(directory,game+".json");
+ await writeFile(record,JSON.stringify({calls,won:true,model:"private-model",cost:42}));
+ expect(await saveGolden(["--pack",directory,"--record",record])).toBe(0);
+ const saved=await readFile(join(directory,"playtest-goldens",game+".json"),"utf8");
  expect(saved).not.toMatch(/Private |visitor-offer-|proposal-|game-1|token|model|cost| for 1/u);
- const steps=JSON.parse(saved);
- expect(steps).toHaveLength(calls.filter((c)=>"name" in c && ["play_undo","play_leave","play_act"].includes(String(c.name))).length);
+ const {steps}=JSON.parse(saved);
+ expect(steps).toHaveLength(calls.filter(c=>["play_undo","play_leave","play_act"].includes(c.name)).length);
  expect(steps.at(-1).state.score).toBe(score);
  const result=await play(client,steps);
  expect(result.failure).toBeUndefined();

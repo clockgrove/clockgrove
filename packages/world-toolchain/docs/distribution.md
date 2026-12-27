@@ -523,7 +523,7 @@ moves as `go`, pickups, drops and deposits as `carry`, and other acts directly t
 `play_act`. Retries and confirmations use fresh receipts. Only recorded scores are checked
 through `play_games`.
 
-A golden with a ruled step is live. Without `--live` it is listed as
+A golden with a ruled step or a paid hint is live. Hints need the live world to screen their text before quoting a price. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.
 `--live --repeats N` plays the others first, still in a world with the referee off, then each
 live golden N times in a second world. Only that world gets the author's

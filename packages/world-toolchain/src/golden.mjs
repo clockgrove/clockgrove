@@ -36,7 +36,7 @@ const WORDS = {
 /** @type {Record<string, string>} */
 const PLACEHOLDER = {
   words:"Try it.",
-  order:"Hello.",
+
   attempt: "Try it.",
   say: "Hello.",
   talk: "Hello.",
@@ -172,13 +172,21 @@ export function goldenSteps(record) {
   return steps;
 }
 
+/** @param {Step} step */
+function fieldOf(step) {
+  if ("player" in step) {
+    if (step.action.kind==="talk") return "text";
+    if (step.action.kind==="order" && !("wording" in step)) return undefined;
+  }
+  return WORDS[step.action.kind];
+}
+
 /**
  * Puts the author's wording, `STEP=TEXT`, into the steps whose action had the agent's words.
  * @param {Step[]} steps @param {string[]} wordings @returns {string|undefined} what is wrong
  */
 function word(steps, wordings) {
-  const fieldOf = (/** @type {Step} */ step) =>
-    "player" in step && step.action.kind === "talk" ? "text" : WORDS[step.action.kind];
+
   for (const wording of wordings) {
     const match = /^([1-9]\d*)=([\s\S]+)$/u.exec(wording);
     const step = match && steps[Number(match[1]) - 1];
@@ -241,7 +249,7 @@ export async function saveGolden(args) {
     return 1;
   }
   for (const [index,step] of steps.entries()) {
-    const field = step.action.kind==="talk" && "player" in step ? "text":WORDS[step.action.kind];
+    const field = fieldOf(step);
     if ("player" in step && field && !step.action[field])
       console.warn(`Step ${index+1} (${step.action.kind}) uses substitute wording. Supply --wording ${index+1}=TEXT to replace it.`);
   }
@@ -453,6 +461,7 @@ export async function play(client, steps, route) {
         await delay(250);
         look=await inspect();
       }
+      if (!look.value?.look?.place) return fail(index,"did not arrive in the next place");
       visitor.crossing=false;
     }
     if (look.error) return fail(index, look.error);
@@ -473,12 +482,12 @@ export async function play(client, steps, route) {
       } catch (error) {
         return fail(index, error.message);
       }
-      if (action.kind==="order") action.words ??= PLACEHOLDER.order;
+      if (action.kind==="order" && step.wording) action.words ??= "Hello.";
       else if (PLACEHOLDER[action.kind]) action.text ??= PLACEHOLDER[action.kind];
       if (action.kind==="game-hint") {
         const fresh = await tool(client,"play_hint",{token,gameId:action.gameId,level:action.quote?.level ?? action.level});
         const purchase = fresh.value?.hint?.action;
-        if (!purchase || purchase.gameId !== action.gameId) return fail(index,fresh.error ?? "missing hint quote");
+        if (purchase?.kind!=="game-hint" || purchase.gameId !== action.gameId) return fail(index,fresh.error ?? "missing hint quote");
         action=purchase;
       }
     } else {
@@ -614,14 +623,14 @@ export async function replayGoldens(args) {
             (!Number.isSafeInteger(step.player) ||
               step.player < 1 ||
               !Number.isSafeInteger(step.seated) ||
-              step.seated < step.player)),
+              step.seated < step.player || (step.afterJoin !== undefined && (!Number.isSafeInteger(step.afterJoin) || step.afterJoin < step.seated)))),
       )
     ) {
       console.error(`Could not read the playtest golden ${path}.`);
       return 1;
     }
     const name = file.slice(0, -".json".length);
-    all.push({ name, steps, live: steps.some((/** @type {Step} */ step) => step.ruled) });
+    all.push({ name, steps, live: steps.some((/** @type {Step} */ step) => step.ruled || step.action.kind==="game-hint") });
   }
   if (all.length === 0) {
     console.error(`No playtest goldens in ${goldens(pack)}.`);

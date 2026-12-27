@@ -161,10 +161,7 @@ export async function playClaude({
       }
       if (call.name === "play_start" && typeof call.answer?.invitation === "string")
         credentials.add(call.answer.invitation);
-      if (
-        (call.name === "play_join" || call.name === "play_start") &&
-        typeof call.answer?.token === "string"
-      )
+      if (typeof call.answer?.token === "string")
         credentials.add(call.answer.token);
       if (call.error) toolErrors++;
       if (call.name === "play_act") actions++;
