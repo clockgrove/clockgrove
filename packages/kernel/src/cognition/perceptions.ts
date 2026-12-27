@@ -479,9 +479,15 @@ export function fullerObservations<P extends RecordedPerception, E extends Recor
  * resolved against `state`, the state after the event. `done` is the deeds the event did, if any,
  * and `before` the state a kernel event met. Internal to the cognition folds.
  */
-export function perceiveWorldEvent(...args: Parameters<typeof eventObservations>) {
-  const [state, source, policy, , , before] = args;
-  const observed = eventObservations(...args);
+export function perceiveWorldEvent(
+  state: WorldState,
+  source: PerceptionSourceEvent | UseSource,
+  policy: WorldPerceptionPolicy,
+  declared: ReadonlySet<string>,
+  done: readonly DoneDeed[] = [],
+  before?: WorldState,
+) {
+  const observed = eventObservations(state, source, policy, declared, done, before);
   if (before && before.waySupport !== state.waySupport && "kernelEvent" in source)
     addWayNotices(
       before,
