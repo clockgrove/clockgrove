@@ -35,6 +35,15 @@ function text(row: Row, key: string): string {
  * the two differ.
  */
 // Qualify the stored numeric columns: SELECT's text aliases otherwise sort lexically.
+/** The next standing job, alongside the partition's processes and schedules. Visitor
+ * rows are canonical nodes, with each object represented as ordered name/value pairs. */
+export const STANDING_DUE = `(SELECT min((due->>1)::bigint)
+ FROM clockgrove.partition_state_rows AS body
+ CROSS JOIN LATERAL jsonb_path_query(body.value,
+   'strict $[1][*] ? (@[0] == "standing")[1][1][*] ? (@[0] == "due")[1]') AS due
+ WHERE body.tenant_id = state.tenant_id AND body.timeline_id = state.timeline_id
+ AND body.partition_id = state.partition_id AND body.collection = 'visitor')`;
+
 export const DUE_ORDER = "schedule.due_at, schedule.priority, schedule.tie_break_key";
 
 const SCHEDULE_COLUMNS = `schedule_id, idempotency_key, owner_partition_id, due_at::text AS due_at,
@@ -183,7 +192,7 @@ export class PostgreSqlDueWorkReader implements DueWorkReader {
       const result = await this.client.query(
         `SELECT state.revision::text AS revision, state.simulation_time::text AS simulation_time,
                 state.continuation, state.continuation_hash, state.continuation_command_id,
-                least(state.next_process_due_at, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
+                least(state.next_process_due_at, ${STANDING_DUE}, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
                   WHERE schedule.tenant_id = state.tenant_id
                     AND schedule.timeline_id = state.timeline_id
                     AND schedule.partition_id = state.partition_id

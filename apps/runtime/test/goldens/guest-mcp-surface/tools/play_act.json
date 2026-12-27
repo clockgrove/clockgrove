@@ -664,6 +664,37 @@
                     "properties": {
                       "kind": {
                         "type": "string",
+                        "const": "work"
+                      },
+                      "type": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "payload": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "until": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,18})$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "type",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
                         "const": "wait"
                       },
                       "perception": {
@@ -719,7 +750,7 @@
               "instruction"
             ],
             "additionalProperties": false,
-            "description": "Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped."
+            "description": "Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. For pack work use kind work, type (such as visitor.commons) and its ordinary payload without schemaVersion, including the object. Optionally stop after count completions or at until (absolute simulation milliseconds). Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped."
           },
           {
             "type": "object",

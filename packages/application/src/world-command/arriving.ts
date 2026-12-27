@@ -180,6 +180,7 @@ function continued(
   by: string,
 ) {
   const { cause, instruction, leader } = standing;
+  if (instruction.kind === "work") return {cause, ended:"You left the place where you were working.", by};
   if (instruction.kind === "until") {
     const response = standingResponse(instruction, {
       time,

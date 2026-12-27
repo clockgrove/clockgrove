@@ -1996,6 +1996,8 @@ function clockStateOf(
     gameDeadline: gameDeadline(live.head.games),
     nextDueAt: leastDue([
       processDeadline(live.head),
+      ...(live.visitors.instructed?.() ? live.visitors.all().flatMap(({standing}) =>
+        standing && "instruction" in standing && standing.due ? [BigInt(standing.due)] : []) : []),
       ...locked.schedules.map((schedule) => BigInt(schedule.dueAt)),
     ]),
   };

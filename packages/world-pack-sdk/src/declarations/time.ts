@@ -6,7 +6,7 @@ import { exact, isRecord, text } from "../validation/shape.js";
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     time: {
-      policy: "actLengths" | "rousing" | "steppedOutBody";
+      policy: "workActs" | "actLengths" | "rousing" | "steppedOutBody";
     };
   }
 }
@@ -17,6 +17,7 @@ declare module "../visitor-policy.js" {
      * the engine's own lengths; 0 takes no time. Talk, orders, sounds, showing, passing a piece held
      * unseen, looking closely and taking an act back never take any.
      */
+    readonly workActs?: readonly string[];
     readonly actLengths?: Readonly<Record<string, number>>;
     /** How a body behaves while its player steps out. Defaults to live. */
     readonly steppedOutBody?: "live" | "out" | "follow";
@@ -82,6 +83,9 @@ function rousing(value: unknown, path: string): readonly RousingEvent[] {
 export const timeDeclaration: VisitorDeclaration<"time"> = {
   id: "time",
   policy: {
+    workActs: { order: 55, read(value,path) {
+      return list(value,path).map((kind,index)=>text(kind, `${path}[${index}]`, "INVALID_POLICY"));
+    }},
     actLengths: { order: 52, read: actLengths },
     steppedOutBody: {
       order: 53,

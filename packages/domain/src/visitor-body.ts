@@ -76,6 +76,9 @@ export interface VisitorBody extends VisitorIdentity {
 
 const id = z.string().min(1);
 
+const standingTime = z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
+  .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString());
+
 export const standingInstruction = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("lift"),
@@ -86,17 +89,21 @@ export const standingInstruction = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("task"), task: z.enum(["listen", "touch"]) }),
   z.strictObject({
     kind: z.literal("until"),
-    time: z
-      .string()
-      .regex(/^(0|[1-9][0-9]{0,18})$/)
-      .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString()),
+    time: standingTime,
+  }),
+  z.strictObject({
+    kind: z.literal("work"),
+    type: z.string().regex(/^visitor\.[a-z-]+$/),
+    payload: z.record(z.string(), z.json()),
+    count: z.number().int().positive().optional(),
+    until: standingTime.optional(),
   }),
   z.strictObject({ kind: z.literal("wait"), perception: z.enum(["arrival", "sound"]) }),
   z.strictObject({ kind: z.literal("stop") }),
 ]);
 export type StandingInstruction = z.infer<typeof standingInstruction>;
 export const standingAct = z.union([
-  z.strictObject({ cause: id, instruction: standingInstruction, leader: id.optional() }),
+  z.strictObject({ cause: id, instruction: standingInstruction, due: standingTime.optional(), leader: id.optional() }),
   z.strictObject({ cause: id, ended: id, by: id }),
 ]);
 export type StandingAct = z.infer<typeof standingAct>;
