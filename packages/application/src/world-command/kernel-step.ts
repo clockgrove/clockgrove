@@ -89,6 +89,7 @@ import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { settlePlayerClock } from "./player-clock.js";
+import { perceptionNames } from "./reads/perception.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
@@ -454,6 +455,19 @@ export function runKernel(
     );
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
+  // Without standing sounds the command has no listener roster or locked sense list.
+  const placed =
+    command.type === "containment.put"
+      ? thingsOf(basis)((command.payload as { objectId: string }).objectId)
+      : undefined;
+  const beforePlacement =
+    placed?.burning && perception?.policy.actors.length
+      ? readPlace({
+          things: [placed.objectId],
+          referenced: [...perceptionNames(perception.policy)],
+          personas: authorityDecision.inputs.personaId ? [authorityDecision.inputs.personaId] : [],
+        })
+      : undefined;
   const possessions = locked.holdings?.possessions ?? [];
   const facts = firing?.facts ?? resident?.map?.facts;
   const map = placementPolicy && {
@@ -708,11 +722,6 @@ export function runKernel(
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
-  // Without standing sounds the command has no listener roster or locked sense list.
-  const placed =
-    command.type === "containment.put"
-      ? thingsOf(basis)((command.payload as { objectId: string }).objectId)
-      : undefined;
   const sensory =
     placementPolicy &&
     (placementPolicy.standingSounds?.length || placed?.burning) &&
@@ -721,7 +730,7 @@ export function runKernel(
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
-          beforePlacement: () => basis.state(),
+          ...(beforePlacement && { beforePlacement }),
           senses:
             locked.visitorSenses ??
             (placed?.burning

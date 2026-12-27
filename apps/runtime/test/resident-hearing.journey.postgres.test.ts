@@ -197,6 +197,11 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
           `SELECT payload->'perceived'->>'standingSound' FROM clockgrove.cognitive_events WHERE command_id='cover' AND actor_id='beacon.pilot' AND payload->>'sourceEventType'='visitor.hearing' AND event_type='PerceptionRecorded'`,
         );
       expect(await returned()).toBe(start);
+      expect(
+        await owner.sql(
+          `SELECT payload->'perceived'->>'actorId' FROM clockgrove.cognitive_events WHERE command_id='cover' AND actor_id='beacon.master' AND payload->'perceived'->>'lightAction'='cover'`,
+        ),
+      ).toBe("persona-runtime");
       await submit("uncover", "visitor.commons", { action: { kind: "undo" } });
       expect(await returned()).toBe("");
       expect(await again()).toBe("4");

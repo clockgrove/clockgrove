@@ -91,18 +91,14 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
  FROM clockgrove.cognitive_events WHERE payload->>'sourceEventType'='visitor.sense'`),
         );
       };
-      const pair = (
-        key: string,
-        lightAction: string,
-        actorId: string | undefined = "persona-runtime",
-      ) => [
+      const pair = (key: string, lightAction: string, identified = true) => [
         [
           "beacon.pilot",
           key,
           "PerceptionRecorded",
           {
             lightAction,
-            actorId,
+            ...(identified && { actorId: "persona-runtime" }),
             targetId: objectId,
             spaceId: "beacon.gallery",
             simulationTime: 100000,
@@ -125,12 +121,13 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       expect((await fault(false)).status).toBe(200);
       await move("removeFromContainer");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId } });
+      await act("south", "visitor.move", { exit: "south" });
       await act("physical", "containment.put", { objectId, containerId });
       expect(await seen()).toEqual([
         ...pair("dark", "put out"),
         ...pair("bright", "light"),
         ...pair("placeInContainer", "cover"),
-        ...pair("physical", "cover"),
+        ...pair("physical", "cover", false),
       ]);
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
@@ -143,6 +140,7 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
         text: "Who changed the light?",
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+      expect((reply.body as TalkReceipt).reply.text).toContain("I saw someone cover beacon.hammer");
       for (const action of ["light", "put out", "cover"])
         expect((reply.body as TalkReceipt).reply.text).toContain(
           `I saw visitor persona-runtime ${action} beacon.hammer`,

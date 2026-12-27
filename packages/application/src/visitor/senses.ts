@@ -135,7 +135,7 @@ type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current"
   Attribution & {
     readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
-    readonly beforePlacement?: () => WorldState;
+    readonly beforePlacement?: WorldState;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
   };
 
@@ -212,16 +212,14 @@ function settle(input: Settlement | PhysicalSettlement) {
       }
     }
   }
-  if (input.perceivers?.actors.length) {
-    if (action.kind === "placeInContainer") {
-      for (const id of input.senses.burning) {
-        const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
-        if (!now?.containment?.containerId) continue;
-        const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
-        if (!prior || prior.containment?.containerId) continue;
-        const seen = witnessedLight(input, id, "cover", input.senses);
-        if (seen) append(VISITOR_SENSE, seen);
-      }
+  if (input.perceivers?.actors.length && action.kind === "placeInContainer") {
+    for (const id of input.senses.burning) {
+      const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+      if (!now?.containment?.containerId) continue;
+      const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
+      if (!prior || prior.containment?.containerId) continue;
+      const seen = witnessedLight(input, id, "cover", input.senses);
+      if (seen) append(VISITOR_SENSE, seen);
     }
   }
   if (policy.standingSounds?.length) {

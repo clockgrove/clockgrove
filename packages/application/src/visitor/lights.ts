@@ -6,6 +6,7 @@ import {
   perceiveVisitorSpeech,
   type VisitorSenses,
   visitorItemById,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -19,6 +20,7 @@ export interface LightSeen {
   readonly kind: "light-seen";
   readonly observers: readonly string[];
   readonly spaceId: string;
+  readonly actorId?: string;
   readonly targetId: string;
   readonly lightAction: NonNullable<PerceivedEvent["lightAction"]>;
 }
@@ -37,18 +39,30 @@ export function witnessedLight(
   const item = visitorItemById(policy, objectId);
   if (!item?.light || !knownVisitorItem(policy, undefined, item)) return;
   const state: WorldState | undefined =
-    "current" in input ? input.current.state : input.beforePlacement?.();
+    "current" in input ? input.current.state : input.beforePlacement;
   if (!state) return;
   const thing = findEntity(state.entities, objectId);
   if (!thing || thing.containment?.containerId) return;
   const { spaceId } = thing;
-  const visitor =
+  const identity =
     personaId && worldMembershipId && principalId
       ? { personaId, principalId, worldMembershipId }
       : undefined;
+  // A world command can be issued from elsewhere. Its attribution alone is not sight.
+  const visitor =
+    identity && ("current" in input || visitorsOf(state).body(identity)?.spaceId === spaceId)
+      ? identity
+      : undefined;
   const { seen } = handlingAudience(state, spaceId, policy, senses, perceivers, objectId, visitor);
   if (seen.length)
-    return { kind: "light-seen", observers: seen, spaceId, targetId: objectId, lightAction };
+    return {
+      kind: "light-seen",
+      observers: seen,
+      ...(visitor && { actorId: visitor.personaId }),
+      spaceId,
+      targetId: objectId,
+      lightAction,
+    };
   return undefined;
 }
 
@@ -62,8 +76,10 @@ export function perceiveLight(event: RecordedVisitorEvent) {
   const payload = event.payload;
   if (!isRecord(payload) || computePayloadHash(payload) !== event.payloadHash)
     throw new PartitionStateIntegrityError("malformed-document");
-  const { observers, spaceId, targetId, lightAction } = payload;
+  const { observers, spaceId, targetId, lightAction, actorId } = payload;
   if (
+    (actorId !== undefined &&
+      (typeof actorId !== "string" || actorId !== event.attribution?.personaId)) ||
     !Array.isArray(observers) ||
     !observers.every((id) => typeof id === "string") ||
     typeof spaceId !== "string" ||
@@ -81,7 +97,7 @@ export function perceiveLight(event: RecordedVisitorEvent) {
         spaceId,
         targetId,
         lightAction,
-        ...(event.attribution?.personaId && { actorId: event.attribution.personaId }),
+        ...(actorId && { actorId }),
         observers: observers.map((observerId) => ({
           observerId,
           modality: "sight",
