@@ -213,8 +213,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       FROM clockgrove.partition_state_rows
       WHERE tenant_id=t AND timeline_id=tl AND collection='visitor'
     ) body
-    JOIN clockgrove.events e ON e.tenant_id=t AND e.timeline_id=tl
-      AND e.event_id=(SELECT field->1->>1 FROM jsonb_array_elements(body.value->1) field WHERE field->>0='placedBy')
+    -- OFFSET 0 keeps this one lookup by id: joined freely, it reads every event of the tenant.
+    CROSS JOIN LATERAL (
+      SELECT placed.payload, placed.journal_position FROM clockgrove.events placed
+      WHERE placed.tenant_id=t AND placed.timeline_id=tl
+        AND placed.event_id=(SELECT field->1->>1 FROM jsonb_array_elements(body.value->1) field WHERE field->>0='placedBy')
+      OFFSET 0
+    ) e
     ORDER BY body.identity->>0, e.journal_position DESC
   ), players AS MATERIALIZED (
     SELECT m.principal_id, m.persona_id,
