@@ -170,9 +170,9 @@ async function check(
   const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
   const { policy, act } = world;
-  const search = !replay || Array.isArray(replay);
+  const usesSolver = !replay || Array.isArray(replay);
   const turnGame = policy.games?.find(({ turns }) => turns);
-  if (search && turnGame)
+  if (usesSolver && turnGame)
     return failure("INCOMPLETE", `Turns were not enforced for game ${turnGame.id}.`, {
       complete: false,
       stopped: "unsupported-turns",
@@ -181,7 +181,7 @@ async function check(
     replay && !options["--game"] && policy.games?.length === 1
       ? policy.games[0]
       : policy.games?.find(({ id }) => id === options["--game"]);
-  if (!game || (search && (game.start.on === "event" || game.players.roles)))
+  if (!game || (usesSolver && (game.start.on === "event" || game.players.roles)))
     return failure(
       "UNSUPPORTED_GAME",
       "Select a world- or player-start game open to ordinary players.",
@@ -193,7 +193,7 @@ async function check(
     .filter((e) => e.result === "win" || e.others === "win")
     .map((e) => e.id);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
-  if (!search) {
+  if (!usesSolver) {
     if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
     const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);

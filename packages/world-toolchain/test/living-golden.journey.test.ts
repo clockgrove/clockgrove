@@ -32,7 +32,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
       ...game,
       turns: {
         acts: ["take", "drop"],
-        pieces: [stone.id],
+        pieces: ["cave.key"],
         leaveOnExit: false,
         phases: [{ id: "return", rule: "free" }],
       },
