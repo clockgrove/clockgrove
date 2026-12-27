@@ -41,7 +41,7 @@ it("keeps a refusal across places, restart and replay and only offers undo after
     },
     behavior: ({ policy }) => {
       policy.places = [
-        { placeId: "town", spaces },
+        { placeId: "town", spaces: spaces.sort() },
         { placeId: "yard", spaces: [yard] },
       ];
       policy.stances = {
