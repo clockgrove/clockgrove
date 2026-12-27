@@ -3885,7 +3885,11 @@ export class PostgreSqlCommandOwner {
     );
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
-    const installed = await this.reader.installedResources(authorization, scope);
+    const installed = await this.reader.installedResources(authorization, scope, [
+      "policies",
+      "archetypes",
+      "spaces",
+    ]);
     const policyResources = installed.resources.filter((resource) => resource.kind === "policies");
     const policies = policyResources.map((resource) =>
       decodeResource(resource.content, resource.path),
@@ -3898,11 +3902,16 @@ export class PostgreSqlCommandOwner {
     }));
     const perception = perceptionPolicyOf(resources);
     const visitorPolicy = visitorPolicyOf(policies);
+    let spaces: ReturnType<typeof installedSpaces> | undefined;
     return {
       pack,
       visitorPolicy,
-      spaces:
-        visitorPolicy || pack.policy.places !== undefined ? installedSpaces(installed) : undefined,
+      // Most clock steps never ask for room definitions. Decode them only on
+      // demand, from the same authorized pack snapshot as the policies.
+      get spaces() {
+        if (!visitorPolicy && pack.policy.places === undefined) return undefined;
+        return (spaces ??= installedSpaces(installed));
+      },
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),
