@@ -61,6 +61,13 @@ function changes(
   map: CarryingMap,
   previous: Change | undefined,
 ): Change[] {
+  if (
+    !kernelEvent &&
+    ![VISITOR_USE, VISITOR_MOBILITY, VISITOR_REFEREE, VISITOR_COMMONS].some(
+      (type) => event.type === type,
+    )
+  )
+    return [];
   const result: Change[] = [];
   const payload = event.payload as {
     damage?: readonly unknown[];
@@ -122,8 +129,7 @@ function changes(
       result.push({ ...root, thing: target, how: attempt ? "try" : (act ?? "use"), from, to });
   }
   for (const change of effects?.changes ?? []) {
-    const { objectId: thing, how, from, to, pieces, made, by, on, spaceId } = change;
-    const { spilled } = change;
+    const { objectId: thing, how, from, to, pieces, made, by, on, spaceId, spilled } = change;
     // A pack strike (including a tried feat) settles its supports on the first notice.
     const start =
       payload.notice?.cascade && previous?.cause === change.cause ? previous : undefined;
@@ -268,7 +274,7 @@ export class DamageHistory {
       event.attribution.worldMembershipId === this.reader.worldMembershipId;
     const rows = changes(step, this.map, this.rows.at(-1)?.full);
     const arrival = own && event.type === VISITOR_TRANSITION;
-    if (!rows.length && !arrival) return;
+    if (!rows.length && !(arrival && thing)) return;
     const prior = this.view(before, event),
       next = this.view(state, event);
     for (const full of rows) {
@@ -360,8 +366,7 @@ export class DamageHistory {
         continue;
       const value = condition(state, id, this.map);
       if (value) this.last.set(id, value);
-      // A piece in sight can show that a step is missing without identifying
-      // the original thing or its maker to this player.
+      // A return to the room can reveal a gap even when the player sees no further act.
       const missed = this.missed.get(id);
       if (missed) {
         missed.gap = true;
@@ -387,6 +392,8 @@ export class DamageHistory {
     const whole = new Set(this.claimed);
     const reversed: NotebookChange[] = [];
     let shows: string | undefined;
+    // Trace links backwards, so a later repair of a support cannot explain an earlier fall.
+    // Only material links carry title. A claim on a fallen part never confers the support.
     const followed = new Set<string>();
     for (let index = this.rows.length - 1; index >= 0; index--) {
       const { full, seen, gap } = this.rows[index]!;

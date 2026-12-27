@@ -88,6 +88,12 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       await play(town.token, pickup);
       await play(town.token, { ...pickup, thingId: axe });
       await play(town.token, { kind: "put", objectId: axe, containerId: chest });
+      await play(town.token, { ...hit, targetId: desk });
+      expect((await history(town.token, chest)).changes).toMatchObject([
+        { thing: desk, how: "try", tool: toolId, to: "marked" },
+        { thing: desk, how: "blow", tool: toolId, from: "marked", to: "broken" },
+        { thing: chest, how: "collapse", after: desk, to: "fallen" },
+      ]);
       await play(town.token, { ...hit, targetId: chest });
       expect((await history(town.token, chest)).changes.at(-1)).toMatchObject({
         to: "broken",
