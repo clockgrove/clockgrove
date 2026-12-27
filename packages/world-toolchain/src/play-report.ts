@@ -40,7 +40,7 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     return steps.reverse();
   }
 
-  function finish(complete: boolean, forced: (index:number) => boolean | null) {
+  function finish(complete: boolean, forced: (index: number) => boolean | null) {
     const wins = new Set<number>();
     const reached = new Set<string>();
     for (const [index, visit] of visits.entries()) {
@@ -101,12 +101,20 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     ];
     const traps = [];
     backwards(wins);
-    const deaths = edges.flatMap(({ death, to }, edge) => death ? [{
-      edge, death, ...(death === "setback" && {
-        canWin: wins.has(to) ? true : complete ? false : null,
-        forcedWin: forced(to),
-      }),
-    }] : []);
+    const deaths = edges.flatMap(({ death, to }, edge) =>
+      death
+        ? [
+            {
+              edge,
+              death,
+              ...(death === "setback" && {
+                canWin: wins.has(to) ? true : complete ? false : null,
+                forcedWin: forced(to),
+              }),
+            },
+          ]
+        : [],
+    );
     if (complete) {
       for (const [index, edge] of edges.entries()) {
         if (!wins.has(edge.from) || wins.has(edge.to)) continue;

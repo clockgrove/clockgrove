@@ -1,4 +1,3 @@
-import type { WorldKernelInput } from "../world/input.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   deriveLifecycleSeason,
@@ -12,6 +11,7 @@ import {
   type RandomDrawMetadata,
 } from "@clockgrove/domain";
 import { drawNamedRandomStream } from "../random.js";
+import type { WorldKernelInput } from "../world/input.js";
 import { lifecycleChildId } from "./ids.js";
 
 export const LIFECYCLE_STREAM = "lifecycle";
@@ -313,9 +313,14 @@ export function planLifecycleAt(
     let draw = drawn.draw;
     let value = Number(BigInt.asUintN(32, draw.rawValue) % 10000n);
     const chance = reproduction.conceptionChance;
-    if (explore && chance > 0 && chance < 10000 && explore("conception", 2, 0, String(draw.drawIndex))) {
+    if (
+      explore &&
+      chance > 0 &&
+      chance < 10000 &&
+      explore("conception", 2, 0, String(draw.drawIndex))
+    ) {
       value = value < chance ? chance : 0;
-      draw = Object.freeze({...draw, rawValue: BigInt(value)});
+      draw = Object.freeze({ ...draw, rawValue: BigInt(value) });
     }
     const conceived = value < chance;
     const coParentId =

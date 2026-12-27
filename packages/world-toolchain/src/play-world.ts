@@ -4,8 +4,8 @@ import {
   canonicalBytes,
   createTimelineClockPolicy,
   type DueWorkPorts,
-  decodeWorldContinuation,
   decodePartitionState,
+  decodeWorldContinuation,
   encodeScheduleItem,
   executeWorldCommand,
   isPlaced,
@@ -197,7 +197,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     const awards: { gameId: string; points: string }[] = [];
     // Resident trials run on the immutable snapshot. Install the resulting
     // document as the next command's basis, just as the stored journal does.
-    const snapshot = policy.games?.some(game => game.turns?.characters);
+    const snapshot = policy.games?.some((game) => game.turns?.characters);
     let live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
@@ -250,8 +250,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           const append = step({
             ...(branches && { exploreOutcome: branches.pick }),
             document,
-            ...(!snapshot && {live}),
-            players: visitors.all().filter(v => !v.needs?.diedBy),
+            ...(!snapshot && { live }),
+            players: visitors.all().filter((v) => !v.needs?.diedBy),
             clockPolicy: clock,
             schedules: document.schedules.map(encodeScheduleItem),
             revision: state.revision,
@@ -272,7 +272,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             },
           });
           live.settle(append.state !== undefined);
-          if (snapshot && append.state) live = new LivePartition(decodePartitionState(append.state));
+          if (snapshot && append.state)
+            live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {
             for (const { type, payload } of append.events) {
               if (

@@ -1,4 +1,3 @@
-import type { WorldKernelInput } from "../../world/input.js";
 import {
   type CommandId,
   decodeCanonicalNode,
@@ -18,6 +17,7 @@ import {
   replayLiveDecision,
   resolveLiveDecision,
 } from "../../live-decision.js";
+import type { WorldKernelInput } from "../../world/input.js";
 import { type PlanningRequest, planningRequestFor } from "./ambiguity.js";
 import { actionKey, routineJitter, scoreUtility, type UtilityScoring } from "./score.js";
 
@@ -100,8 +100,13 @@ export function selectUtility(
     fallback: actionKey({ action: request.fallbackAction }),
   };
   if (explore && answer === undefined) {
-    const alternatives = menu.options.filter(option => option.key !== menu.fallback);
-    const index = explore("utility", alternatives.length + 1, 0, JSON.stringify([actor.objectId,String(time),point.id]));
+    const alternatives = menu.options.filter((option) => option.key !== menu.fallback);
+    const index = explore(
+      "utility",
+      alternatives.length + 1,
+      0,
+      JSON.stringify([actor.objectId, String(time), point.id]),
+    );
     answer = alternatives[index - 1]?.key;
   }
   const record =

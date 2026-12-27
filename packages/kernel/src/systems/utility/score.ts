@@ -25,9 +25,9 @@ import {
   workResident,
 } from "@clockgrove/domain";
 import { resourceSenses } from "../../perception/resolver.js";
-import type { WorldKernelInput } from "../../world/input.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
+import type { WorldKernelInput } from "../../world/input.js";
 import { harmsAnother, withheldFromCharacter } from "../../world/ownership.js";
 import { beliefActCandidates } from "./belief-acts.js";
 import { utilityPolicyVersion } from "./registry.js";
@@ -682,10 +682,21 @@ export function scoreUtility(
     updatedRandom = timing.randomState;
     const unsigned = ticketOverride ?? choice.draw.rawValue + 2147483648n;
     const seededJitter = routineJitter(timing.draw.rawValue, repertoire.timingJitterMs);
-    const jitter = explore ? BigInt(explore("timing",Math.min(2 ** 32, Number(repertoire.timingJitterMs)+1), Number(seededJitter),String(timing.draw.drawIndex))) : seededJitter;
+    const jitter = explore
+      ? BigInt(
+          explore(
+            "timing",
+            Math.min(2 ** 32, Number(repertoire.timingJitterMs) + 1),
+            Number(seededJitter),
+            String(timing.draw.drawIndex),
+          ),
+        )
+      : seededJitter;
     randomDraws.push(
-      ticketOverride === undefined ? choice.draw : {...choice.draw, rawValue: unsigned - 2147483648n},
-      jitter === seededJitter ? timing.draw : {...timing.draw, rawValue:jitter - 2147483648n}
+      ticketOverride === undefined
+        ? choice.draw
+        : { ...choice.draw, rawValue: unsigned - 2147483648n },
+      jitter === seededJitter ? timing.draw : { ...timing.draw, rawValue: jitter - 2147483648n },
     );
     let ties = 1;
     nextDecisionDelay = policy.decisionIntervalMs + jitter;
@@ -841,17 +852,40 @@ export function scoreUtility(
         if (ties === 1) {
           const selectedIndex = explore("routine", authored.length, authored.indexOf(winner), key);
           if (authored[selectedIndex] !== winner) {
-            const first = authored.slice(0,selectedIndex).reduce((n,item)=>n+item.weight,0n);
-            return scoreUtility(state,actor,time,policy,commandId,learned,randomState,explore,first);
+            const first = authored.slice(0, selectedIndex).reduce((n, item) => n + item.weight, 0n);
+            return scoreUtility(
+              state,
+              actor,
+              time,
+              policy,
+              commandId,
+              learned,
+              randomState,
+              explore,
+              first,
+            );
           }
         } else {
           // The same draw selects both the target and the ticket. A common
           // period covers both without inventing independent combinations.
-          const period = Math.min(2 ** 32, ties * Number(authored.reduce((n,item)=>n+item.weight,0n)));
+          const period = Math.min(
+            2 ** 32,
+            ties * Number(authored.reduce((n, item) => n + item.weight, 0n)),
+          );
           const ordinary = Number(unsigned) % period;
           const alternative = explore("routine", period, ordinary, key);
           if (alternative !== ordinary)
-            return scoreUtility(state,actor,time,policy,commandId,learned,randomState,explore,BigInt(alternative));
+            return scoreUtility(
+              state,
+              actor,
+              time,
+              policy,
+              commandId,
+              learned,
+              randomState,
+              explore,
+              BigInt(alternative),
+            );
         }
       }
       // Keep trace ordering consistent with selection for ambiguity and Why consumers.

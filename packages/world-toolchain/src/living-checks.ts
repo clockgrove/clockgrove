@@ -55,9 +55,11 @@ async function check(
   const role = game.players.roles?.[0];
   const residents = game.turns?.characters ?? [];
   const minimum = Math.max(1, game.players.min - residents.length);
-  const players = Math.min(game.players.max - residents.length, policy.maximumPlayers ?? game.players.max);
-  if (players < minimum)
-    return failure("TOO_FEW_PLAYERS", "The world cannot seat enough players.");
+  const players = Math.min(
+    game.players.max - residents.length,
+    policy.maximumPlayers ?? game.players.max,
+  );
+  if (players < minimum) return failure("TOO_FEW_PLAYERS", "The world cannot seat enough players.");
   const goals = game.endings
     .filter((e) => e.result === "win" || e.others === "win")
     .map((e) => e.id);
@@ -90,12 +92,12 @@ async function check(
     const reason = unsupported
       ? `phase ${unsupported.id} needs ${unsupported.rule === "sealed" ? "secret orders" : "a wall deadline"}`
       : other.starts?.allocation.by === "choice"
-          ? "assigned starts"
-          : other.sides
-            ? "sides"
-            : other.atOnce > 1
-              ? "concurrent games"
-              : undefined;
+        ? "assigned starts"
+        : other.sides
+          ? "sides"
+          : other.atOnce > 1
+            ? "concurrent games"
+            : undefined;
     if (reason)
       return failure("INCOMPLETE", `Cannot settle ${other.id}: ${reason}.`, {
         complete: false,
@@ -116,8 +118,13 @@ async function check(
   const seated = implicitSeats ? players : minimum;
   const setup = replay?.[0]?.kind === "setup" ? replay[0] : undefined;
   let opening = new PlayBranches(setup?.outcomes);
-  const act = (before: Position, player: number, type: string, payload: object, branches: PlayBranches) =>
-    world.act(before, player, type, payload, role, branches);
+  const act = (
+    before: Position,
+    player: number,
+    type: string,
+    payload: object,
+    branches: PlayBranches,
+  ) => world.act(before, player, type, payload, role, branches);
   async function enter(player: number, action?: object) {
     const joined = action
       ? await act(initial, player, "visitor.commons", { action }, opening)
@@ -129,33 +136,34 @@ async function check(
     return undefined;
   }
   const seat = async () => {
-  initial = world.initial;
-  initialAwards.clear();
-  for (let player = 1; player <= seated; player++) {
-    const failed = await enter(player);
-    if (failed) return failed;
-    if (ending(initial)) break;
-  }
-  if (game.start.on === "players") {
-    const failed = await enter(1, { kind: "game-start", game: game.id });
-    if (failed) return failed;
-
-    for (let player = 2; player <= seated && !ending(initial); player++) {
-      const gameId = initial.document.state.games?.open.find(
-        (open) => open.game === game.id,
-      )?.gameId;
-      if (!gameId) return failure("JOIN_FAILED", "The game did not open.");
-      const refused =
-        (await enter(1, { kind: "game-invite", gameId, personaId: person(player).personaId })) ??
-        (await enter(player, { kind: "game-join", gameId }));
-      if (refused) return refused;
+    initial = world.initial;
+    initialAwards.clear();
+    for (let player = 1; player <= seated; player++) {
+      const failed = await enter(player);
+      if (failed) return failed;
+      if (ending(initial)) break;
     }
-  }
-  return undefined;
+    if (game.start.on === "players") {
+      const failed = await enter(1, { kind: "game-start", game: game.id });
+      if (failed) return failed;
+
+      for (let player = 2; player <= seated && !ending(initial); player++) {
+        const gameId = initial.document.state.games?.open.find(
+          (open) => open.game === game.id,
+        )?.gameId;
+        if (!gameId) return failure("JOIN_FAILED", "The game did not open.");
+        const refused =
+          (await enter(1, { kind: "game-invite", gameId, personaId: person(player).personaId })) ??
+          (await enter(player, { kind: "game-join", gameId }));
+        if (refused) return refused;
+      }
+    }
+    return undefined;
   };
   const failedSetup = await seat();
   if (failedSetup) return failedSetup;
-  if (setup && (setup.player !== 1 || !opening.valid())) return failure("INVALID_STEP","Invalid setup outcomes.",{index:0});
+  if (setup && (setup.player !== 1 || !opening.valid()))
+    return failure("INVALID_STEP", "Invalid setup outcomes.", { index: 0 });
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
@@ -170,7 +178,9 @@ async function check(
     return act(position, step.player, type, payload, branches);
   };
   const won = (p: Position) =>
-    ending(p)?.players.some((player) => player.result === "win" && player.principalId !== "game-character") ?? false;
+    ending(p)?.players.some(
+      (player) => player.result === "win" && player.principalId !== "game-character",
+    ) ?? false;
   if (replay) {
     let position = initial;
     for (const [index, step] of replay.entries()) {
@@ -183,7 +193,8 @@ async function check(
         return failure("INVALID_STEP", "Game ended or player absent.", { index });
       const branches = new PlayBranches(step.outcomes);
       const next = await play(position, step, branches);
-      if (step.outcomes && !branches.valid()) return failure("INVALID_STEP","Invalid outcomes.",{index});
+      if (step.outcomes && !branches.valid())
+        return failure("INVALID_STEP", "Invalid outcomes.", { index });
       if (!next.position) return failure("STEP_FAILED", next.refusal ?? next.stopped, { index });
       position = next.position;
     }
@@ -241,15 +252,34 @@ async function check(
     const starts: number[] = [];
     for (;;) {
       const to = admit(initial);
-      if (to === undefined) { stopped = "max-positions"; break; }
-      report.connect({ from:0, to, step:{kind:"setup",player:1,outcomes:opening.answers},
-        spaceId:null, sources: opening.sources, durationMs:elapsed(initial), awards:[...initialAwards] });
+      if (to === undefined) {
+        stopped = "max-positions";
+        break;
+      }
+      report.connect({
+        from: 0,
+        to,
+        step: { kind: "setup", player: 1, outcomes: opening.answers },
+        spaceId: null,
+        sources: opening.sources,
+        durationMs: elapsed(initial),
+        awards: [...initialAwards],
+      });
       starts.push(to);
       const next = opening.next();
-      if (!next) { outcomes.choice(0, starts); break; }
-      if (starts.length >= limit) { stopped = "opening outcomes"; break; }
+      if (!next) {
+        outcomes.choice(0, starts);
+        break;
+      }
+      if (starts.length >= limit) {
+        stopped = "opening outcomes";
+        break;
+      }
       opening = next;
-      if (await seat()) { stopped = "unsettled opening"; break; }
+      if (await seat()) {
+        stopped = "unsettled opening";
+        break;
+      }
     }
   }
   let attempts = 0;
@@ -276,52 +306,66 @@ async function check(
       let refused = false;
       for (const step of group) {
         let count = 0;
-        for (let branches: PlayBranches | undefined = new PlayBranches(); branches; branches = branches.next()) {
-        if (++count > limit) { stopped = "act outcomes"; break search; }
-        acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
-        attempts++;
-        const next = await play(position, step, branches);
-        if (next.stopped) {
-          stopped = next.stopped;
-          break search;
+        for (
+          let branches: PlayBranches | undefined = new PlayBranches();
+          branches;
+          branches = branches.next()
+        ) {
+          if (++count > limit) {
+            stopped = "act outcomes";
+            break search;
+          }
+          acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
+          attempts++;
+          const next = await play(position, step, branches);
+          if (next.stopped) {
+            stopped = next.stopped;
+            break search;
+          }
+          if (!next.position) {
+            refused = true;
+            if (step.kind === "move" && !step.result)
+              report.blocked.push({ from, step, reason: next.refusal });
+            continue;
+          }
+          const to = admit(next.position);
+          if (to === undefined) {
+            stopped = "max-positions";
+            break search;
+          }
+          const spaceId =
+            position.document.state.visitors?.find(
+              (v) => v.personaId === person(step.player).personaId,
+            )?.spaceId ?? null;
+          const fatalFor = next.position.document.state.visitors?.flatMap((v) => {
+            if (
+              v.needs?.health !== 0 ||
+              v.needs.diedBy ||
+              position.document.state.visitors?.find((other) => other.personaId === v.personaId)
+                ?.needs?.health === 0
+            )
+              return [];
+            for (let n = 1; n <= players; n++) if (v.personaId === person(n).personaId) return [n];
+            return [];
+          });
+          report.connect({
+            from,
+            to,
+            step: branches.answers.length ? { ...step, outcomes: branches.answers } : step,
+            ...(branches.answers.length && { sources: branches.sources }),
+            ...(fatalFor?.length && { fatalFor }),
+            ...(step.kind === "fatal" && {
+              death: policy.playerNeeds?.setback ? "setback" : "final",
+            }),
+            spaceId,
+            durationMs: (
+              next.position.document.state.simulationTime - position.document.state.simulationTime
+            ).toString(),
+            awards: awards(next.position),
+          });
+          successors.push(to);
+          advanced = true;
         }
-        if (!next.position) {
-          refused = true;
-          if (step.kind === "move" && !step.result)
-            report.blocked.push({ from, step, reason: next.refusal });
-          continue;
-        }
-        const to = admit(next.position);
-        if (to === undefined) {
-          stopped = "max-positions";
-          break search;
-        }
-        const spaceId =
-          position.document.state.visitors?.find(
-            (v) => v.personaId === person(step.player).personaId,
-          )?.spaceId ?? null;
-        const fatalFor = next.position.document.state.visitors?.flatMap(v => {
-          if (v.needs?.health !== 0 || v.needs.diedBy ||
-              position.document.state.visitors?.find(other => other.personaId === v.personaId)?.needs?.health === 0) return [];
-          for (let n = 1; n <= players; n++) if (v.personaId === person(n).personaId) return [n];
-          return [];
-        });
-        report.connect({
-          from,
-          to,
-          step: branches.answers.length ? {...step,outcomes:branches.answers} : step,
-          ...(branches.answers.length && {sources:branches.sources}),
-          ...(fatalFor?.length && {fatalFor}),
-          ...(step.kind === "fatal" && {death:policy.playerNeeds?.setback ? "setback" : "final"}),
-          spaceId,
-          durationMs: (
-            next.position.document.state.simulationTime - position.document.state.simulationTime
-          ).toString(),
-          awards: awards(next.position),
-        });
-        successors.push(to);
-        advanced = true;
-      }
       }
       if (successors.length && refused) {
         stopped = group.length > 1 ? "unsettled-skill" : "unsettled outcome";
