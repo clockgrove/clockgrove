@@ -203,7 +203,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         },
       );
     const payload: FasteningPayload = {
-      ...(decision.targetId && { targetId: decision.targetId }),
+      ...("targetId" in decision && decision.targetId && { targetId: decision.targetId }),
       ...decision.change,
       outcome: decision.outcome,
       revision: (state.revision + 1n).toString(),
