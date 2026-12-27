@@ -144,12 +144,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     visitorFactsFor: async () => pack.facts,
   };
 
-  async function act(
+  async function submit(
     before: Position,
     player: number,
     type: string,
     payload: object,
     role?: string,
+    warningActHash?: string,
   ) {
     const identity = person(player);
     const sequence = before.sequence + 1;
@@ -248,6 +249,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             coveredHeadSequence: 0n,
             packContentHash: installed.contentHash,
             ...(continuation && { continuation }),
+            ...(warningActHash && { warningActHash }),
             visitorAnchor: anchor,
             visitorListeners: bodies,
             visitorSenses: sensesOf(visitors, identity),
@@ -304,6 +306,15 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     );
     // A queued act can still change the world. Pruning it as refused could hide a win.
     if (result.value.status === "waiting") return { stopped: result.value.status } as const;
+    if (
+      result.value.status === "refused" &&
+      result.value.refusal.code === "confirmation-required"
+    ) {
+      const { refusal } = result.value;
+      if (!warningActHash && "actHash" in refusal && typeof refusal.actHash === "string")
+        return { warning: refusal.actHash, id } as const;
+      return { stopped: "confirmation unavailable" } as const;
+    }
     if (result.value.status !== "committed")
       return {
         refusal:
@@ -317,6 +328,29 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       return { stopped: due.status } as const;
     return { position: { document: live.document, clock, sequence, awards } } as const;
   }
+  // A warning records no play. Confirm the same choice once on the same
+  // revision, with the receipt and hash the world just returned.
+  async function act(
+    before: Position,
+    player: number,
+    type: string,
+    payload: object,
+    role?: string,
+  ) {
+    const first = await submit(before, player, type, payload, role);
+    if (first.warning === undefined) return first;
+    const confirmed = await submit(
+      { ...before, sequence: before.sequence + 1 },
+      player,
+      type,
+      { ...payload, confirmCommandId: first.id },
+      role,
+      first.warning,
+    );
+    if (confirmed.warning !== undefined) return { stopped: "confirmation unavailable" } as const;
+    return confirmed;
+  }
+
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();

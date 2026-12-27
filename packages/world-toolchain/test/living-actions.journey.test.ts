@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 3
+// test-seconds: 6
 // test-claim: The installed living checker unlocks a sealed way and replays a handoff after a departure.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
-
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
@@ -81,7 +80,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
   const pickup = { player: 1, kind: "pickup", objectId };
   const open = { player: 1, kind: "offer", act: { kind: "unfasten", target: "north" } };
   const move = { player: 1, kind: "move", exit: "north" };
-  const checked = run("winnability", "--max-positions", "200");
+  const checked = run("winnability", "--max-positions", "400");
   expect(checked).toMatchObject({ result: { walkthrough: [pickup, open, move] } });
   const replay = (steps: object[]) => run("walkthrough", "--steps", JSON.stringify(steps));
   expect(replay(checked.result.walkthrough)).toMatchObject({

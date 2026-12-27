@@ -99,15 +99,38 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   return parsed.length === acts.length ? parsed : { acts };
 }
 
+function amountField(offer: VisitorOffer) {
+  if (!offer.act.kind.startsWith("amount-") || !offer.asks) return;
+  for (const field of ["quantity", "times"]) {
+    const ask = offer.asks[field];
+    if (ask?.kind === "amount") return { field, most: ask.most };
+  }
+}
+
 function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
   switch (action.kind) {
     case "offer": {
-      const offer = offers.find(
-        (o) => !o.unseen && !o.asks && !o.whole && isDeepStrictEqual(o.act, action.act),
-      );
-      if (!offer) return;
-      const { schemaVersion: _, ...payload } = offer.payload;
-      return { type: offer.type, payload };
+      for (const offer of offers) {
+        if (offer.unseen || offer.whole || offer.resident) continue;
+        const { schemaVersion: _, ...payload } = offer.payload;
+        if (!offer.asks && isDeepStrictEqual(offer.act, action.act))
+          return { type: offer.type, payload };
+        const amount = amountField(offer);
+        if (!amount) continue;
+        const { [amount.field]: n, ...base } = action.act;
+        if (
+          typeof n === "number" &&
+          Number.isSafeInteger(n) &&
+          n > 0 &&
+          n <= amount.most &&
+          isDeepStrictEqual(base, offer.act)
+        )
+          return {
+            type: offer.type,
+            payload: { action: { ...(payload.action as object), [amount.field]: n } },
+          };
+      }
+      return;
     }
     case "move":
       return { type: "visitor.move", payload: { exit: action.exit } };
@@ -209,23 +232,30 @@ export function actionScope(
     else if (c.is === "all" || c.is === "any") c.of.forEach(visit);
     else conditions.add(c.is);
   }
-  for (const { when } of [...game.endings, ...(game.score?.points ?? [])]) visit(when);
+  for (const { when } of [...game.endings, ...(game.score?.points ?? []), ...(game.actRules ?? [])])
+    visit(when);
   const exits = policy.spaces.flatMap((s) => s.exits);
   const tested = (kind: string) => game.tests?.some(({ act }) => act.kind === kind);
   const event = game.start.on === "event" ? game.start.type : undefined;
   const use =
     conditions.has("thing-state") ||
     tested("use") ||
+    policy.entities.some((item) => item.visitorUses?.includes("open")) ||
+    policy.stateConditions?.some((c) => c.actions?.length) ||
     exits.some((e) => e.requires?.state === "opened");
   const contents = conditions.has("thing-inside") || tested("put") || conditions.has("thing-in");
   const light =
-    use || policy.spaces.some((s) => s.dark) || exits.some((e) => e.requires?.state === "burning");
+    use ||
+    policy.stateConditions?.some((c) => c.dark !== undefined) ||
+    policy.spaces.some((s) => s.dark) ||
+    exits.some((e) => e.requires?.state === "burning");
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
-  const departure = players > 1 && (handling || game.turns || event);
+  const departure =
+    players > 1 && !!(handling || game.turns || event || game.space || game.abandonAfterMs);
   const needed = handling || event || light || conditions.has("amount") || policy.carrying;
-  function relevant({ act: { kind }, type, unseen, whole, asks, resident }: VisitorOffer) {
-    if (unseen || whole || asks || resident) return false;
+  function relevant({ act: { kind, help }, type, unseen, whole, resident }: VisitorOffer) {
+    if (unseen || whole || resident) return false;
     if (
       [
         "move",
@@ -253,9 +283,11 @@ export function actionScope(
     if (["fasten", "unfasten", "force", "brace"].includes(kind))
       return policy.fastenings?.length || policy.carrying;
     if (kind.startsWith("amount-")) return conditions.has("amount");
-    return type === "visitor.commons" && (kind.startsWith("lift-") || kind.startsWith("carry-"));
+    if (type !== "visitor.commons") return false;
+    if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
+    return kind === "lift" || kind === "let-go" || help === "lift";
   }
-  return { needed, departure, relevant };
+  return { needed: !!needed, departure, relevant };
 }
 
 export async function* choices(
@@ -265,6 +297,7 @@ export async function* choices(
   players: number,
   objects: string[],
   scope: ReturnType<typeof actionScope>,
+  limit: number,
   menu: (player: number) => Promise<readonly VisitorOffer[] | undefined>,
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
@@ -281,16 +314,33 @@ export async function* choices(
       yield "visitor menu unavailable";
       return;
     }
-    function* actions(): Generator<Ordinary> {
+    function* actions(): Generator<Ordinary | string> {
       for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
         yield { kind: "move", exit: exit.name };
       if (objects.length || game.tests?.length)
         yield* handling(policy, position, player, space!, objects);
       for (const offer of offers ?? []) {
-        if (scope.relevant(offer)) yield { kind: "offer", act: offer.act };
+        if (!scope.relevant(offer)) continue;
+        if (!offer.asks) yield { kind: "offer", act: offer.act };
+        else {
+          const amount = amountField(offer);
+          if (!amount) {
+            yield "unresolved operands: " + offer.act.kind;
+            continue;
+          }
+          // A count the visitor cannot see has an unbounded menu. Never use
+          // the hidden stock as an oracle, or run past the author's budget.
+          for (let n = 1; n <= Math.min(amount.most, limit); n++)
+            yield { kind: "offer", act: { ...offer.act, [amount.field]: n } };
+          if (amount.most > limit) yield "amount limit: " + offer.act.kind;
+        }
       }
     }
     for (const action of actions()) {
+      if (typeof action === "string") {
+        yield action;
+        return;
+      }
       yield [{ player, ...action }];
       if (
         open &&

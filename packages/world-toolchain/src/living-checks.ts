@@ -224,8 +224,15 @@ async function check(
   search: for (const [from, position] of pending) {
     pending.delete(from);
     let advanced = false;
-    for await (const group of choices(position, policy, game, players, objects, scope, (player) =>
-      world.menu(position, player, role),
+    for await (const group of choices(
+      position,
+      policy,
+      game,
+      players,
+      objects,
+      scope,
+      limit,
+      (player) => world.menu(position, player, role),
     )) {
       if (typeof group === "string") {
         stopped = group;
