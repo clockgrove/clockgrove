@@ -23,11 +23,10 @@ const EVIDENCE = {
 };
 
 // Only issue creation needs the push-capable author's Issues token.
-const authorToken = process.env.RED_ALERT_TOKEN;
-delete process.env.RED_ALERT_TOKEN;
+const { RED_ALERT_TOKEN: authorToken, ...jobEnv } = process.env;
 function gh(args, input, token = process.env.GH_TOKEN) {
   return execFileSync("gh", args, {
-    env: { ...process.env, GH_TOKEN: token },
+    env: { ...jobEnv, GH_TOKEN: token },
     encoding: "utf8",
     input,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "inherit"],
@@ -73,6 +72,7 @@ function publicationBodies(body) {
   return bodies;
 }
 
+const testName = (test) => test.fullName ?? [...(test.ancestorTitles ?? []), test.title].join(" ");
 const code = (value) =>
   `\`${String(value)
     .replaceAll("`", "'")
@@ -101,13 +101,10 @@ export function formatEvidence({
   for (const file of files) {
     const failed = (file.assertionResults ?? []).filter((test) => test.status === "failed");
     for (const test of failed) {
-      const name = test.fullName ?? [...(test.ancestorTitles ?? []), test.title].join(" ");
+      const name = testName(test);
       const priorFile = previous?.testResults?.find((prior) => prior.name === file.name);
       const priorTests =
-        priorFile?.assertionResults?.filter(
-          (prior) =>
-            (prior.fullName ?? [...(prior.ancestorTitles ?? []), prior.title].join(" ")) === name,
-        ) ?? [];
+        priorFile?.assertionResults?.filter((prior) => testName(prior) === name) ?? [];
       const status =
         priorTests.length && priorTests.every((prior) => prior.status === "passed")
           ? "passed"
@@ -264,9 +261,7 @@ function identities(report) {
   const keys = new Set();
   for (const file of report?.testResults ?? []) {
     const tests = (file.assertionResults ?? []).filter((test) => test.status === "failed");
-    const names = tests.map(
-      (test) => test.fullName ?? [...(test.ancestorTitles ?? []), test.title].join(" "),
-    );
+    const names = tests.map(testName);
     if (!names.length && file.status === "failed") names.push(null);
     for (const name of names) {
       const digest = createHash("sha256")
@@ -302,12 +297,13 @@ function sharedAlert(repo, label, keys) {
     const issue = openAlert(repo, other);
     if (!issue || !issue.labels.some((l) => l.name === "pendulum:objective")) continue;
     if (keys.some((key) => issue.body.includes(key))) return issue;
+    // Keep large diagnostics out of the command output on long-lived alerts.
     const comments = gh([
       "api",
       `repos/${repo}/issues/${issue.number}/comments`,
       "--paginate",
       "--jq",
-      '.[] | select(.user.login == "github-actions[bot]") | .body',
+      '.[] | select(.user.login == "github-actions[bot]") | .body | scan("<!-- red-test [a-f0-9]{64} -->")',
     ]);
     if (keys.some((key) => comments.includes(key))) return issue;
   }

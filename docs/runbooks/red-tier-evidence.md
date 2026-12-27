@@ -28,7 +28,7 @@ comments on the same issue.
 
 ## Repair Objectives on main
 
-Runtime, Tier 1 and full Qualification report jobs share a GitHub Actions concurrency group.
+Runtime, Tier 1 and scheduled Qualification report jobs share a GitHub Actions concurrency group.
 Each reads its open red label before publishing. The first failure creates a P0 Bug with
 the Objective, local route, Claude builder and Codex reviewer labels in one request.
 Configure `RED_ALERT_TOKEN` before enabling these jobs. Use a fine-grained token owned by a
