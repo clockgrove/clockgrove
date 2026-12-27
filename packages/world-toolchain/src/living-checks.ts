@@ -208,13 +208,14 @@ async function check(
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
   const clocks = playClocks(policy, world.behavior);
+  if (world.rules.length) clocks.add("pack rules");
   const movable = new Set(
     initial.document.state.entities
       .filter((e) => ceilingOf(policy, e.archetypeId) !== "anchored")
       .map((e) => String(e.objectId)),
   );
   const objects = policy.entities.filter((item) => movable.has(item.id)).map((item) => item.id);
-  const scope = actionScope(policy, game, players, objects);
+  const scope = actionScope(policy, game, players, objects, world.rules);
   const outcomes = playOutcomes();
   const acts = new Set(["move", "pickup", "drop"]);
   const positions = playPositions(clocks);
@@ -318,7 +319,7 @@ async function check(
           acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
           attempts++;
           const next = await play(position, step, branches);
-          if (next.stopped) {
+          if (next.stopped !== undefined) {
             stopped = next.stopped;
             break search;
           }
