@@ -11,6 +11,7 @@ import { lookActs } from "./look-acts.js";
 import { citations, paperDay } from "./paper.js";
 import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs, sharedRun } from "./played-acts.js";
+import { registerPlayerActs } from "./player-acts.js";
 import { playerWorlds, visibleCompany } from "./private-world.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
@@ -32,7 +33,7 @@ const CATCHING_UP = "world_catching_up";
 const UNOBSERVED = { ok: false, error: "observation_failed" };
 
 /**
- * What the player may do now: nothing once they left, or once a game's ending stopped the world. One
+ * What the player may do now: only writing for later worlds survives a stopping ending. One
  * whose body only stepped out sees nothing, yet their next act brings them back.
  */
 async function openActs(
@@ -49,7 +50,9 @@ async function openActs(
   ];
   try {
     const { actions, over } = look ?? (await shared.lookAt(token, scope));
-    return over === undefined ? open(actions) : [];
+    return over === undefined
+      ? open(actions)
+      : list(actions).filter((act) => act.kind === "game-writing");
   } catch (error) {
     if (shared.refusalOf(error)?.status !== 409) throw error;
     return steppedOut === true ? open(lookActs({})) : [];
@@ -395,6 +398,8 @@ for (const name of ["hit", "mend"]) {
 }
 
 defineCare();
+registerPlayerActs();
+
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ticket: _ticket, ...fields } = properties;
   return {
@@ -408,6 +413,8 @@ definePlayTool({
   commands: [
     "visitor.care",
     "visitor.sense",
+    "visitor.shove",
+    "visitor.sound",
     "visitor.mobility",
     "visitor.fasten",
     "visitor.unfasten",

@@ -919,7 +919,7 @@ function standingOf(
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  { policy: installed, facts }: InstalledVisitorPolicy,
+  { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
@@ -929,7 +929,16 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, facts, ...standing, possessions, beside, brought, act: view.body?.standing };
+  return {
+    policy,
+    facts,
+    spaceDefinitions,
+    ...standing,
+    possessions,
+    beside,
+    brought,
+    act: view.body?.standing,
+  };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -965,14 +974,22 @@ export class PostgreSqlCommandOwner {
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
   }
-  private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
+  private async visitorRead(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    forLook = false,
+  ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const resources = await this.reader.visitorResources(authorization, scope, "policies");
+    const resources = await this.reader.visitorResources(
+      authorization,
+      scope,
+      forLook && isWorldGuest(context) ? ["policies", "spaces"] : "policies",
+    );
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
@@ -1131,7 +1148,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(scope, context, true);
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight);
@@ -1155,7 +1172,10 @@ export class PostgreSqlCommandOwner {
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
     const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
-      const resources = await this.reader.visitorResources(authorization, scope, "policies");
+      const resources = await this.reader.visitorResources(authorization, scope, [
+        "policies",
+        "spaces",
+      ]);
       const facts = await this.reader.installedFacts(authorization, scope, resources);
       return { resources, facts };
     });
@@ -1230,7 +1250,7 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(scope, context, true);
     const look = await this.projectLook(read, context, await this.visitorSight(read));
     return { look, stored: read.state };
   }
@@ -1282,7 +1302,7 @@ export class PostgreSqlCommandOwner {
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
       guest,
-      ...(guest && !watching && { playingGuest: true }),
+      ...(guest && !watching && { playingGuest: true, roles: context.roles }),
       watching,
       clockPolicy: state.clockPolicy,
     });
