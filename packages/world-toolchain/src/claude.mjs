@@ -5,6 +5,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const prefix = "mcp__world__";
+// Keep transcript indices identical at capture and save, independently of tool grants.
+/** @param {string[]} names */
+const recordedTools = (names) =>
+  [...names, "play_hint", "play_leave", "play_undo", "play_start"].map((name) => prefix + name);
+
 // 300 characters fit a few terminal lines and hold a CLI's first error message; 8 KiB of
 // stderr bounds memory while still covering that message.
 const detailLength = 300;
@@ -31,6 +36,7 @@ export async function playClaude({
   nextCall,
 }) {
   const tools = names.map((name) => `${prefix}${name}`);
+  const recorded = recordedTools(names);
   const home = await mkdtemp(join(tmpdir(), "clockgrove-claude-"));
   const { PATH, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY } = process.env;
   try {
@@ -133,7 +139,7 @@ export async function playClaude({
         reported.push(event.error);
       if (event?.type === "assistant" && typeof event.message?.model === "string")
         model = event.message.model;
-      collect(calls, event, tools, nextCall);
+      collect(calls, event, recorded, nextCall);
     }
     const ending = await finished;
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
@@ -312,7 +318,7 @@ function collect(calls, event, tools, nextCall) {
  * @param {string} text @param {string[]} names */
 export function recordedCalls(text, names) {
   const calls = new Map();
-  const tools = names.map((name) => prefix + name);
+  const tools = recordedTools(names);
   for (const line of text.split("\n")) collect(calls, parse(line), tools, undefined);
   return [...calls.values()];
 }

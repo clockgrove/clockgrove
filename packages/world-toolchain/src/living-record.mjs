@@ -94,6 +94,7 @@ export function visitorOf(joined) {
     look: {},
     seen: new Set(),
     receipts: new Map(),
+    keys: new Set(),
   };
   remember(visitor, joined, 0);
   return visitor;
@@ -104,7 +105,7 @@ export function visitorOf(joined) {
 function visible(field, visitor, visitors) {
   /** @param {Data} person */
   const party = (person) => {
-    const slot = visitors.findIndex((v) => v.id === person.id);
+    const slot = visitors.findIndex((v) => person.id && v.id === person.id);
     return slot < 0 ? { name: person.name } : { player: slot + 1 };
   };
   /** @param {Data} item */
@@ -234,7 +235,10 @@ export function project(input, visitor, visitors, step) {
       }
       if ([...visitor.here].filter((id) => visitor.known.get(id)?.name === value).length > 1)
         unsupported(key);
-      if (!["give", "want", "thing", "target", "with"].includes(key)) unsupported(key);
+      // Only amount trades may use a resource kind instead of an observed thing.
+      if (["give", "want"].includes(key) && input.action[key + "Quantity"] !== undefined)
+        return value;
+      if (!["thing", "target", "with"].includes(key)) unsupported(key);
     }
     return value;
   }
@@ -355,7 +359,13 @@ export function livingSteps(calls, lookAt, observe) {
     }
     const player =
       slots.get(identity) ?? (call.player === undefined && visitors.length === 1 ? 1 : undefined);
-    if (!player) return null;
+    if (!player) {
+      if (call.name === "play_act")
+        throw new Error(
+          `Step ${steps.length + 1} (${call.input?.action?.kind ?? call.name}): unknown player for field token`,
+        );
+      return null;
+    }
     const visitor = visitors[player - 1];
     const { look, outcome } = answer;
     const mutation = ["play_act", "play_leave", "play_undo"].includes(call.name);
@@ -368,6 +378,11 @@ export function livingSteps(calls, lookAt, observe) {
       let action;
       try {
         if (!outcome) unsupported("outcome");
+        // A repeated idempotency key may have returned a prior receipt without acting.
+        if (key !== undefined) {
+          if (visitor.keys.has(key)) unsupported("key");
+          visitor.keys.add(key);
+        }
         action = project(input, visitor, visitors, index);
       } catch (error) {
         throw new Error(`Step ${index} (${kind}): ${error.message}`);
@@ -375,6 +390,8 @@ export function livingSteps(calls, lookAt, observe) {
       const original = call.input.action;
       const room = visitor.look.place?.id;
       const way = exits.get(passage(room, original?.exit));
+      if (typeof action.target === "string")
+        action.target = exits.get(passage(room, action.target))?.exit ?? action.target;
       if (original?.kind === "build") {
         const door = {
           exit: action.exit,

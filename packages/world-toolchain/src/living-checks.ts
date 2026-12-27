@@ -74,11 +74,13 @@ async function check(
   if (replay && !Array.isArray(replay)) {
     if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
-    const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
+    const index = acts.findIndex(
+      (step) => step.player > players || (step.afterJoin ?? step.seated ?? 0) > players,
+    );
     if (index >= 0) return failure("INVALID_STEP", "Player absent.", { index });
     const { failure: problem, ending } = await playSteps(optionValue(options, "--pack"), acts, {
       game: game.id,
-      players: acts.at(-1)?.seated ?? players,
+      players: acts.at(-1)?.afterJoin ?? acts.at(-1)?.seated ?? players,
       start: game.start.on === "players",
     });
     if (problem)

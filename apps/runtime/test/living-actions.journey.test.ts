@@ -21,6 +21,9 @@ it("accounts for every field registered for play_act", () => {
   });
 
   for (const [kind, { properties }] of playedActs) {
+    // Include verbs with no parameters as well as each required and optional field.
+    const projected = project({ action: { kind } }, visitor, [visitor], 1);
+    expect(projected.kind).toBe(kind === "go" ? "move" : kind);
     for (const field of Object.keys(properties)) {
       if (["token", "ticket"].includes(field)) continue;
       const value =
