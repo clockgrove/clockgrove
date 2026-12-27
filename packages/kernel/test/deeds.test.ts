@@ -748,8 +748,12 @@ describe("regard", () => {
     expect(deedChoices({ ...input, quiet: new Set(["ada"]) })).toEqual({ guard: true, words: [] });
     expect(deedChoices({ ...input, holderId: "baker" })).toEqual(none);
     expect(deedChoices({ ...input, beliefs: [{ ...harm, status: "contradicted" }] })).toEqual(none);
-    const { doer, ...unknown } = harm.deed!;
+    const { doer: _doer, ...unknown } = harm.deed!;
     const guard = { ...input, deeds: policyOf({ encounters: ["guard", "warn"] }) };
+    expect(deedChoices({ ...guard, at: 100 + WEEK })).toEqual({ guard: true, words: [] });
+    const keeper = mind("keeper");
+    keeper.learn(hears("smith", "keeper", harm, 100));
+    expect(deedChoices({ ...guard, holderId: "keeper", beliefs: [keeper.belief] })).toEqual(none);
     expect(deedChoices({ ...guard, beliefs: [{ ...harm, deed: unknown }] })).toEqual({
       guard: true,
       words: [],

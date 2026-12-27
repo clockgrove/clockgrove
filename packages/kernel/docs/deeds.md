@@ -159,7 +159,8 @@ moves anyone, grants access or records a belief.
 - **Fetch** at `avoidAtFear` over a wrong selects the most trusted eligible friend
   elsewhere with a trust edge and current trust at least 5000. Smaller actor ID breaks ties.
 - **Guard** applies to a wrong involving the holder's property taken, forced or broken,
-  even when it cannot name the doer. Permission rules it out.
+  even when it cannot name the doer. It lasts while that belief stands, regardless of
+  forgiveness or fading distrust. Permission rules it out.
 - **Warn** at `refuseAtDistrust` proposes telling the listener the wrong even without
   trusting the listener. It replaces a telling of the same deed.
 

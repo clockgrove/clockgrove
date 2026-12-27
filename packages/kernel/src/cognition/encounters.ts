@@ -47,13 +47,11 @@ export function deedChoices(input: DeedEncounterInput): DeedChoices {
   let guard = false;
   for (const belief of input.beliefs) {
     if (!holdsDeed(belief, holderId)) continue;
+    // Forgiving a person does not change what happened to the holder's property.
+    if (harmedProperty(belief, holderId)) guard = true;
     beliefs.push(belief);
     const person = belief.deed?.doer?.personId;
-    if (person === undefined) {
-      // The owner can know its things were harmed without knowing whom to blame.
-      if (harmedProperty(belief, holderId)) guard = true;
-      continue;
-    }
+    if (person === undefined) continue;
     const held = byPerson.get(person) ?? [];
     held.push(belief);
     byPerson.set(person, held);
@@ -92,16 +90,13 @@ export function deedChoices(input: DeedEncounterInput): DeedChoices {
     }
     if (!regard.wrongs.length) continue;
     if (regard.fear >= deeds.responses.avoidAtFear) frightened = true;
-    for (const wrong of regard.wrongs) {
-      if (harmedProperty(wrong, holderId)) guard = true;
-      if (choices.includes("warn") && regard.distrust >= deeds.responses.refuseAtDistrust)
-        warnings.add(wrong.beliefId);
-    }
+    if (choices.includes("warn") && regard.distrust >= deeds.responses.refuseAtDistrust)
+      for (const wrong of regard.wrongs) warnings.add(wrong.beliefId);
   }
   const fetchId = frightened && choices.includes("fetch") ? friend : undefined;
   const tell = choices.includes("tell") && listenerTrust >= TRUSTED;
   const words: Array<DeedChoices["words"][number]> = [];
-  if (listenerId !== undefined && listenerId !== holderId) {
+  if ((tell || warnings.size > 0) && listenerId !== undefined && listenerId !== holderId) {
     for (const belief of beliefs.sort((a, b) =>
       a.beliefId < b.beliefId ? -1 : a.beliefId > b.beliefId ? 1 : 0,
     )) {
