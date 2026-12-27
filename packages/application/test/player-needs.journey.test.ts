@@ -84,7 +84,8 @@ function session(
   const goods = round
     ? [
         coat,
-        { ...coat, objectId: "club", heldBy: { kind: "character", objectId: "exposed-weather" } },
+        { pose, archetypeId, spaceId: "zone", objectId: "guard", conversationMode: "cognitive" },
+        { ...coat, objectId: "club", heldBy: { kind: "character", objectId: "guard" } },
       ]
     : offer
       ? [coat, { ...coat, objectId: "hat" }]
@@ -157,7 +158,7 @@ function session(
     ...(round && {
       residentRounds: [
         {
-          actorId: "exposed-weather",
+          actorId: "guard",
           startSpaceId: "zone",
           intervalMs: 100,
           repeat: true,
@@ -168,7 +169,7 @@ function session(
     ...((parts.length || round || harmSteps?.residents) && {
       entities: [
         ...policy.entities,
-        ...["exposed-weather", ...(round ? ["club"] : [])].map((id) => ({
+        ...["exposed-weather", ...(round ? ["club", "guard"] : [])].map((id) => ({
           id,
           name: id,
           description: id,
@@ -730,7 +731,7 @@ it("replays a scheduled blow only after agreement and stops on withdrawal", asyn
           changes: [
             {
               kind: "blow",
-              actor: { objectId: "exposed-weather" },
+              actor: { objectId: "guard" },
               target: identity("doc"),
               from: 10000,
               to: 7500,
