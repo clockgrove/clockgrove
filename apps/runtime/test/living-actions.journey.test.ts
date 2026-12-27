@@ -52,3 +52,21 @@ it("names unsafe steps, keeps built exits separate and seats a last observer",()
  expect(steps[4]).toMatchObject({afterJoin:2,observer:2,action:{exit:steps[1].action.exit}});
  expect(JSON.stringify(steps)).not.toMatch(/Private|Mine|left|right|home/u);
 });
+
+it("finds the same offer, vote and sealed order with fresh ids",()=>{
+ const view=(id:string)=>visitorOf({
+ personaId:"me",
+ playing:[{id,game:{id:"game"}}],
+ plot:{offers:[{id,from:{id:"me"},to:{name:"Keeper"},give:{kind:"food",quantity:2},want:{name:"Key"}}]},
+ look:{proposals:[{id,settingId:"hours",optionId:"day"}]},
+ });
+ const old=view("old");
+ const fresh=view("fresh");
+ const orders=[{type:"visitor.move",payload:{exit:"north"}}];
+ for(const [kind,field] of [["trade-accept","tradeId"],["vote","proposalId"],["game-orders","gameId"]] as const){
+ const action={kind,[field]:"old",...(kind==="game-orders"&&{orders,round:1}),...(kind==="vote"&&{choice:"yes"})};
+ const step=project({action},old,[old],1);
+ expect(JSON.stringify(step)).not.toContain("old");
+ expect(bind(step,fresh,[fresh],[{id:"fresh",game:{id:"game"}}],new Map())).toEqual({...action,[field]:"fresh"});
+ }
+});

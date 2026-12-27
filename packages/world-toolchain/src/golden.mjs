@@ -194,9 +194,10 @@ function word(steps, wordings) {
     if (!match || !field) return `--wording ${wording} does not name a step with wording.`;
     step.action[field] = match[2];
   }
-  const unworded = steps.flatMap((step, index) =>
-    step.ruled && fieldOf(step) && step.action[fieldOf(step)] === undefined ? [index + 1] : [],
-  );
+  const unworded = steps.flatMap((step, index) => {
+    const field = fieldOf(step);
+    return step.ruled && field && step.action[field] === undefined ? [index + 1] : [];
+  });
   if (unworded.length > 0)
     return `Step ${unworded.join(", ")} was ruled by the referee; give its wording with --wording STEP=TEXT.`;
   return undefined;
@@ -378,6 +379,12 @@ function livingLook(look, known) {
   return {...here,ids:new Set(learn(here).keys())};
 }
 
+/** Handwritten guest routes may leave the selected game's instance implicit.
+ * @param {string} kind */
+function gameOperand(kind) {
+  return (kind.startsWith("game-") && kind!=="game-start") || ["try","lay","draw-card"].includes(kind);
+}
+
 /** @typedef {{players:number,game:string,start:boolean}} Route */
 
 /** Play in a fresh world, joining visitors when they first entered the recording.
@@ -471,7 +478,7 @@ export async function play(client, steps, route) {
     if (step.player) {
       /** @type {any[]} */
       let games = [];
-      const instance = step.action.gameId ?? (route && !step.state && ["game-invite","game-join","game-pass","game-give-up","game-agree","game-orders","game-choose","game-withdraw","try","lay","draw-card","game-hint"].includes(step.action.kind) ? {game:route.game}:undefined);
+      const instance = step.action.gameId ?? (route && !step.state && gameOperand(step.action.kind) ? {game:route.game}:undefined);
       if (instance) {
         const read = await tool(client, "play_games", { token });
         if (read.error) return fail(index, read.error);
