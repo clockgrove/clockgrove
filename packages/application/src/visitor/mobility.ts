@@ -182,6 +182,13 @@ export function giftDiscovery(
   };
 }
 
+export function damageContact(act: VisitorAct) {
+  const wellbeing = act.behavior.policy.wellbeing;
+  return act.policy.playerNeeds?.harmSteps && wellbeing
+    ? { contact: { actor: act, criticalHealth: wellbeing.criticalHealth } }
+    : {};
+}
+
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
   act: VisitorAct,
@@ -215,6 +222,7 @@ export function movePossessions(
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
   const visitor = {
+    ...damageContact(act),
     spaceId,
     personaId,
     senses,
@@ -260,7 +268,9 @@ export function movePossessions(
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),
       ...(effects &&
-        (effects.changes.length || settled?.state.structure !== state.structure) && {
+        (effects.harm ||
+          effects.changes.length ||
+          settled?.state.structure !== state.structure) && {
           damage: recordedDamage(effects),
         }),
       ...(passes.length > 0 && { passes }),
@@ -612,6 +622,7 @@ export function afterSupportChange(
     act.current,
     {
       ...act,
+      ...damageContact(act),
       roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
       presentPersonas: act.locked.holdings?.presentPersonas ?? [],
     },

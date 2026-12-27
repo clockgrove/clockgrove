@@ -16,7 +16,9 @@ import { computePayloadHash } from "../journal-verification.js";
 import { VISITOR_MOBILITY } from "./events.js";
 
 /** Inspectors lack the caller's public operands. Withhold the embedded result too. */
-export function damageReceipt(event: StoredEvent) {
+export function damageReceipt<
+  E extends Pick<StoredEvent, "type" | "payload" | "policyVersions" | "payloadHash">,
+>(event: E) {
   const record = event.payload as {
     damage?: unknown;
     notice?: unknown;
