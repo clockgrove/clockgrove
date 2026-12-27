@@ -57,6 +57,12 @@ it("lists and performs plain fastening and damage acts without a model", async (
     expect.arrayContaining([unlock, force, { kind: "hit" }, { kind: "bar" }, { kind: "brace" }]),
   );
   expect(held.may.act).not.toContainEqual(lockDoor);
+  const { invitation } = (await call("play_invite", { token, kind: "watch" })).value;
+  const watcher = (await call("play_join", { invitation })).value;
+  expect(watcher.as).toBe("watch");
+  const watching = (await call("play_look", { token: watcher.token })).value;
+  expect(watching.may.act).not.toContainEqual(unlock);
+  expect(watching.may.act).not.toContainEqual(force);
   const opened = await play(unlock);
   expect(opened.outcome.fastening).toBe("open");
   expect(opened.may.act).toContainEqual(lockDoor);

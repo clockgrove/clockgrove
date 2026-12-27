@@ -1283,6 +1283,7 @@ export class PostgreSqlCommandOwner {
       sight.observer,
     );
     if (!view.ok) return view;
+    const guest = isWorldGuest(context);
     const fields = await lookFields({
       client: this.client,
       authorization,
@@ -1293,7 +1294,8 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      guest: isWorldGuest(context),
+      guest,
+      ...(guest && !watching && { playingGuest: true }),
       watching,
       clockPolicy: state.clockPolicy,
     });
