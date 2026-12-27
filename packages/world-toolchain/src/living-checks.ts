@@ -170,7 +170,7 @@ async function check(
     return act(position, step.player, type, payload, branches);
   };
   const won = (p: Position) =>
-    ending(p)?.players.some((player) => player.result === "win" && !residents.some(r => r.actorId === player.personaId)) ?? false;
+    ending(p)?.players.some((player) => player.result === "win" && player.principalId !== "game-character") ?? false;
   if (replay) {
     let position = initial;
     for (const [index, step] of replay.entries()) {
@@ -324,7 +324,7 @@ async function check(
       }
       }
       if (successors.length && refused) {
-        stopped = "unsettled-skill";
+        stopped = group.length > 1 ? "unsettled-skill" : "unsettled outcome";
         break search;
       }
       outcomes.choice(from, successors);

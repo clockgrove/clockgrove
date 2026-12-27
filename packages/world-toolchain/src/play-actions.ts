@@ -103,7 +103,10 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
 }
 
 function amountField(offer: VisitorOffer) {
-  if (!offer.act.kind.startsWith("amount-") || !offer.asks) return;
+  if (!offer.asks) return;
+  if (offer.type === "visitor.wait" && offer.asks.minutes?.kind === "amount")
+    return {field:"minutes", most:offer.asks.minutes.most};
+  if (!offer.act.kind.startsWith("amount-")) return;
   for (const field of ["quantity", "times"]) {
     const ask = offer.asks[field];
     if (ask?.kind === "amount") return { field, most: ask.most };
@@ -131,7 +134,7 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
         )
           return {
             type: offer.type,
-            payload: { action: { ...(payload.action as object), [amount.field]: n } },
+            payload: offer.type === "visitor.wait" ? {minutes:n} : { action: { ...(payload.action as object), [amount.field]: n } },
           };
       }
       return;
@@ -349,7 +352,7 @@ export async function* choices(
   const spaceOf = (player: number) =>
     state.visitors?.find((v) => v.personaId === person(player).personaId)?.spaceId;
   for (let player = 1; player <= players; player++) {
-    if (!spaceOf(player)) yield [{ player, kind: "join" }];
+    if (!spaceOf(player) && !state.visitors?.some(v=>v.personaId===person(player).personaId && v.needs?.diedBy)) yield [{ player, kind: "join" }];
   }
   for (let player = 1; player <= players; player++) {
     const { personaId } = person(player);
@@ -408,6 +411,16 @@ export async function* choices(
         yield TRY_RESULTS.map((result) => ({ player, ...action, result }));
     }
 
+    const danger = policy.playerNeeds?.dangers?.find(d=>d.spaceId===space);
+    if (danger && needs?.health) {
+      const wait = offers.find(o=>o.act.kind==="wait" && o.asks?.minutes?.kind==="amount");
+      const amount = wait && amountField(wait);
+      if (amount) {
+        // Waits take whole minutes. A longer exposure needs several waits.
+        const minutes = Math.min(amount.most, Math.ceil((danger.fatalAfterMs-(needs.exposureMs ?? 0))/60_000));
+        if (minutes > 0) yield [{player,kind:"offer",act:{kind:"wait",minutes}}];
+      }
+    }
     if (!open) continue;
     if (game.turns) yield [{ player, kind: "game-pass" }];
     if (game.start.on !== "players" || open.players.length >= players + (game.turns?.characters?.length ?? 0)) continue;
@@ -424,5 +437,5 @@ export async function* choices(
   }
   if (scope.departure)
     for (let player = 1; player <= players; player++)
-      if (spaceOf(player)) yield [{ player, kind: "leave" }];
+      if (spaceOf(player) && !state.visitors?.some(v=>v.personaId===person(player).personaId && v.needs?.diedBy)) yield [{ player, kind: "leave" }];
 }

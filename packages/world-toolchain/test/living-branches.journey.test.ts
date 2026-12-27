@@ -56,6 +56,7 @@ it("checks seeded starts, resident replies and confirmed death through living co
   expect(resident).toMatchObject({result:{routes:expect.anything()}});
   const pass={kind:"game-pass",player:1};
   expect(resident.result.routes.edges.filter((e:{from:number;step:{kind:string}})=>e.from===0 && e.step.kind==="game-pass").map((e:{step:unknown})=>e.step)).toEqual([0,1].map(n=>({...pass,outcomes:[n]})));
+  expect(resident.result.forcedWin).toBe(true);
   expect(resident.result.walkthrough).toEqual([{player:1,kind:"pickup",objectId:hammer}]);
   expect(await replay([{...pass,outcomes:[0]}])).toMatchObject({refusal:{code:"NOT_WON"},result:{ending:"home"}});
   expect(await replay([{...pass,outcomes:[1]},...resident.result.walkthrough])).toMatchObject({status:"ok"});
@@ -65,10 +66,11 @@ it("checks seeded starts, resident replies and confirmed death through living co
   expect(back).toMatchObject({result:{routes:expect.anything()}});
   expect(back.result.walkthrough).toEqual(route);
   expect(back.result.routes.edges[0].fatalFor).toEqual([1]);
-  expect(back.result.deaths).toContainEqual({edge:1,death:"setback",canWin:true,forcedWin:true});
+  expect(back.result.routes.edges[1]).toMatchObject({step:{player:1,kind:"offer",act:{kind:"wait",minutes:1}},fatalFor:[1]});
+  expect(back.result.deaths).toContainEqual({edge:2,death:"setback",canWin:true,forcedWin:true});
   expect(await replay(route)).toMatchObject({status:"ok",result:{ending:"home"}});
   await pack("final");
   const final=await run("winnability","--max-positions","20");
-  expect(final.result.deaths).toContainEqual({edge:1,death:"final"});
+  expect(final.result.deaths).toContainEqual({edge:2,death:"final"});
   expect(final.result.walkthrough).toBeNull();
 });

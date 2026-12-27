@@ -203,14 +203,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     let continuation: LockedPartitionState["continuation"];
     const visitors = visitorsOf(before.document.state);
     const here = visitors.body(identity)?.spaceId;
-    let utilityAnswer: unknown;
     const runtime: DueWorkPorts = {
-      ...(branches && behavior?.policy.utility?.decisionPoints && {
-        lateUtilityRun: () => async ({ record }) => {
-          const options = record.options.filter(o => o.key !== record.fallback);
-          return options[branches.pick("utility", options.length + 1) - 1]?.key;
-        },
-      }),
       ...(type === "visitor.referee" && {
         referee: {
           alias: "local",
@@ -248,19 +241,14 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             .map((item) => ({ ...item, scheduleId: item.id })),
       },
       journal: {
-        async recordedUtilityDecisions() { return undefined; },
-        async recordUtilityAnswer(_request, answer) { utilityAnswer = answer; },
         async executeWorldCommand(_request, step) {
           const document = live.document;
           const { state } = document;
           const visitors = visitorsOf(state);
           const bodies = visitors.all().filter(isPlaced);
           const anchor = visitors.body(identity)?.spaceId ?? null;
-          let append;
-          try {
-            append = step({
+          const append = step({
             ...(branches && { exploreOutcome: branches.pick }),
-            ...(utilityAnswer !== undefined && { utilityAnswer }),
             document,
             ...(!snapshot && {live}),
             players: visitors.all().filter(v => !v.needs?.diedBy),
@@ -283,11 +271,6 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
                 .map((body) => body.personaId),
             },
           });
-          } catch (error) {
-            live.settle(false);
-            throw error;
-          }
-          utilityAnswer = undefined;
           live.settle(append.state !== undefined);
           if (snapshot && append.state) live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {

@@ -1656,6 +1656,7 @@ export function runWorld(
               entities: thingsInWorld(current()),
               removable: () => removableLifecycleDead(current(), executing.place?.elsewhere).length,
             },
+            input.exploreOutcome,
           );
     const dying = new Set<string>(plan?.dying ?? []);
     const involved = new Set<string>([
@@ -2616,6 +2617,7 @@ export function runWorld(
           input.learnedCognition,
           decisionRandom,
           answer,
+          input.exploreOutcome,
         );
         selection = trial;
         routineRandom = trial.randomState;
@@ -2730,6 +2732,7 @@ export function runWorld(
           input.learnedCognition,
           decisionRandom,
           answer,
+          input.exploreOutcome,
         );
         selection = scoring;
         routineRandom = scoring.randomState;

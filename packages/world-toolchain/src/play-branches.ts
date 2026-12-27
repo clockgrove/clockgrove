@@ -6,13 +6,19 @@ export class PlayBranches {
   readonly sources: string[] = [];
   constructor(private readonly prefix: readonly number[] = []) {}
 
-  pick = (source: string, size: number, ordinary = 0) => {
+  private readonly trials = new Map<string,number>();
+  pick = (source: string, size: number, ordinary = 0, key?:string) => {
     if (size < 2) return ordinary;
+    const trial = key === undefined ? undefined : JSON.stringify([source, key, size, ordinary]);
+    const known = trial && this.trials.get(trial);
+    if (typeof known === "number") return known;
     const answer = this.prefix[this.answers.length] ?? 0;
     this.sizes.push(size);
     this.answers.push(answer);
     this.sources.push(source);
-    return (ordinary + answer) % size;
+    const selected = (ordinary + answer) % size;
+    if (trial) this.trials.set(trial,selected);
+    return selected;
   };
 
   valid() {
