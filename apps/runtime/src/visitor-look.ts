@@ -1,5 +1,4 @@
-import type { WorldState } from "@clockgrove/domain";
-import { isCharacter } from "@clockgrove/domain";
+import { isCharacter, type WorldState } from "@clockgrove/domain";
 import {
   lookAsVisitor,
   UNSEEN,
@@ -78,7 +77,7 @@ export function livingLook(
       if (thing.lit !== undefined) existing.lit ||= thing.lit;
       continue;
     }
-    const entry = seen.loose && !seen.held ? { ...loose.get(thing.id)! } : { ...thing };
+    const entry = seen.loose && !seen.held ? loose.get(thing.id)! : thing;
     entries.set(key, {
       ...entry,
       ...(thing.lit !== undefined && { lit: thing.lit }),

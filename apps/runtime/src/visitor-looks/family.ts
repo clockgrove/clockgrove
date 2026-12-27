@@ -8,6 +8,7 @@ import type {
   PostgreSqlClient,
   visitorHeard,
 } from "@clockgrove/persistence";
+import type { LivingScene as Scene } from "../visitor-look.js";
 
 /**
  * The families of visitor act that add to a player's look. Each file in `families/` adds its own id
@@ -26,8 +27,6 @@ export interface LookFields {}
  */
 // biome-ignore lint/suspicious/noEmptyInterface: each family's file adds its reads
 export interface LookReads {}
-
-import type { LivingScene as Scene } from "../visitor-look.js";
 
 type View =
   | Exclude<ReturnType<typeof lookAsVisitor>, { ok: true }>
