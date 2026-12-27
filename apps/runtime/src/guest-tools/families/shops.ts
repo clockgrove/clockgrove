@@ -49,7 +49,7 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
                   name,
                   money,
                   unitPrice,
-                  ...(goods && { goods }),
+                  ...(typeof goods === "string" && { goods }),
                 }),
               )
             : undefined,
@@ -59,7 +59,7 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
         value: ({ quotes }) =>
           Array.isArray(quotes)
             ? list(quotes).map(({ stockId, money, unitPrice, speakers, stockTag }) => ({
-                ...(stockTag && { stockTag }),
+                ...(typeof stockTag === "string" && { stockTag }),
                 stockId,
                 money,
                 unitPrice,

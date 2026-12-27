@@ -4,6 +4,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
@@ -146,10 +147,26 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       expect((await look()).saleStories).toEqual([
         { id: "tallowmere.cooper", words: "I sold one barrel for 9 coin." },
       ]);
-      const journal = journalOf({ world, fixture });
-      const payments = (await journal.events())
-        .filter((e) => e.type === "visitor.commons" && e.payload.fact?.action?.startsWith("shop-"))
-        .map((e) => e.payload.fact);
+      const journal = journalOf({ world, fixture: undefined });
+      const sql = async (query: string) =>
+        JSON.parse(await database.psqlQuery(fixture.tools, fixture.environment, query));
+      const payments = await sql(`SELECT jsonb_agg(payload->'fact' ORDER BY journal_position)
+         FROM clockgrove.events WHERE event_type='visitor.commons' AND payload->'fact'->>'action' LIKE 'shop-%'`);
+      const piles =
+        (await sql(`SELECT jsonb_object_agg(row_key,value) FROM clockgrove.partition_state_rows
+         WHERE collection='thing' AND row_key IN ('tallowmere.till','tallowmere.store','tallowmere.barrels')`)) as Record<
+          string,
+          never
+        >;
+      expect(
+        Object.fromEntries(
+          Object.entries(piles).map(([id, row]) => [id, decodeCanonicalNode(row)]),
+        ),
+      ).toMatchObject({
+        "tallowmere.till": { resource: { quantity: 25 } },
+        "tallowmere.store": { resource: { quantity: 2 } },
+        "tallowmere.barrels": { resource: { quantity: 0 } },
+      });
       expect(payments).toMatchObject([
         { action: "shop-work", unitPrice: 6, goodsId },
         { action: "shop-sell", unitPrice: 5, goodsId },
