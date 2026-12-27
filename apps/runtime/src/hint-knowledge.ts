@@ -30,12 +30,19 @@ export function hintKnowledge({ sight, state, visitor }: SightedRead) {
     if (item.group) names.add(item.group);
     ids.add(item.id);
   }
+  const exits = new Set<string>();
   for (const room of policy.spaces) {
     ids.add(room.id);
     names.add(room.name);
-    for (const exit of room.exits) names.add(exit.name);
+    for (const exit of room.exits) exits.add(exit.name);
   }
-  return { seen: [...seen], unseen: [...names].filter((name) => !seen.has(name)), ids, handles };
+  return {
+    seen: [...seen],
+    unseen: [...new Set([...names, ...exits])].filter((name) => !seen.has(name)),
+    ids,
+    handles,
+    names,
+  };
 }
 
 // Separate characters in scripts where a name need not be separated by spaces.
@@ -52,7 +59,7 @@ function words(text: string) {
 }
 
 export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeof hintKnowledge>>) {
-  const { seen, unseen, ids, handles } = knowledge;
+  const { seen, unseen, ids, handles, names } = knowledge;
   const sentence = ` ${words(text)} `;
   const mentions = (name: string) => name !== "" && sentence.includes(` ${name} `);
   const known = new Set(seen.map(words));
@@ -74,6 +81,9 @@ export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeo
   for (const name of unseen) {
     const key = words(name);
     if (known.has(key)) continue;
+    // The pickup instruction uses "up" even in worlds with an undiscovered upward exit.
+    if (!names.has(name) && key === "up" && !sentence.replaceAll(" pick up ", " ").includes(" up "))
+      continue;
     if (mentions(key)) return false;
     // A shortened noun ("stone" for "singing stone") can still give it away.
     const noun = key.split(" ").at(-1)!;
