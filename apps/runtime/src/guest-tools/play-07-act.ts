@@ -1,0 +1,168 @@
+import type { JsonSchemaType } from "@modelcontextprotocol/server";
+import { definePlayTool, inPlay, refuse } from "./play.js";
+import { careWords, defineCare, unavailableCare } from "./play-care.js";
+import { definePlayedAct, playedActs } from "./played-acts.js";
+import { registerPlayerActs } from "./player-acts.js";
+import { kind, OPENS, object, text, ticket } from "./schema.js";
+import { COMMONS } from "./shared-commons.js";
+import { sharedRetry } from "./shared-retry.js";
+
+for (const kind of ["light", "extinguish"])
+  definePlayedAct(kind, {
+    description: kind === "light" ? "Light a light source." : "Put out a light source.",
+    properties: { target: text },
+    optional: [],
+    run: (shared, { token, target }) =>
+      shared.act(String(token), "sense", { action: { kind, target } }),
+  });
+
+definePlayedAct("listen", {
+  description: "Listen for sounds here.",
+  properties: {},
+  optional: [],
+  run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "listen" } }),
+});
+definePlayedAct("touch", {
+  description: "Feel for things here.",
+  properties: {},
+  optional: [],
+  run: (shared, { token }) => shared.act(String(token), "sense", { action: { kind: "touch" } }),
+});
+definePlayedAct("put", {
+  description: "Put a thing you hold into a container.",
+  properties: { objectId: text, containerId: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, objectId, containerId, confirm }) =>
+    shared.act(String(token), "mobility", {
+      action: { kind: "placeInContainer", objectId, containerId },
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
+});
+
+for (const name of ["fasten", "unfasten", "force"]) {
+  definePlayedAct(name, {
+    description:
+      name === "force"
+        ? "Force a way or thing, optionally with a pry tool."
+        : name === "fasten"
+          ? "Fasten a way or thing."
+          : "Unfasten a way or thing.",
+    properties: { target: text, ...(name === "force" && { toolId: text }) },
+    optional: name === "force" ? ["toolId"] : [],
+    run: (shared, { token, ...fields }) => shared.act(String(token), name, fields),
+  });
+}
+definePlayedAct("brace", {
+  description: "Brace an exit with a thing you hold or a carrier here.",
+  properties: { objectId: text, exit: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, confirm, ...fields }) =>
+    shared.act(String(token), "brace", {
+      ...fields,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
+});
+definePlayedAct("bar", {
+  description: "Bar a container or closed thing (targetId) with a rigid object (objectId).",
+  properties: { objectId: text, targetId: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, confirm, ...fields }) =>
+    shared.act(String(token), "bar", {
+      ...fields,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
+});
+for (const name of ["hit", "mend"]) {
+  definePlayedAct(name, {
+    description:
+      (name === "hit"
+        ? "Hit a thing with a tool you hold."
+        : "Mend a thing with a held tool and matching material.") +
+      " Only after agreeing to a warning, repeat with its confirm.",
+    properties: {
+      toolId: text,
+      targetId: text,
+      ...(name === "mend" && { materialId: text }),
+      confirm: text,
+    },
+    optional: ["confirm"],
+    run: (shared, { token, confirm, ...fields }) =>
+      shared.act(String(token), "use", {
+        action: { kind: name, ...fields },
+        ...(confirm !== undefined && { confirmCommandId: confirm }),
+      }),
+  });
+}
+
+defineCare();
+registerPlayerActs();
+
+const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
+  const { token: _token, ticket: _ticket, ...fields } = properties;
+  return {
+    ...(object({ kind: kind(name), ...fields }, optional) as object),
+    ...(description !== undefined && { description: inPlay(description) }),
+  } as JsonSchemaType;
+});
+
+definePlayTool({
+  name: "play_act",
+  commands: [
+    "visitor.care",
+    "visitor.sense",
+    "visitor.shove",
+    "visitor.sound",
+    "visitor.mobility",
+    "visitor.fasten",
+    "visitor.unfasten",
+    "visitor.force",
+    "visitor.brace",
+    "visitor.bar",
+  ],
+  keyed: true,
+  opens: true,
+  turns: true,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a phrase from look.care runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  properties: {
+    token: text,
+    words: text,
+    action: { oneOf: actSchemas },
+    toolId: text,
+    targetId: text,
+    retry: text,
+    ticket,
+  },
+  optional: ["words", "action", "toolId", "targetId", "retry", "ticket"],
+  async run(shared, { token, words, action, toolId, targetId, retry, ticket: share }, context) {
+    if ([words, action, retry].filter((given) => given !== undefined).length !== 1)
+      throw refuse("Pass words, an action or a retry: one of them.");
+    if (toolId !== undefined || targetId !== undefined) {
+      if (words === undefined) throw refuse("Pass toolId or targetId only with words.");
+      return shared.act(
+        token,
+        "referee",
+        {
+          action: words,
+          onlyNamed: true,
+          ...(toolId !== undefined && { toolId }),
+          ...(targetId !== undefined && { targetId }),
+        },
+        share,
+      );
+    }
+    if (retry !== undefined) return sharedRetry(shared, token, retry);
+    const unavailable = action && (await unavailableCare(shared, token, action));
+    if (unavailable) return unavailable;
+    const choice = action ??
+      (words ? await careWords(shared, token, words) : undefined) ?? {
+        kind: "attempt",
+        text: words,
+      };
+    const { kind: name, ...fields } = choice;
+    if (typeof name !== "string") throw refuse("Unknown act.");
+    const act = playedActs.get(name);
+    if (act === undefined) throw refuse("That is not an act this world knows.");
+    const shared_ = "ticket" in act.properties && share !== undefined ? { ticket: share } : {};
+    return act.run(shared, { ...fields, ...shared_, token }, context);
+  },
+});
