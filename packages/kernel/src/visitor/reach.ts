@@ -380,7 +380,7 @@ export function resolveVisitorTarget(
   }
   const [objectId] = matches;
   if (matches.size === 1 && objectId) return { ok: true, objectId } as const;
-  if (!matches.size) {
+  if (!matches.size && visitor.senses.discoveries.length) {
     const known = discoveries(visitor);
     if (!known.size) return unknown;
     const enclosed = current.state.entities.filter(
