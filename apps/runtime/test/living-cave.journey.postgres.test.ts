@@ -82,7 +82,12 @@ it("wins every recorded cave journey and lets either player move time", async ({
         const started = await play("play_start", undefined, calls[0].input);
         const { token } = started;
         const seen = await play("play_look", token);
-        const told = ({ look, perceived, time, may }: typeof started) => ({
+        expect(seen.look.leader).toEqual({
+          id: started.personaId,
+          name: expect.stringMatching(/^Guest [0-9a-f]{6}$/),
+          notice: "You lead this world. You can invite and remove players.",
+        });
+        const told = ({ look: { leader: _, ...look }, perceived, time, may }: typeof started) => ({
           look,
           perceived,
           time,

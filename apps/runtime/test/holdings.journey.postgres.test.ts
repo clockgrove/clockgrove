@@ -511,7 +511,11 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           )
           .join(" UNION ALL "),
       );
-      expect(holds.split("\n").sort()).toEqual(["clockgrove.partition_states"]);
+      // A fork point is a copy of the state, which no role but its own functions can read.
+      expect(holds.split("\n").sort()).toEqual([
+        "clockgrove.fork_points",
+        "clockgrove.partition_states",
+      ]);
     });
   });
 });
