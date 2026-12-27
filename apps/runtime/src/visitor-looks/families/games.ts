@@ -226,8 +226,14 @@ export const gamesLookFamily: LookFamily<"games"> = {
       const player = { ...visitor, principalId: authorization.principalId };
       return screenedHint(
         read,
-        gameHint(installed.policy.games, state.games, player, level, gameId, (game, open) =>
-          walkthroughHint(read, game, open, level),
+        gameHint(
+          installed.policy.games,
+          state.games,
+          player,
+          level,
+          gameId,
+          (game, open) => walkthroughHint(read, game, open, level),
+          { ...read.sight, current: { state, possessions: read.sight.possessions } },
         ),
         model,
       );

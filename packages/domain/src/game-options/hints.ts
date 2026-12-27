@@ -32,21 +32,30 @@ declare module "../game-option.js" {
   }
 }
 
-export function currentHint(game: GameDeclaration, player: GamePlayer, level: GameHintLevel) {
+export function currentHint(
+  game: GameDeclaration,
+  player: GamePlayer,
+  level: GameHintLevel,
+  perceived?: (point: string) => boolean,
+) {
   const index =
     game.hints?.findIndex(({ point }) => point === undefined || !player.awarded.includes(point)) ??
     -1;
   const hint = game.hints?.[index];
   if (!hint && !game.walkthroughHints) return;
+  const withheld = hint?.point !== undefined && !perceived?.(hint.point);
   const points = `hint ${game.walkthroughHints ? "walkthrough" : index + 1} ${level}`;
   const price = game.hintCosts?.[level] ?? 0;
-  const cost = player.paidHints?.includes(points)
-    ? 0
-    : game.allowNegativeHintScore
-      ? price
-      : Math.min(price, Math.max(0, player.score));
+  const cost =
+    withheld || player.paidHints?.includes(points)
+      ? 0
+      : game.allowNegativeHintScore
+        ? price
+        : Math.min(price, Math.max(0, player.score));
   return {
-    text: hint?.[level] ?? game.hintFallback ?? "Take another look around.",
+    ...(withheld && { withheld: true }),
+    text:
+      (withheld ? undefined : hint?.[level]) ?? game.hintFallback ?? "Take another look around.",
     points,
     cost,
     quote: `${points} for ${cost}`,
@@ -61,10 +70,10 @@ export const option: GameOption = {
     {
       kind: "game-hint",
       fields: ["gameId", "quote"],
-      decide(game, open, member, action) {
+      decide(game, open, member, action, _evidence, perceived) {
         if (action.kind === "game-hint") {
           for (const level of GAME_HINT_LEVELS) {
-            const offer = currentHint(game, member, level);
+            const offer = currentHint(game, member, level, perceived);
             if (offer?.cost && offer.quote === action.quote)
               return {
                 ok: true,

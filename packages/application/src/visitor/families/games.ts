@@ -190,6 +190,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
   reads({ payload }, { policy }) {
     // Admission may relocate a player's inventory and whole stocks from other rooms.
     const kind = isRecord(payload.action) && payload.action.kind;
+    if (kind === "game-hint") return undefined;
     return (kind === "game-start" || kind === "game-join") &&
       policy.games?.some((game) => game.starts)
       ? undefined
@@ -221,6 +222,9 @@ export const gamesFamily: VisitorFamily<"games"> = {
               ),
             ].filter((one) => !samePerson(one, act)),
           }
+        : undefined,
+      commons.kind === "game-hint"
+        ? { policy, current: act.current, observer: act, anchor: act.spaceId }
         : undefined,
     );
     if (!decision.ok) return recordFact(act, decision);
