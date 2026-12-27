@@ -103,6 +103,7 @@ function unavailable(act: VisitorAct, chosen?: string) {
       code: "name-taken",
       reason: "Another player in this world already has that name. Choose a different name.",
     });
+  return undefined;
 }
 
 export const movingFamily: VisitorFamily<"moving"> = {
