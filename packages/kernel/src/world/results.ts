@@ -14,6 +14,7 @@ import {
   type WorldState,
   withoutSealed,
 } from "@clockgrove/domain";
+import { RefusalSignal, refusal } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { upsertSchedule } from "../scheduler.js";
 import { settleHarm } from "../visitor/harm.js";
@@ -137,7 +138,11 @@ export function physicalEmitter(context: WorldContext) {
           ("water-" + before.revision) as EventId,
           criticalHealth,
         );
-        if (water.ok && water.changes.length)
+        if (!water.ok)
+          throw new RefusalSignal(
+            refusal("precondition-failed", "payload.toSpaceId", "harm.consent"),
+          );
+        if (water.changes.length)
           return context.emit({ ...event, waterHarm: { changes: water.changes, criticalHealth } });
       }
     }

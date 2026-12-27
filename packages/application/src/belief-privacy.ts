@@ -24,7 +24,9 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
   >;
   if (
     typeof event.type === "string" &&
-    (event.type.startsWith("resident.") || event.type === "structure.damaged") &&
+    (event.type.startsWith("resident.") ||
+      event.type === "structure.damaged" ||
+      event.type === "elements.changed") &&
     isRecord(event.payload)
   ) {
     const { refusal, damage, ...rest } = event.payload;

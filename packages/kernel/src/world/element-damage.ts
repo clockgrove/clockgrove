@@ -62,6 +62,7 @@ export function structuralExposure(
       !state.elements.fuels.some(({ id }) => state.elements!.things[id]?.heat === "burning"))
   )
     return { scene };
+  let refusal: string | undefined;
   const fires = new Map<string, { cause: EventId; setter?: string }>();
 
   const base = installed ?? { entrySpaceId: "", spaces: [], entities: [], spaceDefinitions: [] };
@@ -74,7 +75,11 @@ export function structuralExposure(
     const plan = loss(map, current, id, kind, missing, policy.wellbeing?.criticalHealth);
     if (!plan) return true;
     const { cause, result } = plan;
-    if (!result.ok) return false;
+    if (!result.ok) {
+      if (result.code === "no-harm" && map.playerNeeds?.harmSteps?.collapse)
+        refusal = result.reason;
+      return false;
+    }
     const by = setter ?? carrier;
     if (
       kind === "fire" &&
@@ -130,6 +135,7 @@ export function structuralExposure(
       burnThrough: (id: string, setter: string | undefined, carrier: string | undefined) =>
         accept(id, "fire", setter, carrier),
     },
+    refusal: () => refusal,
     changes(changes: readonly ElementChange[]) {
       return fires.size
         ? changes.map((change) =>

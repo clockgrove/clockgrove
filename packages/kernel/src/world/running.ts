@@ -2588,7 +2588,8 @@ export function runWorld(
             );
             if (!step?.ok) invalid("state.elements");
             const records = exposure.finish?.(step.elements) ?? [];
-            return { wet, waterHarm, exposure, step, records };
+            const refusal = water && !water.ok ? water.reason : exposure.refusal?.();
+            return { wet, waterHarm, exposure, step, records, refusal };
           };
           let plan = planExposure(current());
           // Close intervals before losing shelter or taking either kind of injury.
@@ -2621,6 +2622,7 @@ export function runWorld(
           emit({
             ...event("elements.changed", elementTime, {
               ...step.elements,
+              ...(plan.refusal && { refusal: plan.refusal }),
               changes: exposure.changes?.(step.changes) ?? step.changes,
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),

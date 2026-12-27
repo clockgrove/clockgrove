@@ -993,9 +993,18 @@ it("charges a rising flood once at its journal event and keeps the victims priva
   expect(body().needs).toMatchObject({ health: 6800, injury: { cause: event.eventId } });
   expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
   expect((await advance(pack.policy.decisionIntervalMs * 2n)).refusal).toBeUndefined();
-  expect(body("sam").needs?.health).toBe(6800);
+  // The second interval costs 1500 from urgent thirst alone.
+  expect(body("sam").needs?.health).toBe(5300);
   const safe = session(true, false, false, { hazard: "rise", harmSteps: { deepWater: 3200 } });
-  expect((await safe.advance(pack.policy.decisionIntervalMs)).refusal).toBeUndefined();
+  const withheld = await safe.advance(pack.policy.decisionIntervalMs);
+  expect(withheld.refusal).toBeUndefined();
+  const rise = withheld.events.find((e) => e.type === "elements.changed")!;
+  expect(
+    decodeCanonicalNode((rise.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({
+    payload: { refusal: "Everyone present must agree before a player can be hurt." },
+  });
+  expect(JSON.stringify(withoutBeliefs(rise).payload)).not.toContain("must agree");
   expect(safe.body().needs?.health).toBe(10000);
 });
 
@@ -1012,6 +1021,52 @@ it("withholds a burning support's collapse until agreed and replays its landing"
   const fallen = await advance(pack.policy.decisionIntervalMs * 2n);
   expect(fallen.refusal).toBeUndefined();
   const event = fallen.events.find((e) => e.type === "structure.damaged")!;
-  expect(body().needs).toMatchObject({ health: 6000, injury: { cause: event.eventId } });
+  expect(body().needs).toMatchObject({ health: 4500, injury: { cause: event.eventId } });
+  expect(
+    decodeCanonicalNode((event.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({
+    payload: {
+      damage: {
+        harm: {
+          changes: expect.arrayContaining([
+            expect.objectContaining({
+              kind: "collapse",
+              objectId: "panel",
+              from: 8500,
+              to: 4500,
+              cause: event.eventId,
+            }),
+          ]),
+        },
+      },
+    },
+  });
   expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
+});
+
+it("records a flood against resident wellbeing even without a player clock", async () => {
+  const { advance, resident } = session(true, false, false, {
+    unattended: true,
+    hazard: "rise",
+    harmSteps: { deepWater: 2700, residents: true },
+  });
+  const flooded = await advance(pack.policy.decisionIntervalMs);
+  expect(flooded.refusal).toBeUndefined();
+  const event = flooded.events.find((e) => e.type === "elements.changed")!;
+  expect(resident()).toBe(7300);
+  expect(
+    decodeCanonicalNode((event.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({
+    waterHarm: {
+      changes: expect.arrayContaining([
+        expect.objectContaining({
+          target: { objectId: "exposed-weather" },
+          kind: "deepWater",
+          from: 10000,
+          to: 7300,
+          cause: event.eventId,
+        }),
+      ]),
+    },
+  });
 });
