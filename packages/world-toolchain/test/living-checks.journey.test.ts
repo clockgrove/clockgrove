@@ -21,7 +21,8 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const run = (command: string, ...args: string[]) => {
     const { status, stdout, stderr } = spawnSync(
       process.execPath,
-      [cli, "pack", command, "--pack", ".", ...args],
+      // Exercise the default position budget in a small heap with room for the bundled CLI.
+      ["--max-old-space-size=96", cli, "pack", command, "--pack", ".", ...args],
       { cwd, encoding: "utf8" },
     );
     expect(stderr).toBe("");
@@ -211,6 +212,16 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
                 phases: [{ id: "race", rule: "ordered", end: { count: 1 } }],
               },
             }),
+            ...((trap || (players === 2 && !scenario)) && {
+              score: {
+                name: "Points",
+                points: [
+                  { id: "charts", worth: 1, when: { is: "player-in", space: "beacon.gallery" } },
+                  { id: "lamp", worth: 1, when: goal.when },
+                  { id: "tool", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } },
+                ],
+              },
+            }),
             endings: [
               ...(scenario === "process"
                 ? [
@@ -306,6 +317,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       result: {
         complete: true,
         positions: 6,
+        traps: [{ how: { stranded: "no path to a win" }, lasting: "rest of game" }],
         walkthrough: [solo[0]],
         loss: [{ player: 1, kind: "move", exit: "east" }],
         lostEnding: null,
@@ -349,7 +361,16 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   });
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("elements") },
-    result: { complete: false, stopped: "max-positions" },
+    result: {
+      complete: false,
+      stopped: "max-positions",
+      walkthrough: solo,
+      routes: {
+        blocked: expect.arrayContaining([
+          expect.objectContaining({ step: solo[1], reason: "fastened" }),
+        ]),
+      },
+    },
   });
   for (const [scenario, reason] of [
     ["environment", "environment"],
@@ -365,6 +386,12 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     expect(limited.refusal.message).not.toContain("beacon.master");
     expect(limited.result).not.toHaveProperty("unreachable");
   }
+  // The environment keeps histories distinct in a corridor without a win. Keep every edge of this long corridor.
+  await pack(1, "environment");
+  const bounded = check().result;
+  expect(bounded).toMatchObject({ complete: false, positions: 1000, stopped: "max-positions" });
+  expect(bounded.routes.edges).toHaveLength(999);
+  expect(bounded.routes.edges.at(-1)).toMatchObject({ from: 998, to: 999, durationMs: "1234" });
   await pack(1, "disconnected");
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "UNREACHABLE" },
@@ -382,7 +409,54 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     result: { complete: true, elapsedMs: "7404", reached: ["light"] },
   });
   await pack(1, "trap");
-  expect(check()).toMatchObject({
+  const partial = check("--max-positions", "3").result;
+  expect(partial).toMatchObject({
+    complete: false,
+    positions: 3,
+    routes: {
+      complete: false,
+      goals: [
+        { goal: "charts", attainable: true, walkthrough: [solo[0]] },
+        { goal: "lamp", attainable: null },
+        { goal: "tool", attainable: null },
+        { goal: "light", attainable: null },
+        { goal: "never", attainable: null },
+      ],
+    },
+  });
+  expect(partial.routes).not.toHaveProperty("closed");
+  expect(partial).not.toHaveProperty("traps");
+  const trapped = check();
+  const { routes, traps } = trapped.result;
+  expect(routes.goals).toMatchObject([
+    { kind: "point", goal: "charts", attainable: true, walkthrough: [solo[0]] },
+    { kind: "point", goal: "lamp", attainable: true, walkthrough: solo },
+    { kind: "point", goal: "tool", attainable: false, walkthrough: null },
+    { kind: "win", goal: "light", attainable: true, walkthrough: solo },
+    { kind: "win", goal: "never", attainable: false, walkthrough: null },
+  ]);
+  expect(routes.edges[routes.goals[3].targets[0]]).toMatchObject({
+    step: solo[1],
+    awards: ["lamp"],
+  });
+  expect(traps).toEqual([
+    { edge: expect.any(Number), how: { ending: "lost" }, lasting: "rest of game" },
+  ]);
+  const edge = traps[0].edge;
+  expect(routes.edges[edge]).toEqual({
+    from: 0,
+    to: expect.any(Number),
+    step: { player: 1, kind: "move", exit: "east" },
+    spaceId: "beacon.hall",
+    durationMs: "1234",
+    awards: [],
+  });
+  expect(routes.closed).toEqual([
+    { edge, kind: "point", goal: "charts" },
+    { edge, kind: "point", goal: "lamp" },
+    { edge, kind: "win", goal: "light" },
+  ]);
+  expect(trapped).toMatchObject({
     status: "failed",
     refusal: { code: "TRAP" },
     result: {
@@ -401,7 +475,20 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
     status: "ok",
-    result: { walkthrough: solo, elapsedMs: "2468" },
+    result: {
+      walkthrough: solo,
+      elapsedMs: "2468",
+      // Either player can earn charts, but reaching the tower always passes the gallery.
+      routes: {
+        goals: [
+          { goal: "charts", walkthrough: [solo[0]] },
+          { goal: "lamp" },
+          { goal: "tool" },
+          { goal: "light" },
+        ],
+        closed: [],
+      },
+    },
   });
   expect(replay(together)).toMatchObject({
     status: "ok",

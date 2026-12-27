@@ -135,7 +135,9 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
     );
   };
   expect((await watch(alice, { after: before })).frames).toEqual([
-    expect.objectContaining({ description: expect.stringMatching(/^A visitor left /u) }),
+    expect.objectContaining({ description: "A visitor drops Axe.", targetId: HELD[0] }),
+    expect.objectContaining({ description: "A visitor drops Hammer.", targetId: HELD[1] }),
+    expect.objectContaining({ description: "A visitor left Lantern room." }),
   ]);
   expect((await watch(alice, { presence: true })).room).toMatchObject({ spaceId: "beacon.tower" });
   expect((await watch(reader, { presence: true })).room).toBeUndefined();

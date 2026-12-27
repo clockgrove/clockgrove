@@ -1,97 +1,15 @@
-import { canMergePlayState, canonicalSerialize, ceilingOf } from "../../kernel/src/index.js";
+import { ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
 import { playClocks } from "./play-clocks.js";
+import { playPositions } from "./play-positions.js";
+import { playReport, type Step } from "./play-report.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
-type Step = { player: number } & (
-  | { kind: "move"; exit: string }
-  | { kind: "pickup" | "drop"; objectId: string }
-);
-type Branch = { position: Position; route: Step[]; parents: Set<Branch> };
-
-// Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
-// placement event is attribution only. Keep inventory, discoveries and scores.
-function positionParts({ document, clock }: Position) {
-  const { simulationTime, revision, visitors, entities, ...state } = document.state;
-  // A solo player always starts the next act at now. With another player,
-  // the same move can overlap an earlier act and leave a decision pending.
-  const shared = visitors && visitors.length > 1 && clock.shared;
-  return {
-    state,
-    ...(shared && {
-      shared: {
-        start: shared.start - simulationTime,
-        busy: shared.busy
-          .map(({ personaId, until }) => ({ personaId, until: until - simulationTime }))
-          .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
-      },
-    }),
-    entities: entities.map(({ needs, ...entity }) =>
-      needs
-        ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }
-        : entity,
-    ),
-    schedules: document.schedules.map(
-      ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => ({
-        remaining: dueAt - simulationTime,
-        kind,
-        priority,
-        tieBreakKey,
-        payloadVersion,
-        payload,
-        catchUpClass,
-      }),
-    ),
-    visitors: visitors?.map(({ placedBy, ...body }) => body) ?? [],
-    randomState: document.randomState,
-  };
-}
-
-// Only for explaining a cutoff. Never use this coarser comparison for admission.
-function cutoffDetail(queue: Branch[], overflow: Position) {
-  const windows = new Set<string>();
-  let overlap = false;
-  const samples = new Map<string, Map<string, string>>();
-  const changed = new Set<string>();
-  for (const position of [...queue.map((b) => b.position), overflow]) {
-    const { entities, schedules, ...rest } = positionParts(position);
-    if (!overlap && rest.visitors.length > 1) {
-      const { shared, ...other } = rest;
-      const key = canonicalSerialize([other, entities, schedules]);
-      // Admission already distinguished every full key, including the overflow.
-      overlap = windows.has(key);
-      windows.add(key);
-    }
-    const ids = new Set(schedules.map(({ payload }) => payload.objectId));
-    if (!ids.size) continue;
-    const key = canonicalSerialize([
-      rest,
-      entities.filter((e) => !ids.has(e.objectId)),
-      [...ids].sort(),
-    ]);
-    const previous = samples.get(key);
-    const current = new Map<string, string>();
-    for (const id of ids) {
-      const value = canonicalSerialize([
-        entities.filter((e) => e.objectId === id),
-        schedules.filter(({ payload }) => payload.objectId === id),
-      ]);
-      if (previous && previous.get(id) !== value) changed.add(id);
-      current.set(id, value);
-    }
-    if (!previous) samples.set(key, current);
-  }
-  const characters = changed.size
-    ? ` Character state or schedule differed for ${[...changed].join(", ")}.`
-    : "";
-  return characters + (overlap ? " Players’ overlapping acts left different busy intervals." : "");
-}
-
-// A full command and world snapshot per branch make the old compact solver's bound impractical.
+// Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
 const DEFAULT_POSITIONS = 1000;
 
 type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
@@ -216,6 +134,12 @@ async function check(
   }
   let initial = world.initial;
   const ending = (p: Position) => p.document.state.games?.ended.find((e) => e.game === game.id);
+  function awards(p: Position) {
+    const instance =
+      ending(p) ?? p.document.state.games?.open.find((open) => open.game === game?.id);
+    return [...new Set(p.awards.filter((a) => a.gameId === instance?.gameId).map((a) => a.points))];
+  }
+  const initialAwards = new Set<string>();
   let seated = 0;
   async function enter(player: number, action?: object) {
     const joined = action
@@ -224,6 +148,7 @@ async function check(
     if (!joined.position)
       return failure("JOIN_FAILED", joined.refusal ?? joined.stopped, { complete: false, player });
     initial = joined.position;
+    for (const point of awards(initial)) initialAwards.add(point);
     return undefined;
   }
   for (let player = 1; player <= players; player++) {
@@ -294,104 +219,90 @@ async function check(
         for (const kind of ["pickup", "drop"] as const) yield { player, kind, objectId };
     }
   }
-  const queue: Branch[] = [];
-  const seen = new Map<string, Branch>();
-  const winning = new Set<Branch>();
-  function admit(position: Position, parent?: Branch, step?: Step) {
-    for (const schedule of position.document.schedules)
-      if (schedule.kind !== "world.decision") clocks.add(schedule.kind);
-    const key = canMergePlayState(position.document.state, clocks)
-      ? canonicalSerialize(positionParts(position))
-      : undefined;
-    let branch = key === undefined ? undefined : seen.get(key);
-    if (!branch) {
-      if (queue.length >= limit) return false;
-      branch = {
-        position,
-        route: parent && step ? [...parent.route, step] : [],
-        parents: new Set(),
-      };
-      queue.push(branch);
-      if (key !== undefined) seen.set(key, branch);
-    }
-    if (parent) branch.parents.add(parent);
-    return true;
+  const positions = playPositions(clocks);
+  const report = playReport(game.score?.points.map((point) => point.id) ?? [], goals, [
+    ...initialAwards,
+  ]);
+  const { visits } = report;
+  const pending = new Map<number, Position>();
+  function admit(position: Position) {
+    const index = visits.length;
+    const known = positions.find(position, index);
+    if (known !== undefined) return known;
+    if (index >= limit) return;
+    const end = ending(position);
+    const open = position.document.state.games?.open.find((g) => g.game === game?.id);
+    visits.push({
+      awarded: open?.players.flatMap((player) => player.awarded) ?? [],
+      elapsedMs: elapsed(position),
+      won: won(position),
+      ...(end && { ending: end.ending }),
+      incoming: [],
+    });
+    if (!end) pending.set(index, position);
+    return index;
   }
   admit(initial);
-  const reached = new Set<string>();
-  let walkthrough: Step[] | undefined;
-  let loss: Step[] | undefined;
-  let lostEnding: string | undefined;
   let stopped: string | undefined;
-  let detail = "";
   let attempts = 0;
-  let winTime: string | undefined;
-  search: for (const branch of queue) {
-    const { position, route } = branch;
-    const end = ending(position);
-    if (end) {
-      if (won(position)) {
-        winning.add(branch);
-        reached.add(end.ending);
-        walkthrough ??= route;
-        winTime ??= elapsed(position);
-      } else if (!loss) {
-        loss = route;
-        lostEnding = end.ending;
-      }
-      continue;
-    }
-    // A cutoff leaves admitted siblings in the queue. Keep their terminal evidence.
-    if (stopped) continue;
+  // Map iteration picks up newly admitted worlds in breadth-first order.
+  search: for (const [from, position] of pending) {
+    pending.delete(from);
     let advanced = false;
     for (const step of candidates(position)) {
       attempts++;
       const next = await play(position, step);
       if (next.stopped) {
         stopped = next.stopped;
-        continue search;
+        break search;
       }
-      if (!next.position) continue;
-      if (!admit(next.position, branch, step)) {
+      if (!next.position) {
+        if (step.kind === "move") report.blocked.push({ from, step, reason: next.refusal });
+        continue;
+      }
+      const to = admit(next.position);
+      if (to === undefined) {
         stopped = "max-positions";
-        if (!clocks.size) detail = cutoffDetail(queue, next.position);
-        continue search;
+        break search;
       }
+      const spaceId =
+        position.document.state.visitors?.find((v) => v.personaId === person(step.player).personaId)
+          ?.spaceId ?? null;
+      report.connect({
+        from,
+        to,
+        step,
+        spaceId,
+        durationMs: (
+          next.position.document.state.simulationTime - position.document.state.simulationTime
+        ).toString(),
+        awards: awards(next.position),
+      });
       advanced = true;
     }
-    if (!advanced) loss ??= route;
-  }
-  if (!stopped && winning.size) {
-    // Set iteration visits newly added predecessors until no more can reach a win.
-    for (const branch of winning) for (const parent of branch.parents) winning.add(parent);
-    const trapped = queue.find((branch) => !winning.has(branch));
-    loss = trapped?.route;
-    lostEnding = trapped && ending(trapped.position)?.ending;
+    if (!advanced) visits[from]!.deadEnd = true;
   }
   const result = {
     scope: { game: game.id, players: seated, acts: ["move", "pickup", "drop"], objects },
-    positions: queue.length,
+    positions: visits.length,
     attempts,
     complete: !stopped,
     stopped: stopped ?? null,
-    reached: [...reached],
-    walkthrough: walkthrough ?? null,
-    elapsedMs: winTime ?? null,
-    loss: loss ?? null,
-    lostEnding: lostEnding ?? null,
-    ...(!stopped && { unreachable: goals.filter((goal) => !reached.has(goal)) }),
+    ...report.finish(!stopped),
   };
   if (stopped) {
-    if (clocks.size) detail = ` Clock-dependent play: ${[...clocks].join(", ")}.`;
+    const detail = clocks.size
+      ? ` Clock-dependent play: ${[...clocks].join(", ")}.`
+      : positions.detail();
     return failure(
       "INCOMPLETE",
       `Search stopped before exhausting the listed acts.${detail}`,
       result,
     );
   }
-  if (loss || reached.size < goals.length)
+  if (result.loss || result.reached.length < goals.length)
     return failure(
-      loss ? "TRAP" : "UNREACHABLE",
+      result.loss ? "TRAP" : "UNREACHABLE",
       "A branch cannot win or a winning ending was never reached with the listed acts.",
       result,
     );

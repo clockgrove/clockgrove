@@ -104,7 +104,7 @@ With a perception policy, each declared witness of a say or emote gets a
 live with the command and rebuilt from the journal identically, with no model call, each
 perceived at the event's recorded simulation time.
 
-A whisper to a persona has no witnesses. The journal binds `recipientPrincipalId`,
+A whisper to a persona records no resident witnesses. The journal binds `recipientPrincipalId`,
 `recipientWorldMembershipId` and `recipientPersonaId` to the authorized transition.
 The feed checks all three on live delivery and replay. A whisper to a character records
 `recipientActorId` instead, and its `witnesses` are the onlookers an emote there would
@@ -114,7 +114,8 @@ without its words; both get episodes as above. A recipient the installed policy 
 from hearing the whisper in full (sound occluded, access denied or reduced) hears no words:
 the journal records `recipientUnheard: true`, and the recipient among the `witnesses` when it
 can see the whisper, so live and on replay it only sees it, as an onlooker would, or perceives
-nothing. The feed delivers it to no visitor.
+nothing. Visitors who see either kind of whisper see the participants in their
+[feed](perception-feed.md), never the words unless addressed.
 The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 

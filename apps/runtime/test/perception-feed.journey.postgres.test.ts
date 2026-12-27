@@ -278,7 +278,11 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       }
       const twinReplay = await open(twin, samePersona.perceptions[0]!.cursor);
       await expect.poll(() => twinReplay.perceptions.at(-1)?.description).toBe(drop);
-      expect(twinReplay.perceptions.slice(0, -1)).toMatchObject(publicFrames);
+      expect(twinReplay.perceptions.slice(0, -1)).toMatchObject([
+        ...publicFrames,
+        { ...spoken, modality: "sight", description: "A visitor whispers to A visitor." },
+      ]);
+      expect(twinReplay.perceptions[2]).not.toHaveProperty("speech");
       twinReplay.socket.close();
       await submit("take-again", "containment.put", contents);
       await submit("drop-again", "containment.remove", contents);
