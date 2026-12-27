@@ -64,7 +64,8 @@
                 "enum": [
                   "pickup",
                   "drop",
-                  "give"
+                  "give",
+                  "recall"
                 ]
               },
               "thingId": {
@@ -82,7 +83,7 @@
               "thingId"
             ],
             "additionalProperties": false,
-            "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. Ids are those a look listed."
+            "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed."
           },
           {
             "type": "object",

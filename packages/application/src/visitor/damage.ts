@@ -21,8 +21,13 @@ export function damageReceipt(event: StoredEvent) {
     notice?: unknown;
     barTarget?: string;
     kind?: string;
+    learnedBy?: unknown;
   };
-  if (!record.damage && !record.notice && !record.barTarget) return event;
+  if (!record.damage && !record.notice && !record.barTarget) {
+    if (!record.learnedBy) return event;
+    const { learnedBy: _, ...payload } = record;
+    return { ...event, payload, payloadHash: computePayloadHash(payload) };
+  }
   const payload = event.type === VISITOR_MOBILITY ? { kind: record.kind } : {};
   return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
 }

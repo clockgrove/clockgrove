@@ -103,6 +103,9 @@ export const puttingFamily: VisitorFamily<"putting"> = {
           state,
           action.objectId,
           action.kind === "placeInContainer" ? null : actorHolding(payload),
+          action.kind === "placeInContainer"
+            ? { put: true }
+            : { fromContainer: action.containerId },
         )
       );
     },
