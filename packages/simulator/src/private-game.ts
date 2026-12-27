@@ -105,9 +105,9 @@ import {
   visitorItem,
   visitorItemById,
   visitorItemsOf,
-  visitorSpace,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
+  visitorSpace,
   wayHelpDenial,
   wearSteps,
 } from "@clockgrove/kernel";
