@@ -12,13 +12,18 @@ const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.m
   "@modelcontextprotocol/client",
 );
 const route = [
-  { kind: "carry", act: "pickup", thingId: "cave.key" },
-  { kind: "go", exit: "mouth" },
-  { kind: "carry", act: "pickup", thingId: "cave.stone" },
-  { kind: "go", exit: "hut" },
-  { kind: "carry", act: "drop", thingId: "cave.stone" },
+  { kind: "pickup", objectId: "cave.key" },
+  { kind: "move", exit: "mouth" },
+  { kind: "pickup", objectId: "cave.stone" },
+  { kind: "move", exit: "hut" },
+  { kind: "deposit", objectId: "cave.stone" },
 ];
 
+const acts = route.map((step) =>
+  step.kind === "move"
+    ? { kind: "go", exit: step.exit }
+    : { kind: "carry", act: step.kind === "deposit" ? "drop" : step.kind, thingId: step.objectId },
+);
 // Only the player is scripted. Emit the SDK's actual MCP content in Claude Code's stream format.
 const player = `#!/usr/bin/env node
 import {createRequire} from "node:module";
@@ -52,7 +57,7 @@ async function call(name,input) {
 const {token} = await call("play_start",{entry:"one"});
 await call("play_look",{token:"a"});
 await call("play_look",{token});
-if(win) for(const action of ${JSON.stringify(route)}) {
+if(win) for(const action of ${JSON.stringify(acts)}) {
   await call("play_act",{token,action});
   await call("play_games",{token});
 } else {
@@ -122,16 +127,33 @@ it("records isolated guest cave runs through the installed CLI and fails when no
     expect(text).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
     const record = JSON.parse(text);
     if (record.won) {
-      const { goldenSteps } = await import("../src/golden.mjs");
-      const steps = goldenSteps(record);
-      expect(steps?.map((step) => step.action.kind)).toEqual([
+      await promisify(execFile)(
+        process.execPath,
+        [
+          "node_modules/.bin/clockgrove",
+          "world",
+          "playtest",
+          "save",
+          "--pack",
+          "cave",
+          "--record",
+          join(folder, file),
+          "--name",
+          "stone",
+        ],
+        options,
+      );
+      const { steps } = JSON.parse(
+        await readFile(join(cwd, "cave/playtest-goldens/stone.json"), "utf8"),
+      );
+      expect(steps.map((step: { action: { kind: string } }) => step.action.kind)).toEqual([
         "pickup",
         "move",
         "pickup",
         "move",
         "drop",
       ]);
-      expect(steps?.at(-1)).toMatchObject({
+      expect(steps.at(-1)).toMatchObject({
         action: { objectId: { name: "singing stone", carried: true } },
         outcome: "won",
         state: { place: "hut", carried: ["key"], score: 1 },
@@ -189,7 +211,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
         { name: "play_look", input: { token: "[redacted]" }, answer: { ok: false } },
         { name: "play_look", answer: { look: { place: { name: "hut" } } } },
         ...(record.won
-          ? route.flatMap((action, i) => [
+          ? acts.flatMap((action, i) => [
               { name: "play_act", input: { action }, answer: { outcome: { status: "committed" } } },
               {
                 name: "play_games",

@@ -107,10 +107,13 @@ const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
 function livingSteps(calls) {
   const win = calls.find(
     (call) =>
-      call.name === "play_games" &&
+      call?.name === "play_games" &&
       !call.error &&
-      call.answer?.ended?.some((/** @type {any} */ game) =>
-        game.players.some((/** @type {any} */ player) => player.you && player.result === "win"),
+      Array.isArray(call.answer?.ended) &&
+      call.answer.ended.some(
+        (/** @type {any} */ game) =>
+          Array.isArray(game?.players) &&
+          game.players.some((/** @type {any} */ player) => player.you && player.result === "win"),
       ),
   );
   if (!win?.worldId) return null;
@@ -120,12 +123,14 @@ function livingSteps(calls) {
   const steps = [];
   let pending;
   for (const call of calls) {
-    if ((call.answer?.world?.worldId ?? call.worldId) !== win.worldId || call.error) continue;
+    if (!call || (call.answer?.world?.worldId ?? call.worldId) !== win.worldId || call.error)
+      continue;
     const { look, outcome } = call.answer ?? {};
     if (call.name === "play_act") {
       if (pending || !look || !outcome) return null;
       const input = call.input?.action ?? { kind: "attempt" };
       // Save only replayable fields. Never copy free-form words or credentials.
+      /** @type {Record<string,any>} */
       let action;
       switch (input.kind) {
         case "go":
@@ -152,17 +157,18 @@ function livingSteps(calls) {
           return null;
       }
       for (const key of OPERANDS) {
-        const id = /** @type {Record<string,any>} */ (action)[key];
+        const id = action[key];
         if (typeof id !== "string") continue;
         if (!known.has(id)) return null;
-        Object.assign(action, { [key]: { ...known.get(id) } });
+        action[key] = { ...known.get(id) };
       }
       pending = { action, look, outcome };
     }
     if (look) learn(livingLook(look, known), known);
     if (call.name !== "play_games" || !pending) continue;
+    if (!Array.isArray(call.answer?.playing) || !Array.isArray(call.answer?.ended)) return null;
     const games = [...call.answer.playing, ...call.answer.ended];
-    if (games.length !== 1 || games[0].players.length !== 1) return null;
+    if (games.length !== 1 || games[0]?.players?.length !== 1) return null;
     const [player] = games[0].players;
     const { action, look: after, outcome: receipt } = pending;
     steps.push({

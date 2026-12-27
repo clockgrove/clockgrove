@@ -146,7 +146,6 @@ async function writeBrokenPack(dir: string) {
     await lighthouseGameSource("gallery"),
     (policy) => ({
       ...policy,
-      opening: "The Lamp burns overhead.",
       // The lamp stands in the lantern room, out of sight of the hall that names it here.
       spaces: policy.spaces.map((space) =>
         space.id === "beacon.hall"
@@ -371,7 +370,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       `Violation: player ${v.player} run ${v.runId} call ${v.call} (${v.tool}) named beacon.lamp "Lamp" in ${v.field}\n`,
     );
   }
-  // The opening play_start gives, and the hall's description on a look, name the unseen Lamp;
+  // The opening look and the next look both name the unseen Lamp in the hall description;
   // the broken pack keeps its visitor policy at another path.
   for (const player of [1, 2, 3])
     expect(apart.report.violations).toContainEqual(

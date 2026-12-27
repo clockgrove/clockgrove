@@ -107,8 +107,8 @@ export function describe({ outcome, failure }) {
 }
 
 /**
- * @param {{origin:string, owner:{credential:string}, scope:any}} ready
- * @param {any} world
+ * @param {{origin:string, owner:{credential:string}, scope:{tenantId:string}}} ready
+ * @param {{timelineId:string,spaceId:string}|undefined} world
  * @param {string} gameId
  * @param {AbortSignal} signal
  */
@@ -134,6 +134,7 @@ async function gameTotal(ready, gameId, signal, world) {
           timelineId: world.timelineId,
           spaceId: world.spaceId,
           fromMs: 0,
+          // The inspector excludes the upper endpoint. Include this millisecond.
           toMs: Date.now() + 1,
           groupBy: "world",
         }),
