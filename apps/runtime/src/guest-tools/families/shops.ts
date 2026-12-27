@@ -6,7 +6,18 @@ declare module "../family.js" {
     shops: true;
   }
   interface GuestLook {
+    readonly saleStories?: readonly { id: unknown; words: unknown }[];
+    readonly shopOffers?: readonly {
+      residentId: unknown;
+      offerId: unknown;
+      purpose: unknown;
+      name: unknown;
+      money: unknown;
+      unitPrice: unknown;
+      goods?: unknown;
+    }[];
     readonly quotes?: readonly {
+      stockTag?: unknown;
       stockId: unknown;
       money: unknown;
       unitPrice: unknown;
@@ -19,11 +30,36 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
   id: "shops",
   look: {
     fields: {
+      saleStories: {
+        order: 58,
+        value: ({ saleStories }) =>
+          Array.isArray(saleStories)
+            ? list(saleStories).map(({ id, words }) => ({ id, words }))
+            : undefined,
+      },
+      shopOffers: {
+        order: 57,
+        value: ({ shopOffers }) =>
+          Array.isArray(shopOffers)
+            ? list(shopOffers).map(
+                ({ residentId, offerId, purpose, name, money, unitPrice, goods }) => ({
+                  residentId,
+                  offerId,
+                  purpose,
+                  name,
+                  money,
+                  unitPrice,
+                  ...(goods && { goods }),
+                }),
+              )
+            : undefined,
+      },
       quotes: {
         order: 55,
         value: ({ quotes }) =>
           Array.isArray(quotes)
-            ? list(quotes).map(({ stockId, money, unitPrice, speakers }) => ({
+            ? list(quotes).map(({ stockId, money, unitPrice, speakers, stockTag }) => ({
+                ...(stockTag && { stockTag }),
                 stockId,
                 money,
                 unitPrice,
@@ -46,9 +82,13 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
       "stall-post": { fields: ["stockId", "tillId", "unitPrice"] },
       "stall-buy": { fields: ["stockId", "purseId", "receiveId", "unitPrice"] },
       "stall-withdraw": { fields: [] },
+      "shop-buy": { fields: ["stockId", "purseId", "goodsId", "unitPrice", "stockTag"] },
+      "shop-sell": { fields: ["offerId", "purseId", "goodsId", "unitPrice"] },
+      "shop-work": { fields: ["offerId", "purseId", "goodsId", "unitPrice"] },
+      "shop-rent": { fields: ["offerId", "purseId", "unitPrice"] },
     },
     schemas: { unitPrice: { type: "integer", minimum: 1 } },
     description:
-      "; or post your own loose stock and money till at a unit price, withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile",
+      "; or post your own loose stock and money till at a unit price, withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile; or use a held purse and the unitPrice shown here. To buy one from quotes, pass stockId, stockTag and a held matching pile as goodsId. For shopOffers pass offerId and, except for rent, a held goodsId to sell one unit or deliver one piece of work",
   },
 };

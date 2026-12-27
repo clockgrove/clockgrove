@@ -1,6 +1,7 @@
 import {
   knownVisitorItem,
   shopPrice,
+  shopStockTag,
   standingStall,
   visitorDark,
   visitorInView,
@@ -13,7 +14,18 @@ declare module "../family.js" {
     shops: true;
   }
   interface LookFields {
+    readonly shopOffers: readonly {
+      offerId: string;
+      residentId: string;
+      purpose: string;
+      name: string;
+      unitPrice: number;
+      money: string;
+      goods?: string;
+    }[];
+    readonly saleStories: readonly { id: string; words: string }[];
     readonly quotes: readonly {
+      stockTag?: string;
       stockId: string;
       money: string;
       unitPrice: number;
@@ -25,13 +37,29 @@ declare module "../family.js" {
 export const shopsLookFamily: LookFamily<"shops"> = {
   id: "shops",
   acts: ({ installed: { policy } }) =>
-    policy.stallMoney ? actsOf("stall-post", "stall-buy", "stall-withdraw") : [],
+    policy.stallMoney
+      ? actsOf(
+          "stall-post",
+          "stall-buy",
+          "stall-withdraw",
+          ...(policy.shops?.listings.some((row) => row.tillId) ? ["shop-buy"] : []),
+          ...new Set(
+            policy.shops?.playerOffers?.map(
+              (row) =>
+                ({ rent: "shop-rent", purchase: "shop-sell", wages: "shop-work" })[row.purpose],
+            ),
+          ),
+        )
+      : [],
   looks: [
     {
       order: 21,
       show({ state, view: { spaceId }, sight: { policy, possessions, observer } }) {
         if (
-          (!state.stalls?.length && !policy.shops?.listings.length) ||
+          (!state.stalls?.length &&
+            !policy.shops?.listings.length &&
+            !policy.shops?.playerOffers?.length &&
+            !state.saleStories?.length) ||
           visitorDark(policy, spaceId, state, observer.senses)
         )
           return {};
@@ -41,6 +69,31 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           return item ? knownVisitorItem(policy, observer, item)?.id : undefined;
         };
         const shops = policy.shops;
+        const saleStories = state.saleStories?.flatMap((row) => {
+          const id = known(row.actorId);
+          return id
+            ? [{ id, words: `I ${row.side} one ${row.kind} for ${row.unitPrice} ${row.money}.` }]
+            : [];
+        });
+        const shopOffers = shops?.playerOffers?.flatMap((row) => {
+          const residentId = known(row.actorId);
+          if (!residentId) return [];
+          const goods =
+            row.purpose !== "rent"
+              ? state.entities.find((e) => e.objectId === row.receiveId)?.resource?.kind
+              : undefined;
+          return [
+            {
+              residentId,
+              offerId: row.id,
+              purpose: row.purpose,
+              name: row.name,
+              money: shops.money,
+              unitPrice: row.amount,
+              ...(goods && { goods }),
+            },
+          ];
+        });
         const quotes = shops?.listings.flatMap((listing) => {
           const stockId = known(listing.stockId);
           const seller = known(listing.actorId);
@@ -53,7 +106,15 @@ export const shopsLookFamily: LookFamily<"shops"> = {
             const id = known(dissent.actorId);
             if (id) speakers.push({ id, reason: dissent.reason });
           }
-          return [{ stockId, money: shops.money, unitPrice: quote.unitPrice, speakers }];
+          return [
+            {
+              stockId,
+              ...(listing.tillId && { stockTag: shopStockTag(listing.stockId, quote.available) }),
+              money: shops.money,
+              unitPrice: quote.unitPrice,
+              speakers,
+            },
+          ];
         });
         const stalls = state.stalls?.flatMap((row) => {
           if (
@@ -67,7 +128,12 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           const seen = item && knownVisitorItem(policy, observer, item);
           return seen ? [{ stockId: seen.id, money: row.money, unitPrice: row.unitPrice }] : [];
         });
-        return { ...(stalls?.length && { stalls }), ...(quotes?.length && { quotes }) };
+        return {
+          ...(saleStories?.length && { saleStories }),
+          ...(shopOffers?.length && { shopOffers }),
+          ...(stalls?.length && { stalls }),
+          ...(quotes?.length && { quotes }),
+        };
       },
     },
   ],

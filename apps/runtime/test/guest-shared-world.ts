@@ -321,7 +321,7 @@ export const poster = (origin: string) => (path: string, body: unknown, token: s
   });
 
 /** What a world's own database and its owner's journal hold. */
-export function journalOf({ world, fixture }: World) {
+export function journalOf({ world, fixture }: Pick<World, "world" | "fixture">) {
   const read = async (sql: string, values: unknown[] = [], as = world.owner.principalId) => {
     const authorization = {
       tenantId: decodeOpaqueId(world.scope.tenantId, "TenantId"),

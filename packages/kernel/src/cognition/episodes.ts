@@ -87,6 +87,13 @@ export function episodeSaliencePolicy(
         VisitorSpeech: SALIENCE_POLICY.threshold,
       },
     };
+  // Only the resident who completed the exchange receives this perception.
+  if (sourceEventType === "visitor.sale")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-visitor-sale-salience@1",
+      eventWeights: { ...SALIENCE_POLICY.eventWeights, "visitor.sale": SALIENCE_POLICY.threshold },
+    };
   // The end of an offer one made or was made, told to them alone.
   if (sourceEventType === "trade.lapsed")
     return {

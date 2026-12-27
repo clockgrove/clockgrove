@@ -55,3 +55,17 @@ with public handles and reasons. The seller speaks first. Pricing may include
 `dissent: { actorId, reason }` from another placed resident. That resident speaks only
 when visible and known and the seller adds the belief premium. Private belief references
 stay out of the look.
+
+## Buying and working for residents
+
+A quote with a till includes a `stockTag`. Use `play_act` with `kind: "shop-buy"`,
+`stockId`, `stockTag` and `unitPrice` from that quote, plus your held `purseId` and
+`goodsId` (a matching receiving pile). A changed price or stock count refuses the
+purchase and gives the current price while the listing remains visible.
+
+For `shopOffers`, pass `offerId`, `unitPrice` and `purseId`. Use `shop-rent` to pay
+rent. For `shop-sell` (purchase) and `shop-work` (wages), add the held `goodsId`
+to deliver one unit. The pack chooses the resident's accounts. Each accepted act
+records both sides in one commons fact. Replay uses that fact without repricing.
+Visible residents tell their latest purchase or sale in `saleStories`, without
+identifying the other party. Only the participant receives a sale perception.

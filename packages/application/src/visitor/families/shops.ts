@@ -2,8 +2,15 @@ import { ownerOf, parseStallFact, sameOwner } from "@clockgrove/domain";
 import {
   applyStallFact,
   decideStall,
+  knownVisitorItem,
+  perceiveVisitorSpeech,
   resolveVisitorTarget,
   type StallAction,
+  shopPrice,
+  shopStockTag,
+  visitorDark,
+  visitorInView,
+  visitorItemById,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
@@ -11,7 +18,9 @@ import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap } from "../mobility.js";
 import { offer, type VisitorOffer } from "../offers.js";
-import { decodeAction, holdsOnly, joined } from "../reading.js";
+import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
+
+import { atRecordedTime } from "../recorded.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -20,6 +29,10 @@ declare module "../family.js" {
 }
 
 const fields = {
+  "shop-buy": ["stockId", "purseId", "goodsId", "unitPrice", "stockTag"],
+  "shop-sell": ["offerId", "purseId", "goodsId", "unitPrice"],
+  "shop-work": ["offerId", "purseId", "goodsId", "unitPrice"],
+  "shop-rent": ["offerId", "purseId", "unitPrice"],
   "stall-post": ["stockId", "tillId", "unitPrice"],
   "stall-buy": ["stockId", "purseId", "receiveId", "unitPrice"],
   "stall-withdraw": [],
@@ -30,6 +43,44 @@ function decide(act: VisitorAct, action: StallAction) {
     decideStall(act.behavior.policy, handsMap(act.installed), act.current, act, asked);
   if (action.kind === "stall-withdraw") return judge(action);
   const resolve = (id: string) => resolveVisitorTarget(act.policy, act.current, act, id);
+  if ("goodsId" in action || action.kind === "shop-rent") {
+    const hidden = {
+      ok: false,
+      code: "stall-unavailable",
+      reason: "No such offer in sight.",
+    } as const;
+    if (visitorDark(act.policy, act.spaceId, act.state, act.senses)) return hidden;
+    const visible = visitorInView(act.policy, act.current, act, act.spaceId);
+    const known = (id: string) => {
+      const item = visible?.has(id) && visitorItemById(act.policy, id);
+      return item && knownVisitorItem(act.policy, act, item);
+    };
+    const shops = act.behavior.policy.shops;
+    const purse = resolve(action.purseId);
+    if (!purse.ok) return purse;
+    if (action.kind === "shop-buy") {
+      const stock = resolve(action.stockId);
+      if (!stock.ok || !known(stock.objectId)) return hidden;
+      const listing = shops?.listings.find((row) => row.stockId === stock.objectId);
+      if (!listing || !known(listing.actorId)) return hidden;
+      const goods = resolve(action.goodsId);
+      return goods.ok
+        ? judge({
+            ...action,
+            stockId: stock.objectId,
+            purseId: purse.objectId,
+            goodsId: goods.objectId,
+          })
+        : goods;
+    }
+    const terms = shops?.playerOffers?.find((row) => row.id === action.offerId);
+    if (!terms || !known(terms.actorId)) return hidden;
+    if (action.kind === "shop-rent") return judge({ ...action, purseId: purse.objectId });
+    const goods = resolve(action.goodsId);
+    return goods.ok
+      ? judge({ ...action, purseId: purse.objectId, goodsId: goods.objectId })
+      : goods;
+  }
   const stock = resolve(action.stockId);
   if (!stock.ok) return stock;
   const stockId = stock.objectId;
@@ -49,6 +100,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
   id: "shops",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
+  perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
     const stall = decodeAction<StallAction>(fields, payload.action, (key, value) =>
@@ -76,6 +128,60 @@ export const shopsFamily: VisitorFamily<"shops"> = {
       (t) => t.loose && !t.held && t.entity.resource?.kind === money && mine(t.objectId),
     );
     const purses = things.filter((t) => t.held && t.entity.resource?.kind === money);
+    const held = things.filter((t) => t.held);
+    for (const terms of [...behavior.shops.listings, ...(behavior.shops.playerOffers ?? [])]) {
+      const resident = things.find((t) => t.objectId === terms.actorId);
+      if (!terms.tillId || !resident) continue;
+      const stock =
+        "stockId" in terms ? things.find((t) => t.objectId === terms.stockId) : undefined;
+      const quote = stock && shopPrice(behavior, state, stock.objectId);
+      const kind =
+        stock?.entity.resource?.kind ??
+        ("receiveId" in terms
+          ? state.entities.find((e) => e.objectId === terms.receiveId)?.resource?.kind
+          : undefined);
+      const piles = kind ? held.filter((t) => t.entity.resource?.kind === kind) : [undefined];
+      payment: for (const purse of purses)
+        for (const pile of piles) {
+          const purseId = purse.id;
+          let action: StallAction;
+          let says: string;
+          if ("stockId" in terms) {
+            if (!stock || !quote?.available || !pile) continue;
+            action = {
+              kind: "shop-buy",
+              stockId: stock.id,
+              purseId,
+              goodsId: pile.id,
+              unitPrice: quote.unitPrice,
+              stockTag: shopStockTag(terms.stockId, quote.available),
+            };
+            says = `buy one ${kind} from ${resident.name}`;
+          } else {
+            const base = { offerId: terms.id, purseId, unitPrice: terms.amount };
+            if (terms.purpose === "rent") {
+              action = { ...base, kind: "shop-rent" };
+              says = `pay ${resident.name} for ${terms.name}`;
+            } else {
+              if (!pile) continue;
+              action = {
+                ...base,
+                kind: terms.purpose === "purchase" ? "shop-sell" : "shop-work",
+                goodsId: pile.id,
+              };
+              says = `${terms.purpose === "purchase" ? "sell" : "deliver"} ${terms.name} to ${resident.name}`;
+            }
+          }
+          if (decide(act, action).ok) {
+            offers.push(
+              offer(action, `${says} for ${action.unitPrice} ${money}`, VISITOR_COMMONS, {
+                action,
+              }),
+            );
+            break payment;
+          }
+        }
+    }
     for (const stock of things) {
       if (
         stock.held ||
@@ -132,7 +238,29 @@ export const shopsFamily: VisitorFamily<"shops"> = {
     }
     return offers;
   },
-  run: (act, { stall }) => recordFact(act, decide(act, stall)),
+  run: (act, { stall }) =>
+    recordFact(act, decide(act, stall), {
+      perceive: stall.kind === "shop-buy" || stall.kind === "shop-sell",
+    }),
+  recover(event) {
+    const fact = isRecord(event.payload) && parseStallFact(event.payload.fact);
+    if (!fact || (fact.action !== "shop-buy" && fact.action !== "shop-sell")) return;
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorSpeech(
+        state,
+        {
+          type: "visitor.sale",
+          eventId: event.eventId,
+          commandId: event.commandId,
+          spaceId: fact.spaceId,
+          targetId: fact.residentGoodsId,
+          observers: [{ observerId: fact.actorId, modality: "sight", reasonCode: "direct-target" }],
+        },
+        policy,
+        options,
+      ),
+    );
+  },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
       replayFact(state, payload, parseStallFact, applyStallFact),
