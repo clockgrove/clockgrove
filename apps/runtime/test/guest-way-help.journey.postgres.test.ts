@@ -45,15 +45,15 @@ it("tells only the participants which way is held until letting go", async ({ on
     { ...request, personName: "Ada", state: "helping" },
   ]);
   expect((await look(cy.token)).wayHelp).toBeUndefined();
+  expect((await world.call("play_look", { token: ada.token })).value.look.wayHelp).toEqual([
+    { ...request, personId: bo.personaId, personName: "Bo", state: "ready" },
+  ]);
   expect(
     (await world.call("shared_go", { token: ada.token, exit: "rope" })).value.outcome,
   ).toMatchObject({ status: "committed", placeId: "beacon.gallery" });
-  expect((await look(bo.token)).wayHelp).toEqual([
-    { ...request, personName: "Ada", state: "helping" },
-  ]);
-  expect((await look(bo.token)).people ?? []).not.toContainEqual(
-    expect.objectContaining({ id: ada.personaId }),
-  );
+  const after = await look(bo.token);
+  expect(after.wayHelp).toEqual([{ ...request, personName: "Ada", state: "helping" }]);
+  expect(after.people ?? []).not.toContainEqual(expect.objectContaining({ id: ada.personaId }));
   await commons(bo.token, "let-go");
   expect((await look(bo.token)).wayHelp).toBeUndefined();
   expect((await look(ada.token)).wayHelp).toBeUndefined();

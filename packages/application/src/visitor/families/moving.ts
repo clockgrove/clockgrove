@@ -86,7 +86,7 @@ const readsAs = (name: string) => {
     .replace(/\s+/gu, " ");
   // Case conversion can change the shape of a letter, so compare both spellings.
   const folded = normalized.toLowerCase().toUpperCase();
-  return [folded, skeleton(normalized), skeleton(folded)];
+  return { spelling: skeleton(normalized), folded: skeleton(folded) };
 };
 
 function unavailable(act: VisitorAct, chosen?: string) {
@@ -109,7 +109,9 @@ function unavailable(act: VisitorAct, chosen?: string) {
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
-      return label && readsAs(label).some((form, index) => form === key[index]);
+      if (!label) return false;
+      const other = readsAs(label);
+      return other.spelling === key.spelling || other.folded === key.folded;
     })
   )
     return refused({
