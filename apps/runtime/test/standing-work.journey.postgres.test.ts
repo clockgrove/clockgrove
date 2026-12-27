@@ -6,6 +6,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlDueWorkReader,
+  PostgreSqlPlaceJournal,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
@@ -87,7 +88,7 @@ for (const time of ["own", "play"] as const)
       const start = BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
       const objectId = "beacon.axe-01";
       const action = { kind: "amount-divide", objectId, quantity: 8 };
-      const stand = (key: string, options: object = {}) =>
+      const stand = (key: string, options: object = {}, place?: PostgreSqlPlaceJournal) =>
         submit(
           key,
           {
@@ -96,6 +97,8 @@ for (const time of ["own", "play"] as const)
           null,
           identity,
           "visitor.stand",
+          target.timelineId,
+          place,
         );
       const advance = async (ms: bigint) => {
         const answer = await withClient(fixture.environment, (client) =>
@@ -142,7 +145,13 @@ for (const time of ["own", "play"] as const)
         (await stand("other", { payload: { action: { kind: "amount-single", objectId } } }))
           .outcome,
       ).toBe("rejected");
-      expect((await stand("cut", { count: 2 })).outcome).toBe("committed");
+      await withClient(fixture.environment, async (client) => {
+        const place = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
+        expect((await stand("cut", { count: 2 }, place)).outcome).toBe("committed");
+        expect(await place.ready(scope)).toBe(true);
+        const reader = place.dueWork(new PostgreSqlDueWorkReader(client));
+        expect((await reader.pendingWork(authorization, scope))?.standingDueAt).toBe(start + 2000n);
+      });
       const pending = () =>
         withClient(fixture.environment, (client) =>
           new PostgreSqlDueWorkReader(client).pendingWork(authorization, scope),
