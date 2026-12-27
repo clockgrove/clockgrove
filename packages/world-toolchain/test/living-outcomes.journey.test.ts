@@ -54,7 +54,11 @@ it("plays every claimed result under an eligible role and distinguishes forced w
             id: "race",
             name: "Race",
             about: "Go north.",
-            players: { min: 1, max: maximumPlayers, ...(!event && { guests: false, roles: ["climber"] }) },
+            players: {
+              min: 1,
+              max: maximumPlayers,
+              ...(!event && { guests: false, roles: ["climber"] }),
+            },
             start: event ? { on: "event", type: "VisitorTransition" } : { on: "players" },
             ...(mode !== "seats" &&
               !event && {

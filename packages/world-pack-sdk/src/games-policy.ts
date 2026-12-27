@@ -132,8 +132,11 @@ export function parseGames(
       if (!roles || roles.includes("world-guest"))
         fail(CODE, `${at}.players.roles`, `${id}: list signed-in roles without world-guest.`);
     } else if (roles && !roles.some((role) => GUEST_PLAYER_ROLES.includes(role))) {
-      fail(CODE, `${at}.players.roles`,
-        `${id} (${name}) requires one of [${roles.join(", ")}]. Guests have only ${GUEST_PLAYER_ROLES.join(", ")}. Set players.guests to false for signed-in players.`);
+      fail(
+        CODE,
+        `${at}.players.roles`,
+        `${id} (${name}) requires one of [${roles.join(", ")}]. Guests have only ${GUEST_PLAYER_ROLES.join(", ")}. Set players.guests to false for signed-in players.`,
+      );
     }
     const players = { min, max, ...(roles && { roles }), ...(guests !== undefined && { guests }) };
     const input = { ...policy, raw, at, name, players };

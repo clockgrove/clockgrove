@@ -385,12 +385,15 @@ async function play(client, steps, route) {
   for (const [index, step] of steps.entries()) {
     if (route && ending) return fail(index, "game already ended");
     while (visitors.length < (step.seated ?? count)) {
-      const joined = steps[0]?.town === true ? await tool(client, "play_join", {}) : visitors.length
-        ? await tool(client, "play_join", { invitation })
-        : await tool(client, "play_start", {
-            entry: count === 1 ? "one" : "invited",
-            time: "play",
-          });
+      const joined =
+        steps[0]?.town === true
+          ? await tool(client, "play_join", {})
+          : visitors.length
+            ? await tool(client, "play_join", { invitation })
+            : await tool(client, "play_start", {
+                entry: count === 1 ? "one" : "invited",
+                time: "play",
+              });
       if (!joined.value?.token) return fail(index, joined.error ?? "could not join");
       invitation ??= joined.value.invitation;
       const visitor = visitorOf(joined.value);
@@ -655,8 +658,7 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
     for (const { name, steps, live: ruled } of chosen) {
       if (interrupt.signal.aborted) break;
       const results = [];
-      for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++)
-        results.push(await run(steps));
+      for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++) results.push(await run(steps));
       const failed = results.find((result) => result.failure);
       if (failed) passed = false;
       if (!ruled) {
@@ -679,6 +681,10 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
     }
     return passed;
   } finally {
-    try { await client?.close(); } finally { await world?.close(); }
+    try {
+      await client?.close();
+    } finally {
+      await world?.close();
+    }
   }
 }

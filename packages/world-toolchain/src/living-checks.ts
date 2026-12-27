@@ -71,7 +71,11 @@ async function check(
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
   if (replay && !Array.isArray(replay)) {
     if (!guests)
-      return failure("NOT_FOR_GUESTS", `${game.id} requires signed-in players with one of: ${eligible!.join(", ")}.`, audience);
+      return failure(
+        "NOT_FOR_GUESTS",
+        `${game.id} requires signed-in players with one of: ${eligible!.join(", ")}.`,
+        audience,
+      );
     if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
     const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
@@ -388,7 +392,15 @@ async function check(
     stopped = `event not observed: ${game.start.type}`;
   const forced = outcomes.forced(visits, !stopped);
   const result = {
-    scope: { game: game.id, players, seated, ...audience, ...(role && { role }), acts: [...acts], objects },
+    scope: {
+      game: game.id,
+      players,
+      seated,
+      ...audience,
+      ...(role && { role }),
+      acts: [...acts],
+      objects,
+    },
     forcedWin: forced(0),
     positions: visits.length,
     attempts,
