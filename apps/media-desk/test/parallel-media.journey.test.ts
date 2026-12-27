@@ -23,7 +23,7 @@ it("serves pictures during two mixes and refuses a third clip", async () => {
   const beds = new Map(
     ["light.daylight", "light.lantern", "light.dark"].map((key) => [
       key,
-      { key, path: key + ".wav", bytes },
+      { key, path: `${key}.wav`, bytes },
     ]),
   );
   const sounds = await createSounds(
