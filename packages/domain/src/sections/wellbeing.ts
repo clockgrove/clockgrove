@@ -2,6 +2,7 @@ import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { decimal, fail, integer, list, object, version } from "../decode.js";
 import { declare } from "../events/declaration.js";
+import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
 import type { SectionReducer, WorldSection } from "../section.js";
 import { livesPart, requireBasisPoints, requireWellbeingEntry } from "../state-checks.js";
 import {
@@ -172,31 +173,36 @@ function wellbeingPolicy(input: unknown, path: string): WellbeingPolicy {
 function wellbeingState(input: unknown, path: string): WellbeingState {
   const raw = object(input, ["entries"], path);
   return {
-    entries: list(raw.entries, `${path}.entries`, (value, at) => {
-      const entry = object(
-        value,
-        [
-          "objectId",
-          "thirst",
-          "thirstRemainder",
-          "health",
-          "healthRemainder",
-          "comfort",
-          "integratedAt",
-        ],
-        at,
-      );
-      if (entry.comfort !== "comfortable" && entry.comfort !== "uncomfortable")
-        fail(`${at}.comfort`, "expected comfortable or uncomfortable");
-      return {
-        objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
-        thirst: integer(entry.thirst, `${at}.thirst`),
-        thirstRemainder: decimal(entry.thirstRemainder, `${at}.thirstRemainder`),
-        health: integer(entry.health, `${at}.health`),
-        healthRemainder: decimal(entry.healthRemainder, `${at}.healthRemainder`),
-        comfort: entry.comfort,
-        integratedAt: decimal(entry.integratedAt, `${at}.integratedAt`) as SimTimeMs,
-      };
-    }),
+    entries: list(
+      raw.entries,
+      `${path}.entries`,
+      (value, at) => {
+        const entry = object(
+          value,
+          [
+            "objectId",
+            "thirst",
+            "thirstRemainder",
+            "health",
+            "healthRemainder",
+            "comfort",
+            "integratedAt",
+          ],
+          at,
+        );
+        if (entry.comfort !== "comfortable" && entry.comfort !== "uncomfortable")
+          fail(`${at}.comfort`, "expected comfortable or uncomfortable");
+        return {
+          objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
+          thirst: integer(entry.thirst, `${at}.thirst`),
+          thirstRemainder: decimal(entry.thirstRemainder, `${at}.thirstRemainder`),
+          health: integer(entry.health, `${at}.health`),
+          healthRemainder: decimal(entry.healthRemainder, `${at}.healthRemainder`),
+          comfort: entry.comfort,
+          integratedAt: decimal(entry.integratedAt, `${at}.integratedAt`) as SimTimeMs,
+        };
+      },
+      LIFECYCLE_MAX_ENTRIES,
+    ),
   };
 }

@@ -136,7 +136,10 @@ it("a full town refuses another actor by name and leaves room for objects only b
     check: "world.actor-limit@1",
   });
   const cover = executeWorldKernel(
-    authored(await residents(12_799), entityCreate("weather.cover@1")),
+    authored(await weatherWorld(copies("subject", 12_799 - initial.entities.length)), {
+      ...entityCreate("weather.cover@1"),
+      locationId: { id: "primary-cover" },
+    } as CompiledAuthoringCommand["payload"]),
   );
   if (!cover.ok) throw new Error(JSON.stringify(cover.error));
   expect(cover.result.state.entities.length).toBe(12_800);

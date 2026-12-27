@@ -27,9 +27,10 @@ export function list<T>(
   input: unknown,
   path: string,
   decode: (input: unknown, path: string) => T,
+  limit = 10_000,
 ): readonly T[] {
-  if (!Array.isArray(input) || input.length > 10000)
-    fail(path, "expected an array with at most 10000 entries");
+  if (!Array.isArray(input) || input.length > limit)
+    fail(path, `expected an array with at most ${limit} entries`);
   return Array.from(input, (value: unknown, index: number) => decode(value, `${path}[${index}]`));
 }
 

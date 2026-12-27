@@ -10,6 +10,7 @@ import {
   resourceSchema,
 } from "./components/catalog/index.js";
 import { decimal, fail, integer, list, object, text, version } from "./decode.js";
+import { WORLD_MAX_THINGS } from "./lifecycle/lifecycle.js";
 import {
   decodable,
   decodeFields,
@@ -115,7 +116,7 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
     },
     ...decodeFields<Partial<WorldState>>(STATE_FIELDS, raw, "initialState"),
     spatialFrames: list(raw.spatialFrames, "initialState.spatialFrames", frame),
-    entities: list(raw.entities, "initialState.entities", entity),
+    entities: list(raw.entities, "initialState.entities", entity, WORLD_MAX_THINGS),
   };
   validateWorldBehaviorPack(pack);
   return Object.freeze({
