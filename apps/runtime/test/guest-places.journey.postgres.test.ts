@@ -2,9 +2,11 @@
 // test-seconds: 30
 // test-claim: Town guest places follow play time, preserve identity and bans, and the play page resumes its guest.
 // test-reason: The operator rule, guest authorization and page startup cross the Worker, MCP and PostgreSQL.
+
 import { expect, it } from "vitest";
 import { openPlayView } from "../../../templates/play-view/index.js";
 import { guestWorlds, poster } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("reclaims an idle place at the owner’s limit and remembers the returning guest", async ({
   onTestFinished,
@@ -59,17 +61,23 @@ it("reclaims an idle place at the owner’s limit and remembers the returning gu
 it("keeps a ban when the guest tries to join again", async ({ onTestFinished }) => {
   const { call, fixture } = await (await guestWorlds(onTestFinished))("ban", true);
   const { token, personaId } = (await call("play_join")).value;
-  const ban = await fixture!.runtime.query(
-    "UPDATE clockgrove.world_memberships SET banned_at=now(), revoked_at=now() WHERE persona_id=$1 RETURNING principal_id",
-    [personaId],
+  const sql = truthOf(fixture as never);
+  expect(personaId).toMatch(/^persona-guest-[a-f0-9]+$/u);
+  await sql(
+    `UPDATE clockgrove.world_memberships SET banned_at=now(), revoked_at=now() WHERE persona_id='${personaId}'`,
   );
-  expect(ban.rows.length).toBeGreaterThan(0);
   expect((await call("play_join", { token })).error).toBe(true);
   expect((await call("play_look", { token })).error).toBe(true);
+  expect(
+    await sql(
+      `SELECT bool_and(banned_at IS NOT NULL) FROM clockgrove.world_memberships WHERE persona_id='${personaId}'`,
+    ),
+  ).toBe("t");
 });
 
 it("resumes the play page guest on reload", async ({ onTestFinished }) => {
   const { client } = await (await guestWorlds(onTestFinished))("page", true);
+  onTestFinished(() => sessionStorage.removeItem("clockgrove.play.guest"));
   const open = () =>
     openPlayView(client, (result) => {
       const block = result.content[0];

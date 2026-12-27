@@ -220,7 +220,7 @@ it("starts a world only within the rule a town's owner set, and says why not", a
   expect(
     await truth("SELECT to_jsonb(r) - 'tenant_id' FROM clockgrove_birth.world_start_rules r"),
   ).toBe(
-    '{"guest_idle_days": 14, "guest_limit": 1024, "person_idle_days": 365, "worlds_per_person": 1}',
+    '{"guest_limit": 1024, "guest_idle_days": 14, "person_idle_days": 365, "worlds_per_person": 1}',
   );
 
   const first = await born("ana-1", "ana");

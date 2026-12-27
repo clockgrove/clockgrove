@@ -86,7 +86,6 @@ export async function mountPlayView<B, R>(
   return act(action);
 }
 
-/** Keep credentials in the call closure, outside the document. */
 const guestKey = "clockgrove.play.guest";
 
 export function rememberGuest(token: string) {
@@ -109,6 +108,7 @@ export async function openPlayView<R>(
   return view;
 }
 
+/** Keep credentials in the call closure, outside the document. */
 export function guestAct<R>(
   client: { callTool(input: { name: string; arguments: Record<string, unknown> }): Promise<R> },
   token: string,
