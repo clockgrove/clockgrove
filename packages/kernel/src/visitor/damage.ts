@@ -65,7 +65,7 @@ import {
   type MobilityState,
   type Visitor,
 } from "./possessions.js";
-import { visitorInView, visitorTargetDenial } from "./reach.js";
+import { holdView, visitorInView, visitorTargetDenial } from "./reach.js";
 import type { BreakLoss } from "./restore.js";
 import { type BodyLimits, bodyLimits, residentUses } from "./witnesses.js";
 
@@ -518,10 +518,11 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (sealed(policy, targetId, "mass")) return refuse("sealed", "That mass is final.");
       if (children(state, stuff.objectId).length || stuff.resource?.quantity)
         return refuse("not-empty", "Empty it first.");
-      if (
-        policy.mobility?.ties?.some((t) => t.objectId === stuff.objectId || t.to === stuff.objectId)
-      )
-        return refuse("fastened", "Unfasten it first.");
+      const tie = policy.mobility?.ties?.find(
+        (t) => t.objectId === stuff.objectId || t.to === stuff.objectId,
+      );
+      if (tie)
+        return refuse("fastened", holdView(policy, current, visitor).tie(tie, stuff.objectId));
       const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
       const own = target.damage?.piece;
       const sibling =
