@@ -602,11 +602,17 @@ export function settleGames(
       for (const { actorId } of characters) {
         const seat = characterSeat(actorId);
         if (current().players.some((one) => samePerson(one, seat))) continue;
-        const side=seatFor(current());
-        if(side) record({action:"game-invite",gameId,...personOf(current().players[0]!),invited:[{...seat,sideId:side.id}]});
+        const side = seatFor(current());
+        if (side)
+          record({
+            action: "game-invite",
+            gameId,
+            ...personOf(current().players[0]!),
+            invited: [{ ...seat, sideId: side.id }],
+          });
         record({
           action: "game-join",
-          ...(side && {sideId:side.id}),
+          ...(side && { sideId: side.id }),
           gameId,
           ...seat,
           begins: beginsWithOneMore(game, current()),

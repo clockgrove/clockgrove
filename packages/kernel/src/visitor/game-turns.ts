@@ -184,7 +184,6 @@ export function settleTurn(
     }
     reset = true;
     seats.length = 0;
-
   }
   const round = open.turn?.round;
   const holder = phase.rule === "ordered" ? nextPlayer(progress(), phase.first) : undefined;

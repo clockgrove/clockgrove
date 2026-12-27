@@ -31,7 +31,13 @@ export function characterChoices(
 ) {
   const pending = new Map<string, () => Promise<string | undefined>>();
   return {
-    chooseCharacter(seat: Seat, gameId: string, phase: string, state:string, options:Record<string,string>) {
+    chooseCharacter(
+      seat: Seat,
+      gameId: string,
+      phase: string,
+      state: string,
+      options: Record<string, string>,
+    ) {
       const policy = seat.model;
       const { actorId } = seat;
       const key = JSON.stringify({ gameId, phase, actorId });
@@ -46,10 +52,14 @@ export function characterChoices(
         const decider = model(actorId, commandId, alias, maxCostMicrousd);
         const result = await decider?.pick({
           callId: JSON.stringify([commandId, key]),
-          alias,state,options,
+          alias,
+          state,
+          options,
           instructions: "Choose your action as the named game character.",
         });
-        return result?.status === "completed" && Object.hasOwn(options,result.label) ? result.label : undefined;
+        return result?.status === "completed" && Object.hasOwn(options, result.label)
+          ? result.label
+          : undefined;
       });
       return undefined;
     },

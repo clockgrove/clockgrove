@@ -116,7 +116,7 @@ export function actFor(
     sensesOf(visitors, body),
     perception,
     locked.sharedWorld === true || visitors.shared(),
-    { visitor: body, offset, roles, ...(inspect && {inspect}), ...(settling && { settling }) },
+    { visitor: body, offset, roles, ...(inspect && { inspect }), ...(settling && { settling }) },
   );
 }
 

@@ -256,7 +256,8 @@ export function appendControl(
     if (!sensory.ok) return refused(sensory);
     for (const draft of sensory.events) events.push({ ...envelope, ...draft });
   }
-  if (record.holding) events.push(holdingEvent(request, events, simulationTime, record.holding,offset));
+  if (record.holding)
+    events.push(holdingEvent(request, events, simulationTime, record.holding, offset));
   if (next) next = events.slice(open).reduce(recordVisitorFacts, next);
   if (eventCount === 0) pursue();
   // What the world does of itself after an act is close the life of whoever died by it, and only
@@ -334,10 +335,10 @@ export function followingEvent(
   payload: object,
   {
     simulationTime,
-    offset=0,
+    offset = 0,
     policyVersions = {},
     privacyClass = KERNEL_EVENT_PRIVACY_CLASS,
-  }: {offset?:number} & Pick<JournalEventDraft, "simulationTime"> &
+  }: { offset?: number } & Pick<JournalEventDraft, "simulationTime"> &
     Partial<Pick<JournalEventDraft, "policyVersions" | "privacyClass">>,
 ): JournalEventDraft {
   if (route === undefined) throw new TypeError("a world command always has a route");
@@ -346,7 +347,7 @@ export function followingEvent(
   return {
     ...route,
     schemaVersion: 2,
-    eventId: decodeOpaqueId(`${command.commandId}:event:${offset+before.length}`, "EventId"),
+    eventId: decodeOpaqueId(`${command.commandId}:event:${offset + before.length}`, "EventId"),
     type,
     simulationTime,
     correlationId: command.context.correlationId,
@@ -369,9 +370,10 @@ export const holdingEvent = (
   before: readonly JournalEventDraft[],
   simulationTime: SimTimeMs,
   fact: HoldingFact | AssignedStart | SealedFact,
-  offset=0,
+  offset = 0,
 ) =>
-  followingEvent(request, before, VISITOR_HOLDING, fact, {offset,
+  followingEvent(request, before, VISITOR_HOLDING, fact, {
+    offset,
     simulationTime,
     privacyClass: "operator_evidence",
   });

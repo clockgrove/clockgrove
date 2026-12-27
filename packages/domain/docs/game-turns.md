@@ -68,26 +68,31 @@ An ordered wait keeps the game and world alive even when everyone steps out.
 
 ## Character seats
 
-In a game without sides, reserve seats with `turns.characters`. For example,
-include `game-agree` in `acts` and add this list.
+Reserve seats with `turns.characters`. Leave at least one visitor seat.
+Characters join with the first players and fill the least occupied sides first.
 
 ```json
 [{
-  "actorId": "beacon.pilot",
-  "fallback": "game-agree",
-  "model": {"alias": "pilot", "maxCostMicrousd": 500, "options": ["game-pass", "game-agree"]}
+  "actorId": "beacon.master",
+  "fallback": ["strike", "take"],
+  "moves": [{
+    "type": "visitor.use",
+    "payload": {"use": "strike", "toolId": "beacon.hammer", "targetId": "beacon.glass"}
+  }],
+  "model": {"alias": "pilot", "maxCostMicrousd": 500}
 }]
 ```
 
-Characters join with the first players, count toward the limits and take their
-places in order. Leave at least one seat for a visitor. On a game move a character
-whose turn allows it passes or agrees to end the game, passing any remainder.
-Passing is always available. Agreement requires the declared act.
-If all visitors give up and characters alone meet the minimum, play ends in abandonment.
+Optional `moves` give concrete visitor commands before ordinary visible offers,
+plays from the character's hand and table moves. The game supplies the current
+game and round for lays, draws and sealed submissions. Declare particular bids
+or order lists this way. The player rules judge each candidate.
 
-Without a model the character plays its fallback. A model can choose only among
-the listed replies. The runtime uses a configured utility route within the
-author's per-call ceiling. If no answer is available or the scene changed, the
-fallback applies when still legal. The journal records the acts for replay.
+A configured model picks a legal option using the seat's view. Optional
+`model.options` restricts the kinds offered. With no usable answer, or for the
+rest of the turn, `fallback` names one preferred kind or a list in order.
+Otherwise the first legal move wins. Passing is last. Agreement requires
+`game-agree` in `acts`. The journal keeps the chosen acts for replay.
+Play ends in abandonment if only characters remain above the minimum.
 
 [word-budget]: # (185)

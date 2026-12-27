@@ -105,7 +105,12 @@ export function withoutGames<
       : undefined;
   return events.flatMap((event) => {
     // A resident response has its own operands and audience, even in a visitor command.
-    if ("attribution" in event && isRecord(event.attribution) && event.attribution.principalId === "game-character") return [];
+    if (
+      "attribution" in event &&
+      isRecord(event.attribution) &&
+      event.attribution.principalId === "game-character"
+    )
+      return [];
     if (event.type === CLOCK_POLICY_CHANGED) {
       if (visitorCommand === undefined) return [event];
       const change = event.payload;
@@ -205,6 +210,7 @@ export function withGames(
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
   wallTime?: () => bigint,
+  response?: { actor: GamePerson; kind: string; offset: number },
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
   const { tried, gameMoves, ...act } = append;
@@ -217,9 +223,9 @@ export function withGames(
     locked.physicalBranch
   )
     return act;
-  const earlier = locked.continuation?.record.games;
+  const earlier = response ? undefined : locked.continuation?.record.games;
   const from = earlier?.from ?? began;
-  const starts = startsOf(policy.games, events, earlier);
+  const starts = startsOf(policy.games, response ? events.slice(response.offset) : events, earlier);
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
   if (act.continuation)
@@ -253,9 +259,10 @@ export function withGames(
   let earned = 0;
   const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
   const actor =
-    principalId && worldMembershipId && personaId
+    response?.actor ??
+    (principalId && worldMembershipId && personaId
       ? personOf({ principalId, worldMembershipId, personaId })
-      : undefined;
+      : undefined);
   const { payload, type } = request.command;
 
   const settled = settleGames(
@@ -265,7 +272,7 @@ export function withGames(
       time,
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(gameMoves && { moves: gameMoves }),
-      inOrder: request.command.type === "world.game-deadline",
+      inOrder: !response && request.command.type === "world.game-deadline",
       ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),
       present: (who) => {
         const visitor = body(who);
@@ -304,16 +311,20 @@ export function withGames(
       from,
       ...(actor && {
         actor,
-        ...(isVisitorCommand(type) && {
-          cause: { act: visitorActKind(type, payload), commandId: request.command.commandId },
+        ...((response || isVisitorCommand(type)) && {
+          cause: {
+            act: response?.kind ?? visitorActKind(type, payload),
+            commandId: request.command.commandId,
+          },
         }),
       }),
-      ...(arrived !== undefined && {
-        arrived: {
-          person: arrived,
-          roles: request.authorityDecision.inputs.roles.map(String),
-        },
-      }),
+      ...(!response &&
+        arrived !== undefined && {
+          arrived: {
+            person: arrived,
+            roles: request.authorityDecision.inputs.roles.map(String),
+          },
+        }),
       happened: (id) => starts.find(({ game }) => game === id)?.by,
       mayStop,
     },

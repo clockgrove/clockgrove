@@ -23,7 +23,6 @@ import {
   stepOutBody,
   visitorsOf,
 } from "@clockgrove/kernel";
-import type {CharacterAnswers, CharacterModel} from "../src/world-command.js";
 import { expect } from "vitest";
 import {
   behaviorPackOf,
@@ -51,6 +50,7 @@ import {
   visitorsJudged,
   type WorldCommandAppend,
 } from "../src/index.js";
+import type { CharacterAnswers, CharacterModel } from "../src/world-command.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 export type Policy = ReturnType<typeof parseVisitorPolicy>;
@@ -122,7 +122,7 @@ export async function living(
   ownership?: OwnershipPolicy,
   trading = false,
   privateWorld = false,
-  characterModel?:CharacterModel,
+  characterModel?: CharacterModel,
 ) {
   const ports = { sha256: sha256Hex };
   const packPorts = createSimulatorPackPorts(ports);
@@ -227,7 +227,7 @@ export async function living(
       },
       ...(byCharacter && { ruleFiringId: "firing", perceivedEventId: "seen" }),
     } as never;
-    let characterAnswers:CharacterAnswers|undefined;
+    let characterAnswers: CharacterAnswers | undefined;
     const ports = {
       characterModel,
       ...(!settling && {
@@ -244,7 +244,9 @@ export async function living(
         visitorPolicyFor: async () => policy,
       },
       journal: {
-        async recordRefereeAnswer(_:unknown,answers:CharacterAnswers){characterAnswers=answers},
+        async recordRefereeAnswer(_: unknown, answers: CharacterAnswers) {
+          characterAnswers = answers;
+        },
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
           const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
           // As in the journal, standing responses need the complete state after the triggering act.

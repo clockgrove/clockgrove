@@ -283,7 +283,7 @@ export const toldText = ({ round, by, outcomes }: RoundTold): string =>
  */
 // package-export
 export function orderers(_game: GameDeclaration, open: OpenGame, { from }: SealedRules) {
-  const playing = open.players.filter((one)=>one.status==="playing");
+  const playing = open.players.filter((one) => one.status === "playing");
   return from === "everyone"
     ? playing
     : playing.filter((one) => playing.find(({ sideId }) => sideId === one.sideId) === one);
