@@ -75,7 +75,9 @@ type Learned = Extract<PersonEventData, { type: "person.learned" }>;
 type Skill = NonNullable<PeopleMap["knowHow"]>[number];
 
 function tracks(skill: Skill) {
-  return skill.teaching !== undefined || (skill.workedOutBy && "act" in skill.workedOutBy);
+  return (
+    skill.teaching !== undefined || (skill.workedOutBy !== undefined && "act" in skill.workedOutBy)
+  );
 }
 
 /** What a use someone just did taught them, when it is what works something out. */

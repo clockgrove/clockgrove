@@ -295,7 +295,8 @@ strike on its target takes. Optional `readIn` lists the things a visitor can rea
 optional `workedOutBy` is an event, written like a point's `when`, that teaches
 it to whoever does it. Living worlds accept the targeted use below or
 `"workedOutBy": { "kind": "act", "act": "pickup" }` for a successful act by
-its length key or action kind, such as `move`, `pickup` or `eat`.
+its length key or action kind, such as `move`, `pickup` or `eat`. A request
+to a character counts as `ask` for the visitor. The requested act belongs to the character.
 
 Set `teaching` on a living skill to `shown` (requires light) or `told` to keep
 its first source in the learner’s `look.knowHow`. The act form also keeps

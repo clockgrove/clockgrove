@@ -54,6 +54,8 @@ export function afterPractice(
   record: ControlRecord = {},
 ): ControlRecord {
   const { policy, personaId } = act;
+  // A referee choosing the next command has not performed it.
+  if (record.receipt?.chosen) return record;
   if (
     command.type === "visitor.wait" &&
     (record.receipt?.waitingFor || record.receipt?.allowSkip !== undefined)
@@ -62,9 +64,12 @@ export function afterPractice(
   const person = personaHolder(personaId);
   const made = record.changed ?? record.movement?.next ?? act.state;
   if (!personIn(made, person)) return record;
-  const { action } = isRecord(command.payload) ? command.payload : {};
+  const { action, use } = isRecord(command.payload) ? command.payload : {};
   const specific = isRecord(action) && typeof action.kind === "string" ? action.kind : undefined;
-  const kinds = specific ? [kind, specific] : [kind];
+  // An asked action belongs to the character. The visitor practises asking.
+  const kinds = [kind];
+  if (specific && command.type !== "visitor.ask") kinds.push(specific);
+  if (command.type === "visitor.use" && typeof use === "string") kinds.push(use);
   const learned = practised(policy, made, person, kinds);
   const relief =
     command.type === "visitor.care" && specific === "eat"

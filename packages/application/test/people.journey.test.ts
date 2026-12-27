@@ -563,7 +563,19 @@ it("plays the recorded teaching on the living path: one act teaches a visitor an
   await world.join("ana");
   const pick = { toolId: "beacon.hammer", targetId: "beacon.desk", use: "open" };
   expect(await world.act("ana", "visitor.use", pick)).toMatchObject({ code: "know-how" });
-  expect(await world.play(play.read)).toMatchObject({ learned: ["simple-locks"] });
+  const read = await world.play(play.read);
+  expect(read).toMatchObject({ learned: ["simple-locks"] });
+  expect(read.told.map((e) => e.payload)).toEqual([
+    {
+      person: { kind: "persona", personaId: PLAYERS.ana },
+      knowHow: LOCKS.id,
+      by: { kind: "read", objectId: "beacon.chest" },
+    },
+  ]);
+  expect(world.body("ana")).not.toHaveProperty("lessons");
+  expect(knownTo(world.policy, world.state(), personaHolder(world.body("ana")!.personaId))).toEqual(
+    [{ id: LOCKS.id, name: LOCKS.name }],
+  );
   await world.play(play.hammer);
   expect(await world.play(play.strike)).toMatchObject({ learned: ["glass-cutting"] });
   expect(world.body("ana")?.knowHow).toEqual(["glass-cutting", "simple-locks"]);
@@ -703,6 +715,12 @@ it("reports the learner's own learning sources without naming teachers or object
       knowHow: [
         { ...LOCKS, teaching: "shown" },
         { ...GLASS, teaching: "told" },
+        {
+          opens: LOCKS.opens,
+          id: "instruct",
+          name: "instructing",
+          workedOutBy: { kind: "act", act: "teach" },
+        },
       ],
     }),
   );
