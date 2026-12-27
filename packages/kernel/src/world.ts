@@ -650,7 +650,11 @@ export function executeWorldKernel(
       : undefined;
   const live = given?.live;
   const window = live instanceof LiveWorld && !given?.trial ? idleWindow(live, input) : undefined;
-  const localInput = window ? { ...input, schedules: [], learnedCognition: undefined } : input;
+  function inputForPlace(): WorldKernelInput {
+    if (!window) return input;
+    const { learnedCognition: _learned, ...rest } = input;
+    return { ...rest, schedules: [] };
+  }
   // Outside production an act on a place is run on the whole state too, and must agree with it.
   const checked = given?.mode === "development" || given?.mode === "test";
   const hold = (staged: StagedRows): StagedRows => {
@@ -762,7 +766,9 @@ export function executeWorldKernel(
       if (live !== undefined) executing.place = undefined;
       try {
         return withProcessVerdicts(verdicts, () =>
-          withActivePolicy(policy, () => withReductions(() => kernel.execute(localInput, on))),
+          withActivePolicy(policy, () =>
+            withReductions(() => kernel.execute(on.live?.place ? inputForPlace() : input, on)),
+          ),
         );
       } finally {
         needed = live === undefined ? undefined : executing.place?.needed;

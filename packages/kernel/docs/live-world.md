@@ -359,7 +359,7 @@ two minutes, needs PostgreSQL on the machine as the database tests do, and holds
 ## Quiet intervals
 
 After a completed lazy advance, a live owner can reuse the earliest decision, lifecycle,
-weather or continuous threshold until that instant. Before it, only the clock and phases
+rain change or continuous threshold until that instant. Before it, only clock, weather and phase events
 run. The ordinary executor still validates the command, stages events and charges the full
 finalization reserve. A changed state, pack, schedule queue or learned input invalidates
 the prediction. A rollback can lose the prediction without losing any state.

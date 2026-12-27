@@ -1634,9 +1634,12 @@ export function runWorld(
       ...group.health.map((entry) => entry.objectId),
       ...dying,
     ]);
-    // Weather integrates every actor; a wellbeing crossing integrates the actors it concerns.
+    // Only a change of rain ends the interval over which lazy needs can be projected.
+    const segment = environment.weatherSegments[derived.segmentIndex]!;
+    const settleActors =
+      group.weather && (!payload.lazy || current().weather.rainIntensity !== segment.rainIntensity);
     const pending = livingActorsOf(current())
-      .filter((actor) => group.weather || involved.has(actor.objectId))
+      .filter((actor) => settleActors || involved.has(actor.objectId))
       .reduce((total, actor) => total + integrationEvents(actor, at), 0);
     // Plants integrated at the weather boundary, or just before their stage change, add one event each.
     const plantsToIntegrate = new Set(group.weather ? pendingPlants(at) : []);
@@ -1659,7 +1662,7 @@ export function runWorld(
     if (utilityPolicy !== undefined && group.movers.length > 0) {
       const before = current();
       const integratedHere = new Set<string>(
-        group.weather ? livingActorsOf(before).map((entity) => entity.objectId) : [...involved],
+        settleActors ? livingActorsOf(before).map((entity) => entity.objectId) : [...involved],
       );
       const held = new Map<string, number>();
       const comforts = new Map(group.comforts.map((entry) => [entry.objectId, entry.comfort]));
@@ -1861,11 +1864,8 @@ export function runWorld(
         }),
       );
     if (group.weather) {
-      for (const actor of livingActorsOf(current())) integrateActor(actor, at);
+      if (settleActors) for (const actor of livingActorsOf(current())) integrateActor(actor, at);
       integratePlants(at, false);
-      const segment = environment.weatherSegments[derived.segmentIndex] as NonNullable<
-        (typeof environment.weatherSegments)[number]
-      >;
       const surfacesNow = current().surfaces;
       const planned = heldCrossings.map((c) =>
         planSurfaceCrossing(
@@ -3039,7 +3039,10 @@ export function runWorld(
     )
       return;
     let at = schedules[0]!.dueAt;
-    if (declared.environment.nextWeatherBoundary < at)
+    const steady = environment!.weatherSegments.every(
+      (segment) => segment.rainIntensity === declared.weather.rainIntensity,
+    );
+    if (!steady && declared.environment.nextWeatherBoundary < at)
       at = declared.environment.nextWeatherBoundary;
     if (lifecyclePolicy && declared.lifecycle) {
       const life = nextLifecycleTime(
@@ -3050,7 +3053,7 @@ export function runWorld(
       );
       if (life !== undefined && life < at) at = life as SimTimeMs;
     }
-    return { at: run.deadline(at), reserve: perActor * schedules.length + 1 };
+    return { at: run.residentDeadline(at, steady), reserve: perActor * schedules.length + 1 };
   }
   const deadline = residentDeadline();
   // Lifecycle groups planned beyond the state's final time (a stopped call) are rolled back whole.

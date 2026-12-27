@@ -40,7 +40,7 @@ function advance(world: LifeWorld, live: LiveWorld, target: bigint) {
 }
 
 it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (size) => {
-  const initial = await town(size, "market", 31);
+  const initial = await town(size, "market");
   // Sample between rounds of decisions. One earlier wake interrupts the dry spell.
   const schedules = createScheduleQueue(
     initial.schedules.map((item, index) =>
@@ -48,7 +48,7 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
         initial.state,
         item.payload.objectId,
         item.id,
-        ((index === 0 ? 15n : 31n) * day) as SimTimeMs,
+        ((index === 0 ? 30n : 31n) * day) as SimTimeMs,
       ),
     ),
   );
@@ -90,7 +90,11 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
   expect(live.state).toEqual(asleep.state);
   expect(world.random).toEqual(once.updatedRandomState);
   expect(world.schedules).toEqual(once.schedules);
-  expect(world.schedules.at(-1)?.dueAt).toBe(46n * day);
+  expect(world.schedules.every((item) => item.dueAt === 31n * day)).toBe(true);
+  expect(events.filter((e) => e.type === "weather.transitioned")).toHaveLength(30);
+  expect(events.filter((e) => e.type === "routine.selected")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "needs.changed")).toHaveLength(1);
+  expect(events.filter((e) => e.type === "wellbeing.integrated")).toHaveLength(1);
   expect(live.state.entities.map((e) => e.objectId)).toEqual(
     start.state.entities.map((e) => e.objectId),
   );

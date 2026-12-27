@@ -5,7 +5,7 @@ import { lifecycleStreams, lifeWorld, SURE_SPEC } from "./lifecycle.scenario.js"
 const day = 86_400_000;
 
 /** A test-only town. Sample generation consumes no draws from the residents' runtime streams. */
-export async function town(size: number, seed: string, dryDays = 1) {
+export async function town(size: number, seed: string) {
   const installation = { version: 1, seed } as const;
   let draws = initializeNamedRandomStreams(installation, ["population"]);
   const draw = (range: number) => {
@@ -21,8 +21,8 @@ export async function town(size: number, seed: string, dryDays = 1) {
     {
       ...SURE_SPEC,
       dayLengthMs: day,
-      segments: [[day * dryDays, 0, "dry"]],
-      intervalMs: day * dryDays,
+      segments: [[day, 0, "dry"]],
+      intervalMs: day,
       actors,
       initial: actors.map(() => ({
         hunger: draw(5000),

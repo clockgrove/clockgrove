@@ -60,10 +60,17 @@ export function idleWindow(owner: object, input: WorldKernelInput): ResidentDead
     !Number.isSafeInteger(payload.maxEvents)
   )
     return;
-  // Leave room for the full finalization reserve even if every phase emits. A stopped
+  // Reserve the finalization budget and every possible phase and weather event. A stopped
   // call needs the identity of the entire queue and always takes the ordinary path.
   const env = window.pack.policy.environment!;
-  const days = (payload.targetTime - window.state.simulationTime) / env.dayLengthMs + 1n;
-  if (BigInt(payload.maxEvents - window.reserve) < days * BigInt(env.phases.length)) return;
+  const duration = payload.targetTime - window.state.simulationTime;
+  const days = duration / env.dayLengthMs + 1n;
+  const cycles =
+    duration / env.weatherSegments.reduce((sum, segment) => sum + segment.durationMs, 0n) + 1n;
+  if (
+    BigInt(payload.maxEvents - window.reserve) <
+    days * BigInt(env.phases.length) + cycles * BigInt(env.weatherSegments.length)
+  )
+    return;
   return window;
 }

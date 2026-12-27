@@ -69,6 +69,7 @@ Version 1, one reducer each, owner `clockgrove.world`:
   millisecond that holds.
 - The `wetness` payload is the integrator's value at the crossing.
 - Before a weather boundary changes rain, every needs actor is integrated to it (`needs.changed`).
+  A lazy advance across unchanged rain leaves that integration until the actor needs it.
 
 [word-budget]: # (93)
 

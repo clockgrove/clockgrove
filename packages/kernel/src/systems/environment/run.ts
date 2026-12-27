@@ -141,8 +141,8 @@ export interface EnvironmentDrain {
 }
 
 export interface EnvironmentRun {
-  /** First non-phase threshold, capped by the caller's next known deadline. */
-  readonly deadline: (until: SimTimeMs) => SimTimeMs;
+  /** First resident threshold up to the next decision, lifecycle event or change of rain. */
+  readonly residentDeadline: (until: SimTimeMs, steadyRain: boolean) => SimTimeMs;
   /** Thresholds in `(position, upTo]`, grouped by time; advances the run to `upTo`. */
   readonly step: (upTo: SimTimeMs) => readonly EnvironmentGroup[];
   /**
@@ -546,16 +546,21 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
     return Object.freeze(groups.map((entry) => Object.freeze(entry)));
   };
   return Object.freeze({
-    deadline: (until: SimTimeMs) =>
-      boundedCatchUpTarget(
+    residentDeadline: (until: SimTimeMs, steadyRain: boolean) => {
+      // A repeating weather boundary normally wakes both systems to check the next
+      // rate. With constant rain they can predict straight to the next real barrier.
+      const residents = states.filter(
+        ({ systemId }) => objects.has(systemId) || wellbeingObjects.has(systemId),
+      );
+      return boundedCatchUpTarget(
         registry,
-        states.filter(
-          ({ systemId }) =>
-            systemId !== continuousSystemId(PHASE_SYSTEM_KIND, ENVIRONMENT_SYSTEM_VERSION),
-        ),
+        steadyRain
+          ? residents.map((entry) => ({ ...entry, state: { ...entry.state, rainUntil: until } }))
+          : residents,
         until,
         1,
-      ),
+      );
+    },
     setMovers: (movers: readonly EnvironmentMover[]): void => {
       const stale = new Set(moverObjects.keys());
       registry = createDecisionRegistry([...systems, ...movers.map((mover) => mover.system)]);
