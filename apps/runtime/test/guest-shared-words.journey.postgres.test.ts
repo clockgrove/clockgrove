@@ -65,6 +65,7 @@ function together(parts: readonly (object | undefined)[]): Record<string, unknow
 
 /** The lighthouse with what every family's case needs in it. */
 const lighthouseFor = {
+  tellDeeds: true,
   facts: said.flatMap(({ facts = [] }) => facts),
   stacks: Object.assign({}, ...said.map(({ stacks }) => stacks)),
   behavior: together(said.map((one) => one.behavior)),

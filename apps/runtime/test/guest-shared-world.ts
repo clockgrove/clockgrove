@@ -118,6 +118,7 @@ export async function startWorld(
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
     behavior?: object;
+    tellDeeds?: boolean;
     /** What those things can be made into. */
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
@@ -141,6 +142,15 @@ export async function startWorld(
       const entry = entries.find((item: { path: string }) => item.path === path);
       entry.sha256 = await sha256Hex(resources[path]);
     };
+    if (extra.tellDeeds) {
+      const path = "policies/deeds.json";
+      manifest.policies.push({ id: "beacon.deeds", path, version: 1 });
+      await rewrite(path, {
+        type: "clockgrove.deed-policy",
+        schemaVersion: 1,
+        encounters: ["tell"],
+      });
+    }
     if (extra.steadyWeather) {
       for (const { path } of manifest.rules) delete resources[path];
       manifest.rules = [];
