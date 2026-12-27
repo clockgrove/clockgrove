@@ -249,6 +249,7 @@ import {
   takeGoneMessage,
 } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
+import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -1994,14 +1995,6 @@ export async function submitOwnedWorldCommand(
         currentTrace()?.spanId,
       ),
     ),
-  );
-}
-
-/** Both kept and rehydrated looks use the play surface installed on this deployment. */
-export function hasMemberPlay(env: RuntimeEnvironment) {
-  return Boolean(
-    (env as { LOCAL_MEMBER_PLAY?: string }).LOCAL_MEMBER_PLAY ||
-      (env.PRIVATE_GAME_DO && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION),
   );
 }
 

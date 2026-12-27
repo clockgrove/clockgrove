@@ -187,7 +187,6 @@ import {
   composeRuntime,
   composeWorldOwnerReader,
   durableObject,
-  hasMemberPlay,
   hintPerceivers,
   type IngestionWorkflowParams,
   ownerObject,
@@ -277,6 +276,7 @@ import {
   readActorCommandPolicy,
   scopedActorCapabilities,
 } from "./mcp-actor-capabilities.js";
+import { hasMemberPlay } from "./member-play-bindings.js";
 import { shadowAccountingConnection } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import {
