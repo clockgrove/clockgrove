@@ -29,10 +29,19 @@ export const movingLookFamily: LookFamily<"moving"> = {
         const inventory = visitorInventory(possessions, observer.personaId);
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
         const enterable = livingLook(look)
-          .ways.filter(({name}) => {
+          .ways.filter(({ name }) => {
             if (watching) return false;
-            const move = decideVisitorAction(policy, view.spaceId, {kind:"move", exit:name}, walker);
-            return move.ok && move.transition?.kind === "moved" && !moveDenial(walker, move.transition, inventory);
+            const move = decideVisitorAction(
+              policy,
+              view.spaceId,
+              { kind: "move", exit: name },
+              walker,
+            );
+            return (
+              move.ok &&
+              move.transition?.kind === "moved" &&
+              !moveDenial(walker, move.transition, inventory)
+            );
           })
           .map(({ name }) => name);
         return { enterable };

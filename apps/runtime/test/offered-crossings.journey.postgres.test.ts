@@ -9,7 +9,7 @@ it("offers a crossing to the player who meets its conditions", async ({ onTestFi
   const to = "beacon.gallery";
   const { call } = await (await guestWorlds(onTestFinished))("offers", true, undefined, {
     policy: ({ spaces, entities }) => ({
-      entities: entities.map(item => item.id === hammer ? {...item, light:true} : item),
+      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
       carrying: true,
       spaces: spaces.map((room) =>
         room.id !== "beacon.hall"
