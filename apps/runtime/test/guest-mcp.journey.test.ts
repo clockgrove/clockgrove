@@ -17,15 +17,10 @@ import { base64url, decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
-import {
-  localWorldSource,
-  privateGameDefinition,
-  serializePrivateGameDefinition,
-} from "../local/world-pack.js";
+import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { type GuestMcp, handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
-
 
 const require = createRequire(import.meta.url);
 const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));

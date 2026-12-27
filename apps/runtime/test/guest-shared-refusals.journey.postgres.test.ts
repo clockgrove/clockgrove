@@ -3,7 +3,7 @@
 // test-claim: A world without the shared-guest opt-in or a visitor policy refuses every shared tool
 
 import { expect, it } from "vitest";
-import { guestWorlds, moveNorth, playground, REFUSED, scratch } from "./guest-shared-world.js";
+import { guestWorlds, playground, REFUSED, scratch } from "./guest-shared-world.js";
 
 it("keeps guests out of the shared space of a world without the opt-in or a visitor policy", {
   timeout: 120_000,

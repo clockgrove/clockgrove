@@ -1,15 +1,13 @@
 // test-tier: 0
 // test-seconds: 9
 // test-claim: A deployed world plays its published private game to guests with its own origin's
-//   tokens, keeps their games apart and across restarts, resumes a trusted program's guest over
-//   /mcp, and serves none without a definition
+//   tokens, keeps their games apart and across restarts, and serves none without a definition.
 
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";

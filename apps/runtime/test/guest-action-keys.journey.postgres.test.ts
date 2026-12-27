@@ -7,17 +7,7 @@
 //   and a move the world outran sent anew
 
 import { expect, it } from "vitest";
-import {
-  gold,
-  guestWorlds,
-  line,
-  mark,
-  moveNorth,
-  pair,
-  poster,
-  privateOnce,
-  sharedOnce,
-} from "./guest-shared-world.js";
+import { guestWorlds, line, mark, poster, sharedOnce } from "./guest-shared-world.js";
 
 const reused = {
   ok: false,

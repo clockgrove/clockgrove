@@ -7,7 +7,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { expect, it } from "vitest";
 import { PrivateGameClient, visitorRequest } from "../../../packages/client/src/index.js";
-import { eventClient, guestScope, guestWorlds, moveNorth, poster } from "./guest-shared-world.js";
+import { eventClient, guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 
 const WORDS = /^[a-z]+( [a-z]+){4}$/u;
 const TEN_MINUTES = 10 * 60_000;
