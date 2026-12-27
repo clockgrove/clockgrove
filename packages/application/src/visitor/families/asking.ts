@@ -28,6 +28,7 @@ import {
   frameOf,
   giftDiscovery,
   giftPasses,
+  guardedPickup,
   installedMap,
   type MobilityPayload,
   mobilityWitnesses,
@@ -174,6 +175,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
   commands: [VISITOR_ASK],
   events: [VISITOR_MOBILITY, VISITOR_USE],
   perceived: true,
+  checksGuards: true,
   decode({ payload, installed }) {
     if (!installed.spaceDefinitions || !holdsOnly(payload, "characterId", "action"))
       return undefined;
@@ -313,6 +315,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
     if (!decided.ok) return answeredNo(act, asked.characterId, decided);
+    if (named.asked.kind === "take") {
+      const denial = guardedPickup(act, named.asked.objectId, characterId);
+      if (denial) return denial;
+    }
     if (decided.outcome === "later") {
       const promise: WorldPromise = {
         promiseId: commandId,

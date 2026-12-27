@@ -168,3 +168,16 @@ Both kinds of speech respect promises about the named doer. The trust floor foll
 the reference game's telling and fetching rules. All choices use simulation time.
 
 [word-budget]: # (235)
+
+## Guarded pickups
+
+A living visitor cannot pick up a present guard's belongings or have another
+resident take them. The owner can still handle them. A refusal says the owner
+is guarding their belongings without disclosing a belief or its source.
+
+The command reads current evidence under the partition lock, independently of
+scheduled decisions. One remembered wrong against the owner's property suffices.
+The guard starts once the belief is recorded. It does not prevent the original
+theft that gave rise to it.
+
+[word-budget]: # (85)

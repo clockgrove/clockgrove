@@ -75,6 +75,11 @@ function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(eve
  * in the journal ([stances](../../kernel/docs/stances.md)), as does what it takes of them to another place.
  */
 export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
+  // An authored drop list can name undiscovered objects. Only replay needs the rule and frame.
+  if (event.type === "visitor.care" && isRecord(event.payload) && "setback" in event.payload) {
+    const { setback: _rule, wakeFrameId: _frame, ...payload } = event.payload;
+    return { ...event, payload, payloadHash: computePayloadHash(payload) };
+  }
   // An undo can retain another speaker's claim and identity for replay.
   if (event.type === VISITOR_COMMONS && isRecord(event.payload)) {
     const recorded = event.payload.fact;

@@ -52,6 +52,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   commands: [VISITOR_MOBILITY],
   events: [VISITOR_MOBILITY],
   perceived: true,
+  checksGuards: true,
   decode: ({ payload, installed }) =>
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })

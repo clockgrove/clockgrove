@@ -551,12 +551,16 @@ Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player ga
 ## Holdings
 
 An optional `holdings` list declares up to 16 sets of [private holdings](../../domain/docs/private-holdings.md):
-pieces that only their holder and the rules know. Each is `{id, stream, pieces, deal, outside, game?}`.
+pieces that only their holder and the rules know. Each is `{id, stream, pieces, deal, outside, game?, crossing?}`.
 
 - `stream`, `pieces`, `deal` and `outside` are as in a [private game's holdings](#private-game-holdings).
   No two pieces of the policy share an `id`.
 - `game` names one of `games`, whose players are dealt a hand each time it is played. Without it, every
   visitor is dealt one on joining the world.
+- In a living world, `crossing` declares what should happen to this hand when its holder goes to
+  another [place](../../../docs/protocols/places.md). Choose `"keep"` to set it aside here for
+  their return, `"return"` to hand it back to the deck (the default), or `"carry"` to take it with them.
+  This choice is independent of what others can see through `outside`.
 
 ```json
 {
