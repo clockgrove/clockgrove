@@ -105,6 +105,8 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       const { start, command } = undoing(world, call, sql);
       const mine = await start();
       const { token, scope } = mine;
+      const operator = { token: world.owner.credential, personaId: "persona-owner" };
+      await command(scope, operator, "visitor.join");
       const friend = (await call("play_join", { invitation: mine.invitation })).value;
       expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
       expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
@@ -142,7 +144,7 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       );
       await command(
         scope,
-        { token: world.owner.credential, personaId: world.owner.principalId },
+        operator,
         "place.depart",
         { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
         "committed",
@@ -151,6 +153,13 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       );
       const asked = (await call("play_undo", { token })).value.outcome;
       expect(asked.code).toBe("agreement-needed");
+      await command(
+        scope,
+        operator,
+        "visitor.commons",
+        { action: { kind: "undo-agree", undoId: asked.undoId } },
+        "agreement-needed",
+      );
       const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
         .value.outcome;
       expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
