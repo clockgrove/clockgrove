@@ -94,7 +94,11 @@ it("supports crossings with a separate leg up for a resident bearer", async () =
   expect((await ask("leg-up", "wall", PLAYERS.cal)).types).toEqual(["visitor.commons"]);
   expect((await go("wall")).code).toBe("out-of-reach");
   await act("cal", { kind: "accept", personId: PLAYERS.ada, exit: "wall", help: "leg-up" });
-  expect((await go("wall")).types).toEqual(["lift.carried"]);
+  expect((await go("wall")).types).toEqual([
+    "needs.changed",
+    "wellbeing.integrated",
+    "lift.carried",
+  ]);
   expect(world.thing(keeper)?.spaceId).toBe("beacon.gallery");
   expect(world.thing("beacon.chest")?.spaceId).toBe("beacon.gallery");
   expect(world.state().waySupport).toBeUndefined();

@@ -105,16 +105,13 @@ function withSupport(state: WorldState, support: readonly WaySupport[]): WorldSt
 /** A steady hand stays at the way after the person who asked has crossed. */
 function leavingWay(state: WorldState, person: Holder, room?: string, remains = false): WorldState {
   if (!state.waySupport) return state;
-  const left = state.waySupport.filter(
-    (one) =>
-      (room !== undefined && one.spaceId !== room) ||
-      (remains && sameHolder(one.helper, person)) ||
-      (!sameHolder(one.helper, person) &&
-        !(person.kind === "character" && one.forCharacterId === person.objectId) &&
-        ((one.agreed && one.help !== "leg-up") ||
-          person.kind !== "persona" ||
-          one.by !== person.personaId)),
-  );
+  const left = state.waySupport.filter((one) => {
+    if (room !== undefined && one.spaceId !== room) return true;
+    if (sameHolder(one.helper, person)) return remains;
+    if (person.kind === "character") return one.forCharacterId !== person.objectId;
+    if (one.by !== person.personaId) return true;
+    return one.agreed ? one.help !== "leg-up" : remains;
+  });
   return left.length === state.waySupport.length ? state : withSupport(state, left);
 }
 
