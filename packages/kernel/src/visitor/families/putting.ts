@@ -3,7 +3,7 @@ import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { carriedLoad, fitDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
-import { containerOpen } from "../possessions.js";
+import { archetype, containerOpen } from "../possessions.js";
 import { closedAround, holdView } from "../reach.js";
 
 /** Why the container can't be reached: it, or one it is inside, is shut, away or another's. */
@@ -16,9 +16,7 @@ function inaccessible(act: PossessionAct) {
     if (reason) return refuse("inaccessible", reason);
     if (
       !containerOpen(policy.mobility, container) &&
-      policy.mobility?.archetypes.some(
-        (a) => a.id === container.archetypeId.split("@")[0] && a.container,
-      )
+      policy.mobility?.archetypes.some((a) => a.id === archetype(container) && a.container)
     )
       return refuse("inaccessible", holdView(policy, current, here).openFirst(container.objectId));
   }

@@ -1,6 +1,7 @@
 import {
   canBraceAt,
   isBorne,
+  materialKind,
   type WorldEntity,
   type WorldState,
   withInside,
@@ -14,10 +15,10 @@ import {
   type Brace,
   changeFastening,
   type FasteningCondition,
-  fasteningResistance,
   forceFastening,
   holdsFast,
   livingDoor,
+  openingClue,
   push,
   refusalWords,
   thingFasteningHold,
@@ -34,7 +35,7 @@ import {
   resolve,
   visitorInventory,
 } from "../possessions.js";
-import { type Here, holdView, resolveVisitorTarget, visitorInView } from "../reach.js";
+import { type Here, holdView, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
 import { decideVisitorAction, fasteningSense, heldWords } from "../ways.js";
@@ -128,13 +129,10 @@ export function decideFastening(
     if (!fasteningSense(policy, !visitorDark(policy, spaceId, state, visitor.senses)))
       return no("unavailable", "You cannot set that in place.");
     const board = resolveVisitorTarget(policy, current, visitor, action.objectId);
-    if (!board.ok)
-      return board.code === "unknown-target" &&
-        board.reason === "Try listening or feeling around here."
-        ? no("unavailable", "That is out of reach.")
-        : board;
+    if (!board.ok) return board === unknown ? no("unavailable", "That is out of reach.") : board;
     const target = resolveVisitorTarget(policy, current, visitor, action.targetId);
-    if (!target.ok) return target;
+    if (!target.ok)
+      return target === unknown ? no("unavailable", "The target is out of reach.") : target;
     const objectId = board.objectId,
       targetId = target.objectId;
     const local = visitorInView(policy, current, visitor, spaceId);
@@ -149,7 +147,7 @@ export function decideFastening(
       const matter = substance(policy, source.entity);
       if (!roles || matter?.step === "broken")
         return no("unavailable", "That cannot be set in place.");
-      if (matter && !canBar({ ...matter, size: "armful" }))
+      if (matter && ["cloth", "loose"].includes(materialKind(matter.material)))
         return no("unavailable", "That is too soft to serve as a bar.");
       return no("unavailable", "That is too small to serve as a bar.");
     }
@@ -269,13 +267,13 @@ export function decideFastening(
       ? undefined
       : thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
   const view = holdView(policy, current, visitor);
-  const barred = id && state.fastenings?.bars?.some((b) => b.targetId === id);
+  const barred = id && view.barWords(id);
   if (barred && (!hold || !holdsFast(hold)) && action.kind !== "fasten")
-    return no("fastened", view.shut(id));
+    return no("fastened", barred);
   if (!hold) return no("not-fastened", "Nothing holds that shut.");
-  function explanation(pry = false) {
+  const explanation = (pry = false) => {
     if (door) return heldWords(policy, spaceId, target, { ...visitor, state, possessions });
-    const fastening = hold!.fastening!;
+    const fastening = hold.fastening!;
     const words = refusalWords({
       fastening,
       fastened: true,
@@ -287,8 +285,8 @@ export function decideFastening(
       push: push(policy.facts, pry),
       holds: fastening.withstands,
     });
-    return barred ? words + " " + view.shut(id!) : words;
-  }
+    return barred ? words + " " + barred : words;
+  };
   if (action.kind === "force") {
     if (!holdsFast(hold)) return no("not-fastened", "Nothing holds that shut.");
     let pry = false;
@@ -346,28 +344,15 @@ export function decideFastening(
       return !!thing?.loose && !thing.held;
     },
   });
-  if (!result.ok)
-    return no(
-      result.code,
-      result.code === "broken"
-        ? "It is broken."
-        : result.code === "apart"
-          ? "Both ends must lie here first."
-          : hold.condition === "fastened" || hold.own.length || hold.far.length
-            ? explanation()
-            : hold.fastening
-              ? refusalWords({
-                  fastening: hold.fastening,
-                  fastened: true,
-                  subject: "the fastening",
-                  braces: [],
-                  attempt: { inside: hold.inside, carries },
-                  sensing,
-                  push: push(policy.facts, false),
-                  holds: hold.fastening.withstands,
-                })
-              : "Nothing holds that shut.",
-    );
+  if (!result.ok) {
+    if (result.code === "broken") return no(result.code, "It is broken.");
+    if (result.code === "apart") return no(result.code, "Both ends must lie here first.");
+    if (hold.condition === "fastened") return no(result.code, explanation());
+    if (hold.fastening && action.kind === "fasten")
+      return no(result.code, openingClue(hold.fastening, sensing, hold.inside));
+    if (holdsFast(hold)) return no(result.code, explanation());
+    return no(result.code, hold.fastening ? "It is already open." : "Nothing holds that shut.");
+  }
   if (action.kind === "fasten" && id) {
     const denied = consentDenial(policy, state, visitor, [
       id,

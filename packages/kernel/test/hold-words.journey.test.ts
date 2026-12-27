@@ -52,7 +52,7 @@ const policy = {
     name,
     description: name,
     ...(id === "key" && { toolUses: ["open"] as const }),
-    ...(id === "chest" && { targetUses: ["open"] as const }),
+    ...(id === "chest" && { targetUses: ["open"] as const, visitorUses: ["open"] as const }),
   })),
   mobility: {
     bindings: [

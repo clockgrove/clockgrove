@@ -183,6 +183,34 @@ export function sensing(facts: readonly CarryingFact[] | undefined, lit: boolean
   return has("touch") ? "touch" : undefined;
 }
 
+/** What the mechanism itself suggests, even when trying to close an open fastening. */
+export function openingClue(
+  fastening: Fastening,
+  sensing: NonNullable<Sensing>,
+  inside: boolean,
+  keyName?: string,
+) {
+  const feel = sensing === "sight" ? "You see" : "You feel";
+  const said: string[] = [];
+  if (fastening.keyId !== undefined)
+    said.push(
+      keyName !== undefined ? `${capitalized(keyName)} might fit it.` : `${feel} a keyhole.`,
+    );
+  if (fastening.sealed) {
+    said.push("Nothing but its own key will open it.");
+    return said.join(" ");
+  }
+  if (fastening.word !== undefined)
+    said.push(
+      sensing === "sight"
+        ? "Letters are cut around it, as if it waits for a word."
+        : "You feel letters cut around it, as if it waits for a word.",
+    );
+  if (fastening.keyId === undefined && fastening.word === undefined)
+    said.push(inside ? "It opens by hand from this side." : "It is fastened from the other side.");
+  return said.join(" ");
+}
+
 /**
  * Why `subject` will not give, in words, and one way past the visitor could sense: its keyhole,
  * a key they hold, a word it waits for, a side it opens from, or how it takes a push.
@@ -219,30 +247,9 @@ export function refusalWords(input: {
         : `${capitalized(brace.name)} is set against it; take it away first.`,
     );
   if (!sensing) return said.join(" ");
-  const feel = sensing === "sight" ? "You see" : "You feel";
   if (fastening && input.fastened) {
-    if (fastening.keyId !== undefined)
-      said.push(
-        input.keyName !== undefined
-          ? `${capitalized(input.keyName)} might fit it.`
-          : `${feel} a keyhole.`,
-      );
-    if (fastening.sealed) {
-      said.push("Nothing but its own key will open it.");
-      return said.join(" ");
-    }
-    if (fastening.word !== undefined)
-      said.push(
-        sensing === "sight"
-          ? "Letters are cut around it, as if it waits for a word."
-          : "You feel letters cut around it, as if it waits for a word.",
-      );
-    if (fastening.keyId === undefined && fastening.word === undefined)
-      said.push(
-        input.attempt.inside
-          ? "It opens by hand from this side."
-          : "It is fastened from the other side.",
-      );
+    said.push(openingClue(fastening, sensing, input.attempt.inside, input.keyName));
+    if (fastening.sealed) return said.join(" ");
   }
   if (input.braces.some((brace) => brace.name !== undefined)) return said.join(" ");
   said.push(

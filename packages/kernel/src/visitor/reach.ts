@@ -202,15 +202,17 @@ export function holdView(
     const item = sight && local()?.has(id) && visitorItemById(policy, id);
     return (item && knownVisitorItem(policy, observer, item)?.name) || "something";
   }
+  function barWords(id: string) {
+    const bar = state.fastenings?.bars?.find((b) => b.targetId === id);
+    return bar ? `It is barred by ${name(bar.objectId)}. Move the bar first.` : "";
+  }
   function shut(id: string) {
     const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id);
-    const bar = state.fastenings?.bars?.find((b) => b.targetId === id);
+    const bar = barWords(id);
     if (!bar && (hold?.condition !== "fastened" || hold.fastening.to)) return "";
     if (!sight && !senses.includes("touch")) return "Something holds it shut.";
     const words = hold?.condition === "fastened" ? describeHold(hold, "it", name).trim() : "";
-    return [words, bar && `It is barred by ${name(bar.objectId)}. Move the bar first.`]
-      .filter(Boolean)
-      .join(" ");
+    return [words, bar].filter(Boolean).join(" ");
   }
   function openFirst(id: string) {
     const subject = name(id);
@@ -224,7 +226,7 @@ export function holdView(
     const other = from === t.to ? t.objectId : t.to;
     return describeHold(hold, "it", () => name(other)).trim() || `It is tied to ${name(other)}.`;
   }
-  return { name, shut, openFirst, tie };
+  return { name, shut, openFirst, tie, barWords };
 }
 
 /** Start at the outermost container so an inner one cannot give away its name. */
@@ -250,7 +252,7 @@ export function closedAround(
     if (!parent || parent.spaceId !== here.spaceId) return;
     if (!containerOpen(mobility, parent)) closed = next;
   }
-  if (closed) return holdView(policy, current, here).openFirst(closed);
+  return closed && holdView(policy, current, here).openFirst(closed);
 }
 
 type Media = NonNullable<Item["media"]>;
@@ -357,10 +359,8 @@ export function resolveVisitorTarget(
   const issued = visitor.issued?.get(target);
   if (issued !== undefined) {
     if (local.has(issued)) return { ok: true, objectId: issued } as const;
-    return {
-      ...unknown,
-      reason: closedAround(policy, current, visitor, issued) ?? unknown.reason,
-    } as const;
+    const reason = closedAround(policy, current, visitor, issued);
+    return reason ? ({ ...unknown, reason } as const) : unknown;
   }
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
