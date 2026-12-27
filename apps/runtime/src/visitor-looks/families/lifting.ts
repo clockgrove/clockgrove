@@ -1,7 +1,9 @@
 import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import {
+  PENDING_LIFT,
   remembersVisitorExit,
   sensesOf,
+  visitorBodySenses,
   visitorDark,
   visitorItem,
   visitorItemById,
@@ -78,13 +80,18 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
       show({ view, state, person, visitor: { personaId }, sight: { policy, observer } }) {
         const self = personaHolder(personaId);
         const isSelf = (one: Holder) => sameHolder(one, self);
-        const lit = !visitorDark(policy, view.spaceId, state, observer.senses);
+        const lit =
+          visitorBodySenses(policy).includes("sight") &&
+          !visitorDark(policy, view.spaceId, state, observer.senses);
         const seen = (id: string) => {
           const item = visitorItemById(policy, id);
           return item && visitorItem(policy, observer, item, lit);
         };
         const lifts = openLifts(state).flatMap(({ objectId, people, bearers, asked, up }) => {
-          const thing = seen(objectId);
+          const unknown =
+            asked.some(isSelf) &&
+            (!seen(objectId) || (!lit && !visitorItemById(policy, objectId)?.discoverBy));
+          const thing = unknown ? { id: PENDING_LIFT, name: "something" } : seen(objectId);
           const inIt = [...bearers, ...asked].some(isSelf);
           const here = state.entities.some(
             (one) => one.objectId === objectId && one.spaceId === view.spaceId,
@@ -104,7 +111,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
               bearers: bearers.flatMap((one) => {
                 if (one.kind === "persona") {
                   const { id, name } = person(one.personaId);
-                  return [{ id, name }];
+                  return [{ id, name: unknown ? "Someone" : name }];
                 }
                 const character = seen(one.objectId);
                 return character ? [{ id: character.id, name: character.name }] : [];

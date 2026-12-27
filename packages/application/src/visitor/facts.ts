@@ -71,12 +71,12 @@ export function recordAmounts(
   if (!decision.ok) return recordFact(act, decision);
   const { personaId, spaceId, state } = act;
   const drops = decision.spent.map((objectId) => ({ kind: "drop", objectId }) as const);
-  const putDown = handMoves(state, personaId, spaceId, drops);
+  const putDown = handMoves(act, state, personaId, spaceId, drops);
   const revision = state.revision + BigInt(drops.length + 1);
   const next = createWorldState({ ...decision.state, revision });
   const movement = give?.(next);
   if (movement !== undefined && "outcome" in movement) return movement;
-  const hands = give ? undefined : handMoves(next, personaId, spaceId, decision.hands);
+  const hands = give ? undefined : handMoves(act, next, personaId, spaceId, decision.hands);
   const { schedules } = act.locked.document;
   const spent = new Set(spentDwells(schedules, state, next).map(({ id }) => id));
   const append = act.append(

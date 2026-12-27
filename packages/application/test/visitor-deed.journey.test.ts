@@ -935,3 +935,40 @@ it("replays a claim as a silent act for residents who saw it", async () => {
   const dark = await lived(true, [["visitor.commons", { action }, ["cup"]]], start, map);
   expect(dark.known.keeper).toEqual([]);
 });
+
+it("keeps only sensed visitor acts in the talk record and recovered deeds", async () => {
+  const take = move({ kind: "pickup", ...jar }, []);
+  const give = move(
+    { kind: "give", ...jar, recipient: { kind: "character", objectId: "keeper" } },
+    ["jar"],
+  );
+  const blind = { facts: [{ subject: "thing", fact: "senses", value: ["touch", "hearing"] }] };
+  for (const [dark, map, visible] of [
+    [false, {}, true],
+    [true, {}, false],
+    [false, blind, false],
+  ] as const) {
+    const { page, beliefs, known } = await lived(dark, [take, give], birth, map);
+    const hands = page.filter((one) => one.type === "visitor.mobility").map((one) => one.payload);
+    const witnesses = visible ? ["keeper", "smith"] : [];
+    expect(hands).toMatchObject([
+      { kind: "pickup", witnesses },
+      { kind: "give", witnesses, ...(!visible && { feltBy: "keeper" }) },
+    ]);
+    expect(beliefs.smith).toEqual(visible ? takenAndReturned(what) : []);
+    if (!visible) expect(known.smith).toEqual([]);
+    expect((await lived(dark, [strike], birth, map)).beliefs.keeper).toEqual(
+      visible ? [["broke", what]] : noise,
+    );
+    const left = await lived(dark, [["visitor.leave", {}, []]], birth, map);
+    expect(left.page.find((one) => one.type === "VisitorTransition")?.payload).toMatchObject({
+      departures: witnesses,
+      heardDepartures: ["keeper", "smith"],
+    });
+  }
+  const reduced = await lived(false, [take], birth, {}, {}, [
+    { observerId: "smith", effect: "reduce" },
+  ]);
+  expect(reduced.page[0]?.payload).toMatchObject({ witnesses: ["keeper"] });
+  expect(reduced.beliefs.smith).toEqual([]);
+});

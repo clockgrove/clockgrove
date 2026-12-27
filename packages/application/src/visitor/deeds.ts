@@ -17,9 +17,12 @@ import {
   perceiveVisitorDeed,
   perceiveVisitorUse,
   type RecordedUse,
+  residentUses,
+  screenedByCover,
   thingsInside,
   visitorDark,
   visitorInventory,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, type VisitorAct, withPerceptions } from "./act.js";
@@ -43,14 +46,18 @@ export interface SettledAct extends VisitorAct {
  * thing is and whether the room was lit are read once, so a replay perceives what was perceived.
  * The doer is the character the event names as `asked`, else its attributed persona.
  */
-export interface RecordedDeed extends Omit<DoneDeed, "doerId"> {
+interface BodyLimits {
+  readonly withoutSight?: readonly string[];
+  readonly withoutHearing?: readonly string[];
+}
+export interface RecordedDeed extends BodyLimits, Omit<DoneDeed, "doerId"> {
   readonly lit: boolean;
   /** The amount the thing was divided from, when it is part of one. */
   readonly partOf?: string;
 }
 
 /** An act on a thing that did no deed, kept as a deed is but believed of nobody. */
-export interface RecordedAct {
+export interface RecordedAct extends BodyLimits {
   readonly act: Exclude<PerceivedAct, DoneDeed["kind"]>;
   readonly thingId: string;
   readonly partOf?: string;
@@ -70,10 +77,20 @@ const at = (act: VisitorAct, id: string) =>
 
 /** The light an act on `thingId` left, which it is seen by, and the amount that thing is part of. */
 function circumstances(act: SettledAct, thingId: string | undefined) {
+  const without = (sense: "sight" | "hearing") =>
+    act.state.entities
+      .filter((one) => !residentUses(act.policy, one, sense))
+      .map((one) => one.objectId);
+  const withoutSight = without("sight"),
+    withoutHearing = without("hearing");
   const partOf = thingId === undefined ? undefined : at(act, thingId)?.partOf;
   return {
     ...(partOf !== undefined && { partOf }),
-    lit: !visitorDark(act.policy, act.spaceId, act.after, act.senses),
+    ...(withoutSight.length && { withoutSight }),
+    ...(withoutHearing.length && { withoutHearing }),
+    lit:
+      !screenedByCover(act.state, act.spaceId, visitorsOf(act.state).body(act)?.coverId) &&
+      !visitorDark(act.policy, act.spaceId, act.after, act.senses),
   };
 }
 
@@ -368,7 +385,14 @@ export function perceiveDeeds(
         ...where,
         eventId,
         commandId,
-        deeds: deeds.map(({ lit: _lit, partOf: _of, ...deed }) => ({ ...deed, doerId: doerId! })),
+        withoutSight: (did ?? deeds[0])?.withoutSight,
+        withoutHearing: (did ?? deeds[0])?.withoutHearing,
+        deeds: deeds.map(
+          ({ withoutSight: _eyes, withoutHearing: _ears, lit: _lit, partOf: _of, ...deed }) => ({
+            ...deed,
+            doerId: doerId!,
+          }),
+        ),
         // One act is done in one light.
         clash,
         lit: clash || did?.lit === true || deeds.some(({ lit }) => lit),

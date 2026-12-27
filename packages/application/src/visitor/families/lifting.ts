@@ -7,6 +7,7 @@ import {
   decideLiftDecline,
   type Lifter,
   mannerOf,
+  PENDING_LIFT,
   peopleToLift,
 } from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "../act.js";
@@ -121,10 +122,15 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         .flatMap(({ objectId, bearers }) => {
           const thing = things.find((one) => one.objectId === objectId);
           const by = others.find(({ person }) => bearers.some((one) => sameHolder(one, person)));
-          if (!thing || !by) return [];
+          if (!by) return [];
           return (["accept", "decline"] as const).map((kind) => {
-            const action = { kind, personId: by.id, help: "lift", objectId: thing.id } as const;
-            const says = `${kind === "accept" ? "agree" : "say no"} to lifting ${thing.name} with ${by.name}`;
+            const action = {
+              kind,
+              personId: by.id,
+              help: "lift",
+              objectId: thing?.id ?? PENDING_LIFT,
+            } as const;
+            const says = `${kind === "accept" ? "agree" : "say no"} to lifting ${thing?.name ?? "something"} with ${thing ? by.name : "someone"}`;
             return offer(action, says, VISITOR_COMMONS, { action });
           });
         }),
@@ -157,10 +163,23 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       return free.ok ? recordTold(act, free.events) : refused(free);
     }
     if ("exit" in lifting) return helpAtWay(act, lifting);
-    const found = findOperands(act, lifting.objectId);
-    if (!found.ok) return refused(found);
+
     const other = findPerson(act, lifting.personId);
     if (!other) return refused({ code: "not-present", reason: "That person is not here." });
+    const anonymous = lifting.kind !== "lift" && lifting.objectId === PENDING_LIFT;
+    const pending = anonymous
+      ? openLifts(state).find(
+          (lift) =>
+            lift.asked.some((one) => sameHolder(one, lifter.person)) &&
+            lift.bearers.some((one) => sameHolder(one, other)),
+        )
+      : undefined;
+    if (anonymous && !pending)
+      return refused({ code: "not-asked", reason: "They are not asking you to lift that now." });
+    const found = pending
+      ? { ok: true as const, first: pending.objectId }
+      : findOperands(act, lifting.objectId);
+    if (!found.ok) return refused(found);
     const map = installedMap(act.installed);
     const rolesOf = act.locked.visitorRoles ?? {};
     const decided =
@@ -170,6 +189,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
           ? decideLiftAccept(map, current, lifter, found.first, other, rolesOf)
           : decideLiftDecline(state, lifter.person, found.first, other);
     if (!decided.ok) {
+      if (anonymous)
+        return refused({ code: decided.code, reason: "You cannot help lift that now." });
       return lifting.kind === "lift" && other.kind === "character"
         ? answeredNo(act, lifting.personId, decided)
         : refused(decided);

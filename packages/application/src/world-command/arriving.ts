@@ -46,7 +46,11 @@ export function withPlayer(
     attributed,
     { ...locked, document: step.after },
     VISITOR_TRANSITION,
-    witnessedVisit(transition, state),
+    witnessedVisit(transition, state, {
+      ...visitor,
+      policy: { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+      perception,
+    }),
     {
       causationId: decodeOpaqueId(brought.eventId, "CausationId"),
       ...pursuedBy(installed.facts, {

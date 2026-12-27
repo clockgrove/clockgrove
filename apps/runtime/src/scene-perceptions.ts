@@ -1945,11 +1945,17 @@ export async function readScenePerceptions(
         const item = map?.entities.find((one) => one.id === id);
         return item && visitorItem(map!, visitor, item, !dark);
       };
+      const unknown =
+        kernelEvent.type === "lift.asked" &&
+        (!shown(kernelEvent.payload.objectId) ||
+          ((dark || !(await sees())) &&
+            !map?.entities.find((one) => one.id === kernelEvent.payload.objectId)?.discoverBy));
       const line = describeTogether(kernelEvent, {
-        player: (id) => publicVisitor(at, id).name,
+        player: (id) => (unknown ? "Someone" : publicVisitor(at, id).name),
         personaId,
         spaceId,
         nameOf(id) {
+          if (unknown) return undefined;
           const item = shown(id);
           return item && ("article" in item ? `${item.article} ${item.name}` : item.name);
         },
@@ -1971,7 +1977,7 @@ export async function readScenePerceptions(
       )
         continue;
       const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
-      const targetId = objectId && (map ? shown(objectId)?.id : objectId);
+      const targetId = !unknown && objectId && (map ? shown(objectId)?.id : objectId);
       await emit(
         event.partitionSequence,
         event,
@@ -1991,7 +1997,7 @@ export async function readScenePerceptions(
         },
         undefined,
         undefined,
-        people,
+        unknown ? [] : people,
       );
       continue;
     }

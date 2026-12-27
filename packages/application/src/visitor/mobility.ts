@@ -37,12 +37,14 @@ import {
   neededUntilNow,
   type Possession,
   recallWitnesses,
+  residentUses,
   settleSupports,
   spentDwells,
   thingsInside,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
+  visitorAudience,
   visitorDark,
   visitorInventory,
   visitorItem,
@@ -115,6 +117,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
   readonly passes?: readonly OwnershipPass[];
+  readonly feltBy?: ObjectId;
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -172,22 +175,14 @@ export function giftDiscovery(
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
-  {
-    installed,
-    state,
-    senses,
-    personaId,
-    request,
-    behavior,
-    standingRoles,
-    eventId,
-    locked,
-  }: VisitorAct,
+  act: VisitorAct,
   { holdings, anchor: spaceId }: Held,
   action: LocalAction | SpaceId,
   /** The exit a crossing takes, whose way a carrying world reads. */
   exit?: string,
 ) {
+  const { installed, state, senses, personaId, request, behavior, standingRoles, eventId, locked } =
+    act;
   const { inputs } = request.authorityDecision;
   const policy = installedMap(installed);
   // Missing or ambiguous rooms must reach the kernel's hierarchy refusal, even without a frame.
@@ -260,7 +255,7 @@ export function movePossessions(
           damage: recordedDamage(effects),
         }),
       ...(passes.length > 0 && { passes }),
-      witnesses: resolved.kind === "crossSpace" ? [] : mobilityWitnesses(state, spaceId),
+      ...mobilityWitnesses(act, next, spaceId, resolved),
       spaceId,
       personaId,
       revision: next.revision.toString(),
@@ -282,16 +277,27 @@ export function giftPasses(
     : [];
 }
 
-export function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
-  return state.entities
-    .filter(
-      (actor) =>
-        actor.spaceId === spaceId &&
-        (actor.needs || actor.conversationMode) &&
-        (!actor.lifecycle || actor.lifecycle.status === "active"),
-    )
-    .map((actor) => actor.objectId)
-    .sort();
+export function mobilityWitnesses(
+  act: VisitorAct,
+  state: WorldState,
+  spaceId: SpaceId,
+  action: MobilityAction,
+) {
+  if (action.kind === "crossSpace") return { witnesses: [] };
+  const { seen: witnesses } = visitorAudience(
+    state,
+    spaceId,
+    act,
+    act.perception?.policy,
+    action.objectId,
+  );
+  if (action.kind === "give" && action.recipient.kind === "character") {
+    const id = action.recipient.objectId;
+    const recipient = state.entities.find((one) => one.objectId === id);
+    if (recipient && !witnesses.includes(id) && residentUses(act.policy, recipient, "touch"))
+      return { witnesses, feltBy: id };
+  }
+  return { witnesses };
 }
 
 /**
@@ -301,6 +307,7 @@ export function mobilityWitnesses(state: WorldState, spaceId: SpaceId) {
  * what each did, for whoever sees it.
  */
 export function putDownPossessions(
+  act: VisitorAct,
   state: WorldState,
   possessions: readonly Possession[],
   personaId: WorldPersonaId,
@@ -312,6 +319,7 @@ export function putDownPossessions(
   );
   const held = visitorInventory(possessions, personaId).filter((objectId) => here.has(objectId));
   return handMoves(
+    act,
     state,
     personaId,
     spaceId,
@@ -322,6 +330,7 @@ export function putDownPossessions(
 
 /** Things that change hands where the visitor stands, as one ordinary mobility event for each. */
 export function handMoves(
+  act: VisitorAct,
   state: WorldState,
   personaId: WorldPersonaId,
   spaceId: SpaceId,
@@ -329,7 +338,7 @@ export function handMoves(
   acts?: (action: LocalAction) => RecordedActs,
 ) {
   if (actions.length === 0) return;
-  const witnesses = mobilityWitnesses(state, spaceId);
+
   const payloads = actions.map((action, index): Movement["payload"] => {
     const moving = new Set([action.objectId]);
     for (const id of moving)
@@ -338,7 +347,7 @@ export function handMoves(
     return {
       ...acts?.(action),
       action,
-      witnesses,
+      ...mobilityWitnesses(act, state, spaceId, action),
       spaceId,
       personaId,
       revision: (state.revision + BigInt(index + 1)).toString(),
