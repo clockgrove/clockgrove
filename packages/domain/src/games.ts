@@ -167,7 +167,7 @@ export interface GamesState {
 export interface KeptGamePoints extends GamePerson {
   readonly game: string;
   readonly points: string;
-  readonly credit?: z.infer<typeof credit>;
+  readonly credit?: z.infer<typeof credit> | undefined;
   readonly worth: number;
 }
 
@@ -207,7 +207,7 @@ export type GameFact =
       readonly action: "game-points";
       readonly gameId: string;
       readonly points: string;
-      readonly credit?: z.infer<typeof credit>;
+      readonly credit?: z.infer<typeof credit> | undefined;
       readonly worth: number;
     })
   | (EndedGame & {

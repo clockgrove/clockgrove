@@ -49,7 +49,7 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
     time: "either",
     policy: { games: [game] },
   });
-  const ask = async (tool: string, args: object = {}) => {
+  const ask = async (tool: string, args: Record<string, unknown> = {}) => {
     const result = await call(tool, args);
     expect(result.error, result.text).toBe(false);
     return result.value;
