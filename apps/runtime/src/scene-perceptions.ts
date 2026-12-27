@@ -79,6 +79,7 @@ import {
   placeAfter,
   placeBefore,
   RESOLVER_VERSION,
+  recallFactOf,
   resolveAnchoredPerception,
   resolveAudience,
   resolveVisitorSoundAudience,
@@ -1388,6 +1389,33 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_COMMONS) {
+      const recall = recallFactOf((event.payload as { fact?: unknown }).fact);
+      if (recall) {
+        const thing = entry.before.entities.find((t) => t.objectId === recall.objectId);
+        const holder = thing?.heldBy;
+        if (
+          holder?.kind !== "persona" ||
+          holder.personaId !== personaId ||
+          thing?.spaceId !== spaceId
+        )
+          continue;
+        const item = await shownThing(entry.before, visitor, recall.objectId);
+        const caller = event.attribution.personaId;
+        await emit(event.partitionSequence, event, "handling", {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-handling@1",
+          reasonCode: "direct-target",
+          modality: "social",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: `${caller ? publicVisitor(caller).name : "Someone"} called back ${item?.name ?? "something you held"}.`,
+          ...(item && { targetId: item.id }),
+        });
+        continue;
+      }
       // An ending is told aloud where its game was played; its own players hear it like anyone there.
       const ending = gameEndingOf(event.payload);
       const clash = clashOf(event.payload);

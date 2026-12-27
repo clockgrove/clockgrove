@@ -16,8 +16,17 @@ import { VISITOR_MOBILITY } from "./events.js";
 
 /** Inspectors lack the caller's public operands. Withhold the embedded result too. */
 export function damageReceipt(event: StoredEvent) {
-  const record = event.payload as { damage?: unknown; notice?: unknown; kind?: string };
-  if (!record.damage && !record.notice) return event;
+  const record = event.payload as {
+    damage?: unknown;
+    notice?: unknown;
+    kind?: string;
+    learnedBy?: unknown;
+  };
+  if (!record.damage && !record.notice) {
+    if (!record.learnedBy) return event;
+    const { learnedBy: _, ...payload } = record;
+    return { ...event, payload, payloadHash: computePayloadHash(payload) };
+  }
   const payload = event.type === VISITOR_MOBILITY ? { kind: record.kind } : {};
   return { ...event, policyVersions: {}, payload, payloadHash: computePayloadHash(payload) };
 }

@@ -1,5 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { applyRecall, decideRecall, recallChoices } from "@clockgrove/kernel";
+import { applyRecall, decideRecall, recallChoices, recallFactOf } from "@clockgrove/kernel";
 import { heldBy } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -53,21 +52,6 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
     );
   },
   replay: {
-    [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(
-        state,
-        payload,
-        (fact) => {
-          if (!isRecord(fact) || fact.kind !== "recalled") return undefined;
-          return {
-            kind: "recalled" as const,
-            objectId: decodeOpaqueId(fact.objectId, "ObjectId"),
-            ...(fact.containerId !== undefined && {
-              containerId: decodeOpaqueId(fact.containerId, "ObjectId"),
-            }),
-          };
-        },
-        applyRecall,
-      ),
+    [VISITOR_COMMONS]: (state, payload) => replayFact(state, payload, recallFactOf, applyRecall),
   },
 };

@@ -6,7 +6,7 @@ import {
   undoneFactOf,
   type WorldState,
 } from "@clockgrove/domain";
-import { spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
+import { recallFactOf, spentDwells, type VisitorAmountDecision } from "@clockgrove/kernel";
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -95,6 +95,11 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  // The caller need not know a seed container's private id.
+  if (recallFactOf((payload as { fact?: unknown }).fact)) {
+    const shown = { ...payload, fact: { kind: "recalled" } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   // Only the journal needs the seller identity and the private pile ids.
   const stall = parseStallFact((payload as { fact?: unknown }).fact);
   if (stall) {

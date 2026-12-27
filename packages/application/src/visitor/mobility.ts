@@ -101,8 +101,9 @@ export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
-  /** What a gift passed on: the giver's own things, which are the receiver's now. */
+  /** Only this recipient learns a hidden gift. Kept out of receipts. */
   readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
+  /** What a gift passed on: the giver's own things, which are the receiver's now. */
   readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;

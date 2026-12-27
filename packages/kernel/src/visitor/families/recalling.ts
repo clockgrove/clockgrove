@@ -1,4 +1,9 @@
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   bracesAfter,
   createWorldState,
@@ -33,6 +38,17 @@ interface Recall {
   kind: "recalled";
   objectId: ObjectId;
   containerId?: ObjectId;
+}
+
+export function recallFactOf(value: unknown): Recall | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "recalled")
+    return;
+  if (!("objectId" in value)) throw new DomainValidationError("recall", "missing object");
+  return {
+    kind: "recalled",
+    objectId: decodeOpaqueId(value.objectId, "ObjectId"),
+    ...("containerId" in value && { containerId: decodeOpaqueId(value.containerId, "ObjectId") }),
+  };
 }
 
 function loose(entities: Map<string, WorldEntity>, thing: WorldEntity, moving?: Set<ObjectId>) {
@@ -96,10 +112,11 @@ export function decideRecall(
   if (caller.spaceId !== policy.entrySpaceId)
     return no("not-at-entry", "Call things back from the entry.");
   const choices = recallChoices(policy, state, caller);
-  const names = choices.filter(({ item }) => item.name === target);
-  const choice =
-    choices.find(({ item, id }) => item.id === target || id === target) ??
-    (names.length === 1 ? names[0] : undefined);
+  const exact = policy.entities.find((item) => item.id === target);
+  const names = choices.filter(({ item }) => item.name.toLowerCase() === target.toLowerCase());
+  const choice = exact
+    ? choices.find(({ item }) => item === exact)
+    : (choices.find(({ id }) => id === target) ?? (names.length === 1 ? names[0] : undefined));
   if (!choice) return no("not-held", "There is nothing to call back by that name.");
   const { thing } = choice;
   const { objectId, spaceId } = thing;

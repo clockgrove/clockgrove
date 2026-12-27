@@ -50,11 +50,18 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   expect(await refused(handle)).toMatchObject({ code: "not-held" });
   await carry(a, "give", b.personaId);
   await carry(b, "drop");
+  expect((await run(a, "shared_carry", { act: "recall", thingId: handle })).outcome).toMatchObject({
+    code: "not-held",
+  });
   await carry(b, "pickup");
   await act(b, { kind: "go", exit: "north" });
   expect((await look(a)).people).toEqual([]);
+  expect((await refused(handle)).code).toBe("not-at-entry");
   const home = expect.objectContaining({ id: handle, name: "Axe" });
   expect((await carry(a, "recall")).things).toContainEqual(home);
+  expect((await run(b, "shared_look")).perceived).toContain(
+    `Guest ${a.personaId.slice("persona-guest-".length, "persona-guest-".length + 6)} called back Axe.`,
+  );
   await undo(a);
   expect((await look(b)).inventory).toEqual([handle]);
   await run(b, "play_leave");
