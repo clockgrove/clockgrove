@@ -12,4 +12,9 @@ Only successful transfers produce perceptions. Private steps record progress
 and deadline without target or outcome. Departure removes local progress.
 A missing actor or step clears a due deadline through a private step.
 
-[word-budget]: # (109)
+Include the walker in the perception policy. Full personal handling forms a direct
+episode. With models off, guests can ask a question ending in `?` naming a thing.
+The resident can describe admitted personal episodes and directly seen gifts
+using visitor names. Missed steps and other people's memories supply no answers.
+
+[word-budget]: # (162)

@@ -33,9 +33,10 @@ use the same exits, objects and handoff. The living world reports these differen
 
 - Guest tokens and invitations identify players. Time advances with play, so
   answers carry elapsed time and observations instead of turn numbers.
-- The tinker's exchange has already happened at birth. The bell rings in the choir
-  and the pin lies in the gallery. A standing sound gives the direction at the mouth
-  and seep. There are no collector turns or model choices to replay.
+- The tinker takes a pin from the roost, swaps it for the tide bell in the gallery
+  and carries the bell to the choir. Each step takes twenty seconds of play.
+  The cups ring within earshot of the mouth and seep. Ask the tinker in the choir
+  “Where did you find the tide bell?”
 - The hermit's description carries the route clue. With models off her reply
   gives the request. Returning the fork transfers it as a gift.
 - The game uses physical mass and directed passage conditions. Refusals report

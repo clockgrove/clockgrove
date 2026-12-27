@@ -247,7 +247,13 @@ export interface PromptPart {
 
 /** How an actor knows one of its memories, and the record that says so (`answer-grounding.md`). */
 export interface MemorySource extends KnownFrom {
-  /** What the pack calls each teller of it, by ID. */
+  /** A personal transfer supported by this admitted record. */
+  readonly transfer?: {
+    readonly action: "found" | "left" | "gave away" | "received";
+    readonly thingId: string;
+    readonly spaceId: string;
+  };
+  /** Pack names for tellers and perceived transfers. */
   readonly names?: Readonly<Record<string, string>>;
   readonly record: KnownRecord;
 }

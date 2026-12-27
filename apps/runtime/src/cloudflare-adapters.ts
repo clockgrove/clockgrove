@@ -232,6 +232,7 @@ import {
   encodeTalkFrame,
   scriptedConversationReply,
   type TurnOwnerAnswer,
+  transferAnswer,
 } from "./conversations.js";
 import {
   type CrisisReferralWorldPolicy,
@@ -5601,12 +5602,14 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input, prompt) => {
-      // The fixture's words are no resident's: a world with models off gives a guest its plain line.
+      // A guest hears personal memories or the resident’s plain line.
       if (session.participants.some(({ principalId }) => isGuestPrincipal(principalId)))
-        return {
-          text: "Model unavailable. I could not finish this turn.",
-          outcomeCode: "model_unavailable",
-        };
+        return (
+          transferAnswer(prompt, input, String(session.participants[0]?.personaId ?? "")) ?? {
+            text: "Model unavailable. I could not finish this turn.",
+            outcomeCode: "model_unavailable",
+          }
+        );
       const { stale, ...reply } = scriptedConversationReply(
         session,
         caretakerMessages,

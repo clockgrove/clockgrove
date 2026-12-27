@@ -92,10 +92,33 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         if (!together)
           expect((await act({ kind: "listen" })).heard).toMatchObject([{ exit: "choir" }]);
         await walk("choir");
+        const ask = async (personId: string, text: string) => {
+          const reply = await call("play_act", { token, action: { kind: "talk", personId, text } });
+          return reply.value.outcome.reply;
+        };
+        if (!together) {
+          const tinker = "bellwater.tinker";
+          const reply = await ask(tinker, "Where did you find the tide bell?");
+          expect(reply).toMatchObject({
+            text: expect.stringContaining("I found the tide bell in the Casting gallery."),
+          });
+          expect(reply.text).toContain("I left the tide bell in the Choir of cups.");
+          expect((await ask(tinker, "Where did you leave the pin?")).text).toContain(
+            "I left the pin in the Casting gallery.",
+          );
+        }
         await take(fork);
         await take(bell);
         await walk("seep", "mouth", "hut");
         await act({ kind: "carry", act: "give", thingId: fork, toId: hermit });
+        if (!together) {
+          expect((await ask(hermit, "Where did you receive the tuning fork?")).text).toContain(
+            "I received the tuning fork in the Sounding hut.",
+          );
+          expect((await ask(hermit, "Where did you find the tide bell?")).text).not.toContain(
+            "Casting gallery",
+          );
+        }
         if (together) {
           await act({ kind: "carry", act: "drop", thingId: bell });
           await take(bell, friend);
