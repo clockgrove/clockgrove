@@ -48,7 +48,45 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect(
     (await call("play_start", { ...vote, confirmation: asked.confirmation })).value.status,
   ).toBe("agreed");
-  const fresh = (await call("play_start", yes)).value;
+  // A private message creates a fiber without the visitor.say decision of public talk.
+  await sql(`BEGIN;
+    CREATE TEMP TABLE speaker ON COMMIT DROP AS
+      SELECT m.tenant_id,m.world_id,m.timeline_id,p.partition_id,m.space_id,m.principal_id,m.persona_id
+        FROM clockgrove.world_memberships m JOIN clockgrove.timeline_partitions p
+          USING (tenant_id,world_id,timeline_id,space_id)
+        JOIN clockgrove_birth.kept_worlds k USING (tenant_id,world_id)
+        WHERE m.world_id='${privateWorldId}' AND m.principal_id<>k.person_id
+          AND m.principal_id LIKE 'guest:%' LIMIT 1;
+    INSERT INTO clockgrove.artifact_data_keys
+      (tenant_id,world_id,privacy_class,key_version,kek_id,wrapped_key)
+      SELECT tenant_id,world_id,'conversation',1,'fixture',decode(repeat('01',61),'hex') FROM speaker
+      ON CONFLICT DO NOTHING;
+    INSERT INTO clockgrove.artifact_references
+      (tenant_id,world_id,timeline_id,partition_id,space_id,artifact_id,content_hash,media_type,
+       inline_content,byte_length,privacy_class,retention_class,encryption,data_key_version)
+      SELECT tenant_id,world_id,timeline_id,partition_id,space_id,'input',
+        'sha256:'||encode(sha256(decode(repeat('01',32),'hex')),'hex'),'application/json',
+        decode(repeat('01',32),'hex'),32,'conversation','durable','aes-256-gcm-v1',1 FROM speaker;
+    INSERT INTO clockgrove.conversation_participants(tenant_id,session_id,principal_id,persona_id)
+      SELECT tenant_id,'session',principal_id,persona_id FROM speaker;
+    INSERT INTO clockgrove.conversation_sessions
+      (tenant_id,session_id,world_id,timeline_id,partition_id,space_id,actor_id,voice_mode)
+      SELECT tenant_id,'session',world_id,timeline_id,partition_id,space_id,'actor','cognitive' FROM speaker;
+    INSERT INTO clockgrove.conversation_turn_fibers
+      (tenant_id,session_id,message_id,world_id,timeline_id,actor_id,principal_id,persona_id,input_artifact_id)
+      SELECT tenant_id,'session','message',world_id,timeline_id,'actor',principal_id,persona_id,'input' FROM speaker;
+    COMMIT;`);
+  expect((await call("play_start", yes)).value.error).toBe("change-refused");
+  const retry = {
+    ...restart,
+    confirmation: (await call("play_start", restart)).value.confirmation,
+  };
+  expect((await call("play_start", retry)).value.status).toBe("waiting");
+  const renewed = (await call("play_start", vote)).value;
+  expect(
+    (await call("play_start", { ...vote, confirmation: renewed.confirmation })).value.status,
+  ).toBe("agreed");
+  const fresh = (await call("play_start", retry)).value;
   expect(fresh.time.moves).toBe("play");
   expect(fresh.world.worldId).not.toBe(privateWorldId);
   expect(await timeOf(fresh.world.worldId)).toBe(beginning);
@@ -56,6 +94,15 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect((await call("play_join", { invitation: first.invitation })).value.error).toBe(
     "not-invited",
   );
+  expect((await call("play_start", { ...retry, token: friend })).value.error).toBe(
+    "change-refused",
+  );
+  expect((await call("play_start", retry)).value.world).toEqual(fresh.world);
+  expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
+  const recovered = (await call("play_start", retry)).value;
+  expect(recovered.world).toEqual(fresh.world);
+  expect(recovered.invitation).toBeTruthy();
+  expect(recovered.invitation).not.toBe(fresh.invitation);
   const release = { ...give, token: fresh.token, privateWorldId: fresh.world.worldId };
   const warning = (await call("play_start", release)).value;
   expect(warning.question).toContain("Everyone loses access");
@@ -65,8 +112,9 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect(
     (await call("play_start", { ...release, confirmation: warning.confirmation })).value.status,
   ).toBe("given-up");
+  expect((await call("play_start", retry)).value.error).toBe("change-refused");
   expect((await call("play_start", { token: fresh.token })).error).toBe(false);
-  expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("2");
+  expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
   expect(
     await sql(
       `SELECT count(*) FROM clockgrove.worlds WHERE world_id IN ('${privateWorldId}','${fresh.world.worldId}')`,

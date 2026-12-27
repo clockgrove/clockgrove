@@ -174,15 +174,10 @@ export function privateWorldsPort(
               authorization,
               town.worldId,
               change,
-              (originalEntry, originalTime, hash, store) => {
+              (caseId, originalEntry, originalTime, hash, store) => {
                 if (hash !== pack.genesis.artifact.contentHash)
                   throw new ProvisioningCaseConflictError(town.tenantId, change.privateWorldId);
-                return birth(
-                  `world-restart:${change.confirmation}`,
-                  originalEntry,
-                  originalTime,
-                  store,
-                );
+                return birth(caseId, originalEntry, originalTime, store);
               },
             )
           : await birth(

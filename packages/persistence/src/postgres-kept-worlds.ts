@@ -53,6 +53,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     town: string,
     change: { operation: "restart" | "give-up"; privateWorldId: string; confirmation?: string },
     restart: (
+      caseId: string,
       entry: WorldEntry,
       time: "own" | "play",
       hash: string,
@@ -75,12 +76,15 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
           | null
           | { status: "confirm"; confirmation: string }
           | { status: "waiting" | "agreed" | "given-up" }
-          | { status: "restart"; entry: WorldEntry; clock: unknown; hash: string };
+          | { status: "restarted"; caseId: string }
+          | { status: "restart"; caseId: string; entry: WorldEntry; clock: unknown; hash: string };
       };
       if (!answer) return { status: "refused" } as const;
+      if (answer.status === "restarted")
+        return readProvisionedWorld(this.client, authorization.tenantId, answer.caseId);
       if (answer.status !== "restart") return answer;
       const clock = decodeCanonicalNode(answer.clock) as { time?: "play" | "own" };
-      return restart(answer.entry, clock.time ?? "own", answer.hash, {
+      return restart(answer.caseId, answer.entry, clock.time ?? "own", answer.hash, {
         start: (input) => this.startInTransaction(input),
       });
     });

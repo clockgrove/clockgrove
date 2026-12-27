@@ -199,6 +199,7 @@ DECLARE
   ballot jsonb;
   ticket text;
   result jsonb;
+  restart_case text;
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE OR action IS NULL OR action NOT IN ('restart','give-up')
     OR NOT EXISTS (SELECT FROM clockgrove.world_memberships m
@@ -207,10 +208,20 @@ BEGIN
         AND l.kind = 'live' AND l.state = 'active' AND clockgrove.membership_in_force(m)
         AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles)))
   THEN RETURN NULL; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || who, 2164));
+  -- The replacement owns the receipt, so expiry of the source cannot strand a retry.
+  IF action = 'restart' AND confirmation IS NOT NULL THEN
+    restart_case := 'world-restart:' || encode(sha256(convert_to(jsonb_build_array(w,confirmation)::text,'UTF8')), 'hex');
+    IF EXISTS (SELECT FROM clockgrove_birth.provisioning_cases c
+      JOIN clockgrove_birth.kept_worlds k USING (tenant_id,world_id)
+      WHERE (c.tenant_id,c.case_id,k.town_world_id,k.person_id) = (t,restart_case,town,who)
+        AND NOT k.surrendered FOR UPDATE OF k) THEN
+      RETURN jsonb_build_object('status','restarted','caseId',restart_case);
+    END IF;
+  END IF;
   SELECT l.timeline_id INTO tl FROM clockgrove.timelines l
     WHERE (l.tenant_id,l.world_id) = (t,w) AND l.kind = 'live' AND l.state = 'active';
   IF NOT FOUND THEN RETURN NULL; END IF;
-  PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || who, 2164));
   PERFORM pg_advisory_xact_lock(hashtextextended('undo/' || t || '/' || tl, 2172));
   SELECT * INTO kept FROM clockgrove_birth.kept_worlds k
     WHERE (k.tenant_id,k.town_world_id,k.world_id) = (t,town,w) AND NOT k.surrendered FOR UPDATE;
@@ -227,7 +238,10 @@ BEGIN
           AND d.outcome = 'allow' AND d.inputs ->> 'principalId' = m.principal_id));
   IF (who = ANY(players)) IS NOT TRUE THEN RETURN NULL; END IF;
   -- Only acts by the players change the question. Clock work can continue.
-  SELECT jsonb_build_array(players, count(*)) INTO progress FROM clockgrove.authority_decisions d
+  SELECT jsonb_build_array(players, count(*),
+    (SELECT count(*) FROM clockgrove.conversation_turn_fibers f
+      WHERE (f.tenant_id,f.world_id,f.timeline_id) = (t,w,tl) AND f.principal_id = ANY(players)))
+    INTO progress FROM clockgrove.authority_decisions d
     WHERE (d.tenant_id,d.world_id) = (t,w) AND d.outcome = 'allow'
       AND d.inputs ->> 'principalId' = ANY(players);
   ballot := kept.proposal;
@@ -256,7 +270,7 @@ BEGIN
   IF action = 'give-up' THEN
     result := '{"status":"given-up"}';
   ELSE
-    SELECT jsonb_build_object('status',action,'entry',kept.entry,'clock',b.clock_policy,'hash',b.content_hash)
+    SELECT jsonb_build_object('status',action,'caseId',restart_case,'entry',kept.entry,'clock',b.clock_policy,'hash',b.content_hash)
       INTO STRICT result FROM clockgrove_birth.world_birth_states b
       WHERE (b.tenant_id,b.world_id,b.timeline_id) = (t,w,tl);
   END IF;
