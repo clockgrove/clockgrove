@@ -200,3 +200,42 @@ it("says a long scene's own lines aloud with how it knows them, when there is no
   expect(sources?.map(({ claim }) => claim)).toEqual(lines.slice(0, spoken));
   expect(spokenLines(text).join(" ").endsWith("(I can see it now).")).toBe(true);
 });
+
+it("offers only the remembered sound identified by each supported sentence", async () => {
+  const cue = { witness: "wick.mara", effect: "whistling", distance: 0, lengthMs: 3000 } as const;
+  const record = {
+    ...memory("m2", "I heard someone whistling by the door.", {way:"heard", unknownWho:true}),
+    words: "I heard it and did not see who it was",
+    memory: cue,
+  };
+  const context = { input: "What happened?", actorId: cue.witness, personaId: "persona:ash", things, records: [record] };
+  const sentences = [
+    "I heard a whistle.",
+    "I heard something.",
+    "It was by the door.",
+    "Oí a alguien silbar.",
+  ].map(text => ({text, source:record.key}));
+  // Script only the external decision. Exercise the request and the real source projection.
+  let asked: Parameters<ShadowDecider["pick"]>[0] | undefined;
+  const judge: ShadowDecider = {
+    async pick(request) {
+      asked = request;
+      const result = await scriptedJudge().pick(request);
+      return {...result, label:"supported_sound", choices:{s1:"supported",s2:"supported",s3:"supported_sound"}};
+    },
+  };
+  const reply = await sourcedReply(sentences,context,judge);
+  expect(asked?.options).toHaveProperty("supported_sound");
+  expect(asked?.choices?.s3?.options).toHaveProperty("supported_sound");
+  expect(JSON.parse(asked!.state).records.m2).toEqual({text:record.text, knownBy:record.words,effect:"whistling"});
+  expect(reply.sources?.map(s=>[s.claim,s.memory])).toEqual([
+    ["I heard a whistle.",cue],["I heard something.",undefined],["It was by the door.",undefined],["Oí a alguien silbar.",cue],
+  ]);
+  expect(reply.cut.first(2).sources?.map(s=>s.memory)).toEqual([cue,undefined]);
+  const late: ShadowDecider = {pick:()=>new Promise(()=>undefined)};
+  for (const unavailable of [late, undefined]) {
+    const fallback = await sourcedReply(sentences,context,unavailable,1);
+    expect(fallback.text).toContain(record.text);
+    expect(fallback.sources?.map(s=>s.memory)).toEqual([undefined]);
+  }
+});

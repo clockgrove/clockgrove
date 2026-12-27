@@ -127,7 +127,10 @@ source and its `way`, all of which were heard. It leaves out the `tellerId`. `sa
 
 ## Hearing a memory
 
-A source that says what nonverbal sound the speaker heard can carry `memory`. It names
+For a remembered sound the same judge distinguishes a supported sentence that itself
+identifies the sound in any language from one that leaves its kind unclear. Both count
+as `supported`. Only the former carries `memory`. Scripted and fallback answers omit it.
+It names
 the witness, effect, duration in milliseconds, distance in exits and compass bearing when
 known. The perception fixes these when the event happens. A later move or change of exits
 doesn't change them. No maker, target, room or private recording goes with the cue.
