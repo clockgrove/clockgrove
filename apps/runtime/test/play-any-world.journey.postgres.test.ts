@@ -328,7 +328,15 @@ it("plays one pack as a town and as a private world with the same tools", {
   const begun = await answered(call, "play_start", mine);
   expect((await answered(call, "play_start", mine)).world).toEqual(begun.world);
 
-  const { invitation } = await answered(call, "play_invite", { token: own.token, kind: "watch" });
+  // The starter left during the visit. Only the friend can invite the watcher now.
+  expect(await call("play_invite", { token: own.token, kind: "watch" })).toMatchObject({
+    error: true,
+    value: { status: 403, error: "not-yours" },
+  });
+  const { invitation } = await answered(call, "play_invite", {
+    token: friend.token,
+    kind: "watch",
+  });
   const watcher = await answered(call, "play_join", { invitation });
   expect(watcher.as).toBe("watch");
   expect((await answered(call, "play_recap", { token: watcher.token })).games).toEqual([]);

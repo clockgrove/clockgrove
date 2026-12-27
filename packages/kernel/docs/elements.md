@@ -90,3 +90,18 @@ Carrying or putting it down changes its height immediately. Existing movement
 and ownership checks still apply. Immersion takes precedence over sunshine.
 Bodies receive no new harm. Above a way's last open mark both faces close
 until the water recedes.
+
+## Losing support
+
+Ash cannot hold a load or complete a building. At each exposure, settle burned
+supports in fuel order. A soaked standing part under deep water takes one use
+of material wear per interval until it breaks. Floating loads are exempt.
+Both losses use the same landing, impact and fragment rules as a blow.
+
+A hold checks consent for the resulting cascade, including other supports
+already alight. Check again before the support burns through. Name only
+visible property and owners. After `elements.changed`, each `structure.damaged`
+record identifies the lost support, fire setter when known, and consequence.
+The first record per cascade carries its physical changes for replay. Stop a
+bounded advance before the whole exposure if it will not fit. Only sight or
+sound of a fall or break reaches witnesses, without the setter's identity.

@@ -47,7 +47,7 @@ Example paths include `manifest.actors[0].archetype` or
 | `INVALID_POLICY` | surface path | malformed declaration |
 | `INVALID_POLICY` | `manifest.policies[i]#policy.utility.ambiguity.schemaVersion` or `#policy.lifecycle.schemaVersion` | any version but 2 ([utility](../../domain/docs/utility.md), [lifecycle](../../domain/docs/lifecycle.md)) |
 | `INVALID_POLICY` | the consolidation policy member | an invalid bound, version, or opt-out actor ([consolidation](../../../docs/protocols/consolidation.md#policy)) |
-| `MISSING_MEDIA_FILE`, `WRONG_MEDIA_KIND`, `LIMIT_EXCEEDED` | `manifest.policies[i]#policy.entities[j].media.file` | the pack lacks the file, or it is of another kind or too large; the message names thing and file ([found media](visitors.md#found-media)) |
+| `MISSING_MEDIA_FILE`, `WRONG_MEDIA_KIND`, `LIMIT_EXCEEDED` | `manifest.policies[i]#policy.entities[j].media.file` | the pack lacks the file, or it is of another kind or too large; the message names thing and file ([found media](visitor-policy/found-media.md)) |
 | `INVALID_POLICY` | disclosure field | malformed declaration or reference |
 | `DUPLICATE_POLICY` | second policy entry | repeated consolidation or disclosure policy |
 

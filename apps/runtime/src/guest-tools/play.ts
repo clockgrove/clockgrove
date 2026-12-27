@@ -2,6 +2,7 @@
 // its work with the code of the shared tools before it, and says in every answer how time moves in
 // the world and what the player may do there. The older tools go with the old private-game engine.
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
+import type { LivingInputs } from "@clockgrove/contracts/client";
 import { GAME_HINT_LEVELS, PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
@@ -93,8 +94,11 @@ async function tell(
 }
 
 type Spec<Args> = Parameters<typeof defineSharedTool<Args>>[0];
-const definePlayTool = <Args = Record<string, string>>(spec: Spec<Args>) =>
-  defineSharedTool<Args>({ ...spec, tell });
+type ArgumentsOf<Name extends string> = Name extends keyof LivingInputs
+  ? LivingInputs[Name] & (Name extends "play_start" | "play_join" ? Entering : unknown)
+  : Record<string, string>;
+const definePlayTool = <Name extends string>(spec: Spec<ArgumentsOf<Name>> & { name: Name }) =>
+  defineSharedTool<ArgumentsOf<Name>>({ ...spec, tell });
 
 /** The tool that now does what an older one an act's description names did, unless it is an act. */
 const NOW: Readonly<Record<string, string>> = {
@@ -136,31 +140,22 @@ function chosenName(name?: string) {
   if (!parsed.success) throw refuse("Choose a short, visible name on one line.");
   return { name: parsed.data };
 }
-interface Entering {
-  readonly name?: string;
-  readonly token?: string;
-  readonly guest?: string;
-}
-async function tokenOf({ token, guest }: Entering, { program }: GuestToolContext) {
+type Entering = LivingInputs["play_worlds"] & { readonly guest?: string };
+async function tokenOf(
+  token: string | undefined,
+  guest: string | undefined,
+  { program }: GuestToolContext,
+) {
   if (guest === undefined || program === undefined) return token;
   if (token !== undefined) throw refuse("Pass guest or token, not both.");
   return String((await accepted(await program.guest(guest))).token);
 }
 
-definePlayTool<
-  Entering & {
-    entry?: string;
-    time?: string;
-    key?: string;
-    operation?: string;
-    privateWorldId?: string;
-    confirmation?: string;
-  }
->({
+definePlayTool({
   name: "play_start",
   commands: ["visitor.join"],
   description:
-    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. time, where the world leaves it to the player, says how its time runs: `own` (the default), by itself, or `play`, only as the player acts, waiting for them between. Returns world, the invitation to pass on (unless `one`), and what play_join returns. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
+    "Start a world of the player's own from this world's pack and join it. It is the same kind of place, with its own people and its story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, the player alone. time, where the world leaves it to the player, says how its time runs: `own` (the default), by itself, or `play`, only as the player acts, waiting for them between. Returns world, the invitation to pass on (unless `one`), and what play_join returns. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and, while leading, a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
   properties: {
     name: playerName,
     token: text,
@@ -183,7 +178,7 @@ definePlayTool<
   ],
   programProperties,
   run: async (shared, { guest, token, ...args }, context) => {
-    const player = await tokenOf({ guest, token } as Entering, context);
+    const player = await tokenOf(token, guest, context);
     // A key is its player's own. One who has no token yet would be someone new on every repeat, and
     // each would start another world: they get their token first, and nothing is started.
     if (args.key !== undefined && player === undefined)
@@ -211,7 +206,7 @@ defineSharedTool<Entering>({
   programProperties,
   readOnly: true,
   run: async (shared, args, context) => {
-    const token = await tokenOf(args, context);
+    const token = await tokenOf(args.token, args.guest, context);
     if (!token) throw refuse("Use the player's token or program guest name.");
     const worlds = [];
     for (const world of await playerWorlds(shared, token)) {
@@ -223,9 +218,7 @@ defineSharedTool<Entering>({
   },
 });
 
-definePlayTool<
-  Entering & { invitation?: string; worldId?: string; worldName?: string; allowSkip?: boolean }
->({
+definePlayTool({
   name: "play_join",
   commands: ["visitor.join"],
   description:
@@ -243,7 +236,7 @@ definePlayTool<
   run: async (shared, { guest, token, worldName, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)
       throw refuse("Pass an invitation or a worldId, not both.");
-    const resumed = await tokenOf({ guest, token } as Entering, context);
+    const resumed = await tokenOf(token, guest, context);
     if (worldName !== undefined) {
       if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
         throw refuse("Use worldName with the same guest or token and no other destination.");
@@ -273,16 +266,16 @@ definePlayTool<
 definePlayTool({
   name: "play_invite",
   description:
-    "Get a new invitation to the world this player started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Whoever has its words may enter, with play_join.",
+    "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Whoever has its words may enter, with play_join.",
   properties: { token: text, kind: kind("play", "watch") },
   optional: ["kind"],
   run: sharedRun("invite_to_world"),
 });
 
-definePlayTool<{ token: string; personId: string }>({
+definePlayTool({
   name: "play_remove",
   description:
-    "Remove another player by their id in play_look. Only the person who started the world, or the owner in a town, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
+    "Remove another player by their id in play_look. Only the current leader, or the owner in a town, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
   properties: { token: text, personId: text },
   run: async ({ required, scopeOf }, { token, personId }) =>
     required("runtime", "/v1/runtime/private-worlds/remove", token, {
@@ -292,10 +285,10 @@ definePlayTool<{ token: string; personId: string }>({
     }),
 });
 
-definePlayTool<{ token: string; clip?: string; placeId?: string; plot?: Fields }>({
+definePlayTool({
   name: "play_look",
   description:
-    "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+    "Look around, which takes no time. In a private world, look.leader names who can invite and remove players. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
   turns: true,
   properties: {
     token: text,
@@ -410,16 +403,7 @@ const actSchemas = [...playedActs].map(([name, { description, properties, option
   } as JsonSchemaType;
 });
 
-interface Acting {
-  readonly token: string;
-  readonly words?: string;
-  readonly toolId?: string;
-  readonly targetId?: string;
-  readonly action?: Fields & { readonly kind: string };
-  readonly retry?: string;
-  readonly ticket?: string;
-}
-definePlayTool<Acting>({
+definePlayTool({
   name: "play_act",
   commands: [
     "visitor.care",
@@ -546,14 +530,7 @@ definePlayTool({
   },
 });
 
-definePlayTool<{
-  token: string;
-  eventIds?: string[];
-  day?: number;
-  gameId?: string;
-  thing?: string;
-  before?: string;
-}>({
+definePlayTool({
   name: "play_why",
   description:
     "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",

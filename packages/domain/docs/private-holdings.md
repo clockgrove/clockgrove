@@ -2,7 +2,7 @@
 
 A private holding is a piece that one [player](../../../docs/world-and-play.md#player) and the rules
 know and nobody else can look at: a card in a hand, a role, a sealed bid. A pack declares
-the pieces and how they are dealt: [visitor policy](../../world-pack-sdk/docs/visitors.md#holdings).
+the pieces and how they are dealt: [visitor policy](../../world-pack-sdk/docs/visitor-policy/holdings.md).
 
 Code: `src/private-holdings.ts` (state and facts), `packages/kernel/src/visitor/families/holding.ts`
 (rules and the view), `packages/application/src/world-command/holdings.ts` (dealing after an act).

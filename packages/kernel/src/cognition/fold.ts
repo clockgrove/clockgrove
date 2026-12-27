@@ -47,6 +47,7 @@ import {
   cognitionTime,
   declaredActors,
   type PerceptionSourceEvent,
+  perceiveElements,
   perceiveRecordedSpeech,
   perceiveWorldEvent,
   type RecordedPerception,
@@ -278,6 +279,20 @@ function perceive(
     }
   }
   return { perceptions, state, ownerDeaths };
+}
+
+/** Contact with a hot thing can leave the same relationship evidence as other acts. */
+export function perceiveVisitorElements(
+  state: WorldState,
+  source: Parameters<typeof perceiveElements>[1],
+  policy: WorldPerceptionPolicy,
+  options: PerceiveOptions,
+): PerceivedCognition[] {
+  const { perceptions, episodes } = perceiveElements(state, source, policy);
+  return [
+    ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
+    ...episodes,
+  ];
 }
 
 /**

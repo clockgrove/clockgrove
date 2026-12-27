@@ -29,11 +29,15 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
 - `entry` says who may enter: `anyone` with entry rights, those `invited` (the default), or `one`
   person, who gets no invitation.
 - `time` is `own` or `play`, where the pack [leaves it open](time-with-play.md#which-worlds-have-it).
-- The same person and `key` get the same world again, with a new invitation. With another `time` they
+- The same person and `key` get the same world again, with a new invitation only while leading. With another `time` they
   are refused.
 - An invitation is to `play` or to `watch`. A new one replaces the last of its kind, and only its
   digest is stored. Whoever has its words may enter until it is replaced.
-- Only the starter (in a town, the owner) can remove another player by persona id. Removal ends both invitations. Even in an open world the removed player needs a fresh play invitation to return.
+- Only the leader may invite or remove another player by persona id. The starter leads until leaving.
+  Then the earliest remaining joiner leads, counting from each player's latest join. Stepping out
+  preserves that place. The original keeper still spends the quota slot. A player's look gives
+  `leader` with `id`, `name` and, for the leader, a `notice`. Refusals name the leader to other players.
+  Town removal stays with the owner. Removal ends both invitations. Even in an open world the removed player needs a fresh play invitation to return.
 - `rule` is the town owner's. Until it is set, nobody may start a world.
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
@@ -60,7 +64,7 @@ A stale confirmation or an unauthorized request gets 409 `change-refused`.
 
 ## Leaving a writing
 
-After a [declared ending](../../packages/world-pack-sdk/docs/visitors.md#games), offer the
+After a [declared ending](../../packages/world-pack-sdk/docs/visitor-policy/games.md), offer the
 player a choice. To decline, send nothing. To share with strangers, post the finished game's
 instance id (such as `game-1`) and the player's words, even if the ending stopped the clock.
 Only the first consenting participant can leave a writing. The usual visitor writing screens,
@@ -103,7 +107,7 @@ others may skip ahead without them. Pass their boolean `allowSkip` with `visitor
 `play_join`). Omission leaves their choice alone, initially no permission. They can
 [change it](time-with-play.md#waiting) at any time.
 
-How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
+How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitor-policy/guests.md), the
 same in any of its worlds.
 
 Each member may ask for [news](world-news.md) of the world while they are away.

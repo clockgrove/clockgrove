@@ -9,6 +9,7 @@ import { readingOption } from "../../simulator/cli/reading.js";
 import { actionScope, choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
 import { PlayBranches } from "./play-branches.js";
 import { playClocks } from "./play-clocks.js";
+import { retrieval } from "./play-goals.js";
 import { playOutcomes } from "./play-outcomes.js";
 import { playPositions } from "./play-positions.js";
 import { playReport } from "./play-report.js";
@@ -39,6 +40,12 @@ async function check(
   made?: ReturnType<typeof seededPlayWorld>,
   playSteps?: PlaySteps,
 ): Promise<Outcome> {
+  const shortest = options["--search"] !== undefined;
+  if (
+    shortest &&
+    (options["--search"] !== "shortest" || !options["--game"] || options["--steps"] !== undefined)
+  )
+    return usage("MALFORMED_VALUE", "--search", "use shortest with --game and without --steps");
   const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
@@ -78,11 +85,13 @@ async function check(
       );
     if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
-    const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
+    const index = acts.findIndex(
+      (step) => step.player > players || (step.afterJoin ?? step.seated ?? 0) > players,
+    );
     if (index >= 0) return failure("INVALID_STEP", "Player absent.", { index });
     const { failure: problem, ending } = await playSteps(optionValue(options, "--pack"), acts, {
       game: game.id,
-      players: acts.at(-1)?.seated ?? players,
+      players: acts.at(-1)?.afterJoin ?? acts.at(-1)?.seated ?? players,
       start: game.start.on === "players",
     });
     if (problem)
@@ -232,6 +241,15 @@ async function check(
   const acts = new Set(["move", "pickup", "drop"]);
   const positions = playPositions(clocks);
   const uncertain = opening.answers.length > 0;
+  const plan =
+    shortest && !uncertain && !world.rules.length
+      ? retrieval(policy, game, world.behavior, initial)
+      : undefined;
+  if (shortest && !plan)
+    return failure("INCOMPLETE", "Cannot establish a retrieval bound for this game.", {
+      complete: false,
+      stopped: "unsupported retrieval dependencies",
+    });
   const report = playReport(game.score?.points.map((point) => point.id) ?? [], goals, [
     ...(uncertain ? [] : initialAwards),
   ]);
@@ -300,6 +318,10 @@ async function check(
   search: for (const [from, position] of pending) {
     if (stopped) break;
     pending.delete(from);
+    if (plan && visits.length >= limit) {
+      stopped = "max-positions";
+      break;
+    }
     let advanced = false;
     for await (const group of choices(
       position,
@@ -315,6 +337,7 @@ async function check(
         stopped = group;
         break search;
       }
+      if (plan && (group.length !== 1 || !plan.matches(from, group[0]!))) continue;
       const successors: number[] = [];
       let refused = false;
       for (const step of group) {
@@ -331,6 +354,10 @@ async function check(
           acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
           attempts++;
           const next = await play(position, step, branches);
+          if (plan && branches.answers.length) {
+            stopped = "uncertain retrieval outcome";
+            break search;
+          }
           if (next.stopped !== undefined) {
             stopped = next.stopped;
             break search;
@@ -385,12 +412,20 @@ async function check(
         break search;
       }
       outcomes.choice(from, successors);
+      if (plan) break;
+    }
+    if (plan && !advanced) {
+      stopped = "required retrieval act unavailable";
+      break;
     }
     if (!advanced) visits[from]!.deadEnd = true;
   }
   if (!stopped && game.start.on === "event" && !started)
     stopped = `event not observed: ${game.start.type}`;
-  const forced = outcomes.forced(visits, !stopped);
+  if (plan && !stopped && (visits.length !== plan.minimum + 1 || !visits.at(-1)?.won))
+    stopped = "retrieval bound not attained";
+  const exhaustive = !plan && !stopped;
+  const forced = outcomes.forced(visits, exhaustive);
   const result = {
     scope: {
       game: game.id,
@@ -406,9 +441,15 @@ async function check(
     attempts,
     complete: !stopped,
     stopped: stopped ?? null,
-    ...report.finish(!stopped, forced),
+    ...(plan && {
+      search: "shortest",
+      lowerBound: plan.bound,
+      shortest: stopped ? null : plan.minimum,
+    }),
+    ...report.finish(exhaustive, forced),
   };
   if (stopped) {
+    if (plan) return failure("INCOMPLETE", "Shortest search stopped: " + stopped, result);
     const detail = clocks.size
       ? ` Clock-dependent play: ${[...clocks].join(", ")}.`
       : positions.detail();
@@ -435,9 +476,11 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
   commands.set("pack from-text", fromText(run));
   commands.set("pack winnability", {
     ...legacy,
-    optional: [...(legacy.optional ?? []), "--game", "--steps"],
+    optional: [...(legacy.optional ?? []), "--game", "--steps", "--search"],
     run: (options) =>
-      options["--game"] || options["--steps"] !== undefined ? run(options) : legacy.run(options),
+      options["--game"] || options["--steps"] !== undefined || options["--search"] !== undefined
+        ? run(options)
+        : legacy.run(options),
   });
   commands.set("pack walkthrough", { options: ["--pack", "--game", "--steps"], run });
   return commands;

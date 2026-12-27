@@ -52,3 +52,22 @@ Illness and injury are flags. No other player's reading includes these private n
 
 A serving uses the utility policy's relief per unit, defaulting to the plain feeding amount
 for both food and water. Rest uses elapsed time like any other wait.
+
+## External harm
+
+Use `chooseHarm` with the authenticated visitor. Agreement belongs to one body
+and covers the current steps and setback. It survives local movement and
+absence. Leaving clears it. Withdrawal takes effect immediately.
+
+Supply `settleHarm` the complete partition and the wellbeing critical line.
+Check reach and tool use before submitting a blow. A fall or collapse reaches
+the landing room. Compare adjacent water states at each movement and rise.
+Charge only new exposure and each declared battle's losers. Residents with
+wellbeing participate when enabled.
+
+Every living player placed here must agree before any player loses health.
+A live or following victim must also agree to harm while away. Reject the
+whole act on refusal. Zero still requires personal fatal confirmation.
+Keep changes private and project identities only through recognition.
+
+[word-budget]: # (127)

@@ -74,7 +74,7 @@ Visitors act through `visitor.commons` with `amount-divide {objectId, quantity}`
 `amount-give {objectId, quantity, to}` and `amount-make {recipeId, times}`. They act on what they hold or
 what lies loose beside them, and make from what they hold. The fact is `{action: "amounts", personaId, changes}`, and `visitor.mobility` events beside it say whose hands things are in. Either side of a [trade](trades.md) may be some of a declared kind.
 
-Units go no further than the [archetype](../../world-pack-sdk/docs/visitors.md#object-mobility) they are in
+Units go no further than the [archetype](../../world-pack-sdk/docs/visitor-policy/mobility.md) they are in
 lets it: none leave an anchored amount for a loose or carried one, nor one that keeps to its room for one
 that need not.
 

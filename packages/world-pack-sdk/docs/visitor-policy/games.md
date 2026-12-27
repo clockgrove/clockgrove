@@ -1,0 +1,76 @@
+# Games
+
+For a play or either clock, shared guests, a living-only policy or a policy with `games`, declare wins in
+`games[].endings` and points in `games[].score.points`. A win or points supplied only
+in `game` fail validation. The author command `pack validate` checks this even on
+packs without a declared living mode (`requireLivingObjectives`). Living fire and harm
+settings remain available.
+
+An optional `games` list declares up to 16 [games](../../../domain/docs/games.md). Omit it and the world has none.
+
+- `id`, `name` and `about` say what it is.
+- `players` is `{min, max, roles?, guests?}`, at most 16. Any one listed role qualifies.
+  By default a guest must qualify. Town and private guests have both `world-member` and `world-guest`.
+  For signed-in members use `"guests": false, "roles": ["world-member"]`. This excludes guests
+  even though they share that role. For owner-assigned roles list those instead. With `guests: false`,
+  roles are required and cannot include `world-guest`.
+- `start` is `{on: "world"}`, `{on: "players"}` or `{on: "event", type, thing?}`, a journaled event type and
+  a listed entity its payload must refer to; an event that refers to none, such as `weather.changed`, takes
+  no `thing`. An event cannot be limited by `roles`.
+- `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
+- `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?}` and is earned once per
+  player; `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+  Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
+  Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
+  Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
+- Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
+  Each level costs zero to 1,000,000 points (default zero). Only
+  `allowNegativeHintScore: true` lets a hint take the score below zero.
+  [Buying help](../../../domain/docs/game-hints.md) survives undo.
+- `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
+  each level saying more. One with a `point` is passed over once the player has earned it.
+  Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
+  for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
+- `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
+  players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
+  `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
+  `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
+- `carryover` on a named ending declares an optional inscription for later private worlds in the
+  same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
+  designates the listed visitor space `gate` for the three most recent writings from this ending.
+  All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
+  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
+  The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
+- `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
+- `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
+
+A condition, at most 128 in a game, is one of:
+
+| `is` | Fields | Holds when |
+| --- | --- | --- |
+| `thing-in` | `thing`, `space` | the thing is in the space |
+| `thing-inside` | `thing`, `container` | it is in the container, however deep |
+| `thing-state` | `thing`, `state` | it is `broken`, `opened`, `consumed`, `burning` (a lit lamp) or `gone` |
+| `amount` | `thing`, `atLeast?`, `atMost?` | it holds that much |
+| `player-in` | `space` | the player is there |
+| `player-holds` | `thing` | the player has it in hand |
+| `player-holds-piece` | `piece` | the player holds that [piece](holdings.md) unseen |
+| `score` | `atLeast` | the player has that score in this game |
+| `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
+| `chosen` | `phase`, `option?`, `who?` | that [sealed round](../../../domain/docs/sealed-rounds.md) last chose this option; with `who: "another"`, that another player won it |
+| `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
+| `all`, `any` | `of`, a list | every one, or some one, holds |
+| `not` | `of`, one | it does not hold |
+
+## Tests of skill in a game
+
+Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
+[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`: that is all
+[a claim](../../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
+
+- `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed under [tests of skill](single-player-game.md#tests-of-skill), and no two
+  tests cover the same act.
+- The game must start `{on: "players"}`, and its score has no `carry`.
+- `fair` must let the act happen, and no ending may name `tried` or wait for a score only claims reach, so a
+  player whose client runs no test can finish.

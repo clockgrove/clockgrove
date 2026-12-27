@@ -3,7 +3,7 @@
 What an author can write under a pack's `game` is a file per subject, so two features that each add
 one merge side by side. A subject is one field: `knowHow` is `src/game/subjects/know-how.ts`. Its
 file holds its type, its limits, its parsing and its refusals. What the fields mean to an author is
-in the [visitor policy](visitors.md#single-player-game).
+in the [visitor policy](visitor-policy/single-player-game.md).
 
 [word-budget]: # (60)
 

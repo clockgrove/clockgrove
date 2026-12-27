@@ -1,16 +1,24 @@
+import { isDeepStrictEqual } from "node:util";
+
 // Only structured play_act fields can cross from a private transcript to a golden.
 // The nested fields cover standing instructions and sealed visitor commands.
 const fields = new Set(
-  `kind exit act use knowHow task word item until minutes allowSkip result
+  `kind exit act use knowHow task word until minutes allowSkip result
   instruction perception time game sideId startId round orders type payload action option recipient schemaVersion
   quantity times unitPrice uses help give want giveQuantity wantQuantity entry choice
   objectId containerId toolId targetId characterId target thingId toId personId personaId
   placeId place thing with into to withObjectId spaceId recipeId settingId optionId proposalId
   tradeId holdingId pileId pieceIds pieceId stockId tillId purseId receiveId plotId sourceObjectId
-  admit gameId confirm talkId retry`.split(/\s+/u),
+  admit gameId confirm talkId retry materialId goodsId offerId stockTag quote undoId answer peer follow stepOut`.split(
+    /\s+/u,
+  ),
 );
 const handles = new Set(["confirm", "talkId", "retry"]);
 const entities = new Set([
+  "materialId",
+  "goodsId",
+  "peer",
+  "follow",
   "objectId",
   "containerId",
   "toolId",
@@ -53,7 +61,16 @@ export function remember(visitor, answer, step) {
     }
   }
   for (const game of [...(answer.playing ?? []), ...(answer.invitations ?? [])])
-    if (game.gameId && game.game?.id) visitor.games.set(game.gameId, game.game.id);
+    if (game.id && game.game?.id) visitor.games.set(game.id, game.game.id);
+  if (answer.token) visitor.token = answer.token;
+  if (answer.look) visitor.look = answer.look;
+  if (answer.plot) visitor.offers = answer.plot.offers ?? [];
+  if (answer.hint?.action)
+    visitor.quotes.set(
+      [answer.hint.gameId, answer.hint.action.quote].join("\0"),
+      answer.hint.level,
+    );
+  visit(answer.plot);
   visit(answer.look);
   visit(answer.items);
   visit(answer.outcome);
@@ -68,65 +85,190 @@ export function visitorOf(joined) {
   const visitor = {
     id: joined.personaId ?? joined.guestId ?? joined.look?.selfId,
     token: joined.token,
+    crossing: false,
+    here: new Set(),
     known: new Map(),
     games: new Map(),
+    quotes: new Map(),
+    offers: [],
+    look: {},
     seen: new Set(),
     receipts: new Map(),
+    keys: new Set(),
   };
   remember(visitor, joined, 0);
   return visitor;
 }
 
-/** @param {Data} input @param {Data} visitor @param {Data[]} visitors */
-function project(input, visitor, visitors) {
+// Compare only the caller's view, without instance ids, vote counts or private card data.
+/** @param {string} field @param {Data} visitor @param {Data[]} visitors */
+function visible(field, visitor, visitors) {
+  /** @param {Data} person */
+  const party = (person) => {
+    const slot = visitors.findIndex((v) => person.id && v.id === person.id);
+    return slot < 0 ? { name: person.name } : { player: slot + 1 };
+  };
+  /** @param {Data} item */
+  const side = (item) =>
+    item.kind ? { kind: item.kind, quantity: item.quantity } : { name: item.name };
+  /** @type {Data[]} */
+  const choices =
+    field === "tradeId"
+      ? visitor.offers
+      : field === "proposalId"
+        ? (visitor.look.proposals ?? [])
+        : (visitor.look.holding?.pieces ?? []);
+  return choices.map((item) => ({
+    id: item.id,
+    match:
+      field === "tradeId"
+        ? {
+            from: party(item.from),
+            to: party(item.to),
+            give: side(item.give),
+            want: side(item.want),
+          }
+        : field === "proposalId"
+          ? { setting: item.settingId, option: item.optionId }
+          : { piece: item.name },
+  }));
+}
+
+const dynamic = new Set(["tradeId", "proposalId", "pieceId", "pieceIds"]);
+
+/** @param {string} field @returns {never} */
+function unsupported(field) {
+  throw new Error("cannot save field " + field);
+}
+
+/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step */
+export function project(input, visitor, visitors, step) {
+  for (const key of Object.keys(input))
+    if (
+      ![
+        "token",
+        "key",
+        "presents",
+        "turnMedia",
+        "action",
+        "retry",
+        "words",
+        "toolId",
+        "targetId",
+      ].includes(key)
+    )
+      unsupported(key);
   /** @param {string} key @param {any} value @returns {any} */
   function copy(key, value) {
+    if (key === "quote") {
+      const level = visitor.quotes.get([input.action.gameId, value].join("\0"));
+      if (!level) unsupported(key);
+      return { level };
+    }
     if (Array.isArray(value)) return value.map((item) => copy(key, item));
     if (value && typeof value === "object") {
-      const action = Object.fromEntries(
-        Object.entries(value)
-          .filter(([field]) => fields.has(field))
-          .map(([field, item]) => [field, copy(field, item)]),
-      );
-      // Names, descriptions and new exit names are player-authored too.
-      if (["build", "describe", "name"].includes(value.kind)) {
-        action.name = "Landmark";
-        action.description = "A landmark.";
-        if (value.kind === "build") {
-          action.exit = "out";
-          action.returnExit = "back";
+      /** @type {Data} */
+      const action = {};
+      for (const [field, item] of Object.entries(value)) {
+        if (
+          !key &&
+          field === "text" &&
+          ["attempt", "talk", "emote", "write", "say", "whisper"].includes(value.kind)
+        )
+          continue;
+        if (!key && value.kind === "order" && field === "words") continue;
+        if (
+          !key &&
+          ((["build", "describe", "name"].includes(value.kind) &&
+            ["name", "description"].includes(field)) ||
+            (value.kind === "build" && ["returnExit", "exit"].includes(field)))
+        ) {
+          const labels = {
+            name: "Landmark " + step,
+            description: "A landmark.",
+            exit: "out-" + step,
+            returnExit: "back-" + step,
+          };
+          action[field] = labels[/** @type {keyof typeof labels} */ (field)];
+          continue;
         }
+        if (!fields.has(field)) unsupported(field);
+        action[field] = copy(field, item);
       }
-      if (value.kind === "order" && value.words !== undefined) action.words = "Hello.";
       return action;
     }
     if (typeof value !== "string") return value;
     if (handles.has(key)) {
       for (const [step, receipt] of visitor.receipts)
         if (receipt?.[key] === value) return { receipt: step };
-      return { receipt: 0 };
+      unsupported(key);
     }
-    if (key === "gameId") return { game: visitor.games.get(value) ?? true };
+    if (key === "gameId") {
+      const game = visitor.games.get(value);
+      if (!game) unsupported(key);
+      return { game };
+    }
+    if (key === "undoId") {
+      if (visitor.look.undo?.undoId !== value) unsupported(key);
+      return { pending: true };
+    }
+    if (dynamic.has(key)) {
+      const choices = visible(key, visitor, visitors);
+      const match = choices.find((entry) => entry.id === value)?.match;
+      if (!match || choices.filter((entry) => isDeepStrictEqual(entry.match, match)).length !== 1)
+        unsupported(key);
+      return { match };
+    }
     if (entities.has(key)) {
       if (value === visitor.id) return { self: true };
       const slot = visitors.findIndex((other) => other.id === value);
       if (slot >= 0) {
-        if (!visitor.seen.has(value)) throw new Error("unseen player");
+        if (!visitor.seen.has(value)) unsupported(key);
         return { player: slot + 1 };
       }
       const reference = visitor.known.get(value);
-      if (reference) return { ...reference };
-      if (!visitor.seen.has(value) && !["give", "want", "thing", "target", "with"].includes(key))
-        throw new Error("unseen operand");
+      if (reference) {
+        const scope = key === "want" ? visitor.known.keys() : visitor.here;
+        const matches = [...scope].filter((id) => same(visitor.known.get(id), reference));
+        if (matches.length !== 1 || matches[0] !== value) unsupported(key);
+        return { ...reference };
+      }
+      if ([...visitor.here].filter((id) => visitor.known.get(id)?.name === value).length > 1)
+        unsupported(key);
+      // Only amount trades may use a resource kind instead of an observed thing.
+      if (["give", "want"].includes(key) && input.action[key + "Quantity"] !== undefined)
+        return value;
+      if (!["thing", "target", "with"].includes(key)) unsupported(key);
     }
     return value;
   }
   if (input.retry) return copy("", { kind: "retry", retry: input.retry });
-  const action = copy("", input.action ?? { kind: "attempt" });
-  if (action.kind === "go") return { kind: "move", exit: action.exit };
-  if (action.kind === "carry" && ["pickup", "drop"].includes(action.act))
+  if (input.words !== undefined)
+    return copy("", {
+      kind: "words",
+      ...(input.toolId && { toolId: input.toolId }),
+      ...(input.targetId && { targetId: input.targetId }),
+    });
+  const action = copy("", input.action);
+  if (!action?.kind) unsupported("action");
+  if (action.kind === "go") return { ...action, kind: "move" };
+  if (
+    action.kind === "carry" &&
+    Object.keys(action).length === 3 &&
+    ["pickup", "drop"].includes(action.act)
+  )
     return { kind: action.act, objectId: action.thingId };
   return action;
+}
+
+/** @param {Data} entry @param {Data} value */
+function same(entry, value) {
+  return (
+    entry?.name === value.name &&
+    (!value.description || value.description === entry.description) &&
+    !!value.person === !!entry.person &&
+    !!value.carried === !!entry.carried
+  );
 }
 
 /** @param {Data} action @param {Data} visitor @param {Data[]} visitors @param {any[]} games
@@ -144,7 +286,19 @@ export function bind(action, visitor, visitors, games, here) {
     if (key === "gameId" && value.game) {
       const matches = games.filter((game) => value.game === true || game.game?.id === value.game);
       if (matches.length !== 1) throw new Error("expected one matching visible game");
-      return matches[0].gameId;
+      return matches[0].id;
+    }
+    if (key === "undoId" && value.pending) {
+      const id = visitor.look.undo?.undoId;
+      if (!id) throw new Error("missing undo request");
+      return id;
+    }
+    if (dynamic.has(key) && value.match) {
+      const matches = visible(key, visitor, visitors).filter((entry) =>
+        isDeepStrictEqual(entry.match, value.match),
+      );
+      if (matches.length !== 1) throw new Error("expected one matching " + key);
+      return matches[0].id;
     }
     if (value.player) {
       const id = visitors[value.player - 1]?.id;
@@ -153,15 +307,8 @@ export function bind(action, visitor, visitors, games, here) {
     }
     if (value.self) return visitor.id;
     if (entities.has(key) && value.name) {
-      const found = [...here.keys()].filter((id) => {
-        const entry = visitor.known.get(id);
-        return (
-          entry.name === value.name &&
-          (!value.description || value.description === entry.description) &&
-          !!value.person === !!entry.person &&
-          !!value.carried === !!entry.carried
-        );
-      });
+      const scope = key === "want" ? visitor.known : here;
+      const found = [...scope.keys()].filter((id) => same(visitor.known.get(id), value));
       if (found.length !== 1) throw new Error(`${found.length} matches for "${value.name}"`);
       return found[0];
     }
@@ -190,6 +337,11 @@ export function livingSteps(calls, lookAt, observe) {
   // A renamed object can reappear in another player's inventory or room.
   // Replace the same authored label everywhere it recurs in the public observations.
   const labels = new Map();
+  // Two rooms may both have an exit called "back". Scope both directions to their source.
+  const exits = new Map();
+  const rooms = new Map();
+  const passage = (/** @type {string} */ room, /** @type {string} */ exit) =>
+    JSON.stringify([room, exit]);
   const publicName = (/** @type {string} */ value) => labels.get(value) ?? value;
   for (const call of calls) {
     if (!call || call.error) continue;
@@ -198,6 +350,11 @@ export function livingSteps(calls, lookAt, observe) {
     if (win.worldId && world && world !== win.worldId) continue;
     const entering = ["play_start", "play_join"].includes(call.name);
     const identity = call.player ?? (entering ? answer.token : call.input?.token) ?? 1;
+    if (call.name === "play_start" && !steps.length && call.input?.token) {
+      visitors.length = 0;
+      slots.clear();
+    }
+    const returning = call.name === "play_join" && slots.has(identity);
     if (entering && !slots.has(identity)) {
       if (!visitors.length) town = call.name === "play_join";
       visitors.push(visitorOf(answer));
@@ -205,61 +362,112 @@ export function livingSteps(calls, lookAt, observe) {
     }
     const player =
       slots.get(identity) ?? (call.player === undefined && visitors.length === 1 ? 1 : undefined);
-    if (!player) return null;
+    if (!player) {
+      if (call.name === "play_act")
+        throw new Error(
+          `Step ${steps.length + 1} (${call.input?.action?.kind ?? call.name}): unknown player for field token`,
+        );
+      return null;
+    }
     const visitor = visitors[player - 1];
     const { look, outcome } = answer;
-    if (call.name === "play_act") {
-      if (!outcome) return null;
+    const mutation = returning || ["play_act", "play_leave", "play_undo"].includes(call.name);
+    if (mutation) {
+      const { token, key, ...args } = call.input ?? {};
+      const input =
+        call.name === "play_act" ? call.input : { action: { kind: call.name, ...args } };
+      const kind = input.action?.kind ?? (input.retry ? "retry" : "words");
+      /** @type {number} */
+      const index = steps.length + 1;
       let action;
       try {
-        action = project(call.input, visitor, visitors);
-      } catch {
-        return null;
+        if (!returning && !outcome) unsupported("outcome");
+        // A repeated idempotency key may have returned a prior receipt without acting.
+        if (key !== undefined) {
+          if (visitor.keys.has(key)) unsupported("key");
+          visitor.keys.add(key);
+        }
+        action = returning ? { kind: "play_join" } : project(input, visitor, visitors, index);
+      } catch (error) {
+        throw new Error(`Step ${index} (${kind}): ${error.message}`);
       }
-      const original = call.input.action;
+      const original = call.input?.action;
+      const room = visitor.look.place?.id;
+      const way = exits.get(passage(room, original?.exit));
+      if (typeof action.target === "string")
+        action.target = exits.get(passage(room, action.target))?.exit ?? action.target;
+      if (original?.kind === "build") {
+        const door = {
+          exit: action.exit,
+          back: original.returnExit,
+          returnExit: action.returnExit,
+          name: action.name,
+        };
+        if (outcome.status === "committed") {
+          exits.set(passage(room, original.exit), door);
+          const to = look?.exits?.find((/** @type {Data} */ e) => e.id === original.exit)?.to;
+          if (to) {
+            rooms.set(to, door.name);
+            exits.set(passage(to, door.back), { exit: door.returnExit });
+          }
+        }
+      } else if (way) {
+        action.exit = way.exit;
+        if (original.kind === "go" && way.back && look?.place && outcome.status === "committed") {
+          rooms.set(look.place.id, way.name);
+          exits.set(passage(look.place.id, way.back), { exit: way.returnExit });
+        }
+      }
       if (["build", "describe", "name"].includes(original?.kind)) {
-        for (const field of ["name", "description", "exit", "returnExit"])
-          if (original[field]) labels.set(original[field], action[field]);
+        for (const field of ["name", "description"]) labels.set(original[field], action[field]);
+        if (original.kind === "describe" && outcome.status === "committed")
+          rooms.set(original.spaceId, action.name);
       }
       const after = look && lookAt(look, visitor.known);
-      steps.push({
+      if (after) visitor.here = after.ids;
+      const step = {
         player,
-        ...(town && !steps.length && { town: true }),
+        ...(town && index === 1 && { town: true }),
         seated: visitors.length,
         action,
-        ...(outcome.ruling && { ruled: true }),
-        status: outcome.status,
+        ...(original?.kind === "order" && original.words !== undefined && { wording: true }),
+        ...(outcome?.ruling && { ruled: true }),
+        status: outcome?.status,
         ...observe({
-          outcome: outcome.code ?? "playing",
-          look: look?.place,
+          outcome: outcome?.code ?? "playing",
+          look: rooms.has(look?.place?.id) ? { name: rooms.get(look.place.id) } : look?.place,
           inventory: after?.answer.inventory,
         }),
-      });
-    } else if (look) lookAt(look, visitor.known);
-    remember(visitor, answer, call.name === "play_act" ? steps.length : 0);
+      };
+      steps.push(
+        !labels.size
+          ? step
+          : JSON.parse(
+              JSON.stringify(step, (key, value) => {
+                if (key === "carried" && Array.isArray(value)) return value.map(publicName).sort();
+                return ["name", "description", "place", "thing", "target", "with"].includes(key)
+                  ? publicName(value)
+                  : value;
+              }),
+            ),
+      );
+    } else if (look) visitor.here = lookAt(look, visitor.known).ids;
+    if (answer.token) slots.set(answer.token, player);
+    remember(visitor, answer, mutation ? steps.length : 0);
     if (call.name !== "play_games") continue;
     const step = steps.at(-1);
     if (!step) continue;
-    const read = [...(answer.playing ?? []), ...(answer.ended ?? [])].find(
-      (g) => g.gameId === game.gameId,
-    );
+    const read = [...(answer.playing ?? []), ...(answer.ended ?? [])].find((g) => g.id === game.id);
     const me = read?.players.find((/** @type {Data} */ p) => p.you);
     if (me && (step.player === player || call === win)) {
+      if (visitors.length > step.seated) step.afterJoin = visitors.length;
       step.observer = player;
       step.game = game.game?.id;
       step.state.score = me.score ?? null;
       if (call === win) {
         if (step.outcome === "playing") step.outcome = "won";
         step.won = true;
-        if (!labels.size) return steps;
-        return JSON.parse(
-          JSON.stringify(steps, (key, value) => {
-            if (key === "carried" && Array.isArray(value)) return value.map(publicName).sort();
-            return ["name", "description", "exit", "place", "thing", "target", "with"].includes(key)
-              ? publicName(value)
-              : value;
-          }),
-        );
+        return steps;
       }
     }
   }

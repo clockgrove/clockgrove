@@ -83,7 +83,7 @@ point with `cause: 2` and `event: { kind: "moved", spaceId: "beacon.gallery" }`.
 ## Check winnability
 
 Run `clockgrove pack winnability --pack <dir>` on a source pack with a
-[visitor policy](../../world-pack-sdk/docs/visitors.md). Set its `game.win` to an event or a list
+[visitor policy](../../world-pack-sdk/docs/visitor-policy/single-player-game.md). Set its `game.win` to an event or a list
 of required point IDs under `points`. For example, to require both lighthouse visits, use this
 value for `game`.
 
@@ -249,7 +249,7 @@ left holding the gift lantern gets "guest-2 can never reach mouth.".
 
 ## Tests of skill
 
-A pack's [tests of skill](../../world-pack-sdk/docs/visitors.md#tests-of-skill) let a player's
+A pack's [tests of skill](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#tests-of-skill) let a player's
 app report how a try went. Only the players of a private game take them: its starter and those it
 invites.
 
@@ -454,7 +454,7 @@ Nothing breaks in a cave or an expedition, so a thing's `mass` counts only for i
 
 ## Fastenings
 
-A pack's [`game.fastenings`](../../world-pack-sdk/docs/visitors.md#fastenings) hold doors,
+A pack's [`game.fastenings`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#fastenings) hold doors,
 passages, lids and things in an ordinary game. While one is fastened, or a thing is set against a
 door, a `move` through it, a `pickup` of a thing held to another (or of the thing it is held to,
 or of a container holding either) or out of any fastened container around it, a `put` into
@@ -769,7 +769,7 @@ Neither spends a turn or changes the journal.
 
 ## Request a hint
 
-Call `game.hint()` for the pack's [hint policy](../../world-pack-sdk/docs/visitors.md#hints).
+Call `game.hint()` for the pack's [hint policy](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#hints).
 It returns `{ hint: { level, text, cost } }` without a turn. Repeat for a pointer,
 then the answer. Following the suggested step, finding something new or earning
 a point restores the nudge. A visible exit can be suggested without disclosing
@@ -900,7 +900,7 @@ hold at most 1000 characters, the same limit as `say`.
 
 ### Brought photos and recordings
 
-Under the pack's [bringing rules](../../world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings),
+Under the pack's [bringing rules](../../world-pack-sdk/docs/visitor-policy/bringing.md),
 `{ kind: "bring", item, media }` puts a photo or recording that passed the media desk in the
 visitor's hands. The host fills `media`, `{ kind, wordsSha256 }`, from its own record of the
 caller's item; a player never sends it. The event is `{ kind: "brought", objectId, mediaId,
@@ -922,7 +922,7 @@ gives the same snapshot. A journal in which nothing was brought is as it always 
 
 ## Know-how and tiredness
 
-In a game whose pack lists [know-how](../../world-pack-sdk/docs/visitors.md#know-how), every
+In a game whose pack lists [know-how](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#know-how), every
 answer carries `knowHow`: what the visitor knows, in the order they came by it. Each entry is
 `{ id, name, cause }`, and `cause` is one of these.
 
@@ -963,7 +963,7 @@ visitor is, never by how anyone came by it.
 
 ## Holdings
 
-When the policy's game declares [holdings](../../world-pack-sdk/docs/visitors.md#private-game-holdings), pass
+When the policy's game declares [holdings](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#private-game-holdings), pass
 the seeded bundle's `randomState` as the definition's `randomState`, or creating the world throws.
 Each `start` shuffles the pieces with draws from the pack's stream, from where the previous game
 of this world left it, and deals the starter `deal` pieces. The world's `dealt()` says where the
@@ -1009,7 +1009,7 @@ senses caught it, and to those they tell. Nothing holds a reputation for the gam
 fear and distrust is one character's own, folded from the active turns on demand like memories,
 so undo, replay and resume follow it and nothing extra is stored.
 
-**Days.** A character with `rounds` ([characters](../../world-pack-sdk/docs/visitors.md#characters))
+**Days.** A character with `rounds` ([characters](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#characters))
 stands, for each of the game's accepted turns, where its day puts it; `people`, `talk` and its
 memories follow it there, and so do help, teaching and what it hears. One without stays at its
 `placeId`. One helping a visitor ([together](#together)) stays until the help ends and cannot be

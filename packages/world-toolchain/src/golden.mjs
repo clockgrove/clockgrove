@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { sharedCalls } from "./group-playtest.mjs";
@@ -22,6 +23,7 @@ const OPERANDS = ["objectId", "containerId", "toolId", "targetId", "characterId"
 // The agent's own words in an action, which a golden never keeps; the author may give wording.
 /** @type {Record<string, string>} */
 const WORDS = {
+  words: "text",
   attempt: "text",
   say: "text",
   talk: "topic",
@@ -33,6 +35,8 @@ const WORDS = {
 // Wording sent on replay for a step the author gave none; `talk` needs no topic.
 /** @type {Record<string, string>} */
 const PLACEHOLDER = {
+  words: "Try it.",
+
   attempt: "Try it.",
   say: "Hello.",
   talk: "Hello.",
@@ -168,13 +172,20 @@ export function goldenSteps(record) {
   return steps;
 }
 
+/** @param {Step} step */
+function fieldOf(step) {
+  if ("player" in step) {
+    if (step.action.kind === "talk") return "text";
+    if (step.action.kind === "order" && !("wording" in step)) return undefined;
+  }
+  return WORDS[step.action.kind];
+}
+
 /**
  * Puts the author's wording, `STEP=TEXT`, into the steps whose action had the agent's words.
  * @param {Step[]} steps @param {string[]} wordings @returns {string|undefined} what is wrong
  */
 function word(steps, wordings) {
-  const fieldOf = (/** @type {Step} */ step) =>
-    "player" in step && step.action.kind === "talk" ? "text" : WORDS[step.action.kind];
   for (const wording of wordings) {
     const match = /^([1-9]\d*)=([\s\S]+)$/u.exec(wording);
     const step = match && steps[Number(match[1]) - 1];
@@ -182,9 +193,10 @@ function word(steps, wordings) {
     if (!match || !field) return `--wording ${wording} does not name a step with wording.`;
     step.action[field] = match[2];
   }
-  const unworded = steps.flatMap((step, index) =>
-    step.ruled && fieldOf(step) && step.action[fieldOf(step)] === undefined ? [index + 1] : [],
-  );
+  const unworded = steps.flatMap((step, index) => {
+    const field = fieldOf(step);
+    return step.ruled && field && step.action[field] === undefined ? [index + 1] : [];
+  });
   if (unworded.length > 0)
     return `Step ${unworded.join(", ")} was ruled by the referee; give its wording with --wording STEP=TEXT.`;
   return undefined;
@@ -224,7 +236,13 @@ export async function saveGolden(args) {
     console.error(`${file} is not a won playtest; only a win can be saved as a golden.`);
     return 1;
   }
-  const steps = goldenSteps(record);
+  let steps;
+  try {
+    steps = goldenSteps(record);
+  } catch (error) {
+    console.error(error.message);
+    return 1;
+  }
   if (!steps) {
     console.error(`${file} did not end in a win; only a win can be saved as a golden.`);
     return 1;
@@ -233,6 +251,13 @@ export async function saveGolden(args) {
   if (wrong) {
     console.error(wrong);
     return 1;
+  }
+  for (const [index, step] of steps.entries()) {
+    const field = fieldOf(step);
+    if ("player" in step && field && !step.action[field])
+      console.warn(
+        `Step ${index + 1} (${step.action.kind}) uses substitute wording. Supply --wording ${index + 1}=TEXT to replace it.`,
+      );
   }
   const golden = { pack: { id: record.pack?.id, version: record.pack?.version }, steps };
   const path = join(goldens(pack), `${name}.json`);
@@ -326,9 +351,10 @@ export function resolve(action, look, player) {
 export function livingAction(action) {
   switch (action.kind) {
     case "attempt":
-      return { kind: "attempt", text: action.text };
+      // play_act accepts tool and target constraints only alongside words.
+      return action.toolId || action.targetId ? { ...action, kind: "words" } : action;
     case "move":
-      return { kind: "go", exit: action.exit };
+      return { ...action, kind: "go" };
     case "pickup":
     case "drop":
     case "deposit":
@@ -352,12 +378,21 @@ function livingLook(look, known) {
     ...known.get(id),
   }));
   const here = {
-    things: look.things,
+    things: [...(look.things ?? []), ...(look.made ?? [])],
     people: [...(look.people ?? []), ...(look.residents ?? [])],
     answer: { inventory },
   };
   learn(here, known);
-  return here;
+  return { ...here, ids: new Set(learn(here).keys()) };
+}
+
+/** Handwritten guest routes may leave the selected game's instance implicit.
+ * @param {string} kind */
+function gameOperand(kind) {
+  return (
+    (kind.startsWith("game-") && kind !== "game-start") ||
+    ["try", "lay", "draw-card"].includes(kind)
+  );
 }
 
 /** @typedef {{players:number,game:string,start:boolean}} Route */
@@ -365,7 +400,7 @@ function livingLook(look, known) {
 /** Play in a fresh world, joining visitors when they first entered the recording.
  * @param {Client} client @param {any[]} steps @param {Route} [route]
  */
-async function play(client, steps, route) {
+export async function play(client, steps, route) {
   /** @type {boolean[]} */
   const matched = [];
   const fail = (/** @type {number} */ index, /** @type {string} */ difference) => ({
@@ -376,15 +411,18 @@ async function play(client, steps, route) {
     },
     matched,
   });
-  const count = route?.players ?? Math.max(1, ...steps.map((step) => step.seated ?? 1));
+  const count = Math.max(
+    route?.players ?? 1,
+    ...steps.map((step) => step.afterJoin ?? step.seated ?? 1),
+  );
   /** @type {ReturnType<typeof visitorOf>[]} */
   const visitors = [];
   /** @type {string|undefined} */
   let invitation;
   let ending;
-  for (const [index, step] of steps.entries()) {
-    if (route && ending) return fail(index, "game already ended");
-    while (visitors.length < (step.seated ?? count)) {
+  /** @param {number} seats */
+  async function seat(seats) {
+    while (visitors.length < seats) {
       const joined =
         steps[0]?.town === true
           ? await tool(client, "play_join", {})
@@ -394,12 +432,18 @@ async function play(client, steps, route) {
                 entry: count === 1 ? "one" : "invited",
                 time: "play",
               });
-      if (!joined.value?.token) return fail(index, joined.error ?? "could not join");
+      if (!joined.value?.token) return joined.error ?? "could not join";
       invitation ??= joined.value.invitation;
       const visitor = visitorOf(joined.value);
       visitors.push(visitor);
       if (joined.value.look) livingLook(joined.value.look, visitor.known);
     }
+    return undefined;
+  }
+  for (const [index, step] of steps.entries()) {
+    if (route && ending) return fail(index, "game already ended");
+    const problem = await seat(step.seated ?? count);
+    if (problem) return fail(index, problem);
     if (index === 0 && route?.start && !steps.some((s) => s.action.kind === "game-start")) {
       const host = visitors[0];
       const start = await tool(client, "play_act", {
@@ -411,7 +455,7 @@ async function play(client, steps, route) {
       const read = await tool(client, "play_games", { token: host.token });
       const gameId = read.value?.playing.find(
         (/** @type {any} */ g) => g.game.id === route.game,
-      )?.gameId;
+      )?.id;
       if (!gameId) return fail(index, "game did not open");
       for (const guest of visitors.slice(1)) {
         const invite = await tool(client, "play_act", {
@@ -431,44 +475,100 @@ async function play(client, steps, route) {
     const visitor = visitors[(step.player ?? 1) - 1];
     if (!visitor) return fail(index, "player absent");
     const { token, known } = visitor;
-    const look = await tool(client, "play_look", { token });
-    if (look.error) return fail(index, look.error);
-    const here = livingLook(look.value.look, known);
-    remember(visitor, look.value, 0);
-    let action;
-    if (step.player) {
-      /** @type {any[]} */
-      let games = [];
-      if (step.action.gameId) {
-        const read = await tool(client, "play_games", { token });
-        if (read.error) return fail(index, read.error);
-        games = [...read.value.playing, ...read.value.invitations];
-      }
-      try {
-        action = bind(step.action, visitor, visitors, games, learn(here));
-      } catch (error) {
-        return fail(index, error.message);
-      }
-      if (PLACEHOLDER[action.kind]) action.text ??= PLACEHOLDER[action.kind];
+    const returning = step.action.kind === "play_join";
+    let acted;
+    if (returning) {
+      // A visitor who left has no place to inspect until they re-enter.
+      acted = await tool(client, "play_join", { token });
     } else {
-      const resolved = resolve(step.action, here, visitor.id);
-      if (!resolved.action) return fail(index, resolved.problem ?? "nothing to act on");
-      action = resolved.action;
+      const inspect = () =>
+        tool(client, "play_look", { token, ...(step.action.tradeId && { plot: {} }) });
+      let look = await inspect();
+      // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
+      if (visitor.crossing) {
+        const deadline = Date.now() + 30000;
+        while (!look.value?.look?.place && Date.now() < deadline) {
+          await delay(250);
+          look = await inspect();
+        }
+        if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
+        visitor.crossing = false;
+      }
+      if (look.error) return fail(index, look.error);
+      const here = livingLook(look.value.look, known);
+      remember(visitor, look.value, 0);
+      let action;
+      if (step.player) {
+        /** @type {any[]} */
+        let games = [];
+        const instance =
+          step.action.gameId ??
+          (route && !step.state && gameOperand(step.action.kind)
+            ? { game: route.game }
+            : undefined);
+        if (instance) {
+          const read = await tool(client, "play_games", { token });
+          if (read.error) return fail(index, read.error);
+          games = [...read.value.playing, ...read.value.invitations];
+        }
+        try {
+          action = bind(
+            instance ? { ...step.action, gameId: instance } : step.action,
+            visitor,
+            visitors,
+            games,
+            learn(here),
+          );
+        } catch (error) {
+          return fail(index, error.message);
+        }
+        if (action.kind === "order" && step.wording) action.words ??= "Hello.";
+        else if (PLACEHOLDER[action.kind]) action.text ??= PLACEHOLDER[action.kind];
+        if (action.kind === "game-hint") {
+          const fresh = await tool(client, "play_hint", {
+            token,
+            gameId: action.gameId,
+            level: action.quote?.level ?? action.level,
+          });
+          const purchase = fresh.value?.hint?.action;
+          if (purchase?.kind !== "game-hint" || purchase.gameId !== action.gameId)
+            return fail(index, fresh.error ?? "missing hint quote");
+          action = purchase;
+        }
+      } else {
+        const resolved = resolve(step.action, here, visitor.id);
+        if (!resolved.action) return fail(index, resolved.problem ?? "nothing to act on");
+        action = resolved.action;
+      }
+      const act = livingAction(action);
+      const { kind, ...args } = act;
+      acted =
+        kind === "play_undo" || kind === "play_leave"
+          ? await tool(client, kind, { ...args, token })
+          : await tool(
+              client,
+              "play_act",
+              kind === "retry"
+                ? { token, retry: act.retry }
+                : kind === "words"
+                  ? { token, words: act.text, toolId: act.toolId, targetId: act.targetId }
+                  : { token, action: act },
+            );
     }
-    const act = livingAction(action);
-    const acted = await tool(
-      client,
-      "play_act",
-      act.kind === "retry" ? { token, retry: act.retry } : { token, action: act },
-    );
     if (acted.error) return fail(index, acted.error);
     const { outcome, look: after } = acted.value;
-    if (!outcome) return fail(index, "act gave no outcome");
+    if (returning && !acted.value.token) return fail(index, "could not rejoin");
+    if (!returning && !outcome) return fail(index, "act gave no outcome");
     remember(visitor, acted.value, index + 1);
+    visitor.crossing = !!outcome?.crossing;
     const inventory = after && livingLook(after, known).answer.inventory;
-    if (step.status && step.status !== outcome.status)
-      return fail(index, `status expected ${step.status}, got ${outcome.status}`);
-    if (route && !step.state && outcome.code) return fail(index, outcome.code);
+    if (step.status && step.status !== outcome?.status)
+      return fail(index, `status expected ${step.status}, got ${outcome?.status}`);
+    if (route && !step.state && outcome?.code) return fail(index, outcome.code);
+    if (step.afterJoin) {
+      const problem = await seat(step.afterJoin);
+      if (problem) return fail(index, problem);
+    }
     let player;
     if (!step.player || step.observer || (route && !step.state)) {
       const observer = step.observer ? visitors[step.observer - 1] : visitor;
@@ -490,7 +590,7 @@ async function play(client, steps, route) {
         step,
         observe({
           outcome:
-            outcome.code ?? (player?.result === "win" ? "won" : (player?.result ?? "playing")),
+            outcome?.code ?? (player?.result === "win" ? "won" : (player?.result ?? "playing")),
           look: after?.place,
           inventory,
           score: step.player && !step.observer ? null : player?.score,
@@ -578,14 +678,22 @@ export async function replayGoldens(args) {
             (!Number.isSafeInteger(step.player) ||
               step.player < 1 ||
               !Number.isSafeInteger(step.seated) ||
-              step.seated < step.player)),
+              step.seated < step.player ||
+              (step.afterJoin !== undefined &&
+                (!Number.isSafeInteger(step.afterJoin) || step.afterJoin < step.seated)))),
       )
     ) {
       console.error(`Could not read the playtest golden ${path}.`);
       return 1;
     }
     const name = file.slice(0, -".json".length);
-    all.push({ name, steps, live: steps.some((/** @type {Step} */ step) => step.ruled) });
+    all.push({
+      name,
+      steps,
+      live: steps.some(
+        (/** @type {Step} */ step) => step.ruled || step.action.kind === "game-hint",
+      ),
+    });
   }
   if (all.length === 0) {
     console.error(`No playtest goldens in ${goldens(pack)}.`);

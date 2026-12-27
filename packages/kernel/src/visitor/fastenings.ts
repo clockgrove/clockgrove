@@ -496,6 +496,7 @@ export function passageHeld(
       const thing = findEntity(state.entities, part.id);
       return (
         !part.standingAt ||
+        state.elements?.things[part.id]?.ash ||
         !thing ||
         thing.spaceId !== part.build.site ||
         thing.damage?.fallen ||

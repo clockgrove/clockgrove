@@ -1,7 +1,7 @@
 # Structures
 
 In an ordinary private [game](../../../docs/world-and-play.md#game), a pack's `game.structure`
-([visitor policy](../../world-pack-sdk/docs/visitors.md#structures)) makes a building of parts
+([visitor policy](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#structures)) makes a building of parts
 that hold each other up. Take away the right part and what it carried comes down. A game without a
 structure plays exactly as before. Caves and expeditions have none.
 
