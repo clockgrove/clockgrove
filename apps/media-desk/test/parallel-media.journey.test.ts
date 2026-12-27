@@ -55,8 +55,9 @@ it("serves pictures during two mixes and refuses a third clip", async () => {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const pass = await recorded.worldPass("picture ambient_sound");
-  async function post(route: string, answer: unknown) {
+  const first = await recorded.worldPass("picture ambient_sound");
+  const second = await recorded.worldPass("picture ambient_sound", "player-8");
+  async function post(route: string, answer: unknown, pass = first) {
     const response = await fetch(url + route, {
       method: "POST",
       headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" },
@@ -64,11 +65,11 @@ it("serves pictures during two mixes and refuses a third clip", async () => {
     });
     return { status: response.status, body: await response.json() };
   }
-  const clips = Promise.all([post("/sounds", ada[1]), post("/sounds", bo[0])]);
+  const clips = Promise.all([post("/sounds", ada[1]), post("/sounds", bo[0], second)]);
   await Promise.race([started.promise, clips]);
   const [picture, other, busy] = await Promise.all([
     post("/pictures", ada[1]),
-    post("/pictures", ada[0]),
+    post("/pictures", bo[0], second),
     post("/sounds", ada[0]),
   ]);
   const during = active;
