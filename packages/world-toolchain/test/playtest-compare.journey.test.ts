@@ -165,6 +165,24 @@ it("counts acts to the first win, pools refusals, matches cases and names the ne
       )
     ).stdout;
 
+  const livingAct = { name: "play_act" };
+  const games = (you: boolean) => ({
+    name: "play_games",
+    answer: { ended: [{ players: [{ you, result: "win" }] }] },
+  });
+  const route = [games(false), { ...games(true), error: true }, livingAct, games(true)];
+  await write(
+    "win",
+    before.map(() => ({ won: true, actions: 1, calls: route })),
+  );
+  await write(
+    "continued",
+    before.map(() => ({ won: true, actions: 2, calls: [...route, livingAct, games(true)] })),
+  );
+  const living = await compare("win", "continued");
+  expect(living).toContain("action calls to a win\t1.00 (n=3)\t1.00 (n=3)\twithin noise");
+  expect(living).toContain("refused share\t0.00 (0/3)\t0.00 (0/6)");
+
   // The same refused move written with its fields in another order is the same attempt.
   const flipped = (exit: string): Call => {
     const call = refused(exit);

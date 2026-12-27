@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { header, row, runCosts, validId } from "./playtest-cost.mjs";
 
-/** @typedef {{name?: string, input?: unknown, answer?: any}} Call */
+/** @typedef {{name?: string, input?: unknown, answer?: any, error?: boolean}} Call */
 /** @typedef {{runId: string, setId?: string, app?: string, pack?: {id?: string}, calls?: Call[], won?: boolean, actions?: number, score?: unknown, maximumScore?: unknown}} Run */
 /** @typedef {{index: number, call: Call, key: string, code: string, place: string | null}} Refusal */
 /**
@@ -127,6 +127,20 @@ function played(run) {
         )
     )
       repeats++;
+    const ended = answers[index]?.ended;
+    if (
+      actsToWin === null &&
+      call.name === "play_games" &&
+      !call.error &&
+      refusal(answers[index]) === null &&
+      Array.isArray(ended) &&
+      ended.some(
+        (/** @type {any} */ game) =>
+          Array.isArray(game?.players) &&
+          game.players.some((/** @type {any} */ player) => player?.you && player.result === "win"),
+      )
+    )
+      actsToWin = acts;
     if (call.name !== "act" && call.name !== "play_act") return;
     acts++;
     if (actsToWin === null && answers[index]?.outcome === "won") actsToWin = acts;
