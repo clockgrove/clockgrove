@@ -1,0 +1,94 @@
+// test-tier: 1
+// test-seconds: 40
+// test-claim: Two apps play a private living world to a shared win using the client and carry a player across.
+// test-reason: Guest play, perceptions and keeper decisions need the local Worker and PostgreSQL.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type LivingAction, type LivingResult, LivingWorldClient } from "@clockgrove/client";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { expect, it } from "vitest";
+import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
+import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { serving } from "./wickerfold-world.js";
+
+async function read<T>(result:Promise<LivingResult<T>>) {
+  const answer=await result;
+  if(!answer.ok) throw new Error(answer.reason);
+  return answer.value;
+}
+
+it("wins the singing stone together through the living client",async ({onTestFinished})=>{
+  const work=await mkdtemp(join(tmpdir(),"living-client-"));
+  onTestFinished(()=>rm(work,{recursive:true,force:true}));
+  const pack=join(work,"pack");
+  await writePack(pack,await caveFixture());
+  const worker=bundleLocalWorker(work);
+  await database.withDisposableDatabase(async (fixture:LocalDatabaseFixture)=>{
+    const serve=serving(fixture,worker,pack,join(work,"games"));
+    await serve("provision", async world=>{
+      async function app(name:string){
+        const client=new Client({name,version:"1.0.0"});
+        onTestFinished(()=>client.close());
+        await client.connect(new StreamableHTTPClientTransport(new URL("/mcp",world.origin)));
+        return new LivingWorldClient(client);
+      }
+      const one=await app("one");
+      const two=await app("two");
+      const first=await read(one.start());
+      const id=first.world.worldId;
+      expect((await read(one.list(first.token))).worlds).toMatchObject([{worldId:id,keeper:true}]);
+      const ask=await read(one.restart(first.token,id));
+      if(!("confirmation" in ask)) throw new Error("Expected a restart question");
+      expect(ask.question).toContain("Everyone loses all progress");
+      const fresh=await read(one.restart(first.token,id,ask.confirmation));
+      if(!("world" in fresh)) throw new Error("Expected a new world");
+      expect(fresh.world.worldId).not.toBe(id);
+      const invitation=(await read(one.invite(fresh.token))).invitation;
+      const guest=await read(two.join({invitation}));
+      if(!guest.personaId) throw new Error("Expected a player");
+      expect((await read(one.remove(fresh.token,guest.personaId))).removed).toBe(true);
+      const give=await read(one.giveUp(fresh.token,fresh.world.worldId));
+      if(!("confirmation" in give)) throw new Error("Expected a give-up question");
+      expect(await read(one.giveUp(fresh.token,fresh.world.worldId,give.confirmation))).toMatchObject({status:"given-up"});
+
+      const ada=await read(one.start());
+      expect((await read(one.hint(ada.token))).hint?.text).toBe("Take another look around.");
+      const act=async (app:LivingWorldClient,token:string,action:LivingAction)=>{
+        const reply=await read(app.act(token,{action}));
+        expect(reply.outcome.status).toBe("committed");
+      };
+      const go=(exit:string)=>({kind:"go",exit});
+      await act(one,ada.token,go("mouth"));
+      const past=await read(one.recap(ada.token));
+      expect(past.look.place.id).toBe("cave.mouth");
+      const eventIds=past.latest.at(-1)?.eventIds;
+      if(!eventIds?.length) throw new Error("Expected a perception");
+      expect((await read(one.why(ada.token,{eventIds:[eventIds[0]!]}))).events).toMatchObject([{eventId:eventIds[0]}]);
+      expect((await read(one.undo(ada.token))).look?.place.id).toBe("cave.hut");
+      const {pass}=await read(one.pass(ada.token));
+      const back=await read(two.carryOn(pass));
+      expect(back.personaId).toBe(ada.personaId);
+      expect(await one.carryOn(pass)).toMatchObject({ok:false,code:"pass-refused",reason:"This pass can't be used."});
+      if(!ada.invitation) throw new Error("Expected an invitation");
+      const bo=await read(one.join({invitation:ada.invitation}));
+      const a=(action:LivingAction)=>act(two,back.token,action);
+      const b=(action:LivingAction)=>act(one,bo.token,action);
+      await b(go("mouth"));
+      await b(go("hut"));
+      await b({kind:"carry",act:"pickup",thingId:"cave.key"});
+      expect((await read(one.leave(bo.token,{stepOut:true}))).outcome.status).toBe("committed");
+      await a(go("mouth"));
+      await a({kind:"carry",act:"pickup",thingId:"cave.stone"});
+      await a(go("hut"));
+      await b({kind:"say",text:"Back."});
+      expect((await read(one.look(bo.token))).look.place.id).toBe("cave.hut");
+      await a({kind:"carry",act:"drop",thingId:"cave.stone"});
+      const win={result:"win",score:1};
+      expect((await read(one.games(bo.token))).ended).toMatchObject([{ending:"home",players:[win,win]}]);
+    });
+  });
+});

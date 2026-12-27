@@ -1,3 +1,4 @@
+import {livingAnswers, type LivingInputs} from "@clockgrove/contracts/client";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { seated } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
@@ -17,9 +18,9 @@ defineGuestTool({
         annotations: { readOnlyHint: false },
       },
       async (args) => {
-        const { gameId, token } = args as { gameId?: string; token: string };
+        const { gameId, token } = args as LivingInputs["make_pass"] & {gameId?:string};
         const body = JSON.stringify(gameId === undefined ? {} : { gameId });
-        return answer(await call("/passes", token, { method: "POST", body }), (pass) => pass);
+        return answer(await call("/passes", token, { method: "POST", body }), (pass) => gameId === undefined ? livingAnswers.make_pass(pass,"make_pass") : pass);
       },
     );
     server.registerTool(
@@ -36,7 +37,7 @@ defineGuestTool({
       async (args) => {
         const response = await call("/carry-on", undefined, {
           method: "POST",
-          body: JSON.stringify(args),
+          body: JSON.stringify(args as LivingInputs["use_pass"]),
         });
         try {
           return await answer(response, (body) =>
@@ -54,7 +55,7 @@ defineGuestTool({
     /** The shared space as the pass's visitor. The pass is used, so any refusal carries the token. */
     async function arrive(token: string) {
       try {
-        return await join(shared, token);
+        return livingAnswers.use_pass(await join(shared,token),"use_pass");
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
         throw error;
