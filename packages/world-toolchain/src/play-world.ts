@@ -5,6 +5,7 @@ import {
   createTimelineClockPolicy,
   type DueWorkPorts,
   decodeWorldContinuation,
+  decodePartitionState,
   encodeScheduleItem,
   executeWorldCommand,
   isPlaced,
@@ -194,14 +195,17 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       },
     });
     const awards: { gameId: string; points: string }[] = [];
-    const live = new LivePartition(before.document);
+    // Resident trials run on the immutable snapshot. Install the resulting
+    // document as the next command's basis, just as the stored journal does.
+    const snapshot = policy.games?.some(game => game.turns?.characters);
+    let live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
     const visitors = visitorsOf(before.document.state);
     const here = visitors.body(identity)?.spaceId;
     let utilityAnswer: unknown;
     const runtime: DueWorkPorts = {
-      ...(branches && behavior.policy.utility?.decisionPoints && {
+      ...(branches && behavior?.policy.utility?.decisionPoints && {
         lateUtilityRun: () => async ({ record }) => {
           const options = record.options.filter(o => o.key !== record.fallback);
           return options[branches.pick("utility", options.length + 1) - 1]?.key;
@@ -258,7 +262,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             ...(branches && { exploreOutcome: branches.pick }),
             ...(utilityAnswer !== undefined && { utilityAnswer }),
             document,
-            live,
+            ...(!snapshot && {live}),
+            players: visitors.all().filter(v => !v.needs?.diedBy),
             clockPolicy: clock,
             schedules: document.schedules.map(encodeScheduleItem),
             revision: state.revision,
@@ -284,6 +289,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           }
           utilityAnswer = undefined;
           live.settle(append.state !== undefined);
+          if (snapshot && append.state) live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {
             for (const { type, payload } of append.events) {
               if (

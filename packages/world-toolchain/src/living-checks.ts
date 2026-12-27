@@ -151,6 +151,7 @@ async function check(
       if (refused) return refused;
     }
   }
+  return undefined;
   };
   const failedSetup = await seat();
   if (failedSetup) return failedSetup;

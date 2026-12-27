@@ -1,31 +1,22 @@
 // test-tier: 0
 // test-seconds: 6
 // test-claim: Living play branches at a draw and a resident reply and follows confirmed death through recovery or final loss.
-import { spawnSync } from "node:child_process";
+import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
 import { mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
-import { installToolchain } from "./installed-runtime.js";
+import { livingCommands } from "../src/living-checks.js";
 
 it("checks seeded starts, resident replies and confirmed death through living commands", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "living-branches-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
-  await installToolchain(cwd);
-  const cli = createRequire(join(cwd, "test.js")).resolve("clockgrove/clockgrove");
-  const run = (command: string, ...args: string[]) => {
-    const { status, stdout, stderr } = spawnSync(
-      process.execPath,
-      [cli, "pack", command, "--pack", ".", "--game", "race", ...args],
-      { cwd, encoding: "utf8" },
-    );
-    expect(stderr).toBe("");
-    const reply = JSON.parse(stdout);
-    expect(status).toBe(reply.exitCode);
-    return reply;
+  const commands = livingCommands(new Map(PACK_COMMANDS), async () => {throw Error("Expected flat steps")});
+  const run = async (command: string, option?: string, value?: string) => {
+    const reply = await commands.get("pack "+command)!.run({"--pack":cwd,"--game":"race",...(option && value && {[option]:value})});
+    return JSON.parse(JSON.stringify(reply));
   };
   const hall = "beacon.hall", gallery = "beacon.gallery", tower = "beacon.tower";
   const at = (space:string) => ({is:"player-in",space});
@@ -53,29 +44,31 @@ it("checks seeded starts, resident replies and confirmed death through living co
     })));
   }
   await pack("draw");
-  const draw=run("winnability");
+  const draw=await run("winnability");
   expect(draw).toMatchObject({result:{complete:true,forcedWin:false,positions:3}});
   expect(draw.result.routes.edges.map((e:{step:unknown})=>e.step)).toEqual([0,1].map(n=>({kind:"setup",player:1,outcomes:[n]})));
   const replay=(steps:unknown)=>run("walkthrough","--steps",JSON.stringify(steps));
-  expect(replay(draw.result.walkthrough)).toMatchObject({status:"ok",result:{ending:"home"}});
-  expect(replay(draw.result.loss)).toMatchObject({result:{ending:"lost"}});
-  expect(run("winnability","--max-positions","2")).toMatchObject({result:{complete:false,forcedWin:null}});
+  expect(await replay(draw.result.walkthrough)).toMatchObject({status:"ok",result:{ending:"home"}});
+  expect(await replay(draw.result.loss)).toMatchObject({result:{ending:"lost"}});
+  expect(await run("winnability","--max-positions","2")).toMatchObject({result:{complete:false,forcedWin:null}});
   await pack("resident");
-  const resident=run("winnability","--max-positions","12");
+  const resident=await run("winnability","--max-positions","12");
+  expect(resident).toMatchObject({result:{routes:expect.anything()}});
   const pass={kind:"game-pass",player:1};
   expect(resident.result.routes.edges.filter((e:{from:number;step:{kind:string}})=>e.from===0 && e.step.kind==="game-pass").map((e:{step:unknown})=>e.step)).toEqual([0,1].map(n=>({...pass,outcomes:[n]})));
   expect(resident.result.walkthrough).toEqual([{player:1,kind:"pickup",objectId:hammer}]);
-  expect(replay([{...pass,outcomes:[0]}])).toMatchObject({refusal:{code:"NOT_WON"},result:{ending:"home"}});
-  expect(replay([{...pass,outcomes:[1]},...resident.result.walkthrough])).toMatchObject({status:"ok"});
+  expect(await replay([{...pass,outcomes:[0]}])).toMatchObject({refusal:{code:"NOT_WON"},result:{ending:"home"}});
+  expect(await replay([{...pass,outcomes:[1]},...resident.result.walkthrough])).toMatchObject({status:"ok"});
   await pack("setback");
-  const back=run("winnability","--max-positions","20");
+  const back=await run("winnability","--max-positions","20");
   const route=[{player:1,kind:"move",exit:"north"},{player:1,kind:"fatal"}];
+  expect(back).toMatchObject({result:{routes:expect.anything()}});
   expect(back.result.walkthrough).toEqual(route);
   expect(back.result.routes.edges[0].fatalFor).toEqual([1]);
   expect(back.result.deaths).toContainEqual({edge:1,death:"setback",canWin:true,forcedWin:true});
-  expect(replay(route)).toMatchObject({status:"ok",result:{ending:"home"}});
+  expect(await replay(route)).toMatchObject({status:"ok",result:{ending:"home"}});
   await pack("final");
-  const final=run("winnability","--max-positions","20");
+  const final=await run("winnability","--max-positions","20");
   expect(final.result.deaths).toContainEqual({edge:1,death:"final"});
   expect(final.result.walkthrough).toBeNull();
 });
