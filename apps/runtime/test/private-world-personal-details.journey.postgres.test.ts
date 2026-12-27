@@ -116,6 +116,10 @@ journey("confirms a detail once among invited players", async (town) => {
   expect(await receipt()).toBe("");
   expect((await send(answer.confirmation)).status).toBe(200);
   expect(await receipt()).toBe("committed");
+  expect(
+    await town.sql(`SELECT payload->>'text' FROM clockgrove.events
+    WHERE command_id='friends-say' AND event_type='VisitorSpeech'`),
+  ).toBe(phone);
 });
 
 journey("refuses passwords and government IDs even among friends", async (town) => {
@@ -149,6 +153,8 @@ journey("keeps strangers from receiving personal details", async (town) => {
 journey(
   "keeps a town open even without shared guests",
   async (town) => {
+    await town.sql(`UPDATE clockgrove.world_memberships SET grants = grants || ARRAY['runtime:world-observe']
+      WHERE principal_id = 'principal-runtime'`);
     const answer = await say(town, town.scope, phone);
     expect(answer).toMatchObject({
       status: 422,
