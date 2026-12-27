@@ -13,7 +13,6 @@ import {
   madeAmountId,
   physicalFields,
   replayPhysicalDamage,
-  type VisitorIdentity,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
@@ -52,7 +51,7 @@ import {
   withDamage,
 } from "./damage-matter.js";
 import { withFastenings } from "./fastenings.js";
-import { type HarmChange, type HarmIncident, replayHarm, settleHarm } from "./harm.js";
+import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
@@ -66,10 +65,10 @@ import {
 } from "./possessions.js";
 import { visitorInView, visitorTargetDenial } from "./reach.js";
 import type { BreakLoss } from "./restore.js";
-import { type BodyLimits, bodyLimits } from "./witnesses.js";
+import { type BodyLimits, bodyLimits, residentUses } from "./witnesses.js";
 
 type DamageVisitor = Visitor & {
-  readonly contact?: { readonly actor: VisitorIdentity; readonly criticalHealth: number };
+  readonly contact?: { readonly actor: HarmTarget; readonly criticalHealth: number };
 };
 export type DamageAct =
   | { readonly kind: "strike"; readonly toolId: ObjectId; readonly targetId: WorldPersonaId }
@@ -125,10 +124,7 @@ export interface DamageEffects<P extends WorldPersonaId | undefined = WorldPerso
 }
 
 export function replayDamage(before: WorldState, state: WorldState, effects: DamageEffects) {
-  const after = replayPhysicalDamage(before, state, effects);
-  return effects.harm
-    ? replayHarm(after, effects.harm.changes, effects.harm.criticalHealth)
-    : after;
+  return replayPhysicalDamage(before, state, effects);
 }
 
 /** Decide a single visitor event against the locked world. */
@@ -469,7 +465,9 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         if (
           action.targetId === personaId ||
           targets?.length !== 1 ||
-          !visitorBodySenses(policy).includes("sight") ||
+          ("objectId" in actor
+            ? !residentUses(policy, get(actor.objectId)!, "sight")
+            : !visitorBodySenses(policy).includes("sight")) ||
           screenedByCover(state, spaceId, targets[0]!.coverId) ||
           visitorDark(policy, spaceId, state, visitor.senses)
         )

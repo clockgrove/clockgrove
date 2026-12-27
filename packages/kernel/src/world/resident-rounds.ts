@@ -7,10 +7,11 @@ import {
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { createDeterministicIdSource } from "../deterministic-id.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
 import { actingAs, busyWith, promisedDenial } from "../visitor/characters.js";
-import { moveWithDamage } from "../visitor/damage.js";
+import { type DamageEffects, decideDamage, moveWithDamage } from "../visitor/damage.js";
 import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
 import { emptyVisitorSenses } from "../visitor/knowledge.js";
@@ -21,10 +22,11 @@ import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
 import { visitorInventory } from "../visitor/possessions.js";
 import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
+import { handlingAudience, residentUses } from "../visitor/witnesses.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { sharedWorld } from "./ownership.js";
-import { characterWalk } from "./pursuit.js";
+import { characterWalk, screenedByCover } from "./pursuit.js";
 
 interface Due {
   actorId: ObjectId;
@@ -158,7 +160,12 @@ function attempt(
     return moves?.length ? { moves, actions: [] } : undefined;
   }
   const person = characterHolder(actorId);
+  const wellbeing = context.input.pack.pack.policy.wellbeing;
   const visitor = {
+    ...(map.playerNeeds?.harmSteps &&
+      wellbeing && {
+        contact: { actor: { objectId: actorId }, criticalHealth: wellbeing.criticalHealth },
+      }),
     personaId: self,
     asked: { by: self, body: bodyKind(actor) },
     together: [person],
@@ -171,20 +178,34 @@ function attempt(
   const policy = withOwners(map, context.input.pack.pack.policy.ownership, sharedWorld(state));
   const actions: Effect[] = [];
   let current = theirs;
-  function tryAct(action: MobilityAction) {
-    const cause = decodeOpaqueId(
-      "round-" + actorId + "-" + state.simulationTime + "-" + action.kind,
-      "EventId",
-    );
-    const { movement, damage } = moveWithDamage(policy, current, visitor, action, cause);
-    if (!movement.ok || (damage && !damage.ok)) return;
-    current = damage ?? movement;
-    if (!damage || (!damage.changes.length && damage.state.structure === state.structure))
-      return {};
-    const { changes, ...effects } = damage.effects;
+  const causeId = () =>
+    createDeterministicIdSource({
+      ...context.input.ids.seed,
+      eventIndex: Number(state.revision) + actions.length,
+    }).next("EventId");
+  function recorded({ changes, harm, ...effects }: DamageEffects) {
+    const perception = context.input.search?.perception;
+    const seen =
+      perception && harm?.changes.some((c) => "objectId" in c.target && c.spaceId === spaceId)
+        ? new Set(
+            handlingAudience(state, visitor.spaceId, policy, senses, perception, actorId).seen,
+          )
+        : undefined;
     return {
       damage: {
         ...effects,
+        ...(harm && {
+          harm: {
+            ...harm,
+            changes: harm.changes.map((change) =>
+              "objectId" in change.target &&
+              change.spaceId === spaceId &&
+              seen?.has(change.target.objectId)
+                ? { ...change, recognizedActor: true as const }
+                : change,
+            ),
+          },
+        }),
         changes: changes.map(({ objectId, made, pieces }) => ({
           objectId,
           ...(made && { made }),
@@ -193,12 +214,68 @@ function attempt(
       },
     };
   }
+  if (step.kind === "strike") {
+    if (!visitor.contact || tiredDenial(policy, state, person)) return;
+    if (
+      !residentUses(policy, actor, "sight") ||
+      visitorDark(policy, visitor.spaceId, state, senses)
+    )
+      return;
+    const toolId = step.objectId as ObjectId;
+    const targetId = step.targetId as ObjectId | undefined;
+    if (
+      targetId &&
+      (!isCharacter(state.entities.find((e) => e.objectId === targetId)) || targetId === actorId)
+    )
+      return;
+    const player =
+      !targetId &&
+      state.visitors?.find(
+        (b) =>
+          b.spaceId === spaceId && !b.needs?.diedBy && !screenedByCover(state, spaceId, b.coverId),
+      );
+    const action = targetId
+      ? { kind: "hit" as const, toolId, targetId }
+      : player
+        ? { kind: "strike" as const, toolId, targetId: player.personaId }
+        : undefined;
+    if (!action) return;
+    const hit = decideDamage(policy, current, visitor, action, causeId());
+    return {
+      moves: [],
+      actions,
+      contact: hit.ok ? recorded(hit.effects) : { refusal: hit.reason },
+    };
+  }
+  let refusal: string | undefined;
+  const missed = () => (refusal ? { moves: [], actions: [], contact: { refusal } } : undefined);
+  function tryAct(action: MobilityAction) {
+    const cause = visitor.contact
+      ? causeId()
+      : decodeOpaqueId(
+          "round-" + actorId + "-" + state.simulationTime + "-" + action.kind,
+          "EventId",
+        );
+    const { movement, damage } = moveWithDamage(policy, current, visitor, action, cause);
+    if (damage && !damage.ok) {
+      if (visitor.contact && damage.code === "no-harm") refusal = damage.reason;
+      return;
+    }
+    if (!movement.ok) return;
+    current = damage ?? movement;
+    if (
+      !damage ||
+      (!damage.effects.harm && !damage.changes.length && damage.state.structure === state.structure)
+    )
+      return {};
+    return recorded(damage.effects);
+  }
   const objectId = step.objectId as ObjectId;
   const payload = { actorId, spaceId, objectId };
   if (step.kind === "drop" || step.kind === "swap") {
     const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;
     const dropped = tryAct({ kind: "drop", objectId: leave });
-    if (!dropped) return;
+    if (!dropped) return missed();
     actions.push({
       type: "resident.dropped",
       payload: { ...payload, objectId: leave, ...dropped },
@@ -224,7 +301,7 @@ function attempt(
   if (step.kind === "take" || step.kind === "swap") {
     if (visitorDark(policy, spaceId, state, senses) || tiredDenial(policy, state, person)) return;
     const taken = tryAct({ kind: "pickup", objectId });
-    if (!taken) return;
+    if (!taken) return missed();
     actions.push(
       { type: "resident.took", payload: { ...payload, ...taken } },
       ...workDone(policy, state, person),
@@ -267,6 +344,7 @@ export function roundStep(
     type: "resident.stepped",
     payload: {
       actorId,
+      ...(result && "contact" in result && result.contact),
       index: next % round.steps.length,
       ...(round.repeat &&
         (due.completedLap || next === round.steps.length) && { completedLap: true as const }),

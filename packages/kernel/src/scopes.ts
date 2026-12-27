@@ -116,11 +116,13 @@ function roundThings(input: WorldKernelInput, through: unknown) {
       ...round.steps.flatMap((step) =>
         step.kind === "go"
           ? []
-          : step.kind === "give"
-            ? [step.objectId, step.recipientId]
-            : step.kind === "swap"
-              ? [step.objectId, step.leaveId]
-              : [step.objectId],
+          : step.kind === "strike" && step.targetId
+            ? [step.objectId, step.targetId]
+            : step.kind === "give"
+              ? [step.objectId, step.recipientId]
+              : step.kind === "swap"
+                ? [step.objectId, step.leaveId]
+                : [step.objectId],
       ),
     ];
   });
@@ -582,7 +584,12 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
     ...(policy.utility?.wants ?? []),
   ])
     if (typeof placeId === "string") referenced.push(placeId);
-  if (input.search?.map.residentRounds?.length) seeds = { ...seeds, flames: true };
+  if (input.search?.map.residentRounds?.length)
+    seeds = {
+      ...seeds,
+      flames: true,
+      ...(input.search.map.playerNeeds?.harmSteps && { allVisitors: true }),
+    };
   // While time passes, declared processes fall due and a family may need its refuge.
   for (const { command } of policy.processes ?? [])
     if (command.type === "amount.settle") {

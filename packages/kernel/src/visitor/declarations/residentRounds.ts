@@ -6,6 +6,7 @@ export interface ResidentRound {
   readonly steps: readonly (
     | { readonly kind: "go"; readonly exit: string }
     | { readonly kind: "take" | "drop"; readonly objectId: string }
+    | { readonly kind: "strike"; readonly objectId: string; readonly targetId?: string }
     | { readonly kind: "give"; readonly objectId: string; readonly recipientId: string }
     | { readonly kind: "swap"; readonly objectId: string; readonly leaveId: string }
   )[];
