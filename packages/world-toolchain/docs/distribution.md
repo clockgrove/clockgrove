@@ -58,9 +58,23 @@ including rooms where play can continue forever. Equivalent positions count once
 cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
 state, including the age of each needs update. With several players, the overlap window and each player’s busy time must also match relative to the play clock. Only known time-independent rules and state can merge. Water, processes,
 environment, elapsed conditions and unfamiliar state or rules keep histories distinct.
-`--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
+The search keeps full worlds on the pending frontier and compact keys for visited positions.
+`--max-positions` defaults to 1000 to bound that frontier. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
 At the position limit the refusal lists clock dependencies or identifies characters whose state or pending work differed on otherwise matching visits.
+
+Read `result.routes.goals` for each declared score point and winning ending within the listed acts.
+Each has a shortest `walkthrough` and `attainable` (true, false, or null for an unseen goal at cutoff).
+Start at position zero after seating. Follow `routes.edges` from `from` to `to`, including alternate
+paths and loops, until an edge index appears in the goal's `targets`. A goal with `start` already
+holds at seating. Each edge gives the player's step, starting space, elapsed `durationMs` and
+point awards, including those on the final act. `routes.blocked` records refused exits and why.
+
+On completion, `routes.closed` names goals that an edge puts out of reach without earning them.
+Once any player earns a point, later acts cannot close that point goal.
+`result.traps` identifies every edge from which all wins are lost for the rest of the game,
+with the ending or the reason play is stranded. Both lists use zero-based edge indices.
+A partial search omits both lists because unexplored paths could still recover.
 
 Save the winning steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
