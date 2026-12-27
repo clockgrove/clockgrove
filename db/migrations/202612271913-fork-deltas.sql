@@ -21,11 +21,30 @@ CREATE OR REPLACE FUNCTION clockgrove.keep_fork_row() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   IF clockgrove.taking_back() THEN RETURN NULL; END IF;
-  INSERT INTO clockgrove.fork_row_changes(tenant_id,timeline_id,partition_id,collection,row_key,was)
-    SELECT tenant_id,timeline_id,partition_id,collection,row_key,
-           CASE WHEN TG_OP <> 'INSERT' THEN r.value END
-      FROM changed r JOIN clockgrove.timelines l USING (tenant_id,timeline_id)
-     WHERE l.kind='live' AND (TG_OP <> 'DELETE' OR NOT clockgrove.expiring_worlds(r.tenant_id));
+  IF TG_TABLE_NAME='partition_schedules' THEN
+    -- Only pending occurrences enter a cut. A completed occurrence becoming pending
+    -- again needs an absence marker, but retiring a completed one changes nothing.
+    INSERT INTO clockgrove.fork_row_changes(tenant_id,timeline_id,partition_id,collection,row_key,was,store)
+      SELECT tenant_id,timeline_id,'','',jsonb_build_array(r.partition_id,r.schedule_id,r.idempotency_key)::text,
+        CASE WHEN TG_OP <> 'INSERT' AND r.status='pending' THEN jsonb_build_object(
+          'partition_id',r.partition_id, 'schedule_id',r.schedule_id,
+          'idempotency_key',r.idempotency_key, 'owner_partition_id',r.owner_partition_id,
+          'due_at',r.due_at, 'priority',r.priority,
+          'tie_break_key',r.tie_break_key, 'kind',r.kind,
+          'payload_version',r.payload_version, 'catch_up_class',r.catch_up_class,
+          'supersedes',r.supersedes, 'item',r.item,
+          'item_hash',r.item_hash, 'status',r.status,
+          'scheduled_by_command_id',r.scheduled_by_command_id) END, TG_TABLE_NAME
+        FROM changed r JOIN clockgrove.timelines l USING (tenant_id,timeline_id)
+       WHERE l.kind='live' AND (TG_OP='UPDATE' OR r.status='pending')
+         AND (TG_OP <> 'DELETE' OR NOT clockgrove.expiring_worlds(r.tenant_id));
+  ELSE
+    INSERT INTO clockgrove.fork_row_changes(tenant_id,timeline_id,partition_id,collection,row_key,was)
+      SELECT tenant_id,timeline_id,partition_id,collection,row_key,
+             CASE WHEN TG_OP <> 'INSERT' THEN r.value END
+        FROM changed r JOIN clockgrove.timelines l USING (tenant_id,timeline_id)
+       WHERE l.kind='live' AND (TG_OP <> 'DELETE' OR NOT clockgrove.expiring_worlds(r.tenant_id));
+  END IF;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.keep_fork_row() FROM PUBLIC;
@@ -34,6 +53,13 @@ CREATE TRIGGER keep_fork_row_insert AFTER INSERT ON clockgrove.partition_state_r
 CREATE TRIGGER keep_fork_row_update AFTER UPDATE ON clockgrove.partition_state_rows
   REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_row_delete AFTER DELETE ON clockgrove.partition_state_rows
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+
+CREATE TRIGGER keep_fork_schedule_insert AFTER INSERT ON clockgrove.partition_schedules
+  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+CREATE TRIGGER keep_fork_schedule_update AFTER UPDATE ON clockgrove.partition_schedules
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+CREATE TRIGGER keep_fork_schedule_delete AFTER DELETE ON clockgrove.partition_schedules
   REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
 
 -- Keep only fields read by the cut. In particular never retain cognitive event payloads,
@@ -73,19 +99,6 @@ BEGIN
         prior := jsonb_build_object(
           'partition_id',r.partition_id, 'document_version',r.document_version,
           'document',r.document, 'cognition_hash',r.cognition_hash);
-      END IF;
-    WHEN 'partition_schedules' THEN
-      identity_key := jsonb_build_array(r.partition_id,r.schedule_id,r.idempotency_key)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'partition_id',r.partition_id, 'schedule_id',r.schedule_id,
-          'idempotency_key',r.idempotency_key, 'owner_partition_id',r.owner_partition_id,
-          'due_at',r.due_at, 'priority',r.priority,
-          'tie_break_key',r.tie_break_key, 'kind',r.kind,
-          'payload_version',r.payload_version, 'catch_up_class',r.catch_up_class,
-          'supersedes',r.supersedes, 'item',r.item,
-          'item_hash',r.item_hash, 'status',r.status,
-          'scheduled_by_command_id',r.scheduled_by_command_id);
       END IF;
     WHEN 'rule_pass_cursors' THEN
       identity_key := jsonb_build_array(r.partition_id)::text;
@@ -151,8 +164,6 @@ CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.ti
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OF revision, covered_head_sequence, simulation_time, document_version, document, document_hash, state_hash, continuation, clock_policy, fork_clock_policy OR DELETE ON clockgrove.partition_states
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.partition_cognition
-  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
-CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.partition_schedules
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_pass_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
