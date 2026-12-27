@@ -10,6 +10,7 @@ import {
   bracesAfter,
   canBraceAt,
   createWorldState,
+  eventRefersTo,
   findEntity,
   fitPart,
   goneTo,
@@ -54,7 +55,7 @@ import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
 import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
-import { VISITOR_TRANSITION } from "./events.js";
+import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
 
 export interface VisitorHoldings {
@@ -482,15 +483,23 @@ export function moveThing(
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
-  const seenBy = recallWitnesses(act.policy, act.current, act, action);
+  const payload = { ...moved.payload, ...acts };
+  const mayStart = act.policy.games?.some(
+    ({ players, space, start }) =>
+      players.max > 1 &&
+      (space === undefined || space === act.spaceId) &&
+      start.on === "event" &&
+      start.type === VISITOR_MOBILITY &&
+      (!start.thing || eventRefersTo(start.type, payload, start.thing)),
+  );
+  const seenBy = recallWitnesses(act.policy, act.current, act, action, mayStart);
   const gone = moved.payload.damage && settlingGone(act, moved.next);
   const movement = {
     ...moved,
     ...(gone && { next: gone.changed }),
     payload: {
-      ...moved.payload,
+      ...payload,
       ...(seenBy && { recallWitnesses: seenBy }),
-      ...acts,
       ...(placed && hold),
     },
   };

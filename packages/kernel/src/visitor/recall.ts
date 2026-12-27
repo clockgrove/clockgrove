@@ -33,6 +33,7 @@ export function recallWitnesses(
   current: MobilityState,
   who: Observer,
   action: Exclude<MobilityAction, { kind: "crossSpace" }>,
+  mayStartSharedGame = false,
 ) {
   const { objectId } = action;
   const { state } = current;
@@ -43,7 +44,7 @@ export function recallWitnesses(
   )
     return;
   const games = sharedGamesOf(policy, state, who);
-  if (!games.length) return;
+  if (!games.length && !mayStartSharedGame) return;
   const thing = findEntity(state.entities, objectId);
   if (!thing) return;
   const item = policy.entities.find((item) => item.id === objectId);
@@ -55,7 +56,13 @@ export function recallWitnesses(
       : undefined;
   const seen = new Set<string>();
   for (const body of visitors.all()) {
-    if (!games.some((g) => g.players.some((p) => samePerson(body, p)))) continue;
+    // Event starts seat players after movement. Keep local evidence now and
+    // let recallChoices check the actual seats before permitting a return.
+    if (
+      !(mayStartSharedGame && body.spaceId === who.spaceId) &&
+      !games.some((g) => g.players.some((p) => samePerson(body, p)))
+    )
+      continue;
     const key = visitorKey(body);
     if (
       thing.carriage?.witnesses?.includes(key) ||
