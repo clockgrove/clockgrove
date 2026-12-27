@@ -582,6 +582,12 @@ export type WorldCommandValue =
       eventCount: number;
       stateHash: string;
       visitorSpaceId?: SpaceId;
+      readonly undone?: {
+        readonly acts: number;
+        readonly players: readonly string[];
+        readonly kept: readonly string[];
+        readonly spaceId?: SpaceId;
+      };
       refereeTargetId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;

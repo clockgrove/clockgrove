@@ -882,7 +882,8 @@ it("takes a private world back from the place a player walked to, with who came 
     });
     expect(await standing()).toBe(`${room(2)} ${room(2)}`);
     expect((await where())[coin(2)]).toBe(room(2));
-    const returned = (back as { undone: { spaceId: string } }).undone.spaceId;
+    const returned = back.status === "committed" && back.undone?.spaceId;
+    if (!returned) throw new Error("missing room after undo");
     await done(
       live.submit(
         returned,

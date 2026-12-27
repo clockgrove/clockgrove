@@ -23,7 +23,8 @@ interface Answer {
   readonly aggregate?: unknown;
   readonly acts?: number;
   readonly players?: readonly string[];
-  readonly facts?: Readonly<Record<string, readonly unknown[]>>;
+  readonly facts?: readonly unknown[];
+  readonly elsewhere?: Readonly<Record<string, readonly unknown[]>>;
   readonly engine?: EngineKept;
   readonly wallTime?: string;
 }
@@ -38,12 +39,13 @@ export async function takeBack(
   scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId" | "partitionId">,
   action: NonNullable<ReturnType<typeof undoActionOf>>,
   { closures = [], ...before }: Pick<Undone, "revision" | "clock" | "places" | "closures">,
+  memberRoom?: string,
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
   const closedElsewhere = async () =>
     before.places.length > 0 ? await subjectsClosedElsewhere(client, scope) : [];
   const closed = [...closures, ...(await closedElsewhere())];
   const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
-    JSON.stringify(action),
+    JSON.stringify({ ...action, memberRoom }),
     clockRunsOnItsOwn(before.clock),
   ]);
   const { answer } = rows[0] as { readonly answer: Answer };
@@ -74,8 +76,10 @@ export async function takeBack(
       const node = games[id];
       return {
         ...left,
-        facts: facts[id] ?? [],
-        ...(node && { restoredGames: decodeCanonicalNode(node as CanonicalNode) as GamesState }),
+        facts: answer.elsewhere?.[id] ?? [],
+        ...(node != null && {
+          restoredGames: decodeCanonicalNode(node as CanonicalNode) as GamesState,
+        }),
       };
     });
     reached = BigInt(text(row, "reached"));
@@ -88,7 +92,7 @@ export async function takeBack(
     acts,
     players,
     places,
-    facts: facts[scope.partitionId] ?? [],
+    facts,
     engine,
     wallTime: BigInt(wallTime),
     closures: lost,

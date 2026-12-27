@@ -74,6 +74,7 @@ import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
@@ -739,7 +740,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           undo &&
           left &&
           asker &&
-          (await takeBack(this.client, place, undo, { ...left, places: others, ...asker }));
+          (await takeBack(
+            this.client,
+            place,
+            undo,
+            { ...left, places: others, ...asker },
+            request.authorizedSpaceId,
+          ));
         const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
@@ -945,7 +952,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             };
           }
           const taken = back?.takenBack;
-          let returned;
+          let returned: SpaceId | undefined;
           if (caller && taken && "acts" in taken && taken.places.length) {
             const { at, last } = await readPlayersElsewhere(this.client, place, caller.principalId);
             if (at && last) {

@@ -844,7 +844,10 @@ CREATE FUNCTION clockgrove.undo_persona(t text, w text, tl text, room text, play
 RETURNS text LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   SELECT coalesce((SELECT m.persona_id FROM clockgrove.world_memberships m
     WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id) = (t, w, tl, room, player)
-      AND clockgrove.membership_in_force(m)), fallback)
+      AND clockgrove.membership_in_force(m)
+      AND EXISTS (SELECT FROM clockgrove.world_memberships caller
+        WHERE (caller.tenant_id, caller.world_id, caller.timeline_id, caller.space_id, caller.principal_id)
+          = (t, w, tl, room, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(caller))), fallback)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_persona(text,text,text,text,text,text) FROM PUBLIC;
 
@@ -872,7 +875,7 @@ DECLARE
   setting text;
   matching text;
   facts jsonb := '{}';
-  room text := opened #>> '{route,spaceId}';
+  room text := coalesce(p_action ->> 'memberRoom', opened #>> '{route,spaceId}');
   -- What each changed row held at the point. No temporary table: a caller could have made one of its name, whose
   -- triggers would run as the schema's owner.
   firsts clockgrove.undo_images[];
@@ -1056,7 +1059,8 @@ BEGIN
 
   SELECT * INTO STRICT state FROM clockgrove.partition_states s WHERE (s.tenant_id, s.timeline_id, s.partition_id) = (t, tl, part);
   PERFORM set_config('app.journal_command', jsonb_set(opened, '{basisRevision}', to_jsonb(state.revision::text))::text, true);
-  RETURN taken || jsonb_build_object('facts', facts, 'engine', clockgrove.spent_since(t, line.world_id, tl, point.acted_at),
+  RETURN taken || jsonb_build_object('facts', coalesce(facts -> part, '[]'), 'elsewhere', facts - part,
+    'engine', clockgrove.spent_since(t, line.world_id, tl, point.acted_at),
     'wallTime', floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint::text, 'aggregate', jsonb_build_object(
     'revision', state.revision::text, 'coveredHeadSequence', state.covered_head_sequence::text,
     'simulationTime', state.simulation_time::text, 'documentVersion', state.document_version, 'document', state.document,
