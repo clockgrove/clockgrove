@@ -11,6 +11,7 @@ import { settling } from "../act.js";
 import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
+import { isLightSeen, perceiveLight } from "../lights.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -81,9 +82,10 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   facts: {
     // Rule replay is given the position alone of what a visitor found: no rule may know it.
     [VISITOR_SENSE]: (state, event) =>
-      event.payload === undefined ? state : senseFacts(state, event),
+      event.payload === undefined || isLightSeen(event) ? state : senseFacts(state, event),
   },
   recover(event) {
+    if (isLightSeen(event)) return perceiveLight(event);
     const hearing = residentHearing(event);
     if (!hearing) return;
     const { observers, spaceId, remote, standingSound } = hearing;

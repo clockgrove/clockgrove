@@ -1,4 +1,4 @@
-import { gameFactOf, type TestedAct } from "@clockgrove/domain";
+import { gameFactOf } from "@clockgrove/domain";
 import {
   decideTry,
   examiningWitnesses,
@@ -8,15 +8,9 @@ import {
   visitorDark,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../act.js";
-import {
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_SENSE,
-  VISITOR_SPEECH,
-  VISITOR_TRANSITION,
-  VISITOR_USE,
-} from "../events.js";
-import type { JudgedAct, VisitorFamily } from "../family.js";
+import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE } from "../events.js";
+import type { VisitorFamily } from "../family.js";
+import { doneBy, missingPiece } from "../needs.js";
 import { holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { notYours, takesFromAnother } from "../skill.js";
@@ -37,25 +31,6 @@ const TRIED: ReadonlySet<unknown> = new Set([
   VISITOR_SENSE,
   VISITOR_USE,
 ]);
-
-/** The act as a pack's tests name one, by the world's own ids. */
-function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefined {
-  const facts = payload as Readonly<Record<string, string>> | null;
-  const did = record.settlement?.action;
-  // Whoever goes with what they bear with others is recorded by that alone.
-  if (type === VISITOR_TRANSITION && did?.kind === "move")
-    return { kind: "moved", spaceId: did.transition.spaceId };
-  if (type === VISITOR_USE) return { kind: "use", use: facts!.use!, targetId: facts!.targetId! };
-  // To listen or touch is recorded as the gesture others see; no other act tried is speech.
-  if (type === VISITOR_SENSE || type === VISITOR_SPEECH)
-    return { kind: "sensed", sense: record.settlement!.action.kind };
-  const moved = record.movement?.payload.action;
-  if (moved?.kind === "pickup" || moved?.kind === "drop")
-    return { kind: moved.kind, objectId: moved.objectId };
-  if (moved?.kind === "placeInContainer")
-    return { kind: "put", objectId: moved.objectId, containerId: moved.containerId };
-  return undefined;
-}
 
 /** Intercept the resolved act, so words, aliases and direct commands use the same matching rule. */
 export function plainTry(
@@ -88,6 +63,8 @@ export function plainTry(
           );
           if (!decision.ok) continue;
           if (takesFromAnother(act, judged)) return notYours();
+          const denial = missingPiece(act, { kind: "skill", ...decision.fact });
+          if (denial) return denial;
           const append = act.append(type, payload, record);
           if (append.outcome !== "committed") return append;
           const fact = { ...decision.fact, source: "fair-default" as const };
@@ -185,6 +162,8 @@ export const tryingFamily: VisitorFamily<"trying"> = {
         ? decision.refused
         : { ...refused(decision), visitorDenial: "policy-denied" };
     const { fact, words } = decision;
+    const denial = missingPiece(act, { kind: "skill", ...fact });
+    if (denial) return denial;
     // A miss has no physical deed. Only the gesture, at the starting place, can be seen.
     const spaceId = locked.visitorAnchor ?? act.spaceId;
     const miss = !fact.happens && {

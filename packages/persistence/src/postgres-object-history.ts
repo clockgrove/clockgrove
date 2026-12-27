@@ -15,6 +15,7 @@ import {
   decodeOpaqueId,
   type EventId,
   type TimelineId,
+  type WorldId,
 } from "@clockgrove/contracts";
 import { PostgreSqlJournalRangeSource } from "./postgres-journal-range.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -71,6 +72,9 @@ function historySegments(
     ? [inherited]
     : [inherited, { ...own, from: cut.coveredPartitionSequence + 1n }];
 }
+
+/** The inspector bounds both directions by the same number of journal positions. */
+export const JOURNAL_WINDOW = 100;
 
 /** Bounded public windows; privacy-hidden sequence gaps are not fabricated missing events. */
 export class PostgreSqlObjectHistoryReader {
@@ -154,10 +158,54 @@ export class PostgreSqlObjectHistoryReader {
     );
   }
 
+  /** Capture all heads in one statement so a crossing cannot enter the cut without its cause. */
+  async worldHeads(
+    authorization: RuntimeAuthorizationContext,
+    scope: Pick<PartitionScope, "tenantId" | "timelineId"> & { worldId: WorldId },
+  ) {
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT space_id, partition_id, head_sequence::text FROM clockgrove.timeline_partitions
+         JOIN clockgrove.partition_states USING (tenant_id, world_id, timeline_id, partition_id, space_id)
+         WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 ORDER BY partition_id`,
+        [scope.tenantId, scope.worldId, scope.timelineId],
+      );
+      return rows.map((value) => {
+        const row = value as { space_id: string; partition_id: string; head_sequence: string };
+        return {
+          spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+          partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
+          head: BigInt(row.head_sequence),
+        };
+      });
+    });
+  }
+
+  /** Distinguish an unread cause from a hidden or already consumed one under this place's ceiling. */
+  async laterCauses(
+    authorization: RuntimeAuthorizationContext,
+    scope: PartitionScope,
+    after: bigint,
+    head: bigint,
+    ids: readonly string[],
+  ) {
+    if (after >= head || ids.length === 0) return [];
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT event_id FROM clockgrove.journal_events
+         WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
+           AND partition_sequence > $4 AND partition_sequence <= $5 AND event_id = ANY($6::text[])`,
+        [scope.tenantId, scope.timelineId, scope.partitionId, String(after), String(head), ids],
+      );
+      return rows.map((row) => decodeOpaqueId((row as { event_id: string }).event_id, "EventId"));
+    });
+  }
+
   async read(
     authorization: RuntimeAuthorizationContext,
     scope: PartitionScope,
     beforeSequence: bigint,
+    afterSequence = 0n,
   ): Promise<{
     events: readonly StoredEvent[];
     /** The events an undo took back, on the timeline that each was read from. */
@@ -165,10 +213,10 @@ export class PostgreSqlObjectHistoryReader {
     beforeSequence: bigint | null;
   }> {
     // Implementation work bound, not a lifetime retention policy: continue through older windows.
-    const windowSize = 100n;
+    const windowSize = BigInt(JOURNAL_WINDOW);
     const to = beforeSequence - 1n;
-    if (to < 1n) return { events: [], takenBack: new Set(), beforeSequence: null };
-    const from = to >= windowSize ? to - windowSize + 1n : 1n;
+    if (to <= afterSequence) return { events: [], takenBack: new Set(), beforeSequence: null };
+    const from = to - afterSequence >= windowSize ? to - windowSize + 1n : afterSequence + 1n;
     const events: StoredEvent[] = [];
     const takenBack = new Set<StoredEvent>();
     for (const segment of historySegments(authorization, scope, from, to, this.cut)) {

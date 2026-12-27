@@ -43,6 +43,12 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
   points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
   The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
+- `needs` lists up to 32 requirements on acts in a begun game. For example,
+  `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`
+  requires the player to hold the key in their own [hand](holdings.md) from this game or the world.
+  Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
+  even one where the act does not happen. A plain act claims no result. The first missing piece
+  refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 

@@ -90,11 +90,10 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 
 ## Every store of a world
 
-`apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
-world must be added to one.
+`apps/runtime/test/undo-stores.postgres.test.ts` checks that these lists cover every world table.
 
-One that goes back is added to `undo_stores()` after the tables its rows refer to, gets the three
-`undo_` triggers, and `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
+A restored table follows its dependencies in `undo_stores()` and gets the three
+`undo_` triggers. `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
 on it. All are in `db/schema/30_undo.sql` or beside the table.
 
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
@@ -144,11 +143,12 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
+**Stays: done outside the world.** Model calls, reports and costs include `model_calls`,
+`feature_model_calls`, `living_reports`, `living_report_words`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Client reports of calls already made (`living_reports`) and their optional words
-(`living_report_words`) also stay.
+`pilot_world_budgets`. Undo keeps [client reports](runs.md#living-client-reports) of calls already made
+(`living_reports`) and their optional words (`living_report_words`).
 
 [News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
@@ -167,7 +167,8 @@ town's moderators may be reading it. An ending taken back takes no new writing. 
 ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
 and writing again never crowds out what others left.
 
-**Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
+**Stays: people and operators.** Client reports and their protected text stay in `living_reports` and
+`living_report_words`. `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
 `moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,
 `moderation_case_keys`, `moderation_case_widenings`, `moderation_eval_labels`,
 `moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
