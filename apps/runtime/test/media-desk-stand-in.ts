@@ -41,6 +41,7 @@ export async function standInDesk(words: () => string) {
     transcript: [] as { name?: string; words?: string; start: number; end: number }[],
     plays: [] as { body: unknown; status: number }[],
     stallRadio: false,
+    art: undefined as string | undefined,
     radio: undefined as string | undefined,
     down: false,
     /** What happens elsewhere while the desk is asked to erase. */
@@ -91,6 +92,17 @@ export async function standInDesk(words: () => string) {
           "content-length": file.bytes.length,
         });
         return response.end(file.bytes);
+      }
+      if ((request.url === "/paintings" || request.url === "/why-strips") && state.art) {
+        const sent = await fetch(state.art + request.url, {
+          method: "POST",
+          headers: {
+            authorization: request.headers.authorization ?? "",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(await json(request)),
+        });
+        return answer(sent.status, (await sent.json()) as object);
       }
       if (request.url === "/radio" && state.radio) {
         if (state.stallRadio) return;
