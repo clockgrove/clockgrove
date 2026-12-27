@@ -74,6 +74,7 @@ export interface LivingInputs {
     day?: number;
     gameId?: string;
     thing?: string;
+    damage?: boolean;
     before?: string;
   };
   play_hint: Player & { level?: "nudge" | "pointer" | "answer"; gameId?: string; backTo?: string };
@@ -291,6 +292,8 @@ export const livingAnswers = {
     ...state,
     events: maybe(list(explainedEvent)),
     entries: maybe(list(record)),
+    changes: maybe(list(record)),
+    shows: maybe(string),
     score: maybe(nullable(score)),
   }),
   play_hint(value: unknown, path: string) {

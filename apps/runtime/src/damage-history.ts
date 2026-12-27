@@ -16,12 +16,12 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  type CarryingMap,
   type DamageEffects,
   identifiableItem,
   type RestoreEffect,
   sensesOf,
   substance,
-  type VisitorMap,
   visitorDark,
   visitorInView,
   visitorsOf,
@@ -39,7 +39,7 @@ interface Step {
   kernelEvent: WorldEvent | undefined;
 }
 
-function condition(state: WorldState, id: string, map: VisitorMap) {
+function condition(state: WorldState, id: string, map: CarryingMap) {
   const entity = state.entities.find((e) => e.objectId === id);
   if (!entity) return;
   const heat = state.elements?.things[id];
@@ -53,7 +53,7 @@ function condition(state: WorldState, id: string, map: VisitorMap) {
 
 /** The initiating event owns the changes. Subsequent anonymous sight/sound notices
  * are not additional blows. Never copy a whole effect (injuries, holdings or claims). */
-function changes({ event, before, state, kernelEvent }: Step, map: VisitorMap): Change[] {
+function changes({ event, before, state, kernelEvent }: Step, map: CarryingMap): Change[] {
   const result: Change[] = [];
   const payload = event.payload as {
     damage?: readonly unknown[];
@@ -188,7 +188,7 @@ export class DamageHistory {
   private readonly missed = new Set<string>();
   private readonly claimed = new Set<string>();
   constructor(
-    private readonly map: VisitorMap,
+    private readonly map: CarryingMap,
     private readonly reader: VisitorIdentity,
     private readonly starter: boolean,
     head: WorldState,
@@ -279,6 +279,10 @@ export class DamageHistory {
         loose = list(spilled);
       const shownTool = tool && (acted ? tool : named(tool));
       const material = used && (acted ? used : named(used));
+      const shownTarget = acted ? target : target && prior(target);
+      const product = made && next(made),
+        support = after && named(after),
+        landing = on && named(on);
       const seen: Change | undefined =
         acted || was || now
           ? {
@@ -289,16 +293,16 @@ export class DamageHistory {
               ...((acted || was) && from && { from }),
               ...(direct &&
                 !step.kernelEvent && {
-                  cause,
-                  act,
-                  by,
-                  target: acted ? target : target && prior(target),
-                  tool: shownTool,
+                  ...(cause && { cause }),
+                  ...(act && { act }),
+                  ...(by && { by }),
+                  ...(shownTarget && { target: shownTarget }),
+                  ...(shownTool && { tool: shownTool }),
                 }),
               ...(material && { used: material }),
-              ...(made && next(made) && { made: next(made) }),
-              ...(after && named(after) && { after: named(after) }),
-              ...(on && named(on) && { on: named(on) }),
+              ...(product && { made: product }),
+              ...(support && { after: support }),
+              ...(landing && { on: landing }),
               ...(place && now && { place }),
               ...(parts?.length && { pieces: parts }),
               ...(loose?.length && { spilled: loose }),

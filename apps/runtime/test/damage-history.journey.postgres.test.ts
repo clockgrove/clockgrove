@@ -41,7 +41,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
           { subject, fact: "material", value: material },
         ]),
         { subject: "visitor", fact: "mends", value: ["wood"] },
-      ],
+      ].sort((a, b) => String(a.subject).localeCompare(String(b.subject))),
       elementClasses: [{ material: "paper", class: "tinder", status: "confirmed" }],
       behavior: { ownership: { schemaVersion: 1, belongings: [] } },
       policy: {
