@@ -89,17 +89,29 @@ it("fires the keeper's sight rule but not the pilot's in the next room", async (
   const acts = await buildActsWorldSource();
   source.manifest.rules = acts.manifest.rules;
   for (const { path } of acts.manifest.rules) source.resources[path] = acts.resources[path]!;
-  await writePack(
-    cwd,
-    await editVisitorPolicy(source, (policy) => ({ ...policy, livingOnly: true })),
-  );
-  const world = await playWorld(cwd);
-  if (!world.ok) throw Error(world.error.message);
-  const joined = await world.act(world.initial, 1, "visitor.join", {});
-  const taken = await world.act(joined.position!, 1, "visitor.mobility", {
-    action: { kind: "pickup", objectId: "beacon.hammer" },
-  });
+  async function lift(pickup: number) {
+    await writePack(
+      cwd,
+      await editVisitorPolicy(source, (policy) => ({
+        ...policy,
+        livingOnly: true,
+        actLengths: { pickup },
+      })),
+    );
+    const world = await playWorld(cwd);
+    if (!world.ok) throw Error(world.error.message);
+    const joined = await world.act(world.initial, 1, "visitor.join", {});
+    return world.act(joined.position!, 1, "visitor.mobility", {
+      action: { kind: "pickup", objectId: "beacon.hammer" },
+    });
+  }
+  // A brief pickup precedes the keeper's next scheduled work. Ten seconds
+  // also reaches an autonomous move forbidden by this fixture's mobility policy.
+  const taken = await lift(1);
   expect(taken.position?.rules?.cooldowns.map((c) => c.ruleId)).toEqual([
     "beacon.master-picked-up",
   ]);
+  expect(await lift(10000)).toMatchObject({
+    stopped: "world.advance refused: containment.mobility",
+  });
 });

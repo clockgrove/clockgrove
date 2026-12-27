@@ -189,8 +189,6 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       },
     });
     const awards: { gameId: string; points: string }[] = [];
-    // Resident trials run on the immutable snapshot. Install the resulting
-    // document as the next command's basis, just as the stored journal does.
     const rules = pack.rules.length
       ? playRules(
           pack.rules,
@@ -207,6 +205,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
           before.rules,
         )
       : undefined;
+    // Rule transitions and resident trials need the immutable pre-command state.
     const snapshot = !!rules || policy.games?.some((game) => game.turns?.characters);
     let live = new LivePartition(before.document);
     let clock = before.clock;
@@ -356,6 +355,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       runtime,
     );
     if (rules?.stopped) return { stopped: rules.stopped } as const;
+    if (rules && due.status === "refused") {
+      const last = due.commands.at(-1)?.value;
+      if (last?.status === "refused")
+        return {
+          stopped: "world.advance refused: " + (last.refusal.check ?? last.refusal.code),
+        } as const;
+    }
     if (due.status === "pending" || due.status === "refused")
       return { stopped: due.status } as const;
     return {
