@@ -18,7 +18,7 @@ import { type Call, serving } from "./wickerfold-world.js";
 import { truthOf, withClient } from "./world-fixture.js";
 
 const pilot = "beacon.pilot";
-const store = "beacon.store";
+const upper = "beacon.upper";
 const talk = async (call: Call, token: string, text: string) => {
   const { outcome } = (
     await call("play_act", { token, action: { kind: "talk", personId: pilot, text } })
@@ -44,12 +44,13 @@ it("keeps a refusal across places, restart and replay and only offers undo after
     {
       visitors: (policy) => {
         policy.sharedGuests = true;
-        for (const room of policy.spaces) if (room.id !== store) spaces.push(room.id);
+        policy.time = "play";
+        for (const room of policy.spaces) if (room.id !== upper) spaces.push(room.id);
       },
       behavior: ({ policy }) => {
         policy.places = [
           { placeId: "town", spaces: spaces.sort() },
-          { placeId: "store", spaces: [store] },
+          { placeId: "upper", spaces: [upper] },
         ];
         policy.stances = {
           schemaVersion: 1,
@@ -105,9 +106,9 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
       expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
       const moved = (
-        await call("play_act", { token: friend.token, action: { kind: "go", exit: "east" } })
+        await call("play_act", { token: friend.token, action: { kind: "go", exit: "north" } })
       ).value;
-      expect(moved.outcome).toMatchObject({ crossing: { spaceId: store } });
+      expect(moved.outcome).toMatchObject({ crossing: { spaceId: upper } });
       expect(moved.may?.undo).toBe(false);
       const away = { token: moved.token };
       expect((await call("play_undo", away)).value.outcome).toMatchObject({
