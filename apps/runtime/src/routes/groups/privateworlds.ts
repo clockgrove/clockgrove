@@ -25,7 +25,7 @@ export const privateworldsRoutes: RouteGroup<"privateworlds"> = {
       logs: "runtime_action_answered",
       right: {
         grant:
-          action === "start" || action === "enter"
+          action === "list" || action === "start" || action === "enter"
             ? "runtime:private-world-entry"
             : "runtime:world-command",
         access: "command",

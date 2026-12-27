@@ -114,6 +114,7 @@ export function installedVisitors(
       indexVisitorMap(policy);
       return {
         contentHash: installed.contentHash,
+        ...(installed.shopQuoteSalt && { shopQuoteSalt: installed.shopQuoteSalt }),
         policy,
         ...(facts && { facts }),
         spaceDefinitions: installedSpaces(installed),

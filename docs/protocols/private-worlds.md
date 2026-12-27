@@ -13,13 +13,14 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `start` and `enter` alone, `runtime:private-world-entry` suffices. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
+the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` suffices. For `list`, `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
-| `start` | `key`, `entry?`, `time?` | `world` (its scope), `as`, `entry`, `invitation` |
+| `list` | none | `worlds` with name, worldId, timelineId, spaceId, keeper and lastVisit |
+| `start` | `key`, `entry?`, `time?` | `world` (its scope), `worldName`, `as`, `entry`, `invitation` |
 | `start` | `operation`, `privateWorldId`, `confirmation?` | See below |
-| `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
+| `enter` | `invitation` or `privateWorldId` | `world`, `worldName`, `as`, `entry` |
 | `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
 | `remove` | `personId` | `removed` |
@@ -77,8 +78,11 @@ arrival still shows the original selection.
 Guests use `play_start`, `play_join`, `play_invite`, `play_remove` and `play_leave`
 ([guest play](mcp/guest-play.md)). The first two answer with a token bound to that world,
 and every `play_*` tool then plays there. The binding is only a hint: the world lets in only someone
-who has entered it. A pass to another app leads back to an open town, where `play_join` with the `worldId`
-goes in again. With private guests only, the pass leads directly back to the private world. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
+who has entered it. A pass carries the same guest into the token's world.
+`play_worlds` privately lists their active private worlds, latest visit first, including temporary
+step-outs. Leaving, removal and surrender take worlds off the list. Only companions a look reveals
+are named. Use `play_join` with the listed `worldName` to return. Each world's three words
+derive from its identity. A limit refusal also pairs each kept world's name with its ID for give-up. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 
 ## Who is there

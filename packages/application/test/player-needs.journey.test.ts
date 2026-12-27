@@ -31,23 +31,39 @@ const identity = (name: string) => ({
 const policy = {
   entrySpaceId: "zone",
   spaces: [{ id: "zone", name: "Room", description: "Room", exits: [] }],
-  entities: [],
+  entities: ["coat", "food", "water"].map((id) => ({ id, name: id, description: id })),
   playerNeeds: { clothing: ["coat"], diagnosis: "aid" },
   knowHow: [{ id: "aid", name: "First aid", opens: [] }],
   game: { harm: true },
 };
 
-function session(harm = true, offer = false) {
+function session(harm = true, offer = false, borrowed = false) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
   const behavior = offer
     ? { ...pack, policy: { ...pack.policy, trading: { schemaVersion: 1 } } }
-    : pack;
+    : borrowed
+      ? {
+          ...pack,
+          policy: {
+            ...pack.policy,
+            ownership: {
+              schemaVersion: 1,
+              belongings: [{ objectId: "water", owner: { kind: "persona", personaId: "sam" } }],
+            },
+          },
+        }
+      : pack;
   const goods = offer ? [coat, { ...coat, objectId: "hat" }] : [coat];
+  const supplies = ["food", "water"].map((kind) => ({
+    ...coat,
+    objectId: kind,
+    resource: { kind, quantity: 1 },
+  }));
   let start = createWorldState({
     ...state,
-    entities: [...state.entities, ...goods].sort((a, b) =>
+    entities: [...state.entities, ...goods, ...supplies].sort((a, b) =>
       a.objectId < b.objectId ? -1 : 1,
     ) as never,
   });
@@ -60,6 +76,8 @@ function session(harm = true, offer = false) {
       policy,
     );
   start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
+  for (const { objectId } of supplies)
+    start = recordHolder(start, objectId as never, { kind: "persona", personaId: "pat" as never });
   if (offer)
     start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   const initial = createWorldState({
@@ -173,6 +191,19 @@ function session(harm = true, offer = false) {
         },
       } as never,
       {
+        ...(type === "visitor.referee" && {
+          referee: {
+            alias: "judge",
+            words: {
+              alias: "words",
+              around: {
+                people: ["pat", "sam"].filter((id) => id !== name).map((id) => ({ id, name: id })),
+                residents: [],
+                passed: [],
+              },
+            },
+          },
+        }),
         dueWork: { pendingWork: async () => ({}) },
         behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
         ...(visiting && {
@@ -190,7 +221,10 @@ function session(harm = true, offer = false) {
               schedules: document.schedules,
               coveredHeadSequence: BigInt(journal.length),
               packContentHash: behavior.contentHash,
-              holdings: { possessions: [], presentPersonas: [] },
+              holdings: {
+                possessions: visitorsOf(document.state).held(),
+                presentPersonas: ["pat", "sam", "doc"].filter((id) => id !== name),
+              },
               visitorAnchor: body(name).spaceId,
               warningActHash: confirmCommandId && warnings.get(confirmCommandId),
             } as never);
@@ -218,11 +252,23 @@ function session(harm = true, offer = false) {
       );
       expect(replay.state).toEqual(document.state);
     } else expect(append.events).toEqual([]);
-    return { ...result, id, events: append.events };
+    return { ...result, id, events: append.events, delta: append.projectionDelta };
   }
+  const menu = (name: string) =>
+    run(name, { action: "What now?" }, undefined, "visitor.referee").then(
+      () => expect.unreachable("expected a choice of acts"),
+      ({ prepared }) =>
+        prepared.request.menu.acts
+          .filter(({ type }: { type: string }) => type === "visitor.care")
+          .map(({ says }: { says: string }) => says),
+    );
   return {
+    menu,
     run,
     body,
+    revision: () => document.state.revision,
+    stock: (id: string) =>
+      document.state.entities.find((e) => e.objectId === id)?.resource?.quantity,
     coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
     offers: () => document.state.trades?.map(({ tradeId }) => tradeId),
     advance: (targetTime: bigint) =>
@@ -242,6 +288,81 @@ it("reports needs at resident boundaries only to the player", async () => {
     fatal: false,
   });
   expect(check.events[0]!.payload).toEqual({ action: { kind: "condition" } });
+});
+
+it("offers only personal care and what the visitor sees of others", async () => {
+  const { advance, run, menu } = session();
+  expect(await menu("pat")).toEqual(["wear coat", "look at sam"]);
+  await run("pat", { kind: "wear", objectId: "coat" });
+  await run("pat", { kind: "injure", agree: ["harm"] });
+  await advance(1333n);
+  expect(await menu("pat")).toEqual([
+    "remove coat",
+    "eat from food",
+    "drink from water",
+    "treat myself",
+    "look at sam",
+  ]);
+  expect(await menu("sam")).toEqual(["look at pat", "treat pat"]);
+  await run("pat", { kind: "treat", personaId: "pat" });
+  expect(await menu("sam")).toEqual(["look at pat"]);
+});
+
+it("rechecks permission for held water after its owner withdraws consent", async () => {
+  const { run, advance, menu, stock, revision } = session(true, false, true);
+  await advance(1333n);
+  const consent = (kind: string) =>
+    run("sam", { action: { kind, objectId: "water", to: "pat" } }, undefined, "visitor.commons");
+  expect((await consent("own-allow")).status).toBe("committed");
+  expect(await menu("pat")).toContain("drink from water");
+  expect((await consent("own-disallow")).status).toBe("committed");
+  const before = revision();
+  expect(await menu("pat")).not.toContain("drink from water");
+  const drink = { kind: "drink", objectId: "water" };
+  expect((await run("pat", drink)).refusal?.code).toBe("not-yours");
+  expect(stock("water")).toBe(1);
+  expect(revision()).toBe(before);
+  await consent("own-allow");
+  expect((await run("pat", drink)).status).toBe("committed");
+  expect(stock("water")).toBe(0);
+});
+
+it("records personal crossings and consumes only held matching supplies on replay", async () => {
+  const { run, advance, stock, revision } = session();
+  const drink = { kind: "drink", objectId: "water" };
+  expect((await run("pat", drink)).status).toBe("refused");
+  await advance(1333n);
+  expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
+    thirsty: true,
+    hungry: false,
+    critical: false,
+    ill: false,
+    injured: false,
+    thresholds: [{ need: "thirsty", entered: true, at: "1000" }],
+  });
+  expect((await run("sam", drink)).status).toBe("refused");
+  expect((await run("pat", { kind: "eat", objectId: "water" })).status).toBe("refused");
+  expect(stock("water")).toBe(1);
+  const before = revision();
+  expect((await run("pat", drink)).delta).toEqual({
+    fromRevision: String(before),
+    toRevision: String(before + 1n),
+  });
+  expect((await run("pat", { kind: "eat", objectId: "food" })).delta).toEqual({
+    fromRevision: String(before + 1n),
+    toRevision: String(before + 2n),
+  });
+  expect(revision()).toBe(before + 2n);
+  expect([stock("food"), stock("water")]).toEqual([0, 0]);
+  expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
+    hunger: 0,
+    thirst: 0,
+    thirsty: false,
+    tired: false,
+    thresholds: [{ need: "thirsty", entered: false, at: "1333" }],
+  });
+  await advance(2666n);
+  expect((await run("pat", drink)).status).toBe("refused");
 });
 
 it("uses only worn clothing for warmth", async () => {

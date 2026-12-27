@@ -21,6 +21,15 @@ it("keeps private play, invitations, passes and page reloads outside town", asyn
   expect(mine.error, mine.value.error).toBe(false);
   const { token, world: scope, personaId } = mine.value;
   expect(scope.worldId).not.toBe(world.scope.worldId);
+  const { worldName } = mine.value;
+  expect(await call("play_worlds", { token })).toMatchObject({
+    error: false,
+    value: { private: true, worlds: [{ name: worldName, worldId: scope.worldId }] },
+  });
+  expect(await call("play_join", { token, worldName })).toMatchObject({
+    error: false,
+    value: { world: scope, personaId },
+  });
   const invite = await call("play_invite", { token });
   expect(invite.error).toBe(false);
   expect(await call("play_join", { worldId: scope.worldId })).toMatchObject({
@@ -70,7 +79,7 @@ it("defaults to closed, preserves open towns and allows town alone", async ({ on
   const pass = await both.call("make_pass", { token: mine.value.token });
   const back = await both.call("use_pass", { pass: pass.value.pass });
   expect(back).toMatchObject({ error: false, value: { personaId: mine.value.personaId } });
-  expect(await guestScope(both.world.origin, back.value.token)).toEqual(both.world.scope);
+  expect(await guestScope(both.world.origin, back.value.token)).toEqual(mine.value.world);
   const town = await start("town", true, undefined, { policy: { privateGuests: false } });
   expect((await town.call("play_join")).error).toBe(false);
   expect(await town.call("play_start")).toMatchObject(closed);

@@ -26,6 +26,7 @@ import {
   guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  requireAbsentVisitor,
   type WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -36,6 +37,7 @@ import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
+import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import { worldAuthorization } from "./world-commands.js";
 import { holdNews, type KeptNews, mayStillSend, signalWorldNews } from "./world-news.js";
 import {
@@ -85,6 +87,7 @@ interface DueMember extends RuntimeScope {
 interface News {
   readonly eventId: string;
   readonly kind: WorldNewsKind;
+  readonly wait?: string;
   readonly happenedAt: Date;
 }
 
@@ -104,7 +107,8 @@ const stoodFor = ({ told, decidedAt }: KeptSignal, claim: News): boolean =>
   (told.claim.eventId === claim.eventId || claim.happenedAt <= decidedAt);
 
 const listNews = (news: NewsByKind): News[] =>
-  Object.entries(news).map(([kind, { eventId, happenedAt }]) => ({
+  Object.entries(news).map(([kind, { eventId, happenedAt, wait }]) => ({
+    ...(wait && { wait }),
     kind: kind as WorldNewsKind,
     eventId,
     happenedAt: new Date(happenedAt),
@@ -195,9 +199,10 @@ async function tellMember(
   { principalId, lookedThrough, actedAt, waiting: before, warned, ...scope }: DueMember,
   told: { sent: number; failed: number },
 ) {
-  const context = await memberContext(sweep, principalId, scope);
+  const member = await memberContext(sweep, principalId, scope);
   // Banned, or let in no longer: they stay claimed for a while, and are sent nothing.
-  if (context === undefined) return;
+  if (member === undefined) return;
+  const { context, canPlay } = member;
   const authorization = worldAuthorization(context);
   const at = [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId];
   const { news, signals } = await keptNews(client, authorization, at);
@@ -210,6 +215,12 @@ async function tellMember(
     stored && context.personaId
       ? await claimsDue(sweep.reader, authorization, scope, stored, context.personaId, warned)
       : [];
+  const waits =
+    stored && canPlay
+      ? await currentWaits(client, authorization, scope, context, stored)
+      : new Set<string>();
+  const applies = ({ kind, wait }: News) =>
+    (kind !== "turn" && kind !== "skip") || (!!wait && waits.has(wait));
   // A claim's warning is read afresh below: tended since, it is no news.
   const found = listNews(before).filter(({ kind }) => kind !== "claim");
   if (stored && (delayed || news.used < news.agreement.limit)) {
@@ -228,6 +239,7 @@ async function tellMember(
   for (const one of found) {
     const { kind, happenedAt } = one;
     if (
+      applies(one) &&
       news.agreement.kinds.includes(kind) &&
       happenedAt > actedAt &&
       present < staleAt(kind, happenedAt) &&
@@ -256,9 +268,9 @@ async function tellMember(
     (a, b) => staleAt(b.kind, b.happenedAt) - staleAt(a.kind, a.happenedAt),
   );
   const waiting: NewsByKind = Object.fromEntries(
-    [...latest].map(([kind, { eventId, happenedAt }]) => [
+    [...latest].map(([kind, { eventId, happenedAt, wait }]) => [
       kind,
-      { eventId, happenedAt: happenedAt.toISOString() },
+      { eventId, happenedAt: happenedAt.toISOString(), ...(wait && { wait }) },
     ]),
   );
   let approved = false;
@@ -285,7 +297,7 @@ async function tellMember(
     const past = new Date(0);
     await signalWorldNews(client, authorization, scope, "friend", delayed.eventId, past);
   }
-  await post(client, sweep, authorization, at, actedAt, claims, told);
+  await post(client, sweep, authorization, at, actedAt, claims, applies, told);
   await withClientTransaction(client, { authorization }, () =>
     client.query("SELECT clockgrove.member_news_looked($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)", [
       ...at,
@@ -308,6 +320,7 @@ async function post(
   at: readonly string[],
   actedAt: Date,
   claims: readonly News[],
+  applies: (one: News) => boolean,
   told: { sent: number; failed: number },
 ) {
   const { news, signals, addresses } = await keptNews(client, authorization, at);
@@ -324,7 +337,7 @@ async function post(
         .flatMap((one) =>
           one.kind === "claim" && signal ? claims.filter((claim) => stoodFor(signal, claim)) : one,
         )
-        .filter(({ happenedAt }) => happenedAt > actedAt)
+        .filter((one) => applies(one) && one.happenedAt > actedAt)
         .map(({ kind, happenedAt }) => ({
           may: mayStillSend(news, kind, happenedAt, time),
           until: staleAt(kind, happenedAt),
@@ -485,6 +498,40 @@ async function reachedAt(
   return Math.min(...known);
 }
 
+/** Recheck personal waits even when no new scene event arrived, including on a retry. */
+async function currentWaits(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  stored: Stored,
+) {
+  const { principalId, personaId, worldMembershipId } = context;
+  const waits = new Set<string>();
+  if (!personaId || !worldMembershipId) return waits;
+  const reader = { principalId, personaId, worldMembershipId };
+  const {
+    document: { state },
+    clockPolicy: clock,
+    partitionId,
+  } = stored;
+  if (clock?.skip?.some((one) => one.until !== undefined)) {
+    const visitors = await requireAbsentVisitor(
+      client,
+      authorization,
+      { ...scope, partitionId, personaId, worldMembershipId, watching: true },
+      state.visitors ?? [],
+    );
+    for (const { wait } of skipRequests(clock, { ...state, visitors }, reader)) waits.add(wait);
+  }
+  for (const { gameId, turn } of state.games?.open ?? []) {
+    if (!turn || (turn.deadline && BigInt(turn.deadline) <= BigInt(now()))) continue;
+    for (const present of [false, true])
+      if (owesMove(state, gameId, turn, reader, present)) waits.add(turnKey(gameId, turn, present));
+  }
+  return waits;
+}
+
 /** What the member would perceive since `lookedThrough`, or since a guest last read, as kinds of news. */
 async function newsSince(
   client: PostgreSqlClient,
@@ -528,8 +575,8 @@ async function newsSince(
           const { eventId, recordedAt, attribution } = source;
           if (recordedAt === undefined) return;
           const happenedAt = new Date(recordedAt);
-          if (category === "turn") {
-            found.push({ eventId, kind: "turn", happenedAt });
+          if (category === "turn" || category === "skip") {
+            if (source.wait) found.push({ eventId, kind: category, happenedAt, wait: source.wait });
             return;
           }
           if (attribution === undefined) return;
@@ -562,7 +609,7 @@ async function memberContext(
   { world, codeVersion }: NewsSweep,
   principalId: PrincipalId,
   scope: RuntimeScope,
-): Promise<TrustedExecutionContext | undefined> {
+): Promise<{ context: TrustedExecutionContext; canPlay: boolean } | undefined> {
   const authority = await world.resolveWorld(principalId, scope);
   if (
     authority === undefined ||
@@ -573,7 +620,7 @@ async function memberContext(
     !authority.privacyCeiling.allowedCategories.includes("public_scene")
   )
     return undefined;
-  return constructTrustedExecutionContext({
+  const context = constructTrustedExecutionContext({
     version: 1,
     ...scope,
     principalId,
@@ -590,4 +637,5 @@ async function memberContext(
     codeVersion,
     protocolVersion: 1,
   });
+  return { context, canPlay: authority.grants.some((grant) => grant === "runtime:world-command") };
 }

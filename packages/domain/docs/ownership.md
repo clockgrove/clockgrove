@@ -68,7 +68,7 @@ or rule acts for the character; the world's own processes, which act for no one,
 
 | Cause (`by`) | When |
 | --- | --- |
-| `claim` | a visitor claims nobody's thing in their own hands |
+| `claim` | a visitor claims nobody's thing within reach, held or loose |
 | `made` | a visitor makes it by a recipe |
 | `gift` | an owner gives it to someone, or a character puts its own on another |
 | `trade` | a trade settles |

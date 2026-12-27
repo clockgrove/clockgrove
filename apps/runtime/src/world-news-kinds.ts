@@ -15,7 +15,7 @@ export interface WorldNewsRules {
   readonly others?: boolean;
   /** Someone who lives there may act where a player can perceive it. */
   readonly residents?: boolean;
-  /** A game there has ordered turns or sealed rounds, which wait for its players. */
+  /** A game there has ordered turns, together or sealed rounds, which wait for its players. */
   readonly turns?: boolean;
   /** Time skips ahead only on every player's word. */
   readonly skips?: boolean;
@@ -78,7 +78,7 @@ export const NEWS_BY_TIME = (Object.keys(WORLD_NEWS_KINDS) as WorldNewsKind[]).f
 export const NEWS_BY_TIME_IN_ROUNDS = NEWS_BY_TIME.filter((kind) => kind !== "turn");
 
 /**
- * Whether time alone brings nobody a turn: each game with ordered turns, or with a sealed round
+ * Whether time alone brings nobody a turn: each game with ordered or together turns, or with a sealed round
  * that something other than a player may open, is played, and waits on a sealed round everywhere it
  * is. A round's own deadline and reminder wake the world.
  */
@@ -89,7 +89,8 @@ export const roundsWait = (
   declared
     .filter(({ start, turns }) =>
       turns?.phases.some(
-        ({ rule }) => rule === "ordered" || (rule === "sealed" && start.on === "event"),
+        ({ rule }) =>
+          rule === "ordered" || rule === "together" || (rule === "sealed" && start.on === "event"),
       ),
     )
     .every(({ id }) => {
@@ -104,7 +105,10 @@ export const LONGEST_FRESH_HOURS = Math.max(
 
 /** The latest news of each kind: the event it is of, and when that happened. */
 export type NewsByKind = Partial<
-  Record<WorldNewsKind, { readonly eventId: string; readonly happenedAt: string }>
+  Record<
+    WorldNewsKind,
+    { readonly eventId: string; readonly happenedAt: string; readonly wait?: string }
+  >
 >;
 
 /** When news of `kind` that happened at `at` goes stale. */

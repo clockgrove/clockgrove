@@ -55,7 +55,11 @@ stop with a named limitation. Both commands refuse post-commit pack rules (`UNSU
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
 joint lifts and fastenings. In shared games with handling or seat dependencies it also tries
-leaving and rejoining. Ordinary reachable objects keep their command names in darkness.
+leaving and rejoining. At entry a player can try to call back an item they saw picked up
+or carried. The command checks that a fellow player holds it or left it behind
+on departure. The menu alone does not reveal a distant drop or gift.
+The recall offer returns it with its contents to its first placement, using the floor if its original container is unavailable.
+Its default play time matches a drop. Ordinary reachable objects keep their command names in darkness.
 Irreversible acts include their matching confirmation. The check stops short of a proof
 if the visitor menu is unavailable or a required operand cannot be settled. A quantity
 choice explores at most the position limit, even when the count is hidden.

@@ -12,8 +12,11 @@ import {
   type WorldState,
   withheldFrom,
 } from "@clockgrove/domain";
+import { canonicalBytes } from "../../canonical.js";
+import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
-import { active } from "../../world/things.js";
+import { shopPrice } from "../../world/prices.js";
+import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import { canCarry } from "../amounts.js";
 import type { VisitorFamily } from "../family.js";
@@ -25,7 +28,14 @@ declare module "../family.js" {
   }
 }
 
+type PlayerPayment = { purseId: string; unitPrice: number } & (
+  | { kind: "shop-buy"; stockId: string; stockTag: string; goodsId: string }
+  | { kind: "shop-sell" | "shop-work"; offerId: string; goodsId: string }
+  | { kind: "shop-rent"; offerId: string }
+);
+
 export type StallAction =
+  | PlayerPayment
   | { kind: "stall-post"; stockId: string; tillId: string; unitPrice: number }
   | { kind: "stall-withdraw" }
   | { kind: "stall-buy"; stockId: string; purseId: string; receiveId: string; unitPrice: number };
@@ -66,13 +76,24 @@ export function standingStall(
   });
 }
 
-function legs({ stall, purseId, receiveId }: Extract<StallFact, { action: "stall-buy" }>) {
+type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] }>;
+function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
   const move = (from: string, to: string, kind: Stall["kind"], quantity: number) => ({
     fromObjectId: from as ObjectId,
     toObjectId: to as ObjectId,
     kind,
     quantity,
   });
+  if (fact.action !== "stall-buy") {
+    const { purseId, tillId, money, unitPrice } = fact;
+    const pays = move(purseId, tillId, money, unitPrice);
+    if (fact.action === "shop-rent") return [pays];
+    const { goodsId, residentGoodsId, kind } = fact;
+    return fact.action === "shop-buy"
+      ? [pays, move(residentGoodsId, goodsId, kind, 1)]
+      : [move(tillId, purseId, money, unitPrice), move(goodsId, residentGoodsId, kind, 1)];
+  }
+  const { stall, purseId, receiveId } = fact;
   return [
     move(purseId, stall.tillId, stall.money, stall.unitPrice),
     move(stall.stockId, receiveId, stall.kind, 1),
@@ -85,6 +106,22 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   if (fact.action === "stall-post") {
     const other = without(fact.stall.personaId).filter((row) => row.stockId !== fact.stall.stockId);
     return { ...state, stalls: [...other, fact.stall] };
+  }
+  if ("actorId" in fact) {
+    const after = legs(fact).reduce(
+      (at, payload) => changeAmounts(at, { type: "resource.transferred", payload }),
+      state,
+    );
+    if (fact.action === "shop-rent" || fact.action === "shop-work") return after;
+    const { actorId, kind, money, unitPrice } = fact;
+    const prior = state.saleStories?.filter((row) => row.actorId !== actorId) ?? [];
+    return {
+      ...after,
+      saleStories: [
+        ...prior,
+        { actorId, kind, money, unitPrice, side: fact.action === "shop-buy" ? "sold" : "bought" },
+      ],
+    };
   }
   if (fact.action === "stall-buy") {
     const { stall } = fact;
@@ -115,12 +152,95 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   return kept.length ? { ...rest, stalls: kept } : rest;
 }
 
+// Match the observed quantity without telling a non-holder the count.
+export const shopStockTag = (salt: string, stockId: string, available: number) =>
+  sha256Hex(canonicalBytes([salt, stockId, available]));
+
+function residentPayment(
+  policy: WorldBehaviorPolicy,
+  { state }: MobilityState,
+  spaceId: SpaceId,
+  personaId: WorldPersonaId,
+  action: PlayerPayment,
+  shopQuoteSalt: string | undefined,
+): PaymentFact | string {
+  const missing = "Those terms are no longer available.";
+  const { shops } = policy;
+  if (!shops) return missing;
+  const terms =
+    action.kind === "shop-buy"
+      ? shops.listings.find((row) => row.stockId === action.stockId)
+      : shops.playerOffers?.find((row) => row.id === action.offerId);
+  if (!terms?.tillId) return missing;
+  const { actorId, tillId } = terms;
+  const resident = state.entities.find((row) => row.objectId === actorId);
+  if (
+    !resident ||
+    !active(resident) ||
+    resident.spaceId !== spaceId ||
+    resident.movement?.status === "active"
+  )
+    return missing;
+  const { purseId, unitPrice } = action;
+  const base = { personaId, spaceId, actorId, tillId, purseId, money: shops.money, unitPrice };
+  const usable = (id: string, player: boolean) => {
+    const thing = pile(state, id, spaceId);
+    if (!thing || thing.useCondition?.consumed || thing.movement?.status === "active") return;
+    const holder = player
+      ? { kind: "persona" as const, personaId }
+      : { kind: "character" as const, objectId: resident.objectId };
+    if (withheldFrom(state, policy.ownership, id, holder)) return;
+    if (
+      thing.heldBy
+        ? !sameOwner(thing.heldBy, holder)
+        : player ||
+          thing.locationId !== resident.locationId ||
+          (!resident.locationId && !samePose(thing, resident))
+    )
+      return;
+    return thing.resource;
+  };
+  if ("stockId" in terms) {
+    if (action.kind !== "shop-buy" || !shopQuoteSalt) return missing;
+    const quote = shopPrice(policy, state, terms.stockId);
+    if (!quote) return missing;
+    if (
+      !quote.available ||
+      quote.unitPrice !== unitPrice ||
+      shopStockTag(shopQuoteSalt, terms.stockId, quote.available) !== action.stockTag
+    )
+      return `The stock or price changed. The posted price is now ${quote.unitPrice} ${shops.money}.${quote.available ? "" : " Sold out."}`;
+  } else {
+    if (
+      action.kind !==
+      ({ purchase: "shop-sell", wages: "shop-work", rent: "shop-rent" } as const)[terms.purpose]
+    )
+      return missing;
+    if (terms.amount !== unitPrice)
+      return `The posted amount is now ${terms.amount} ${shops.money}.`;
+  }
+  if (usable(purseId, true)?.kind !== shops.money || usable(tillId, false)?.kind !== shops.money)
+    return "Use a held purse and an available till.";
+  if (action.kind === "shop-rent") return { ...base, action: action.kind, offerId: action.offerId };
+  const residentGoodsId =
+    "stockId" in terms ? terms.stockId : "receiveId" in terms ? terms.receiveId : undefined;
+  if (!residentGoodsId) return missing;
+  const kind = usable(residentGoodsId, false)?.kind;
+  if (!kind || kind === shops.money || usable(action.goodsId, true)?.kind !== kind)
+    return "Use a matching pile in your hands.";
+  const goods = { ...base, kind, residentGoodsId, goodsId: action.goodsId };
+  return action.kind === "shop-buy"
+    ? { ...goods, action: action.kind }
+    : { ...goods, action: action.kind, offerId: action.offerId };
+}
+
 export function decideStall(
   policy: WorldBehaviorPolicy,
   map: InstalledMap,
   current: MobilityState,
   { personaId, spaceId }: { personaId: WorldPersonaId; spaceId: SpaceId },
   action: StallAction,
+  shopQuoteSalt?: string,
 ) {
   const { state } = current;
   const { shops } = policy;
@@ -129,6 +249,30 @@ export function decideStall(
   const accept = (fact: StallFact) =>
     ({ ok: true, fact, state: applyStallFact(state, fact) }) as const;
   if (!shops) return refuse("There are no shops here.");
+  function settle(fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>) {
+    for (const move of legs(fact)) {
+      const transfer = { schemaVersion: 1 as const, ...move };
+      if (
+        transferAvailablePath(state, transfer) ||
+        transferBatchPath(state, transfer) ||
+        passAmountPath(
+          policy,
+          state,
+          { from: move.fromObjectId, to: move.toObjectId, quantity: move.quantity },
+          { from: "from", to: "to", quantity: "quantity" },
+        )
+      )
+        return refuse("The goods or payment cannot be transferred.");
+    }
+    const decision = accept(fact);
+    return canCarry(map, { ...current, state: decision.state }, personaId)
+      ? decision
+      : refuse("You cannot carry that much.");
+  }
+  if ("goodsId" in action || action.kind === "shop-rent") {
+    const terms = residentPayment(policy, current, spaceId, personaId, action, shopQuoteSalt);
+    return typeof terms === "string" ? refuse(terms) : settle(terms);
+  }
   const mine = rows.find((row) => row.personaId === personaId);
   if (action.kind === "stall-withdraw")
     return mine ? accept({ action: action.kind, personaId }) : refuse("You have no stall.");
@@ -180,28 +324,19 @@ export function decideStall(
       return refuse("Use a purse and receiving pile in your hands that you may use.");
   }
   const fact = { action: action.kind, stall, buyerId: personaId, purseId, receiveId } as const;
-  for (const move of legs(fact)) {
-    const transfer = { schemaVersion: 1 as const, ...move };
-    if (
-      transferAvailablePath(state, transfer) ||
-      transferBatchPath(state, transfer) ||
-      passAmountPath(
-        policy,
-        state,
-        { from: move.fromObjectId, to: move.toObjectId, quantity: move.quantity },
-        { from: "from", to: "to", quantity: "quantity" },
-      )
-    )
-      return refuse("The goods or payment cannot be transferred.");
-  }
-  const decision = accept(fact);
-  return canCarry(map, { ...current, state: decision.state }, personaId)
-    ? decision
-    : refuse("You cannot carry that much.");
+  return settle(fact);
 }
 
 export const shopsFamily: VisitorFamily<"shops"> = {
   id: "shops",
   // Same minute as posting, accepting or withdrawing a trade.
-  lengths: { "stall-post": 60_000, "stall-buy": 60_000, "stall-withdraw": 60_000 },
+  lengths: {
+    "shop-buy": 60_000,
+    "shop-sell": 60_000,
+    "shop-work": 60_000,
+    "shop-rent": 60_000,
+    "stall-post": 60_000,
+    "stall-buy": 60_000,
+    "stall-withdraw": 60_000,
+  },
 };

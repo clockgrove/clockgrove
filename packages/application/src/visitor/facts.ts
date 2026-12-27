@@ -30,9 +30,11 @@ export function recordFact(
     | { readonly ok: true; readonly state: WorldState; readonly fact: object },
   {
     perceive = false,
+    acts,
     ...record
   }: Pick<ControlRecord, "holding" | "randomState" | "receipt"> & {
     readonly perceive?: boolean;
+    readonly acts?: RecordedActs;
   } = {},
 ): WorldCommandAppend {
   // The journal records a commons refusal as a policy denial; the caller gets its own code.
@@ -44,9 +46,11 @@ export function recordFact(
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       fact: decision.fact,
+      ...acts,
     },
     { ...record, changed: next },
   );
+  if (acts) return perceivingActs(act, append, next);
   return perceive ? act.perceiveEvents(append) : append;
 }
 

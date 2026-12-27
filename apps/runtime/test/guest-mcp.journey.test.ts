@@ -282,6 +282,7 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "play_start",
       "play_undo",
       "play_why",
+      "play_worlds",
       "recap",
       "remove_visitor",
       ...[

@@ -68,6 +68,7 @@ export const PERCEIVED_ACTS = Object.freeze([
   "picked-up",
   "put-down",
   "put-away",
+  "claimed",
 ] as const);
 export type PerceivedAct = (typeof PERCEIVED_ACTS)[number];
 

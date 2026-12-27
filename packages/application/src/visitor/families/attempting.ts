@@ -53,6 +53,7 @@ declare module "../family.js" {
       readonly referee: {
         /** Absent when the words are held apart, as the owner is handed them. */
         readonly action?: string;
+        readonly onlyNamed?: true;
         readonly toolId?: ObjectId;
         readonly targetId?: ObjectId;
       };
@@ -98,13 +99,13 @@ function candidates({ policy, current, visitor }: Context) {
 type Effect = ReturnType<typeof visitorRefereeDiscoveryChoices>["offers"][number];
 type Offer = Effect & Partial<VisitorRefereePair>;
 
-function unpairedMenu(context: Context, hints: Partial<VisitorRefereePair>) {
+type Hints = Partial<VisitorRefereePair> & { readonly onlyNamed?: true };
+
+function selectionMenu(context: Context, hints: Hints) {
   const { policy, current, visitor, lifecycle } = context;
-  const { conditions, offers: discoveries } = visitorRefereeDiscoveryChoices(
-    policy,
-    current,
-    visitor,
-  );
+  const { conditions, offers: discoveries } = hints.onlyNamed
+    ? { conditions: [], offers: [] }
+    : visitorRefereeDiscoveryChoices(policy, current, visitor);
   const offers: Offer[] = [...discoveries];
   const items = candidates(context);
   const tools = items.filter(
@@ -189,7 +190,7 @@ function wordsMenu(scene: VisitorScene): VisitorWordsMenu {
 export function prepareVisitorReferee(
   context: Context,
   call: { readonly alias: string; readonly callId: string; readonly action: string },
-  hints: Partial<VisitorRefereePair> = {},
+  hints: Hints = {},
   /** Given for words that name no thing: they may become any act it lists. */
   menu?: VisitorWordsMenu,
 ) {
@@ -207,7 +208,8 @@ export function prepareVisitorReferee(
   if (!visitor.spaceId)
     return { ok: false, code: "not-joined", reason: "Join as a visitor first." } as const;
   const { toolId, targetId } = hints;
-  const pair = toolId && targetId ? { toolId, targetId } : undefined;
+  // A constrained selection must carry the public handles back, even for a single possible pair.
+  const pair = !hints.onlyNamed && toolId && targetId ? { toolId, targetId } : undefined;
   const eligible = pair && visitorRefereeChoices(policy, current, visitor, pair, lifecycle);
   if (eligible && !eligible.ok) return eligible;
   const description = (id: ObjectId) => {
@@ -235,7 +237,7 @@ export function prepareVisitorReferee(
               offers: eligible.offers,
             }),
           }
-        : unpairedMenu(context, hints)),
+        : selectionMenu(context, hints)),
       ...(menu && { menu }),
     },
     ...(pair && { pair }),
@@ -637,7 +639,7 @@ const unavailable = {
 function prepare(
   act: VisitorAct,
   context: Context,
-  { action, toolId, targetId }: { action: string; toolId?: ObjectId; targetId?: ObjectId },
+  { action, toolId, targetId, onlyNamed }: Hints & { action: string },
 ) {
   const resolve = (operand: ObjectId) =>
     resolveVisitorTarget(context.policy, context.current, act, operand);
@@ -655,7 +657,11 @@ function prepare(
   const prepared = prepareVisitorReferee(
     context,
     { alias: alone && words ? words.alias : alias, action, callId: act.eventId },
-    { ...(tool && { toolId: tool.objectId }), ...(target && { targetId: target.objectId }) },
+    {
+      ...(onlyNamed && { onlyNamed }),
+      ...(tool && { toolId: tool.objectId }),
+      ...(target && { targetId: target.objectId }),
+    },
     scene ? wordsMenu(scene) : undefined,
   );
   if (!prepared.ok)
@@ -666,7 +672,14 @@ function prepare(
   throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);
 }
 
-const REFEREE_FIELDS = ["schemaVersion", "action", "toolId", "targetId", "confirmCommandId"];
+const REFEREE_FIELDS = [
+  "schemaVersion",
+  "action",
+  "toolId",
+  "targetId",
+  "onlyNamed",
+  "confirmCommandId",
+];
 
 function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
   const { effect, deed } = event.payload as VisitorRefereePayload;
@@ -687,11 +700,14 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const confirmation = confirmationOf(payload);
     if (
       !Object.keys(payload).every((key) => REFEREE_FIELDS.includes(key)) ||
+      ("onlyNamed" in payload &&
+        (payload.onlyNamed !== true || !("toolId" in payload || "targetId" in payload))) ||
       !validSpeechText(action)
     )
       return undefined;
     const referee = {
       action,
+      ...(payload.onlyNamed === true && { onlyNamed: true as const }),
       ...("toolId" in payload && { toolId: decodeOpaqueId(payload.toolId, "ObjectId") }),
       ...("targetId" in payload && { targetId: decodeOpaqueId(payload.targetId, "ObjectId") }),
     };

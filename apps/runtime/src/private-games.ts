@@ -1088,19 +1088,13 @@ export function openPrivateGames(options: {
   });
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
-  // A private-only pass identifies a visitor in one particular living world. Keep
-  // the viewer stable across worlds so a new pass still replaces the previous one.
-  function passSubject(subject: string, world?: GuestWorld) {
-    return world ? JSON.stringify({ subject, world }) : subject;
-  }
-
   function passGuest(holder: { subject: string; id: string | null }) {
-    if (holder.id !== null || sharedGuests) return { subject: holder.subject, world: undefined };
-    if (!privateGuests) return undefined;
+    if (holder.id !== null) return { subject: holder.subject, world: undefined };
     try {
       const scoped = JSON.parse(holder.subject) as { subject: unknown; world: unknown };
       const world = guestWorld(scoped.world);
-      if (typeof scoped.subject === "string" && world) return { subject: scoped.subject, world };
+      if (typeof scoped.subject === "string" && (scoped.world === undefined || world))
+        return { subject: scoped.subject, world };
     } catch {
       return undefined;
     }
@@ -1151,12 +1145,14 @@ export function openPrivateGames(options: {
     const { gameId = null, ...rest } = fields;
     if (Object.keys(rest).length || (gameId !== null && typeof gameId !== "string"))
       return json({ error: "invalid-body" }, 400);
-    // Open towns resume there. A private-only pack must carry the verified world instead.
-    const world = gameId === null && !sharedGuests ? guestWorld(verified.claims.world) : undefined;
+    const world = gameId === null ? guestWorld(verified.claims.world) : undefined;
     if (gameId === null && !admits(world)) return notShared();
     const { subject, expiresAt } = verified;
+    // For living play the pass subject is the guest in the world of the verified
+    // token. Keep that identity together for the lifetime of the one-use pass.
+    const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
     const issued = await store.issuePass(
-      { viewer: await viewerId(verified), subject: passSubject(subject, world), id: gameId },
+      { viewer: await viewerId(verified), subject: passSubject, id: gameId },
       { credential, expiresAt },
     );
     if (!issued)
@@ -1208,11 +1204,7 @@ export function openPrivateGames(options: {
       const done = callRecord(call, "carried-on");
       if (!saved)
         return {
-          response: json({
-            token,
-            scope: { ...guestScope(), ...world },
-            narrator: narrator ?? null,
-          }),
+          response: json({ token, scope: tokenScope(carried), narrator: narrator ?? null }),
           call: done,
         };
       const port = { issue: () => ({ gameId: crypto.randomUUID(), guestId: holder.viewer }) };

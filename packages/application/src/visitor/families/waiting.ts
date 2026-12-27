@@ -21,7 +21,7 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
   visitorDenial: "policy-denied",
 });
 
-/** The wait's clock change is its whole record: no one else notices that somebody waits. */
+/** The wait's clock change is its whole record: only players whose word is needed perceive a request. */
 export const waitingFamily: VisitorFamily<"waiting"> = {
   id: "waiting",
   commands: [VISITOR_WAIT],
@@ -58,18 +58,20 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
         : [];
     return [
-      offer(
-        { kind: "wait" },
-        "wait some minutes or hours",
-        VISITOR_WAIT,
-        {},
-        {
-          minutes: {
-            kind: "amount",
-            says: "how long they wait, in minutes",
-            most: MAXIMUM_WAIT_MS / 60_000,
+      ...(policy.playerNeeds ? ["wait", "rest"] : ["wait"]).map((kind) =>
+        offer(
+          { kind },
+          kind + " some minutes or hours",
+          VISITOR_WAIT,
+          {},
+          {
+            minutes: {
+              kind: "amount",
+              says: "how long they wait, in minutes",
+              most: MAXIMUM_WAIT_MS / 60_000,
+            },
           },
-        },
+        ),
       ),
       ...open({}, "wait until something happens"),
       ...(environment?.phases ?? []).flatMap(({ name }) =>

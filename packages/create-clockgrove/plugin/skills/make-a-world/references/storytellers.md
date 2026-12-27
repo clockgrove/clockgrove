@@ -24,11 +24,12 @@ const call = async (name, args) => {
   return JSON.parse(content[0].text);
 };
 // Use a stable guest name unique to this player in your program.
-const { world, token } = await call("play_start", { guest, entry: "one" });
+const { token } = await call("play_start", { guest, entry: "one" });
 await call("play_look", { token });
 
-// Keep the world ID with the guest name. After restart use a fresh token.
-const resumed = await call("play_join", { guest, worldId: world.worldId });
+// After restart, privately offer the names and let the player choose.
+const { worlds } = await call("play_worlds", { guest });
+const resumed = await call("play_join", { guest, worldName: worlds[0].name });
 await call("play_games", { token: resumed.token });
 ```
 
