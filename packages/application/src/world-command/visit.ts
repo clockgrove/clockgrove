@@ -4,7 +4,6 @@ import {
   type ObjectId,
   type SpaceId,
 } from "@clockgrove/contracts";
-
 import {
   borneBy,
   type CommandWorld,
@@ -36,6 +35,7 @@ import type {
   VisitorFamily,
   VisitorPayload,
 } from "../visitor/family.js";
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
 import type { ListedInvitations } from "../visitor/offers.js";
@@ -46,6 +46,7 @@ import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js"
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
+import { withActEvidence } from "./game-evidence.js";
 import { playingGame, type SettlingRound } from "./game-turns.js";
 import { commandPerceptions } from "./perceive.js";
 import { takingTime } from "./play-time.js";
@@ -323,9 +324,12 @@ export function runVisit(
         ),
       }
     : act;
+  if (!standing && isHarmChoice(request.command)) return family.run(sent, decided);
   const run = () => {
     const judged = () => family.run(sent, decided);
-    const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
+    const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
+    const append =
+      installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
     return append.outcome === "committed" &&
       (ended || (installed.policy.standingSounds?.length && append.events.some(isResidentHearing)))
       ? perceived(append)

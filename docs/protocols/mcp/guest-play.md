@@ -101,6 +101,18 @@ recaps, hints and `play_why` consume none of it.
 
 [word-budget]: # (202)
 
+## Acting without a model
+
+Use a listed action in a chat app or a program. For `hide`, use the cover's `target`. For `shove`, use
+the resident's `characterId`. For `amount-clash`, use the listed `id` and show the warning before
+repeating with `confirm`. Load a carrier with `put` (`containerId`, `objectId`) or unload with
+`take-out`. Tip the released carrier with `brace` (`objectId`, `exit`). Use `sound` with a listed sound
+and optional `at`.
+
+For `game-account`, give `gameId` and `answers` in question order, each an `answer` and a `citation`
+(notebook event id). Even after a stopping ending, `game-writing` may offer its players one line
+of `text` for later worlds. Use the offered `gameId`. Once someone writes, the offer closes.
+
 ## Pictures and sound of a turn
 
 When the player asks for them, pass `turnMedia` (`pictures`, `sound` or `both`) with each `play_look` and

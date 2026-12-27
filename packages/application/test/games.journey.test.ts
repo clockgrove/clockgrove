@@ -23,7 +23,7 @@ import {
   type WorldCommandStep,
   withoutGames,
 } from "../src/index.js";
-import { refusedAfterTheEnd } from "../src/world-command/games.js";
+import { refusedAfterTheEnd, withGames } from "../src/world-command/games.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const base = await scenarioInput(scenarios.weather);
@@ -154,6 +154,20 @@ function world(declared: object, isLive: boolean, state = start, clock?: Timelin
         ports,
       );
       return append;
+    },
+    // Supply a private hearing alongside the kernel event in this weather-only scenario.
+    hearBeforeResume(payload: object) {
+      const hearing = { ...append.events[0]!, type: "visitor.hearing", payload };
+      const open = withGames(
+        request,
+        {} as LockedPartitionState,
+        { ...append, events: [...append.events, hearing] },
+        policy as never,
+        true,
+        undefined,
+        start.simulationTime,
+      ).continuation!;
+      continuation = { commandId: open.commandId, record: decodeWorldContinuation(open) };
     },
     async finish() {
       const { tenantId, worldId, timelineId } = request.command.target;
@@ -397,4 +411,24 @@ it("leaves the games an act touched out of its receipt", () => {
   const took = { ...event("ClockPolicyChanged"), payload: { reason: "visitor.move" } };
   expect(withoutGames([took, ...events], "visitor.move")).toEqual([took]);
   expect(withoutGames(events, undefined)).toEqual([events[2]]);
+});
+
+it("settles a listener's earlier hearing when an advance finishes", async () => {
+  const when = { is: "sound-stopped", sound: "hum" };
+  const { act, hearBeforeResume, finish, games } = world(
+    game(
+      { type: "routine.selected" },
+      {
+        score: { name: "Sounds", points: [{ id: "quiet", worth: 1, when }] },
+      },
+    ),
+    true,
+  );
+  await act("world.advance", hours(1n, 1));
+  hearBeforeResume({ ...ada, kind: when.is, soundId: when.sound });
+  expect(games()).toBeUndefined();
+  await finish();
+  expect(games()!.open[0]!.players).toMatchObject([
+    { personaId: "ada", awarded: ["quiet"], score: 1 },
+  ]);
 });
