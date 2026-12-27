@@ -21,7 +21,7 @@ export const careGuestFamily: GuestFamily<"care"> = {
     actions: [
       {
         order: 38,
-        actions: (seen) => list(seen.care).flatMap((choice) => message(choice.act) ?? []),
+        actions: (seen) => list(list(seen.care).map((choice) => choice.act)),
       },
     ],
   },

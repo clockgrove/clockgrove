@@ -257,7 +257,7 @@
               "text"
             ],
             "additionalProperties": false,
-            "description": "Do what the player says, in their exact words: a phrase from look.care runs directly, otherwise an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Tearing something up is only warned of (`confirmation-required`): on the player's yes, call `tear` with the thing and the `confirm` given."
+            "description": "Do what the player says, in their exact words: an AI picks the one act of this world's list that fits, and it happens as if named, or none does and nothing happens. Tearing something up is only warned of (`confirmation-required`): on the player's yes, call `tear` with the thing and the `confirm` given."
           },
           {
             "type": "object",

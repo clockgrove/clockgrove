@@ -35,7 +35,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
             value: { outcome: { status: "committed" } },
           });
           for (const { change, text } of reply.value.items ?? [])
-            if (change) changes.push({ kind: change.kind, text });
+            if (change) changes.push({ kind: change.kind, text: text.split(" Why? ")[0] });
           return reply.value.look;
         };
         const go = async (...exits: string[]) => {

@@ -82,7 +82,14 @@ export const careLookFamily: LookFamily<"care"> = {
           personaId: visitor.personaId,
         }).map(({ act, says }) => ({ act, says }));
         if (look.clockPolicy?.time === "play") care.push({ act: { kind: "rest" }, says: "rest" });
-        if (condition.fatal && policy.game?.harm)
+        if (
+          condition.fatal &&
+          "game" in policy &&
+          policy.game &&
+          typeof policy.game === "object" &&
+          "harm" in policy.game &&
+          policy.game.harm === true
+        )
           care.push({ act: { kind: "fatal" }, says: "take the fatal step" });
         return { ...personal, care };
       },

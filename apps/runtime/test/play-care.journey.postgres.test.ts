@@ -45,7 +45,10 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     }),
   );
   const send = async (name: string, args: object = {}) => {
-    const result = await program.callTool({ name, arguments: { guest: "ada", ...args } });
+    const result = await program.callTool({
+      name,
+      arguments: { ...(name === "play_join" ? { guest: "ada" } : { token }), ...args },
+    });
     const text = (result.content as { text: string }[])[0]!.text;
     expect(result.isError, text).not.toBe(true);
     return JSON.parse(text);
