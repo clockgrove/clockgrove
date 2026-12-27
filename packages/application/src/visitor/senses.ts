@@ -299,6 +299,10 @@ function privatePayload(event: VisitorFactEvent, type: string) {
   return payload;
 }
 
+export function isResidentHearing(event: VisitorFactEvent): boolean {
+  return event.type === VISITOR_HEARING && isRecord(event.payload) && "observers" in event.payload;
+}
+
 /** Resident evidence never has a visitor identity or the act that caused it. */
 export function residentHearing(event: VisitorFactEvent): ResidentHearing | undefined {
   if (event.type !== VISITOR_HEARING || !isRecord(event.payload) || !("observers" in event.payload))

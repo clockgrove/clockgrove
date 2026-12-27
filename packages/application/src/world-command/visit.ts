@@ -16,7 +16,6 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
-import { VISITOR_HEARING } from "../visitor/events.js";
 import { withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -29,7 +28,7 @@ import { lostOffers } from "../visitor/lapsing.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
-import { settleVisitorSenses } from "../visitor/senses.js";
+import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
@@ -307,15 +306,7 @@ export function runVisit(
   const run = () => {
     const judged = () => family.run(sent, decided);
     const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
-    return append.outcome === "committed" &&
-      (ended ||
-        append.events.some(
-          (event) =>
-            event.type === VISITOR_HEARING &&
-            event.payload &&
-            typeof event.payload === "object" &&
-            "observers" in event.payload,
-        ))
+    return append.outcome === "committed" && (ended || append.events.some(isResidentHearing))
       ? perceived(append)
       : append;
   };

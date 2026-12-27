@@ -33,6 +33,7 @@ import {
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
+import { isResidentHearing } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
@@ -486,6 +487,25 @@ export async function runWorldCommand(
         const undone = undoneElsewhere(journalRequest, places, locked, append, installed?.games);
         return {
           ...append,
+          ...(append.perceptions &&
+            append.events.some(isResidentHearing) && {
+              perceptions: {
+                ...append.perceptions,
+                hearingRange: {
+                  ...worldScope,
+                  partitionId: journalRequest.route!.partitionId,
+                  commandId: command.commandId,
+                  from: locked.coveredHeadSequence,
+                  to:
+                    locked.coveredHeadSequence +
+                    BigInt(
+                      append.events.filter(
+                        (e) => e.partitionId === journalRequest.route!.partitionId,
+                      ).length,
+                    ),
+                },
+              },
+            }),
           ...(undone && { elsewhere: undone }),
           ...(folded.failure !== undefined && { learnedReadFailure: folded.failure }),
         };

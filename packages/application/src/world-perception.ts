@@ -102,6 +102,12 @@ export interface PerceptionBatchEnd {
  * seeks, with where the command left the world (`end`).
  */
 export interface WorldCommandPerceptions {
+  /** The full journal range when a resident heard a change hidden from the receipt. */
+  readonly hearingRange?: WorldPartitionScope & {
+    readonly from: bigint;
+    readonly to: bigint;
+    readonly commandId: string;
+  };
   readonly policy: WorldPerceptionPolicy;
   readonly beliefs?: BeliefPolicy;
   readonly relationships?: RelationshipPolicy;

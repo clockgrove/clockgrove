@@ -2869,6 +2869,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   LEFT JOIN clockgrove.events e ON (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=(t,w,tl,p)
     AND e.event_id = r.position_entry->>'eventId'
     AND (e.event_type = 'visitor.holding'
+      OR e.event_type = 'visitor.hearing' AND e.payload ? 'observers'
       OR e.event_type = 'visitor.sense' AND e.payload->>'kind' = 'discovered')
   ORDER BY r.position_order
 $$;
