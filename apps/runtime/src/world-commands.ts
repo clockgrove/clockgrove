@@ -115,7 +115,6 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  emptyVisitorSenses,
   executeWorldKernel,
   indexVisitorMap,
   isCharacterCommand,
@@ -126,7 +125,6 @@ import {
   sensesOf,
   sha256Hex,
   standingIn,
-  usesVisitorSenses,
   type VisitorMap,
   visitorDark,
   visitorRoute,
@@ -912,13 +910,12 @@ function timeOf(policy: TimelineClockPolicy) {
 
 /** Where the visitor stands, and what they know. */
 function standingOf(
-  installed: InstalledVisitorPolicy["policy"],
   { anchor, senses }: Pick<VisitorView, "anchor" | "senses">,
   personaId: WorldPersonaId,
 ): Standing {
   return {
     anchor,
-    observer: { personaId, senses: usesVisitorSenses(installed) ? senses : emptyVisitorSenses },
+    observer: { personaId, senses },
   };
 }
 
@@ -930,7 +927,7 @@ function sightOf(
   personaId: WorldPersonaId,
   brought: PlaceGlance["brought"],
 ) {
-  const standing = standingOf(installed, view, personaId);
+  const standing = standingOf(view, personaId);
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
@@ -1228,7 +1225,7 @@ export class PostgreSqlCommandOwner {
     await requireVisitor(this.client, authorization, visitor);
     const self = { ...visitor, principalId: authorization.principalId };
     const glance = kept.glance(scope, self, (visitors) => {
-      const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
+      const standing = standingOf(visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
         // Whoever is in the room, for what they lift together.

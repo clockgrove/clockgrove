@@ -13,7 +13,6 @@ import {
   isPlaced,
   sensesOf,
   standingIn,
-  usesVisitorSenses,
   VISITOR_BROUGHT,
   VISITOR_DECISION,
   VISITOR_HEARING,
@@ -58,7 +57,6 @@ export interface ReachedVisitor {
 /** What an act reads of a place's visitors. */
 interface Asked {
   readonly caller: PlaceCaller | undefined;
-  readonly senses: boolean;
   readonly everyone: boolean;
   readonly persona: string | undefined;
 }
@@ -98,7 +96,6 @@ export class PlaceVisitors {
       readsEveryone(policy, request.command.type);
     return {
       caller,
-      senses: caller !== undefined && policy !== undefined && usesVisitorSenses(policy),
       everyone,
       persona: caller === undefined ? undefined : namedPersona(request.command.payload)?.personaId,
     };
@@ -195,7 +192,7 @@ export class PlaceVisitors {
       locked: {
         visitorAnchor,
         ...(this.#brought.length ? { brought: this.#brought } : {}),
-        ...(asked.senses ? { visitorSenses: sensesOf(visitors, asked.caller) } : {}),
+        visitorSenses: sensesOf(visitors, asked.caller),
         ...(asked.everyone
           ? {
               visitorListeners: this.#listeners(),

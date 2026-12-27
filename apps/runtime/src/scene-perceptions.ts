@@ -917,7 +917,7 @@ export async function readScenePerceptions(
     });
   const sensing = visitors && usesVisitorSenses(visitors) ? visitors : undefined;
   const mayVisit = async () =>
-    sensing !== undefined &&
+    visitors !== undefined &&
     (await unlessRefused(
       (request.absent ? requireAbsentVisitor : requireVisitor)(client, caller, visitorScope).then(
         () => true,
@@ -985,7 +985,7 @@ export async function readScenePerceptions(
       : sceneLabels(state, spaceId);
     const room = map.spaces.find((entry) => entry.id === spaceId);
     if (!room || room.denyEntry !== undefined) return { frames: [] };
-    const visitor = observerIn(state, await mayVisit());
+    const visitor = observerIn(state, !!sensing && (await mayVisit()));
     if (visitorDark(map, spaceId, state, visitor?.senses))
       return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
@@ -1039,7 +1039,10 @@ export async function readScenePerceptions(
           resources.map(({ value }) => value),
         ).policy
       : undefined;
-    const visitor = observerIn(state, await mayVisit());
+    // Even a world without hidden things or lights needs the visitor's own crossings.
+    const visitor = (await mayVisit())
+      ? { personaId, senses: sensesOf(visitorsOf(state), identity) }
+      : undefined;
     const spaceId = anchorIn(state);
     const room = describeRoom(
       state,
@@ -1128,7 +1131,7 @@ export async function readScenePerceptions(
     spaceId: SpaceId;
   }[] = [];
   const heard = request.absent
-    ? (await mayVisit())
+    ? sensing && (await mayVisit())
       ? []
       : undefined
     : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
