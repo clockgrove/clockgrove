@@ -4,13 +4,15 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { actorDecodeOptions, readingOrder } from "@clockgrove/application";
-import { decodeEventBytes } from "@clockgrove/contracts";
+import { actorDecodeOptions, NO_METRICS, readingOrder } from "@clockgrove/application";
+import { decodeEventBytes, decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import type { JournalPage } from "../src/journal-inspector.js";
+import { readPlaceMessages } from "../src/place-messages.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { packWith } from "./private-world-undo-fixture.js";
-import { advanceCommand } from "./world-fixture.js";
+import { advanceCommand, withClient } from "./world-fixture.js";
 import { nativeMcpApplication, nativeMcpClient } from "./world-owner/mcp.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -126,9 +128,44 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
         maxEvents: 4096,
       });
       expect((await owner.submit(burst)).status).toBe(200);
+      // The other place receives the weather while its own clock is still behind. The cause
+      // lies beyond the first 100 positions, so sorting only the two visible windows is wrong.
+      const rain = await owner.submit({
+        ...advanceCommand(owner.world, "late-rain", 0n, null),
+        type: "world.weather.set",
+        payload: { schemaVersion: 2, rainIntensity: 7000 },
+      });
+      expect(rain.status).toBe(200);
+      await withClient(
+        owner.fixture.environment,
+        async (client) => {
+          const {
+            messages: [delivery],
+          } = await readPlaceMessages(
+            client,
+            decodeOpaqueId(scope.tenantId, "TenantId"),
+            "late-rain:dispatch:world-reactions",
+          );
+          const answer = await new PostgreSqlCommandOwner(client, NO_METRICS).answerPlace(
+            delivery!.scope,
+            delivery!.message,
+            () => BigInt(Date.now()),
+          );
+          expect(answer.outcome).toBe("committed");
+        },
+        owner.fixture.database,
+      );
+      const cause = await sql(
+        "SELECT event_id FROM clockgrove.events WHERE command_id='late-rain' AND event_type='weather.changed'",
+      );
+      const effect = await sql(
+        `SELECT event_id FROM clockgrove.events WHERE causation_id='${cause}' AND space_id='${upper}' AND event_type='weather.changed'`,
+      );
+      expect(effect).not.toBe("");
       const full = { ...local, allPlaces: true };
       const first = (await tool(full)).value as JournalPage;
       expect(first.events).toHaveLength(100);
+      expect(first.events.map((e) => e.eventId)).not.toContain(effect);
       expect(first.cursor).toHaveLength(2);
       const next = { ...full, cursor: first.cursor };
       const second = (await http(next)).body as JournalPage;

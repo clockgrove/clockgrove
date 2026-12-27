@@ -52,7 +52,7 @@ export const JOURNAL_ROUTES = ["/v1/runtime/journal"] as const;
 /**
  * Strict `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId }` plus, optionally,
  * `beforeSequence` (a page cursor) and `replayTo` (a partition sequence to replay to), each a
- * positive decimal string.
+ * positive decimal string. With `allPlaces: true`, use `limit` and `cursor` instead.
  */
 export interface JournalInput {
   readonly scope: RuntimeScope;
@@ -164,7 +164,7 @@ export function decodeJournalInput(value: unknown): JournalInput {
 }
 
 /**
- * The world debugger's journal (issue 327): one window of the space's journal, newest first, every
+ * The world debugger’s journal in engine order across places or newest first locally. Includes every
  * event type the caller's ceiling may read, each with the cause its envelope records; and, on
  * request, a replay to one journal position. The causal chain's `runtime:world-inspect` grant and
  * `operator_evidence` ceiling, rate limit and audit, with subject `journal`. Reads under the
