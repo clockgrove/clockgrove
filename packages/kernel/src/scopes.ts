@@ -232,9 +232,10 @@ export const liftingPersonas = ({ lifts = [] }: Partial<Pick<WorldState, "lifts"
 
 /**
  * A character going to another room: the room it leaves, and what goes along, wherever that is kept.
- * The walks this ends are settled as a walk is. Only its frame is read of the room it goes to.
+ * The walks this ends are settled as a walk is. A force mark needs the destination and its light.
  */
-export const goingScope: Scope = (_payload, input) => ({
+export const goingScope: Scope = (payload, input) => ({
+  ...(headerOf(input).fastenings?.forceEvents && { spaces: strings([payload.toSpaceId]) }),
   things: sender(input),
   named: strings(Array.isArray(input.along) ? input.along : []),
   personas: liftingPersonas(headerOf(input)),

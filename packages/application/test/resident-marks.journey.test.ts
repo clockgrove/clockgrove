@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Reduced sight tells height, and a later arrival suspects force from visible marks and the trail it covers.
-import { DEFAULT_DEED_POLICY } from "@clockgrove/contracts";
+import { DEFAULT_DEED_POLICY, type ObjectId } from "@clockgrove/contracts";
 import { DEFAULT_BELIEF_POLICY, reviseWorldBeliefs } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { living, PERCEPTION } from "./living-lighthouse.js";
@@ -35,7 +35,7 @@ async function visit(reduced: boolean) {
     },
     {
       schemaVersion: 1,
-      belongings: [{ objectId: chest, owner: { kind: "character", objectId: master } }],
+      belongings: [{ objectId: chest, owner: { kind: "character", objectId: master as ObjectId } }],
     },
   );
   await world.join("ada");
