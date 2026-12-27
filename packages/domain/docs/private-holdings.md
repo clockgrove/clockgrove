@@ -82,7 +82,7 @@ Returning a hand leaves the table in place until the deck clears.
 
 ## Between places
 
-In a divided world the holder's private look includes a crossing notice for each hand.
+In a divided world the private deal caption and the holder's look explain what happens on crossing.
 Departure locks each hand with a private `reserved` fact. A refusal restores it unchanged.
 On success, `keep` waits here until the player returns. At the next deal here, `return`
 (the default) goes back under the pile and `carry` leaves this deck. An empty deck clears

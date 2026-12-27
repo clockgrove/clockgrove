@@ -29,6 +29,17 @@ export interface HoldingDeclaration {
   readonly game?: string;
 }
 
+/** The same private warning accompanies a deal and the holder's later looks. */
+export function handCrossing(declared: readonly HoldingDeclaration[] | undefined, holding: string) {
+  const disposition = declared?.find((one) => one.id === holding)?.crossing ?? "return";
+  const notice = {
+    keep: "If you cross to another place, your hand will stay here until you return.",
+    return: "If you cross to another place, your hand will go back to the deck.",
+    carry: "If you cross to another place, your hand will come with you.",
+  }[disposition];
+  return { disposition, notice };
+}
+
 /** The limits below are decisions of issue 2184: they bound what one act deals and a state holds. */
 export const MAX_HOLDINGS = 16;
 export const MAX_HOLDING_PIECES = 64;

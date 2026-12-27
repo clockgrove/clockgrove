@@ -75,7 +75,6 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
         down ? decodeOpaqueId("beacon.tower", "SpaceId") : undefined,
       );
       expect(result.value, key).not.toHaveProperty("refusal");
-      return result.events;
     };
     await submit("joined");
     await move("gallery", "north");
@@ -85,19 +84,19 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       {
         holdingId: "keep",
         disposition: "keep",
-        notice: "Your hand will stay here until you return.",
+        notice: "If you cross to another place, your hand will stay here until you return.",
         private: true,
       },
       {
         holdingId: "return",
         disposition: "return",
-        notice: "Your hand will go back to the deck.",
+        notice: "If you cross to another place, your hand will go back to the deck.",
         private: true,
       },
       {
         holdingId: "carry",
         disposition: "carry",
-        notice: "Your hand will come with you.",
+        notice: "If you cross to another place, your hand will come with you.",
         private: true,
       },
     ]);

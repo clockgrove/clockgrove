@@ -8,6 +8,7 @@ import {
   type HoldingDeclaration,
   type HoldingFact,
   type HoldingPiece,
+  handCrossing,
   handIn,
   MAX_HOLDING_PIECES,
   type OpenGame,
@@ -279,22 +280,12 @@ export function holdingView(
   return {
     ...(places &&
       own.length > 0 && {
-        crossing: own.map(({ deck }) => {
-          const disposition =
-            declared?.find((one) => one.id === deck.holding)?.crossing ?? "return";
-          const notice = {
-            keep: "Your hand will stay here until you return.",
-            return: "Your hand will go back to the deck.",
-            carry: "Your hand will come with you.",
-          }[disposition];
-          return {
-            holdingId: deck.holding,
-            ...(deck.gameId && { gameId: deck.gameId }),
-            disposition,
-            notice,
-            private: true as const,
-          };
-        }),
+        crossing: own.map(({ deck }) => ({
+          holdingId: deck.holding,
+          ...(deck.gameId && { gameId: deck.gameId }),
+          ...handCrossing(declared, deck.holding),
+          private: true as const,
+        })),
       }),
     pieces: own.flatMap(({ deck, hand }) =>
       hand.pieces.map((id) => ({
