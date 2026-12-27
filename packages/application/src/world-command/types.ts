@@ -219,6 +219,14 @@ export interface LockedPartitionState {
    * locked until the command ends; absent when nobody of theirs was read of.
    */
   readonly admitsPlayer?: boolean;
+  /** Private state read by the place owner, never part of a public crossing message. */
+  readonly carriedHands?: readonly Pick<
+    Extract<HoldingFact, { action: "dealt" }>,
+    "holding" | "gameId" | "by" | "pieces"
+  >[];
+  readonly arrivedHands?: ReadonlySet<string>;
+  /** Principals who left the world after their confirmed crossing. */
+  readonly departedHolders?: ReadonlySet<string>;
   /** Two players have been in the world, though perhaps never both in this place of it. */
   readonly sharedWorld?: true;
   readonly branchPriorRule?: WorldKernelInput["branchPriorRule"];
