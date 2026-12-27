@@ -41,6 +41,16 @@ for (const resident of [false, true])
                 shared: true,
                 carry: { games: 3 },
                 points: [
+                  ...(!resident && !away
+                    ? [
+                        {
+                          id: "toll",
+                          worth: -1,
+                          says: "Private gallery toll.",
+                          when: { is: "player-in", space: "beacon.gallery" },
+                        },
+                      ]
+                    : []),
                   {
                     id: "found",
                     worth: 3,
@@ -87,7 +97,11 @@ for (const resident of [false, true])
         return gameId;
       };
       if (away) await act(token, { kind: "go", exit: "north" });
+      // Arriving from upstairs costs the teammate a private point before the visible pickup.
+      const mixed = other && !away;
+      if (mixed) await act(other.token, { kind: "go", exit: "north" });
       const gameId = await begin();
+      if (mixed) await act(other.token, { kind: "go", exit: "south" });
       if (resident) await act(token, { kind: "game-pass", gameId });
       else
         expect(
@@ -95,7 +109,12 @@ for (const resident of [false, true])
             .status,
         ).toBe("committed");
       const { score } = await ask("play_why", { token, gameId });
-      expect(score).toMatchObject({ yours: 2, shared: 7, unseenWorth: away ? 5 : 0 });
+      expect(score).toMatchObject({
+        yours: 2,
+        shared: mixed ? 6 : 7,
+        unseenWorth: away ? 5 : mixed ? -1 : 0,
+      });
+      expect(JSON.stringify(score)).not.toContain("Private gallery toll.");
       const own = { worth: 2, says: "Together!", at: expect.any(String) };
       if (away) {
         expect(score.changes).toEqual([{ ...own, act: "world" }]);
@@ -121,7 +140,7 @@ for (const resident of [false, true])
         expect((await ask("play_why", { token, gameId: next })).score.table).toMatchObject({
           fromGameId: gameId,
           games: 1,
-          scores: [{ score: 2 }, { score: 5 }],
+          scores: [{ score: 2 }, { score: 4 }],
         });
       }
     });

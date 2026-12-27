@@ -80,7 +80,16 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   expect(await playing()).toEqual([]);
   expect(await act({ kind: "game-start", game: "plain" })).toMatchObject({ status: "committed" });
   expect((await playing())[0].players[0].score).toBe(0);
-  expect((await ask("answer", (await playing())[0].id)).text).toBe(answer);
+  const restarted = (await playing())[0].id;
+  expect((await ask("answer", restarted)).text).toBe(answer);
+  const restored = await call("play_why", { token, gameId: restarted });
+  expect(restored.value.score.changes).toContainEqual(
+    expect.objectContaining({
+      fromGameId: id,
+      worth: -1,
+      says: "You bought the solution.",
+    }),
+  );
   expect(await act({ kind: "game-start", game: "debt" })).toMatchObject({ status: "committed" });
   const debt = await ask("answer", (await playing())[1].id);
   expect(debt.cost).toBe(5);

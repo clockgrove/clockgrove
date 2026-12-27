@@ -250,10 +250,18 @@ export class PostgreSqlWorldOwnerReader {
         [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED],
       ),
     );
-    const clock = rows
+    return rows
       .map((row) => decodeTimelineClockPolicy(decodeCanonicalNode(record(row, "clock").clock)))
       .find(({ wait }) => wait?.commandId === commandId);
-    if (!clock) return;
+  }
+
+  /** Points earned while the wait's time passed, in journal order even after undo. */
+  async waitedPoints(
+    authorization: RuntimeAuthorizationContext,
+    { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
+    commandId: string,
+    through: bigint,
+  ) {
     // The next player command may start at the same instant the wait ended.
     const points = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
@@ -269,32 +277,24 @@ export class PostgreSqlWorldOwnerReader {
             AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
             AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
             AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId'
-            AND NOT EXISTS (
-              SELECT 1 FROM clockgrove.journal_events later
+            AND e.partition_sequence < COALESCE((
+              SELECT later.partition_sequence FROM clockgrove.journal_events later
                WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
                  AND later.partition_id = asked.partition_id
                  AND later.partition_sequence > asked.partition_sequence
-                 AND later.partition_sequence <= e.partition_sequence
                  AND later.command_id <> asked.command_id
-                 AND later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId')
+                 AND later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId'
+               ORDER BY later.partition_sequence LIMIT 1),e.partition_sequence+1)
           ORDER BY e.partition_sequence`,
-        [
-          tenantId,
-          worldId,
-          timelineId,
-          commandId,
-          CLOCK_POLICY_CHANGED,
-          clock.simulationAnchor.toString(),
-        ],
+        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
       ),
     );
-    const scoreChanges = points.rows.flatMap((row) => {
+    return points.rows.flatMap((row) => {
       const fact = gameFactOf(record(row, "points").fact);
       if (fact?.action !== "game-points" || !fact.credit) return [];
       const { at, act, says } = fact.credit;
       return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
     });
-    return { clock, scoreChanges };
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */

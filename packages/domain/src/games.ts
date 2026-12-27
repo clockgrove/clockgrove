@@ -94,6 +94,7 @@ const maxPayments = MAX_GAME_POINTS * GAME_HINT_LEVELS.length;
 const credit = z.strictObject({
   at: z.string().regex(/^[0-9]+$/u),
   act: id,
+  fromGameId: id.optional(),
   source: z
     .strictObject({
       eventId: id,
@@ -749,8 +750,13 @@ export function applyKeptPoints(state: WorldState, kept: readonly KeptPoints[]):
   const games = kept.reduce<GamesState>((held, { game, ...one }) => {
     if (playingIn(held, { game, ...one }))
       return applyGameFact(held, { action: "game-points", ...one }, state.simulationTime);
-    const { gameId: _gone, ...points } = one;
-    return { ...held, kept: [...(held.kept ?? []), { ...points, game }] };
+    const { gameId, ...points } = one;
+    const carried = {
+      ...points,
+      game,
+      ...(one.credit && { credit: { fromGameId: gameId, ...one.credit } }),
+    };
+    return { ...held, kept: [...(held.kept ?? []), carried] };
   }, state.games ?? NO_GAMES);
   return { ...state, games };
 }
