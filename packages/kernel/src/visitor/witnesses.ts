@@ -82,6 +82,7 @@ export function handlingAudience(
   perception: WorldPerceptionPolicy | undefined,
   targetId: string | undefined,
   visitor?: VisitorIdentity,
+  residentId?: ObjectId,
 ) {
   const bodies = visitorsOf(state);
   const visible =
@@ -103,7 +104,7 @@ export function handlingAudience(
       modality: "sight",
       sourceRevision: state.revision,
       spaceId,
-      actorId: null,
+      actorId: residentId ?? null,
       targetId,
       regionIds: [],
     };

@@ -239,6 +239,8 @@ Each version-2 belief revision or episode adds a private cognition row to
 - belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`; one about a deed says who did what (`deedWords`);
 - episode: `episode <source event type> <participants> in <space>`. Witnessed lights
   use `visitor.sense light`. Full sight records `lightAction`, target and any identified actor.
+  When a resident switches a light on request, `actorId` identifies the resident and
+  `lightActor` is `resident`. Other identified light actors are visitors.
 
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
 `system:world:<world>`; the pass and any rebuild insert from it. Writers must match the indexed event's transaction and fields. No row is

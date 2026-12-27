@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 12
-// test-claim: A witness remembers the visitor changing and covering a light even across darkness
+// test-claim: A witness remembers who is changing and covering a light even across darkness
 //   and delayed perception. Neither an absent nor a screened resident learns the act.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -38,7 +38,11 @@ async function litWorld() {
       space.id === "beacon.gallery" ? { ...space, dark: true } : space,
     ),
     entities: policy.entities.map((item) =>
-      item.id === "beacon.hammer" ? { ...item, light: true } : item,
+      item.id === "beacon.hammer" || item.id === "beacon.chest"
+        ? { ...item, light: true }
+        : item.id === "beacon.pilot"
+          ? { ...item, manner: { heeds: ["light", "extinguish"] } }
+          : item,
     ),
   }));
 }
@@ -91,15 +95,20 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
  FROM clockgrove.cognitive_events WHERE payload->>'sourceEventType'='visitor.sense'`),
         );
       };
-      const pair = (key: string, lightAction: string, identified = true) => [
+      const pair = (
+        key: string,
+        lightAction: string,
+        who: "visitor" | "resident" | "unknown" = "visitor",
+      ) => [
         [
           "beacon.pilot",
           key,
           "PerceptionRecorded",
           {
             lightAction,
-            ...(identified && { actorId: "persona-runtime" }),
-            targetId: objectId,
+            ...(who === "visitor" && { actorId: "persona-runtime" }),
+            ...(who === "resident" && { actorId: "beacon.pilot", lightActor: "resident" }),
+            targetId: who === "resident" ? containerId : objectId,
             spaceId: "beacon.gallery",
             simulationTime: 100000,
             regionIds: [],
@@ -121,6 +130,12 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       expect((await fault(false)).status).toBe(200);
       await move("removeFromContainer");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId } });
+      for (const kind of ["light", "extinguish"]) {
+        await act("ask-" + kind, "visitor.ask", {
+          characterId: "beacon.pilot",
+          action: { kind, objectId: containerId },
+        });
+      }
       await act("south", "visitor.move", { exit: "south" });
       expect((await fault(true)).status).toBe(200);
       await act("physical", "containment.put", { objectId, containerId });
@@ -130,7 +145,9 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
         ...pair("dark", "put out"),
         ...pair("bright", "light"),
         ...pair("placeInContainer", "cover"),
-        ...pair("physical", "cover", false),
+        ...pair("ask-light", "light", "resident"),
+        ...pair("ask-extinguish", "put out", "resident"),
+        ...pair("physical", "cover", "unknown"),
       ]);
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
@@ -147,6 +164,10 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       for (const action of ["light", "put out", "cover"])
         expect((reply.body as TalkReceipt).reply.text).toContain(
           `I saw visitor persona-runtime ${action} beacon.hammer`,
+        );
+      for (const action of ["light", "put out"])
+        expect((reply.body as TalkReceipt).reply.text).toContain(
+          `I saw resident beacon.pilot ${action} beacon.chest`,
         );
       await expectHistoryReplayInert(owner);
     },
