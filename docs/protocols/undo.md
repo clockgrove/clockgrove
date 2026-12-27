@@ -144,7 +144,8 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
+**Stays: done outside the world.** Model calls, reports and costs include `model_calls`,
+`feature_model_calls`, `living_reports`, `living_report_words`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
 `pilot_world_budgets`. [News](world-news.md) counts once a post of it succeeded; any other loses the
