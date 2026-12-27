@@ -18,8 +18,8 @@ import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.j
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { type LocalWorldOptions, type LocalWorldReady, runLocalWorld } from "../local/world.js";
-
 import type { GuestFixture } from "./guest-background.js";
+import { guestTool } from "./guest-world-probe.js";
 import { comeInAmounts } from "./visitor-fixture.js";
 
 export function eventClient(name: string) {
@@ -252,21 +252,7 @@ export async function startWorld(
     await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   const callTool = async (name: string, args: Record<string, unknown>) => {
     if (!plain) return client.callTool({ name, arguments: args });
-    const response = await fetch(`${world.origin}/mcp`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name, arguments: args },
-      }),
-    });
-    return ((await response.json()) as { result: Awaited<ReturnType<typeof client.callTool>> })
-      .result;
+    return guestTool(world.origin, name, args);
   };
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = await callTool(name, args);

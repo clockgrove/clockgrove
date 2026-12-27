@@ -91,14 +91,14 @@ The [local world](../../runbooks/development.md#local-world) reads no environmen
 
 ## What `/mcp` answers
 
-For a caller with no credential, a world that includes apps:
+For guests and members, a world with apps
 
 - advertises the extension `io.modelcontextprotocol/ui`;
 - answers `resources/list` with one `ui://<package>/<version>/app.html` per app, `<package>` without its `@`;
 - answers `resources/read` with the page as it was packed, its type `text/html;profile=mcp-app`, and what it is allowed in `_meta.ui`;
 - adds `_meta.ui.resourceUri` to each linked tool in `tools/list`. Names, descriptions, inputs and answers stay the same, so a client that shows no apps loses nothing.
 
-A world that names no app refuses the resource methods and lists its tools without links. A signed-in member's `/mcp` lists [other tools](world-tools.md) and serves no apps.
+A world that names no app refuses the resource methods and lists its tools without links. Members retain their [other tools](world-tools.md).
 
 The deploy publishes each page to the assets bucket at `mcp-apps/<sha256>.html` and names it in the Worker's `MCP_APPS`, so a rollback serves the earlier version's page. `MCP_APPS` holds at most 5,000 bytes, enough for about ten apps.
 

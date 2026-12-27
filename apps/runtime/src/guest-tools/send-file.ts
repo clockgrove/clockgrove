@@ -75,7 +75,7 @@ async function sendToGame(
   return call(`/${gameId}/media/send?${query}`, token, init);
 }
 
-async function sendToWorld(
+export async function sendToWorld(
   shared: SharedPlay,
   sent: SharedFile,
   file: ReadableStream<Uint8Array>,

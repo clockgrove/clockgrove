@@ -193,18 +193,21 @@ const MEASURE_PROFILE: SceneProfile = {
   loudness: { target: -40, tolerance: 30, truePeakCeiling: -1, encoderHeadroom: 1 },
 };
 
+/** Decision: how far a mix goes down for its peaks. No recorded sound is this much sharper than loud. */
+const QUIETEST = -48;
+
 /** Mixes through the library's `mixScene` into MP3, which it encodes itself, needing no FFmpeg. */
 export function localMixer(): Mixer {
   return {
     async mix(parts, files, { signal }) {
       let mixed: Awaited<ReturnType<typeof mixScene>> | undefined;
-      // Decision: a mix whose peaks keep it from the target is made 4 dB quieter, twice at most; a
+      // Decision: a mix whose peaks keep it from the target is made 4 dB quieter until they fit: a
       // quieter clip beats none. The library refuses a level that would clip.
       // Mastering brings even a lone distant bed back to full loudness. Keep the nearest
       // part's inverse-distance loss in the target. Any local part anchors the usual mix.
       const nearest = Math.min(...parts.map((part) => part.distanceM ?? 1));
       const loss = 20 * Math.log10(nearest);
-      for (const base of [-16, -20, -24])
+      for (let base = -16; mixed === undefined; base -= 4)
         try {
           mixed = await mixScene(
             { parts: [...parts], formats: ["mp3"] },
@@ -215,11 +218,9 @@ export function localMixer(): Mixer {
             },
             { signal },
           );
-          break;
         } catch (error) {
-          if (base === -24 || !String(error).includes("true peak")) throw error;
+          if (base <= QUIETEST || !String(error).includes("true peak")) throw error;
         }
-      if (mixed === undefined) throw new Error("The mix gave no clip");
       const [output] = mixed.outputs;
       if (output === undefined) throw new Error("The mix gave no clip");
       if (mixed.missing.length > 0) throw new Error("A part of the mix has no name or line");

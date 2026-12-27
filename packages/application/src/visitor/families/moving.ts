@@ -90,12 +90,7 @@ const readsAs = (name: string, skeleton: (text: string) => string) => {
 
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
-  if (!act.request.authorityDecision.inputs.roles.map(String).includes("world-guest")) {
-    if (chosen !== undefined)
-      return refused({ code: "invalid-input", reason: "Only a guest may choose a player name." });
-    return;
-  }
-  if (!fallback) return;
+  if (!fallback && chosen === undefined) return;
   // A live act receives only the bodies it names. Check all joins under the entry lock.
   const visitors = act.locked.live?.visitors.all() ?? act.state.visitors ?? [];
   const own = visitors.find(({ personaId }) => personaId === act.personaId);
@@ -106,7 +101,7 @@ function unavailable(act: VisitorAct, chosen?: string) {
   }
   const skeleton = act.installed.playerNameSkeleton;
   if (!skeleton) throw new TypeError("player name comparison unavailable");
-  const key = readsAs(chosen ?? fallback, skeleton);
+  const key = readsAs(chosen ?? fallback ?? "A visitor", skeleton);
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
@@ -161,8 +156,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       )
         return undefined;
       const parsed = playerNameSchema.optional().safeParse(name);
-      if (!parsed.success || (parsed.data !== undefined && !guestLabel(personaId)))
-        return undefined;
+      if (!parsed.success) return undefined;
       return (anchor, context) => {
         const decision = decideVisitorAction(
           mapFor(installed, personaId, anchor, context),

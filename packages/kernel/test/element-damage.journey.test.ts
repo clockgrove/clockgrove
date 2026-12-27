@@ -349,3 +349,71 @@ it("allows shelter and choice cleanup while another object walks", async () => {
   expect(resident.selectedAction).toBeUndefined();
   expect(resident.needs?.wetness).toBe(0);
 });
+
+it("quenches and wets another player's burning post but refuses an ordinary pour", async () => {
+  const base = await yard("fire");
+  const personaId = "ann" as WorldPersonaId;
+  const visitor = { personaId, spaceId: "zone" as SpaceId, senses: emptyVisitorSenses };
+  const water = initialWorldElements(
+    {
+      entities: map.entities,
+      game: { fire: true },
+      elementClasses: [{ material: "cloth", class: "cloth" }],
+      facts: [
+        ...facts,
+        ...Object.entries({ capacity: 2, holds: "water", amount: 2 }).map(([fact, value]) => ({
+          subject: "lamp",
+          fact,
+          value,
+          status: "confirmed",
+        })),
+      ],
+    },
+    0n,
+    1000n,
+  )!;
+  const state = createWorldState({
+    ...base.state,
+    visitors: ["ann", "bo"].map((id) => ({
+      principalId: id,
+      worldMembershipId: id,
+      personaId: id,
+      spaceId: "zone",
+      placedBy: id,
+      turn: 1,
+      discoveries: [],
+      crossings: [],
+    })),
+    entities: base.state.entities.map((t) =>
+      t.objectId === "post"
+        ? {
+            ...t,
+            ownership: { owner: { kind: "persona", personaId: "bo" }, by: "claim", since: 0n },
+          }
+        : t.objectId === "lamp"
+          ? { ...t, heldBy: { kind: "persona", personaId } }
+          : t,
+    ),
+    elements: { ...water, things: { ...water.things, post: base.state.elements!.things.post! } },
+  } as unknown as WorldState);
+  const pour = (state: WorldState) =>
+    decideVisitorElement(
+      base.template.pack.pack.policy,
+      map,
+      { state, possessions: visitorsOf(state).held() },
+      visitor,
+      { kind: "pour", objectId: "lamp", into: "post" },
+    );
+  const out = pour(state);
+  if (!out.ok) throw new Error(out.reason);
+  expect(out.state.elements.things.post).toMatchObject({ heat: "charred", wetness: "soaked" });
+  expect(
+    pour({
+      ...out.state,
+      elements: {
+        ...out.state.elements,
+        things: { ...out.state.elements.things, lamp: water.things.lamp! },
+      },
+    }),
+  ).toMatchObject({ ok: false, code: "not-yours" });
+});

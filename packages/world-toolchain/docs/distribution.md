@@ -46,7 +46,10 @@ The conformance journey compares Node and workerd reports and verifies rejection
 
 Run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
 with behavior and a play or either clock, without an opening run. The check seats the required
-players with the first eligible role and explores optional arrivals, invitations and joins.
+players as guests with both `world-member` and `world-guest` and explores optional arrivals,
+invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitor-policy/games.md)
+it checks a member with the first listed role. Read `scope.guests`, `scope.roles` (the roles used)
+and `scope.eligible` (the alternatives when restricted).
 Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
 The world command applies [turn restrictions](../../domain/docs/game-turns.md), including passes, to the acts and pieces the game governs.
 Secret orders, wall deadlines, player-selected starts, sides and simultaneous instances
@@ -136,9 +139,12 @@ golden's `steps` array. You can also supply flat acts such as
 With `--steps`, omit `--game` on winnability when only one game is defined.
 Flat solver steps, including skill claims and joins, replay through world commands.
 Saved steps and routes containing guest-only acts run through the local guest tools with the same prerequisites as playtest replay.
-These tools handle turns, roles and event starts at runtime.
-They report the ending and step count. A refused act fails a handwritten route. A saved
-route can include expected refusals.
+These tools handle turns, roles and event starts at runtime. They can only play as guests.
+A saved town win has `town: true` on the first step and replays through `play_join` in a fresh
+town. Private wins replay through `play_start`.
+Walkthroughs report the ending and step count. For games with a role list they also report
+`guests`, `roles` and `eligible` on the result. A refused act fails a handwritten route.
+A saved route can include expected refusals.
 
 Save the winning steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
