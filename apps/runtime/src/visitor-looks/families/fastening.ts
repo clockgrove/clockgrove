@@ -12,7 +12,6 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import { livingLook } from "../../visitor-look.js";
-import { installedSpaces } from "../../visitors.js";
 import type { Look, LookFamily, OpenAct } from "../family.js";
 
 declare module "../family.js" {
@@ -60,7 +59,7 @@ function available(look: Look) {
       if (loose || held) {
         const authority = {
           roles: look.roles ?? [],
-          spaceDefinitions: installedSpaces(look.resources),
+          spaceDefinitions: look.sight.spaceDefinitions ?? [],
         };
         for (const { name: exit } of exits) {
           const action = { kind: "brace", objectId: thing.id, exit } as const;

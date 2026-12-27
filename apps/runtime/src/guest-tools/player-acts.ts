@@ -1,5 +1,6 @@
 import { accountAction } from "@clockgrove/domain";
 import { VISITOR_SOUNDS } from "@clockgrove/kernel";
+import { accepted, parsed } from "./accepted.js";
 import { definePlayedAct } from "./played-acts.js";
 import { kind, object, text, ticket } from "./schema.js";
 
@@ -9,6 +10,7 @@ export function registerPlayerActs() {
       "Give the final account in question order, citing a notebook event for each answer.",
     properties: {
       gameId: text,
+      ticket,
       answers: {
         type: "array",
         minItems: 1,
@@ -16,9 +18,14 @@ export function registerPlayerActs() {
         items: object({ answer: text, citation: text }),
       },
     },
-    optional: [],
-    run: (shared, { token, gameId, answers }) =>
-      shared.act(String(token), "commons", { action: { kind: "game-account", gameId, answers } }),
+    optional: ["ticket"],
+    run: (shared, { token, gameId, answers, ticket }) =>
+      shared.act(
+        String(token),
+        "commons",
+        { action: { kind: "game-account", gameId, answers } },
+        typeof ticket === "string" ? ticket : undefined,
+      ),
   });
   definePlayedAct("game-writing", {
     description: "Leave a line after an ending for later worlds from this pack.",
@@ -27,14 +34,18 @@ export function registerPlayerActs() {
     async run(shared, { token, gameId, text, ticket }) {
       const who = String(token);
       const scope = await shared.scopeOf(who);
-      await shared.required(
+      const response = await shared.send(
         "runtime",
         "/v1/runtime/private-worlds/carryover",
         who,
         { version: 1, ...scope, gameId, text },
         typeof ticket === "string" ? ticket : undefined,
       );
-      return shared.observed(who, scope, { status: "committed", text: "Writing left." });
+      if (response.status >= 500) await accepted(response);
+      const outcome = response.ok
+        ? { status: "committed", text: "Writing left." }
+        : shared.refused(response.status, await parsed(response));
+      return shared.observed(who, scope, outcome);
     },
   });
   definePlayedAct("amount-clash", {

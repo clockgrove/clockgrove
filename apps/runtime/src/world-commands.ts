@@ -934,7 +934,7 @@ function standingOf(
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  { policy: installed, facts }: InstalledVisitorPolicy,
+  { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
@@ -944,7 +944,16 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, facts, ...standing, possessions, beside, brought, act: view.body?.standing };
+  return {
+    policy,
+    facts,
+    spaceDefinitions,
+    ...standing,
+    possessions,
+    beside,
+    brought,
+    act: view.body?.standing,
+  };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */

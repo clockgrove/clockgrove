@@ -39,8 +39,8 @@ it("lists and commits plain acts in an app and a text program with models off", 
       ["mass", 40000],
       ["material", "oak"],
       ["moves", "rolled"],
-      ["people", 4],
-      ["propulsion", "pull"],
+      ["people", 1],
+      ["propulsion", "drive"],
       ["riderMass", 70000],
       ["runsOn", ["road"]],
     ].map(([fact, value]) => ({ subject: cart, fact, value })),
@@ -131,10 +131,17 @@ it("lists and commits plain acts in an app and a text program with models off", 
     await play(tip);
     expect(current.outcome.fastening).toBe("tipped");
     expect(current.may.act).not.toContainEqual(tip);
+    await play({ kind: "carry" }, { act: "pickup", thingId: cart });
+    expect(current.look.inventory).toContain(cart);
+    await play(tip);
+    expect(current.look.inventory ?? []).not.toContain(cart);
+    expect(current.may.act).not.toContainEqual(tip);
     await play({ kind: "sound" }, { sound: "hum" });
     await play({ kind: "game-account", gameId }, { answers: [{ answer: personaId, citation }] });
     const writing = { kind: "game-writing", gameId };
     expect(current.may.act).toEqual([writing]);
+    await play(writing, { text: "Too many words" }, "refused");
+    expect(current.outcome.code).toBe("writing-refused");
     await play(writing, { text: "Lamp" });
     expect(current.may.act).toEqual([]);
   }

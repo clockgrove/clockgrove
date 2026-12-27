@@ -752,6 +752,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   // charge (`charge` is once per exchange), never the guest authorization or the world scope.
   return {
     retrySecret: guest.retrySecret,
+    refused,
     required,
     observe,
     perceptions,
