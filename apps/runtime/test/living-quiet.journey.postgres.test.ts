@@ -25,7 +25,7 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut",asy
     // The guest-together recording walks to the stairs by daylight.
     spaces:policy.spaces.map(({dark:_,denyEntry:_flood,...room})=>room),
     standingSounds:[{id:"hum",spaceId:space,radius:3,silentWhenBurningIn:[space],description:"A low hum.",stopped:"The hum stops.",returned:"The hum returns."}],
-    games:[{id:"quiet",name:"Quiet",space,start:{on:"world"},players:{min:2,max:2},score:{name:"Quiet",points:[{id:"quiet",worth:1,when}]},endings:[{id:"quiet",name:"Quiet",how:"Light the lantern in the hut.",says:"The hum stops.",result:"win",others:"win",when}]}]
+    games:[{id:"quiet",name:"Quiet",about:"Silence the hum in the hut.",space,start:{on:"world"},players:{min:2,max:2},score:{name:"Quiet",points:[{id:"quiet",worth:1,when}]},endings:[{id:"quiet",name:"Quiet",how:"Light the lantern in the hut.",says:"The hum stops.",result:"win",others:"win",when}]}]
   }));
   await writePack(pack,source);
   const worker=bundleLocalWorker(work);
