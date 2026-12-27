@@ -7,7 +7,7 @@ import { createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import type { Json } from "./fixtures/lamp-hall.js";
 import { hall, ports } from "./scenario/harness.js";
 
-const resident = { actorId: "sec.parent", tillId: "sec.pond" };
+const resident = { actorId: "sec.parent", tillId: "sec.till" };
 const listing = { ...resident, stockId: "sec.crate", unitPrice: 6 };
 const wages = {
   ...resident,
@@ -22,9 +22,19 @@ const purchase = { ...wages, id: "bread", name: "Bread", purpose: "purchase", am
 
 function build(playerOffers: object[], sale = listing) {
   return hall({
-    edit({ docs }) {
+    edit({ docs, manifest }) {
       const policy = (docs["policies/behavior.json"] as Json).policy;
-      (docs["archetypes/pond.json"] as Json).components["clockgrove.resource"].state.kind = "shell";
+      const till = structuredClone(docs["archetypes/pond.json"] as Json);
+      till.id = "sec.till-kind";
+      till.components["clockgrove.resource"].state.kind = "shell";
+      docs["archetypes/till.json"] = till;
+      manifest.archetypes.push({ id: till.id, version: 1, path: "archetypes/till.json" });
+      docs["actors/till.json"] = {
+        ...(docs["actors/pond.json"] as Json),
+        id: "sec.till",
+        archetype: { id: till.id, version: 1 },
+      };
+      manifest.actors.push({ id: "sec.till", version: 1, path: "actors/till.json" });
       policy.amounts = {
         schemaVersion: 1,
         kinds: [
@@ -34,7 +44,7 @@ function build(playerOffers: object[], sale = listing) {
             many: "shells",
             mass: 2,
             splits: true,
-            archetypeId: "sec.pond-kind@1",
+            archetypeId: "sec.till-kind@1",
           },
         ],
       };
@@ -56,7 +66,7 @@ it("builds named player terms and rejects invalid counterparties and piles", asy
   const seed = await seedGenesis(input, ports);
   if (!seed.ok) throw new Error(JSON.stringify(seed.error));
   expect(
-    seed.value.bundle.state.entities.find((row) => row.objectId === "sec.pond")?.resource,
+    seed.value.bundle.state.entities.find((row) => row.objectId === "sec.till")?.resource,
   ).toEqual({ kind: "shell", quantity: 5 });
   await expect(build([wages, wages])).rejects.toThrow("playerOffers.1.id");
   await expect(build([{ ...rent, amount: 0 }])).rejects.toThrow("playerOffers.0.amount");
@@ -64,7 +74,7 @@ it("builds named player terms and rejects invalid counterparties and piles", asy
   await expect(build([{ ...wages, receiveId: "absent" }])).rejects.toThrow(
     "playerOffers.0.receiveId",
   );
-  await expect(build([{ ...wages, receiveId: "sec.pond" }])).rejects.toThrow("distinct from money");
+  await expect(build([{ ...wages, receiveId: "sec.till" }])).rejects.toThrow("distinct from money");
   await expect(build([{ ...rent, actorId: "sec.shed" }])).rejects.toThrow("expected a resident");
   await expect(build([{ ...rent, tillId: "sec.crate" }])).rejects.toThrow("shop till");
   await expect(build([], { ...listing, tillId: "absent" })).rejects.toThrow("listings.0.tillId");
