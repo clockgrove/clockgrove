@@ -57,8 +57,8 @@ async function call(name, input) {
     }
   return JSON.parse(content[0].text);
 }
-const {token} = await call("shared_join", {});
-for (const text of ${JSON.stringify([UNAVAILABLE, UNPRICED, RULED, OVER])}) await call("shared_attempt", {token, text});
+const {token} = await call("play_join", {});
+for (const text of ${JSON.stringify([UNAVAILABLE, UNPRICED, RULED, OVER])}) await call("play_act", {token, words:text});
 await client.close();
 result();
 `;
@@ -195,15 +195,15 @@ it("counts no odd action stopped before its referee was asked, and every player'
   const { goalProgress } = await source("goal-reach.mjs");
   const { oddActions, oddActionsNotRuled } = await source("group-playtest.mjs");
   const attempt = (outcome: object) => ({
-    name: "shared_attempt",
-    input: { text: "Sing." },
+    name: "play_act",
+    input: { words: "Sing." },
     answer: { outcome },
     error: false,
   });
   const act = (refusal: object) => ({
-    name: "act",
+    name: "play_act",
     input: { action: { kind: "attempt", text: "Sing." } },
-    answer: { refusal },
+    answer: { outcome: { status: "refused", ...refusal } },
     error: false,
   });
   const calls = [

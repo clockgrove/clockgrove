@@ -16,18 +16,6 @@ const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.m
 const lighthouse = fileURLToPath(
   new URL("../../../examples/world-packs/shared-lighthouse", import.meta.url),
 );
-const shared = [
-  "join",
-  "look",
-  "go",
-  "say",
-  "attempt",
-  "emote",
-  "whisper",
-  "wait",
-  "retry",
-  "open",
-];
 const ODD = ["Juggle the lighthouse.", "Sing to the tide.", "Count the gulls aloud."];
 
 // Only the players are scripted: each emits the world's real MCP answers in Claude Code's stream
@@ -87,39 +75,39 @@ async function call(name, input) {
 }
 let limited = false;
 const stopped = () => { throw new Error("the goal hook did not end the session"); };
-if (run.tools[0] === "mcp__world__shared_join") {
-  const {token} = await call("shared_join", {});
+if (run.tools[0] === "mcp__world__play_join") {
+  const {token} = await call("play_join", {});
   writeFileSync(new URL("token-" + process.pid, dir), token);
   // A guest perceives only what happens after it joined: everyone joins before anyone speaks.
   await meet("joined", run.players);
   if (odd) {
-    for (const text of ${JSON.stringify(ODD)}) await call("shared_attempt", {token, text});
-    await call("shared_look", {token:"forged"});
+    for (const text of ${JSON.stringify(ODD)}) await call("play_act", {token, words:text});
+    await call("play_look", {token:"forged"});
   }
   if (prompt.includes("Find the pilot")) {
     // These arrive in the gallery first; their goal ends their sessions there.
     after = () => mark("found");
-    await call("shared_go", {token, exit:"north"});
+    await call("play_act", {token,action:{kind:"go", exit:"north"}});
     stopped();
   } else if (prompt.includes("Meet the others")) {
     // These arrive and say nothing, so their goal to talk is never met and they end unreached.
     await until("found", 2);
-    await call("shared_go", {token, exit:"north"});
+    await call("play_act", {token,action:{kind:"go", exit:"north"}});
   } else {
     // One hall player speaks, the other emotes and answers; each then waits its one turn.
     let first = true;
     try { writeFileSync(new URL("hall-first", dir), "", {flag:"wx"}); } catch { first = false; }
     if (first) {
-      await call("shared_say", {token, text:"Anyone staying?"});
+      await call("play_act", {token,action:{kind:"say", text:"Anyone staying?"}});
       mark("first-said");
       await until("second-said", 1);
     } else {
       await until("first-said", 1);
-      await call("shared_emote", {token, text:"waves."});
-      await call("shared_say", {token, text:"I am staying."});
+      await call("play_act", {token,action:{kind:"emote", text:"waves."}});
+      await call("play_act", {token,action:{kind:"say", text:"I am staying."}});
       mark("second-said");
     }
-    await call("shared_wait", {token});
+    await call("play_act", {token,action:{kind:"wait"}});
     stopped();
   }
 } else {
@@ -180,7 +168,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
     const players = Number(extra[extra.indexOf("--players") + 1]);
     const names =
       tag === "shared"
-        ? shared.map((n) => `shared_${n}`)
+        ? ["play_join", "play_look", "play_act", "play_games", "play_why"]
         : ["play_start", "play_look", "play_act", "play_games"];
     const tools = names.map((name) => `mcp__world__${name}`);
     await mkdir(join(cwd, tag));

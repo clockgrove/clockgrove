@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { livingPrompt, livingTools, playClaude } from "./claude.mjs";
+import { playClaude } from "./claude.mjs";
 import { groupPlaytest } from "./group-playtest.mjs";
 import { readVisitorPolicy } from "./perception-check.mjs";
 
@@ -113,36 +113,27 @@ export function describe({ outcome, failure }) {
  * @param {AbortSignal} signal
  */
 async function gameTotal(ready, gameId, signal, world) {
-  const response = await fetch(
-    new URL(
-      world
-        ? "/v1/runtime/model-costs/query"
-        : `/v1/private-games/${encodeURIComponent(gameId)}/costs`,
-      ready.origin,
-    ),
-    {
-      headers: {
-        authorization: `Bearer ${ready.owner.credential}`,
-        "content-type": "application/json",
-      },
-      ...(world && {
-        method: "POST",
-        body: JSON.stringify({
-          version: 1,
-          tenantId: ready.scope.tenantId,
-          worldId: gameId,
-          timelineId: world.timelineId,
-          spaceId: world.spaceId,
-          fromMs: 0,
-          // The inspector excludes the upper endpoint. Include this millisecond.
-          toMs: Date.now() + 1,
-          groupBy: "world",
-        }),
-      }),
-      signal,
-      redirect: "error",
+  if (!world) return null;
+  const response = await fetch(new URL("/v1/runtime/model-costs/query", ready.origin), {
+    headers: {
+      authorization: `Bearer ${ready.owner.credential}`,
+      "content-type": "application/json",
     },
-  );
+    method: "POST",
+    body: JSON.stringify({
+      version: 1,
+      tenantId: ready.scope.tenantId,
+      worldId: gameId,
+      timelineId: world.timelineId,
+      spaceId: world.spaceId,
+      fromMs: 0,
+      // The inspector excludes the upper endpoint. Include this millisecond.
+      toMs: Date.now() + 1,
+      groupBy: "world",
+    }),
+    signal,
+    redirect: "error",
+  });
   if (!response.ok) return null;
   const costs = await response.json();
   return costs && typeof costs === "object" && "total" in costs ? (costs.total ?? null) : null;
@@ -160,7 +151,7 @@ const WORLD_START_LIMIT = 10 * 60_000;
  * @returns {Promise<{ready:any, secrets:string[], close:() => Promise<void>}>}
  */
 export async function startWorld(pack, interrupt, { args = [], env: extra = {} } = {}) {
-  // world dev normally retains private games between launches.
+  // world dev normally retains worlds between launches.
   const state = await mkdtemp(join(tmpdir(), "clockgrove-playtest-"));
   /** @type {NodeJS.ProcessEnv} */
   const env = { ...process.env, XDG_STATE_HOME: state };
@@ -228,7 +219,6 @@ async function attempt(pack, interrupt, limit) {
   const { ready, secrets, close } = await startWorld(pack, interrupt);
   try {
     const policy = await readVisitorPolicy(pack);
-    const living = policy?.livingOnly === true;
     const agentTimeout = AbortSignal.timeout(limit);
     const {
       agent,
@@ -244,10 +234,6 @@ async function attempt(pack, interrupt, limit) {
       ...result
     } = await playClaude({
       url: ready.mcpUrl,
-      ...(living && {
-        tools: livingTools,
-        prompt: livingPrompt + " Solve the game and maximize your score. Stop when you win.",
-      }),
       signal: AbortSignal.any([interrupt, agentTimeout]),
       secrets,
     });
@@ -255,7 +241,7 @@ async function attempt(pack, interrupt, limit) {
       { won: result.won, exitCode, exitSignal, spawnError, diagnostics, detail },
       { interrupted: interrupt.aborted, timedOut: agentTimeout.aborted },
     );
-    if (living && result.score !== null && policy.games?.length === 1) {
+    if (result.score !== null && policy?.games?.length === 1) {
       const points = policy.games[0].score?.points;
       if (points)
         result.maximumScore = points.reduce(
