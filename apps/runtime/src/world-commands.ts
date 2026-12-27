@@ -2735,7 +2735,8 @@ export class PostgreSqlCommandOwner {
    * Local clock advance (issue 679): runs the due work and lazy settle the alarm would run to move
    * simulation time forward by `spanMs`, or up to the absolute `throughMs`, one transaction per step,
    * at most `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and
-   * never changes the policy; `complete` is false when the step bound stopped it short of the target.
+   * never changes the policy. Request a single step to yield after each transaction and resume
+   * with the same absolute target. Otherwise the usual local bound applies. In either case, `complete` is false when the step bound stopped it short of the target.
    * It moves this one space's partition only. `onStep` gets each committed step's results as it
    * commits, as the alarm's activation hands each step to the scene fanout.
    */
@@ -2744,12 +2745,12 @@ export class PostgreSqlCommandOwner {
     target: ClockAdvanceTarget,
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
-    stepLimit: 1 | typeof LOCAL_ADVANCE_MAX_COMMANDS = LOCAL_ADVANCE_MAX_COMMANDS,
+    chunk?: "single-step",
   ) {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner?.policy.time === "play")
       throw new AuthorizationRefusedError("time here moves only with what the player does");
-    return this.advanceTo(scope, target, ownerGeneration, onStep, undefined, stepLimit);
+    return this.advanceTo(scope, target, ownerGeneration, onStep, undefined, chunk);
   }
 
   /** `advanceBy` for the world's own work, which someone coming from another place brings to any clock. */
@@ -2760,13 +2761,14 @@ export class PostgreSqlCommandOwner {
     onStep?: (commands: readonly WorldCommandResult[]) => void,
     /** The undo line every step must still find the world on. */
     undoLine?: bigint,
-    stepLimit: 1 | typeof LOCAL_ADVANCE_MAX_COMMANDS = LOCAL_ADVANCE_MAX_COMMANDS,
+    chunk?: "single-step",
   ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
+    const stepLimit = chunk === "single-step" ? 1 : LOCAL_ADVANCE_MAX_COMMANDS;
     for (let steps = 0; steps < stepLimit; steps++) {
       const current: ClockOwnerState = owner;
       if (current.previewStopped) throw new BranchRefusedError("branch_stopped");

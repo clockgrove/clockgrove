@@ -1,6 +1,6 @@
 // test-tier: 2
 // test-seconds: 41
-// test-claim: Place owners commit quiet live and sleeping days through 12,800 residents within the inline budget.
+// test-claim: Place owners commit quiet and decision-bearing live and sleeping days through 12,800 residents within the inline budget.
 // test-reason: Building and journaling a town at all three scales needs the nightly runner.
 
 import { seedProjectionHash } from "@clockgrove/application";
@@ -19,14 +19,20 @@ import { placeOwners, placesWorld, room } from "./places-fixture.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 const day = 86_400_000n;
-it.each([128, 1280, 12800])(
-  "advances %i residents by place",
-  async (size) => {
-    const places = size / 64;
+const cases = [128, 1280, 12800].flatMap((size) =>
+  (["quiet", "live", "sleep"] as const).map((load) => ({ size, load })),
+);
+it.each(cases)(
+  "advances $size residents by place ($load)",
+  async ({ size, load }) => {
+    const quiet = load === "quiet";
+    // Keep the original quiet curve. For simultaneous decisions, four full
+    // 16-input transactions per place require continuation across chunks.
+    const places = quiet ? (size === 128 ? 2 : size === 1280 ? 8 : 64) : size / 64;
     const world = await placesWorld({ places, quietTown: true });
     const original = world.birth.state;
     const start = original.simulationTime;
-    const dueAt = start + day / 4n;
+    const dueAt = start + (quiet ? 3n * day : day / 4n);
     const entities = Array.from({ length: size }, (_, i) => ({
       ...original.entities[i % places]!,
       objectId: decodeOpaqueId(`places.resident-${String(i).padStart(5, "0")}`, "ObjectId"),
@@ -69,18 +75,25 @@ it.each([128, 1280, 12800])(
         const played = await partitionOf(fixture, world, born);
         const { scopeOf } = placeOwners(client, played, sql);
         const scopes = Array.from({ length: places }, (_, i) => scopeOf(room(i)));
-        for (const mode of ["live", "sleep"] as const) {
+        for (const mode of quiet ? ["live", "sleep"] : [load]) {
           const owner = new PostgreSqlCommandOwner(client);
           const chunks: number[] = [];
           const first = performance.now();
-          for (const offset of mode === "live" ? [day / 2n, day] : [2n * day]) {
+          for (const offset of mode === "live" ? [day / 2n, day] : [quiet ? 2n * day : day]) {
             for (const scope of scopes) {
               const throughMs = start + offset;
-              for (let step=0; ; step++) {
+              for (let step = 0; ; step++) {
                 expect(step).toBeLessThan(16);
                 const before = performance.now();
-                const result = await owner.advanceBy(scope, { throughMs }, undefined, undefined, 1);
+                const result = await owner.advanceBy(
+                  scope,
+                  { throughMs },
+                  undefined,
+                  undefined,
+                  quiet ? undefined : "single-step",
+                );
                 chunks.push(performance.now() - before);
+                if (quiet) expect(result.complete).toBe(true);
                 if (!result.complete) continue;
                 expect(result.simulationTime).toBe(throughMs);
                 break;
@@ -88,9 +101,11 @@ it.each([128, 1280, 12800])(
             }
           }
           const elapsed = performance.now() - first;
-          const end = start + (mode === "live" ? day : 2n * day);
-          expect(await sql(`SELECT count(DISTINCT schedule_id) FROM clockgrove.partition_schedules
-            WHERE kind='world.decision' AND status='pending' AND due_at=${end + day / 4n}`)).toBe(String(size));
+          const end = start + (quiet && mode === "sleep" ? 2n * day : day);
+          expect(
+            await sql(`SELECT count(DISTINCT schedule_id) FROM clockgrove.partition_schedules
+            WHERE kind='world.decision' AND status='pending' AND due_at=${quiet ? dueAt : dueAt + day}`),
+          ).toBe(String(size));
           const byPlace: Record<string, string[]> = JSON.parse(
             await sql(
               `SELECT json_object_agg(space_id, types) FROM (
@@ -108,6 +123,8 @@ it.each([128, 1280, 12800])(
                 size,
                 places,
                 mode,
+                quiet,
+                chunks: chunks.length,
                 elapsed,
                 max,
                 events: events.length,
@@ -116,9 +133,13 @@ it.each([128, 1280, 12800])(
               "\n",
           );
           const perPlace = [
-            ...Array(64).fill("needs.changed"),
-            ...Array(64).fill("wellbeing.integrated"),
-            ...(mode==="live" ? Array(64).fill("routine.selected") : []),
+            ...(quiet
+              ? []
+              : Array.from({ length: size / places }, () => [
+                  "needs.changed",
+                  "wellbeing.integrated",
+                  "routine.selected",
+                ]).flat()),
             "environment.phase-changed",
             "environment.phase-changed",
             "weather.transitioned",
@@ -129,7 +150,7 @@ it.each([128, 1280, 12800])(
             Object.fromEntries(scopes.map(({ spaceId }) => [spaceId, perPlace.toSorted()])),
           );
           expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
-          expect(events.length).toBeLessThanOrEqual(size * (mode==="live"? 3.1:2.1));
+          expect(events.length).toBeLessThanOrEqual(size * (quiet ? 1 : 3.1));
           const census = await sql(`SELECT json_object_agg(space_id, residents) FROM (
             SELECT space_id, count(*) AS residents FROM clockgrove.partition_state_rows
             JOIN clockgrove.streams USING (tenant_id, timeline_id, partition_id)
