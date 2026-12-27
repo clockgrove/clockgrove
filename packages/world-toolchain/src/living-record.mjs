@@ -74,6 +74,7 @@ export function visitorOf(joined) {
   const visitor = {
     id: joined.personaId ?? joined.guestId ?? joined.look?.selfId,
     token: joined.token,
+    crossing:false,
     known: new Map(),
     games: new Map(),
     quotes: new Map(),

@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { sharedCalls } from "./group-playtest.mjs";
@@ -443,7 +444,17 @@ export async function play(client, steps, route) {
     const visitor = visitors[(step.player ?? 1) - 1];
     if (!visitor) return fail(index, "player absent");
     const { token, known } = visitor;
-    const look = await tool(client, "play_look", { token,...(step.action.tradeId && {plot:{}}) });
+    const inspect = ()=>tool(client,"play_look",{token,...(step.action.tradeId && {plot:{}})});
+    let look=await inspect();
+    // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
+    if (visitor.crossing) {
+      const deadline=Date.now()+30000;
+      while (!look.value?.look?.place && Date.now()<deadline) {
+        await delay(250);
+        look=await inspect();
+      }
+      visitor.crossing=false;
+    }
     if (look.error) return fail(index, look.error);
     const here = livingLook(look.value.look, known);
     remember(visitor, look.value, 0);
@@ -485,6 +496,7 @@ export async function play(client, steps, route) {
     const { outcome, look: after } = acted.value;
     if (!outcome) return fail(index, "act gave no outcome");
     remember(visitor, acted.value, index + 1);
+    visitor.crossing=!!outcome.crossing;
     const inventory = after && livingLook(after, known).answer.inventory;
     if (step.status && step.status !== outcome.status)
       return fail(index, `status expected ${step.status}, got ${outcome.status}`);
