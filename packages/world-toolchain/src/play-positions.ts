@@ -1,0 +1,99 @@
+import { createHash } from "node:crypto";
+import { canMergePlayState, canonicalSerialize } from "../../kernel/src/index.js";
+import type { Position } from "./play-world.js";
+
+// Compare untimed worlds by delays, preserving queue order and the age of needs. Each guest has one body, so its last
+// placement event is attribution only. Keep inventory, discoveries and scores.
+function positionParts({ document, clock }: Position) {
+  const { simulationTime, revision, visitors, entities, ...state } = document.state;
+  // A solo player always starts the next act at now. With another player,
+  // the same move can overlap an earlier act and leave a decision pending.
+  const shared = visitors && visitors.length > 1 && clock.shared;
+  return {
+    state,
+    ...(shared && {
+      shared: {
+        start: shared.start - simulationTime,
+        busy: shared.busy
+          .map(({ personaId, until }) => ({ personaId, until: until - simulationTime }))
+          .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
+      },
+    }),
+    entities: entities.map(({ needs, ...entity }) =>
+      needs
+        ? { ...entity, needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }
+        : entity,
+    ),
+    schedules: document.schedules.map(
+      ({ dueAt, kind, priority, tieBreakKey, payloadVersion, payload, catchUpClass }) => ({
+        remaining: dueAt - simulationTime,
+        kind,
+        priority,
+        tieBreakKey,
+        payloadVersion,
+        payload,
+        catchUpClass,
+      }),
+    ),
+    visitors: visitors?.map(({ placedBy, ...body }) => body) ?? [],
+    randomState: document.randomState,
+  };
+}
+
+function digest(value: unknown) {
+  return createHash("sha256").update(canonicalSerialize(value)).digest("base64");
+}
+
+/** Keep comparison keys and cutoff diagnostics without retaining expanded worlds. */
+export function playPositions(clocks: Set<string>) {
+  const seen = new Map<string, number>();
+  const windows = new Set<string>();
+  let overlap = false;
+  const samples = new Map<string, Map<string, string>>();
+  const changed = new Set<string>();
+  // Coarser comparisons only explain a cutoff. They never decide admission.
+  function observe({ entities, schedules, ...rest }: ReturnType<typeof positionParts>) {
+    if (!overlap && rest.visitors.length > 1) {
+      const { shared, ...other } = rest;
+      const key = digest([other, entities, schedules]);
+      // Admission already distinguished every full key, including the overflow.
+      overlap = windows.has(key);
+      windows.add(key);
+    }
+    const ids = new Set(schedules.map(({ payload }) => payload.objectId));
+    if (!ids.size) return;
+    const key = digest([rest, entities.filter((e) => !ids.has(e.objectId)), [...ids].sort()]);
+    const previous = samples.get(key);
+    const current = new Map<string, string>();
+    for (const id of ids) {
+      const value = digest([
+        entities.filter((e) => e.objectId === id),
+        schedules.filter(({ payload }) => payload.objectId === id),
+      ]);
+      if (previous && previous.get(id) !== value) changed.add(id);
+      current.set(id, value);
+    }
+    if (!previous) samples.set(key, current);
+  }
+  function detail() {
+    const characters = changed.size
+      ? ` Character state or schedule differed for ${[...changed].join(", ")}.`
+      : "";
+    return (
+      characters + (overlap ? " Players’ overlapping acts left different busy intervals." : "")
+    );
+  }
+
+  function find(position: Position, index: number) {
+    for (const schedule of position.document.schedules)
+      if (schedule.kind !== "world.decision") clocks.add(schedule.kind);
+    if (!canMergePlayState(position.document.state, clocks)) return;
+    const parts = positionParts(position);
+    const key = digest(parts);
+    const found = seen.get(key);
+    if (found !== undefined) return found;
+    observe(parts);
+    seen.set(key, index);
+  }
+  return { find, detail };
+}

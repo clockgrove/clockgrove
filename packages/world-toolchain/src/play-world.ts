@@ -13,6 +13,7 @@ import {
   type PartitionStateDocument,
   sensesOf,
   type TimelineClockPolicy,
+  VISITOR_COMMONS,
   visitorsOf,
 } from "../../application/src/index.js";
 import {
@@ -22,6 +23,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
+import { gameFactOf } from "../../domain/src/index.js";
 import { perceptionPolicyOf } from "../../kernel/src/index.js";
 import {
   readableSdkSource,
@@ -42,6 +44,8 @@ export interface Position {
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
   sequence: number;
+  /** Awards in this command and its due work. Ended games retain only totals. */
+  awards: readonly { gameId: string; points: string }[];
 }
 
 export function person(player: number) {
@@ -114,6 +118,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       0n,
     ),
     sequence: 0,
+    awards: [],
   };
   const { tenantId, worldId, timelineId, partitionId } = state;
   const target = { tenantId, worldId, timelineId };
@@ -176,6 +181,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });
+    const awards: { gameId: string; points: string }[] = [];
     const live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
@@ -225,6 +231,20 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             },
           });
           live.settle(append.state !== undefined);
+          if (append.outcome === "committed") {
+            for (const { type, payload } of append.events) {
+              if (
+                type !== VISITOR_COMMONS ||
+                !payload ||
+                typeof payload !== "object" ||
+                !("fact" in payload)
+              )
+                continue;
+              const fact = gameFactOf(payload.fact);
+              if (fact?.action === "game-points")
+                awards.push({ gameId: fact.gameId, points: fact.points });
+            }
+          }
           clock = append.clockPolicy ?? clock;
           continuation = append.continuation
             ? {
@@ -265,7 +285,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     );
     if (due.status === "pending" || due.status === "refused")
       return { stopped: due.status } as const;
-    return { position: { document: live.document, clock, sequence } } as const;
+    return { position: { document: live.document, clock, sequence, awards } } as const;
   }
   return { ok: true, initial, act, policy, behavior: behavior.policy } as const;
 }

@@ -211,6 +211,16 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
                 phases: [{ id: "race", rule: "ordered", end: { count: 1 } }],
               },
             }),
+            ...(trap && {
+              score: {
+                name: "Points",
+                points: [
+                  { id: "charts", worth: 1, when: { is: "player-in", space: "beacon.gallery" } },
+                  { id: "lamp", worth: 1, when: goal.when },
+                  { id: "tool", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } },
+                ],
+              },
+            }),
             endings: [
               ...(scenario === "process"
                 ? [
@@ -382,7 +392,54 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     result: { complete: true, elapsedMs: "7404", reached: ["light"] },
   });
   await pack(1, "trap");
-  expect(check()).toMatchObject({
+  const partial = check("--max-positions", "3").result;
+  expect(partial).toMatchObject({
+    complete: false,
+    positions: 3,
+    routes: {
+      complete: false,
+      goals: [
+        { goal: "charts", attainable: true, walkthrough: [solo[0]] },
+        { goal: "lamp", attainable: null },
+        { goal: "tool", attainable: null },
+        { goal: "light", attainable: null },
+        { goal: "never", attainable: null },
+      ],
+    },
+  });
+  expect(partial.routes).not.toHaveProperty("closed");
+  expect(partial).not.toHaveProperty("traps");
+  const trapped = check();
+  const { routes, traps } = trapped.result;
+  expect(routes.goals).toMatchObject([
+    { kind: "point", goal: "charts", attainable: true, walkthrough: [solo[0]] },
+    { kind: "point", goal: "lamp", attainable: true, walkthrough: solo },
+    { kind: "point", goal: "tool", attainable: false, walkthrough: null },
+    { kind: "win", goal: "light", attainable: true, walkthrough: solo },
+    { kind: "win", goal: "never", attainable: false, walkthrough: null },
+  ]);
+  expect(routes.edges[routes.goals[3].targets[0]]).toMatchObject({
+    step: solo[1],
+    awards: ["lamp"],
+  });
+  expect(traps).toEqual([
+    { edge: expect.any(Number), how: { ending: "lost" }, lasting: "rest of game" },
+  ]);
+  const edge = traps[0].edge;
+  expect(routes.edges[edge]).toEqual({
+    from: 0,
+    to: expect.any(Number),
+    step: { player: 1, kind: "move", exit: "east" },
+    spaceId: "beacon.hall",
+    durationMs: "1234",
+    awards: [],
+  });
+  expect(routes.closed).toEqual([
+    { edge, kind: "point", goal: "charts" },
+    { edge, kind: "point", goal: "lamp" },
+    { edge, kind: "win", goal: "light" },
+  ]);
+  expect(trapped).toMatchObject({
     status: "failed",
     refusal: { code: "TRAP" },
     result: {
