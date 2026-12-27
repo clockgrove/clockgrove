@@ -150,7 +150,11 @@ export async function runWorldCommand(
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
-    goes || timedMap || settles || placementPolicy?.standingSounds?.length
+    goes ||
+    timedMap ||
+    settles ||
+    placementPolicy?.standingSounds?.length ||
+    (placeMessage && "crossing" in placeMessage && installed?.carrying)
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =
@@ -529,7 +533,7 @@ export async function runWorldCommand(
               locked,
               kernelStep,
               placeMessage,
-              { behavior, installed: equipped },
+              { behavior, installed: facts ? { ...equipped, facts } : equipped },
               perceived,
             )
           : kernelStep;

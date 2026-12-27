@@ -86,7 +86,7 @@ Later acts queue behind waiting ones. Report which acts completed. Retry an unan
 with its original key. Without a key, look first to avoid repeating it.
 
 Acts include `listen` and `touch` (feel for things, returning names and handles in `outcome.found`),
-`put` (place a held `objectId` in `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
+`put` and `take-out` (pass `objectId` and `containerId`), `light` and `extinguish` (pass the light’s ID as `target`), `go`, `say`, `emote`, `whisper`, `attempt`, `wait`;
 [`talk`](../guest-talk.md); [`examine`](../../../packages/kernel/docs/examining.md);
 [`carry`, `use` and `ask`](../../../packages/kernel/docs/characters.md);
 [`order`](../../../packages/kernel/docs/orders.md), which sends a character somewhere;

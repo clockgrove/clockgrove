@@ -133,7 +133,7 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
             sounds: heardStandingSounds(
               policy,
               spaceId,
-              new Set(burningSpaces(state, senses)),
+              new Set(burningSpaces(state, senses, policy)),
               state,
               policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
             ).map((sound) => sound.text),

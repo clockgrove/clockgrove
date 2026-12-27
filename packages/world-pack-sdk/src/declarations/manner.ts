@@ -26,6 +26,8 @@ export const ASKED_ACTS = [
   "drop",
   "give",
   "use",
+  "light",
+  "extinguish",
   "teach",
   "lift",
   "leg-up",
