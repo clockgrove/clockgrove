@@ -94,20 +94,9 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       expect(await heard()).toEqual(pair(stop));
       await scene("perception-fault", { on: "false" });
       await submit("north", "visitor.move", { exit: "north" });
-      const recovered = await heard();
-      expect(
-        recovered,
-        JSON.stringify([
-          await owner.sql(
-            `SELECT string_agg(event_type||partition_sequence::text,',' order by partition_sequence) FROM clockgrove.events`,
-          ),
-          await owner.sql("SELECT covered_sequence FROM clockgrove.perception_cursors"),
-          owner
-            .logs()
-            .filter((s) => s.includes("perception"))
-            .slice(-3),
-        ]),
-      ).toEqual([...pair(stop), ...pair(start)]);
+      await submit("near", "visitor.sound", { action: { kind: "whistle" } });
+      expect(await heard()).toEqual([...pair(stop), ...pair(start)]);
+
       expect(
         await owner.sql(`SELECT string_agg(command_id,',' ORDER BY actor_sequence) FROM clockgrove.cognitive_events
       WHERE actor_id='beacon.pilot' AND event_type='PerceptionRecorded' AND command_id IN ('light','between','extinguish')`),
