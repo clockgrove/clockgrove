@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
+  afterJointCrossing,
   borneBy,
   guestLabel,
   personaHolder,
@@ -10,10 +11,12 @@ import {
 import {
   commonsVisitorMap,
   crossingHelpDenial,
+  decideLiftCarried,
   decideVisitorAction,
   decideVisitorMobility,
   meetsExitRequirement,
   type Possession,
+  type VisitorRoles,
   type VisitorSenses,
   type VisitorTransition,
   visitorInventory,
@@ -149,6 +152,7 @@ export function previewVisitorMove(
     readonly personaId: WorldPersonaId;
     readonly senses: VisitorSenses;
     readonly roles: readonly string[];
+    readonly bearerRoles: VisitorRoles;
     readonly possessions: readonly Possession[];
   },
   state: WorldState,
@@ -162,13 +166,27 @@ export function previewVisitorMove(
   const inventory = visitorInventory(visitor.possessions, visitor.personaId);
   const denial = moveDenial({ ...visitor, policy, state }, move.transition, inventory);
   if (denial) return { spaceId, reason: denial.reason };
+  const person = personaHolder(visitor.personaId);
+  const destination = { spaceId, exit, frameId: frameOf(installed, spaceId) };
+  if (borneBy(state, person, from)) {
+    const carried = decideLiftCarried(
+      policy,
+      { state, possessions: visitor.possessions },
+      { person, spaceId: from, roles: visitor.roles, senses: visitor.senses },
+      destination,
+      visitor.bearerRoles,
+    );
+    return carried.ok
+      ? { spaceId, state: afterJointCrossing(state, carried.events[0].payload) }
+      : { spaceId, reason: carried.reason };
+  }
   if (!inventory.length) return { spaceId, state };
   // Carry the projected possessions forward so later steps judge the same load in their own room.
   const crossing = decideVisitorMobility(
     policy,
     { state, possessions: visitor.possessions },
     { ...visitor, spaceId: from, presentPersonas: [] },
-    { kind: "crossSpace", spaceId, exit, frameId: frameOf(installed, spaceId) },
+    { kind: "crossSpace", ...destination },
   );
   return crossing.ok ? { spaceId, state: crossing.state } : { spaceId, reason: crossing.reason };
 }

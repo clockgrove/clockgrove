@@ -96,3 +96,63 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
   for (const exit of ["stairs", "path"])
     expect(await go(exit)).toMatchObject({ status: "committed" });
 });
+
+it("weighs a shared load at the exit later in the route", async ({ onTestFinished }) => {
+  const chest = "beacon.chest",
+    backTo = "beacon.tower";
+  const { call } = await (await guestWorlds(onTestFinished))("bearers", true, undefined, {
+    policy: ({ spaces, mobility }) => ({
+      carrying: true,
+      mobility: {
+        ...mobility,
+        archetypes: mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+      },
+      spaces: spaces.map((room) =>
+        room.id === "beacon.gallery"
+          ? {
+              ...room,
+              exits: room.exits.map((exit) =>
+                exit.name === "up" ? { ...exit, way: { bears: 15000 } } : exit,
+              ),
+            }
+          : room,
+      ),
+    }),
+    facts: [
+      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "people", value: 2 },
+      { subject: chest, fact: "size", value: "two-person" },
+    ],
+  });
+  const ada = (await call("play_join")).value;
+  const bo = (await call("play_join")).value;
+  const { token } = ada;
+  const go = async (exit: string) =>
+    (await call("play_act", { token, action: { kind: "go", exit } })).value.outcome;
+  for (const exit of ["north", "up", "down", "south"])
+    expect(await go(exit)).toMatchObject({ status: "committed" });
+  const lift = async (who: string, action: object) =>
+    (await call("play_act", { token: who, action })).value.outcome;
+  expect(
+    await lift(token, { kind: "lift", objectId: chest, personId: bo.personaId }),
+  ).toMatchObject({ status: "committed" });
+  expect(
+    await lift(bo.token, {
+      kind: "accept",
+      help: "lift",
+      objectId: chest,
+      personId: ada.personaId,
+    }),
+  ).toMatchObject({ status: "committed" });
+  const reason =
+    "Up would not bear all you carry. You could let go of what you carry together first.";
+  expect((await call("play_hint", { token, backTo })).value.hint).toEqual({
+    backTo,
+    exits: ["north", "up"],
+    text: `north → up (${reason})`,
+  });
+  expect(await go("north")).toMatchObject({ status: "committed" });
+  expect(await go("up")).toMatchObject({ status: "refused", reason });
+});
