@@ -153,7 +153,9 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     "stone",
     "--steps",
     JSON.stringify(golden.steps),
-  );
+  ).catch((error) => {
+    throw new Error(error.stdout, { cause: error });
+  });
   expect(JSON.parse(result.stdout).result).toMatchObject({ ending: "home", steps: 6 });
   golden.steps[1].state.place = "harbor";
   await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(golden));
