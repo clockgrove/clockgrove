@@ -29,12 +29,14 @@ import {
   type VisitorMap,
   visitorItem,
   visitorsOf,
+  visitorBodySenses,
   withAmounts,
 } from "@clockgrove/kernel";
 import {
   eventPlaces,
   type HydratedWorldOwner,
   keepsNotebook,
+  mayRestore,withClientTransaction,
   type OwnAnswer,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
@@ -44,10 +46,11 @@ import {
   visitorVisits,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import type { ReplayBudget } from "./scene-perception-history.js";
+import {DamageHistory} from "./damage-history.js";
+import {sceneHistory,type ReplayBudget } from "./scene-perception-history.js";
 import {
   DANGER,
-  HOLDING_ALONE,
+  HOLDING_ALONE,installedPerceptionPolicy,
   quotation,
   ROUND_ALONE,
   readScenePerceptions,
@@ -73,6 +76,7 @@ export interface NotebookQuery {
   /** The id or name of a person, place or thing. */
   readonly about?: string;
   readonly thing?: string;
+  readonly damage?:true;
   /** Only entries before this place: a page's `earlier`. */
   readonly before?: NotebookPlace;
 }
@@ -333,7 +337,7 @@ export async function readNotebook(
   artifacts: ArtifactStore | undefined,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
-  { about, before, thing }: NotebookQuery,
+  { about, before, thing, damage }: NotebookQuery,
 ): Promise<NotebookPage | typeof NO_NOTEBOOK> {
   const { personaId, worldMembershipId, principalId } = context;
   if (!personaId || !worldMembershipId)
@@ -344,7 +348,7 @@ export async function readNotebook(
   const policy = visitorPolicyOf(policies);
   if (
     !policy ||
-    (thing === undefined && !(await keepsNotebook(client, authorization, scope, policy.notebook)))
+    (!damage && thing === undefined && !(await keepsNotebook(client, authorization, scope, policy.notebook)))
   )
     return NO_NOTEBOOK;
   const stored = await reader.hydrate(authorization, scope);
@@ -358,12 +362,23 @@ export async function readNotebook(
   const since = await visitorSince(client, caller, place);
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
+  const map=withBrought(policy,await visitorBrought(client,caller,place,head));
+  const behavior=behaviorPolicyOf(policies);
+  let account={};
+  if(thing!==undefined||damage){
+    const starter=await withClientTransaction(client,{authorization},()=>mayRestore(client,scope,[]));
+    const facts=await reader.installedFacts(authorization,scope,installed);
+    const history=new DamageHistory({...map,facts,...behavior},{principalId,worldMembershipId,personaId},starter,state,visitorBodySenses({facts}).includes("sight"),installedPerceptionPolicy(installed));
+    const after=scope.timelineId.startsWith("branch:")?since-1n:0n;
+    for await(const step of sceneHistory(client,authorization,place,stored.packContentHash,after,head,{after,describe:false,cues:[],...(artifacts&&{artifacts})})){
+      if(!step)return {version:1,entries:[],partial:true};
+      history.visit(step,thing);
+    }
+    account=history.answer(thing);
+    if(damage)return {version:1,entries:[],...account};
+  }
   const known = new Known(
-    withAmounts(
-      withBrought(policy, await visitorBrought(client, caller, place, head)),
-      behaviorPolicyOf(policies)?.amounts,
-      state,
-    ),
+    withAmounts(map,behavior?.amounts,state),
     stored,
     { principalId, worldMembershipId, personaId },
   );
@@ -652,6 +667,7 @@ export async function readNotebook(
   const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
   return {
     version: 1,
+    ...account,
     entries: written.map(({ entry }) => entry),
     // Declines may stand where the notebook starts, with no event after it.
     ...((through > start || cut !== undefined) && { earlier }),

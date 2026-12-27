@@ -1,0 +1,99 @@
+// test-tier: 1
+// test-seconds: 35
+// test-claim: Living damage follows broken supports and pieces, with personal gaps and claim and starter reads across undo and recovery.
+// test-reason: Play, journal visibility and restarting the worker need the same PostgreSQL database.
+import {mkdtemp,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {expect,it} from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import {bundleLocalWorker,type LocalDatabaseFixture} from "../local/world.js";
+import {pair,poster,scratch,startWorld} from "./guest-shared-world.js";
+import {serving} from "./wickerfold-world.js";
+
+it("traces damage only as far as the player knows it",async({onTestFinished})=>{
+  const work=await mkdtemp(join(tmpdir(),"damage-history-"));
+  onTestFinished(()=>rm(work,{recursive:true,force:true}));
+  const worker=bundleLocalWorker(work);
+  const {toolId,targetId:desk}=pair,chair="beacon.chair",axe="beacon.axe-01",board=chair+".piece-1",chest="beacon.chest";
+  await database.withDisposableDatabase(async(fixture:LocalDatabaseFixture)=>{
+    const {world,call,close,state}=await startWorld(work,worker,true,undefined,{
+      database:{fixture,mode:"provision"},
+      time:"play",steadyWeather:true,decisionAndTideIntervalMs:30000n,
+      facts:[
+        {subject:"beacon.axe-02",fact:"heat",value:"burning"},
+        {subject:"beacon.axe-02",fact:"material",value:"paper"},
+        ...[ [axe,500,"wood"],[chair,6000,"oak"],[chest,2000,"glass"],[desk,5000,"wood"],[toolId,3000,"iron"] ].flatMap(([subject,mass,material])=>[{subject,fact:"mass",value:mass},{subject,fact:"material",value:material}]),
+        {subject:"visitor",fact:"mends",value:["wood"]},
+      ],
+      elementClasses:[{material:"paper",class:"tinder",status:"confirmed"}],
+      behavior:{ownership:{schemaVersion:1,belongings:[]}},
+      policy:{livingOnly:true,game:{fire:true,visitors:{maximum:4},structure:[
+        {id:chair,part:"post",bears:30000},{id:desk,part:"panel",restsOn:[chair],bears:0},
+      ]}},
+    });
+    const ask=async(name:string,args:object={})=>{
+      const result=await call(name,{...args});
+      expect(result.error,JSON.stringify(result.value.error)).toBe(false);
+      return result.value;
+    };
+    const history=(token:string,thing?:string)=>ask("play_why",{token,...(thing?{thing}:{damage:true})});
+    const play=async(token:string,action:object)=>{
+      let {outcome}=await ask("play_act",{token,action});
+      if(outcome.confirm)({outcome}=await ask("play_act",{token,action:{...action,confirm:outcome.confirm}}));
+      expect(outcome).toMatchObject({status:"committed"});
+    };
+    const pickup={kind:"carry",act:"pickup",thingId:toolId};
+    const hit={kind:"hit",toolId,targetId:chair};
+    const leave={kind:"go",exit:"north"};
+    let saved;
+    try{
+      const town=await ask("shared_join");
+      expect((await ask("shared_attempt",{token:town.token,text:scratch})).outcome.status).toBe("committed");
+      expect((await history(town.token,desk)).changes).toMatchObject([{how:"try",tool:toolId,from:"whole",to:"marked"}]);
+      const starter=await ask("play_start",{entry:"invited",time:"play"});
+      const invite=()=>ask("play_join",{invitation:starter.invitation});
+      const actor=await invite(),friend=await invite();
+      await play(starter.token,leave);
+      const token=actor.token;
+      await play(token,pickup);
+      await play(token,hit);
+      const cracked=await history(token,chair);
+      expect(cracked.changes).toMatchObject([{by:actor.personaId,thing:chair,tool:toolId,from:"whole",to:"cracked"}]);
+      await play(token,{...hit,kind:"mend",materialId:axe});
+      expect((await history(token,chair)).changes.at(-1)).toMatchObject({how:"mend",used:axe,thing:chair,from:"cracked",to:"whole"});
+      expect((await ask("play_undo",{token})).outcome.status).toBe("committed");
+      expect(await history(token,chair)).toEqual(cracked);
+      await play(friend.token,leave);
+      await play(token,{...hit,kind:"mend",materialId:axe});
+      expect((await history(friend.token,chair)).shows).toBe("cracked");
+      await play(friend.token,{kind:"go",exit:"south"});
+      const returned=await history(friend.token,chair);
+      expect(returned.changes).toEqual([expect.objectContaining({to:"cracked"}),{kind:"missed"}]);
+      expect(returned.shows).toBe("whole");
+      await play(friend.token,leave);
+      await play(token,hit);
+      await play(token,hit);
+      expect(await history(friend.token,chair)).toEqual(returned);
+      expect((await history(friend.token,board)).changes).toEqual([]);
+      const fallen=await history(starter.token,desk);
+      expect(fallen.changes.map((c:{to:string})=>c.to)).toEqual(["cracked","whole","cracked","broken","fallen"]);
+      expect(fallen.changes.at(-1)).toMatchObject({after:chair,how:"collapse",from:"standing",thing:desk,by:actor.personaId,tool:toolId});
+      expect((await history(token,board)).changes.at(-1)).toMatchObject({pieces:expect.arrayContaining([board]),thing:chair});
+      await play(friend.token,{kind:"go",exit:"south"});
+      expect((await ask("shared_commons",{token:friend.token,kind:"own-claim",objectId:board})).outcome.status).toBe("committed");
+      expect((await history(friend.token,board)).changes).toEqual((await history(starter.token,board)).changes);
+      const all=await history(starter.token);
+      expect(all.changes).toContainEqual(expect.objectContaining({how:"burned",to:"ash"}));
+      expect(all.changes).toContainEqual(fallen.changes.at(-1));
+      const journal=async(body:object)=> (await (await poster(world.origin)("/v1/runtime/journal",{schemaVersion:1,...starter.world,...body},world.owner.credential)).json()) as Record<string,unknown>;
+      expect(await journal({replayTo:(await journal({})).journalHead})).toMatchObject({replay:{status:"replayed",matchesLive:true}});
+      expect(await history(starter.token)).toEqual(all);
+      saved={token:starter.token,all};
+    }finally{await close();}
+    await serving(fixture,worker,join(work,"lighthouse"),state)("resume",async(_,again)=>{
+      expect((await again("play_why",{token:saved.token,damage:true})).value).toEqual(saved.all);
+    });
+  });
+});
