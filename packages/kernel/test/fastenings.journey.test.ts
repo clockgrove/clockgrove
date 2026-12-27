@@ -121,6 +121,36 @@ it("clears both faces when a brace is put away, fetched, lifted or retired and s
     passageHeld(policy, state, "yard", "in"),
   ];
   expect(held(world)).toEqual([true, true]);
+  const yard = decodeOpaqueId("yard", "SpaceId");
+  const damaged = world.entities.map((entity) =>
+    entity.objectId === "chair" ? { ...entity, damage: { mass: 10000 } } : entity,
+  );
+  expect(
+    decideVisitorAction(
+      {
+        ...policy,
+        entrySpaceId: yard,
+        entities: [],
+        bodySenses: ["touch"],
+        facts: [
+          { subject: "chair", fact: "material", value: "wood" },
+          { subject: "chair", fact: "mass", value: 50000 },
+        ],
+      },
+      yard,
+      { kind: "move", exit: "in" },
+      {
+        state: { ...world, entities: damaged },
+        personaId: decodeOpaqueId("ada", "WorldPersonaId"),
+        senses: emptyVisitorSenses,
+      },
+    ),
+  ).toEqual({
+    ok: false,
+    code: "fastened",
+    reason:
+      "The way in will not give. Something set against the far side holds it shut. It gives a little when you lean on it; force might break it.",
+  });
   const act = (state: WorldState, type: string) => {
     const payload = type === "object.retire" ? { disposition: "discard" } : { containerId: "ada" };
     const command = containmentInput(

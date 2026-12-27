@@ -95,6 +95,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         {
           ...mapFor(installed, personaId, anchor, context),
           ...(installed.facts && { facts: installed.facts }),
+          ...(context?.amounts && { amounts: context.amounts }),
         },
         anchor,
         { kind: "move", exit },

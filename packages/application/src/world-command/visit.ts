@@ -196,6 +196,7 @@ export function runVisit(
   const decided = admitted.decide(anchor, {
     state,
     senses,
+    amounts: behavior.policy.amounts,
     possessions: locked.holdings?.possessions ?? [],
   });
   if (!decided.ok) return declined(family, decided);

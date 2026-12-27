@@ -61,6 +61,7 @@ export type DecideVisitorAct<Fields> = (
     readonly state: WorldState;
     readonly senses: VisitorSenses;
     readonly possessions?: readonly Possession[];
+    readonly amounts?: VisitorMap["amounts"];
   },
 ) => VisitorDeclined | (VisitorAccepted & Fields);
 

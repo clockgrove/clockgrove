@@ -3,6 +3,7 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import { visitorBodySenses } from "./body-senses.js";
+import { withDamage } from "./damage-matter.js";
 import {
   fasteningResistance,
   holdsFast,
@@ -47,6 +48,7 @@ function heldWords(
   const { fastening, condition, inside, own, far } = hold;
   const carries = (id: string) =>
     visitorInventory(visitor.possessions ?? [], visitor.personaId).some((key) => key === id);
+  const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
   const words = refusalWords({
     ...(fastening && { fastening }),
     fastened: condition === "fastened",
@@ -54,8 +56,8 @@ function heldWords(
     braces: own.length ? [{ name: "something on this side" }] : far.length ? [{}] : [],
     attempt: { inside, carries },
     sensing,
-    push: push(policy.facts, false),
-    holds: fasteningResistance(hold, policy.facts ?? []),
+    push: push(facts, false),
+    holds: fasteningResistance(hold, facts ?? []),
   });
   return condition === "fastened" && fastening?.keyId && carries(fastening.keyId)
     ? words + " Something you carry might fit the keyhole."
