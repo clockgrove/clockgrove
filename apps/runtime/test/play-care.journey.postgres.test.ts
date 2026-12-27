@@ -24,7 +24,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
         criticalHealth: 2000,
       },
     },
-    stacks: { hammer: ["food", 3], "axe-01": ["water", 3] },
+    stacks: { hammer: ["food", 100], "axe-01": ["water", 100] },
     policy: {
       playerNeeds: { clothing: [axe] },
       game: { harm: true },
