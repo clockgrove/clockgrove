@@ -106,8 +106,9 @@ export async function visitorTurn(
   const missing = { content: [UNAVAILABLE] };
   if (result.unobserved !== undefined) return missing;
   try {
-    const radio = clip ? { clip } : turnMedia === "pictures" ? undefined : radioTurn(result);
-    if (turnMedia !== "pictures" && !radio) return missing;
+    const audio = turnMedia === "sound" || turnMedia === "both";
+    const radio = clip ? { clip } : audio ? radioTurn(result) : undefined;
+    if (audio && !radio) return missing;
     const response = await shared.send(
       "runtime",
       "/v1/runtime/visitors/turn",

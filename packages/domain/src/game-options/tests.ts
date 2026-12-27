@@ -42,6 +42,14 @@ export type GameTest = Readonly<Record<TryResult, TryOutcome>> & {
 
 declare module "../games.js" {
   interface GameDeclaration {
+    /** Requirements on the resolved act or on an explicit result of this game's test. */
+    readonly needs?: readonly {
+      readonly when:
+        | TestedAct
+        | { readonly kind: "skill"; readonly test: string; readonly result: TryResult };
+      readonly piece: string;
+      readonly refusal: string;
+    }[];
     /** What its players' clients may settle; only in a game that players start and invite others to. */
     readonly tests?: readonly GameTest[];
   }
@@ -58,7 +66,7 @@ declare module "../games.js" {
 }
 const CODE = "INVALID_POLICY";
 export const option: GameOption = {
-  keys: ["tests"],
+  keys: ["needs", "tests"],
   reader({ isRecord, record, space, thing, oneOf, fail, told, text, each, distinct }) {
     function testedAct(input: unknown, at: string): TestedAct {
       const kind = isRecord(input) ? input.kind : undefined;
@@ -118,7 +126,7 @@ export const option: GameOption = {
       };
     }
 
-    return ({ raw, at }, { start }) => {
+    return ({ raw, at, pieces }, { start }) => {
       const tests =
         raw.tests === undefined ? undefined : each(raw.tests, `${at}.tests`, MAX_GAME_TESTS, test);
       if (tests) {
@@ -135,7 +143,26 @@ export const option: GameOption = {
         );
       }
 
-      return tests ? { tests } : {};
+      const options = tests ? { tests } : {};
+      if (raw.needs === undefined) return options;
+      const available = pieces(text(raw.id, `${at}.id`, CODE));
+      const needs = each(raw.needs, `${at}.needs`, MAX_GAME_TESTS, (entry, path) => {
+        const need = record(entry, path, ["when", "piece", "refusal"]);
+        const piece = text(need.piece, `${path}.piece`, CODE);
+        if (!available.has(piece))
+          fail(CODE, `${path}.piece`, "expected a piece available to this game");
+        const refusal = told(need.refusal, `${path}.refusal`);
+        const where = `${path}.when`;
+        if (!isRecord(need.when) || need.when.kind !== "skill")
+          return { piece, refusal, when: testedAct(need.when, where) };
+        const skill = record(need.when, where, ["kind", "test", "result"]);
+        const test = text(skill.test, `${where}.test`, CODE);
+        if (!tests?.some((one) => one.id === test))
+          fail(CODE, `${where}.test`, "expected a test of this game");
+        const result = oneOf(skill.result, `${where}.result`, TRY_RESULTS);
+        return { piece, refusal, when: { kind: "skill", test, result } as const };
+      });
+      return { ...options, needs };
     };
   },
   facts: [
@@ -168,7 +195,8 @@ export interface VisitorClaim {
 const no = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
 
 /** Whether two acts are the same one, whatever order their fields are in. */
-const sameAct = (one: TestedAct, two: TestedAct) => {
+// package-export
+export const sameTestedAct = (one: TestedAct, two: TestedAct) => {
   const [these, those] = [Object.entries(one), new Map(Object.entries(two))];
   return these.length === those.size && these.every(([name, value]) => those.get(name) === value);
 };
@@ -201,7 +229,7 @@ export function decideTry<Refused>(
   const act = judged();
   if ("refused" in act) return { ok: false, refused: act.refused } as const;
   const { done } = act;
-  const test: GameTest | undefined = done && game.tests.find((one) => sameAct(one.act, done));
+  const test: GameTest | undefined = done && game.tests.find((one) => sameTestedAct(one.act, done));
   if (!test) return untested;
   const { happens, words } = test[result];
   return {
