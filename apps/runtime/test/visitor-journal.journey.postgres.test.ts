@@ -287,6 +287,10 @@ it("sees the last light fall out of the gallery on replay", async () => {
     expect(fall.value.status).toBe("committed");
     expect(fall.events.map(({ type }) => type)).toEqual(["visitor.mobility"]);
     expect(fall.value).toMatchObject({ eventCount: 1 });
+    expect(fall.events[0]!.payload).not.toHaveProperty("damage");
+    expect(
+      JSON.stringify(fall, (_, value) => (typeof value === "bigint" ? String(value) : value)),
+    ).not.toContain(objectId);
     expect(
       JSON.parse(
         await world.sql(
