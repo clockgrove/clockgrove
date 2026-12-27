@@ -27,7 +27,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
-import { moveDenial, withdrawal } from "../visitor/families.list.js";
+import { moveDenial, plainTry, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -38,10 +38,11 @@ import type {
 import { isHarmChoice } from "../visitor/harm-choice.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
+import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
-import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
+import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
@@ -291,8 +292,12 @@ export function runVisit(
       ...(accountEvidence && !standing && { accountEvidence }),
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
-      append: (type, payload, record) =>
-        appendControl(
+      append: (type, payload, record = {}) => {
+        if (state.games?.open.length && policy.games?.some((game) => game.needs)) {
+          const denial = missingPiece(act, doneBy({ type, payload, record }));
+          if (denial) return denial;
+        }
+        return appendControl(
           request,
           locked,
           type,
@@ -326,7 +331,8 @@ export function runVisit(
             ...(returning && { returning: true }),
           },
           standing?.offset,
-        ),
+        );
+      },
       perceiveEvents: perceived,
     };
     return act;
@@ -345,12 +351,11 @@ export function runVisit(
     : act;
   if (!standing && isHarmChoice(request.command)) return family.run(sent, decided);
   const run = () => {
-    const judged = () => family.run(sent, decided);
+    const judged = () => plainTry(sent, timed.type, (actor) => family.run(actor, decided));
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
-    return append.outcome === "committed" &&
-      (ended || (installed.policy.standingSounds?.length && append.events.some(isResidentHearing)))
+    return append.outcome === "committed" && (ended || append.events.some(isResidentEvidence))
       ? perceived(append)
       : append;
   };

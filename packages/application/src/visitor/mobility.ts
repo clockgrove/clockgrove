@@ -69,6 +69,7 @@ import {
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
+import { heldSkillTarget } from "./skill.js";
 
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
@@ -475,6 +476,17 @@ export function moveThing(
   action: LocalAction,
   hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
 ): WorldCommandAppend {
+  const target =
+    action.kind === "pickup" || action.kind === "drop"
+      ? heldSkillTarget(act, { kind: action.kind, objectId: action.objectId })
+      : action.kind === "placeInContainer"
+        ? heldSkillTarget(act, {
+            kind: "put",
+            objectId: action.objectId,
+            containerId: action.containerId,
+          })
+        : undefined;
+  if (target) return target;
   const moved = movePossessions(act, held, action);
   const lifted = () =>
     action.kind === "pickup"

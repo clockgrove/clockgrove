@@ -35,7 +35,8 @@ import {
 import { refused } from "../visitor/act.js";
 import { VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
-import { isResidentHearing } from "../visitor/senses.js";
+import { isRecord } from "../visitor/reading.js";
+import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
@@ -55,6 +56,7 @@ import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
 import { playResidents } from "./resident-play.js";
 import { withRounds } from "./rounds.js";
+import { previewStakes } from "./stakes.js";
 import { withStanding } from "./standing.js";
 import type {
   LearnedReadFailure,
@@ -134,7 +136,8 @@ export async function runWorldCommand(
   const pursuers = installed && pursuersOf(installed).length > 0;
   const timedMap =
     placementPolicy &&
-    (pursuers ||
+    (placementPolicy.workActs?.length ||
+      pursuers ||
       placementPolicy.residentRounds?.length ||
       ("game" in placementPolicy &&
         placementPolicy.game &&
@@ -154,8 +157,10 @@ export async function runWorldCommand(
     timedMap ||
     settles ||
     placementPolicy?.standingSounds?.length ||
+    (placeMessage && "crossing" in placeMessage && installed?.carrying) ||
     (placementPolicy &&
-      (leaves ||
+      (command.type === "containment.put" ||
+        leaves ||
         placeMessage ||
         (command.type === "world.advance" &&
           placementPolicy.entities.some((item) => item.manner?.heeds?.includes("go")))))
@@ -485,57 +490,95 @@ export async function runWorldCommand(
         const over = refusedAfterTheEnd(journalRequest, locked);
         if (over) return visit ? visitorAnswer(journalRequest, locked, over) : over;
         const visitors =
-          ports.visitors ?? (installed && { policy: installed, contentHash: behavior.contentHash });
+          ports.visitors ??
+          (installed && {
+            policy: installed,
+            contentHash: behavior.contentHash,
+            ...(spaces && { spaceDefinitions: spaces }),
+            ...(facts && { facts }),
+          });
         const equipped =
           visitors && locked.brought?.length
             ? { ...visitors, policy: withBrought(visitors.policy, locked.brought) }
             : visitors;
-        const kernelStep = runKernel(
-          journalRequest,
-          behavior,
-          kernel,
-          locked,
-          undefined,
-          request.runAt,
-          visit === undefined || seen || pursuers ? perceived : undefined,
-          folded.cognition,
-          request.ruleFiringId && {
-            id: request.ruleFiringId,
-            perceivedEventId: request.perceivedEventId,
-            spaces,
-            facts,
-          },
-          ports.branchAuthoringDefinitions,
-          request.previewStep !== undefined || request.previewAccounting === true,
-          request.previewPrefix,
-          request.previewStartRevision,
-          request.previewRoots,
-          visit && anchor !== undefined && equipped
-            ? {
-                admitted: visit,
-                ...(wallTime && { wallTime }),
-                installed: equipped,
-                ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),
-                referee: ports.referee,
-                ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
-                ...(request.visitorInvited && { invited: request.visitorInvited }),
-                ...(request.inLine && { inLine: request.inLine }),
-              }
-            : undefined,
-          placementPolicy && facts ? { ...placementPolicy, facts } : placementPolicy,
-          pickFor(locked),
-          timedMap && spaces
-            ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
-            : undefined,
-          { spaces: leaves ? spaces : undefined, message: placeMessage },
-        );
+        const perform = (
+          journalRequest: JournalExecuteRequest,
+          locked: LockedPartitionState,
+          visit: ReturnType<typeof admitVisitorAct> | undefined,
+        ) =>
+          runKernel(
+            journalRequest,
+            behavior,
+            kernel,
+            locked,
+            undefined,
+            request.runAt,
+            visit === undefined || seen || pursuers ? perceived : undefined,
+            folded.cognition,
+            request.ruleFiringId && {
+              id: request.ruleFiringId,
+              perceivedEventId: request.perceivedEventId,
+              spaces,
+              facts,
+            },
+            ports.branchAuthoringDefinitions,
+            request.previewStep !== undefined || request.previewAccounting === true,
+            request.previewPrefix,
+            request.previewStartRevision,
+            request.previewRoots,
+            visit && anchor !== undefined && equipped
+              ? {
+                  admitted: visit,
+                  ...(wallTime && { wallTime }),
+                  installed: equipped,
+                  ...(ports.accountEvidence && { accountEvidence: ports.accountEvidence }),
+                  referee: ports.referee,
+                  ...(request.visitorSpaceId && { from: request.visitorSpaceId }),
+                  ...(request.visitorInvited && { invited: request.visitorInvited }),
+                  ...(request.inLine && { inLine: request.inLine }),
+                }
+              : undefined,
+            placementPolicy && facts ? { ...placementPolicy, facts } : placementPolicy,
+            pickFor(locked),
+            timedMap && spaces
+              ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
+              : undefined,
+            { spaces: leaves ? spaces : undefined, message: placeMessage },
+          );
+        if (
+          visit &&
+          command.type === "visitor.try" &&
+          isRecord(command.payload) &&
+          command.payload.result === "preview"
+        ) {
+          const payload = command.payload;
+          const { live: _live, ...snapshot } = locked;
+          return previewStakes(games?.games, (result) => {
+            const action = { ...command, payload: { ...payload, result } };
+            const branch = { ...journalRequest, command: action };
+            const admitted = admitVisitorAct({ ...request, command: action }, ports.visitors);
+            const step = perform(branch, snapshot, admitted);
+            const settled = withGames(
+              branch,
+              snapshot,
+              step,
+              games,
+              mayStop,
+              undefined,
+              began,
+              wallTime,
+            );
+            return { settled, tried: step.tried };
+          });
+        }
+        const kernelStep = perform(journalRequest, locked, visit);
         const step = equipped
           ? withPlayer(
               journalRequest,
               locked,
               kernelStep,
               placeMessage,
-              { behavior, installed: equipped },
+              { behavior, installed: facts ? { ...equipped, facts } : equipped },
               perceived,
             )
           : kernelStep;
@@ -596,7 +639,7 @@ export async function runWorldCommand(
         if (
           perceptions &&
           ((locked.encounters && append.privateResponses?.length) ||
-            (installed?.standingSounds?.length && append.events.some(isResidentHearing)))
+            append.events.some(isResidentEvidence))
         ) {
           const { partitionId, streamId } = journalRequest.route!;
           const from = locked.coveredHeadSequence;

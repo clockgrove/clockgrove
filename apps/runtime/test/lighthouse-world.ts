@@ -41,7 +41,12 @@ export const hands = {
 };
 
 /** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
-async function lighthouse(hum: boolean, effects: boolean, hearing: boolean): Promise<string> {
+async function lighthouse(
+  hum: boolean,
+  effects: boolean,
+  hearing: boolean,
+  art: boolean,
+): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   await cp(LIGHTHOUSE, pack, { recursive: true });
@@ -91,8 +96,8 @@ async function lighthouse(hum: boolean, effects: boolean, hearing: boolean): Pro
         },
       ],
     }),
-    allowedMedia: ["picture", "voice"],
-    guestMedia: ["picture", "voice"],
+    allowedMedia: ["picture", "voice", ...(art ? ["comic_strip"] : [])],
+    guestMedia: ["picture", "voice", ...(art ? ["comic_strip"] : [])],
     mobility: effects
       ? { ...hands, archetypes: [{ id: "beacon.lamp-kind", mobility: "world" }] }
       : hands,
@@ -134,12 +139,12 @@ async function lighthouse(hum: boolean, effects: boolean, hearing: boolean): Pro
 export async function lighthouseWorld(
   words: string,
   run: (world: LighthouseWorld) => Promise<void>,
-  { hum = false, effects = false, hearing = true } = {},
+  { hum = false, effects = false, hearing = true, art = false } = {},
 ) {
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
   const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse(hum, effects, hearing);
+  const pack = await lighthouse(hum, effects, hearing, art);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));

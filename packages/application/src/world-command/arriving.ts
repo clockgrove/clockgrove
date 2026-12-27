@@ -7,7 +7,16 @@ import {
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import { followBinding, standingResponse, type VisitorTransition } from "@clockgrove/kernel";
+import {
+  bodyOf,
+  carriedLoad,
+  followBinding,
+  standingResponse,
+  VISITOR_BODY_KIND,
+  type VisitorTransition,
+  visitorInventory,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
@@ -73,7 +82,23 @@ export function withPlayer(
     const after = current.after!;
     const state = after.state;
     const from = body.spaceId!;
+    const policy = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
+    const laden =
+      !departed &&
+      policy.carrying &&
+      (state.lifts?.some(
+        (lift) =>
+          lift.up &&
+          lift.bearers.some((one) => one.kind === "persona" && one.personaId === visitor.personaId),
+      ) ||
+        carriedLoad(
+          policy,
+          state,
+          bodyOf(policy, VISITOR_BODY_KIND),
+          visitorInventory(visitorsOf(state).held(), visitor.personaId),
+        ).band !== "easy");
     const transition: VisitorTransition = {
+      ...(laden && { laden: true }),
       kind: "moved",
       fromSpaceId: back ? to : from,
       spaceId: back ? from : to,
@@ -94,7 +119,7 @@ export function withPlayer(
           ...visitor,
           crossingInventory,
           sharedPassenger: !!lift && visitorKey(body) !== visitorKey(departure.cargo.visitor),
-          policy: { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+          policy,
           perception,
         }),
         {
@@ -155,6 +180,8 @@ function continued(
   by: string,
 ) {
   const { cause, instruction, leader } = standing;
+  if (instruction.kind === "work")
+    return { cause, ended: "You left the place where you were working.", by };
   if (instruction.kind === "until") {
     const response = standingResponse(instruction, {
       time,

@@ -192,6 +192,8 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly lightActor?: "resident";
+  readonly lightAction?: "light" | "put out" | "cover";
   readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
@@ -265,6 +267,16 @@ export function decodePerceptionRecorded(
     (input.modality !== "sound" || input.sourceEventType !== "visitor.hearing")
   )
     throw new ContractDecodeError(path, "expected a standing sound hearing");
+  if (
+    perceived?.lightAction &&
+    (input.modality !== "sight" || input.sourceEventType !== "visitor.sense" || !perceived.targetId)
+  )
+    throw new ContractDecodeError(path, "expected a witnessed light change");
+  if (
+    perceived?.lightActor &&
+    (!perceived.actorId || !perceived.lightAction || perceived.lightAction === "cover")
+  )
+    throw new ContractDecodeError(path, "expected a resident switching a light");
   if (perceived?.sound && input.modality !== "sound")
     throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({
@@ -292,7 +304,17 @@ function decodePerceived(
     input,
     ["simulationTime", "spaceId", "regionIds"],
     detailLevel === "full"
-      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels", "sound", "standingSound"]
+      ? [
+          "actorId",
+          "actorIds",
+          "targetId",
+          "lightAction",
+          "lightActor",
+          "elementCues",
+          "waterLevels",
+          "sound",
+          "standingSound",
+        ]
       : ["recognizedId", "sound", "standingSound"],
     path,
   );
@@ -321,6 +343,18 @@ function decodePerceived(
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
+    ...(input.lightActor === undefined
+      ? {}
+      : { lightActor: literal(input.lightActor, ["resident"] as const, `${path}.lightActor`) }),
+    ...(input.lightAction === undefined
+      ? {}
+      : {
+          lightAction: literal(
+            input.lightAction,
+            ["light", "put out", "cover"] as const,
+            `${path}.lightAction`,
+          ),
+        }),
     ...(input.standingSound === undefined
       ? {}
       : { standingSound: string(input.standingSound, `${path}.standingSound`) }),

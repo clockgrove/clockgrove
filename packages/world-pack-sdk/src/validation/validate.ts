@@ -1194,6 +1194,18 @@ export async function validateWorldPackSource(
             `${policy.loc}.actLengths.${kind}`,
             "no such kind of act, or one that never takes time",
           );
+      visitor.workActs?.forEach((kind, i) => {
+        if (
+          ports.visitorActs?.includes(kind) === false ||
+          visitor.actLengths?.[kind] === 0 ||
+          ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
+        )
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.workActs[${i}]`,
+            "expected an ordinary timed visitor act",
+          );
+      });
       visitor.rousing?.forEach(({ event }, i) => {
         if (ports.eventCatalog?.includes(event) === false)
           fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
@@ -1242,13 +1254,30 @@ export async function validateWorldPackSource(
       }
       checkVisitorReferences(visitor.spaces, spaces, `${policy.loc}.spaces`);
       checkVisitorReferences(visitor.entities, actors, `${policy.loc}.entities`);
-      // A character's entity whose archetype a visitor may carry is something a visitor can move.
-      visitor.game?.characters?.forEach((character, i) => {
-        const actor = actors.find((item) => item.entry.id === character.id);
+      const mobilityOf = (objectId: string) => {
+        const actor = actors.find((item) => item.entry.id === objectId);
         const record = actor && decode(actor);
         const archetypeId =
           isRecord(record) && isRecord(record.archetype) ? record.archetype.id : undefined;
-        const profile = visitor.mobility?.archetypes.find(({ id }) => id === archetypeId);
+        return visitor.mobility?.archetypes.find(({ id }) => id === archetypeId);
+      };
+      visitor.games?.forEach(({ needs }, i) => {
+        needs?.forEach(({ when }, j) => {
+          if (when.kind !== "pickup" && when.kind !== "drop" && when.kind !== "put") return;
+          const at = `${policy.loc}.games[${i}].needs[${j}].when`;
+          const profile = mobilityOf(when.objectId);
+          if (!profile || profile.mobility === "anchored")
+            fail("INVALID_POLICY", `${at}.objectId`, "expected a movable visitor object");
+          if (
+            when.kind === "put" &&
+            (when.containerId === when.objectId || !mobilityOf(when.containerId)?.container)
+          )
+            fail("INVALID_POLICY", `${at}.containerId`, "expected a separate visitor container");
+        });
+      });
+      // A character's entity whose archetype a visitor may carry is something a visitor can move.
+      visitor.game?.characters?.forEach((character, i) => {
+        const profile = mobilityOf(character.id);
         const entity = visitor.entities.find(({ id }) => id === character.id)!;
         const why = characterEntityMovable(entity, visitor.mobility?.bindings, profile);
         if (why)

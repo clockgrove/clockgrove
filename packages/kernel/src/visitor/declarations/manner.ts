@@ -21,5 +21,7 @@ export type AskedActKind =
   | "drop"
   | "give"
   | "use"
+  | "light"
+  | "extinguish"
   | "teach"
   | import("../../together.js").HelpKind;

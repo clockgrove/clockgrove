@@ -167,7 +167,7 @@ export function episodeRefusal(
       ? undefined
       : "episode-salience-unsupported";
   // The salience is recomputed, never taken from the proposer: the most salient cited perception's.
-  const policy = episodeSaliencePolicy(episode.sourceEventType);
+  const policy = episodeSaliencePolicy(episode.sourceEventType, perceptions[0]?.resolverVersion);
   if (
     salience.score < policy.threshold ||
     episode.salience.policyVersion !== policy.version ||

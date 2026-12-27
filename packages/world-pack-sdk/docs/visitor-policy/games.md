@@ -30,6 +30,9 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   each level saying more. One with a `point` is passed over once the player has earned it.
   Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
   for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
+- In place of `hints`, set `"walkthroughHints": {}` for [help from the shortest win](../../../domain/docs/game-hints.md).
+  Inside it, set `unwinnable` to word the dead-end reply and `maxAttempts` to limit the search
+  to 1–512 attempted acts (default 512). A search cut short gives `hintFallback`.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
@@ -40,6 +43,12 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
   points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
   The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
+- `needs` lists up to 32 requirements on acts in a begun game. For example,
+  `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`
+  requires the player to hold the key in their own [hand](holdings.md) from this game or the world.
+  Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
+  even one where the act does not happen. A plain act claims no result. The first missing piece
+  refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
@@ -69,7 +78,7 @@ A condition, at most 128 in a game, is one of:
 ## Tests of skill in a game
 
 Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
-[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`: that is all
+[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`. Set optional `preview: "words"` to withhold projected scores and endings. A result is all
 [a claim](../../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed under [tests of skill](single-player-game.md#tests-of-skill), and no two

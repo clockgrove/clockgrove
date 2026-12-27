@@ -211,6 +211,21 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
   const climbed = async (who: Guest) => {
     expect(await act(who, "game-start", { game: "climb" })).toBe("committed");
     const { id: gameId, tests } = (await games(who)).playing.at(-1);
+    const ask = { token: who.token, gameId, result: "preview", act: "go", exit: "hill" };
+    const preview = (await call("shared_try", ask)).value;
+    expect(preview.look.place.id).toBe(GREEN);
+    expect(preview.outcome).toEqual({
+      status: "preview",
+      stakes: {
+        test: "climb",
+        does: "Climb the hill.",
+        results: {
+          good: { happens: true, words: "Up in one go.", score: 2, ending: "win" },
+          fair: { happens: true, words: "Up at last.", score: 0, ending: "win" },
+          poor: { happens: false, words: "You slip back.", score: 0, ending: null },
+        },
+      },
+    });
     const answers = [];
     for (const result of ["poor", "good"]) {
       const args = { token: who.token, gameId, result, act: "go", exit: "hill" };
@@ -223,6 +238,14 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
       await sql(`SELECT json_agg(json_build_array(command_id, payload->'fact') ORDER BY partition_sequence)
           FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,gameId}'='${gameId}'
           AND payload#>>'{fact,personaId}'='${who.personaId}'`);
+    // The same cognition deadline as the spoken ending below. The preview leaves no episode.
+    const remembered = () =>
+      sql(`SELECT count(*) FROM clockgrove.cognitive_events c JOIN clockgrove.events e
+      ON e.world_id=c.world_id AND e.timeline_id=c.timeline_id AND e.event_id=c.payload->>'sourceEventId'
+      WHERE c.world_id='${worldId}' AND c.actor_id='wick.bettany' AND c.event_type='EpisodeRecorded'
+      AND c.payload#>>'{salience,policyVersion}'='clockgrove-failed-try-salience@1'
+      AND e.payload#>>'{fact,gameId}'='${gameId}' AND e.payload#>>'{fact,happens}'='false'`);
+    await expect.poll(remembered, { timeout: 30_000, interval: 200 }).toBe("1");
     const records = JSON.parse(kept);
     const facts = records.map(
       ([, { principalId: _p, worldMembershipId: _m, personaId: _i, ...fact }]: [

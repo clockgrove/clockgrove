@@ -26,7 +26,7 @@ import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.j
 import { causedEvents, followed } from "../causing.js";
 import { confirmFalls, withoutConfirmation } from "../confirming.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
-import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
+import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -65,6 +65,8 @@ function decodeAsked(value: unknown): AskedAct | undefined {
   switch (kind) {
     case "go":
       return has("exit") && typeof exit === "string" ? { kind, exit } : undefined;
+    case "light":
+    case "extinguish":
     case "take":
     case "drop":
       return has("objectId") ? { kind, objectId: thing(objectId) } : undefined;
@@ -179,7 +181,7 @@ function judge(
 export const askingFamily: VisitorFamily<"asking"> = {
   id: "asking",
   commands: [VISITOR_ASK],
-  events: [VISITOR_MOBILITY, VISITOR_USE],
+  events: [VISITOR_MOBILITY, VISITOR_USE, VISITOR_SENSE],
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
@@ -248,6 +250,11 @@ export const askingFamily: VisitorFamily<"asking"> = {
           }),
       ];
       return [
+        ...loose.flatMap(({ id, objectId, item, name }) => {
+          if (!item.light) return [];
+          const kind = act.senses.burning.includes(objectId) ? "extinguish" : "light";
+          return ask({ kind, objectId }, { thingId: id }, { objectId: id }, `${kind} ${name}`);
+        }),
         ...exits.flatMap(({ name: exit }) =>
           ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
         ),
@@ -327,6 +334,20 @@ export const askingFamily: VisitorFamily<"asking"> = {
     if (named.asked.kind === "take") {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;
+    }
+    if (decided.outcome === "switch") {
+      if (asked.act.kind !== "light" && asked.act.kind !== "extinguish")
+        throw new Error("Only a light request can produce a switch");
+      // Settlement resolves the asker’s public operand again against the locked state.
+      return act.append(VISITOR_SENSE, null, {
+        settlement: {
+          ...settling(act),
+          action: { kind: asked.act.kind, target: asked.act.objectId },
+          asked: characterId,
+          processes: act.behavior.policy.processes,
+        },
+        receipt: { answer: { characterId: asked.characterId, outcome: "done" } },
+      });
     }
     if (decided.outcome === "later") {
       const promise: WorldPromise = {

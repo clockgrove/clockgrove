@@ -799,6 +799,10 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly lightActor?: PerceivedEvent["lightActor"];
+  readonly lightAction?: PerceivedEvent["lightAction"];
+  readonly actorId?: string;
+  readonly failedTry?: true;
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
   readonly eventId: string;
@@ -843,14 +847,19 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion:
-        type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
+      resolverVersion: source.failedTry
+        ? "visitor.failed-try@1"
+        : type === VISITOR_SPEECH_EVENT_TYPE
+          ? VISITOR_SPEECH_RESOLVER_VERSION
+          : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
-        actorId: null,
+        actorId: source.actorId ?? null,
+        lightAction: source.lightAction,
+        lightActor: source.lightActor,
         targetId: source.targetId ?? null,
       },
     });
@@ -932,6 +941,8 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly lightActor?: PerceivedEvent["lightActor"];
+    readonly lightAction?: PerceivedEvent["lightAction"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
@@ -947,6 +958,11 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(reason.detailLevel === "full" &&
+            perceived.lightAction && {
+              lightAction: perceived.lightAction,
+              ...(perceived.lightActor && { lightActor: perceived.lightActor }),
+            }),
           ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,

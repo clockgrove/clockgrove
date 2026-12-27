@@ -47,6 +47,7 @@ type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
 /** What a visitor asks a character to do. */
 export type AskedAct =
   | { readonly kind: "go"; readonly exit: string }
+  | { readonly kind: "light" | "extinguish"; readonly objectId: ObjectId }
   | { readonly kind: "take" | "drop"; readonly objectId: ObjectId }
   /** To teach whoever asks: the act of teaching itself, done by the character. */
   | { readonly kind: "teach"; readonly knowHow: string }
@@ -158,6 +159,21 @@ export function decideAskedAct(
         : held,
     );
 
+  if (asked.kind === "light" || asked.kind === "extinguish") {
+    const lamp = state.entities.find((thing) => thing.objectId === asked.objectId);
+    if (
+      !lamp ||
+      lamp.spaceId !== spaceId ||
+      lamp.heldBy ||
+      lamp.containment?.containerId ||
+      !visitorItemById(policy, asked.objectId)?.light
+    )
+      return unable(`${who} cannot reach that light.`);
+    return {
+      ok: true,
+      outcome: "switch",
+    } as const;
+  }
   if (asked.kind === "go") {
     const exit = policy.spaces
       .find(({ id }) => id === spaceId)

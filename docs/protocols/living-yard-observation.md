@@ -243,6 +243,13 @@ link points at the receiving holder.
   each with its recorded cause (command, causation, effective actor, root action, [rule firing](rules.md#inspect-a-firing),
   decision trace) and no payload, and `takenBack: true` where an [undo](undo.md) put it out of play. It adds `journalHead` and the next older `beforeSequence` (`null`
   at the start).
+- Each row names its `partitionId`, home `spaceId` and `placeId` (the home space for an undeclared place).
+- On the live timeline, `allPlaces: true` on this page or `world_journal` selects
+  [engine order](places.md#reading-them-back) across places. Keep the home scope and pass back
+  `cursor` until null. It tracks positions and starting heads, whose sum is `journalHead`.
+  Each page reads up to 100 positions per place and returns up to `limit` entries (1–100, default 100).
+  A privacy gap may shorten or empty a page. Each place requires inspection authority and uses its
+  own ceiling. The request is audited once at the named space. Omit `beforeSequence` and `replayTo`.
 - With `replayTo`, it replays the partition to that position from the latest compatible snapshot or
   the birth (`replayToSequence`). It answers revision, simulation time, rain, state hash, each
   entity's location and selected action, and `matchesLive` at the covered head.

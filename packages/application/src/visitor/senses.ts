@@ -40,6 +40,7 @@ import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { VISITOR_HEARING, VISITOR_SENSE } from "./events.js";
 import type { VisitorFactEvent } from "./family.js";
+import { isLightSeen, type LightSeen, witnessedLight } from "./lights.js";
 import { isRecord } from "./reading.js";
 
 type SenseAction = Parameters<typeof decideLivingSense>[3];
@@ -80,7 +81,7 @@ interface ResidentHearing {
 type Draft = Pick<
   JournalEventDraft<
     typeof VISITOR_SENSE | typeof VISITOR_HEARING,
-    Sense | Hearing | ResidentHearing
+    Sense | Hearing | ResidentHearing | LightSeen
   >,
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
 >;
@@ -104,6 +105,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 }
 
 type Settlement = Visitor & {
+  readonly asked?: ObjectId;
   readonly perceivers?: WorldPerceptionPolicy;
   readonly processes?: WorldBehaviorPolicy["processes"];
   readonly policy: VisitorMap;
@@ -134,6 +136,7 @@ type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current"
   Attribution & {
     readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
+    readonly beforePlacement?: WorldState;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
   };
 
@@ -198,7 +201,29 @@ function settle(input: Settlement | PhysicalSettlement) {
         return { ok: false, code: "state-condition", reason: "There is no fuel left." } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");
       senses = replayVisitorSense(senses, fact);
-      append(VISITOR_SENSE, fact);
+      append(
+        VISITOR_SENSE,
+        fact.kind === "light-changed" && input.asked ? { ...fact, asked: input.asked } : fact,
+      );
+      if (fact.kind === "light-changed") {
+        const seen = witnessedLight(
+          input,
+          fact.objectId,
+          fact.burning ? "light" : "put out",
+          fact.burning ? senses : input.senses,
+        );
+        if (seen) append(VISITOR_SENSE, seen);
+      }
+    }
+  }
+  if (input.perceivers?.actors.length && action.kind === "placeInContainer") {
+    for (const id of input.senses.burning) {
+      const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+      if (!now?.containment?.containerId) continue;
+      const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
+      if (!prior || prior.containment?.containerId) continue;
+      const seen = witnessedLight(input, id, "cover", input.senses);
+      if (seen) append(VISITOR_SENSE, seen);
     }
   }
   if (policy.standingSounds?.length) {
@@ -224,8 +249,8 @@ function settle(input: Settlement | PhysicalSettlement) {
       policy,
       commandId,
       rooms,
-      new Set(burningSpaces(before, input.senses)),
-      new Set(burningSpaces(after, senses)),
+      new Set(burningSpaces(before, input.senses, policy)),
+      new Set(burningSpaces(after, senses, policy)),
       {
         before,
         after,
@@ -334,6 +359,10 @@ function privatePayload(event: VisitorFactEvent, type: string) {
   return payload;
 }
 
+export function isResidentEvidence(event: VisitorFactEvent) {
+  return isResidentHearing(event) || isLightSeen(event);
+}
+
 export function isResidentHearing(event: VisitorFactEvent): boolean {
   return event.type === VISITOR_HEARING && isRecord(event.payload) && "observers" in event.payload;
 }
@@ -363,8 +392,17 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense {
   if (personaId !== event.attribution?.personaId) return malformed();
   if ((kind === "discovered" || kind === "hid") && count === 3)
     return { kind, personaId, objectId };
-  if (kind === "light-changed" && count === 4 && typeof burning === "boolean")
-    return { kind, personaId, objectId, burning };
+  if (kind === "light-changed" && typeof burning === "boolean") {
+    if (count === 4) return { kind, personaId, objectId, burning };
+    if (count === 5 && payload.asked !== undefined)
+      return {
+        kind,
+        personaId,
+        objectId,
+        burning,
+        asked: decodeOpaqueId(payload.asked, "ObjectId"),
+      };
+  }
   return malformed();
 }
 

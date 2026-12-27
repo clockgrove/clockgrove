@@ -88,7 +88,7 @@ const variants = {
   ],
   sounding: ["sing", "hum", "whistle", "call", "knock", "clap", "noise"],
   speech: ["say", "emote", "whisper"],
-  standing: ["lift", "follow", "task", "until", "wait", "stop"],
+  standing: ["lift", "follow", "task", "until", "wait", "work", "stop"],
   trades: ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"],
   undoing: ["undo", "undo-agree", "undo-decline"],
 } as const;
@@ -145,7 +145,7 @@ it("covers every application visitor command and act with a play tool", () => {
     properties: { kind: { const: string } };
   }[];
   expect(instructions.map((i) => i.properties.kind.const).sort()).toEqual([...standing].sort());
-  const asking = ["go", "take", "drop", "give", "use", "teach"] as const;
+  const asking = ["go", "take", "drop", "give", "use", "light", "extinguish", "teach"] as const;
   expectTypeOf<(typeof asking)[number]>().toEqualTypeOf<
     VisitorFamilies["asking"]["asked"]["act"]["kind"]
   >();

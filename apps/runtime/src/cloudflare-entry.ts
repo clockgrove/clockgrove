@@ -225,6 +225,7 @@ import {
   type RuntimeStatePorts,
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
+import { storeLivingReport } from "./living-reports.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
@@ -1668,6 +1669,23 @@ export function composeTurnOwners(
   };
 }
 
+function physicalReadWorld(env: RuntimeEnvironment): RuntimeAuthenticationDependencies["world"] {
+  return {
+    resolveWorld: (principal, scope, metadata) =>
+      authenticationRead(
+        env.WORLD_AUTHORIZATION_DATABASE_URL,
+        "clockgrove_world_reader",
+        (client) =>
+          new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+            principal,
+            scope,
+            "read",
+            metadata,
+          ),
+      ),
+  };
+}
+
 /** The world debugger's journal window and replay (0080); replay reads snapshots and the birth. */
 export function composeJournalInspector(
   env: RuntimeEnvironment,
@@ -1684,6 +1702,7 @@ export function composeJournalInspector(
           }),
           new PostgreSqlRuntimeStateReader(client, composeBranchTimelines(env, client)),
           composeBranchTimelines(env, client),
+          physicalReadWorld(env),
         ),
       ),
     );
@@ -3627,20 +3646,7 @@ function defaultRuntimeComposition(
             ),
         ),
     },
-    physicalReadWorld: {
-      resolveWorld: (principal, scope, metadata) =>
-        authenticationRead(
-          env.WORLD_AUTHORIZATION_DATABASE_URL,
-          "clockgrove_world_reader",
-          (client) =>
-            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
-              principal,
-              scope,
-              "read",
-              metadata,
-            ),
-        ),
-    },
+    physicalReadWorld: physicalReadWorld(env),
     // Acts remember who is asking per composition's databases (issue 1970); `composeRuntime`
     // narrows it to the issuers that verify tokens, or drops it when none can.
     memory: new CallerAuthorityMemory(
@@ -4623,6 +4629,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial, correlationId) =>
           operator((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
+      livingReport: (context, input) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          storeLivingReport(client, context, input),
+        ),
       worldCommands: {
         look: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -4759,7 +4769,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorLeft(scope, context, target, before),
+            owner.visitorLeft(
+              scope,
+              context,
+              (client) => composeArtifactStore(env, client),
+              target,
+              before,
+            ),
           );
         },
         notebook: async (asked, caller, query) => {

@@ -15,6 +15,7 @@ import { assetgroveMaker, assetgroveMixer } from "../src/adapters/assetgrove.js"
 import { createDesk } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
 import { MIN_CHECK_MICROUSD } from "../src/main.js";
+import { createPaintings, createWhyStrips } from "../src/picture/index.js";
 import { readLook } from "../src/picture/look.js";
 import type { Maker, Mixer, MixPart } from "../src/ports.js";
 import { createRadio } from "../src/radio/play.js";
@@ -88,6 +89,7 @@ export async function radioDesk(
     set?: string;
     kept?: string;
     radio?: unknown;
+    artReadings?: string[];
     providerReady?: Promise<void>;
     worldKey?: Parameters<typeof createTicketBook>[0]["worldKey"];
     liveKey?: string;
@@ -95,11 +97,23 @@ export async function radioDesk(
   } = {},
 ) {
   const calls: PreparedCall[] = [];
+  const art =
+    options.artReadings &&
+    JSON.parse(await readFile(new URL("fixtures/painting/answers.json", import.meta.url), "utf8"));
   // The recogniser is never given the script: the line being checked is known here alone.
   const checking = new AsyncLocalStorage<string>();
   const recorded = async (call: PreparedCall) => {
     await options.providerReady;
     calls.push(call);
+    if (options.artReadings) {
+      if (call.operation === "vision")
+        return { requestId: "read", costUsd: 0.002, text: options.artReadings.shift() ?? "null" };
+      return {
+        requestId: "paint",
+        costUsd: 0.04,
+        media: { mediaType: "image/png", bytes: Buffer.from(art.painting.media.base64, "base64") },
+      };
+    }
     if (call.kind === "transcribe") {
       const line = checking.getStore() as string;
       const text = JSON.stringify(options.heard?.[line] ?? { clear: true, transcript: line });
@@ -154,7 +168,14 @@ export async function radioDesk(
     sounds: soundSource(sounds, desk, groveShelf(store, "sounds")),
     shelf: groveShelf(store, "radio"),
   });
-  const server = createDeskServer(desk, { ownerToken: OWNER_TOKEN, radio });
+  const server = createDeskServer(desk, {
+    ownerToken: OWNER_TOKEN,
+    radio,
+    ...(options.artReadings && {
+      paintings: createPaintings({ desk, look, shelf: groveShelf(store, "paintings") }),
+      whyStrips: createWhyStrips({ desk, look, shelf: groveShelf(store, "strips") }),
+    }),
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   closing.push(async () => {
     server.closeAllConnections();

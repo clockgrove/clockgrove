@@ -48,9 +48,11 @@
         "enum": [
           "pictures",
           "sound",
-          "both"
+          "both",
+          "painting",
+          "strip"
         ],
-        "description": "Only when the player asked for pictures or sound clips of their turns: which. Pass it each time until they say stop, with `presents`. The answer then ends with a picture description or clip transcript, the picture or sound itself where this app presents it, or why there is none."
+        "description": "Only on request, with `presents`. Ask once for a painting of the current scene or a private comic strip of the latest three to six perceptions. For pictures, sound or both, pass it each time until the player says stop. The answer includes the media or explains why it is unavailable."
       }
     },
     "required": [

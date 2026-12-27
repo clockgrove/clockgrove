@@ -182,11 +182,11 @@ export const amountActs: WorldActs = {
                 : undefined;
             }
             case "purchase.grant": {
-              const { objectId } = payload as ContainmentPayload<"purchase.grant">;
+              const { objectId, quantity } = payload as ContainmentPayload<"purchase.grant">;
               return passAmountPath(
                 policy,
                 state,
-                { to: objectId, quantity: 0 },
+                { to: objectId, quantity },
                 { from: "payload.objectId", to: "payload.objectId", quantity: "payload.quantity" },
               );
             }
@@ -203,6 +203,7 @@ export function boundaryAmountPath(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   { direction, objectId, paymentObjectId, quantity }: BoundaryExchangePayload,
+  price: number,
 ): string | undefined {
   const crossed = direction === "import" ? { to: objectId } : { from: objectId };
   const fields = {
@@ -217,7 +218,7 @@ export function boundaryAmountPath(
       : passAmountPath(
           policy,
           state,
-          { to: paymentObjectId, quantity },
+          { to: paymentObjectId, quantity: price },
           { ...fields, to: "payload.paymentObjectId" },
         ))
   );

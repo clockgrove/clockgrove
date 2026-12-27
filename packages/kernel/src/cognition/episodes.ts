@@ -49,6 +49,7 @@ const PARTICIPANT_REASONS: ReadonlySet<string> = new Set(["event-actor", "direct
 /** Reading an exact attributed edition is salient testimony, with the same weight as Tell. */
 export function episodeSaliencePolicy(
   sourceEventType: string,
+  resolverVersion?: string,
 ): Omit<typeof SALIENCE_POLICY, "version"> & { readonly version: string } {
   if (
     sourceEventType === "resident.took" ||
@@ -82,11 +83,14 @@ export function episodeSaliencePolicy(
         "visitor.media": SALIENCE_POLICY.threshold,
       },
     };
-  // Game endings are heard. Clashes use their own rule in formClashEpisode.
+  // Game endings are heard and failed tries are seen. Clashes use their own rule in formClashEpisode.
   if (sourceEventType === "visitor.commons")
     return {
       ...SALIENCE_POLICY,
-      version: "clockgrove-game-ending-salience@1",
+      version:
+        resolverVersion === "visitor.failed-try@1"
+          ? "clockgrove-failed-try-salience@1"
+          : "clockgrove-game-ending-salience@1",
       eventWeights: {
         ...SALIENCE_POLICY.eventWeights,
         "visitor.commons": SALIENCE_POLICY.threshold,
@@ -138,6 +142,12 @@ export function episodeSaliencePolicy(
         [sourceEventType]: SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
       },
     };
+  if (sourceEventType === "visitor.sense")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-witnessed-light-salience@1",
+      eventWeights: { ...SALIENCE_POLICY.eventWeights, "visitor.sense": SALIENCE_POLICY.threshold },
+    };
   if (sourceEventType === "visitor.examined")
     return {
       ...SALIENCE_POLICY,
@@ -182,7 +192,7 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
   readonly score: number;
   readonly reason: "participant" | "witness" | "unperceived";
 } {
-  const policy = episodeSaliencePolicy(perception.sourceEventType);
+  const policy = episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion);
   if (perception.detailLevel === "none") return { score: 0, reason: "unperceived" };
   const participant = PARTICIPANT_REASONS.has(perception.reasonCode);
   const weight =
@@ -190,7 +200,9 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
     perception.perceived?.targetId !== undefined
       ? policy.emptyArrivalWeight
       : // Ordinary changes of amounts are remembered for their deeds alone.
-        perception.sourceEventType === "visitor.commons" && perception.modality !== "sound"
+        perception.sourceEventType === "visitor.commons" &&
+          perception.modality !== "sound" &&
+          perception.resolverVersion !== "visitor.failed-try@1"
         ? 0
         : (policy.eventWeights[perception.sourceEventType] ?? 0);
   const score =
@@ -252,7 +264,7 @@ export function testimonyFastPath(perception: PerceptionRecordedPayload): boolea
     perception.perceived !== undefined &&
     TESTIMONY_EVENT_TYPES.has(perception.sourceEventType) &&
     perceptionSalience(perception).score <
-      episodeSaliencePolicy(perception.sourceEventType).threshold
+      episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion).threshold
   );
 }
 
@@ -266,7 +278,7 @@ export function salienceScoringCandidate(perception: PerceptionRecordedPayload):
     perception.perceived !== undefined &&
     !TESTIMONY_EVENT_TYPES.has(perception.sourceEventType) &&
     perceptionSalience(perception).score <
-      episodeSaliencePolicy(perception.sourceEventType).threshold
+      episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion).threshold
   );
 }
 
@@ -322,7 +334,7 @@ export function formEpisode(
       threshold: TESTIMONY_SALIENCE_POLICY.threshold,
       reason,
     });
-  const policy = episodeSaliencePolicy(perceived.sourceEventType);
+  const policy = episodeSaliencePolicy(perceived.sourceEventType, perceived.resolverVersion);
   if (score < policy.threshold || perceived.perceived === undefined) return undefined;
   return episodeDraft(perception, perceived, {
     policyVersion: policy.version,

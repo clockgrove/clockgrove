@@ -14,6 +14,7 @@ import {
   stepOutBody,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
+import { jobOf, nextJob } from "../../world-command/standing-work.js";
 import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
@@ -86,6 +87,22 @@ export const standingFamily: VisitorFamily<"standing"> = {
       );
     }
     const { instruction } = decision;
+    if (instruction.kind === "work") {
+      const job = jobOf(instruction, act);
+      if (!job)
+        return refused({
+          code: "policy-denied",
+          reason: "Choose a timed act this world marks as work.",
+        });
+      const now = act.state.simulationTime;
+      const busy = act.locked.clockPolicy?.shared?.busy.find(
+        (item) => item.personaId === act.personaId,
+      )?.until;
+      const due = nextJob(instruction, now, job.takes, busy);
+      if (BigInt(due) <= now)
+        return refused({ code: "policy-denied", reason: "Choose a time still to come." });
+      return act.append("visitor.standing", { cause: act.eventId, instruction, due });
+    }
     let leader: string | undefined;
     if (instruction.kind === "follow" || instruction.kind === "lift") {
       const here = act.locked.visitorListeners?.filter(
