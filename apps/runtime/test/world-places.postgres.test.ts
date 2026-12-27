@@ -935,6 +935,8 @@ it("takes a private world back from the place a player walked to, with who came 
     const agreed = (await act("other", 0, "agree", "commons", yes)).value;
     expect(agreed).toMatchObject({
       status: "committed",
+      // They earned both points in the other room: one goes back, and one stays theirs.
+      scoreChanges: [{ act: "undo", says: "visited", worth: -2 }],
       undone: {
         players: ["other-0-persona", "me-0-persona"],
         kept: ["hint: 1 on Visits"],
