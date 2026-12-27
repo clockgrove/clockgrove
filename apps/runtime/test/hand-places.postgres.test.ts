@@ -2,7 +2,7 @@
 // test-seconds: 8
 // test-claim: Private notices precede travel, refusal restores each hand and a round trip respects all three pack rules.
 import { decodeCanonicalNode } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import type { PrivateHoldings } from "@clockgrove/domain";
 import { holdingView } from "@clockgrove/kernel";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
@@ -108,7 +108,7 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       held.find((deck) => deck.holding === id)!.hands.find((one) => one.principalId === "reader")!;
     const carried = hand(initial, "carry").pieces;
     await withClient(fixture.environment, async (client) => {
-      const { answer, messages, deliver, replay, records } = placeOwners(client, provisioned, sql);
+      const { answer, messages, deliver } = placeOwners(client, provisioned, sql);
       await move("refused", "up");
       const [out] = await messages("refused");
       const revoke = (value: string) =>
@@ -171,6 +171,21 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
           "SELECT count(*) FROM clockgrove.events WHERE event_type='visitor.holding' AND payload->>'action'='released' AND payload->>'holding'='return'",
         ),
       ).toBe("1");
+      // Recovery reads the private facts too, unlike a visitor's public event range.
+      const { records, replay } = placeOwners(
+        client,
+        {
+          ...provisioned,
+          authorization: {
+            ...provisioned.authorization,
+            privacyCeiling: decodePrivacyCeiling({
+              version: 1,
+              allowedCategories: ["public_scene", "operator_evidence"],
+            }),
+          },
+        },
+        sql,
+      );
       for (const [mismatches] of await replay(await records())) expect(mismatches).toEqual([]);
     });
   });
