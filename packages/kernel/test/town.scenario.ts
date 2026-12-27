@@ -58,5 +58,8 @@ export async function town(size: number, seed: string) {
       effectiveAt: world.state.simulationTime,
     })),
   };
+  learnedCognition.entries.forEach((entry) => Object.freeze(entry));
+  Object.freeze(learnedCognition.entries);
+  Object.freeze(learnedCognition);
   return { ...world, template: { ...world.template, learnedCognition } };
 }

@@ -52,6 +52,7 @@ import type { VisitorRoles } from "../visitor/lifts.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
 import type { CharacterRoom } from "./character.js";
+import type { ResidentDeadline } from "./idle.js";
 import type { LeavingPlayer, OtherRoom, PlaceCrossing } from "./places.js";
 
 export interface WorldCommandPayload {
@@ -222,6 +223,7 @@ export function policyOf(input: unknown): WorldBehaviorPolicy | undefined {
 }
 
 export interface WorldHandlerExtra {
+  readonly deadline?: ResidentDeadline;
   readonly utilityInputs?: readonly CapturedUtilityDecision[];
   readonly utilityDecisions?: readonly UtilityDecisionResolution[];
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;

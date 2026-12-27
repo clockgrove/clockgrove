@@ -216,7 +216,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   do the same, so serialise a spread copy of such a result, never the result itself.
 - Every command says what it reads, in the `scope` of its own registration; the world's registries
   refuse one without (`missing-registration-part`). See [the place of an act](#the-place-of-an-act).
-  Every check runs on the place, and the decision queue is checked whole: the place holds every
+  Every check runs on the place. Outside [quiet intervals](#quiet-intervals) the queue is checked whole: the place holds every
   actor and every thing a scheduled item names. The confrontations and the scripted cognition record
   are checked whole too, so the place also holds each confrontation's origin, each
   place an outcome sends someone to, and each target and attribution a scripted entry names. A pack
@@ -227,7 +227,7 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   in declared order, and asks each declared thing in the place to have its record
   (`ecologyPlaceDisagreement`); it does not read the declarations of things elsewhere. Outside production, `executeWorldKernel` also runs each act on a place on
   the whole state and refuses it at `options.live.place` if the two differ.
-- A step of time (`world.advance`) runs on the place of what time alone changes (`timed` seeds): every
+- Outside quiet intervals a step of time (`world.advance`) runs on the place of what time alone changes (`timed` seeds): every
   actor, plant, perishable and water holder, whatever a scheduled item or a declared process names,
   the covers in a space where an actor is walking, whoever has [promised to go](characters.md#asking)
   somewhere by then with what they carry, whoever takes an [order](orders.md) on by then with what its
@@ -341,7 +341,7 @@ Acts on the whole state keep every check over the whole state.
 
 Still whole-state: an author's edit when it is replayed, a trial of a live model's choice, a guest's perceptions
 feed, the visitor map and plot reads, which read the place from PostgreSQL each time, the
-schedule queue an owner passes with each act (created and checked whole as input), and reading
+schedule queue an owner replaces (created and checked whole as input), and reading
 `live.state` after an act on a place. The header row holds every collection not rowed, such as lifecycle
 households, so it is read and hashed whole.
 
@@ -355,3 +355,15 @@ world. It keeps its journal in memory, takes about 15 seconds, and holds nothing
 and 50,000 things, with the others in other places and all in the act's own place. It prints a Markdown
 table of median milliseconds: the look for due work, the kernel, PostgreSQL and the rest. It takes one to
 two minutes, needs PostgreSQL on the machine as the database tests do, and holds no act to a time.
+
+## Quiet intervals
+
+After a completed lazy advance, a live owner can reuse the earliest decision, lifecycle,
+rain change or continuous threshold until that instant. Before it, only clock, weather and phase events
+run. The ordinary executor still validates the command, stages events and charges the full
+finalization reserve. A changed state, pack, schedule queue or learned input invalidates
+the prediction. A rollback can lose the prediction without losing any state.
+
+This optimization requires immutable decision payloads and learned entries. Worlds with
+other sources of timed work, including movement under utility policies, use the full
+timed place. The household directory remains in the header and contributes to its hash.

@@ -1493,6 +1493,8 @@ export function runWorld(
     const record = begin.environment;
     if (environment !== undefined && record === undefined)
       throw new RangeError("environment policy without a state record");
+    const locations = new Map(begin.entities.map((actor) => [actor.objectId, actor]));
+    const entries = new Map(begin.wellbeing?.entries.map((entry) => [entry.objectId, entry]));
     const built = createEnvironmentRun({
       ...(environment === undefined ? {} : { policy: environment }),
       ...(wellbeingPolicy === undefined
@@ -1503,19 +1505,40 @@ export function runWorld(
               decisionIntervalMs: policy.decisionIntervalMs,
               ...(lifecyclePolicy === undefined
                 ? {}
-                : { deathHealth: (objectId: string) => kindOfActor(objectId)?.deathHealth }),
+                : {
+                    deathHealth: (objectId: string) => {
+                      const entity = locations.get(objectId as ObjectId);
+                      return (
+                        entity && lifecycleForKind(lifecyclePolicy, entity.archetypeId)?.deathHealth
+                      );
+                    },
+                  }),
             },
           }),
       actors:
         environment === undefined
           ? []
           : livingActorsOf(begin).map((actor) => {
-              const needs = integrateNeeds(begin, actor, position, policy) as WorldNeeds;
-              const extra = wellbeingThrough(actor, position);
+              const protection = rainProtectionOf(begin, actor, locations);
+              const needs = integrateNeedsWith(
+                actor.needs!,
+                protection,
+                begin.weather.rainIntensity,
+                position,
+                policy,
+              );
+              const extra = wellbeingAt(
+                begin,
+                actor,
+                position,
+                wellbeingSystemFor(actor.objectId),
+                entries.get(actor.objectId),
+                protection,
+              );
               return {
                 objectId: actor.objectId,
                 needs,
-                protection: rainProtectionOf(begin, actor),
+                protection,
                 ...(extra === undefined ? {} : { wellbeing: extra }),
               };
             }),
@@ -1583,14 +1606,16 @@ export function runWorld(
   }
   let lifecycleChanged = false;
   /** Emits one environment time group; returns false, emitting nothing, when it does not fit. */
-  function emitGroup(group: EnvironmentGroup): boolean {
+  function emitGroup(group: EnvironmentGroup, lifeTime: bigint | undefined): boolean {
     if (environment === undefined) return true;
     const at = group.time;
     const derived = deriveEnvironmentState(environment, at);
     // Lifecycle (RW-0109): everything due at exactly this time, planned before anything is emitted.
     const lifecycleNow = current().lifecycle;
     const plan: LifecyclePlan | undefined =
-      lifecyclePolicy === undefined || lifecycleNow === undefined
+      lifecyclePolicy === undefined ||
+      lifecycleNow === undefined ||
+      (lifeTime !== at && group.deaths.length === 0)
         ? undefined
         : planLifecycleAt(
             lifecyclePolicy,
@@ -1611,10 +1636,16 @@ export function runWorld(
       ...group.health.map((entry) => entry.objectId),
       ...dying,
     ]);
-    // Weather integrates every actor; a wellbeing crossing integrates the actors it concerns.
-    const pending = livingActorsOf(current())
-      .filter((actor) => group.weather || involved.has(actor.objectId))
-      .reduce((total, actor) => total + integrationEvents(actor, at), 0);
+    // Only a change of rain ends the interval over which lazy needs can be projected.
+    const segment = environment.weatherSegments[derived.segmentIndex]!;
+    const settleActors =
+      group.weather && (!payload.lazy || current().weather.rainIntensity !== segment.rainIntensity);
+    const pending =
+      !settleActors && involved.size === 0
+        ? 0
+        : livingActorsOf(current())
+            .filter((actor) => settleActors || involved.has(actor.objectId))
+            .reduce((total, actor) => total + integrationEvents(actor, at), 0);
     // Plants integrated at the weather boundary, or just before their stage change, add one event each.
     const plantsToIntegrate = new Set(group.weather ? pendingPlants(at) : []);
     for (const change of group.stages)
@@ -1636,7 +1667,7 @@ export function runWorld(
     if (utilityPolicy !== undefined && group.movers.length > 0) {
       const before = current();
       const integratedHere = new Set<string>(
-        group.weather ? livingActorsOf(before).map((entity) => entity.objectId) : [...involved],
+        settleActors ? livingActorsOf(before).map((entity) => entity.objectId) : [...involved],
       );
       const held = new Map<string, number>();
       const comforts = new Map(group.comforts.map((entry) => [entry.objectId, entry.comfort]));
@@ -1838,11 +1869,8 @@ export function runWorld(
         }),
       );
     if (group.weather) {
-      for (const actor of livingActorsOf(current())) integrateActor(actor, at);
+      if (settleActors) for (const actor of livingActorsOf(current())) integrateActor(actor, at);
       integratePlants(at, false);
-      const segment = environment.weatherSegments[derived.segmentIndex] as NonNullable<
-        (typeof environment.weatherSegments)[number]
-      >;
       const surfacesNow = current().surfaces;
       const planned = heldCrossings.map((c) =>
         planSurfaceCrossing(
@@ -2357,7 +2385,7 @@ export function runWorld(
         arrivedActors = [];
         cropSpoiled = false;
         unserved.clear();
-        if (!emitGroup(group)) {
+        if (!emitGroup(group, lifeTime)) {
           fits = false;
           break;
         }
@@ -2979,6 +3007,60 @@ export function runWorld(
     }
   }
   const declared = createWorldState(current());
+  // Only a completed live leg has a committed engine position. Other timed systems
+  // may affect residents independently, so keep their ordinary place and barriers.
+  function residentDeadline() {
+    if (
+      !complete ||
+      !executing.place ||
+      !run?.residentDeadline ||
+      !payload.lazy ||
+      spec.type !== "world.advance" ||
+      !schedules.length ||
+      !declared.environment ||
+      declared.ecology ||
+      declared.surfaces ||
+      declared.elements ||
+      declared.processes ||
+      declared.orders ||
+      declared.promises ||
+      declared.pursuits ||
+      declared.trades ||
+      declared.claims ||
+      declared.visitors ||
+      declared.scriptedCognition ||
+      policy.confrontations ||
+      policy.utility ||
+      schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
+    )
+      return;
+    const learned = input.learnedCognition;
+    if (
+      learned &&
+      (!Object.isFrozen(learned) ||
+        Object.keys(learned).some((key) => !["source", "schemaVersion", "entries"].includes(key)) ||
+        !Object.isFrozen(learned.entries) ||
+        !learned.entries.every((entry) => Object.isFrozen(entry)))
+    )
+      return;
+    let at = schedules[0]!.dueAt;
+    const steady = environment!.weatherSegments.every(
+      (segment) => segment.rainIntensity === declared.weather.rainIntensity,
+    );
+    if (!steady && declared.environment.nextWeatherBoundary < at)
+      at = declared.environment.nextWeatherBoundary;
+    if (lifecyclePolicy && declared.lifecycle) {
+      const life = nextLifecycleTime(
+        lifecyclePolicy,
+        declared.lifecycle,
+        archetypesNow(),
+        declared.simulationTime,
+      );
+      if (life !== undefined && life < at) at = life as SimTimeMs;
+    }
+    return { at: run.residentDeadline(at, steady), reserve: perActor * schedules.length + 1 };
+  }
+  const deadline = residentDeadline();
   // Lifecycle groups planned beyond the state's final time (a stopped call) are rolled back whole.
   // A routine draft (and its planning request) is recorded only for a dispatched decision and is
   // always kept: an unchanged decision journals nothing, so it may lie beyond the state's final time.
@@ -3008,6 +3090,7 @@ export function runWorld(
       delta: declared,
     }),
     extra: Object.freeze({
+      ...(deadline ? { deadline } : {}),
       schedules,
       complete,
       stage,

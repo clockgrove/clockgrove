@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
 import { byId, possessionOf, type WorldVisitors } from "../visitor/bodies.js";
+import { beforeDeadline } from "../world/idle.js";
 import { fingerprintOfRows } from "./fingerprint.js";
 import {
   componentIdsOf,
@@ -370,6 +371,7 @@ export interface StagedRows {
 
 /** What an act names, for the place it runs on: things, and whole spaces. */
 export interface PlaceSeeds {
+  readonly [beforeDeadline]?: boolean;
   /** Things read with their whole space. */
   readonly things?: readonly string[];
   readonly spaces?: readonly string[];
@@ -1551,7 +1553,7 @@ export class LiveWorld implements LiveRows<WorldState> {
     if (seeds.regions === true) for (const id of this.#indexes.keys("region", "region")) want(id);
     // Rules an act runs read every actor (its decision queue, wellbeing and lifecycle) and every
     // portal (the sides of a guarded anchor graph), wherever they are.
-    for (const id of this.#indexes.keys("actor", "actor")) want(id);
+    if (!seeds[beforeDeadline]) for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
     const elements = (header.state as Partial<WorldState>).elements;
     if (seeds.flames && !seeds.timed) {

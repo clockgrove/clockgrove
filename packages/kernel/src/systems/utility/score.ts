@@ -254,8 +254,17 @@ export function coversWalk(
   );
 }
 /** The rain protection of the shelter an object is in: none once that shelter is retired. */
-export function rainProtectionOf(state: WorldState, actor: WorldEntity): number {
-  const location = state.entities.find((entity) => entity.objectId === actor.locationId);
+export function rainProtectionOf(
+  state: WorldState,
+  actor: WorldEntity,
+  locations?: ReadonlyMap<string, WorldEntity>,
+): number {
+  const location =
+    actor.locationId === undefined
+      ? undefined
+      : locations
+        ? locations.get(actor.locationId)
+        : state.entities.find((entity) => entity.objectId === actor.locationId);
   // A walker's pose is where its walk began; under a declared cover the walk keeps its location
   // to the cover's boundary (`coverChanges`), so that location is what covers it.
   const walk = actor.movement?.status === "active" ? actor.movement : undefined;

@@ -1,0 +1,76 @@
+import type { SimTimeMs } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import type { WorldKernelInput } from "./input.js";
+
+/** Private to the executor. A payload cannot grant itself a smaller place. */
+export const beforeDeadline = Symbol("beforeDeadline");
+
+export interface ResidentDeadline {
+  readonly at: SimTimeMs;
+  readonly reserve: number;
+}
+
+interface Window extends ResidentDeadline {
+  readonly state: WorldState;
+  readonly pack: WorldKernelInput["pack"]["pack"];
+  readonly schedules: WorldKernelInput["schedules"];
+  readonly learned: WorldKernelInput["learnedCognition"];
+}
+
+// One prediction per live owner. An undo, other act or replacement queue misses by identity.
+const windows = new WeakMap<object, Window>();
+
+export function rememberDeadline(
+  owner: object,
+  state: WorldState,
+  input: WorldKernelInput,
+  schedules: WorldKernelInput["schedules"],
+  deadline: ResidentDeadline,
+) {
+  windows.set(owner, {
+    ...deadline,
+    state,
+    pack: input.pack.pack,
+    schedules,
+    learned: input.learnedCognition,
+  });
+}
+
+export function idleWindow(owner: object, input: WorldKernelInput): ResidentDeadline | undefined {
+  const window = windows.get(owner);
+  if (
+    !window ||
+    input?.input?.kind !== "command" ||
+    input.input.command?.type !== "world.advance" ||
+    input.partition?.state !== window.state ||
+    input.schedules !== window.schedules ||
+    input.learnedCognition !== window.learned ||
+    input.pack?.pack !== window.pack ||
+    input.continuation !== undefined ||
+    input.byCharacter
+  )
+    return;
+  const payload = input.input.command.payload;
+  if (
+    payload?.schemaVersion !== 1 ||
+    payload.lazy !== true ||
+    typeof payload.targetTime !== "bigint" ||
+    payload.targetTime >= window.at ||
+    payload.targetTime < window.state.simulationTime ||
+    !Number.isSafeInteger(payload.maxEvents)
+  )
+    return;
+  // Reserve the finalization budget and every possible phase and weather event. A stopped
+  // call needs the identity of the entire queue and always takes the ordinary path.
+  const env = window.pack.policy.environment!;
+  const duration = payload.targetTime - window.state.simulationTime;
+  const days = duration / env.dayLengthMs + 1n;
+  const cycles =
+    duration / env.weatherSegments.reduce((sum, segment) => sum + segment.durationMs, 0n) + 1n;
+  if (
+    BigInt(payload.maxEvents - window.reserve) <
+    days * BigInt(env.phases.length) + cycles * BigInt(env.weatherSegments.length)
+  )
+    return;
+  return window;
+}
