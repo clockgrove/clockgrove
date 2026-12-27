@@ -19,7 +19,15 @@ import {
   type VisitorRefusal,
   visitorSpace,
 } from "./rooms.js";
-import { nameReading, visitorItem, visitorItemsOf } from "./things.js";
+import {
+  ASH_DESCRIPTION,
+  knownVisitorItem,
+  nameReading,
+  visitorHandle,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
 
 type Look =
   | VisitorRefusal
@@ -85,15 +93,15 @@ function look(
   const sightless = isSightless(policy);
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  for (const [id, seen] of visitorInView(
-    policy,
-    { state, possessions },
-    visitor,
-    anchor,
-    holders,
-  ) ?? [])
+  const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
+  for (const [id, seen] of visible ?? [])
     if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
       local.set(id, seen.entity);
+  const nameOf = (id: string) => {
+    const item = visible?.has(id) && visitorItemById(policy, id);
+    return (item && knownVisitorItem(policy, visitor, item)?.name) || "something";
+  };
+  const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
   return {
     ok: true,
     spaceId: anchor,
@@ -105,7 +113,7 @@ function look(
         describePrints(state, anchor) +
         current.exits
           .map(({ name }) =>
-            describeHold(livingDoor(policy, state, anchor, name), "the way " + name),
+            describeHold(livingDoor(policy, state, anchor, name), "the way " + name, nameOf),
           )
           .join(""),
     exits: sightless
@@ -129,8 +137,10 @@ function look(
       if (item.group && !sightless) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        return [view];
+        if (view.id !== visitorHandle(policy, item)) return [view];
       }
+      if (!sightless && state.elements?.things[item.id]?.ash)
+        return [{ ...view, description: ASH_DESCRIPTION }];
       // Its article may count an amount, and its condition is told by sight.
       if (sightless)
         return [
@@ -149,9 +159,11 @@ function look(
             describeAmount(policy, entity) +
             describeUseCondition(entity.useCondition) +
             describeHold(
-              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id),
+              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
               view.name,
-            ),
+              nameOf,
+            ) +
+            (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),
           ...(entity.useCondition?.damageEventId && {
             damageEventId: entity.useCondition.damageEventId,
           }),
@@ -188,7 +200,10 @@ export function lookAsVisitorOnLiveWorld(
   holders: HolderLookup = new Map(),
   visitor?: VisitorObserver,
 ): Look {
-  const place = anchor === null ? undefined : live.place({ spaces: lookSpaces(policy, anchor) });
+  const place =
+    anchor === null
+      ? undefined
+      : live.place({ spaces: lookSpaces(policy, anchor), fastenings: policy.fastenings });
   if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
   try {
     return look(policy, anchor, place.state, [], holders, visitor);

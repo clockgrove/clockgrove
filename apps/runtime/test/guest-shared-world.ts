@@ -126,6 +126,7 @@ export async function startWorld(
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     modelsOff?: true;
+    database?: LocalWorldOptions["database"];
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
     outbound?: LocalWorldOptions["outbound"];
@@ -217,6 +218,7 @@ export async function startWorld(
         },
       }),
       workerScript,
+      ...(extra.database && { database: extra.database }),
       reuseSessions: true,
       port: 0,
       privateGameDirectory: state,

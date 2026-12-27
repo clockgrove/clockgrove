@@ -75,14 +75,30 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   });
   expect((await look()).perceived).toEqual([taken]);
   await carry(a, "give", b.personaId);
+  await doAct(b, "shared_carry", {
+    act: "accept",
+    thingId: (await run(b, "shared_look")).gifts[0].id,
+  });
+  const history = (await run(b, "play_why", { thing: hammer })).entries;
+  expect(history).toContainEqual(
+    expect.objectContaining({ text: `${name(a)} offers Hammer to ${name(b)}.` }),
+  );
+  expect(history).toContainEqual(expect.objectContaining({ text: "You accepted Hammer." }));
+  expect(history).not.toContainEqual(expect.objectContaining({ text: "You gave away Hammer." }));
   await carry(b, "give", a.personaId);
+  await doAct(a, "shared_carry", {
+    act: "accept",
+    thingId: (await run(a, "shared_look")).gifts[0].id,
+  });
   await doAct(a, "play_act", {
     action: { kind: "put", objectId: hammer, containerId: "beacon.chest" },
   });
   const put = `${name(a)} puts Hammer in Chest. It is dark here now.`;
   expect((await look()).perceived).toEqual([
-    `${name(a)} gives Hammer to ${name(b)}.`,
-    `${name(b)} gives Hammer to ${name(a)}.`,
+    `${name(a)} offers Hammer to ${name(b)}.`,
+    `${name(b)} accepts Hammer from ${name(a)}. ${name(a)} gives Hammer to ${name(b)}.`,
+    `${name(b)} offers Hammer to ${name(a)}.`,
+    `${name(a)} accepts Hammer from ${name(b)}. ${name(b)} gives Hammer to ${name(a)}.`,
     put,
   ]);
   const before = await notebook();

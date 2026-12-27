@@ -69,7 +69,10 @@
                   "pickup",
                   "drop",
                   "give",
-                  "recall"
+                  "recall",
+                  "accept",
+                  "decline",
+                  "withdraw"
                 ]
               },
               "thingId": {
@@ -87,7 +90,7 @@
               "thingId"
             ],
             "additionalProperties": false,
-            "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed."
+            "description": "Pick up or drop a thing, or offer it to `toId`, who may decline. For a player gift, use its id from gifts as thingId to accept, decline or withdraw. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed."
           },
           {
             "type": "object",

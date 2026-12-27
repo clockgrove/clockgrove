@@ -466,6 +466,10 @@ ALTER TABLE ONLY clockgrove.partition_state_rows
 ALTER TABLE ONLY clockgrove.snapshots
     ADD CONSTRAINT snapshots_pkey PRIMARY KEY (tenant_id, snapshot_id);
 
+-- The first place holds visitor records for the whole world (readSharedWorld).
+CREATE INDEX partition_first_space ON clockgrove.partition_states
+  (tenant_id,world_id,timeline_id,(space_id COLLATE "C")) INCLUDE (partition_id);
+
 CREATE INDEX partition_open_catch_up ON clockgrove.partition_states USING btree (catch_up_reconcile_attempted_at NULLS FIRST, tenant_id, timeline_id, partition_id) WHERE (catch_up_run_id IS NOT NULL);
 
 CREATE INDEX partition_schedules_done_updated_at ON clockgrove.partition_schedules USING btree (tenant_id, timeline_id, partition_id, updated_at) WHERE (status = 'done'::text);
@@ -518,11 +522,17 @@ ALTER TABLE clockgrove.snapshots ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON clockgrove.clock_admissions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_schedules USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
+-- Resolve the authorized tenant once per statement, including reads of a whole batch.
+CREATE POLICY tenant_isolation ON clockgrove.partition_schedules
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_isolation ON clockgrove.partition_states USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
+-- Resolve the authorized tenant once per statement, including reads of a whole batch.
+CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_privacy_isolation ON clockgrove.snapshots USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
 

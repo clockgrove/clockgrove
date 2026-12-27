@@ -570,6 +570,13 @@ it.each([
       await deliver();
       const { target, route } = (await elsewhere(provisioned, sql)).partition;
       const { partitionId } = route;
+      await passRules(played, partitionId);
+      // Observe the settled place before the rule asks anything of it.
+      const seen = await sql("SELECT pg_current_snapshot()");
+      const wasIncomplete = () =>
+        sql(`SELECT (clockgrove.fork_cut_at('${target.tenantId}','${target.worldId}','${target.timelineId}',
+          '0'::xid8,'${seen}'::pg_snapshot) #> '{cut,ruleBaseline,incomplete}') ? '${partitionId}'`);
+      expect(await wasIncomplete()).toBe("f");
       const id = "a".repeat(64);
       const going = { toSpaceId: "beacon.gallery", reason: "It rains." };
       const command = encodeCanonicalNode({ schemaVersion: 1, objectId: "beacon.pilot", ...going });
@@ -594,6 +601,7 @@ it.each([
       // Either the rule asks anew or what it sent is on its way again, never both.
       expect(await pilot()).toBe(early ? "" : "beacon.store");
       expect(await firings()).toBe(`pending ${early}`);
+      expect(await wasIncomplete()).toBe("f");
       const waiting = `SELECT count(*) FROM clockgrove.event_dispatches JOIN clockgrove.events USING (tenant_id, event_id) WHERE status = 'pending' AND command_id LIKE 'trusted:rule:%'`;
       expect(await sql(waiting)).toBe(early ? "1" : "0");
       // The undo reaches the other place's owner, whose pass does it once.
@@ -605,6 +613,7 @@ it.each([
       await deliver();
       expect(await pilot()).toBe("beacon.gallery");
       expect(await firings()).toBe(`committed ${early}`);
+      expect(await wasIncomplete()).toBe("f");
       expect(
         await sql(`SELECT string_agg(type || ' ' || count, ', ' ORDER BY type) FROM (SELECT event_type AS type, count(*)
         FROM clockgrove.events WHERE event_type LIKE 'place.%' GROUP BY 1) AS crossed`),

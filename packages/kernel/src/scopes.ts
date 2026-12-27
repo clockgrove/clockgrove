@@ -554,6 +554,7 @@ export const surfaceScope: Scope = (payload, input) => {
  * ask about. Every actor and portal, and the scripted cognition's targets, are read with any place.
  */
 export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSeeds {
+  if (input.passages?.fastenings) seeds = { ...seeds, fastenings: input.passages.fastenings };
   const policy: WorldBehaviorPolicy = input.pack.pack.policy;
   const referenced = [...(seeds.referenced ?? [])];
   // The queue is checked whole, so each thing a scheduled item names is read.

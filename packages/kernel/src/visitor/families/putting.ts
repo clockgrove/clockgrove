@@ -3,23 +3,31 @@ import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { carriedLoad, fitDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
-import { containerOpen } from "../possessions.js";
+import { archetype, containerOpen } from "../possessions.js";
+import { holdView } from "../reach.js";
 
 /** Why the container can't be reached: it, or one it is inside, is shut, away or another's. */
 function inaccessible(act: PossessionAct) {
   const { policy, entities, held, inventory, moving, container, refuse, local } = act;
+  let closed: ObjectId | undefined;
   let ancestor = container;
   const seen = new Set<ObjectId>();
   while (ancestor) {
     const id = ancestor.objectId;
     if (
+      act.state.elements?.things[id]?.ash ||
       seen.has(id) ||
       moving.has(id) ||
       !local(ancestor) ||
-      !containerOpen(policy.mobility, ancestor) ||
       (held.has(id) && !inventory.includes(id))
     )
       return refuse("inaccessible", "That container is inaccessible.");
+    if (!containerOpen(policy.mobility, ancestor)) {
+      const kind = archetype(ancestor);
+      if (!policy.mobility?.archetypes.some((a) => a.id === kind && a.container))
+        return refuse("inaccessible", "That container is inaccessible.");
+      closed = id;
+    }
     seen.add(id);
     const next: ObjectId | undefined = ancestor.containment?.containerId;
     if (!next) break;
@@ -27,6 +35,10 @@ function inaccessible(act: PossessionAct) {
   }
   if (!ancestor || !container?.containment)
     return refuse("inaccessible", "That container is inaccessible.");
+  if (closed) {
+    const here = { ...act.visitor, personaId: act.visitor.asked?.by ?? act.visitor.personaId };
+    return refuse("inaccessible", holdView(policy, act, here).openFirst(closed));
+  }
   return undefined;
 }
 
@@ -57,8 +69,8 @@ function placeInContainer(
   if (
     parent ||
     (!inventory.includes(object.objectId) &&
-      // A carrying world lets a visitor heave a loose thing straight into a container at hand.
-      !(policy.carrying && !held.has(object.objectId)))
+      // A tied thing cannot first be picked up. Its destination was checked for movement.
+      !((policy.carrying || act.tied) && !held.has(object.objectId)))
   )
     return refuse("not-held", "You are not carrying that object.");
   const denied = inaccessible(act);
@@ -76,7 +88,7 @@ function placeInContainer(
   if (promised) return refuse("inaccessible", promised);
   if ((children.get(container.objectId)?.length ?? 0) >= container.containment!.capacity)
     return refuse("full", "That container is full.");
-  if (policy.carrying) {
+  if (policy.carrying || act.tied) {
     const misfit = fitDenial(policy, state, object.objectId, container.objectId);
     if (misfit) return refuse("does-not-fit", `${misfit} ${instead(object.objectId)}`);
     if (carriedBy(container.objectId) === visitor.personaId) {

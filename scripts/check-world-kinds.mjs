@@ -54,6 +54,7 @@ export const WORLD_KINDS = [
       "db/schema/03_journal.sql:fork_manifest_writer",
       "db/schema/03_journal.sql:guard_timeline_fork",
       "db/schema/03_journal.sql:timelines_fork_manifest_required",
+      "db/schema/37_historical_forks.sql:keep_fork_input",
       "db/schema/37_historical_forks.sql:keep_fork_row",
       "db/schema/37_historical_forks.sql:queue_fork_point",
       "packages/application/src/timeline-forks.ts",

@@ -1,6 +1,6 @@
 {
   "name": "shared_carry",
-  "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
+  "description": "Pick up or drop a thing, or offer it to `toId`, who may decline. For a player gift, use its id from gifts as thingId to accept, decline or withdraw. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed. Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, descriptions in `perceived` and quoted `speech` since your last call. Pass a new key of your choosing with each action, and that same key with the same action only when unsure the first went through: the repeat returns the first answer without acting twice.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -18,7 +18,10 @@
           "pickup",
           "drop",
           "give",
-          "recall"
+          "recall",
+          "accept",
+          "decline",
+          "withdraw"
         ]
       },
       "thingId": {

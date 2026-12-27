@@ -2,12 +2,14 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   borneBy,
   personaHolder,
+  returnExit,
   type Track,
   type VisitorBody,
   type WorldState,
   walkTracks,
 } from "@clockgrove/domain";
 import {
+  commonsVisitorMap,
   type PlaceHalf,
   placeAfter,
   placeBefore,
@@ -24,6 +26,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 import type { VisitorAct } from "./act.js";
 
 type WitnessedVisit = VisitorTransition & {
+  readonly arrivalWay?: string;
   readonly tracks?: readonly Track[];
   readonly playerNeeds?: true;
   /** How they were when they left the world from another of its places. */
@@ -74,8 +77,26 @@ export function witnessedVisit(
         borneBy(state, personaHolder(act.personaId), transition.fromSpaceId);
       return lift ? [...held, lift.objectId] : held;
     };
+    const arrivalWay =
+      act.perception &&
+      transition.kind === "moved" &&
+      (into.seen.length || heardArrivals.length) &&
+      (transition.crossing === "returns"
+        ? transition.exit
+        : returnExit(
+            commonsVisitorMap(
+              act.policy,
+              state.commons,
+              act.personaId,
+              state.simulationTime,
+              transition.fromSpaceId,
+            ).spaces,
+            transition.fromSpaceId,
+            transition.exit,
+          ));
     return {
       ...transition,
+      ...(arrivalWay && { arrivalWay }),
       ...(transition.kind === "moved" &&
         !act.sharedPassenger &&
         walkMarks(
@@ -195,6 +216,8 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       departures,
       spaceId,
       exit: payload.exit,
+      ...("arrivalWay" in payload &&
+        typeof payload.arrivalWay === "string" && { arrivalWay: payload.arrivalWay }),
       ...(tracks && { tracks: tracks.data }),
       fromSpaceId,
       ...("laden" in payload && payload.laden === true && { laden: true as const }),

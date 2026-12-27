@@ -1,7 +1,14 @@
 // package-export: *
 
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import { amountKind, isBuiltInKind, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  amountKind,
+  findEntity,
+  isBuiltInKind,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { ashMass } from "../elements.js";
 import type { VisitorMap } from "./map.js";
 import { supportedExit } from "./spans.js";
 import { visitorItemById } from "./things.js";
@@ -212,10 +219,17 @@ function unitsMass(policy: CarryingMap, state: WorldState, id: string) {
   return thing ? amountMass(policy, thing) : 0;
 }
 
+function currentMass(policy: CarryingMap, state: WorldState, id: string) {
+  if (!state.elements?.things[id]?.ash) return mass(policy, id) + unitsMass(policy, state, id);
+  const fuel = findEntity(state.entities, id);
+  const grams = fuel?.damage?.mass ?? visitorFact(policy, id, "mass") ?? fuel?.physics?.mass;
+  return typeof grams === "number" ? ashMass(grams) : 0;
+}
+
 /** A thing's own mass, its units' and its contents', in grams. */
 export function thingMass(policy: CarryingMap, state: WorldState, id: string) {
   return [id, ...contents(state, id)].reduce(
-    (total, each) => total + mass(policy, each) + unitsMass(policy, state, each),
+    (total, each) => total + currentMass(policy, state, each),
     0,
   );
 }
@@ -238,11 +252,14 @@ export function feltMass(
 ): number | undefined {
   const secret = (each: string) =>
     (!lifting || each !== id) && visitorFactRecord(policy, each, "mass")?.secret === true;
-  const known = visitorFact(policy, id, "mass") !== undefined || unitsMass(policy, state, id) > 0;
+  const known =
+    (state.elements?.things[id]?.ash && currentMass(policy, state, id) > 0) ||
+    visitorFact(policy, id, "mass") !== undefined ||
+    unitsMass(policy, state, id) > 0;
   if (!known || secret(id)) return undefined;
   return [id, ...contents(state, id)]
     .filter((each) => !secret(each))
-    .reduce((total, each) => total + mass(policy, each) + unitsMass(policy, state, each), 0);
+    .reduce((total, each) => total + currentMass(policy, state, each), 0);
 }
 
 /**
@@ -259,7 +276,8 @@ export function carriedLoad(
 ): Load {
   const ids = [...held, ...shared.filter((id) => !held.includes(id))];
   const things = ids.map((objectId) => {
-    const size = sizeOf(policy, objectId);
+    const ash = state.elements?.things[objectId]?.ash;
+    const size = ash ? undefined : sizeOf(policy, objectId);
     const people = shared.includes(objectId) ? peopleToLift(policy, objectId) : 1;
     const isShared = shared.includes(objectId);
     const whole = thingMass(policy, state, objectId);
@@ -267,7 +285,7 @@ export function carriedLoad(
       objectId,
       mass: Math.ceil(whole / people),
       ...(size !== undefined && { size }),
-      rolled: visitorFact(policy, objectId, "moves") === "rolled",
+      rolled: !ash && visitorFact(policy, objectId, "moves") === "rolled",
       ...(isShared && { shared: true as const }),
     };
   });
@@ -275,7 +293,11 @@ export function carriedLoad(
   let units = 0;
   for (const thing of things) {
     // A carrier bears its own weight. Its operator needs free hands only to travel.
-    if (visitorFact(policy, thing.objectId, "propulsion")) continue;
+    if (
+      !state.elements?.things[thing.objectId]?.ash &&
+      visitorFact(policy, thing.objectId, "propulsion")
+    )
+      continue;
     felt += thing.rolled ? Math.ceil(thing.mass / 4) : thing.mass;
     const grip = thing.rolled ? ROLLED_UNITS : (SIZE_UNITS[thing.size ?? ""] ?? DEFAULT_UNITS);
     units += thing.shared ? Math.ceil(grip / peopleToLift(policy, thing.objectId)) : grip;
@@ -323,9 +345,10 @@ export function fitDenial(
   container: ObjectId,
 ): string | undefined {
   const outer = sizeOf(policy, container);
-  const inner = sizeOf(policy, thing);
+  const ash = state.elements?.things[thing]?.ash;
+  const inner = ash ? undefined : sizeOf(policy, thing);
   const what = thingName(policy, thing);
-  if (visitorFact(policy, thing, "propulsion"))
+  if (!ash && visitorFact(policy, thing, "propulsion"))
     return `${what} travels under its own power or with its crew.`;
   if (inner === "fixed") return `${capital(what)} is fixed in place.`;
   if (outer !== undefined && SIZE_RANK.indexOf(inner ?? "hand") >= SIZE_RANK.indexOf(outer))

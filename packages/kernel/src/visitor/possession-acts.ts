@@ -37,7 +37,7 @@ import {
   type Visitor,
   visitorInventory,
 } from "./possessions.js";
-import { visitorTargetDenial } from "./reach.js";
+import { closedAround, holdView, visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -192,8 +192,35 @@ function begin(
     }
     return;
   }
-  if (policy.fastenings && action.kind !== "crossSpace" && tiedAcross(action.objectId))
-    return refuse("fastened", "That is fastened to something else.");
+  const tie =
+    action.kind !== "crossSpace" &&
+    policy.fastenings &&
+    mobility?.ties?.length &&
+    tiedAcross(action.objectId);
+  if (action.kind !== "crossSpace") {
+    const here = { spaceId, personaId: observer, senses };
+    if (entities.get(action.objectId)?.containment?.containerId) {
+      const reason = closedAround(policy, current, here, action.objectId);
+      if (reason) return refuse("inaccessible", reason);
+    }
+    if (tie) {
+      const root = container && entities.get(outermostOf(entities, container.objectId) as ObjectId);
+      if (
+        action.kind !== "placeInContainer" ||
+        !root ||
+        held.has(root.objectId) ||
+        root.heldBy ||
+        root.movement?.status === "active"
+      )
+        return refuse(
+          "fastened",
+          holdView(policy, current, here).tie(
+            tie,
+            moving.has(tie.to as ObjectId) ? tie.to : tie.objectId,
+          ),
+        );
+    }
+  }
   const theirs = consentDenial(policy, state, visitor, ...harmed());
   if (theirs) return refuse(theirs.code, theirs.reason);
   /** What the act takes or locks away, and whoever or whatever it goes to: not what is on them already. */
@@ -255,7 +282,7 @@ function begin(
     const along = new Set<string>([id]);
     for (const each of along)
       for (const child of children.get(each as ObjectId) ?? []) along.add(child);
-    return (mobility?.ties ?? []).some(({ objectId, to }) => along.has(objectId) !== along.has(to));
+    return (mobility?.ties ?? []).find(({ objectId, to }) => along.has(objectId) !== along.has(to));
   }
   /** One thing that would work instead: a container at hand that takes it, or leaving it be. */
   function instead(id: ObjectId, liftable = false) {
@@ -265,7 +292,13 @@ function begin(
       !entities.get(id)?.containment?.containerId &&
       state.entities.find((entity) => {
         const at = entity.objectId;
-        if (at === id || !local(entity) || !containerOpen(mobility, entity)) return false;
+        if (
+          at === id ||
+          state.elements?.things[at]?.ash ||
+          !local(entity) ||
+          !containerOpen(mobility, entity)
+        )
+          return false;
         // A bag the visitor holds, or one lying loose: never one inside another or another's.
         if (!entity.containment || entity.containment.containerId) return false;
         const holder = held.get(at);
@@ -344,7 +377,11 @@ function begin(
     const what = capital(thingName(policy, id));
     // One that says how many it takes is lifted by no fewer, however strong they are, and whether or
     // not this world weighs what is carried.
-    if (!shared.includes(id) && (visitorFact(policy, id, "people") ?? 1) !== 1)
+    if (
+      !state.elements?.things[id]?.ash &&
+      !shared.includes(id) &&
+      (visitorFact(policy, id, "people") ?? 1) !== 1
+    )
       return refuse(
         "too-much",
         `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,
@@ -375,6 +412,7 @@ function begin(
     objects,
     container,
     visitorBody,
+    tied: !!tie,
     examine,
     refuse,
     accept,

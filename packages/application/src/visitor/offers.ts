@@ -1,13 +1,16 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
+  ASH_DESCRIPTION,
   commonsVisitorMap,
-  decideVisitorAction,
   identifiableItem,
   lookAsVisitor,
+  remembersVisitorExit,
   type VisitorMap,
+  visitorBodySenses,
   visitorDark,
   visitorInView,
+  visitorSpace,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
@@ -111,7 +114,14 @@ export function namedApart(
   lit: boolean,
   held = false,
 ): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
-  return identifiableItem(policy, visitor, objectId, lit, held);
+  const found = identifiableItem(policy, visitor, objectId, lit, held);
+  if (!found || !visitor.state.elements?.things[objectId]?.ash) return found;
+  const { id, name } = found.item;
+  return {
+    ...found,
+    description: ASH_DESCRIPTION,
+    item: { id, name, description: ASH_DESCRIPTION },
+  };
 }
 
 /** The kinds of thing the world lets anyone move. */
@@ -135,7 +145,8 @@ export function visitorScene(
   );
   const look = lookAsVisitor(policy, spaceId, state, current.possessions, act);
   if (!look.ok) return undefined;
-  const lit = !visitorDark(policy, spaceId, state, senses);
+  const sight = visitorBodySenses(policy).includes("sight");
+  const lit = sight && !visitorDark(policy, spaceId, state, senses);
   const things = [...(visitorInView(policy, current, act, spaceId) ?? [])].flatMap(
     ([id, { entity, held, loose }]): SceneThing[] => {
       const view = namedApart(policy, act, id, lit, held);
@@ -146,17 +157,13 @@ export function visitorScene(
       ];
     },
   );
-  // Darkness hides where the ways lead, but one this visitor could still take is theirs to name.
+  // A known way is still a target when it is held shut.
+  const room = visitorSpace(policy, spaceId);
   const exits = lit
     ? look.exits.map(({ name, destination }) => ({ name, description: `to ${destination}` }))
-    : (policy.spaces.find(({ id }) => id === spaceId)?.exits ?? []).flatMap(({ name }) =>
-        decideVisitorAction(
-          policy,
-          spaceId,
-          { kind: "move", exit: name },
-          { state, senses, personaId },
-        ).ok
-          ? [{ name, description: "a way out, in the dark" }]
+    : (room?.exits ?? []).flatMap((exit) =>
+        (sight && exit.lit) || (room && remembersVisitorExit(policy, act, room, exit))
+          ? [{ name: exit.name, description: "a way out, in the dark" }]
           : [],
       );
   return {

@@ -1,7 +1,8 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
-import { withFastenings } from "./fastenings.js";
+import { visitorBodySenses } from "./body-senses.js";
+import { describeHold, thingFasteningHold, withFastenings } from "./fastenings.js";
 import {
   type Discovery,
   discovered,
@@ -14,7 +15,7 @@ import {
 } from "./knowledge.js";
 import { lighting, visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityState } from "./possessions.js";
+import { containerOpen, type MobilityState } from "./possessions.js";
 import { enterable } from "./rooms.js";
 import { op, visit } from "./steps.js";
 import {
@@ -22,8 +23,10 @@ import {
   foundCondition,
   groupDenial,
   HANDLE,
+  hidesVisitorItems,
   type Item,
   indexedItems,
+  knownVisitorItem,
   visitorHandle,
   visitorItem,
   visitorItemById,
@@ -102,6 +105,7 @@ function inView(
   personaId: WorldPersonaId | undefined,
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
+  observer?: VisitorObserver,
 ) {
   policy = withFastenings(policy, current.state);
   const holders = lookup ?? holdersOf(current.possessions);
@@ -145,6 +149,8 @@ function inView(
     }
   }
   const index = indexedItems(policy);
+  const light =
+    observer && contents.size ? lighting(policy, current.state, observer.senses) : undefined;
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
   for (const { entity } of view.values()) {
     visit();
@@ -155,6 +161,11 @@ function inView(
       !(lid === undefined ? op(open.has(kind)) : lid && op(containers.has(kind)))
     )
       continue;
+    // Never expand a container the observer has yet to find, even for an issued child handle.
+    if (light && contents.has(entity.objectId)) {
+      const item = index.itemsOf(entity.objectId)[0];
+      if (item?.discoverBy && !seenHidden(observer, item.id, !light.dark(entity.spaceId))) continue;
+    }
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
       if (child.spaceId === entity.spaceId)
@@ -166,14 +177,14 @@ function inView(
 
 /**
  * The one rule for what a visitor could perceive in a room: active things there not held by
- * someone else, loose or inside open installed containers at any depth. Darkness and discovery
- * are left to the caller. Undefined for an unknown or `denyEntry` room.
+ * someone else, loose or inside open installed containers at any depth. With senses, an undiscovered container hides its entire subtree.
+ * The caller checks visibility of each remaining item. Undefined for an unknown or `denyEntry` room.
  */
 // package-export
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId } | undefined,
+  visitor: { readonly personaId: WorldPersonaId; readonly senses?: VisitorSenses } | undefined,
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -181,7 +192,88 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms, holders);
+  return inView(
+    policy,
+    current,
+    visitor?.personaId,
+    rooms,
+    holders,
+    visitor?.senses && { personaId: visitor.personaId, senses: visitor.senses },
+  );
+}
+
+/** A hold may be felt even when its other end cannot be identified. */
+export function holdView(
+  policy: VisitorMap,
+  current: MobilityState,
+  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses?: VisitorSenses | undefined },
+) {
+  const { state } = current;
+  const observer = { personaId: here.personaId, senses: here.senses ?? emptyVisitorSenses };
+  const senses = visitorBodySenses(policy);
+  const sight = senses.includes("sight") && !visitorDark(policy, here.spaceId, state, here.senses);
+  let view: ReturnType<typeof visitorInView>;
+  const local = () => (view ??= visitorInView(policy, current, observer, here.spaceId));
+  function name(id: string) {
+    const item = sight && local()?.has(id) && visitorItemById(policy, id);
+    return (item && knownVisitorItem(policy, observer, item)?.name) || "something";
+  }
+  function barWords(id: string) {
+    const bar = state.fastenings?.bars?.find((b) => b.targetId === id);
+    return bar ? `It is barred by ${name(bar.objectId)}. Move the bar first.` : "";
+  }
+  function shut(id: string) {
+    const hold = thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state);
+    const bar = barWords(id);
+    if (!bar && (hold?.condition !== "fastened" || hold.fastening.to)) return "";
+    if (!sight && !senses.includes("touch")) return "Something holds it shut.";
+    const words = hold?.condition === "fastened" ? describeHold(hold, "it", name).trim() : "";
+    return [words, bar].filter(Boolean).join(" ");
+  }
+  function openFirst(id: string) {
+    const subject = name(id);
+    return [`Open ${subject} first.`, subject !== "something" && shut(id)]
+      .filter(Boolean)
+      .join(" ");
+  }
+  function tie(t: { objectId: string; to: string }, from: string) {
+    if (!sight && !senses.includes("touch")) return "Something holds it fast.";
+    const hold = thingFasteningHold(
+      policy.fastenings ?? [],
+      state.fastenings ?? {},
+      t.objectId,
+      state,
+    );
+    const other = from === t.to ? t.objectId : t.to;
+    return describeHold(hold, "it", () => name(other)).trim() || `It is tied to ${name(other)}.`;
+  }
+  return { name, shut, openFirst, tie, barWords };
+}
+
+/** Start at the outermost container so an inner one cannot give away its name. */
+export function closedAround(
+  policy: VisitorMap,
+  current: MobilityState,
+  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses?: VisitorSenses | undefined },
+  id: string,
+) {
+  const { state } = current;
+  const thing = state.entities.find((e) => e.objectId === id);
+  if (thing?.spaceId !== here.spaceId || !thing.containment?.containerId) return;
+  const entities = new Map(state.entities.map((e) => [e.objectId, e]));
+  const seen = new Set<string>();
+  const mobility = withFastenings(policy, state).mobility;
+  let parent: WorldEntity | undefined = thing;
+  let closed: string | undefined;
+  while (parent?.containment?.containerId) {
+    const next: ObjectId = parent.containment.containerId;
+    if (seen.has(next)) return;
+    seen.add(next);
+    parent = entities.get(next);
+    if (!parent || parent.spaceId !== here.spaceId) return;
+    if (!containerOpen(mobility, parent)) closed = next;
+  }
+  return closed && holdView(policy, current, here).openFirst(closed);
 }
 
 type Media = NonNullable<Item["media"]>;
@@ -216,7 +308,7 @@ export function visibleVisitorMedia(
       visit();
       if (space.denyEntry === undefined) op(rooms.add(space.id));
     }
-  const view = inView(policy, current, visitor.personaId, rooms);
+  const view = inView(policy, current, visitor.personaId, rooms, undefined, visitor);
   const light = lighting(policy, current.state, visitor.senses);
   const known = discoveries(visitor);
   const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
@@ -258,6 +350,28 @@ export const unknown = {
   reason: "Try listening or feeling around here.",
 } as const;
 
+/** Canonical operands and distant sources can bypass the local view traversal. */
+function hiddenWithin(
+  policy: VisitorMap,
+  state: WorldState,
+  id: string,
+  visitor: VisitorObserver | undefined,
+  lit: boolean,
+) {
+  if (!hidesVisitorItems(policy)) return false;
+  let parent = findEntity(state.entities, id)?.containment?.containerId;
+  if (!parent) return false;
+  const seen = new Set<string>();
+  while (parent) {
+    if (seen.has(parent)) return true;
+    seen.add(parent);
+    const item = visitorItemById(policy, parent);
+    if (item?.discoverBy && !seenHidden(visitor, parent, lit)) return true;
+    parent = findEntity(state.entities, parent)?.containment?.containerId;
+  }
+  return false;
+}
+
 /** Also enforce sensory restrictions on commands that already carry canonical IDs. */
 // package-export
 export function visitorTargetDenial(
@@ -270,6 +384,7 @@ export function visitorTargetDenial(
   const item = visitorItemById(policy, objectId);
   if (!item) return;
   const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  if (hiddenWithin(policy, state, objectId, visitor, lit)) return unknown;
   if (item.group && lit && !shownLit(visitor, objectId, lit)) return groupDenial(item.group);
   if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
   return;
@@ -286,8 +401,11 @@ export function resolveVisitorTarget(
   const local = reachable(policy, current, visitor, true);
   if (!local) return unknown;
   const issued = visitor.issued?.get(target);
-  if (issued !== undefined)
-    return local.has(issued) ? ({ ok: true, objectId: issued } as const) : unknown;
+  if (issued !== undefined) {
+    if (local.has(issued)) return { ok: true, objectId: issued } as const;
+    const reason = closedAround(policy, current, visitor, issued);
+    return reason ? ({ ...unknown, reason } as const) : unknown;
+  }
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
   for (const item of visitorItemsOf(policy, local.keys())) {
@@ -305,7 +423,32 @@ export function resolveVisitorTarget(
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);
   }
   const [objectId] = matches;
-  return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
+  if (matches.size === 1 && objectId) return { ok: true, objectId } as const;
+  if (!matches.size && visitor.senses.discoveries.length) {
+    const known = discoveries(visitor);
+    if (!known.size) return unknown;
+    const enclosed = current.state.entities.filter(
+      (e) => e.spaceId === visitor.spaceId && e.containment?.containerId && known.has(e.objectId),
+    );
+    for (const item of visitorItemsOf(
+      policy,
+      enclosed.map((e) => e.objectId),
+    )) {
+      const view = visitorItem(policy, visitor, item, lit);
+      if (
+        view &&
+        view.id === visitorHandle(policy, item) &&
+        (target === view.id || target === view.name)
+      )
+        matches.add(item.id as ObjectId);
+    }
+    const [inside] = matches;
+    if (matches.size === 1 && inside) {
+      const reason = closedAround(policy, current, visitor, inside);
+      if (reason) return { ...unknown, reason } as const;
+    }
+  }
+  return unknown;
 }
 
 /**
@@ -322,7 +465,19 @@ export function resolveVisitorSource(
 ): string | undefined {
   const resolved = resolveVisitorTarget(policy, current, visitor, operand);
   if (resolved.ok) return resolved.objectId;
-  return visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group)?.id;
+  const item = visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group);
+  if (
+    !item ||
+    hiddenWithin(
+      policy,
+      current.state,
+      item.id,
+      visitor,
+      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
+    )
+  )
+    return;
+  return item.id;
 }
 
 /**

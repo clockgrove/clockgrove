@@ -8,6 +8,7 @@ import {
   carriedLoad,
   freeHands,
   thingName,
+  tooMuchWhy,
   VISITOR_BODY_KIND,
 } from "../loads.js";
 import { type PossessionAct, sharedBy } from "../possession-acts.js";
@@ -79,16 +80,18 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
         ? [objectId]
         : [],
     );
-    if (
-      (recipient.kind === "persona" || character) &&
-      carriedLoad(
-        policy,
-        state,
-        freeHands(bodyOf(policy, kind), reserved),
-        [...theirs, object.objectId],
-        action.recipientShared ?? sharedBy(state, recipient),
-      ).band === "too-much"
-    )
+    const load = carriedLoad(
+      policy,
+      state,
+      freeHands(bodyOf(policy, kind), reserved),
+      [...theirs, object.objectId],
+      action.recipientShared ?? sharedBy(state, recipient),
+    );
+    if (load.band === "too-much" && recipient.kind === "persona" && action.acceptingGift) {
+      const alone = carriedLoad(policy, state, bodyOf(policy, kind), [object.objectId]);
+      return refuse("too-much", `You cannot accept the gift because ${tooMuchWhy(load, alone)}.`);
+    }
+    if ((character || recipient.kind === "persona") && load.band === "too-much")
       return refuse(
         "too-much",
         `They cannot carry ${thingName(policy, object.objectId)} as well. You could keep it instead.`,
@@ -128,6 +131,13 @@ declare module "../family.js" {
 
 export const carryingFamily: VisitorFamily<"carrying"> = {
   id: "carrying",
-  lengths: { pickup: 10_000, drop: 10_000, give: 10_000 },
+  lengths: {
+    pickup: 10_000,
+    drop: 10_000,
+    give: 10_000,
+    "accept-gift": 10_000,
+    "withdraw-gift": 0,
+    "decline-gift": 0,
+  },
   possessions: { pickup: pickUp, drop, give },
 };

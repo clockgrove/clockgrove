@@ -33,11 +33,24 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
       handle: (server, request, note, right) =>
         visitorRead<
           "notebook",
-          { readonly about?: unknown; readonly thing?: unknown; readonly before?: unknown }
+          {
+            readonly about?: unknown;
+            readonly thing?: unknown;
+            readonly damage?: unknown;
+            readonly before?: unknown;
+          }
         >(server, request, note, right, {
           name: "notebook",
           scopeApart: true,
-          ask: async (read, scope, context, { about, before, thing }) => {
+          ask: async (read, scope, context, { about, before, thing, damage }) => {
+            if (
+              damage !== undefined &&
+              (damage !== true ||
+                about !== undefined ||
+                thing !== undefined ||
+                before !== undefined)
+            )
+              throw new ContractDecodeError("damage", "pass damage alone");
             if (
               thing !== undefined &&
               (about !== undefined ||
@@ -57,6 +70,7 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
             const answer = await read(scope, context, {
               ...(about !== undefined && { about: about.trim() }),
               ...(thing !== undefined && { thing: thing.trim() }),
+              ...(damage && { damage: true as const }),
               ...(place && { before: place }),
             });
             return { answer, ok: !("ok" in answer) };

@@ -191,6 +191,69 @@ it("keeps learned skills and fatigue when a player rejoins with the same name", 
   expect((await call("play_join", { token, name })).value.look).toMatchObject(expected);
 });
 
+it("reserves world names and requires well-formed text in towns and private worlds", async ({
+  onTestFinished,
+}) => {
+  const { call } = await (await guestWorlds(onTestFinished))("reserved", true, undefined, {
+    stacks: { hammer: ["coin", 3] },
+    behavior: {
+      amounts: {
+        schemaVersion: 1,
+        kinds: [
+          {
+            kind: "coin",
+            one: "coin",
+            many: "coins",
+            mass: 10,
+            splits: true,
+            archetypeId: "beacon.hammer-kind@1",
+            names: ["Lucky penny"],
+          },
+        ],
+      },
+    },
+    policy: ({ entities }) => ({
+      entities: entities.map((item) =>
+        item.id === "beacon.glass" ? { ...item, group: "Drinking vessels" } : item,
+      ),
+    }),
+  });
+  const started = await call("play_start", { name: "River 🌊" });
+  expect(started.error).toBe(false);
+  const single = await call("play_act", {
+    token: started.value.token,
+    action: { kind: "amount-single", objectId: "beacon.hammer" },
+  });
+  expect(single.error, single.value.reason).toBe(false);
+  for (const args of [{}, { invitation: started.value.invitation }]) {
+    for (const name of [
+      "The  chart GALLERY",
+      "Hammer",
+      "Ham\u200bmer",
+      "Glass",
+      "drinking vessels",
+      "Coin",
+      "Coins",
+      ...("invitation" in args ? ["Lucky penny"] : []),
+    ]) {
+      expect(await call("play_join", { ...args, name }), name).toMatchObject({
+        error: true,
+        value: {
+          error: "name-taken",
+          reason: "That name is taken in this world. Choose a different name.",
+        },
+      });
+    }
+    for (const name of ["River\ud800", "\udc00Brook"]) {
+      expect(await call("play_join", { ...args, name })).toMatchObject({
+        error: true,
+        value: { error: "invalid_tool_input" },
+      });
+    }
+    expect((await call("play_join", { ...args, name: "Brook" })).error).toBe(false);
+  }
+});
+
 it("refuses Unicode look-alikes without restricting scripts", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("scripts", true);
   const join = (name: string) => call("play_join", { name });
@@ -296,9 +359,13 @@ it("uses chosen names throughout shared play, recap and notebook", async ({ onTe
   const thingId = "beacon.hammer";
   await act(ada.token, { kind: "carry", act: "pickup", thingId });
   await act(ada.token, { kind: "carry", act: "give", thingId, toId: bo.personaId });
-  const gift = await look();
+  const gift = await act(bo.token, {
+    kind: "carry",
+    act: "accept",
+    thingId: (await look()).look.gifts[0].id,
+  });
   expect(gift.look.inventory).toContain(thingId);
-  expect(gift.perceived).toContain("Ada gives Hammer to Bo.");
+  expect(gift.perceived).toContain("Bo accepts Hammer from Ada. Ada gives Hammer to Bo.");
   await act(bo.token, { kind: "carry", act: "drop", thingId });
   await act(ada.token, { kind: "lift", objectId, personId: bo.personaId });
   expect((await look()).look.lifts).toMatchObject([{ state: "asked", bearers: [{ name: "Ada" }] }]);

@@ -1,10 +1,12 @@
 // package-export: *
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { personaHolder, type WorldState } from "@clockgrove/domain";
+import { crossingHelpDenial } from "../together.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import {
+  type FasteningHold,
   fasteningResistance,
   holdsFast,
   livingDoor,
@@ -12,10 +14,11 @@ import {
   push,
   refusalWords,
 } from "./fastenings.js";
-import type { VisitorObserver, VisitorTransition } from "./knowledge.js";
+import { type VisitorObserver, type VisitorSenses, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { type Possession, visitorInventory } from "./possessions.js";
+import { holdView } from "./reach.js";
 import {
   entryDenial,
   notJoined,
@@ -30,17 +33,34 @@ export function fasteningSense(policy: CarryingMap, lit: boolean) {
   return senses.includes("touch") ? "touch" : undefined;
 }
 
+/** In darkness the menu can offer a try, but cannot report what holds or which side it is on. */
+export function fasteningAttempts(
+  policy: CarryingMap,
+  lit: boolean,
+  hold: FasteningHold | undefined,
+): readonly ("fasten" | "unfasten" | "force")[] {
+  const sense = fasteningSense(policy, lit);
+  if (!sense) return [];
+  if (sense === "touch") return policy.fastenings?.length ? ["fasten", "unfasten", "force"] : [];
+  if (!hold) return [];
+  const kinds: ("fasten" | "unfasten" | "force")[] = [];
+  if (hold.condition === "open") kinds.push("fasten");
+  if (hold.condition === "fastened") kinds.push("unfasten");
+  if (hold.condition === "fastened" || hold.far.length) kinds.push("force");
+  return kinds;
+}
+
 type Walker = VisitorObserver & {
   readonly state: WorldState;
   readonly possessions?: readonly Possession[];
 };
 
-function heldWords(
+export function heldWords(
   policy: CarryingMap,
   anchor: SpaceId,
   exit: string,
-  visitor: Walker,
-  lit: boolean,
+  visitor: Omit<Walker, "senses"> & { senses?: VisitorSenses | undefined },
+  lit = !visitorDark(policy, anchor, visitor.state, visitor.senses),
 ) {
   const sensing = fasteningSense(policy, lit);
   const hold = livingDoor(policy, visitor.state, anchor, exit);
@@ -49,11 +69,19 @@ function heldWords(
   const carries = (id: string) =>
     visitorInventory(visitor.possessions ?? [], visitor.personaId).some((key) => key === id);
   const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
+  const name =
+    own.length && sensing === "sight"
+      ? holdView(
+          policy,
+          { state: visitor.state, possessions: visitor.possessions ?? [] },
+          { ...visitor, spaceId: anchor },
+        ).name
+      : () => "something";
   const words = refusalWords({
     ...(fastening && { fastening }),
     fastened: condition === "fastened",
     subject: "the way " + exit,
-    braces: own.length ? [{ name: "something on this side" }] : far.length ? [{}] : [],
+    braces: [...own.map((b) => ({ name: name(b.objectId) })), ...far.map(() => ({}))],
     attempt: { inside, carries },
     sensing,
     push: push(facts, false),
@@ -130,4 +158,21 @@ export function decideVisitorAction(
     spaceId,
     transition: { kind: "moved", fromSpaceId: anchor, exit: exit.name, spaceId },
   };
+}
+
+/** Conditions on a known passage, in the order the walker encounters them. */
+export function moveDenial(
+  { policy, state, personaId, senses }: Walker & { readonly policy: CarryingMap },
+  moved: Extract<VisitorTransition, { kind: "moved" }>,
+  inventory: readonly string[],
+) {
+  const exit = policy.spaces
+    .find(({ id }) => id === moved.fromSpaceId)
+    ?.exits.find(({ name }) => name === moved.exit);
+  if (!exit) return;
+  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+  if (denied) return denied;
+  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
+    return { code: "state-condition", reason: exit.requires.reason };
+  return undefined;
 }

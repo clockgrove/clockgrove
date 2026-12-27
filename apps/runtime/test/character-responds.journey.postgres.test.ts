@@ -228,19 +228,16 @@ it("answers a bell only from where it was heard, breaking off a talk and telling
       links: { parents: ["ring"] },
       perceivedCause: { eventId: "ring:event:0", commandId: "ring" },
     });
+    const heard = "You hear a sharp blow from the way “up”.";
     const told = `Pilot breaks off your talk: “${BELL_REASON}”`;
-    expect((await perceives()).perceived).toEqual([
-      "You hear an indistinct noise.",
-      told,
-      "Pilot leaves.",
-    ]);
+    expect((await perceives()).perceived).toEqual([heard, told, "Pilot leaves."]);
     expect((await perceives([ended.id])).events).toEqual([
       expect.objectContaining({
         text: told,
         why: {
           reasonCode: "direct-target",
           modality: "social",
-          causes: [expect.objectContaining({ text: "You hear an indistinct noise." })],
+          causes: [expect.objectContaining({ text: heard })],
         },
       }),
     ]);

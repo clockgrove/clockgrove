@@ -405,7 +405,10 @@ their authorized view. Controls lack projection revisions.
 Returning acknowledges a perception. Any exception (including `SceneCompatibilityError`) resumes
 replay after the previous acknowledgement on reconnect. `describeSpace()` reports request
 transmission. Native delivery uses the [persona feed](perception-feed.md). Loopback lacks personas.
-HTTP: [`readVisitorLook`, `readGuestPerceptions`](visitor-anchors.md), [`readNotebook`](notebook.md).
+Over HTTP, use [`readVisitorLook` and `readGuestPerceptions`](visitor-anchors.md) for the visitor's view.
+[`readNotebook`](notebook.md#damage-and-the-history-of-a-thing) accepts `{thing: idOrName}` for
+handling entries, ordered `changes` and the last known condition (`shows`, when known).
+Pass `{damage: true}` alone for all damage the visitor may read. Only handling entries paginate.
 
 [word-budget]: # (149)
 

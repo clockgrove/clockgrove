@@ -256,7 +256,7 @@ it("binds the warning for a visible load to the pickup, player and current scene
       notice: { change: { objectId: "beacon.hammer", to: "fallen" } },
     });
     expect((await read(cursor)).frames).toContainEqual(
-      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+      expect.objectContaining({ modality: "sight", description: "Hammer falls." }),
     );
   });
 });
@@ -302,7 +302,7 @@ it("sees the last light fall out of the gallery on replay", async () => {
     });
     const { frames } = await read(cursor);
     expect(frames).toContainEqual(
-      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+      expect.objectContaining({ modality: "sight", description: "Hammer falls." }),
     );
     expect(
       JSON.stringify(frames, (_, value) => (typeof value === "bigint" ? String(value) : value)),
@@ -791,39 +791,50 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     await sql(
       `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(authorization.privacyCeiling)}' WHERE principal_id='alice'`,
     );
-    expect((await submit("present", gift, 1n)).value).toMatchObject({ inventory: [] });
+    const offered = (await submit("present", gift, 1n)).value;
+    expect(offered).toMatchObject({ inventory: ["beacon.hammer"] });
+    expect(
+      (
+        await submit(
+          "accept",
+          { kind: "accept-gift", giftId: (offered as { giftId?: string }).giftId },
+          2n,
+          alice,
+        )
+      ).value,
+    ).toMatchObject({ inventory: ["beacon.hammer"] });
     expect(
       (
         await submit(
           "keeper",
           { ...gift, recipient: { kind: "character", objectId: "beacon.master" } },
-          2n,
+          3n,
           alice,
         )
       ).value,
     ).toMatchObject({ inventory: [] });
     await submit("alice-walk", "north", null, alice);
-    const chair = await submit("chair", pickup("beacon.chair"), 3n);
+    const chair = await submit("chair", pickup("beacon.chair"), 4n);
     expect(chair.value).toMatchObject({ inventory: ["beacon.chair"] });
-    expect((await submit("blocked", "north", 4n)).value).toMatchObject({
+    expect((await submit("blocked", "north", 5n)).value).toMatchObject({
       refusal: { code: "space-only" },
     });
-    await submit("drop-chair", { kind: "drop", objectId: "beacon.chair" }, 4n);
+    await submit("drop-chair", { kind: "drop", objectId: "beacon.chair" }, 5n);
     const objectId = "beacon.axe-01";
-    const picked = await submit("pick", pickup(objectId), 5n);
-    expect(await submit("pick", pickup(objectId), 5n)).toEqual(picked);
+    const picked = await submit("pick", pickup(objectId), 6n);
+    expect(await submit("pick", pickup(objectId), 6n)).toEqual(picked);
     const containerId = "beacon.chest";
-    const placed = await submit("put", { kind: "placeInContainer", objectId, containerId }, 6n);
+    const placed = await submit("put", { kind: "placeInContainer", objectId, containerId }, 7n);
     expect(placed.value).toMatchObject({ inventory: [] });
     expect(
-      (await submit("take", { kind: "removeFromContainer", objectId, containerId }, 7n)).value,
+      (await submit("take", { kind: "removeFromContainer", objectId, containerId }, 8n)).value,
     ).toMatchObject({ inventory: [objectId] });
-    const crossed = await submit("carry", "north", 8n);
+    const crossed = await submit("carry", "north", 9n);
     expect(crossed.events[1]).toMatchObject({
       type: "visitor.mobility",
       payload: { kind: "crossSpace", objectIds: [objectId], action: { spaceId: "beacon.gallery" } },
     });
-    const dropped = await submit("drop", { kind: "drop", objectId }, 9n);
+    const dropped = await submit("drop", { kind: "drop", objectId }, 10n);
     expect(dropped.value).toMatchObject({ inventory: [] });
     const revision = BigInt((dropped.value as { revision: string }).revision);
     await expect(submit("stale", pickup(objectId), revision - 1n, alice)).rejects.toThrow();
@@ -1008,16 +1019,24 @@ it("preserves perception citations across a pickup in cognition rebuild and gap 
         through,
         ports,
       );
-      expect(rebuilt.drafts[0]).toMatchObject({
-        type: "PerceptionRecorded",
-        payload: { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
-      });
+      const citations = [
+        { sourceEventId: "join:event:0", sourceRevision: 0 },
+        { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
+        { sourceEventId: live.events[1]!.eventId, sourceRevision: 3 },
+        { sourceEventId: live.events[2]!.eventId, sourceRevision: 4 },
+      ];
+      expect(rebuilt.drafts.filter((draft) => draft.type === "PerceptionRecorded")).toMatchObject(
+        citations.map((payload) => ({ payload })),
+      );
       await recordWorldPerceptions(authorization, scope, policy, undefined, ports);
       expect(
-        await sql(
-          "SELECT payload->>'sourceRevision' FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' ORDER BY actor_sequence LIMIT 1",
+        JSON.parse(
+          await sql(
+            `SELECT json_agg(payload ORDER BY actor_sequence) FROM clockgrove.cognitive_events
+           WHERE event_type='PerceptionRecorded' AND actor_id='beacon.master'`,
+          ),
         ),
-      ).toBe("2");
+      ).toMatchObject(citations);
     });
   });
 });

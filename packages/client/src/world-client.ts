@@ -658,7 +658,12 @@ export class WorldClient {
   readNotebook(
     credential: CredentialProvider,
     scope: BrowserScope,
-    query: { readonly about?: string; readonly before?: string },
+    query: {
+      readonly about?: string;
+      readonly before?: string;
+      readonly thing?: string;
+      readonly damage?: true;
+    },
     signal: AbortSignal,
     options?: TraceOptions,
   ): Traced<NotebookPage> {

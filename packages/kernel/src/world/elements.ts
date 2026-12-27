@@ -67,11 +67,16 @@ export function initialWorldElements(
   ties?: WorldElements["ties"],
 ): WorldElements | undefined {
   const base = compileElements(source, integratedAt, intervalMs, !!waters);
-  if (!base || !waters) return base;
+  if (!base || (!waters && !base.fire)) return base;
   const masses = (source.facts ?? []).flatMap((f) =>
     f.fact === "mass" && typeof f.value === "number" ? [[f.subject, f.value] as const] : [],
   );
-  return withWaterBodies({ ...base, masses, ...(ties?.length && { ties }) }, waters);
+  const compiled = {
+    ...base,
+    ...((waters || masses.length) && { masses }),
+    ...(ties?.length && { ties }),
+  };
+  return waters ? withWaterBodies(compiled, waters) : compiled;
 }
 
 function compileElements(
@@ -172,6 +177,7 @@ export function materialScene(
   floating?: ReadonlyMap<string, number>,
 ): ElementWorld {
   const entities = entitiesById(state.entities);
+  const masses = new Map(state.elements?.masses);
   const where = new Map<string, Where>();
   for (const { id } of state.elements?.fuels ?? []) {
     const entity = entities.get(id);
@@ -191,7 +197,8 @@ export function materialScene(
     actor,
     broken: new Set(),
     pieces: new Map(),
-    mass: (id) => entities.get(id)?.physics?.mass,
+    mass: (id) =>
+      entities.get(id)?.damage?.mass ?? masses.get(id) ?? entities.get(id)?.physics?.mass,
     placedBy: (id) => where.get(id)?.holder,
     spared,
     fireWithheld: spared,

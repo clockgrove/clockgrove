@@ -28,7 +28,9 @@ export function canonicalBytes(value: unknown): Uint8Array<ArrayBuffer> {
  * `shared` share the nodes of what they have in common.
  */
 export function canonicalDocument(value: unknown, shared: SharedCanonicalNodes = new WeakMap()) {
-  return { node: encodeSharedCanonicalNode(value, shared), bytes: canonicalBytes(value) };
+  // The tagged node already has canonical ordering and contains only JSON primitives and arrays.
+  const node = encodeSharedCanonicalNode(value, shared);
+  return { node, bytes: canonicalTextBytes(JSON.stringify(node)) };
 }
 
 /** `canonicalBytes` of a value whose node is already JSON text. */
