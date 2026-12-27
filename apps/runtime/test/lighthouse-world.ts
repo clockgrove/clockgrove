@@ -27,18 +27,18 @@ export const TAPED = "The tide comes at seven.";
 export type Body = Record<string, any>;
 
 export const hands = {
-      archetypes: [],
-      acceptsGifts: [],
-      bindings: [
-        {
-          policyId: "beacon.hands",
-          policyVersion: "1",
-          scopeType: "world",
-          scopeId: "clockgrove.shared-lighthouse",
-          rules: { drop: "allow", pickup: "allow", moveWithinSpace: "allow", crossSpace: "allow" },
-        },
-      ],
-    };
+  archetypes: [],
+  acceptsGifts: [],
+  bindings: [
+    {
+      policyId: "beacon.hands",
+      policyVersion: "1",
+      scopeType: "world",
+      scopeId: "clockgrove.shared-lighthouse",
+      rules: { drop: "allow", pickup: "allow", moveWithinSpace: "allow", crossSpace: "allow" },
+    },
+  ],
+};
 
 /** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
 async function lighthouse(hum: boolean): Promise<string> {

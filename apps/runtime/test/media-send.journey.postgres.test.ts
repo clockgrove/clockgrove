@@ -13,8 +13,8 @@ import { request as httpRequest } from "node:http";
 import { setImmediate } from "node:timers/promises";
 import { base64url, SignJWT } from "jose";
 import { expect, it, onTestFinished, vi } from "vitest";
-import {hands} from "./lighthouse-world.js";
 import { guestScope } from "./guest-shared-world.js";
+import { hands } from "./lighthouse-world.js";
 import { PERSONAL_TEXT, standInDesk } from "./media-desk-stand-in.js";
 import { type Body, exchange, mediaWorld } from "./media-world.js";
 
@@ -367,7 +367,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const intakes = desk.intakes.length;
       const statuses = [];
       for (const bearer of [undefined, `${game.token}x`, other.token, member])
-        statuses.push((await send(bearer, unfinished(0),ownScope)).status);
+        statuses.push((await send(bearer, unfinished(0), ownScope)).status);
       expect(statuses).toEqual([401, 401, 403, 403]);
       expect(desk.intakes.length).toBe(intakes);
       const mine = await guestApp.tool("play_media_send", {
@@ -378,15 +378,17 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       });
       const own = (mine.value.upload as { item: string }).item;
       expect(desk.files.get(own)?.bytes.equals(large)).toBe(true);
-      const over2 = await send(game.token, unfinished(LIMIT),ownScope);
+      const over2 = await send(game.token, unfinished(LIMIT), ownScope);
       expect(over2).toMatchObject({ status: 413, body: tooLarge });
       const held = await guestApp.tool("shared_bring", { ...game, item: own });
       expect(held.value.outcome).toMatchObject({ thingId: expect.any(String) });
       const look = held.value.look as Body;
       const print = (held.value.outcome as Body).thingId;
       expect(look.inventory).toEqual([print]);
-      const dropped = await guestApp.tool("shared_carry",{...game,act:"drop",thingId:print});
-      expect((dropped.value.look as Body).things).toContainEqual(expect.objectContaining({id:print,name:"Print"}));
+      const dropped = await guestApp.tool("shared_carry", { ...game, act: "drop", thingId: print });
+      expect((dropped.value.look as Body).things).toContainEqual(
+        expect.objectContaining({ id: print, name: "Print" }),
+      );
       const erase = { ...ownScope, item: own };
       expect((await media(member, "erase", erase)).status).toBe(403);
       expect(await media(live.owner.credential, "erase", erase)).toEqual({
