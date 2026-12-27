@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 6
+// test-seconds: 16
 // test-claim: The installed living checker unlocks a sealed way and replays a handoff after a departure.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
+import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
@@ -81,6 +82,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
   const pickup = { player: 1, kind: "pickup", objectId };
   const open = { player: 1, kind: "offer", act: { kind: "unfasten", target: "north" } };
   const move = { player: 1, kind: "move", exit: "north" };
+  // Keep just enough breadth for the four-command handoff in this two-seat world.
   const checked = run("winnability", "--max-positions", "400");
   expect(checked).toMatchObject({ result: { walkthrough: [pickup, open, move] } });
   const replay = (steps: object[]) => run("walkthrough", "--steps", JSON.stringify(steps));
@@ -95,15 +97,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     const edge = checked.result.routes.edges.find(
       (e: { from: number; step: unknown }) => e.from === from && isDeepStrictEqual(e.step, step),
     );
-    expect(
-      edge,
-      JSON.stringify({
-        step,
-        from,
-        last: checked.result.routes.edges.at(-1)?.from,
-        stopped: checked.result.stopped,
-      }),
-    ).toBeDefined();
+    expect(edge, JSON.stringify(step)).toBeDefined();
     from = edge.to;
   }
   expect(replay([...handoff, pickup, open, move])).toMatchObject({
@@ -114,4 +108,57 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     refusal: { code: "STEP_FAILED" },
     result: { index: 2 },
   });
+
+  await rm(join(cwd, "resources"), { recursive: true, force: true });
+  const put = { kind: "put", objectId, containerId: "beacon.chest" };
+  await writePack(
+    cwd,
+    await editVisitorPolicy(await privateLighthouseSource(), (policy) => ({
+      ...policy,
+      livingOnly: true,
+      maximumPlayers: 1,
+      spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({ ...space, exits: [] })),
+      mobility: {
+        ...policy.mobility,
+        archetypes: policy.mobility!.archetypes.map((a) => ({
+          ...a,
+          mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
+        })),
+      },
+      games: [
+        {
+          id: "race",
+          name: "Race",
+          about: "Stow the hammer.",
+          players: { min: 1, max: 1 },
+          start: { on: "world" },
+          tests: [{ ...swingTest, act: put }],
+          endings: [
+            {
+              id: "packed",
+              name: "Packed",
+              how: "Pack neatly.",
+              says: "Done.",
+              result: "win",
+              when: { is: "tried", test: "swing", result: "good" },
+            },
+          ],
+        },
+      ],
+    })),
+  );
+  const offered = { player: 1, kind: "offer", act: put };
+  // The first layer after pickup contains the plain act and all three claims.
+  const stowing = run("winnability", "--max-positions", "12").result;
+  const claims = ["good", "fair", "poor"].map((result) => ({ ...offered, result }));
+  expect(stowing.walkthrough).toEqual([pickup, claims[0]]);
+  expect(
+    stowing.routes.edges
+      .filter(
+        (e: { from: number; step: { act?: unknown } }) =>
+          e.from === 1 && isDeepStrictEqual(e.step.act, put),
+      )
+      .map((e: { step: unknown }) => e.step),
+  ).toEqual([offered, ...claims]);
+  expect(replay(stowing.walkthrough)).toMatchObject({ status: "ok", result: { ending: "packed" } });
 });
