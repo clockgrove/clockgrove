@@ -10,12 +10,10 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  crossingHelpDenial,
   decideVisitorAction,
-  meetsExitRequirement,
+  moveDenial,
   perceiveVisitorSpeech,
   type VisitorSenses,
-  type VisitorTransition,
   visitorInventory,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -145,28 +143,6 @@ function unavailable(act: VisitorAct, chosen?: string) {
       code: "name-taken",
       reason: "Another player in this world already has that name. Choose a different name.",
     });
-  return undefined;
-}
-
-/** Conditions on a known passage, in the order the walker encounters them. */
-export function moveDenial(
-  {
-    policy,
-    state,
-    personaId,
-    senses,
-  }: Pick<VisitorAct, "policy" | "state" | "personaId" | "senses">,
-  moved: Extract<VisitorTransition, { kind: "moved" }>,
-  inventory: readonly string[],
-) {
-  const exit = policy.spaces
-    .find(({ id }) => id === moved.fromSpaceId)
-    ?.exits.find(({ name }) => name === moved.exit);
-  if (!exit) return;
-  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
-  if (denied) return denied;
-  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
-    return { code: "state-condition", reason: exit.requires.reason };
   return undefined;
 }
 
