@@ -15,3 +15,31 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       OR e.event_type = 'visitor.sense' AND e.payload->>'kind' IN ('discovered','light-seen'))
   ORDER BY r.position_order
 $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payload jsonb) RETURNS text
+    LANGUAGE sql IMMUTABLE PARALLEL SAFE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT CASE row_event_type
+    WHEN 'BeliefRevised' THEN format(
+      'belief %s (%s, confidence %s)',
+      CASE WHEN row_payload ? 'deed' THEN clockgrove.deed_words(
+        row_payload -> 'proposition' ->> 'relation', row_payload -> 'deed',
+        (row_payload ->> 'confidence')::integer)
+      ELSE format('%s %s %s',
+        row_payload -> 'proposition' ->> 'subject',
+        row_payload -> 'proposition' ->> 'relation',
+        row_payload -> 'proposition' ->> 'object')
+      END,
+      row_payload ->> 'status',
+      row_payload ->> 'confidence')
+    WHEN 'EpisodeRecorded' THEN format(
+      'episode %s%s %s in %s',
+      row_payload ->> 'sourceEventType',
+      CASE WHEN row_payload ->> 'sourceEventType' = 'visitor.sense' THEN ' light' ELSE '' END,
+      (SELECT string_agg(participant, ' ' ORDER BY ordinal)
+         FROM jsonb_array_elements_text(coalesce(row_payload -> 'participants', '[]'::jsonb))
+              WITH ORDINALITY AS listed (participant, ordinal)),
+      row_payload -> 'place' ->> 'spaceId')
+  END
+$$;
