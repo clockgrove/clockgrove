@@ -236,6 +236,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead, start: bigint) {
   const uses = new Set<string>();
   const thresholds = new Set<number>();
   const things = new Set<string>();
+  const destinations = new Set<string>();
   let elapsed = 0;
   let complete = true;
   function visit(c: GameCondition): void {
@@ -258,6 +259,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead, start: bigint) {
         things.add(c.thing);
         return;
       case "thing-inside":
+        destinations.add(c.container);
         things.add(c.container);
         things.add(c.thing);
         return;
@@ -283,6 +285,12 @@ function scopeOf(game: GameDeclaration, read: SightedRead, start: bigint) {
   for (const item of policy.entities) {
     if ((needsLight && item.light) || (uses.size && item.toolUses)) things.add(item.id);
   }
+  // Freeing a slot can require removing an otherwise unrelated occupant.
+  if (destinations.size)
+    for (const { objectId, containment } of read.state.entities) {
+      if (containment?.containerId && destinations.has(containment.containerId))
+        things.add(objectId);
+    }
   // Reaching an item in a container may first require discovering its parent.
   for (const id of things) {
     const parent = read.state.entities.find((e) => e.objectId === id)?.containment?.containerId;
@@ -336,7 +344,13 @@ export function walkthroughHint(
       things.size &&
         at.state.entities
           .filter((e) => things.has(e.objectId))
-          .map((e) => [e.objectId, e.spaceId, e.containment?.containerId, e.useCondition]),
+          .map((e) => [
+            e.objectId,
+            e.spaceId,
+            e.containment?.containerId,
+            e.useCondition,
+            e.resource?.quantity,
+          ]),
     ]);
     if (visited.has(key)) continue;
     visited.add(key);
