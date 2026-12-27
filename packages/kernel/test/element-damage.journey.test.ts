@@ -101,7 +101,7 @@ async function yard(mode: "fire" | "water" | "storm" | "hold") {
         ? { ...elements, things: { post: burning("persona:ann"), prop: burning("persona:bo") } }
         : elements,
   });
-  return { state, schedules: [], template: { ...base.template, search: { map } } };
+  return { state, schedules: base.schedules.filter(item => mode === "storm" && item.payload.objectId === "witness"), template: { ...base.template, search: { map } } };
 }
 it("settles each fire after burning, with impacts, local witnesses, replay and live undo", async () => {
   const start = await yard("fire");
@@ -307,7 +307,7 @@ it("allows shelter and choice cleanup while another object walks", async () => {
   const start = await yard("storm");
   const lamp = findEntity(start.state.entities, "lamp")!;
   const outcome = executeWorldKernel(movementInput(advanceInput(start,"walk",9000n),"movement.start",
-    startPayload("lamp", {kind:"pose", pose:{...lamp.pose,coordinates:[fixedPoint(20000n), fixedPoint(0n)]}}, {observeUntil:9000n})),{mode:"test"});
+    startPayload("lamp", {kind:"pose", pose:{...lamp.pose,coordinates:[fixedPoint(18006n), fixedPoint(0n)]}}, {observeUntil:9000n})),{mode:"test"});
   if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
   const resident = findEntity(outcome.result.state.entities, "witness")!;
   expect(resident.locationId).toBeUndefined();
