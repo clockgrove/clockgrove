@@ -13,6 +13,7 @@ import { request as httpRequest } from "node:http";
 import { setImmediate } from "node:timers/promises";
 import { base64url, SignJWT } from "jose";
 import { expect, it, onTestFinished, vi } from "vitest";
+import {hands} from "./lighthouse-world.js";
 import { guestScope } from "./guest-shared-world.js";
 import { PERSONAL_TEXT, standInDesk } from "./media-desk-stand-in.js";
 import { type Body, exchange, mediaWorld } from "./media-world.js";
@@ -406,6 +407,6 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(logs.filter((line) => forms.some((form) => line.includes(form)))).toEqual([]);
     },
     { testOwner },
-    {archetypes:[],acceptsGifts:[],bindings:[]},
+    hands,
   );
 }, 240_000);

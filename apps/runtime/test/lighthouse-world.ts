@@ -26,6 +26,20 @@ export const TAPED = "The tide comes at seven.";
 // biome-ignore lint/suspicious/noExplicitAny: answers are read by the shape each assertion expects.
 export type Body = Record<string, any>;
 
+export const hands = {
+      archetypes: [],
+      acceptsGifts: [],
+      bindings: [
+        {
+          policyId: "beacon.hands",
+          policyVersion: "1",
+          scopeType: "world",
+          scopeId: "clockgrove.shared-lighthouse",
+          rules: { drop: "allow", pickup: "allow", moveWithinSpace: "allow", crossSpace: "allow" },
+        },
+      ],
+    };
+
 /** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
 async function lighthouse(hum: boolean): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
@@ -67,19 +81,7 @@ async function lighthouse(hum: boolean): Promise<string> {
     }),
     allowedMedia: ["picture", "voice"],
     guestMedia: ["picture", "voice"],
-    mobility: {
-      archetypes: [],
-      acceptsGifts: [],
-      bindings: [
-        {
-          policyId: "beacon.hands",
-          policyVersion: "1",
-          scopeType: "world",
-          scopeId: "clockgrove.shared-lighthouse",
-          rules: { drop: "allow", pickup: "allow", moveWithinSpace: "allow", crossSpace: "allow" },
-        },
-      ],
-    },
+    mobility: hands,
     bringing: {
       level: "full",
       photograph: { becomes: "a print", needsLight: true, perVisitor: 2, worldTotal: 3 },
