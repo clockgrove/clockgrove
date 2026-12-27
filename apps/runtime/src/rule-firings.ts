@@ -1,56 +1,29 @@
 import {
-  changesWorld,
   type DeclaredRule,
   decodeCanonicalNode,
-  decodeVisitorSound,
   encodeCanonicalNode,
   evaluateRuleTransition,
   JournalRouteNotFoundError,
   nextContinuationCommandId,
-  type PerceivedCause,
   type PhysicalReplayEvent,
-  perceivePage,
-  physicalSources,
+  perceivedRuleCause,
   plainValue,
   type RuleFiringCommand,
   RuleFiringTakenBackError,
   replayToSequence,
-  replayVisitorEvent,
   ruleChanges,
-  ruleCommandId,
   ruleTransition,
-  VISITOR_MOBILITY,
-  VISITOR_SENSE,
-  VISITOR_SOUND,
-  visitorActsDone,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldCommandResult,
   type WorldPartitionScope,
   watchesThing,
 } from "@clockgrove/application";
+import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import {
-  type CommandId,
-  decodeOpaqueId,
-  decodeRuleFiringId,
-  type RuleFiringEvaluation,
-  type RuleFiringValue,
-} from "@clockgrove/contracts";
-import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
-import {
-  evaluateRules,
-  kernelEventAbout,
-  namesNobody,
-  type PerceivedAs,
-  perceivedRuleEvents,
   type RuleHeldGroup,
   type RuleSuppression,
-  type RuleTraceEntry,
-  type RuleTransitionEvent,
-  type RuleValue,
-  ruleCommandPayload,
-  ruleFiringId,
   type WorldPerceptionPolicy,
-  worldRegistryIdentity,
 } from "@clockgrove/kernel";
 import {
   type PostgreSqlArtifactStore,
@@ -61,7 +34,6 @@ import {
   PostgreSqlSnapshotStore,
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
-  type RuleFiringDraft,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 
@@ -224,7 +196,7 @@ export async function recordCommittedRuleFirings(
       commandType: intent.commandType,
       payload: plainValue(decodeCanonicalNode(intent.command as never)) as Record<string, unknown>,
       ...(pending.trigger.perceived !== undefined && {
-        perceived: causeOf(pending.trigger.perceived as Record<string, unknown>),
+        perceived: perceivedRuleCause(pending.trigger.perceived as Record<string, unknown>),
       }),
     });
     if (over) return over;

@@ -319,7 +319,7 @@ async function check(
           acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
           attempts++;
           const next = await play(position, step, branches);
-          if (next.stopped) {
+          if (next.stopped !== undefined) {
             stopped = next.stopped;
             break search;
           }

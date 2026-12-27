@@ -80,7 +80,10 @@ type SourcedRuleEvent = RuleTransitionEvent & {
   readonly journalEventId: string;
 };
 
-function causeOf({ characterId, eventId }: Readonly<Record<string, unknown>>): PerceivedCause {
+export function perceivedRuleCause({
+  characterId,
+  eventId,
+}: Readonly<Record<string, unknown>>): PerceivedCause {
   return {
     characterId: decodeOpaqueId(characterId, "ObjectId"),
     eventId: decodeOpaqueId(eventId, "EventId"),
@@ -337,7 +340,7 @@ export function evaluateRuleTransition(
             : undefined;
         const perceivedCause =
           rule.trigger.kind === "perception" && triggerEvent !== undefined
-            ? causeOf({
+            ? perceivedRuleCause({
                 characterId: triggerEvent.payload.characterId,
                 eventId: triggerEvent.journalEventId,
               })

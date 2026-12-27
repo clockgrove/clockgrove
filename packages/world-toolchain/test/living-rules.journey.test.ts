@@ -40,7 +40,7 @@ it("fires held thresholds during living play and replays the winning pickup", as
           name: "Race",
           about: "Collect the hammer.",
           players: { min: 1, max: 1 },
-          start: { on: "world" },
+          start: { on: "event", type: "weather.changed" },
           endings: [
             {
               id: "rain",
@@ -73,7 +73,7 @@ it("fires held thresholds during living play and replays the winning pickup", as
   const route = [{ player: 1, ...pickup }];
   expect(
     await commands.get("pack winnability")!.run({ ...options, "--max-positions": "8" }),
-  ).toMatchObject({ result: { walkthrough: route } });
+  ).toMatchObject({ status: "ok", result: { complete: true, walkthrough: route } });
   expect(
     await commands.get("pack walkthrough")!.run({ ...options, "--steps": JSON.stringify(route) }),
   ).toMatchObject({ status: "ok", result: { ending: "rain" } });
