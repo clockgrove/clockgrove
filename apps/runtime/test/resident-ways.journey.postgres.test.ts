@@ -181,6 +181,7 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
       expect((await fault(true)).status).toBe(200);
       await ask("steady", "rope");
       await act("withdraw", "visitor.commons", { action: { kind: "let-go" } });
+      expect(await notices()).toEqual(leg);
       expect((await fault(false)).status).toBe(200);
       await ask("hold-open", "gate");
       const gate = pair("hold-open", "gate");
@@ -206,7 +207,7 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
       expect(
         JSON.parse(
           await sql(`SELECT json_agg(json_build_array(actor_id,payload#>>'{perceived,actorId}',payload#>'{perceived,releasedWays}') ORDER BY actor_id)
- FROM clockgrove.cognitive_events WHERE payload->'perceived' ? 'releasedWays'`),
+ FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' AND payload->>'sourceEventType'='way.released'`),
         ),
       ).toEqual([
         [keeper, keeper, ["gate"]],

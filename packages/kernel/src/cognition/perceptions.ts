@@ -479,19 +479,9 @@ export function fullerObservations<P extends RecordedPerception, E extends Recor
  * resolved against `state`, the state after the event. `done` is the deeds the event did, if any,
  * and `before` the state a kernel event met. Internal to the cognition folds.
  */
-export function perceiveWorldEvent(
-  state: WorldState,
-  source: PerceptionSourceEvent | UseSource,
-  policy: WorldPerceptionPolicy,
-  declared: ReadonlySet<string>,
-  done: readonly DoneDeed[] = [],
-  before?: WorldState,
-): {
-  readonly perceptions: RecordedPerception[];
-  readonly episodes: PerceivedEpisode[];
-  readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
-} {
-  const observed = eventObservations(state, source, policy, declared, done, before);
+export function perceiveWorldEvent(...args: Parameters<typeof eventObservations>) {
+  const [state, source, policy, , , before] = args;
+  const observed = eventObservations(...args);
   if (before && before.waySupport !== state.waySupport && "kernelEvent" in source)
     addWayNotices(
       before,
@@ -961,8 +951,10 @@ export function addWayNotices(
     to: readonly WaySupport[] = [],
     status: "helping" | "ended",
   ) {
+    // The reducers retain the same objects for agreements that survive the act.
+    const remaining = new Set(to);
     for (const one of from) {
-      if (!one.agreed || one.helper.kind !== "character" || to.includes(one)) continue;
+      if (!one.agreed || one.helper.kind !== "character" || remaining.has(one)) continue;
       const id = one.helper.objectId;
       const actor = findEntity(state.entities, id);
       if (!actor || !entityIsActive(actor) || !declared.has(id)) continue;
