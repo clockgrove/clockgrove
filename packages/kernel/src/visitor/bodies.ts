@@ -427,7 +427,12 @@ export function recordHolder(
   state: WorldState,
   objectId: ObjectId,
   holder: Holder | null,
-  move?: { fromContainer?: ObjectId; put?: boolean; gift?: boolean },
+  move?: {
+    fromContainer?: ObjectId;
+    put?: boolean;
+    gift?: boolean;
+    witnesses?: readonly string[] | undefined;
+  },
 ): WorldState {
   const facts = state.fastenings;
   if (facts?.bars?.some((b) => b.objectId === objectId || b.targetId === objectId))
@@ -478,6 +483,8 @@ export function recordHolder(
               ? {
                   ...home,
                   last: holder.personaId,
+                  ...(move?.witnesses &&
+                    thing.objectId === objectId && { witnesses: move.witnesses }),
                   ...(move?.gift && thing.objectId === objectId && { gift: true as const }),
                 }
               : home,

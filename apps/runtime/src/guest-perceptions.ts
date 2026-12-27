@@ -42,6 +42,7 @@ interface GuestSpeech {
 const forOnePlayer = (kind: string) =>
   kind === DANGER ||
   kind === "whisper" ||
+  kind === "skip" ||
   kind === "turn" ||
   kind === HOLDING_ALONE ||
   kind === ROUND_ALONE
@@ -249,12 +250,16 @@ export async function readGuestPerceptions(
         },
       },
     );
-    if (!again) {
-      if (frames.some((frame) => frame.type === "perception_gap"))
-        perceived.unshift("Some of what happened here passed you by.");
-      await advanceGuestScenePosition(client, authorization, place, head);
-    }
+    if (!again && frames.some((frame) => frame.type === "perception_gap"))
+      perceived.unshift("Some of what happened here passed you by.");
   }
+  // A player coming back to a quiet room still visited. A watcher has no player history.
+  if (
+    !again &&
+    consumed !== null &&
+    (consumed < head || (consumed === head && !isWorldWatcher(context)))
+  )
+    await advanceGuestScenePosition(client, authorization, place, head);
   let opening = page && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
   if (

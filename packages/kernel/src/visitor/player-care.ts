@@ -9,6 +9,7 @@ import {
   withoutLiftsOf,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
+import { screenedByCover } from "../world/pursuit.js";
 import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { knownTo } from "./know-how.js";
@@ -139,6 +140,7 @@ export function observePlayer(
     viewer.needs?.diedBy ||
     !needs ||
     viewer.spaceId !== body?.spaceId ||
+    screenedByCover(state, viewer.spaceId, body.coverId) ||
     !visitorBodySenses(map).includes("sight") ||
     lighting(map, state, sensesOf(visitors, viewer)).dark(viewer.spaceId)
   )

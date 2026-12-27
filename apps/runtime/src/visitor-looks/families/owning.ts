@@ -49,7 +49,7 @@ export const owningLookFamily: LookFamily<"owning"> = {
       claimTerm(policy.ownership?.claims, "keep") !== undefined &&
       (state.claims ?? []).some(({ place, id }) => place === "thing" && isMine({ entities }, id));
     return [
-      ...(policy.mobility ? actsOf("own-claim") : []),
+      ...actsOf("own-claim"),
       ...(lapsing ? actsOf("own-keep") : []),
       ...(mine ? actsOf("own-release", "own-allow", "own-disallow") : []),
     ];

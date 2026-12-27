@@ -1,4 +1,4 @@
-# Tallowmere pack (`clockgrove.tallowmere@1.1.0`)
+# Tallowmere pack (`clockgrove.tallowmere@1.2.0`)
 
 ## Purpose
 

@@ -202,6 +202,15 @@ it("checks the original offer and current light before recording a private disco
   if (!offered.ok || !withheld.ok) throw new Error("Expected two eligible requests");
   const proposal = { kind: "found", thing: "hidden-3" };
   const answer = { ...reply, value: { proposal } };
+  for (const hints of [pair, { toolId: pair.toolId }, { targetId: pair.targetId }]) {
+    const limited = prepareVisitorReferee(dark, call, { ...hints, onlyNamed: true });
+    if (!limited.ok) throw new Error(limited.reason);
+    expect(limited.request.offers).not.toContainEqual(proposal);
+    expect(settleVisitorReferee(dark, limited, answer, eventId).outcome).toMatchObject({
+      changed: false,
+      code: "not-offered",
+    });
+  }
   expect(offered.request.offers).toContainEqual(proposal);
   expect(withheld.request.offers).not.toContainEqual(proposal);
   expect(settleVisitorReferee(lit, offered, answer, eventId).outcome).toMatchObject({

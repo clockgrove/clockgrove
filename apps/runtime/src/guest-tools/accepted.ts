@@ -32,6 +32,8 @@ export async function accepted(response: Response): Promise<Fields> {
     ok: false,
     status,
     error: value?.error ?? value?.code ?? body,
+    ...(value?.error === "world-limit-reached" &&
+      Array.isArray(value.worlds) && { private: true, worlds: value.worlds }),
     ...(typeof value?.category === "string" && { category: value.category }),
     ...(value?.reason !== undefined && { reason: value.reason }),
   });

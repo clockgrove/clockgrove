@@ -20,7 +20,10 @@ import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 
-export function dressPlayer(
+/** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
+export const PLAIN_FEEDS = 2_000;
+
+export function canDressPlayer(
   state: WorldState,
   map: Pick<VisitorMap, "playerNeeds">,
   visitor: VisitorIdentity,
@@ -40,11 +43,23 @@ export function dressPlayer(
       ? visitors.using(body.personaId).some((b) => b.needs?.worn.includes(objectId))
       : !body.needs.worn.includes(objectId))
   )
+    return false;
+  return true;
+}
+
+export function dressPlayer(
+  state: WorldState,
+  map: Pick<VisitorMap, "playerNeeds">,
+  visitor: VisitorIdentity,
+  objectId: ObjectId,
+  wear: boolean,
+) {
+  if (!canDressPlayer(state, map, visitor, objectId, wear))
     return { ok: false, code: "cannot-dress" } as const;
-  const worn = wear
-    ? [...body.needs.worn, objectId].sort()
-    : body.needs.worn.filter((id) => id !== objectId);
-  return { ok: true, state: withBody(state, { ...body, needs: { ...body.needs, worn } }) } as const;
+  const body = visitorsOf(state).body(visitor)!;
+  const needs = body.needs!;
+  const worn = wear ? [...needs.worn, objectId].sort() : needs.worn.filter((id) => id !== objectId);
+  return { ok: true, state: withBody(state, { ...body, needs: { ...needs, worn } }) } as const;
 }
 
 function warmth(state: WorldState) {
@@ -104,6 +119,9 @@ export function settlePlayerNeeds(
     if (!body.spaceId || !needs || needs.diedBy) return body;
     if (needs.integratedAt !== before.simulationTime)
       throw new DomainValidationError("state.visitors", "unsettled player needs");
+    const danger = bySpace?.get(body.spaceId);
+    const fatalAt =
+      danger && before.simulationTime + BigInt(danger.fatalAfterMs - (needs.exposureMs ?? 0));
     const result = integrateWellbeingWithCrossings(
       {
         objectId: visitorKey(body),
@@ -121,8 +139,9 @@ export function settlePlayerNeeds(
       }),
       before.simulationTime,
       through,
+      needs.thresholds ?? {},
+      fatalAt,
     );
-    const danger = bySpace?.get(body.spaceId);
     const exposureMs =
       danger &&
       Math.min(
@@ -136,8 +155,9 @@ export function settlePlayerNeeds(
         ...needs,
         ...wellbeingSnapshotOf(result.state),
         integratedAt: through,
+        ...(result.thresholds &&
+          Object.keys(result.thresholds).length && { thresholds: result.thresholds }),
         ...(exposureMs !== undefined && { exposureMs }),
-        ...(fatal && { health: 0, healthRemainder: 0n }),
         ...((fatal || result.enteredCritical) && !needs.illness && { illness: cause }),
       },
     };
@@ -155,6 +175,20 @@ export function playerCondition(
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
   const warm = warmth(state)(body);
   return {
+    hunger: needs.hunger,
+    thirst: needs.thirst,
+    health: needs.health,
+    wetness: needs.wetness,
+    worn: needs.worn,
+    hungry: needs.hunger >= policy.wellbeing.urgentHunger,
+    thirsty: needs.thirst >= policy.wellbeing.urgentThirst,
+    wet: needs.wetness >= policy.environment.wetThreshold,
+    critical: needs.health < policy.wellbeing.criticalHealth,
+    ill: !!needs.illness,
+    injured: !!needs.injury,
+    thresholds: Object.entries(needs.thresholds ?? {}).flatMap(([need, crossing]) =>
+      crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
+    ),
     warm,
     cold: !warm && needs.wetness >= policy.environment.discomfortThreshold,
     tired:

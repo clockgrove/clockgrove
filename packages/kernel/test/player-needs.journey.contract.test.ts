@@ -111,6 +111,11 @@ it("uses resident time and retains fractional needs across replay and weather", 
   const recovered = facts(dry.advance(dry.state, 24000n));
   expect(recovered.health).toBeGreaterThan(5000);
   expect(recovered.illness).toBe("clock");
+  expect(recovered.thresholds).toMatchObject({
+    wet: { entered: false },
+    uncomfortable: { entered: false },
+    critical: { entered: false },
+  });
 });
 
 it("only worn clothing and exposed nearby fire give warmth", async () => {
@@ -196,6 +201,13 @@ it("shows signs but reserves diagnosis of injury, illness and treatment for know
     treated: false,
     dead: false,
   });
+  const hidden = createWorldState({
+    ...hurt,
+    visitors: hurt.visitors!.map((body) =>
+      body.personaId === player.personaId ? { ...body, coverId: coat } : body,
+    ),
+  });
+  expect(observePlayer(hidden, map, healer, player)).toBeUndefined();
   const trained = createWorldState({
     ...hurt,
     visitors: hurt.visitors!.map((b) =>

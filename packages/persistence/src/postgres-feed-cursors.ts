@@ -235,15 +235,16 @@ export async function advanceGuestScenePosition(
     await client.query(
       `INSERT INTO clockgrove.member_feed_cursors
         (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,
-         guest_partition_id,guest_partition_sequence,guest_watched_from)
+         guest_partition_id,guest_partition_sequence,guest_watched_from,guest_seen_at)
        VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),0,
-         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3,$4,CASE WHEN $5 THEN $4::bigint END)
+         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3,$4,CASE WHEN $5 THEN $4::bigint END,statement_timestamp())
        ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
-       SET guest_partition_id=excluded.guest_partition_id,
+       SET guest_seen_at=greatest(member_feed_cursors.guest_seen_at,excluded.guest_seen_at),
+           guest_partition_id=excluded.guest_partition_id,
            guest_partition_sequence=excluded.guest_partition_sequence,
            guest_watched_from=coalesce(member_feed_cursors.guest_watched_from,excluded.guest_watched_from)
        WHERE member_feed_cursors.guest_partition_id IS DISTINCT FROM excluded.guest_partition_id
-         OR member_feed_cursors.guest_partition_sequence < excluded.guest_partition_sequence`,
+         OR member_feed_cursors.guest_partition_sequence <= excluded.guest_partition_sequence`,
       [scope.worldId, scope.timelineId, scope.partitionId, through.toString(), watching],
     );
   });

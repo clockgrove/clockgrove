@@ -10,6 +10,7 @@ visitor [asked](characters.md#asking) counts alike, as its own.
 | `act` | What was done |
 | --- | --- |
 | `gave`, `took`, `returned` | the [deed](deeds.md) of that name |
+| `claimed` | claimed within reach |
 | `picked-up` | taken up, or out of a container |
 | `put-down` | set down; also by one who leaves the world |
 | `put-away` | put into a container |
@@ -33,7 +34,7 @@ is `picked-up`, and the cup `took`.
 
 - `aboutId` is what that act was done to: the thing, its owner or receiver, or the container it went into
   or came out of. It is never who did it, so this rule is about a gift to the keeper, not one from it.
-- `eventType` is `visitor.mobility`, `visitor.commons` (what comes in amounts) or `visitor.use` (feeding,
+- `eventType` is `visitor.mobility`, `visitor.commons` (claims and amounts) or `visitor.use` (feeding,
   bandaging and using up). `sense` is `sight`. Any other is refused at `rule.trigger.act`.
 - Seen unclearly, an act tells its kind and nothing it was done to, nor what went along inside.
 - Without `act`, a rule answers all of them.

@@ -2,6 +2,7 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   bracesAfter,
+  claimOn,
   claimsAfterDamage as claimsAfter,
   entitiesInside,
   findEntity,
@@ -59,6 +60,7 @@ import {
   type Visitor,
 } from "./possessions.js";
 import { visitorInView, visitorTargetDenial } from "./reach.js";
+import type { BreakLoss } from "./restore.js";
 
 export type DamageAct =
   | { readonly kind: "hit"; readonly toolId: ObjectId; readonly targetId: ObjectId }
@@ -103,6 +105,8 @@ function children(state: WorldState, id: string) {
 export { locateSupports };
 /** Only changed physical fields and newborn pieces travel with an act. */
 export interface DamageEffects {
+  /** Private journal data, never part of a witness notice. */
+  readonly losses?: readonly BreakLoss[];
   readonly changes: readonly DamageChange[];
   readonly revised: readonly ReturnType<typeof physicalFields>[];
   readonly pieces: readonly WorldEntity[];
@@ -165,6 +169,7 @@ function settleDamage(
   let { state, possessions } = current;
   const { personaId, spaceId } = visitor;
   const changes: DamageChange[] = [];
+  const wrecks: BreakLoss[] = [];
   const revised = new Map<ObjectId, WorldEntity>();
   const removed: ObjectId[] = [];
   const affected = new Set<string>();
@@ -276,6 +281,19 @@ function settleDamage(
       return refuse("world-full", "There is no room for the pieces.");
     for (const part of parts) takenIds().add(part.objectId);
     const broke = { ...change, pieces: parts.map((p) => p.objectId) };
+    const claim = claimOn(state, "thing", id);
+    const bindings = !single && state.assetBindings?.filter((b) => b.subjectId === id);
+    const links =
+      !single && state.structuralRelationships?.filter((r) => r.fromId === id || r.toId === id);
+    wrecks.push({
+      cause,
+      thing: one,
+      source: id,
+      pieces: broke.pieces,
+      ...(claim && { claim }),
+      ...(bindings && bindings.length && { bindings }),
+      ...(links && links.length && { links }),
+    });
     changes.push(broke);
     if (single) {
       state = claimsAfter(state, [broke]);
@@ -590,7 +608,13 @@ function settleDamage(
     if (findEntity(current.state.entities, thing.objectId)) fields.push(physicalFields(thing));
     else pieces.push(thing);
   }
-  const effects: DamageEffects = { changes, removed, pieces, revised: fields };
+  const effects: DamageEffects = {
+    changes,
+    removed,
+    pieces,
+    revised: fields,
+    ...(wrecks.length && { losses: wrecks }),
+  };
   state = bracesAfter(current.state, state);
   return { ok: true, state, possessions, changes, effects } as const;
 }

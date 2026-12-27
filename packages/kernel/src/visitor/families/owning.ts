@@ -4,6 +4,7 @@ import {
   claimOn,
   claimTerm,
   type Holder,
+  hasCharacter,
   holderKey,
   isCharacter,
   MAX_ALLOWED,
@@ -16,11 +17,14 @@ import {
 } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
+import { visitorDark } from "../light.js";
 import { capital, thingName } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { ownerInWords } from "../owning.js";
-import { type MobilityState, visitorInventory } from "../possessions.js";
-import { visitorTargetDenial } from "../reach.js";
+import type { MobilityState } from "../possessions.js";
+import { visitorInView, visitorTargetDenial } from "../reach.js";
+import { enterable } from "../rooms.js";
+import { visitorItemById } from "../things.js";
 
 /** What a visitor does about whose a thing is ([ownership](../../../../domain/docs/ownership.md)). */
 export type VisitorOwningAction =
@@ -41,7 +45,7 @@ export type VisitorOwningDecision =
 const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
 
 /**
- * Decides one act on whose a thing is. A visitor claims only what is in their own hands and is
+ * Decides one act on whose a thing is. A visitor claims only what is within reach and is
  * nobody's: what the pack keeps common stays so. It reads no clock and no random stream.
  */
 export function decideVisitorOwning(
@@ -62,8 +66,29 @@ export function decideVisitorOwning(
   const unseen = visitorTargetDenial(policy, state, spaceId, objectId, seen);
   if (unseen) return unseen;
   const thing = state.entities.find((entity) => entity.objectId === objectId);
-  if (thing === undefined || isCharacter(thing))
+  if (thing === undefined || hasCharacter(thing))
     return refuse("target-unreachable", "Choose a thing here.");
+  if (action.kind === "own-claim") {
+    const item = visitorItemById(policy, objectId);
+    const holder = possessions.find((p) => p.objectId === objectId)?.holder;
+    const held = holder?.kind === "persona" && holder.personaId === personaId;
+    // Check reach before naming an owner. Offers try every thing, so walk the container
+    // tree only when the target has a parent.
+    if (
+      !item ||
+      !enterable(policy, spaceId) ||
+      thing.spaceId !== spaceId ||
+      (thing.lifecycle && thing.lifecycle.status !== "active") ||
+      (holder && !held) ||
+      (!held && !item.discoverBy && visitorDark(policy, spaceId, state, senses)) ||
+      (thing.containment?.containerId &&
+        !visitorInView(policy, { state, possessions }, visitor, spaceId)?.has(objectId))
+    )
+      return refuse(
+        "target-unreachable",
+        "Choose a thing within reach that nobody else is holding.",
+      );
+  }
   const me = { kind: "persona", personaId } as const;
   // Tending renews the personal claim without granting use of the side's property.
   const found = ownerOf(
@@ -83,8 +108,6 @@ export function decideVisitorOwning(
     }
     if (found?.by === "pack")
       return refuse("policy-denied", `${capital(name)} is for everyone here, and stays so.`);
-    if (!visitorInventory(possessions, personaId).includes(objectId))
-      return refuse("not-held", "Take it in your own hands first.");
     const pass = passTo(state, ownership, objectId, me, "claim");
     return decided({ action: "own-pass", personaId, ...pass });
   }

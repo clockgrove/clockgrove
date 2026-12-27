@@ -1,8 +1,9 @@
 import type { EventId, ObjectId, SpatialFrameId } from "@clockgrove/contracts";
-import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
-import { visitorsOf } from "../bodies.js";
+import { findEntity, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
+import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
+import { consentDenial } from "../owning.js";
 import { applyPlayerCare } from "../player-care.js";
 import { dressPlayer } from "../player-needs.js";
 
@@ -17,6 +18,7 @@ export const careFamily: VisitorFamily<"care"> = { id: "care", lengths: { care: 
 
 export type BodyAction =
   | { readonly kind: "wear" | "remove"; readonly objectId: ObjectId }
+  | { readonly kind: "eat" | "drink"; readonly objectId: ObjectId }
   | { readonly kind: "condition" }
   | { readonly kind: "observe" | "treat"; readonly personaId: string }
   | { readonly kind: "injure" | "lasting" | "fatal"; readonly agree: readonly string[] };
@@ -29,22 +31,79 @@ export function localPlayer(state: WorldState, actor: VisitorIdentity, personaId
   return matches?.length === 1 ? matches[0] : undefined;
 }
 
+/** The declaration at the time of the act. Replay reads it from the accepted fact. */
+export interface Serving {
+  readonly relief: number;
+  readonly urgent: number;
+}
+
 export function decideBodyAction(
   state: WorldState,
-  policy: Pick<VisitorMap, "playerNeeds"> & {
-    readonly game?: { readonly harm?: true };
-  },
+  policy:
+    | VisitorMap
+    | (Pick<VisitorMap, "playerNeeds"> & {
+        readonly game?: { readonly harm?: true };
+      }),
   actor: VisitorIdentity,
   action: BodyAction,
   cause: EventId,
   warning?: string,
-  wakeFrameId?: SpatialFrameId,
+  servingOrWakeFrame?: Serving | SpatialFrameId,
 ) {
   const body = visitorsOf(state).body(actor);
   const denied = { ok: false, code: "unreachable" } as const;
   if (!policy.playerNeeds || !body?.needs || body.needs.diedBy) return denied;
   if (!body.spaceId || body.steppedOut) return denied;
   switch (action.kind) {
+    case "eat":
+    case "drink": {
+      const serving = typeof servingOrWakeFrame === "object" ? servingOrWakeFrame : undefined;
+      const thing = findEntity(state.entities, action.objectId);
+      const eating = action.kind === "eat";
+      const key = eating ? "hunger" : "thirst";
+      const needs = body.needs;
+      if (
+        !serving ||
+        !needs[key] ||
+        !thing?.resource ||
+        thing.resource.kind !== (eating ? "food" : "water") ||
+        !thing.resource.quantity ||
+        thing.useCondition?.consumed ||
+        !heldAtBody(state, body, action.objectId)
+      )
+        return denied;
+      // Replay has only the recorded serving and body rules. Live maps carry consent.
+      if ("consent" in policy) {
+        const denied = consentDenial(policy, state, { ...actor, spaceId: body.spaceId }, [
+          action.objectId,
+        ]);
+        if (denied) return denied;
+      }
+      const value = Math.max(0, needs[key] - serving.relief);
+      const left = needs[key] >= serving.urgent && value < serving.urgent;
+      const entities = state.entities.map((entity) =>
+        entity === thing
+          ? { ...thing, resource: { ...thing.resource!, quantity: thing.resource!.quantity - 1 } }
+          : entity,
+      );
+      const next = withBody(
+        { ...state, entities, revision: state.revision + 1n },
+        {
+          ...body,
+          needs: {
+            ...needs,
+            [key]: value,
+            ...(left && {
+              thresholds: {
+                ...needs.thresholds,
+                [eating ? "hungry" : "thirsty"]: { entered: false, at: state.simulationTime },
+              },
+            }),
+          },
+        },
+      );
+      return { ok: true, state: next } as const;
+    }
     case "wear":
     case "remove":
       return dressPlayer(state, policy, actor, action.objectId, action.kind === "wear");
@@ -70,7 +129,7 @@ export function decideBodyAction(
           agreed: action.agree,
           ...(warning && { warning }),
         },
-        wakeFrameId,
+        typeof servingOrWakeFrame === "string" ? servingOrWakeFrame : undefined,
       );
   }
 }

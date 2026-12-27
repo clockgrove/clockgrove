@@ -30,6 +30,7 @@ import {
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WAIT,
   type VisitorRefereePayload,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
@@ -59,6 +60,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
+import { claimedThing } from "./scene-friends.js";
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
@@ -253,12 +255,14 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
   type === VISITOR_HOLDING ||
-  (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
+  (type === CLOCK_POLICY_CHANGED &&
+    [SET_PLACE_SPEED, VISITOR_WAIT].includes((payload as { reason: string }).reason)) ||
   (type === VISITOR_COMMONS &&
     (recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
       heldToHeat(payload) !== undefined ||
+      claimedThing(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

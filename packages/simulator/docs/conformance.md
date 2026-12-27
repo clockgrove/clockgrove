@@ -124,7 +124,7 @@ run with, needing no kernel run:
 | `fixture/reference` | `clockgrove.fixture-hall@1.8.0` |
 | `mirror-room` | `clockgrove.mirror-room@1.0.0` |
 | `playground` | `clockgrove.playground@1.1.0` |
-| `tallowmere` | `clockgrove.tallowmere@1.1.0` |
+| `tallowmere` | `clockgrove.tallowmere@1.2.0` |
 
 [word-budget]: # (478)
 

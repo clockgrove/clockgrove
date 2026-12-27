@@ -6,7 +6,7 @@ import { holderFacts } from "../bodies.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { actorHolding, moveThing, replayMobility } from "../mobility.js";
+import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
 import { type Named, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -77,8 +77,12 @@ export const puttingFamily: VisitorFamily<"putting"> = {
   },
 
   // A lost support can affect another room.
-  reads({ payload }, { world }) {
-    return world.structure ? undefined : { named: textsIn(payload) };
+  reads({ payload }, { world, policy }) {
+    return world.structure ||
+      (actionOf(payload)?.kind === "removeFromContainer" &&
+        policy.games?.some((game) => game.players.max > 1))
+      ? undefined
+      : { named: textsIn(payload) };
   },
   run(act, { action }) {
     const held = heldBy(act);
@@ -106,7 +110,10 @@ export const puttingFamily: VisitorFamily<"putting"> = {
           action.kind === "placeInContainer" ? null : actorHolding(payload),
           action.kind === "placeInContainer"
             ? { put: true }
-            : { fromContainer: action.containerId },
+            : {
+                fromContainer: action.containerId,
+                witnesses: (payload as MobilityPayload).recallWitnesses,
+              },
         )
       );
     },
