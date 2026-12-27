@@ -40,7 +40,8 @@ function available(look: Look) {
     target: string,
     hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
   ) {
-    for (const kind of fasteningAttempts(map, lighting.light !== "dark", hold)) actions.push({kind,target});
+    for (const kind of fasteningAttempts(map, lighting.light !== "dark", hold))
+      actions.push({ kind, target });
   }
   if (sensing) for (const { name } of exits) offer(name, livingDoor(policy, state, spaceId, name));
   let brace = false;

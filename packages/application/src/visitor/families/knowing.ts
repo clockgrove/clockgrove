@@ -55,7 +55,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     const self = personaHolder(act.personaId);
     const teacher = { person: self, spaceId: act.spaceId, canShow: () => lit };
     const lit = !visitorDark(policy, act.spaceId, state, act.senses);
-    const reading = lit && policy.knowHow.some(({readIn}) => readIn?.length);
+    const reading = lit && policy.knowHow.some(({ readIn }) => readIn?.length);
     return [
       ...knownTo(policy, state, self).flatMap(({ id: knowHow, name }) =>
         othersIn(scene).flatMap((other) =>

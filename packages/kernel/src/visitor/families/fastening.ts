@@ -154,7 +154,10 @@ export function decideFastening(
   const target = action.kind === "brace" ? action.exit : action.target;
   const door = livingDoor(policy, state, spaceId, target);
   const dark = visitorDark(policy, spaceId, state, visitor.senses);
-  const found = door || action.kind === "brace" ? undefined : resolveVisitorTarget(policy, current, visitor, target);
+  const found =
+    door || action.kind === "brace"
+      ? undefined
+      : resolveVisitorTarget(policy, current, visitor, target);
   if (door || action.kind === "brace" || (dark && found && !found.ok)) {
     const way = decideVisitorAction(
       policy,

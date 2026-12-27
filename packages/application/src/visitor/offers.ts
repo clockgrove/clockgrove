@@ -2,14 +2,14 @@ import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  remembersVisitorExit,
-  visitorSpace,
-  visitorBodySenses,
   identifiableItem,
   lookAsVisitor,
+  remembersVisitorExit,
   type VisitorMap,
+  visitorBodySenses,
   visitorDark,
   visitorInView,
+  visitorSpace,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
@@ -150,7 +150,7 @@ export function visitorScene(
     },
   );
   // A known way is still a target when it is held shut.
-  const room = visitorSpace(policy,spaceId);
+  const room = visitorSpace(policy, spaceId);
   const exits = lit
     ? look.exits.map(({ name, destination }) => ({ name, description: `to ${destination}` }))
     : (room?.exits ?? []).flatMap((exit) =>

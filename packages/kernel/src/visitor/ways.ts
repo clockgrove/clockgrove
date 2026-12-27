@@ -33,19 +33,19 @@ export function fasteningSense(policy: CarryingMap, lit: boolean) {
 
 /** In darkness the menu can offer a try, but cannot report what holds or which side it is on. */
 export function fasteningAttempts(
- policy: CarryingMap,
- lit: boolean,
- hold: FasteningHold | undefined,
+  policy: CarryingMap,
+  lit: boolean,
+  hold: FasteningHold | undefined,
 ): readonly ("fasten" | "unfasten" | "force")[] {
- const sense = fasteningSense(policy,lit);
- if (!sense) return [];
- if (sense === "touch") return policy.fastenings?.length ? ["fasten","unfasten","force"] : [];
- if (!hold) return [];
- const kinds: ("fasten" | "unfasten" | "force")[] = [];
- if (hold.condition === "open") kinds.push("fasten");
- if (hold.condition === "fastened") kinds.push("unfasten");
- if (hold.condition === "fastened" || hold.far.length) kinds.push("force");
- return kinds;
+  const sense = fasteningSense(policy, lit);
+  if (!sense) return [];
+  if (sense === "touch") return policy.fastenings?.length ? ["fasten", "unfasten", "force"] : [];
+  if (!hold) return [];
+  const kinds: ("fasten" | "unfasten" | "force")[] = [];
+  if (hold.condition === "open") kinds.push("fasten");
+  if (hold.condition === "fastened") kinds.push("unfasten");
+  if (hold.condition === "fastened" || hold.far.length) kinds.push("force");
+  return kinds;
 }
 
 type Walker = VisitorObserver & {

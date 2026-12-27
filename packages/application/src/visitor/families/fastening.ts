@@ -137,7 +137,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
     ) => {
       for (const kind of fasteningAttempts(map, lit, hold)) {
-        add({kind,target}, kind + " " + name);
+        add({ kind, target }, kind + " " + name);
         if (kind !== "force") continue;
         for (const tool of held)
           if (tool.item.toolUses?.includes("pry"))

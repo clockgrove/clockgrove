@@ -146,7 +146,8 @@ function inView(
     }
   }
   const index = indexedItems(policy);
-  const light = observer && contents.size ? lighting(policy,current.state,observer.senses) : undefined;
+  const light =
+    observer && contents.size ? lighting(policy, current.state, observer.senses) : undefined;
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
   for (const { entity } of view.values()) {
     visit();
@@ -188,7 +189,14 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms, holders, visitor?.senses && {personaId:visitor.personaId,senses:visitor.senses});
+  return inView(
+    policy,
+    current,
+    visitor?.personaId,
+    rooms,
+    holders,
+    visitor?.senses && { personaId: visitor.personaId, senses: visitor.senses },
+  );
 }
 
 type Media = NonNullable<Item["media"]>;
