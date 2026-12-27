@@ -638,6 +638,49 @@ export function publicLabels(visitor: SceneVisitor, lit: boolean): VisitorPolicy
   };
 }
 
+// The player knows their own handling, never the contents moved with it or a character's response.
+function noteHandling(
+  event: StoredEvent,
+  identity: { principalId: string; personaId: string; worldMembershipId: string },
+  visitors: VisitorMap,
+  visitor: SceneVisitor | undefined,
+  write: (event: StoredEvent, item: { id: string; name: string }, verb: string) => void,
+) {
+  if (
+    event.principalId !== identity.principalId ||
+    event.attribution.personaId !== identity.personaId ||
+    event.attribution.worldMembershipId !== identity.worldMembershipId
+  )
+    return;
+  const handled = (id: string, verb: string) => {
+    const item = visitorItemById(visitors, id);
+    const shown = item && visitorItem(visitors, visitor, item, true);
+    if (shown) write(event, shown, verb);
+  };
+  if (event.type === VISITOR_MOBILITY) {
+    const { action, asked, fitPart } = event.payload as {
+      action: MobilityAction;
+      asked?: string;
+      fitPart?: true;
+    };
+    if (!asked && !fitPart && action.kind !== "crossSpace")
+      handled(
+        action.objectId,
+        {
+          pickup: "picked up",
+          drop: "put down",
+          give: "gave away",
+          placeInContainer: "put away",
+          removeFromContainer: "took out",
+        }[action.kind],
+      );
+  }
+  if (event.type === VISITOR_USE) {
+    const use = event.payload as VisitorUsePayload;
+    if (!use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
+  }
+}
+
 function senseCue(
   state: WorldState,
   source: PerceptionSourceEvent,
@@ -1074,7 +1117,10 @@ export async function readScenePerceptions(
     {
       ...request,
       ...(after === previous ? {} : { cursor: position(after) }),
-      ...(request.notebook && { replay: request.notebook.replay }),
+      ...(request.notebook && {
+        replay: request.notebook.replay,
+        handling: !!request.notebook.handled,
+      }),
     },
   )) {
     if (!entry) {
@@ -1133,44 +1179,9 @@ export async function readScenePerceptions(
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
-    // The player knows their own handling, never the contents moved with it or a character's response.
-    if (
-      request.notebook?.handled &&
-      visitors &&
-      visitor &&
-      !dark &&
-      event.principalId === principalId &&
-      event.attribution.personaId === personaId &&
-      event.attribution.worldMembershipId === worldMembershipId
-    ) {
-      const handled = (id: string, verb: string) => {
-        const item = visitorItemById(visitors, id);
-        const shown = item && visitorItem(visitors, visitor, item, true);
-        if (shown) request.notebook?.handled?.(event, shown, verb);
-      };
-      if (event.type === VISITOR_MOBILITY) {
-        const { action, asked, fitPart } = event.payload as {
-          action: MobilityAction;
-          asked?: string;
-          fitPart?: true;
-        };
-        if (!asked && !fitPart && action.kind !== "crossSpace")
-          handled(
-            action.objectId,
-            {
-              pickup: "picked up",
-              drop: "put down",
-              give: "gave away",
-              placeInContainer: "put away",
-              removeFromContainer: "took out",
-            }[action.kind],
-          );
-      }
-      if (event.type === VISITOR_USE) {
-        const use = event.payload as VisitorUsePayload;
-        if (!use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
-      }
-    }
+    if (request.notebook?.handled && visitors && !dark)
+      noteHandling(event, identity, visitors, visitor, request.notebook.handled);
+    if (event.type === VISITOR_MOBILITY) continue;
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
       const { kind, text, speakerActorId } = speech;

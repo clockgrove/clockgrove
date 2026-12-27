@@ -23,6 +23,7 @@ import {
   VISITOR_EXAMINED,
   VISITOR_HOLDING,
   VISITOR_MEDIA,
+  VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_SOUND,
@@ -82,6 +83,7 @@ export async function* sceneHistory(
   head: bigint,
   request: SceneFeedRequest & {
     readonly firstEventIsVisitor?: boolean;
+    readonly handling?: boolean;
     /** With it, a range whose nearest start is further back than what is left is a gap. */
     readonly replay?: ReplayBudget;
   },
@@ -214,7 +216,12 @@ export async function* sceneHistory(
         state = reduceWorldEvent(state, kernelEvent);
       } else if (changesWorld(event.type) && through > covered)
         state = replayVisitorEvent(state, event);
-      if (through > after && (kernelEvent !== undefined || isShown(event)))
+      if (
+        through > after &&
+        (kernelEvent !== undefined ||
+          isShown(event) ||
+          (request.handling && event.type === VISITOR_MOBILITY))
+      )
         yield { state, event, kernelEvent };
     }
   }
