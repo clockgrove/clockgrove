@@ -356,7 +356,14 @@ export function livingSteps(calls, lookAt, observe) {
     }
     const returning = call.name === "play_join" && slots.has(identity);
     if (entering && !slots.has(identity)) {
-      if (!visitors.length) town = call.name === "play_join";
+      if (!visitors.length) {
+        // Only a join without a destination enters the shared town.
+        town =
+          call.name === "play_join" &&
+          call.input?.invitation === undefined &&
+          call.input?.worldId === undefined &&
+          call.input?.worldName === undefined;
+      }
       visitors.push(visitorOf(answer));
       slots.set(identity, visitors.length);
     }

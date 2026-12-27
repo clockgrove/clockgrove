@@ -182,6 +182,17 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     await readFile(join(cwd, "cave/playtest-goldens/private.json"), "utf8"),
   );
   expect(privateWin.steps[0].town).toBeUndefined();
+  for (const destination of ["invitation", "worldId", "worldName"]) {
+    const file = `${destination}.json`;
+    const first = { ...calls[0], input: { [destination]: "private-destination" } };
+    await writeFile(
+      join(cwd, file),
+      JSON.stringify({ pack: golden.pack, won: true, calls: [first, ...calls.slice(1)] }),
+    );
+    await run("world", "playtest", "save", "--pack", "cave", "--record", file);
+    const saved = await readFile(join(cwd, "cave/playtest-goldens", file), "utf8");
+    expect(JSON.parse(saved), destination).toEqual(privateWin);
+  }
   await verifyGuestWin("walkthrough", privateWin.steps);
   privateWin.steps[1].state.place = "harbor";
   await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(privateWin));
