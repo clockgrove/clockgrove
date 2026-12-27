@@ -6,15 +6,20 @@ import type {
 import {
   type AnsweredOn,
   CLOCK_POLICY_CHANGED,
+  cargoAfterUndo,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
   isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
   refusedDeparture,
   VISITOR_COMMONS,
 } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import type { PlaceDeparture } from "@clockgrove/domain";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
+import { KEPT_ON_WAY } from "./undo-crossing.js";
 
 const WORLD_INPUTS = new Set<string>([CLOCK_POLICY_CHANGED, "weather.changed"]);
 
@@ -48,17 +53,29 @@ const COLUMNS = `event.event_id, event.command_id, event.event_type, event.world
        AND undo.partition_sequence > event.partition_sequence
        AND undo.event_type = 'ClockPolicyChanged' AND undo.payload->>'reason' = 'Undo'
      ORDER BY undo.partition_sequence DESC LIMIT 1), event.payload) ELSE event.payload END AS payload,
+  CASE WHEN event.event_type = 'place.departed' THEN ${KEPT_ON_WAY} END AS undo,
   event.attribution->>'causalRootActionId' AS root_action`;
 
 function placeEvent(value: unknown): RecordedPlaceEvent {
   const row = record(value, "place event");
+  let payload = row.payload;
+  if (row.undo != null) {
+    const node = record(payload, "departure");
+    const event = decodeCanonicalNode(node.kernelEvent) as { payload: PlaceDeparture };
+    const cargo = cargoAfterUndo(event.payload.cargo, row.undo);
+    if (cargo !== event.payload.cargo)
+      payload = {
+        ...node,
+        kernelEvent: encodeCanonicalNode({ ...event, payload: { ...event.payload, cargo } }),
+      };
+  }
   return {
     eventId: decodeOpaqueId(text(row, "event_id"), "EventId"),
     commandId: decodeOpaqueId(text(row, "command_id"), "CommandId"),
     type: text(row, "event_type"),
     spaceId: text(row, "space_id"),
     simulationTime: BigInt(text(row, "simulation_time")),
-    payload: row.payload,
+    payload,
     rootActionId: decodeOpaqueId(text(row, "root_action"), "ActionId"),
   };
 }

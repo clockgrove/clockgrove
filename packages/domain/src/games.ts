@@ -746,3 +746,29 @@ export function applyKeptPoints(state: WorldState, kept: readonly KeptPoints[]):
   }, state.games ?? NO_GAMES);
   return { ...state, games };
 }
+
+/** The undo receipt covers the world. Each restored place or crossing keeps only its characters'
+ * closures, replacing earlier ones on the same subject without changing any ended stance. */
+export function closuresHere(
+  state: Pick<WorldState, "entities">,
+  closures: UndoneFact["closures"],
+) {
+  if (!closures?.length) return [];
+  const here = new Set<string>(state.entities.map(({ objectId }) => objectId));
+  return closures.filter(({ actorId }) => here.has(actorId));
+}
+
+export function applyKeptClosures<T extends Pick<WorldState, "stances">>(
+  state: T,
+  kept: StancesState["closed"],
+): T {
+  if (!kept.length) return state;
+  const { ended = [], closed = [] } = state.stances ?? {};
+  const key = ({ actorId, subjectId }: (typeof kept)[number]) =>
+    JSON.stringify([actorId, subjectId]);
+  const replaced = new Set(kept.map(key));
+  return {
+    ...state,
+    stances: { ended, closed: [...closed.filter((one) => !replaced.has(key(one))), ...kept] },
+  };
+}

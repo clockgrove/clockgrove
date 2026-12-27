@@ -1,6 +1,8 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  applyKeptClosures,
   applyKeptPoints,
+  closuresHere,
   createWorldState,
   type GamePerson,
   gameFactOf,
@@ -63,19 +65,8 @@ export function undoActionOf(type: string, payload: unknown): UndoAction | undef
   );
 }
 
-/** A private world's closures apply to everyone. Replace an earlier closing of the same subject
- * for the same character, leaving the restored stance and other subjects alone. */
 function applyKept(state: WorldState, { kept, closures }: UndoneFact): WorldState {
-  const next = applyKeptPoints(state, kept);
-  if (!closures?.length) return next;
-  const { ended = [], closed = [] } = state.stances ?? {};
-  const key = ({ actorId, subjectId }: (typeof closures)[number]) =>
-    JSON.stringify([actorId, subjectId]);
-  const replaced = new Set(closures.map(key));
-  return {
-    ...next,
-    stances: { ended, closed: [...closed.filter((one) => !replaced.has(key(one))), ...closures] },
-  };
+  return applyKeptClosures(applyKeptPoints(state, kept), closuresHere(state, closures));
 }
 
 function subjectName(act: VisitorAct, id: string) {
@@ -242,7 +233,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         return state;
       const fact = undoneFactOf(payload.fact);
       return createWorldState({
-        ...(fact ? applyKeptPoints(state, fact.kept) : state),
+        ...(fact ? applyKept(state, fact) : state),
         revision: BigInt(payload.revision),
       });
     },
