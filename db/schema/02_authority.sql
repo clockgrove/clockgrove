@@ -520,8 +520,10 @@ BEGIN
       'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
     SELECT coalesce(max(p.simulation_time), 0) INTO played FROM clockgrove.partition_states p
       WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id);
-    SELECT r.guest_limit, r.guest_idle_days INTO capacity, idle_days
-      FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = guest_tenant_id;
+    SELECT g.guest_limit, r.guest_idle_days INTO capacity, idle_days
+      FROM clockgrove_birth.world_start_rules r
+      LEFT JOIN clockgrove_birth.guest_limits g USING (tenant_id)
+      WHERE r.tenant_id = guest_tenant_id;
     -- Simulation milliseconds, including time advanced by play. A paused clock costs no days.
     cutoff := played - coalesce(idle_days, 14) * 86400000;
     IF NOT EXISTS (SELECT FROM clockgrove_management.guest_places p

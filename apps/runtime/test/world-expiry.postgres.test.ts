@@ -218,7 +218,9 @@ it("starts a world only within the rule a town's owner set, and says why not", a
   );
   await configure(town.worldId, "host", 1);
   expect(
-    await truth("SELECT to_jsonb(r) - 'tenant_id' FROM clockgrove_birth.world_start_rules r"),
+    await truth(`SELECT to_jsonb(r) - 'tenant_id' FROM (
+      SELECT * FROM clockgrove_birth.world_start_rules JOIN clockgrove_birth.guest_limits USING (tenant_id)
+    ) r`),
   ).toBe(
     '{"guest_limit": 1024, "guest_idle_days": 14, "person_idle_days": 365, "worlds_per_person": 1}',
   );

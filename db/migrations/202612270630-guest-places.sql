@@ -1,5 +1,10 @@
-ALTER TABLE clockgrove_birth.world_start_rules
-  ADD COLUMN guest_limit integer NOT NULL DEFAULT 1024 CHECK (guest_limit BETWEEN 1 AND 100000);
+CREATE TABLE clockgrove_birth.guest_limits (
+  tenant_id text PRIMARY KEY REFERENCES clockgrove_birth.world_start_rules ON DELETE CASCADE,
+  guest_limit integer NOT NULL CHECK (guest_limit BETWEEN 1 AND 100000)
+);
+ALTER TABLE clockgrove_birth.guest_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove_birth.guest_limits FORCE ROW LEVEL SECURITY;
+
 DROP FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer);
 CREATE FUNCTION clockgrove.configure_world_starts(t text, w text, worlds integer, guest_days integer, person_days integer, places integer DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -16,11 +21,12 @@ BEGIN
     ) THEN
     RAISE EXCEPTION 'world start rule refused' USING ERRCODE = '42501';
   END IF;
-  INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days, guest_limit)
-    VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365), coalesce(places, 1024))
+  INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days)
+    VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365))
     ON CONFLICT (tenant_id) DO UPDATE SET worlds_per_person = excluded.worlds_per_person,
-      guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days,
-      guest_limit = excluded.guest_limit;
+      guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days;
+  INSERT INTO clockgrove_birth.guest_limits (tenant_id, guest_limit) VALUES (t, coalesce(places, 1024))
+    ON CONFLICT (tenant_id) DO UPDATE SET guest_limit = excluded.guest_limit;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) TO clockgrove_runtime;
@@ -115,8 +121,10 @@ BEGIN
       'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
     SELECT coalesce(max(p.simulation_time), 0) INTO played FROM clockgrove.partition_states p
       WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id);
-    SELECT r.guest_limit, r.guest_idle_days INTO capacity, idle_days
-      FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = guest_tenant_id;
+    SELECT g.guest_limit, r.guest_idle_days INTO capacity, idle_days
+      FROM clockgrove_birth.world_start_rules r
+      LEFT JOIN clockgrove_birth.guest_limits g USING (tenant_id)
+      WHERE r.tenant_id = guest_tenant_id;
     -- Simulation milliseconds, including time advanced by play. A paused clock costs no days.
     cutoff := played - coalesce(idle_days, 14) * 86400000;
     IF NOT EXISTS (SELECT FROM clockgrove_management.guest_places p

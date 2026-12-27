@@ -34,11 +34,17 @@ CREATE TABLE clockgrove_birth.world_start_rules (
   tenant_id text PRIMARY KEY REFERENCES clockgrove.tenants,
   worlds_per_person integer NOT NULL CHECK (worlds_per_person >= 0),
   guest_idle_days integer NOT NULL DEFAULT 14 CHECK (guest_idle_days BETWEEN 1 AND 36500),
-  person_idle_days integer NOT NULL DEFAULT 365 CHECK (person_idle_days BETWEEN 1 AND 36500),
-  guest_limit integer NOT NULL DEFAULT 1024 CHECK (guest_limit BETWEEN 1 AND 100000)
+  person_idle_days integer NOT NULL DEFAULT 365 CHECK (person_idle_days BETWEEN 1 AND 36500)
 );
 ALTER TABLE clockgrove_birth.world_start_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.world_start_rules FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE clockgrove_birth.guest_limits (
+  tenant_id text PRIMARY KEY REFERENCES clockgrove_birth.world_start_rules ON DELETE CASCADE,
+  guest_limit integer NOT NULL CHECK (guest_limit BETWEEN 1 AND 100000)
+);
+ALTER TABLE clockgrove_birth.guest_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove_birth.guest_limits FORCE ROW LEVEL SECURITY;
 
 -- One row per kept world. `played_at` is the last play known; expiry looks for later acts itself.
 -- `expiring` is only ever true inside the transaction that deletes the world.
@@ -103,11 +109,12 @@ BEGIN
     ) THEN
     RAISE EXCEPTION 'world start rule refused' USING ERRCODE = '42501';
   END IF;
-  INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days, guest_limit)
-    VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365), coalesce(places, 1024))
+  INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days)
+    VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365))
     ON CONFLICT (tenant_id) DO UPDATE SET worlds_per_person = excluded.worlds_per_person,
-      guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days,
-      guest_limit = excluded.guest_limit;
+      guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days;
+  INSERT INTO clockgrove_birth.guest_limits (tenant_id, guest_limit) VALUES (t, coalesce(places, 1024))
+    ON CONFLICT (tenant_id) DO UPDATE SET guest_limit = excluded.guest_limit;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) TO clockgrove_runtime;
