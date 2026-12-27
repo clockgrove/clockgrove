@@ -11,16 +11,23 @@ import { createInterface } from "node:readline";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import pg from "pg";
 import { expect, it, vi } from "vitest";
-import { writeHummingCave } from "../../../packages/simulator/test/fixtures/humming-cave.js";
+import { hummingCaveSource } from "../../../packages/simulator/test/fixtures/humming-cave.js";
+import {
+  editVisitorPolicy,
+  writePack,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { discoverPostgresTools, run } from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker } from "../local/world.js";
 import { eventClient } from "./guest-shared-world.js";
 
 it("resumes private play at the last committed act", async ({ onTestFinished }) => {
   const home = await mkdtemp(join(tmpdir(), "local-save-"));
   onTestFinished(() => rm(home, { recursive: true, force: true }));
   const pack = join(home, "pack");
-  await writeHummingCave(pack);
+  const source = await hummingCaveSource();
+  await writePack(pack, source);
+  const worker = await bundleLocalWorker(home);
   async function launch(...flags: string[]) {
     const child = spawn(
       process.execPath,
@@ -29,6 +36,8 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
         cwd: resolve(import.meta.dirname, "../../.."),
         env: {
           ...process.env,
+          CLOCKGROVE_TEST_LOCAL_WORKER: worker,
+          CLOCKGROVE_TYPESCRIPT_CACHE: process.env.CLOCKGROVE_TYPESCRIPT_CACHE ?? home,
           XDG_STATE_HOME: home,
           TMPDIR: home,
           CLOCKGROVE_TEST_STOP_ON_EOF: "1",
@@ -79,7 +88,8 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
 
   const manifest = join(pack, "manifest.json");
   const original = await readFile(manifest, "utf8");
-  await writeFile(manifest, JSON.stringify({ ...JSON.parse(original), version: "9.0.0" }));
+  source.manifest.version = "9.0.0";
+  await writePack(pack, await editVisitorPolicy(source, (policy) => policy));
   await expect(launch()).rejects.toThrow("Pack changed");
   const fresh = await launch("--ephemeral");
   expect(fresh.saveDirectory).toBeUndefined();
