@@ -37,6 +37,7 @@ import {
   RESOLVER_VERSION,
   resolveDelivery,
   resolveVisitorSpeechAudience,
+  visitorSight,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import type { VisitorMap } from "../visitor/map.js";
@@ -52,6 +53,7 @@ import {
   perceivedOfDeed,
 } from "./deeds.js";
 import { formClashEpisode, formDeedEpisode, formEpisode } from "./episodes.js";
+import { readMarks } from "./traces.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 // package-export
@@ -613,7 +615,7 @@ export function perceiveWorldEvent(
     modality === "sight" &&
     !("kernelEvent" in source) &&
     !state.entities.some((one) => one.objectId === first.doerId)
-      ? resolveVisitorSpeechAudience(state, spaceId, first.doerId, "sight", policy.policy)
+      ? visitorSight(state, spaceId, first.doerId, policy.policy)
       : undefined;
   const reasons = [...outcome.value.reasons]
     .filter(
@@ -697,11 +699,31 @@ export function perceiveWorldEvent(
           decodePerceptionRecorded(draft.payload),
           policy.deeds ?? DEFAULT_DEED_POLICY,
           recognised
-            ? recognised.has(reason.observerId)
+            ? recognised.get(reason.observerId) === "full"
             : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
+          recognised?.get(reason.observerId) === "reduced",
         ) ?? []
       );
     });
+    if (
+      "kernelEvent" in source &&
+      source.kernelEvent.type === "character.arrived" &&
+      source.kernelEvent.payload.objectId === reason.observerId &&
+      sense === "sight" &&
+      reason.detailLevel === "full" &&
+      policy.deeds
+    ) {
+      deeds.push(
+        ...readMarks(
+          state,
+          before,
+          source.kernelEvent.payload,
+          policy.policy,
+          policy.deeds,
+          cognitionTime(state.simulationTime),
+        ),
+      );
+    }
     const episode =
       "clash" in source && source.clash
         ? formClashEpisode(draft)

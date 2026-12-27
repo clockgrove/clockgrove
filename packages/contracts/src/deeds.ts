@@ -16,7 +16,7 @@ import {
 export const DEED_KINDS = ["took", "forced", "broke", "shoved", "gave", "returned"] as const;
 export type DeedKind = (typeof DEED_KINDS)[number];
 
-/** How a character came by a belief. `trace` is held for marks left on things; nothing makes one yet. */
+/** How a character came by a belief. `trace` means inference from physical marks. */
 export const DEED_SOURCES = ["seen", "heard", "told", "trace"] as const;
 export type DeedSource = (typeof DEED_SOURCES)[number];
 

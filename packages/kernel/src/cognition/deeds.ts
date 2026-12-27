@@ -11,6 +11,7 @@ import {
   DEED_POLICY_TYPE,
   type DeedClaim,
   type DeedFact,
+  type DeedHeight,
   type DeedKind,
   type DeedPolicy,
   type DeedSource,
@@ -71,6 +72,7 @@ export function deedIdOf(worldId: string, sourceEventId: string, insideId?: stri
 
 /** A deed as it was truly done. No character reads one: each observes it (`observeDeed`). */
 export interface DoneDeed {
+  readonly height?: DeedHeight;
   readonly kind: DeedKind;
   readonly doerId: string;
   /** Whose thing or person it was; for a gift, who it was given to. */
@@ -431,6 +433,7 @@ export function observeDeed(
   perception: PerceptionRecordedPayload,
   { confidence: sure }: DeedPolicy,
   doerKnown = true,
+  silhouette = false,
 ): ObservedDeed | undefined {
   const observerId = perception.provenance.ownerActorId;
   const { perceived, modality, detailLevel } = perception;
@@ -445,7 +448,14 @@ export function observeDeed(
     deed: { at, atRevision: perception.sourceRevision, ...rest, source, since: at },
   });
   if (modality === "sight") {
-    if (detailLevel === "reduced") return known("seen", sure.seen, { placeId });
+    if (detailLevel === "reduced")
+      return known("seen", sure.seen, {
+        placeId,
+        ...(silhouette &&
+          done.height && {
+            doer: { height: done.height, confidence: sure.seen, source: "seen", since: at },
+          }),
+      });
     return known("seen", sure.seen, {
       placeId,
       ...(thingId === undefined ? {} : { thingId }),

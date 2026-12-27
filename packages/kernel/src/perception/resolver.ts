@@ -1113,6 +1113,21 @@ export function resolveElementAudience(
   }
 }
 
+/** The detail at the visitor's own position can differ from that at the object used. */
+export function visitorSight(
+  state: WorldState,
+  spaceId: string,
+  personaId: string,
+  policy: Readonly<Record<string, unknown>>,
+) {
+  const actorId = `scene:${personaId}`;
+  return new Map(
+    visitorAudience("visitor.speech", state, spaceId, actorId, "sight", policy, {
+      anchor: { observerId: actorId, spaceId },
+    }).map((one) => [one.observerId, one.detailLevel]),
+  );
+}
+
 /** Visitor anchors speak from the same room origin used when they listen. */
 export function resolveVisitorSpeechAudience(
   state: WorldState,
