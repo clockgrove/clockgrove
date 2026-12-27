@@ -168,12 +168,14 @@ export function standingSoundChanges(
     readonly after: WorldState | ThingLookup;
     /** Living commands also report a source entering or leaving earshot. */
     readonly trackSource?: boolean;
+    readonly crossing?: { readonly personaId: WorldPersonaId; readonly fromSpaceId: SpaceId };
     /** Consult the room index only inside the sound's reach. Resolve a bearing only on demand. */
     readonly reached?: (
       room: string,
       stopped: boolean,
       heard: () => HeardSound,
       words: string,
+      continuousFrom?: string,
     ) => void;
   },
 ): readonly SoundHearing[] {
@@ -197,8 +199,8 @@ export function standingSoundChanges(
         : undefined;
     const now = origin && !silent(next, sound, origin, after) ? origin : undefined;
     if (was === now) continue;
-    // Test both ranges at each listener's final position. A moving source may leave
-    // one room's earshot and enter another's without a break in the overlap.
+    // Listeners who crossed with an audible source never lost it, even at radius zero.
+    const continuousFrom = (room: string) => (room === now ? was : undefined);
     const left = was ? routes(oldRooms, was, sound.radius) : undefined;
     const entered = now ? routes(newRooms, now, sound.radius) : undefined;
     if (states?.reached) {
@@ -214,12 +216,18 @@ export function standingSoundChanges(
             stopped,
             () => heardAs(rooms, sound, from, room, route.ways),
             stopped ? sound.stopped : sound.returned,
+            continuousFrom(room),
           );
         }
       }
     }
     for (const personaId of personas) {
       const spaceId = listeners.get(personaId)!;
+      if (
+        states?.crossing?.personaId === personaId &&
+        states.crossing.fromSpaceId === continuousFrom(spaceId)
+      )
+        continue;
       const stopped = !!left?.has(spaceId);
       if (stopped === !!entered?.has(spaceId)) continue;
       changes.push({
