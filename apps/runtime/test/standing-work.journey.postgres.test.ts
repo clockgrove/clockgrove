@@ -26,7 +26,7 @@ for (const time of ["own", "play"] as const)
         for (const path of ["policies/clock.json", "policies/behavior.json"]) {
           const data = decodeResource(source.resources[path]!, path) as Json;
           if (path.includes("clock")) data.time = time;
-          else Object.assign(data.policy.wellbeing, { urgentThirst: 50 });
+          else Object.assign(data.policy.wellbeing, { thirstPerInterval: 7000 });
           source.resources[path] = encodeResource(data);
           source.manifest.policies.find((item: Json) => item.path === path).sha256 =
             await sha256Hex(source.resources[path]);
