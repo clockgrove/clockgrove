@@ -30,7 +30,7 @@ const talk = async (call: Call, token: string, text: string) => {
   return outcome.reply.text;
 };
 
-it.each(["before undo", "at the restored point"])(
+it.for(["before undo", "at the restored point"])(
   "keeps a refusal across places with the pilot travelling %s",
   async (when, { onTestFinished }) => {
     const restoredInTransit = when === "at the restored point";
