@@ -39,14 +39,14 @@ it("hears and sees a laden arrival across places", { timeout: 60000 }, async ({
     const { value } = await call("shared_go", { token, exit: "up" });
     expect(value.outcome, value.outcome?.reason).toMatchObject({ status: "committed" });
     const [dispatch] = await journalOf(running).read(
-      "SELECT d.tenant_id,d.dispatch_id FROM clockgrove.event_dispatches d JOIN clockgrove.events e USING(tenant_id,event_id) WHERE d.channel='world-reactions' AND e.event_type='place.departed' ORDER BY e.journal_position DESC LIMIT 1",
+      "SELECT tenant_id, command_id FROM clockgrove.events WHERE event_type='place.departed' ORDER BY journal_position DESC LIMIT 1",
     );
     await deliverPlaceMessages(
       (after) =>
         readPlaceMessages(
           fixture!.runtime,
           decodeOpaqueId(dispatch!.tenant_id, "TenantId"),
-          String(dispatch!.dispatch_id),
+          `${dispatch!.command_id}:dispatch:world-reactions`,
           after,
         ),
       (scope, message) => owner.answerPlace(scope, message, () => BigInt(Date.now())),
