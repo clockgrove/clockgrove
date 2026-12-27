@@ -1,5 +1,11 @@
 import { decodeOpaqueId, type EventId } from "@clockgrove/contracts";
-import { createWorldState, type PlaceDeclaration } from "@clockgrove/domain";
+import {
+  applyKeptPoints,
+  createWorldState,
+  type GameDeclaration,
+  keptThroughUndo,
+  type PlaceDeclaration,
+} from "@clockgrove/domain";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { CLOCK_POLICY_CHANGED, clockChange, UNDO, undoneClockPolicy } from "../timeline-clock.js";
@@ -18,6 +24,7 @@ export function undoneElsewhere(
   places: readonly PlaceDeclaration[],
   { takenBack: back }: LockedPartitionState,
   { events }: WorldCommandAppend,
+  games: readonly GameDeclaration[] | undefined,
 ): readonly PlaceRecord[] | undefined {
   const [undone] = events;
   if (back === undefined || "refused" in back || back.places.length === 0 || !undone || !route)
@@ -63,12 +70,24 @@ export function undoneElsewhere(
         );
         const revision = left.revision + 1n;
         const { state, schedules } = locked.document;
-        const changed = createWorldState({ ...state, revision });
+        const kept = keptThroughUndo(games, state.games, left.facts ?? []);
+        const changed = createWorldState({ ...applyKeptPoints(state, kept), revision });
+        const fact = {
+          action: "undone",
+          acts: back.acts,
+          players: back.players,
+          engine: back.engine,
+          kept,
+        };
         const append = appendControl(
           request,
           locked,
           CLOCK_POLICY_CHANGED,
-          { ...clockChange(UNDO, left.clock, clockPolicy), revision: revision.toString() },
+          {
+            ...clockChange(UNDO, left.clock, clockPolicy),
+            revision: revision.toString(),
+            ...(kept.length && { fact }),
+          },
           {
             changed,
             clockPolicy,

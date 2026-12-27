@@ -12,6 +12,7 @@ import {
   undoActionOf,
   VisitorBusyError,
   visitorActKind,
+  WaitingActTakenBackError,
   type WorldCommandResult,
   wallMsUntil,
 } from "@clockgrove/application";
@@ -373,6 +374,12 @@ export class WaitingActs {
         // The place's own time may be behind what its clock has earned.
         const wait = wallMsUntil(error.policy, error.until, this.owner.now());
         return wait > 0n || this.tryLater(line);
+      }
+      // Reload the stored refusal and any other turns another place's undo settled.
+      if (error instanceof WaitingActTakenBackError) {
+        this.known = undefined;
+        this.wake(scope);
+        return false;
       }
       // The place has a new owner, which reads the line itself.
       if (error instanceof OwnerMovedError) {

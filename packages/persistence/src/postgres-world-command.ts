@@ -67,12 +67,14 @@ import {
   VISITOR_MOVE,
   visitorsJudged,
   visitorsOf,
+  WaitingActTakenBackError,
 } from "@clockgrove/application";
 import {
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
   isAuthoringCommandType,
+  type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
@@ -508,6 +510,26 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           correlationId:
             request.authorization.correlationId ?? request.command.context.correlationId,
         });
+        if (request.waitingTurn) {
+          const { tenantId, principalId } = request.authorization;
+          const { worldId, timelineId } = request.command.target;
+          // A different owner may still have the act in memory. Read after the lock in a fresh snapshot.
+          await holdLine(this.client, { tenantId, timelineId });
+          const waiting = await this.client.query(
+            `SELECT 1 FROM clockgrove.waiting_acts
+              WHERE (tenant_id, command_id, world_id, timeline_id, principal_id, space_id) = ($1,$2,$3,$4,$5,$6)
+                AND settled_at IS NULL`,
+            [
+              tenantId,
+              request.command.commandId,
+              worldId,
+              timelineId,
+              principalId,
+              request.route?.spaceId,
+            ],
+          );
+          if (!waiting.rows.length) throw new WaitingActTakenBackError();
+        }
         // Take the keeper and membership locks before consulting any receipt. A failed
         // departure rolls back the leave, its receipt and the invitation change together.
         const removal = async (departing: string | null) => {
@@ -718,7 +740,13 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           undo &&
           left &&
           asker &&
-          (await takeBack(this.client, place, undo, { ...left, places: others, ...asker }));
+          (await takeBack(
+            this.client,
+            place,
+            undo,
+            { ...left, places: others, ...asker },
+            request.authorizedSpaceId,
+          ));
         const aggregate = back?.aggregate ?? opened.aggregate;
         const schedules = await readPendingSchedules(this.client, key);
         const continuation = await readContinuation(this.client, key);
@@ -923,6 +951,26 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               visitorAnchor: departing?.steppedOut?.returnTo ?? departing?.spaceId ?? null,
             };
           }
+          const taken = back?.takenBack;
+          let returned: { memberRoom: SpaceId; anchor: SpaceId } | undefined;
+          if (caller && taken && "acts" in taken && taken.places.length) {
+            const { at, last } = await readPlayersElsewhere(this.client, place, caller.principalId);
+            if (at && last) {
+              const memberships = await readMembershipsAt(
+                this.client,
+                place,
+                at,
+                last,
+                visitorPolicy?.entrySpaceId,
+              );
+              const memberRoom = memberships.find(
+                (m) =>
+                  m.worldMembershipId === last.worldMembershipId && m.personaId === last.personaId,
+              )?.spaceId;
+              const anchor = last.steppedOut?.returnTo ?? standingIn(last);
+              if (memberRoom && anchor) returned = { memberRoom, anchor };
+            }
+          }
           const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
           const elsewhere =
             caller && travels && locked.document.state.place
@@ -996,7 +1044,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                       }
                     : {}),
                 ...locked,
-                ...(back && { takenBack: back.takenBack }),
+                ...(taken && { takenBack: returned ? { ...taken, returned } : taken }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
                 ...(isVisitorCommand(request.command.type) && !standing.length

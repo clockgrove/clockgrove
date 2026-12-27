@@ -547,6 +547,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
+    // The old token no longer sees the player. Passage returns a token for the restored room.
+    if (message(outcome.undone)?.spaceId !== undefined) return { outcome };
     // On the way to another place of the world there is nothing to see yet.
     if (outcome.crossing !== undefined)
       return { outcome, unobserved: { ok: false, error: "on-the-way" } };

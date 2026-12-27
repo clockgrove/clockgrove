@@ -138,6 +138,8 @@ personas still to agree, though not one who only gave orders in secret. Every lo
 player who `needsYou`, and pass their word as `play_undo {undoId, answer}`, `agree` or `decline`. The last yes
 takes the act back; one no ends the question.
 A player answers whether or not their own `may.undo` is true.
+If the undo puts the caller in another place, use the returned `token` for the next act there.
+The player is already there, with what they carried.
 
 ## Commons, amounts and owners
 

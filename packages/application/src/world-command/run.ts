@@ -196,6 +196,7 @@ export async function runWorldCommand(
     ...(request.writing && { writing: request.writing }),
     ...(places.length > 1 &&
       undoActionOf(command.type, command.payload) && { everyPlace: true as const }),
+    ...(request.inLine && "turn" in request.inLine && { waitingTurn: true as const }),
     ...(request.undoLine !== undefined && { undoLine: request.undoLine }),
     ...(request.byActor && { byActor: true }),
     ...(request.ruleFiringId && { ruleFiringId: request.ruleFiringId }),
@@ -482,7 +483,7 @@ export async function runWorldCommand(
             projectionDelta: null,
           };
         }
-        const undone = undoneElsewhere(journalRequest, places, locked, append);
+        const undone = undoneElsewhere(journalRequest, places, locked, append, installed?.games);
         return {
           ...append,
           ...(undone && { elsewhere: undone }),

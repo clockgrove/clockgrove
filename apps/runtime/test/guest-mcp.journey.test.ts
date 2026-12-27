@@ -995,6 +995,20 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const { results } = await call("shared_sequence", { token, acts });
   expect(results).toMatchObject([{ ...on, outcome }]);
   expect(reads).toEqual([]);
+
+  const undone = { acts: 1, players: ["player"], kept: [], spaceId: crossing.spaceId };
+  const restored = sharedWorld([200], [], [], undefined, { undone }, async (request) => {
+    if (request.method === "GET") return Response.json({ scope: SCOPE });
+    expect(await request.json()).toEqual({ world: { worldId, timelineId, ...crossing } });
+    return Response.json({ token: "restored-token" }, { status: 201 });
+  });
+  const back = await restored.call("play_undo", { token });
+  expect(back).toMatchObject({
+    token: "restored-token",
+    outcome: { status: "committed", undone, text: "Taken back." },
+  });
+  expect(back).not.toHaveProperty("unobserved");
+  expect(restored.reads).toEqual(["/v1/runtime/visitors/world", "/v1/runtime/visitors/look"]);
 });
 
 it("tells a guest how many a use took: named, asked of a character or in their own words", async () => {

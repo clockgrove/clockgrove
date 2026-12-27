@@ -30,6 +30,8 @@ what is newer stays right. A scene resumed across an undo gets a snapshot.
 All of a world's [places](places.md#when-an-act-is-taken-back) go back together, to the same point, in one
 transaction. Every act and conversation turn in a private world takes the world's undo lock before any
 place's, shared, and an undo takes it alone, so each is done before an undo or after it.
+A walk and its arrival are one act, including everything carried. When the answer puts its caller in
+another place, `undone.spaceId` names the membership room there and guest play returns its token.
 
 [word-budget]: # (148)
 
@@ -41,7 +43,7 @@ The reply names the subject. A true claim can still open it. So it is wherever t
 
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
 who had them, such as hints counted against them. They are carried in the `undone` fact, so replay
-gives them again, and the answer names them in `undone.kept` and its text. Points had in a game that
+gives them again (in another place the fact travels with its clock change), and the answer names them in `undone.kept` and its text. Points had in a game that
 goes back with its start are given when the player starts that game again. The engine keeps what was
 spent on models and done outside the world since the point: the fact counts it in
 `engine: { modelCalls, sent }`, and the player is told. `sent` counts the effects begun and the
@@ -55,7 +57,8 @@ An undo reaches back over others' acts only when each player with an act after t
 Until then the answer is `agreement-needed` with `undoId` and `waiting`, the personas still to agree,
 and everyone's look shows `undo: { undoId, askedBy, needsYou }`. A yes covers the acts there were when
 it was said: whoever acts after must say it again. No timer and no silence counts as a yes. The last
-yes takes the acts back. One no ends the question.
+yes takes the acts back. Each player appears once under their persona in the room of the reply
+when they have one there. One no ends the question.
 
 In a [sealed round](../../packages/domain/docs/sealed-rounds.md) nobody learns who gave orders. So a player whose
 only act since is orders given or taken back must agree too, but neither `waiting` nor the fact's `players` names them,
@@ -72,7 +75,6 @@ does everyone's orders: whoever had given some must agree before a settled round
 | `world-goes-on` | Its time runs on its own and [anyone](private-worlds.md) may enter. |
 | `nothing-to-undo` | The caller has no act left to take back. |
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
-| `other-place` | Since the point, in another [place](places.md) of the world than the asker's, any player, the asker too, acted, left or came in, was given points, took an act back or sent an act that waits. |
 | `previewed` | A [preview](preview.md) was made of the world since the point. |
 
 [word-budget]: # (70)

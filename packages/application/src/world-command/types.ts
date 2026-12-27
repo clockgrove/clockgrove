@@ -136,6 +136,8 @@ export type TakenBack =
       readonly players: readonly string[];
       /** What the acts taken back did to the world's games, as recorded. */
       readonly facts: readonly unknown[];
+      /** Membership room to use when the answering player is back in a different place. */
+      readonly returned?: { readonly memberRoom: SpaceId; readonly anchor: SpaceId };
       /** Subjects closed in any place before, but for those that are again elsewhere since it went back. */
       readonly closures?: StancesState["closed"];
       readonly engine: EngineKept;
@@ -149,6 +151,8 @@ export type TakenBack =
 
 /** A place an undo took back along with its caller's. */
 export interface PlaceLeft {
+  readonly facts?: readonly unknown[];
+  readonly restoredGames?: import("@clockgrove/domain").GamesState;
   readonly route: WorldRoute;
   readonly revision: bigint;
   readonly clock: TimelineClockPolicy;
@@ -582,6 +586,12 @@ export type WorldCommandValue =
       eventCount: number;
       stateHash: string;
       visitorSpaceId?: SpaceId;
+      readonly undone?: {
+        readonly acts: number;
+        readonly players: readonly string[];
+        readonly kept: readonly string[];
+        readonly spaceId?: SpaceId;
+      };
       refereeTargetId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;
