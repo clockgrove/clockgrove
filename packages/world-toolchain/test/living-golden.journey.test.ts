@@ -20,6 +20,8 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   const run = (...args: string[]) =>
     promisify(execFile)(process.execPath, ["node_modules/.bin/clockgrove", ...args], {
       ...options,
+      // A replay starts a world and plays every golden: about 30 s on a CI runner.
+      timeout: 120_000,
       env: { ...options.env, PATH: postgres + ":" + process.env.PATH, XDG_STATE_HOME: cwd },
     });
   const cave = await caveFixture();
