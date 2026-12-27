@@ -50,12 +50,14 @@ export interface GuestCommand {
   readonly erasable?: (outcome: Fields) => boolean;
   /** The committed outcome's `text`, told even when the look after it fails. */
   readonly told?: (sent: SentCommand) => string;
+  /** The ordinary command chosen by a wrapped act, when it happened. */
+  readonly underlying?: (sent: SentCommand, receipt: Fields) => {type:string; payload:Fields} | undefined;
   /** The sound cue for an act committed in the space the guest now sees. */
   readonly performed?: (
     sent: SentCommand,
     receipt: Fields,
   ) =>
-    | { kind: "move" | "pickup" | "put" | "drop" | "light" | "extinguish"; target: string }
+    | { kind: "move" | "pickup" | "put" | "drop" | "light" | "extinguish" | "fasten" | "unfasten" | "force"; target: string }
     | undefined;
   /** The committed outcome's `text`, told only with the look and perceptions after it. */
   readonly seen?: (sent: SentCommand, outcome: Fields, look: GuestLook) => string;

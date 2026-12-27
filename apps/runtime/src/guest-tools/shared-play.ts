@@ -22,7 +22,7 @@ import {
 } from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
-import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
+import { committedOutcome, lookedAct, performedOf, plain, waitingOutcome } from "./outcomes.js";
 import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
@@ -311,9 +311,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return look;
   }
 
-  // Keep command facts only until this exchange has matched the outcome to its look.
-  const receipts = new WeakMap<Fields, Fields>();
-
   /**
    * Submits one command's exact bytes, again on a 5xx as the runtime asks (same command id, same
    * envelope), and answers it as an outcome. Still unanswered, the outcome is `pending` with a
@@ -380,11 +377,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
-    if (value?.status === "committed") {
-      const outcome = committedOutcome(value, list(result?.events));
-      receipts.set(outcome, value);
-      return outcome;
-    }
+    if (value?.status === "committed") return committedOutcome(value, list(result?.events));
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
     if (declined) return declined;
@@ -542,64 +535,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return admission;
   }
 
-  // Words and skill tests wrap an ordinary act. Use the world's choice, never the player's guess.
-  function performedAct(
-    type: unknown,
-    payload: Fields | undefined,
-    outcome: Fields,
-    receipt: Fields,
-  ) {
-    if (type === "visitor.try") {
-      if (message(outcome.skill)?.happens !== true) return;
-      type = payload?.type;
-      payload = message(payload?.action);
-    } else if (type === "visitor.referee") {
-      const act = message(message(outcome.ruling)?.act);
-      if (!act) return;
-      switch (act.kind) {
-        case "move":
-          type = "visitor.move";
-          payload = act;
-          break;
-        case "fasten":
-        case "unfasten":
-        case "force": {
-          const result = receipt.fastening;
-          if (
-            typeof act.target === "string" &&
-            (result === "open" || result === "fastened" || result === "forced")
-          )
-            return { kind: act.kind, target: act.target };
-          return;
-        }
-        case "light":
-        case "extinguish":
-          type = "visitor.sense";
-          payload = { action: act };
-          break;
-        case "brace":
-          if (receipt.fastening === "tipped") return;
-          type = "visitor.mobility";
-          payload = { action: { kind: "drop", objectId: act.objectId } };
-          break;
-        case "pickup":
-        case "drop":
-        case "put":
-          type = "visitor.mobility";
-          payload = {
-            action: {
-              kind: act.kind === "put" ? "placeInContainer" : act.kind,
-              objectId: act.objectId,
-            },
-          };
-          break;
-        default:
-          return;
-      }
-    }
-    return guestCommands.get(String(type))?.performed?.({ payload, listener: undefined }, receipt);
-  }
-
   /**
    * Only a committed command or a wait advances the perception checkpoint. Observation failure
    * must preserve the command outcome, especially the signed retry of a pending command.
@@ -614,7 +549,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   ) {
     const words = outcome.status === "committed" ? guestCommands.get(String(type)) : undefined;
     const sent = { payload, listener };
-    const receipt = receipts.get(outcome) ?? {};
+    const committed = outcome;
     if (words?.told) outcome = { ...outcome, text: words.told(sent) };
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
@@ -652,7 +587,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
       const performed =
         outcome.status === "committed" && outcome.placeId === look.place.id
-          ? performedAct(type, payload, outcome, receipt)
+          ? performedOf(words, sent, committed)
           : undefined;
       return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
     } catch (error) {
