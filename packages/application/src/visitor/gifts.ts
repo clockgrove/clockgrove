@@ -77,7 +77,7 @@ export function replies({state,act,people,policy,spaceId}:VisitorScene){
 }
 export function answerGift(act:VisitorAct,held:Held,reply:Reply){
  const gift=act.state.gifts?.find(g=>g.id===reply.giftId);
- const ended=()=>refused({code:"gift-ended",reason:"That offer is no longer open."});
+ const ended=()=>refused({code:"gift-refused",reason:"That offer is no longer open."});
  const withdraw=reply.kind==="withdraw-gift";
  if(!gift||gift.spaceId!==act.spaceId||!same(withdraw?gift.from:gift.to,act))return ended();
  if(reply.kind!=="accept-gift")return tell(act,gift,withdraw?"withdraw":"decline");

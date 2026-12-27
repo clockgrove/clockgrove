@@ -30,7 +30,7 @@ it("offers, answers and hands over only a still permitted gift",async({onTestFin
  expect(await carry(a,"give",id,b.personaId)).toMatchObject(ok);
  return (await look(b)).gifts[0].id as string;
  };
- const ended={status:"refused",code:"gift-ended"};
+ const ended={status:"refused",code:"gift-refused"};
  const name=(p:Player)=>"Guest "+p.personaId.slice(14,20);
  const giver=name(a),receiver=name(b);
  expect(await carry(a,"pickup",chest)).toMatchObject(ok);

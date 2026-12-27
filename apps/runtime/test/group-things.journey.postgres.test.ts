@@ -55,7 +55,7 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   await carry(a, "give", b.personaId);
   await act(b,{kind:"carry",act:"accept",thingId:(await look(b)).gifts[0].id});
   expect((await look(b)).inventory).toEqual([handle]);
-  await undo(a);
+  await undo(b);
   expect((await look(a)).inventory).toEqual([handle]);
   expect(await refused(handle)).toMatchObject({ code: "not-held" });
   await carry(a, "give", b.personaId);

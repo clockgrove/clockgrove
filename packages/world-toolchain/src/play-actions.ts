@@ -415,7 +415,7 @@ export async function* choices(
     }
     function* menuActions(transfers: boolean): Generator<Ordinary | string> {
       for (const offer of offers ?? []) {
-        if ((offer.act.kind === "give") !== transfers) continue;
+        if ((offer.act.kind === "give" || offer.act.kind==="accept-gift") !== transfers) continue;
         if (!scope.relevant(offer)) continue;
         if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {
