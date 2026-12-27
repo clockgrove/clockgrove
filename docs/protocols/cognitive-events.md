@@ -262,11 +262,12 @@ Lexical search keeps latest beliefs and accessible `direct` episodes. Semantic s
 admits accessible `social.told` hearsay, checking subject disclosure. Other hearsay stays excluded.
 
 `clockgrove.actor_memory_matches` combines scope and lexeme predicates in one indexed WHERE clause.
-It bypasses RLS, returning only event IDs. Keyed reads under RLS rank up to 20 matches
+It returns only event IDs. Candidates also match the newest 512 accessible passages by
+direction, local way and name seen. Keyed reads under RLS rank up to 20 matches
 (`ts_rank`, in millionths).
 
 `clockgrove.actor_memory_recall` appends, unindexed, its perceptions: media words or
-speech (with speaker), JSON-quoted after a no-authority marker; an act's description.
+speech (with speaker), player names and ways JSON-quoted after a no-authority marker, and act descriptions.
 A whisper only seen or reduced detail gives none. [Brought words](media-desk.md#its-words)
 stay erasable.
 

@@ -78,10 +78,12 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   const passage = object(experience?.passage);
   if (type === "VisitorTransition" && passage) {
     const sight = object(recall.perception)?.modality === "sight";
-    const who = sight ? (text(passage.name) ?? "a visitor") : "someone";
+    const name = sight && text(passage.name);
     const way = text(passage.way);
     const act = passage.direction === "arrival" ? "arrive" : "leave";
-    indexed += `. I ${sight ? "saw" : "heard"} ${who} ${act}${way ? " by " + way : ""}`;
+    indexed += `. I ${sight ? "saw a visitor" : "heard someone"} ${act}.`;
+    if (name) indexed += ` Player name, ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)}`;
+    if (way) indexed += ` Way, ${QUOTED_WORDS_MARKER} ${JSON.stringify(way)}`;
   }
   if (Array.isArray(experience?.wayHelp)) {
     return [
