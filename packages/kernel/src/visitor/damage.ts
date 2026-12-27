@@ -126,7 +126,7 @@ export function decideDamage(
   act: DamageAct,
   cause: EventId,
 ) {
-  return settleDamage(policy, current, { ...visitor, visitor }, act, cause);
+  return settleDamage(policy, current, visitor, act, cause);
 }
 
 /** Preserve mobility evidence even when damage to a different thing refuses the move. */
@@ -141,7 +141,7 @@ export function moveWithDamage(
   const movement = decideVisitorMobility(policy, current, visitor, act);
   const damage =
     movement.ok && act.kind !== "crossSpace" && act.kind !== "give"
-      ? settleDamage(policy, current, { ...visitor, visitor }, act, cause, movement, whole)
+      ? settleDamage(policy, current, visitor, act, cause, movement, whole)
       : undefined;
   return { movement, damage };
 }
@@ -154,7 +154,7 @@ export function settleSupports(
   after: MobilityState,
   cause: EventId,
 ) {
-  return settleDamage(policy, current, { ...visitor, visitor }, { kind: "settle", after }, cause);
+  return settleDamage(policy, current, visitor, { kind: "settle", after }, cause);
 }
 
 /** Environmental losses have no acting visitor. The caller checks every affected thing
@@ -179,7 +179,7 @@ export function settleExposure(
 function settleDamage<P extends WorldPersonaId | undefined>(
   policy: InstalledMap,
   current: MobilityState,
-  actor: { personaId: P; spaceId: SpaceId; visitor?: Visitor },
+  actor: (Visitor | { personaId: undefined; spaceId: SpaceId }) & { personaId: P },
   act:
     | DamageAct
     | { kind: "settle"; after: MobilityState }
@@ -190,7 +190,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
 ) {
   policy = withFastenings(policy, current.state);
   let { state, possessions } = current;
-  const { personaId, spaceId, visitor } = actor;
+  const { personaId, spaceId } = actor;
+  const visitor = "roles" in actor ? actor : undefined;
   const changes: DamageChange<P>[] = [];
   const wrecks: BreakLoss[] = [];
   const revised = new Map<ObjectId, WorldEntity>();

@@ -117,6 +117,13 @@ it("settles each fire after burning, with impacts, local witnesses, replay and l
     ),
   ).toEqual(["burned", "burned", "fallen", "broken", "fallen"]);
   const records = events.flatMap((e) => (e.type === "structure.damaged" ? [e.payload] : []));
+  const burned = events.flatMap((e) =>
+    e.type === "elements.changed" ? e.payload.changes.filter((c) => c.kind === "burned") : [],
+  );
+  expect(burned).toMatchObject([
+    { objectId: "post", setter: "persona:ann", cause: records[0]!.cause },
+    { objectId: "prop", setter: "persona:bo", cause: records[2]!.cause },
+  ]);
   expect(
     records.map((r) => [r.loss, r.root, r.setter, r.change?.objectId, r.change?.by, r.change?.on]),
   ).toEqual([
@@ -172,6 +179,8 @@ it("settles each fire after burning, with impacts, local witnesses, replay and l
         : [],
     ),
   ).toEqual(["witness", "witness", "witness"]);
+  const small = executeWorldKernel(advanceInput(start, "bounded", 1000n, 64, 1), { mode: "test" });
+  expect(small.ok).toBe(false);
   hold.undo();
   expect(live.state).toEqual(start.state);
   expect(live.fingerprint).toBe(fingerprint);
@@ -227,6 +236,19 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
     ok: false,
     code: "not-yours",
     reason: "The deck belongs to Bo, who has not said you may. You could ask them first.",
+  });
+  const out = owned(false);
+  expect(
+    ignite({
+      ...out,
+      visitors: out.visitors!.map((v) =>
+        v.personaId === "bo" ? { ...v, spaceId: "outside" as SpaceId } : v,
+      ),
+    }),
+  ).toMatchObject({
+    ok: false,
+    reason:
+      "The deck belongs to another player, who has not said you may. You could ask them first.",
   });
   const lit = ignite(owned(true));
   if (!lit.ok) throw new Error(lit.reason);

@@ -1,5 +1,6 @@
 import { type EventId, encodeCanonicalNode } from "@clockgrove/contracts";
 import {
+  type ElementChange,
   findEntity,
   isBorne,
   type WorldBehaviorPolicy,
@@ -52,7 +53,15 @@ export function structuralExposure(
   installed?: InstalledMap,
 ) {
   const records: RecordOfLoss[] = [];
-  if (!state.structure?.length) return { scene, records };
+  if (
+    !state.structure?.length ||
+    !state.elements ||
+    (!state.elements.water.some(([, depth]) => depth === "deep") &&
+      !state.elements.fuels.some(({ id }) => state.elements!.things[id]?.heat === "burning"))
+  )
+    return { scene, records };
+  const fires = new Map<string, { cause: EventId; setter?: string }>();
+
   const base = installed ?? { entrySpaceId: "", spaces: [], entities: [], spaceDefinitions: [] };
   const map = { ...base, ...withAmounts(base, policy.amounts, state) };
   let current: MobilityState = { state, possessions: visitorsOf(state).held() };
@@ -72,7 +81,10 @@ export function structuralExposure(
       )
     )
       return false;
-    if (kind === "fire") absent.add(id);
+    if (kind === "fire") {
+      absent.add(id);
+      fires.set(id, { cause, ...(by && { setter: by }) });
+    }
     const before = current.state;
     current = result;
     const { changes, ...fields } = result.effects;
@@ -110,6 +122,13 @@ export function structuralExposure(
         endangered(map, current, id, alight).some((key) => scene.spared(key, by)),
       burnThrough: (id: string, setter: string | undefined, carrier: string | undefined) =>
         accept(id, "fire", setter, carrier),
+    },
+    changes(changes: readonly ElementChange[]) {
+      return fires.size
+        ? changes.map((change) =>
+            change.kind === "burned" ? { ...change, ...fires.get(change.objectId) } : change,
+          )
+        : changes;
     },
     wash(things: NonNullable<WorldState["elements"]>["things"]) {
       if (!soaked.size) return;

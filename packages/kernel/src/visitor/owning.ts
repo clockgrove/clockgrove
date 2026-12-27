@@ -147,9 +147,16 @@ export function consentDenial(
     return {
       ok: false,
       code: "not-yours",
-      reason: hidden(policy, state, taker, id)
-        ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
-        : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner, nameVisiblePlayer)}, who has not said you may. You could ask them first.`,
+      reason:
+        hidden(policy, state, taker, id) ||
+        (nameVisiblePlayer &&
+          (!visitorBodySenses(policy).includes("sight") ||
+            visitorDark(policy, taker.spaceId, state, taker.senses) ||
+            !state.entities.some(
+              (thing) => thing.objectId === id && thing.spaceId === taker.spaceId,
+            )))
+          ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
+          : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner, nameVisiblePlayer)}, who has not said you may. You could ask them first.`,
     } as const;
   }
   return undefined;

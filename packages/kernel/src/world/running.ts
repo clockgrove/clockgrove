@@ -2544,7 +2544,7 @@ export function runWorld(
           emit(
             event("elements.changed", elementTime, {
               ...step.elements,
-              changes: step.changes,
+              changes: exposure.changes?.(step.changes) ?? step.changes,
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),
           );
