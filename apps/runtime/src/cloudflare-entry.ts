@@ -2103,6 +2103,10 @@ export function composeRunInspector(
       deny,
     },
     search: { inspect: (input, context) => inspector((runs) => runs.search(input, context)), deny },
+    ownerWorlds: {
+      inspect: (input, context) => inspector((runs) => runs.ownerWorlds(input, context)),
+      deny,
+    },
     modelCosts: {
       inspect: (input, context) =>
         inspector((runs) =>

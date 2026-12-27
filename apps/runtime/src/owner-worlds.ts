@@ -1,0 +1,85 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { decodeBrowserScope, decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
+import type { GamesState } from "@clockgrove/domain";
+import { z } from "@clockgrove/model-gateway";
+import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
+import { assertIdLengths } from "./inspector.js";
+import { modelCallsSql } from "./model-costs.js";
+
+const query = z.strictObject({
+  version: z.literal(1),
+  tenantId: z.string(),
+  worldId: z.string(),
+  timelineId: z.string(),
+  spaceId: z.string(),
+  limit: z.number().int().min(1).max(100).default(50),
+  cursor: z.strictObject({ lastPlayedAtMs: z.number().int().nonnegative(), worldId: z.string() }).optional(),
+});
+
+export function decodeOwnerWorldQuery(value: unknown) {
+  const {version: _version, limit, cursor, ...ids} = query.parse(value);
+  const scope = decodeBrowserScope(ids);
+  assertIdLengths([...Object.values(scope), ...(cursor ? [decodeOpaqueId(cursor.worldId,"WorldId")] : [])]);
+  return {scope, limit, cursor, ownerWorlds: true};
+}
+export type OwnerWorldQuery = ReturnType<typeof decodeOwnerWorldQuery>;
+export type OwnerWorldPage = Awaited<ReturnType<typeof queryOwnerWorlds>>;
+
+interface Row {
+  world_id: string;
+  timeline_id: string;
+  started_ms: string;
+  played_ms: string;
+  alias: string;
+  games: unknown[];
+  known: string;
+  unknown_calls: string;
+}
+
+function status(states: unknown[]) {
+  for (const state of states) {
+    const games = decodeCanonicalNode(state) as GamesState;
+    if (games.over === undefined) continue;
+    const ending = games.ended.find(game => game.gameId === games.over);
+    return ending?.players.some(player => player.principalId !== "game-character" && player.result === "win") ? "won" : "ended";
+  }
+  return "playing";
+}
+
+function quantity(value: string) {
+  return Number.isSafeInteger(Number(value)) ? Number(value) : value;
+}
+
+export async function queryOwnerWorlds(client: PostgreSqlClient, authorization: RuntimeAuthorizationContext, {scope, cursor, limit}: OwnerWorldQuery) {
+  const {tenantId,worldId,timelineId,spaceId} = scope;
+  const {rows} = await withClientTransaction(client,{authorization},()=>client.query(
+    `WITH page AS MATERIALIZED (
+       SELECT * FROM clockgrove.owner_worlds($1,$2,$3,$4,$5,$6,$7)
+     )
+     SELECT child.*, totals.*, ARRAY(
+       SELECT games FROM clockgrove.partition_states p
+       CROSS JOIN LATERAL jsonb_path_query(p.document,
+         'strict $[1][*] ? (@[0] == "header")[1][1][*]
+           ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1]') g(games)
+       WHERE p.tenant_id=$1 AND p.world_id=child.world_id AND p.timeline_id=child.timeline_id
+     ) AS games
+     FROM page child CROSS JOIN LATERAL (
+       ${modelCallsSql("page")}
+       SELECT coalesce(sum(cost),0)::text AS known,
+         count(*) FILTER (WHERE cost IS NULL)::text AS unknown_calls FROM calls
+     ) totals
+     ORDER BY played_ms DESC, world_id COLLATE "C" DESC`,
+    [tenantId,worldId,timelineId,spaceId,cursor?.lastPlayedAtMs ?? null,cursor?.worldId ?? null,limit+1],
+  ));
+  const worlds = (rows as Row[]).slice(0,limit).map(row=>({
+    scope: {...scope,worldId: row.world_id,timelineId: row.timeline_id},
+    startedAtMs: Number(row.started_ms),
+    lastPlayedAtMs: Number(row.played_ms),
+    status: status(row.games),
+    playerPseudonym: [0,4,8,12].map(offset=>wordlist[Number.parseInt(row.alias.slice(offset,offset+4),16)%wordlist.length]).join(" "),
+    cost: { knownCostMicrousd: quantity(row.known), unknownCalls: quantity(row.unknown_calls) },
+  }));
+  const last = worlds.at(-1);
+  return {worlds,nextCursor: last && rows.length > limit ? {lastPlayedAtMs:last.lastPlayedAtMs,worldId:last.scope.worldId} : null};
+}

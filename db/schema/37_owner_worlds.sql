@@ -25,7 +25,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
          WHERE d.tenant_id=t AND d.world_id=k.world_id AND d.timeline_id=l.timeline_id
            AND d.outcome='allow' AND d.inputs->>'principalId' NOT LIKE 'system:%'
            AND NOT (d.inputs->'roles' ? 'actor')
-      ))*1000)::bigint AS played_ms,
+      )))*1000)::bigint AS played_ms,
       left(encode(sha256(convert_to(jsonb_build_array(r.alias_salt,town,k.person_id)::text,'UTF8')), 'hex'),16) AS alias
     FROM clockgrove_birth.kept_worlds k
     JOIN clockgrove_birth.world_start_rules r USING (tenant_id)

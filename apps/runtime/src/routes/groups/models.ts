@@ -2,6 +2,7 @@ import { INSPECT_GRANT } from "../../inspector.js";
 import { decodeModelCallSearch } from "../../model-calls.js";
 import { decodeModelCostQuery } from "../../model-costs.js";
 import { decodeModelRerun, decodeRerunBudget } from "../../model-rerun.js";
+import { decodeOwnerWorldQuery } from "../../owner-worlds.js";
 import { runRead } from "../audited-reads.js";
 import { type RouteGroup, route } from "../group.js";
 
@@ -15,6 +16,13 @@ declare module "../group.js" {
 export const modelsRoutes: RouteGroup<"models"> = {
   id: "models",
   routes: [
+    route({
+      path: "/v1/runtime/private-worlds/inspect",
+      logs: "causal_chain_inspection_answered",
+      right: { grant: INSPECT_GRANT, access: "read" },
+      handle: (server, request, note, right) =>
+        runRead(server, request, note, right, decodeOwnerWorldQuery, server.bindings.runs?.ownerWorlds),
+    }),
     route({
       path: "/v1/runtime/model-costs/query",
       logs: "causal_chain_inspection_answered",
