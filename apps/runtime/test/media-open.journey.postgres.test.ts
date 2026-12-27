@@ -218,14 +218,14 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(seen.media).toMatchObject({ words: WORDS, file });
     expect(last.carried).toEqual(PHOTO);
     expect(last.caching).toBe("private, no-store");
-    // Asked again after another act, as when the first answer was lost: all the words, no file.
-    await view(di, { key: "lost" });
+    // Asked again after another act, as when the first answer was lost: the event remains Di's.
+    const lost = await view(di, { key: "lost" });
     await go(di,"north");
     for (const presents of ["text", "both"]) {
       const again = await view(di, { key: "lost", presents });
-      expect(again.media).toMatchObject({ words: WORDS, reason: expect.any(String) });
-      expect(again.media).not.toHaveProperty("file");
-      expect(last.carried).toBeUndefined();
+      expect(again.outcome.eventId).toBe(lost.outcome.eventId);
+      expect(again.media).toEqual({kind:"picture",words:WORDS,...(presents==="both"?{file}:{reason:expect.any(String)})});
+      expect(last.carried).toEqual(presents==="both"?PHOTO:undefined);
     }
     await go(di,"south");
     // Deleted at the desk before the game hears of it, a repeat holds none of its words.

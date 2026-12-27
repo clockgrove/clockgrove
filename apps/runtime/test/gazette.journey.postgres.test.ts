@@ -91,7 +91,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   );
   const [shared, alone] = await Promise.all([
     start("shared", true, undefined, { policy: { gazette }, ...short }),
-    start("alone", true, undefined, { policy: { entities, livingOnly:true, game:undefined }, ...short }),
+    start("alone", true, undefined, { policy: { entities, livingOnly:true }, ...short }),
   ]);
   const named = new Map([...policy!.spaces, ...policy!.entities].map(({ id, name }) => [id, name]));
   const tool = (await shared.client.listTools()).tools.find(({ name }) => name === "gazette");
