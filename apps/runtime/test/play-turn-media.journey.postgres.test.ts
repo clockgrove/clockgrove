@@ -75,7 +75,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       provider.resolve();
       const transcript = {
         type: "text",
-        text: `Clip transcript: Made by AI. A low hum from the north. Narrator: ${plain.look.place.description}`,
+        text: `Clip transcript: Made by AI. A low hum from the north. Narrator: ${plain.look.place.description} Narrator: Here: ${[...plain.look.people, ...plain.look.things].map(({ name }: Body) => name).join(", ")}.`,
       };
       expect(await collect(seen.clip)).toEqual([transcript]);
       await denied();
@@ -110,7 +110,10 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         { type: "text", text: "Picture description: You are in Darkness." },
         { type: "text", text: expect.stringContaining("Your app can't show this kind of media") },
       ]);
-      expect(desk.drawn.at(-1)!.answer).toMatchObject({ light: "dark", look: { entities: [] } });
+      expect(desk.drawn.at(-1)!.answer).toMatchObject({
+        light: "dark",
+        look: { entities: [], exits: [{ name: "south" }] },
+      });
       // How it is shown is no part of the act: the same key answers the same act another way.
       const again = { ...go, turnMedia: "pictures", presents: "pictures" };
       expect((await tool("play_act", again)).outcome).toEqual(went.outcome);
