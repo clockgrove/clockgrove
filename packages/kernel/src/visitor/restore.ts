@@ -22,11 +22,16 @@ import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
 import { loadOf, withDamage } from "./damage-matter.js";
-import { fitDenial } from "./loads.js";
+import { fitDenial, isAmount } from "./loads.js";
 import type { InstalledMap, MobilityState } from "./possessions.js";
 
+interface Attachments {
+  readonly bindings?: NonNullable<WorldState["assetBindings"]>;
+  readonly links?: NonNullable<WorldState["structuralRelationships"]>;
+}
+
 /** Captured at impact, including when only one unit of source broke. */
-export interface BreakLoss {
+export interface BreakLoss extends Attachments {
   readonly cause: EventId;
   readonly source: ObjectId;
   readonly thing: WorldEntity;
@@ -34,7 +39,7 @@ export interface BreakLoss {
   readonly claim?: WorldClaim;
 }
 
-export interface RestoreEffect {
+export interface RestoreEffect extends Attachments {
   readonly cause: EventId;
   readonly personaId: WorldPersonaId;
   readonly from: "broken" | "ash" | "fallen";
@@ -58,6 +63,20 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
     // Reinsert in canonical order, without starting the clock again.
     state = withClaims(state, dividedClaims([...(state.claims ?? []), claim], claim.id, claim.id));
   }
+  if (effect.bindings)
+    state = {
+      ...state,
+      assetBindings: [...(state.assetBindings ?? []), ...effect.bindings].sort((a, b) =>
+        a.bindingId < b.bindingId ? -1 : 1,
+      ),
+    };
+  if (effect.links)
+    state = {
+      ...state,
+      structuralRelationships: [...(state.structuralRelationships ?? []), ...effect.links].sort(
+        (a, b) => (a.id < b.id ? -1 : 1),
+      ),
+    };
   if (from === "ash" && state.elements) {
     const { elements } = state;
     state = {
@@ -70,6 +89,13 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
   }
   const updates = new Map<string, WorldEntity>([[objectId, thing]]);
   const moved = new Set<string>();
+  if (from === "ash") {
+    for (const id of entitiesInside(state.entities, objectId)) {
+      const child = findEntity(state.entities, id)!;
+      const { containerId: _, ...containment } = child.containment!;
+      updates.set(id, { ...child, containment, pose, spaceId });
+    }
+  }
   if (from === "fallen") {
     for (const id of withContents(state.entities, [objectId])) {
       const original = findEntity(state.entities, id)!;
@@ -156,9 +182,35 @@ export function decideRestore(
     )
       return no("world-full", "There is no room to put it back.");
     const cleared = clearPieces(state, removed);
-    const { ownership, ...unowned } = loss.thing;
+    // The first fragment took the stores. Do not recreate units already spent elsewhere.
+    let original = loss.thing;
+    if (original.resource && !isAmount(policy, original)) {
+      const stores = loss.pieces[0] && findEntity(state.entities, loss.pieces[0])?.resource;
+      original = {
+        ...original,
+        resource: {
+          kind: original.resource.kind,
+          quantity: stores && stores.kind === original.resource.kind ? stores.quantity : 0,
+        },
+      };
+    }
+    const bindings = loss.bindings?.filter(
+      (b) => !cleared.assetBindings?.some((a) => a.bindingId === b.bindingId),
+    );
+    const present = (id: string) => id === objectId || !!findEntity(cleared.entities, id);
+    const links = loss.links?.filter(
+      (r) =>
+        present(r.fromId) &&
+        present(r.toId) &&
+        !cleared.structuralRelationships?.some((a) => a.id === r.id),
+    );
     const expired = loss.claim && loss.claim.deadline <= state.simulationTime;
-    const thing = placement(policy, { ...current, state: cleared }, expired ? unowned : loss.thing);
+    if (expired)
+      original = {
+        ...original,
+        ownership: { owner: null, by: "lapse", since: state.simulationTime },
+      };
+    const thing = placement(policy, { ...current, state: cleared }, original);
     effect = {
       cause,
       personaId,
@@ -166,6 +218,8 @@ export function decideRestore(
       lostAt: loss.cause,
       thing,
       removed,
+      ...(bindings?.length && { bindings }),
+      ...(links?.length && { links }),
       ...(loss.claim && !expired && { claim: { ...loss.claim, id: objectId } }),
     };
   } else if (hasCharacter(live) || live.containment?.kind === "persona-inventory") {
@@ -174,6 +228,8 @@ export function decideRestore(
     const { burning: _, useCondition, damage, ...rest } = live;
     const thing = {
       ...rest,
+      ...(live.resource &&
+        !isAmount(policy, live) && { resource: { ...live.resource, quantity: 0 } }),
       damage: { cause, step: "whole" as const, ...(damage?.fallen && { fallen: damage.fallen }) },
     };
     effect = { cause, personaId, from: "ash", thing, removed: [] };
@@ -188,7 +244,9 @@ export function decideRestore(
     )
       return no("held", "Set the fallen part down first.");
     const { fallen, ...damage } = live.damage;
-    const thing = { ...live, ...site, damage: { ...damage, cause } };
+    if (live.useCondition?.broken || live.useCondition?.consumed)
+      return no("broken-part", "Repair the fallen part first.");
+    const thing = { ...live, pose: site.pose, spaceId: site.spaceId, damage: { ...damage, cause } };
     effect = { cause, personaId, from: "fallen", lostAt: fallen, thing, removed: [] };
   } else return unavailable;
 
@@ -196,7 +254,9 @@ export function decideRestore(
   const ordered = settlingOrder(after.structure ?? []);
   if (ordered.some((part) => part.id === objectId)) {
     const held = new Set<string>(possessions.map((p) => p.objectId));
-    const loose = new Set(ordered.filter((p) => p.build && !p.standingAt).map((p) => p.id));
+    const loose = new Set(
+      after.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id),
+    );
     const standing = (id: string) => {
       const t = findEntity(after.entities, id);
       return (
@@ -218,8 +278,14 @@ export function decideRestore(
     if (fall) {
       const supports = [...fall.restsOn, ...fall.joinedTo];
       if (supports.length && !holdersOf(fall, standing).length)
-        return no("missing-support", "A standing support is missing. Put it back first.");
-      return no("overloaded", "A support cannot bear the weight. Add support or lighten the load.");
+        return {
+          ...no("missing-support", "A standing support is missing. Put it back first."),
+          supports,
+        };
+      return {
+        ...no("overloaded", "A support cannot bear the weight. Add support or lighten the load."),
+        supports: [fall.id],
+      };
     }
   }
   const gone = new Set(effect.removed);

@@ -169,7 +169,7 @@ function settleDamage(
   let { state, possessions } = current;
   const { personaId, spaceId } = visitor;
   const changes: DamageChange[] = [];
-  const losses: BreakLoss[] = [];
+  const wrecks: BreakLoss[] = [];
   const revised = new Map<ObjectId, WorldEntity>();
   const removed: ObjectId[] = [];
   const affected = new Set<string>();
@@ -282,7 +282,18 @@ function settleDamage(
     for (const part of parts) takenIds().add(part.objectId);
     const broke = { ...change, pieces: parts.map((p) => p.objectId) };
     const claim = claimOn(state, "thing", id);
-    losses.push({ cause, thing: one, source: id, pieces: broke.pieces, ...(claim && { claim }) });
+    const bindings = !single && state.assetBindings?.filter((b) => b.subjectId === id);
+    const links =
+      !single && state.structuralRelationships?.filter((r) => r.fromId === id || r.toId === id);
+    wrecks.push({
+      cause,
+      thing: one,
+      source: id,
+      pieces: broke.pieces,
+      ...(claim && { claim }),
+      ...(bindings && bindings.length && { bindings }),
+      ...(links && links.length && { links }),
+    });
     changes.push(broke);
     if (single) {
       state = claimsAfter(state, [broke]);
@@ -602,7 +613,7 @@ function settleDamage(
     removed,
     pieces,
     revised: fields,
-    ...(losses.length && { losses }),
+    ...(wrecks.length && { losses: wrecks }),
   };
   state = bracesAfter(current.state, state);
   return { ok: true, state, possessions, changes, effects } as const;

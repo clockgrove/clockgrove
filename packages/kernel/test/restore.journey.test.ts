@@ -72,6 +72,8 @@ async function start(): Promise<MobilityState> {
   return {
     state: createWorldState({
       ...partition.state,
+      assetBindings: [{ bindingId: "seat", subjectId: chair, assetId: "oak" }],
+      structuralRelationships: [{ id: "pair", kind: "beside", fromId: chair, toId: box }],
       structure: [
         { id: post, part: "post", restsOn: [], joinedTo: [], bears: 5000 },
         { id: floor, part: "floor", restsOn: [post], joinedTo: [], bears: 0 },
@@ -111,6 +113,12 @@ it("returns the cracked chair to its box without undoing a mend, or sets it down
   const loss = decodeCanonicalNode(encodeCanonicalNode(broken.effects.losses![0]!)) as BreakLoss;
   const mended = act(act(broken, post, "mark"), post, "mend", id("chair.piece-1"));
   const restored = restore(mended, chair, loss);
+  expect(restored.state.assetBindings).toEqual([
+    { bindingId: "seat", subjectId: chair, assetId: "oak" },
+  ]);
+  expect(restored.state.structuralRelationships).toEqual([
+    { id: "pair", kind: "beside", fromId: chair, toId: box },
+  ]);
   expect(restored.effect.removed).toEqual(["chair.heap", "chair.piece-2"]);
   expect(findEntity(restored.state.entities, chair)).toEqual(
     findEntity(cracked.state.entities, chair),
@@ -143,6 +151,7 @@ it("stands the fallen floor at its old site only on a present post with enough c
   expect(stand(broken)).toMatchObject({
     ok: false,
     code: "missing-support",
+    supports: [post],
     reason: "A standing support is missing. Put it back first.",
   });
   const supported = restore(broken, post, broken.effects.losses![0]!);
@@ -150,7 +159,11 @@ it("stands the fallen floor at its old site only on a present post with enough c
     ...supported.state,
     structure: supported.state.structure!.map((p) => (p.id === post ? { ...p, bears: 4999 } : p)),
   });
-  expect(stand({ ...supported, state: weaker })).toMatchObject({ ok: false, code: "overloaded" });
+  expect(stand({ ...supported, state: weaker })).toMatchObject({
+    ok: false,
+    code: "overloaded",
+    supports: [post],
+  });
   const back = restore(supported, floor);
   expect(back.effect.thing.pose).toEqual(mover(floor, [8n, 0n]).pose);
   expect(back.effect.thing.damage).toEqual({ cause: "return" });
