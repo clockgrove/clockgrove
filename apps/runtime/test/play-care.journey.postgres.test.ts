@@ -8,8 +8,8 @@ import { guestWorlds } from "./guest-shared-world.js";
 
 it("cares for two players without models", async ({ onTestFinished }) => {
   const axe = "beacon.axe-01",
-    food = "beacon.larder",
-    water = "beacon.cistern";
+    food = "beacon.hammer",
+    water = axe;
   const { call, world } = await (await guestWorlds(onTestFinished))("care", true, undefined, {
     modelsOff: true,
     time: "play",
@@ -24,18 +24,12 @@ it("cares for two players without models", async ({ onTestFinished }) => {
         criticalHealth: 2000,
       },
     },
-    policy: (policy) => ({
+    stacks: { hammer: ["food", 3], "axe-01": ["water", 3] },
+    policy: {
       playerNeeds: { clothing: [axe] },
       game: { harm: true },
       carrying: true,
-      mobility: {
-        ...policy.mobility!,
-        archetypes: [
-          ...policy.mobility!.archetypes,
-          ...[food, water].map((id) => ({ id: id + "-kind", mobility: "world" })),
-        ],
-      },
-    }),
+    },
   });
   const program = new Client({ name: "messages", version: "1.0.0" });
   onTestFinished(() => program.close());
@@ -84,7 +78,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   expect(worn.may.act).toContainEqual({ kind: "remove", objectId: axe });
   expect((await act({ kind: "remove", objectId: axe })).look.condition.worn).toEqual([]);
   await take(food);
-  await take(water);
+
   const hungry = await act("rest for 3 minutes");
   expect(hungry.look.condition).toMatchObject({
     hungry: true,
@@ -106,7 +100,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
       { kind: "fatal" },
     ]),
   );
-  expect((await act("eat Larder")).look.condition.hunger).toBe(0);
+  expect((await act("eat Hammer")).look.condition.hunger).toBe(0);
   expect((await act({ kind: "drink", objectId: water })).look.condition.thirst).toBe(0);
   const ben = (await call("play_join", { name: "Ben", allowSkip: true })).value;
   expect(ben.may.act).toEqual(
