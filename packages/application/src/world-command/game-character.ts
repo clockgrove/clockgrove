@@ -23,56 +23,63 @@ export class CharactersPrepared extends Error {
   }
 }
 
-export function characterChoices(
+export interface CharacterChoice {
+  readonly seat: Seat;
+  readonly gameId: string;
+  readonly phase: string;
+  readonly index: number;
+  readonly state: string;
+  readonly options: Record<string, string>;
+}
+
+function choiceKey({ gameId, phase, seat, index }: CharacterChoice) {
+  return JSON.stringify({ gameId, phase, actorId: seat.actorId, index });
+}
+
+async function ask(model: CharacterModel, commandId: string, key: string, choice: CharacterChoice) {
+  const { seat, state, options } = choice;
+  const { alias, maxCostMicrousd } = seat.model!;
+  const decider = model(seat.actorId, commandId, alias, maxCostMicrousd);
+  const result = await decider?.pick({
+    callId: JSON.stringify([commandId, key]),
+    alias,
+    state,
+    options,
+    instructions: "Choose your action as the named game character.",
+  });
+  return result?.status === "completed" && Object.hasOwn(options, result.label)
+    ? result.label
+    : undefined;
+}
+
+// Pause at the first model choice. The pending receipt owns one dispatch, so resume
+// the snapshot outside the lock and build each later menu from the selected act.
+// On settlement run the same turns synchronously from the recorded answers.
+export function characterChoices<T>(
+  turns: Generator<CharacterChoice, T, string | undefined>,
   commandId: string,
   revision: string,
   model?: CharacterModel,
   answers?: CharacterAnswers,
-) {
-  const pending = new Map<string, () => Promise<string | undefined>>();
-  return {
-    chooseCharacter(
-      seat: Seat,
-      gameId: string,
-      phase: string,
-      state: string,
-      options: Record<string, string>,
-    ) {
-      const policy = seat.model;
-      const { actorId } = seat;
-      const key = JSON.stringify({ gameId, phase, actorId });
-      if (!policy || !Object.keys(options).length) return undefined;
-      if (answers)
-        return answers.revision === revision
-          ? answers.gameCharacters.find((one) => one.key === key)?.action
-          : undefined;
-      if (!model) return undefined;
-      pending.set(key, async () => {
-        const { alias, maxCostMicrousd } = policy;
-        const decider = model(actorId, commandId, alias, maxCostMicrousd);
-        const result = await decider?.pick({
-          callId: JSON.stringify([commandId, key]),
-          alias,
-          state,
-          options,
-          instructions: "Choose your action as the named game character.",
-        });
-        return result?.status === "completed" && Object.hasOwn(options, result.label)
-          ? result.label
-          : undefined;
-      });
-      return undefined;
-    },
-    prepare() {
-      if (!pending.size) return;
-      throw new CharactersPrepared({ revision, keys: [...pending.keys()] }, async () => {
-        const gameCharacters = [];
-        for (const [key, ask] of pending) {
-          const action = await ask().catch(() => undefined);
-          gameCharacters.push({ key, ...(action && { action }) });
-        }
-        return { revision, gameCharacters };
-      });
-    },
-  };
+): T {
+  let step = turns.next();
+  if (!step.done && model && !answers) {
+    throw new CharactersPrepared({ revision, keys: [choiceKey(step.value)] }, async () => {
+      const gameCharacters = [];
+      while (!step.done) {
+        const key = choiceKey(step.value);
+        const action = await ask(model, commandId, key, step.value).catch(() => undefined);
+        gameCharacters.push({ key, ...(action && { action }) });
+        step = turns.next(action);
+      }
+      return { revision, gameCharacters };
+    });
+  }
+  const saved = new Map(
+    answers?.revision === revision
+      ? answers.gameCharacters.map(({ key, action }) => [key, action] as const)
+      : [],
+  );
+  while (!step.done) step = turns.next(saved.get(choiceKey(step.value)));
+  return step.value;
 }

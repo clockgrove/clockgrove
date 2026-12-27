@@ -17,7 +17,7 @@ import type { VisitorAct } from "../visitor/act.js";
 import { visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
-import { type CharacterModel, characterChoices } from "./game-character.js";
+import { type CharacterChoice, type CharacterModel, characterChoices } from "./game-character.js";
 import type { GameResponse } from "./games.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
@@ -68,7 +68,6 @@ function choicesFor(
   game: GameDeclaration,
   open: OpenGame,
   seat: Seat,
-  used: Set<string>,
 ) {
   const after = step.after!;
   const { state } = after;
@@ -220,11 +219,7 @@ function choicesFor(
   for (const { move, kind, says } of candidates) {
     // Stable across revalidation even if an earlier resident changed the other options.
     const label = "act_" + sha256Hex(canonicalBytes(move)).slice(0, 32);
-    if (
-      checked.has(label) ||
-      (used.has(label) && !(phase.rule === "ordered" && "count" in phase.end))
-    )
-      continue;
+    if (checked.has(label)) continue;
     checked.add(label);
     let admitted;
     try {
@@ -271,13 +266,22 @@ export function playResidents(
   settle: (step: WorldCommandAppend, response: GameResponse) => WorldCommandAppend,
   model: CharacterModel | undefined,
 ) {
-  const { request, locked, installed } = acting;
-  const choices = characterChoices(
+  const { request, locked } = acting;
+  return characterChoices(
+    residentTurns(acting, step, settle),
     request.command.commandId,
     String(locked.revision),
     model,
     locked.characterAnswers,
   );
+}
+
+function* residentTurns(
+  acting: Acting,
+  step: WorldCommandAppend,
+  settle: (step: WorldCommandAppend, response: GameResponse) => WorldCommandAppend,
+): Generator<CharacterChoice, WorldCommandAppend, string | undefined> {
+  const { installed } = acting;
   let current = step;
   for (const start of step.after?.state.games?.open ?? []) {
     const game = installed.policy.games?.find((g) => g.id === start.game);
@@ -301,20 +305,26 @@ export function playResidents(
         );
         if (!seat) break;
         remaining.delete(seat);
-        const used = new Set<string>();
         // Bound chains even for free phases whose acts can create new operands.
         for (let n = 0; n < MAX_GAME_CONDITIONS; n++) {
           const now = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!now || gamePhase(game, now) !== phase) break;
-          const menu = choicesFor(acting, current, game, now, seat, used);
+          const menu = choicesFor(acting, current, game, now, seat);
           if (!menu?.fallback) break;
           const picked =
-            !used.size &&
-            choices.chooseCharacter(seat, now.gameId, phase.id, menu.context, menu.options);
+            seat.model && Object.keys(menu.options).length
+              ? yield {
+                  seat,
+                  gameId: now.gameId,
+                  phase: phase.id,
+                  index: n,
+                  state: menu.context,
+                  options: menu.options,
+                }
+              : undefined;
           const label = picked && Object.hasOwn(menu.options, picked) ? picked : menu.fallback;
           const { move, kind } = menu.legal.get(label)!;
           const done = menu.attempt(move);
-          used.add(label);
           current = settle(
             withActs(acting, current, [done], {
               after: done.after!,
@@ -345,6 +355,5 @@ export function playResidents(
       }
     }
   }
-  choices.prepare();
   return current;
 }

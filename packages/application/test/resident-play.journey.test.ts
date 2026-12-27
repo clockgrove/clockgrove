@@ -27,6 +27,7 @@ const base = {
 const start = { action: { kind: "game-start", game: "contest" } };
 it("offers only legal lays from the resident's hand in a together turn and replays the selected lay", async () => {
   const prompts: string[] = [];
+  const cards = ["ruby", "jade", "pearl", "amber", "opal", "onyx"];
   const world = await living(
     (policy) => ({
       ...policy,
@@ -37,7 +38,7 @@ it("offers only legal lays from the resident's hand in a together turn and repla
           deal: 2,
           outside: "count",
           game: "contest",
-          pieces: ["ruby", "jade", "pearl", "amber"].map((id) => ({ id, name: id })),
+          pieces: cards.map((id) => ({ id, name: id })),
           piles: [
             { id: "board", face: "up" },
             { id: "blocked", face: "down" },
@@ -51,8 +52,8 @@ it("offers only legal lays from the resident's hand in a together turn and repla
             { id: "locked", act: "lay", pile: "blocked", when: { is: "elapsed", ms: 500000 } },
           ],
           turns: {
-            acts: ["lay"],
-            pieces: ["ruby", "jade", "pearl", "amber"],
+            acts: ["draw-card", "lay"],
+            pieces: cards,
             leaveOnExit: false,
             characters: [{ actorId, model: { alias: "choose", maxCostMicrousd: 1 } }],
             phases: [
@@ -61,7 +62,7 @@ it("offers only legal lays from the resident's hand in a together turn and repla
                 rule: "together",
                 waitFor: "everyone",
                 lengthMs: 600000,
-                end: { count: 1 },
+                end: { count: 3 },
                 advance: false,
               },
             ],
@@ -78,9 +79,12 @@ it("offers only legal lays from the resident's hand in a together turn and repla
     () => ({
       async pick(input) {
         prompts.push(JSON.stringify(input));
-        const label = Object.keys(input.options).filter((key) =>
-          input.options[key]?.startsWith("Lay "),
-        )[1]!;
+        const label =
+          prompts.length <= 2
+            ? Object.keys(input.options).find((key) => input.options[key] === "Draw from draw")!
+            : Object.keys(input.options).filter((key) =>
+                input.options[key]?.startsWith("Lay "),
+              )[1]!;
         return {
           status: "completed",
           label,
@@ -98,10 +102,16 @@ it("offers only legal lays from the resident's hand in a together turn and repla
   const [other, mine] = deck.hands;
   expect(mine?.personaId).toBe(actorId);
   await world.act("ada", "visitor.commons", { action: { kind: "game-pass", gameId } });
-  expect(prompts).toHaveLength(1);
-  for (const piece of other!.pieces) expect(prompts[0]).not.toContain(piece);
+  expect(prompts).toHaveLength(3);
+  expect(new Set(prompts.map((prompt) => JSON.parse(prompt).callId)).size).toBe(3);
+  expect(world.state().privateHoldings![0]!.pile).toEqual([]);
+  for (const piece of deck.pile) {
+    expect(prompts[0]).not.toContain(piece);
+    expect(prompts[2]).toContain(piece);
+  }
+  for (const piece of other!.pieces) expect(prompts.join()).not.toContain(piece);
   for (const piece of mine!.pieces) expect(prompts[0]).toContain(piece);
-  expect(prompts[0]).not.toContain("on blocked");
+  expect(prompts.join()).not.toContain("on blocked");
   expect(world.state().privateHoldings![0]!.table).toMatchObject([
     { piece: mine!.pieces[1], pile: "board" },
   ]);
@@ -169,4 +179,35 @@ it("settles the resident leader's sealed order through the player handler", asyn
   );
   await world.alarm(clock, 2n);
   expect(world.thing("beacon.hammer")?.heldBy).toMatchObject({ personaId: actorId });
+});
+
+it("keeps resident points off the passing player's receipt", async () => {
+  const world = await living((policy) => ({
+    ...policy,
+    games: [
+      {
+        ...base,
+        score: {
+          name: "Points",
+          points: [
+            { id: "hammer", worth: 3, when: { is: "player-holds", thing: "beacon.hammer" } },
+          ],
+        },
+        turns: {
+          acts: ["take"],
+          pieces: ["beacon.hammer"],
+          leaveOnExit: false,
+          characters: [{ actorId }],
+          phases: [{ id: "take", rule: "ordered", end: { count: 1 } }],
+        },
+      },
+    ],
+  }));
+  await world.join("ada");
+  await world.act("ada", "visitor.commons", start);
+  const receipt = await world.act("ada", "visitor.commons", {
+    action: { kind: "game-pass", gameId },
+  });
+  expect(world.state().games!.open[0]!.players.map((p) => p.score)).toEqual([0, 3]);
+  expect(receipt.append.stableResult).not.toHaveProperty("scoreChanges");
 });

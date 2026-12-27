@@ -88,9 +88,9 @@ plays from the character's hand and table moves. The game supplies the current
 game and round for lays, draws and sealed submissions. Declare particular bids
 or order lists this way. The player rules judge each candidate.
 
-A configured model picks a legal option using the seat's view. Optional
-`model.options` restricts the kinds offered. With no usable answer, or for the
-rest of the turn, `fallback` names one preferred kind or a list in order.
+A model chooses each act from the seat's current view.
+`model.options` restricts the kinds offered. With no usable answer,
+`fallback` names one preferred kind or a list in order.
 Otherwise the first legal move wins. Passing is last. Agreement requires
 `game-agree` in `acts`. The journal keeps the chosen acts for replay.
 Play ends in abandonment if only characters remain above the minimum.

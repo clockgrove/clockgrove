@@ -264,11 +264,11 @@ export function withGames(
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
   let earned = 0;
   const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
-  const actor =
-    response?.actor ??
-    (principalId && worldMembershipId && personaId
+  const sender =
+    principalId && worldMembershipId && personaId
       ? personOf({ principalId, worldMembershipId, personaId })
-      : undefined);
+      : undefined;
+  const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
   const settled = settleGames(
@@ -403,8 +403,8 @@ export function withGames(
   const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   const scoreChanges = settled.facts.flatMap((fact) => {
-    if (!actor) return [];
-    if (fact.action === "game-points" && fact.credit && samePerson(fact, actor))
+    if (!sender) return [];
+    if (fact.action === "game-points" && fact.credit && samePerson(fact, sender))
       return [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }];
     return [];
   });
