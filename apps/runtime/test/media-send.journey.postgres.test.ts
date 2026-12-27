@@ -381,8 +381,10 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(over2).toMatchObject({ status: 413, body: tooLarge });
       const held = await guestApp.tool("shared_bring", { ...game, item: own });
       expect(held.value.outcome).toMatchObject({ thingId: expect.any(String) });
-      const look = (await guestApp.tool("shared_look",game)).value;
-      expect(look.inventory).toEqual([expect.objectContaining({ name: "Print" })]);
+      const look = held.value.look as Body;
+      const print = (held.value.outcome as Body).thingId;
+      expect(look.inventory).toEqual([print]);
+      expect(look.things).toContainEqual(expect.objectContaining({id:print,name:"Print"}));
       const erase = { ...ownScope, item: own };
       expect((await media(member, "erase", erase)).status).toBe(403);
       expect(await media(live.owner.credential, "erase", erase)).toEqual({
@@ -404,5 +406,6 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(logs.filter((line) => forms.some((form) => line.includes(form)))).toEqual([]);
     },
     { testOwner },
+    {archetypes:[],acceptsGifts:[],bindings:[]},
   );
 }, 240_000);
