@@ -429,8 +429,7 @@ export async function runLocalWorld(
     if (options.storage === "saved")
       save = await openLocalSave(pack, artifact.contentHash, options);
     // A departure is delivered to the other place by the world-reactions consumer.
-    const reactions =
-      showcase ||
+    const divided =
       placesPolicyOf(
         birth.resources.filter(({ kind }) => kind === "policies"),
         decodeResource,
@@ -441,6 +440,7 @@ export async function runLocalWorld(
     if (firstSpace === undefined) throw new Error("the pack declares no space");
     const scenario =
       options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
+    const consumeEffects = scenario?.externalEffects !== "held";
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const issuers: TrustedIssuerSetting[] = [
@@ -803,37 +803,32 @@ export async function runLocalWorld(
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
                 ...(showcase && { COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE }),
-                ...(reactions
-                  ? {
-                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
-                      WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
-                    }
-                  : {}),
+                ...((showcase || divided) && {
+                  WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                  WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
+                }),
                 EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
                 EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
               },
-              queueConsumers:
-                scenario?.externalEffects === "held"
-                  ? {}
-                  : {
-                      ...(showcase && { [INDEXING_QUEUE]: { maxBatchTimeout: 0 } }),
-                      ...(reactions
-                        ? {
-                            [REACTIONS_QUEUE]: {
-                              maxBatchTimeout: 0,
-                              // Match the native owner's reaction retry ceiling.
-                              maxRetries: 30,
-                              deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
-                            },
-                            [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
-                          }
-                        : {}),
-                      [EXTERNAL_EFFECTS_QUEUE]: {
-                        maxBatchTimeout: 0,
-                        maxRetries: EXTERNAL_EFFECTS_RETRIES,
-                        deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
-                      },
-                    },
+              queueConsumers: {
+                ...((divided || (showcase && consumeEffects)) && {
+                  [REACTIONS_QUEUE]: {
+                    maxBatchTimeout: 0,
+                    // Match the native owner's reaction retry ceiling.
+                    maxRetries: 30,
+                    deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
+                  },
+                  [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                }),
+                ...(consumeEffects && {
+                  ...(showcase && { [INDEXING_QUEUE]: { maxBatchTimeout: 0 } }),
+                  [EXTERNAL_EFFECTS_QUEUE]: {
+                    maxBatchTimeout: 0,
+                    maxRetries: EXTERNAL_EFFECTS_RETRIES,
+                    deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+                  },
+                }),
+              },
               bindings: {
                 ...bindings,
                 LOCAL_TOWN_WORLD_ID: scope.worldId,

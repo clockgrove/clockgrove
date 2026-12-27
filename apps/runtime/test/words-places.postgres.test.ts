@@ -1,6 +1,6 @@
 // test-tier: 1
-// test-seconds: 10
-// test-claim: A guest's words obey exit restrictions and give repeatable passage to another place.
+// test-seconds: 14
+// test-claim: A guest's words obey exit restrictions and give repeatable passage with a follower.
 // test-reason: Exercises the Worker, guest tools, referee choice and both PostgreSQL place owners.
 
 import { expect, it } from "vitest";
@@ -23,7 +23,14 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
     },
   });
   const { call } = world;
-  const { token } = (await call("shared_join")).value;
+  const { token, personaId } = (await call("shared_join")).value;
+  const friend = (await call("shared_join")).value;
+  expect(friend.look.people).toContainEqual(expect.objectContaining({ id: personaId }));
+  const follow = await call("shared_stand", {
+    token: friend.token,
+    instruction: { kind: "follow", personaId },
+  });
+  expect(follow.value.outcome.status).toBe("committed");
   const attempt = async (text: string, key: string) =>
     (await call("shared_attempt", { token, text, key })).value;
   expect((await attempt(enter, "store")).outcome).toMatchObject({
@@ -54,7 +61,9 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
         .map(({ type }) => type),
     )
     .toEqual(["place.departed", "place.arrived"]);
-  expect((await call("shared_look", { token: again.token })).value.place).toMatchObject({
+  const destination = (await call("shared_look", { token: again.token })).value;
+  expect(destination.people).toContainEqual(expect.objectContaining({ id: friend.personaId }));
+  expect(destination.place).toMatchObject({
     id: "beacon.tower",
     name: "Lantern room",
   });
