@@ -415,7 +415,12 @@ export function withGames(
     ...(clockPolicy && { clockPolicy }),
     stableResult: {
       ...result,
-      ...(scoreChanges.length && { scoreChanges }),
+      ...(scoreChanges.length && {
+        scoreChanges: [
+          ...(Array.isArray(result.scoreChanges) ? result.scoreChanges : []),
+          ...scoreChanges,
+        ],
+      }),
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       stateHash: next.stateHash,

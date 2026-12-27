@@ -31,7 +31,9 @@ export function recordFact(
   {
     perceive = false,
     ...record
-  }: Pick<ControlRecord, "holding" | "randomState"> & { readonly perceive?: boolean } = {},
+  }: Pick<ControlRecord, "holding" | "randomState" | "receipt"> & {
+    readonly perceive?: boolean;
+  } = {},
 ): WorldCommandAppend {
   // The journal records a commons refusal as a policy denial; the caller gets its own code.
   if (!decision.ok) return { ...refused(decision), visitorDenial: "policy-denied" };

@@ -146,7 +146,10 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
           (!point.ending &&
             stays.some(
               (one) =>
-                one.gameId === point.gameId && one.points === point.points && earnedBy(act, one),
+                one.gameId === point.gameId &&
+                !!one.hint === !!point.hint &&
+                one.points === point.points &&
+                earnedBy(act, one),
             ))
         )
           return [];

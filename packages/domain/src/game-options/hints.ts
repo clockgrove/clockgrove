@@ -1,5 +1,6 @@
 // game-order: after lifecycle
-import { type GameOption, MAX_GAME_POINTS } from "../game-option.js";
+import { type GameOption, MAX_GAME_POINTS, MAX_GAME_WORTH, personOf } from "../game-option.js";
+import type { GameDeclaration, GamePlayer } from "../games.js";
 
 /** Help a player may ask for, from least to most told. */
 // package-export
@@ -15,19 +16,82 @@ export interface GameHint extends Readonly<Record<GameHintLevel, string>> {
 
 declare module "../games.js" {
   interface GameDeclaration {
+    readonly hintCosts?: Partial<Readonly<Record<GameHintLevel, number>>>;
+    readonly allowNegativeHintScore?: boolean;
     /** In the order they help. */
     readonly hints?: readonly GameHint[];
     readonly hintFallback?: string;
     readonly noHints?: string;
   }
 }
+declare module "../game-option.js" {
+  interface GameOptionActs {
+    hint: { readonly kind: "game-hint"; readonly gameId: string; readonly quote: string };
+  }
+}
+
+export function currentHint(game: GameDeclaration, player: GamePlayer, level: GameHintLevel) {
+  const index =
+    game.hints?.findIndex(({ point }) => point === undefined || !player.awarded.includes(point)) ??
+    -1;
+  const hint = game.hints?.[index];
+  if (!hint) return;
+  const points = `hint ${index + 1} ${level}`;
+  const price = game.hintCosts?.[level] ?? 0;
+  const cost = player.paidHints?.includes(points)
+    ? 0
+    : game.allowNegativeHintScore
+      ? price
+      : Math.min(price, Math.max(0, player.score));
+  return { text: hint[level], points, cost, quote: `${points} for ${cost}` };
+}
+
 const CODE = "INVALID_POLICY";
 export const option: GameOption = {
-  keys: ["hints", "hintFallback", "noHints"],
+  acts: [
+    {
+      kind: "game-hint",
+      fields: ["gameId", "quote"],
+      decide(game, open, member, action) {
+        if (action.kind === "game-hint") {
+          for (const level of GAME_HINT_LEVELS) {
+            const offer = currentHint(game, member, level);
+            if (offer?.cost && offer.quote === action.quote)
+              return {
+                ok: true,
+                fact: {
+                  action: "game-points",
+                  ...personOf(member),
+                  gameId: open.gameId,
+                  points: offer.points,
+                  worth: -offer.cost,
+                  hint: game.allowNegativeHintScore ? "negative" : "floor",
+                },
+              };
+          }
+        }
+        return { ok: false, code: "not-allowed", reason: "Ask for a current hint price." };
+      },
+    },
+  ],
+  keys: ["hintCosts", "allowNegativeHintScore", "hints", "hintFallback", "noHints"],
   reader:
-    ({ record, fail, told, each }) =>
+    ({ record, fail, told, each, whole }) =>
     ({ raw, at }, { score }) => {
+      const costs: Partial<Record<GameHintLevel, number>> = {};
+      if (raw.hintCosts !== undefined) {
+        const path = at + ".hintCosts";
+        const values = record(raw.hintCosts, path, [], [...GAME_HINT_LEVELS]);
+        for (const level of GAME_HINT_LEVELS)
+          if (values[level] !== undefined)
+            costs[level] = whole(values[level], path + "." + level, 0, MAX_GAME_WORTH);
+      }
+      const negative = raw.allowNegativeHintScore;
+      if (negative !== undefined && typeof negative !== "boolean")
+        fail(CODE, at + ".allowNegativeHintScore", "expected a boolean");
       const replies = {
+        ...(raw.hintCosts !== undefined && { hintCosts: costs }),
+        ...(typeof negative === "boolean" && { allowNegativeHintScore: negative }),
         ...(raw.hintFallback !== undefined && {
           hintFallback: told(raw.hintFallback, at + ".hintFallback"),
         }),

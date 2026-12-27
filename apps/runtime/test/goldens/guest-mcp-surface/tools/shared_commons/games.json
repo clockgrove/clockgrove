@@ -8,6 +8,7 @@
     "game-give-up",
     "game-agree",
     "game-pass",
+    "game-hint",
     "game-orders",
     "game-choose",
     "game-withdraw"
@@ -22,6 +23,10 @@
       "minLength": 1
     },
     "personaId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "quote": {
       "type": "string",
       "minLength": 1
     },
