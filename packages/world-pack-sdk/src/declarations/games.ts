@@ -51,13 +51,14 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
               );
           }
           if (
-            when.kind === "put" &&
-            (when.objectId === when.containerId ||
-              !policy.mobility?.archetypes.some((a) => a.container))
+            when.kind === "moved" &&
+            !policy.spaces.some((space) => space.exits.some((exit) => exit.to === when.spaceId))
           )
-            fail("INVALID_POLICY", `${at}.containerId`, "expected a separate container");
-          if ((when.kind === "pickup" || when.kind === "drop") && !policy.mobility)
-            fail("INVALID_POLICY", at, "expected visitor mobility");
+            fail(
+              "INVALID_POLICY",
+              `${at}.spaceId`,
+              "expected a visitor exit leading to this space",
+            );
         });
       });
       if (!policy.games?.some(({ starts }) => starts)) return;

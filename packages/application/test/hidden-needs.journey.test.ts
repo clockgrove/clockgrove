@@ -123,6 +123,8 @@ it("rejects unknown needs at the pack boundary", async () => {
     ["absent", acts[0], "piece"],
     ["key", { kind: "moved", spaceId: "absent" }, "when.spaceId"],
     ["key", { kind: "put", objectId, containerId: "absent" }, "when.containerId"],
+    ["key", { kind: "put", objectId, containerId: targetId }, "when.containerId"],
+    ["key", { kind: "pickup", objectId: targetId }, "when.objectId"],
     ["key", { kind: "skill", test: "absent", result: "poor" }, "when.test"],
     ["key", { kind: "sensed", sense: "absent" }, "when.sense"],
     ["key", { kind: "use", use: "open", targetId }, "when.use"],
