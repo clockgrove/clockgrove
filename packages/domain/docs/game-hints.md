@@ -8,11 +8,20 @@ may name one of the score's points ([the pack's fields](../../world-pack-sdk/doc
 point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The latter uses
 the game's optional `noHints` sentence.
 
+Before offering words or a price for a point, the engine checks its condition against
+the player's own view, possessions, discoveries and visited places. It checks every
+branch, including sound sources and the acts behind skill tests. An earlier point
+must have been earned. A missing prerequisite or a private condition the view cannot
+establish gives the free `hintFallback`. The engine keeps the point first in line
+and checks again at payment. Hints without a point need only the usual name screen.
+
 With `walkthroughHints` the engine looks for the fewest acts to a win from the
 player's current position, possessions, score and elapsed time. It explores exits in
 map order before handling things, settling the game's points and endings after each
 imagined act. A nudge suggests a kind of action, a pointer draws attention to a
 visible choice, and the answer gives the act. An exit is named by its local label alone.
+If the first act needs an exit the player cannot see or remember, or names that
+do not distinguish its operands, the player gets the free fallback.
 Each level counts as one hint position throughout the game.
 
 Search covers walking, taking and dropping things, containers, tools, light,
