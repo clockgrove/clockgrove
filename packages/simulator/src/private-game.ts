@@ -105,6 +105,7 @@ import {
   visitorItem,
   visitorItemById,
   visitorItemsOf,
+  visitorSpace,
   visitorRefereeChoices,
   visitorRefereeDiscoveryChoices,
   wayHelpDenial,
@@ -3741,14 +3742,15 @@ export function createPrivateGameWorld(
         lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
       );
       // The separate private-game format names every visible destination.
-      const room = policy.spaces.find(({ id }) => id === spaceId)!;
+      if (!dark && !look.exits.length) return { ...look, entities };
+      const room = visitorSpace(policy, spaceId)!;
       const exits = room.exits
         .filter(
           (exit) =>
             !dark || exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
         )
         .map(({ name, to }) => {
-          const destination = policy.spaces.find(({ id }) => id === to)!;
+          const destination = visitorSpace(policy, to)!;
           const { proper, article } = nameReading(destination);
           return {
             name,
