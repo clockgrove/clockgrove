@@ -133,9 +133,9 @@ it.each(["tell", "warn", "quiet", "unknown", "continued"])(
           advanceDueWork(
             {
               ...partition,
-              through: 1_200_000n,
+              through: 100_000n,
               budget: { maxInputs: 1, maxEvents: 256 },
-              maxCommands: 8,
+              maxCommands: 3,
             },
             {
               journal: new PostgreSqlWorldCommandJournal(client),

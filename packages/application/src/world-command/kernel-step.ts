@@ -223,7 +223,9 @@ export function runKernel(
   if (open !== undefined && (visit || open.commandId !== command.commandId)) {
     throw new WorldContinuationPendingError(command.commandId, open.commandId);
   }
-  if (open === undefined && isContinuationCommand(command)) {
+  // Resident acts share the completed chunk’s command ID for journal numbering.
+  // Only the incoming command resumes the locked continuation.
+  if (resident === undefined && open === undefined && isContinuationCommand(command)) {
     throw new WorldContinuationPendingError(command.commandId, undefined);
   }
   // The rule's receipt identifies the firing independently of when it reaches this partition.
