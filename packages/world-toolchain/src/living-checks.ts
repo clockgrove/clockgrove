@@ -65,6 +65,7 @@ async function check(
   const role = eligible?.find((candidate) => !guests || GUEST_PLAYER_ROLES.includes(candidate));
   const roles = guests ? GUEST_PLAYER_ROLES : [...new Set(["world-member", role!])];
   const audience = { guests, roles, ...(eligible && { eligible }) };
+  const replayAudience = eligible ? audience : {};
   const residents = game.turns?.characters ?? [];
   const minimum = Math.max(1, game.players.min - residents.length);
   const players = Math.min(
@@ -100,7 +101,7 @@ async function check(
         `Step ${problem.index} (${problem.kind}): ${problem.difference}`,
         { index: problem.index - 1 },
       );
-    const result = { ...audience, ending: ending?.ending ?? null, steps: acts.length };
+    const result = { ...replayAudience, ending: ending?.ending ?? null, steps: acts.length };
     return ending?.players.some((p) => p.result === "win")
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
@@ -219,7 +220,7 @@ async function check(
       position = next.position;
     }
     const result = {
-      ...audience,
+      ...replayAudience,
       ending: ending(position)?.ending ?? null,
       elapsedMs: elapsed(position),
       steps: replay.length,

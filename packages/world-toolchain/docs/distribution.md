@@ -142,8 +142,9 @@ Saved steps and routes containing guest-only acts run through the local guest to
 These tools handle turns, roles and event starts at runtime. They can only play as guests.
 A saved town win has `town: true` on the first step and replays through `play_join` in a fresh
 town. Private wins replay through `play_start`.
-They report the ending and step count. A refused act fails a handwritten route. A saved
-route can include expected refusals.
+Walkthroughs report the ending and step count. For games with a role list they also report
+`guests`, `roles` and `eligible` on the result. A refused act fails a handwritten route.
+A saved route can include expected refusals.
 
 Save the winning steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
