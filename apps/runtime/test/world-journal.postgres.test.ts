@@ -168,17 +168,25 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
       expect(first.events.map((e) => e.eventId)).not.toContain(effect);
       expect(first.cursor).toHaveLength(2);
       const next = { ...full, cursor: first.cursor };
-      const second = (await http(next)).body as JournalPage;
-      expect(second.events.length).toBeGreaterThan(0);
-      expect(second.events.length).toBeLessThanOrEqual(100);
-      const townIds = [...first.events, ...second.events]
-        .filter((e) => e.spaceId === scope.spaceId)
-        .map((e) => e.eventId);
+      const all = [...first.events];
+      for (let page = first; page.cursor; ) {
+        const response = await http({ ...full, cursor: page.cursor });
+        expect(response.status).toBe(200);
+        page = response.body as JournalPage;
+        expect(page.events.length).toBeGreaterThan(0);
+        expect(page.events.length).toBeLessThanOrEqual(100);
+        all.push(...page.events);
+        expect(all.length).toBeLessThanOrEqual(Number(first.journalHead));
+      }
+      expect(
+        all.filter((e) => e.eventId === cause || e.eventId === effect).map((e) => e.eventId),
+      ).toEqual([cause, effect]);
+      const townIds = all.filter((e) => e.spaceId === scope.spaceId).map((e) => e.eventId);
       expect(townIds.length).toBeGreaterThan(100);
       expect(townIds).toEqual(
         JSON.parse(
           await sql(`SELECT json_agg(event_id ORDER BY partition_sequence)
-        FROM clockgrove.journal_events WHERE space_id='${scope.spaceId}' AND partition_sequence<=${townIds.length}`),
+        FROM clockgrove.journal_events WHERE space_id='${scope.spaceId}' AND privacy_class IN ('operator_evidence','public_scene')`),
         ),
       );
       await sql(
