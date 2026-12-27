@@ -24,12 +24,14 @@ const say = (town: NativeWorldOwner, scope: NativeWorldOwner["scope"], text: str
     text,
   });
 
-function journey(name: string, run: (town: NativeWorldOwner) => Promise<void>) {
+const shared = path.resolve(import.meta.dirname, "../../../examples/world-packs/shared-lighthouse");
+
+function journey(name: string, run: (town: NativeWorldOwner) => Promise<void>, pack = shared) {
   it(name, async () => {
     if (!isNativeWorldOwnerChild()) {
       return runNativeWorldOwnerProcess(
         "apps/runtime/test/private-world-personal-details.journey.postgres.test.ts",
-        path.resolve(import.meta.dirname, "../../../examples/world-packs/shared-lighthouse"),
+        pack,
         { testNamePattern: name },
       );
     }
@@ -114,6 +116,10 @@ journey("confirms a detail once among invited players", async (town) => {
   expect(await receipt()).toBe("");
   expect((await send(answer.confirmation)).status).toBe(200);
   expect(await receipt()).toBe("committed");
+});
+
+journey("refuses passwords and government IDs even among friends", async (town) => {
+  const { scope } = await startPrivateWorld(town, true);
   expect(await say(town, scope, "forbidden-example")).toMatchObject({
     status: 422,
     body: { outcome: "refused", kinds: ["password", "government_id"] },
@@ -139,3 +145,16 @@ journey("keeps strangers from receiving personal details", async (town) => {
     expect(answer.body).not.toHaveProperty("confirmation");
   }
 });
+
+journey(
+  "keeps a town open even without shared guests",
+  async (town) => {
+    const answer = await say(town, town.scope, phone);
+    expect(answer).toMatchObject({
+      status: 422,
+      body: { outcome: "refused", kinds: ["phone_number"] },
+    });
+    expect(answer.body).not.toHaveProperty("confirmation");
+  },
+  "fixture+visitors",
+);

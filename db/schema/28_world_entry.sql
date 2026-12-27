@@ -275,10 +275,10 @@ GRANT EXECUTE ON FUNCTION clockgrove.invite_to_world(text,text,text,text) TO clo
 -- A caller outside the world learns nothing about its entry or even whether it exists.
 CREATE FUNCTION clockgrove.invited_players(t text, w text, tl text, s text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT EXISTS (
+  SELECT clockgrove.has_runtime_context(t) AND EXISTS (
     SELECT FROM clockgrove_birth.kept_worlds k
     JOIN clockgrove.world_memberships m USING (tenant_id, world_id)
-    WHERE clockgrove.has_runtime_context(t) AND (k.tenant_id, k.world_id) = (t, w)
+    WHERE (k.tenant_id, k.world_id) = (t, w)
       AND k.entry IN ('invited', 'one') AND NOT k.surrendered
       AND (m.timeline_id, m.space_id, m.principal_id) = (tl, s, clockgrove.runtime_principal_id())
       AND clockgrove.membership_in_force(m))
