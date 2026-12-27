@@ -30,10 +30,16 @@ type View = Perceptions & {
 export function outcomeText(outcome?: {
   status: string;
   examined?: { text: string };
+  scoreChanges?: readonly { worth: number; says: string }[];
   reason?: string;
   text?: string;
 }) {
-  return outcome?.examined?.text ?? outcome?.reason ?? outcome?.text ?? outcome?.status;
+  const result = outcome?.examined?.text ?? outcome?.reason ?? outcome?.text ?? outcome?.status;
+  if (!outcome?.scoreChanges?.length) return result;
+  return [
+    result,
+    ...outcome.scoreChanges.map(({ worth, says }) => `${worth > 0 ? "+" : ""}${worth} ${says}`),
+  ].join("\n");
 }
 
 export function sceneText(view: View, outcome?: Parameters<typeof outcomeText>[0]) {

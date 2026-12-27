@@ -105,10 +105,14 @@ declare module "../games.js" {
       readonly points: readonly {
         readonly id: string;
         readonly worth: number;
+        readonly says?: string;
         readonly when: GameCondition;
         /** `kept`: a player who takes back the act that brought the points still has them. */
         readonly undo?: "kept";
       }[];
+      readonly maximum?: number;
+      readonly shared?: boolean;
+      readonly ranks?: readonly { readonly score: number; readonly title: string }[];
       /** The score carries over games between the same players until one has the points, or the games are played. */
       readonly carry?: { readonly points: number } | { readonly games: number };
     };
@@ -383,15 +387,25 @@ export const option: GameOption = {
       };
       let score: GameDeclaration["score"];
       if (raw.score !== undefined) {
-        const input = record(raw.score, `${at}.score`, ["name"], ["points", "carry"]);
+        const input = record(
+          raw.score,
+          `${at}.score`,
+          ["name"],
+          ["points", "carry", "maximum", "shared", "ranks"],
+        );
         const points =
           input.points === undefined
             ? []
             : each(input.points, `${at}.score.points`, MAX_GAME_POINTS, (point, inner) => {
-                const given = record(point, inner, ["id", "worth", "when"], ["undo"]);
+                const given = record(point, inner, ["id", "worth", "when"], ["undo", "says"]);
+                const loss = typeof given.worth === "number" && given.worth < 0;
+                const worth = loss
+                  ? -whole(-Number(given.worth), `${inner}.worth`, 1, MAX_GAME_WORTH)
+                  : whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH);
                 return {
                   id: text(given.id, `${inner}.id`, CODE),
-                  worth: whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH),
+                  worth,
+                  ...(given.says !== undefined && { says: told(given.says, `${inner}.says`) }),
                   when: condition(given.when, `${inner}.when`, counted),
                   ...(given.undo !== undefined && {
                     undo: oneOf(given.undo, `${inner}.undo`, ["kept"]),
@@ -411,7 +425,33 @@ export const option: GameOption = {
           const most = whole(record(input.carry, to, [until])[until], `${to}.${until}`, 1);
           carry = until === "games" ? { games: most } : { points: most };
         }
-        score = { name: told(input.name, `${at}.score.name`), points, ...(carry && { carry }) };
+        const ranks =
+          input.ranks === undefined
+            ? undefined
+            : each(input.ranks, `${at}.score.ranks`, MAX_GAME_POINTS, (rank, path) => {
+                const row = record(rank, path, ["score", "title"]);
+                return {
+                  score: whole(row.score, `${path}.score`, 0),
+                  title: told(row.title, `${path}.title`),
+                };
+              });
+        if (ranks)
+          distinct(
+            ranks.map((rank) => String(rank.score)),
+            `${at}.score.ranks`,
+          );
+        if (input.shared !== undefined && typeof input.shared !== "boolean")
+          fail(CODE, `${at}.score.shared`, "expected a boolean");
+        score = {
+          name: told(input.name, `${at}.score.name`),
+          points,
+          ...(carry && { carry }),
+          ...(ranks && { ranks: ranks.sort((a, b) => b.score - a.score) }),
+          ...(input.maximum !== undefined && {
+            maximum: whole(input.maximum, `${at}.score.maximum`, 0),
+          }),
+          ...(typeof input.shared === "boolean" && { shared: input.shared }),
+        };
       }
 
       // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.

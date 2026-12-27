@@ -31,6 +31,7 @@ export function committedOutcome(value: Fields, events: readonly Fields[]): Fiel
         placeId: value.visitorSpaceId,
         ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
         ...said,
+        ...(value.scoreChanges !== undefined && { scoreChanges: value.scoreChanges }),
       };
 }
 

@@ -95,6 +95,23 @@ export function recordAmounts(
 /** A `visitor.commons` event as its visitor gets it: what it did names owners they may not have found. */
 export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs;
+  // The undo fact carries every player's retained points for replay. Their own receipt tells them theirs.
+  const undo = undoneFactOf((payload as { fact?: unknown }).fact);
+  if (undo) {
+    const shown = {
+      ...payload,
+      fact: {
+        ...undo,
+        kept: undo.kept.filter(
+          (point) =>
+            point.principalId === event.attribution.principalId &&
+            point.worldMembershipId === event.attribution.worldMembershipId &&
+            point.personaId === event.attribution.personaId,
+        ),
+      },
+    };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   // Only the journal needs the seller identity and the private pile ids.
   const stall = parseStallFact((payload as { fact?: unknown }).fact);
   if (stall) {
