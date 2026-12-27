@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 20
-// test-claim: Whoever finds a photo or recording opens it over /mcp, in the shared space and a private game: its words
+// test-claim: Whoever finds a photo or recording opens it over /mcp, in the shared space and a private world: its words
 //  always, its file only in the answer to their own request while it is kept, and who left it and when.
 // Issue 1931. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; the desk is a loopback stand-in.
 import { expect, it } from "vitest";
@@ -187,120 +187,117 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     });
     expect(last.carried).toBeUndefined();
 
-    // A private game answers the same: Cy brings one and leaves it, Di finds it.
-    const start = await tool("start_game", { name: "Cy" });
-    const cy = { gameId: start.gameId, token: start.token };
-    const { invitation } = await tool("invite", cy);
-    const di = { ...cy, token: (await tool("join_game", { invitation, name: "Di" })).token };
-    const act = (who: Body, action: Body, more: Body = {}) =>
-      tool("act", { ...who, action, ...more });
-    const terms = (await tool("game_media", cy)).notice;
-    const passed = await tool("game_media_send", { ...cy, agree: terms.version, ...photo });
+    // Start from the same pack in a private world with two different visitors.
+    const start = await tool("play_start", {});
+    const privateScope = { ...scope, ...start.world };
+    expect(privateScope.worldId).not.toBe(scope.worldId);
+    const cy = { token: start.token };
+    const joined = await tool("play_join", { invitation: start.invitation });
+    const di = { token: joined.token };
+    const terms = (await tool("play_media", cy)).notice;
+    const passed = await tool("play_media_send", { ...cy, agree: terms.version, ...photo });
     const mine = passed.upload.item;
-    const [print] = (await act(cy, { kind: "bring", item: mine })).inventory;
-    const view = { kind: "play", objectId: print.id };
-    expect((await act(di, view, { presents: "both" })).refusal.code).toBe("unknown-target");
+    const { thingId: print } = (await tool("shared_bring", { ...cy, item: mine })).outcome;
+    const view = (who: Body, more: Body = {}) =>
+      tool("shared_play", { ...who, target: print, ...more });
+    expect((await view(di, { presents: "both" })).outcome.code).toBe("unknown-target");
 
+    const go = async (who: Body, exit: string) => {
+      const answer = await tool("shared_go", { ...who, exit });
+      expect(answer.look.place.id).toBe(exit === "north" ? "beacon.upper" : "beacon.hall");
+    };
     // In the dark gallery it can't be made out, by whoever holds it either.
-    await act(cy, { kind: "move", exit: "north" });
-    const dark = await act(cy, view, { presents: "both" });
-    expect(dark).toMatchObject({ refusal: { code: "too-dark" } });
+    await go(cy, "north");
+    const dark = await view(cy, { presents: "both" });
+    expect(dark.outcome).toMatchObject({ status: "refused", code: "too-dark" });
     expect(JSON.stringify(dark)).not.toContain(DOOR);
-    await act(cy, { kind: "move", exit: "south" });
-    await act(cy, { kind: "drop", objectId: print.id });
+    await go(cy, "south");
+    expect(await move(cy.token, "drop", print, privateScope)).toBe(200);
 
-    const seen = await act(di, view, { presents: "both" });
+    const seen = await view(di, { presents: "both" });
     const file = "attached";
     expect(seen.media).toMatchObject({ words: WORDS, file });
     expect(last.carried).toEqual(PHOTO);
     expect(last.caching).toBe("private, no-store");
-    // Asked again after another act, as when the first answer was lost: all the words, no file.
-    await act(di, view, { key: "lost" });
-    expect((await act(di, { kind: "move", exit: "north" })).refusal).toBeUndefined();
+    // Asked again after another act, as when the first answer was lost: the event remains Di's.
+    const lost = await view(di, { key: "lost" });
+    await go(di, "north");
     for (const presents of ["text", "both"]) {
-      const again = await act(di, view, { key: "lost", presents });
-      expect(again.media).toMatchObject({ words: WORDS, reason: expect.any(String) });
-      expect(again.media).not.toHaveProperty("file");
-      expect(last.carried).toBeUndefined();
+      const again = await view(di, { key: "lost", presents });
+      expect(again.outcome.eventId).toBe(lost.outcome.eventId);
+      expect(again.media).toEqual({
+        kind: "picture",
+        words: WORDS,
+        ...(presents === "both" ? { file } : { reason: expect.any(String) }),
+      });
+      expect(last.carried).toEqual(presents === "both" ? PHOTO : undefined);
     }
-    await act(di, { kind: "move", exit: "south" });
-    // Deleted at the desk before the game hears of it, a repeat holds none of its words.
-    await act(di, view, { key: "unheard" });
+    await go(di, "south");
+    // Deleted at the desk before the world hears of it, a repeat holds none of its words.
+    await view(di, { key: "unheard" });
     const kept = desk.files.get(mine)!;
     desk.files.delete(mine);
-    const missing = await act(di, view, { key: "unheard", presents: "both" });
+    const missing = await view(di, { key: "unheard", presents: "both" });
     expect(missing.media.reason).toContain("nothing to open here now");
     expect(JSON.stringify(missing)).not.toContain(DOOR);
     desk.files.set(mine, kept);
     // Cy's own by its item; Di has no such item, and nobody opens it without a credential.
-    const game = async (who: Body | undefined, body: Body) => {
-      const response = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/media/file`, {
+    const privateFile = async (who: Body | undefined, body: Body) => {
+      const response = await fetch(`${live.origin}/v1/runtime/media/file`, {
         method: "POST",
         ...(who && { headers: { authorization: `Bearer ${who.token}` } }),
-        body: JSON.stringify({ version: 1, presents: "pictures", ...body }),
+        body: JSON.stringify({ version: 1, ...privateScope, presents: "pictures", ...body }),
       });
       return [response.status, response.headers.get("cache-control"), await response.text()];
     };
-    expect(await game(cy, { item: mine })).toEqual([200, "private, no-store", "a photo"]);
-    expect((await game(di, { item: mine }))[0]).toBe(404);
-    expect((await game(cy, { thing: print.id }))[0]).toBe(404);
-    expect((await game(undefined, { item: mine }))[0]).toBe(401);
-    expect((await act(di, view)).media).toMatchObject({
+    expect(await privateFile(cy, { item: mine })).toEqual([200, "private, no-store", "a photo"]);
+    expect((await privateFile(di, { item: mine }))[0]).toBe(404);
+    expect((await privateFile(cy, { event: seen.outcome.eventId }))[0]).toBe(404);
+    expect((await privateFile(undefined, { item: mine }))[0]).toBe(401);
+    expect((await view(di)).media).toMatchObject({
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
-    const feed = async () => {
-      const response = await fetch(`${live.origin}/v1/private-games/${cy.gameId}/perceptions`, {
-        headers: { authorization: `Bearer ${cy.token}` },
-      });
-      return ((await response.json()) as Body).perceptions;
-    };
-    expect((await feed()).map(({ perception }: Body) => perception)).toContainEqual(
-      expect.objectContaining({
-        kind: "media",
-        words: expect.stringMatching(/^A red door .*…$/u),
-        text: expect.stringMatching(/^Di /u),
-      }),
+    const feed = async () => (await tool("shared_wait", cy)).perceived as string[];
+    expect(await feed()).toContainEqual(
+      expect.stringMatching(/^A photograph shows: “A red door .*…”$/u),
     );
     // Once Cy takes back their yes, Di has the words alone, and Cy still opens their own.
     const consent = (agreed: unknown) =>
-      fetch(`${live.origin}/v1/private-games/${cy.gameId}/media/consent`, {
+      fetch(`${live.origin}/v1/runtime/media/consent`, {
         method: "POST",
         headers: { authorization: `Bearer ${cy.token}` },
-        body: JSON.stringify({ version: 1, agree: agreed }),
+        body: JSON.stringify({ version: 1, ...privateScope, agree: agreed }),
       });
     expect((await consent(false)).status).toBe(200);
-    expect((await act(di, view, { presents: "both" })).media).toMatchObject({
+    expect((await view(di, { presents: "both" })).media).toMatchObject({
       words: WORDS,
       reason: expect.stringContaining("no file"),
     });
     expect(last.carried).toBeUndefined();
-    expect((await act(cy, view, { presents: "both" })).media).toMatchObject({ words: WORDS, file });
+    expect((await view(cy, { presents: "both" })).media).toMatchObject({ words: WORDS, file });
     expect(last.carried).toEqual(PHOTO);
     expect((await consent(terms.version)).status).toBe(200);
-    const who = await tool("why", { ...di, thing: print.id });
-    expect(who).toMatchObject({ by: { name: "Cy" }, text: expect.stringMatching(/^Cy put /u) });
-    expect(who.causes).toMatchObject([
-      { kind: "brought", by: { name: "Cy" } },
-      { kind: "left", by: { name: "Cy" }, turn: who.turn },
-    ]);
+    const who = await tool("play_why", { ...di, thing: print });
+    expect(who).toMatchObject({
+      by: { id: start.personaId, name: expect.stringMatching(/^Guest /u) },
+      text: expect.stringMatching(/^Guest \S+ put .* down on Day /u),
+      at: expect.stringMatching(/^Day \d+ \d\d:\d\d$/u),
+    });
+    expect(who.causes.map(({ category }: Body) => category)).toEqual(["brought", "left"]);
 
-    const own = await act(di, { kind: "play", objectId: "beacon.lamp" }, { presents: "pictures" });
+    const own = await tool("shared_play", { ...di, target: "beacon.lamp", presents: "pictures" });
     expect(own.media).toMatchObject({ words: PAINTED, assetId: "beacon.two-moons" });
     expect(own.media).not.toHaveProperty("reason");
-    // Cy was granted pictures too, so the feed names the author's file.
-    expect((await feed()).at(-1).perception).toMatchObject({
-      words: PAINTED,
-      assetId: "beacon.two-moons",
-    });
-    expect(await tool("why", { ...di, thing: "beacon.lamp" })).toMatchObject({ by: null });
-    const mute = await act(di, { kind: "play", objectId: "beacon.larder" });
-    expect(mute.refusal.code).toBe("no-player");
+    expect(await feed()).toContainEqual(expect.stringContaining(PAINTED));
+    expect(await tool("play_why", { ...di, thing: "beacon.lamp" })).toMatchObject({ by: null });
+    const mute = await tool("shared_play", { ...di, target: "beacon.larder" });
+    expect(mute.outcome.code).toBe("no-player");
 
-    await act(di, view, { presents: "both", key: "last" });
-    await tool("game_media_delete", { ...cy, thingId: print.id });
-    expect((await game(cy, { item: mine }))[0]).toBe(404);
-    const after = await act(di, view, { presents: "both", key: "last" });
+    await view(di, { presents: "both", key: "last" });
+    await tool("play_media_delete", { ...cy, thingId: print });
+    expect((await privateFile(cy, { item: mine }))[0]).toBe(404);
+    const after = await view(di, { presents: "both", key: "last" });
     expect(after.media.reason).toContain("nothing to open here now");
     expect(JSON.stringify(after)).not.toContain(DOOR);
     expect(last.carried).toBeUndefined();

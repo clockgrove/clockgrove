@@ -16,9 +16,9 @@ import {
   DWELL_PRIORITY,
   DWELL_SCHEDULE_KIND,
   dwellScheduleId,
-  emptyVisitorSenses,
   initializeNamedRandomStreams,
   returnBody,
+  sensesOf,
   serializeNamedRandomState,
   stepOutBody,
   visitorsOf,
@@ -267,7 +267,10 @@ export async function living(
             revision: state.revision,
             packContentHash: pack.contentHash,
             visitorAnchor: anchor,
-            visitorSenses: emptyVisitorSenses,
+            visitorSenses: sensesOf(
+              visitorsOf(state),
+              bodies.find(({ personaId }) => personaId === persona),
+            ),
             visitorListeners: bodies,
             players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
             visitorRoles: Object.fromEntries(

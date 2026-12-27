@@ -193,6 +193,7 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
         inside(world, condition.thing, condition.container)
       );
     case "thing-state":
+      if (condition.state === "burning") return present(condition.thing)?.burning === true;
       return condition.state === "gone"
         ? present(condition.thing) === undefined
         : world.thing(condition.thing)?.useCondition?.[condition.state] === true;

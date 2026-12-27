@@ -13,6 +13,8 @@ import { request as httpRequest } from "node:http";
 import { setImmediate } from "node:timers/promises";
 import { base64url, SignJWT } from "jose";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { guestScope } from "./guest-shared-world.js";
+import { hands } from "./lighthouse-world.js";
 import { PERSONAL_TEXT, standInDesk } from "./media-desk-stand-in.js";
 import { type Body, exchange, mediaWorld } from "./media-world.js";
 
@@ -174,7 +176,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       // The app alone is offered the tools that take a file; the model never sees them.
       const appOnly = { ui: { visibility: ["app"] } };
       const guestTools = await guestApp.tools();
-      for (const tool of ["shared_media_send", "game_media_send"])
+      for (const tool of ["shared_media_send", "play_media_send"])
         expect(guestTools.find((one) => one.name === tool)?._meta).toMatchObject(appOnly);
       // The local world admits its owner alone to /mcp as a signed-in member.
       const memberApp = await app(live.owner.credential);
@@ -353,32 +355,22 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const seen = (await guestApp.tool("shared_look", { token })).value;
       expect(JSON.stringify(seen)).not.toContain(raced);
 
-      // A private game is the same, for its own players alone; the world's owner may delete there.
+      // A private world is the same, for its own players alone; the world's owner may delete there.
       const start = async () => {
-        const { gameId, token: held } = (await guestApp.tool("start_game", {})).value;
-        return { gameId: String(gameId), token: String(held) };
+        const { token } = (await guestApp.tool("play_start", {})).value;
+        return { token: String(token) };
       };
       const [game, other] = [await start(), await start()];
-      const terms = (await guestApp.tool("game_media", game)).value.notice as { version: string };
+      const ownScope = await guestScope(live.origin, game.token);
+      expect(ownScope.worldId).not.toBe(live.scope.worldId);
+      const terms = (await guestApp.tool("play_media", game)).value.notice as { version: string };
       const intakes = desk.intakes.length;
-      const toGame = async (
-        bearer: string | undefined,
-        route: string,
-        body: string | ReadableStream,
-      ) => {
-        return exchange(`${live.origin}/v1/private-games/${game.gameId}/${route}`, {
-          headers: { ...(bearer !== undefined && { authorization: `Bearer ${bearer}` }) },
-          body,
-          duplex: "half",
-        } as RequestInit);
-      };
-      const file = "media/send?version=1&kind=photo";
       const statuses = [];
       for (const bearer of [undefined, `${game.token}x`, other.token, member])
-        statuses.push((await toGame(bearer, file, unfinished(0))).status);
-      expect(statuses).toEqual([401, 401, 404, 404]);
+        statuses.push((await send(bearer, unfinished(0), ownScope)).status);
+      expect(statuses).toEqual([401, 401, 403, 403]);
       expect(desk.intakes.length).toBe(intakes);
-      const mine = await guestApp.tool("game_media_send", {
+      const mine = await guestApp.tool("play_media_send", {
         ...game,
         kind: "photo",
         agree: terms.version,
@@ -386,13 +378,20 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       });
       const own = (mine.value.upload as { item: string }).item;
       expect(desk.files.get(own)?.bytes.equals(large)).toBe(true);
-      const over2 = await toGame(game.token, file, unfinished(LIMIT));
+      const over2 = await send(game.token, unfinished(LIMIT), ownScope);
       expect(over2).toMatchObject({ status: 413, body: tooLarge });
-      const held = await guestApp.tool("act", { ...game, action: { kind: "bring", item: own } });
-      expect(held.value.inventory).toEqual([expect.objectContaining({ name: "Print" })]);
-      const erase = JSON.stringify({ version: 1, item: own });
-      expect((await toGame(member, "media/erase", erase)).status).toBe(404);
-      expect(await toGame(live.owner.credential, "media/erase", erase)).toEqual({
+      const held = await guestApp.tool("shared_bring", { ...game, item: own });
+      expect(held.value.outcome).toMatchObject({ thingId: expect.any(String) });
+      const look = held.value.look as Body;
+      const print = (held.value.outcome as Body).thingId;
+      expect(look.inventory).toEqual([print]);
+      const dropped = await guestApp.tool("shared_carry", { ...game, act: "drop", thingId: print });
+      expect((dropped.value.look as Body).things).toContainEqual(
+        expect.objectContaining({ id: print, name: "Print" }),
+      );
+      const erase = { ...ownScope, item: own };
+      expect((await media(member, "erase", erase)).status).toBe(403);
+      expect(await media(live.owner.credential, "erase", erase)).toEqual({
         status: 200,
         body: { erased: true, thing: "withdrawn" },
       });
@@ -411,5 +410,6 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(logs.filter((line) => forms.some((form) => line.includes(form)))).toEqual([]);
     },
     { testOwner },
+    hands,
   );
 }, 240_000);

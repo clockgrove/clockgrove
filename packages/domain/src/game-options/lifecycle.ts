@@ -31,7 +31,7 @@ export type GameCondition =
   | {
       readonly is: "thing-state";
       readonly thing: string;
-      readonly state: "broken" | "opened" | "consumed" | "gone";
+      readonly state: "broken" | "opened" | "consumed" | "burning" | "gone";
     }
   | {
       readonly is: "amount";
@@ -260,7 +260,7 @@ export const option: GameOption = {
           }
           case "thing-state": {
             const raw = fields(["thing", "state"]);
-            const states = ["broken", "opened", "consumed", "gone"] as const;
+            const states = ["broken", "opened", "consumed", "burning", "gone"] as const;
             return {
               is,
               thing: thing(raw.thing, `${at}.thing`),

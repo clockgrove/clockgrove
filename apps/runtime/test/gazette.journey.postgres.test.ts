@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 11
 // test-claim: Private and shared guests read a finished day's paper, pack-named or default, as that
-//   day's ranked public feed with names, hidden entities unnamed, and event ids that why and
+//   day's ranked public feed with names, hidden entities unnamed, and event ids that play_why and
 //   shared_open resolve for a guest joining later, identical twice, and an unfinished day is
 //   refused with its reason
 
@@ -91,7 +91,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   );
   const [shared, alone] = await Promise.all([
     start("shared", true, undefined, { policy: { gazette }, ...short }),
-    start("alone", false, undefined, { policy: { entities }, ...short }),
+    start("alone", true, undefined, { policy: { entities, livingOnly: true }, ...short }),
   ]);
   const named = new Map([...policy!.spaces, ...policy!.entities].map(({ id, name }) => [id, name]));
   const tool = (await shared.client.listTools()).tools.find(({ name }) => name === "gazette");
@@ -100,7 +100,10 @@ it("prints a finished day's paper from its public feed to private and shared gue
   );
 
   await shared.call("shared_join");
-  const game = (await alone.call("start_game")).value as { gameId: string; token: string };
+  const begun = await alone.call("play_start");
+  expect(begun.error).toBe(false);
+  const { world, token } = begun.value as { world: { worldId: string }; token: string };
+  expect(world.worldId).not.toBe(alone.world.scope.worldId);
   await Promise.all([refused(shared, 1, 1), refused(alone, 1, 1)]);
   await Promise.all([intoDayTwo(shared), intoDayTwo(alone)]);
 
@@ -224,11 +227,10 @@ it("prints a finished day's paper from its public feed to private and shared gue
   expect(paper.items.some(({ text }) => /\b[Ss]omething\b/.test(text))).toBe(true);
   // A private player passes the same citations to why.
   const cites = paper.items.flatMap(({ eventIds }) => eventIds);
-  const whyOf = (day: number) =>
-    alone.call("why", { gameId: game.gameId, token: game.token, eventIds: cites, day });
+  const whyOf = (day: number) => alone.call("play_why", { token, eventIds: cites, day });
   const explained = (await whyOf(1)).value as Published;
   expect(explained.events.map(({ eventId }) => eventId)).toEqual([...new Set(cites)]);
-  expect(explained.day).toBe(1);
+  // play_why returns the events alone. Their ids above must match the day-one edition.
   published(explained, paper);
   for (const { text } of explained.events) expect(text).not.toMatch(/beacon\.master|Keeper/);
   expect(await whyOf(2)).toMatchObject({ error: true, value: { error: "day_not_finished" } });

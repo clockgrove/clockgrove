@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: A guest who views or plays a thing whose author gave its file gets all its words and the picture or sound
-//  itself over /mcp, in the shared space and a private game; nobody gets the file or a sign of it before, or without
+//  itself over /mcp, in the shared space and a private world; nobody gets the file or a sign of it before, or without
 //  that player's own credential.
 // Issue 2227. Real dev:world (PostgreSQL, workerd, HTTP and /mcp) and the real media desk's server on loopback, its files in memory.
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -149,20 +149,19 @@ it("gives the author's picture or sound with its words to whoever viewed or play
         expect([401, 404, 405]).toContain(direct.status);
       }
 
-    // The same tool and answer in a private game; its other player opens it by their own view only.
-    const start = await tool("start_game", { name: "Cy" });
-    const cy = { gameId: start.gameId, token: start.token };
-    const { invitation } = await tool("invite", cy);
-    const di = await tool("join_game", { invitation, name: "Di" });
-    const played = { action: { kind: "play", objectId: "beacon.lamp" }, presents: "both" };
-    const given = { words: PAINTED, assetId: "asset.moons", file: "attached" };
-    expect((await tool("act", { ...cy, ...played })).media).toMatchObject(given);
+    // The same tool and answer in a private world; its other player opens it by their own view only.
+    const cy = await tool("play_start", {});
+    expect(cy.world.worldId).not.toBe(live.scope.worldId);
+    const di = await tool("play_join", { invitation: cy.invitation });
+    const opened = await tool("shared_play", { ...view, token: cy.token });
+    expect(opened.media).toEqual(shown.media);
     expect(carried).toEqual(photo);
-    const asked = { version: 1, thing: "beacon.lamp", presents: "both" };
-    const theirs = await post(`/v1/private-games/${cy.gameId}/media/file`, asked, di.token);
-    expect(theirs.status).toBe(404);
-    const dis = await tool("act", { ...cy, token: di.token, ...played });
-    expect(dis.media).toMatchObject({ file: "attached" });
+    const asked = { ...request(opened.outcome.eventId), ...cy.world };
+    expect((await file(di.token, asked))[0]).toBe(404);
+    expect(await file(cy.token, asked)).toEqual([200, "image/jpeg", base64("asset.moons")]);
+    const dis = await tool("shared_play", { ...view, token: di.token });
+    expect(dis.media).toEqual(shown.media);
+    expect(carried).toEqual(photo);
 
     // With the desk away, all the words, why, and the id a client with the files plays.
     await close();

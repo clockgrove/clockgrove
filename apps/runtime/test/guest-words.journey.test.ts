@@ -10,7 +10,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createPrivateGameWorld } from "@clockgrove/simulator";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
@@ -22,7 +21,7 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
-import { NO_EXIT_REASON, playerAnswer, playerRefusal } from "../src/private-game-view.js";
+import { NO_EXIT_REASON, playerRefusal } from "../src/private-game-view.js";
 import { action } from "../src/private-games.js";
 
 const require = createRequire(import.meta.url);
@@ -62,6 +61,15 @@ beforeAll(async () => {
       game: {
         points: [{ id: "top", when: { kind: "moved", spaceId: "beacon.tower" } }],
         win: { points: ["top"] },
+        fastenings: [
+          {
+            id: "beacon.blue-door",
+            kind: "lock",
+            on: { spaceId: "beacon.hall", exit: "north" },
+            keyId: "beacon.hammer",
+            withstands: 60,
+          },
+        ],
       },
     })).then(pack),
   ]);
@@ -263,51 +271,22 @@ it("tells a guest of a points game what earns points, with no engine codes", asy
   expect(guest.started.value).not.toHaveProperty("goal");
   const { value } = await guest.call("recap");
   expect(value.goal).toBe("You earn points by reaching places. You win by earning them all.");
-}, 60_000);
 
-it("refuses a saved expedition move without the exit word it was given", () => {
-  for (const exit of ["cave.lantern", "model"])
-    expect(
-      playerRefusal({ code: "no-exit", reason: `There is no way ${exit} you can take now.` }),
-    ).toEqual({ code: "no-exit", reason: NO_EXIT_REASON });
-});
-
-it("plays past a fastening through the act route's own actions, and its answer decodes", async () => {
-  const source = await lighthouseSource((policy) => ({
-    ...policy,
-    game: {
-      points: [{ id: "top", when: { kind: "moved", spaceId: "beacon.tower" } }],
-      win: { points: ["top"] },
-      ranks: [{ score: 0, title: "Visitor" }],
-      fastenings: [
-        {
-          id: "beacon.blue-door",
-          kind: "lock",
-          on: { spaceId: "beacon.hall", exit: "north" },
-          keyId: "beacon.hammer",
-          withstands: 60,
-        },
-      ],
-    },
-  }));
-  const published = await privateGameDefinition(source as never);
-  if (!published) throw new Error("the pack defines no private game");
-  const issuer = { issue: () => ({ gameId: "game-1", guestId: "guest-1" }) };
-  const session = createPrivateGameWorld(published.definition, issuer).start(issuer, {
-    name: "Ada",
-  });
+  // Exercise the old engine wire format on the same hosted points session.
   // Each body as a client sends it: the client's contract and the act route both take it.
-  const send = (body: Record<string, string>) => {
+  const send = async (body: Record<string, string>) => {
     expect(decodePrivateGameAction(body)).toEqual(body);
     const input = action(body);
     if (!input) throw new Error(`the act route refuses ${JSON.stringify(body)}`);
-    return session.act(input);
+    const reply = await guest.act(body);
+    expect(reply.error).toBe(false);
+    return reply.value;
   };
-  expect(send({ kind: "pickup", objectId: "beacon.hammer" }).refusal).toBeUndefined();
-  expect(send({ kind: "move", exit: "north" }).refusal?.code).toBe("fastened");
-  expect(send({ kind: "unfasten", target: "north" }).refusal).toBeUndefined();
+  expect((await send({ kind: "pickup", objectId: "beacon.hammer" })).refusal).toBeUndefined();
+  expect((await send({ kind: "move", exit: "north" })).refusal?.code).toBe("fastened");
+  expect((await send({ kind: "unfasten", target: "north" })).refusal).toBeUndefined();
   // As the route sends it: JSON, without the fields left undefined.
-  const open = decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(session.read()))));
+  const open = decodePrivateGameAnswer((await guest.call("look")).value.answer);
   expect(open.fastenings).toEqual([
     {
       target: "north",
@@ -316,9 +295,18 @@ it("plays past a fastening through the act route's own actions, and its answer d
       words: "The lock on the way north is open.",
     },
   ]);
-  expect(send({ kind: "fasten", target: "north", word: "any" }).refusal).toBeUndefined();
-  expect(send({ kind: "force", target: "north", toolId: "beacon.hammer" }).refusal?.code).toBe(
-    "fastened",
-  );
-  expect(send({ kind: "brace", objectId: "beacon.hammer", exit: "north" }).refusal).toBeUndefined();
+  expect((await send({ kind: "fasten", target: "north", word: "any" })).refusal).toBeUndefined();
+  expect(
+    (await send({ kind: "force", target: "north", toolId: "beacon.hammer" })).refusal?.code,
+  ).toBe("fastened");
+  expect(
+    (await send({ kind: "brace", objectId: "beacon.hammer", exit: "north" })).refusal,
+  ).toBeUndefined();
+}, 60_000);
+
+it("refuses a saved expedition move without the exit word it was given", () => {
+  for (const exit of ["cave.lantern", "model"])
+    expect(
+      playerRefusal({ code: "no-exit", reason: `There is no way ${exit} you can take now.` }),
+    ).toEqual({ code: "no-exit", reason: NO_EXIT_REASON });
 });
