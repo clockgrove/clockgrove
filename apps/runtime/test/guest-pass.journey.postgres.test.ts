@@ -24,11 +24,6 @@ it("carries a guest into another app as the same player", {
   let skew = 0;
   const launch = await guestWorlds(onTestFinished);
   const { call, world } = await launch("open", true, undefined, {
-    // Rain wets the oak chair on the move and soaks it on the wait, so both acts count.
-    facts: [
-      { subject: "beacon.chair", fact: "material", value: "oak" },
-      { subject: "beacon.hall", fact: "sky", value: "rain" },
-    ],
     privateGameNow: () => Date.now() + skew,
   });
   const { client } = eventClient("another app");
@@ -65,11 +60,12 @@ it("carries a guest into another app as the same player", {
 
   // Each app acts, and the account reads the same from both.
   expect((await other("act", { ...second, action: moveNorth })).refusal).toBeUndefined();
-  expect((await call("act", { ...first, action: { kind: "wait" } })).value.refusal).toBeUndefined();
+  const back = await call("act", { ...first, action: { kind: "move", exit: "south" } });
+  expect(back.value.refusal).toBeUndefined();
   for (const read of ["look", "recap"]) {
     const here = (await call(read, first)).value;
     expect(await other(read, second)).toEqual(here);
-    // The start, the second app's move and the first one's wait.
+    // The start, the second app's move and the first one's return.
     if (read === "recap") expect(here.answers).toHaveLength(3);
   }
 
