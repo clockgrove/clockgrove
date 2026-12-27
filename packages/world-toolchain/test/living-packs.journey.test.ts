@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { hummingCaveSource, writeHummingCave } from "../../simulator/test/fixtures/humming-cave.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { installToolchain } from "./installed-runtime.js";
 
 it("proves and replays the shortest living retrievals within the CLI heap", async () => {
@@ -82,6 +84,33 @@ it("proves and replays the shortest living retrievals within the CLI heap", asyn
       ).toMatchObject({
         status: "ok",
         result: { ending: "home", steps: 7, elapsedMs: "260000" },
+      });
+
+      // Restore the unmarked exit. A sealed fire lights the mouth without a lantern.
+      const fire = await hummingCaveSource();
+      const path = "actors/torch.json";
+      const subject = "cave.torch";
+      const torch = decodeResource(fire.resources["actors/lantern.json"]!, path) as Json;
+      torch.placement.space.id = "cave.mouth";
+      fire.resources[path] = encodeResource({ ...torch, id: subject });
+      fire.manifest.actors.push({ id: subject, path, version: 1, sha256: await sha256Hex(fire.resources[path]) });
+      fire.manifest.facts = [
+        { subject, fact: "heat", status: "sealed", value: "burning" },
+        { subject, fact: "material", status: "confirmed", value: "linen" },
+      ];
+      fire.manifest.elementClasses = [{ material: "linen", status: "confirmed", class: "cloth" }];
+      await writePack(cave, await editVisitorPolicy(fire, (policy) => ({
+        ...policy,
+        game: { fire: true },
+        entities: [...policy.entities, { id: subject, name: "torch", description: "A burning torch." }],
+      })));
+      expect(run("walkthrough", "--steps", JSON.stringify(marked.result.walkthrough))).toMatchObject({
+        status: "ok",
+        result: { ending: "home", steps: 7 },
+      });
+      expect(search()).toMatchObject({
+        refusal: { code: "INCOMPLETE" },
+        result: { complete: false, stopped: "unsupported retrieval dependencies" },
       });
     }
     if (pack === bellwater) {
