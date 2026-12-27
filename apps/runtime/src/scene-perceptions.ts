@@ -22,6 +22,8 @@ import {
   VISITOR_EXAMINED,
   VISITOR_HOLDING,
   VISITOR_MEDIA,
+  VISITOR_MOBILITY,
+  VISITOR_SENSE,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
   withBrought,
@@ -121,6 +123,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
+import { describeHandling } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -574,11 +577,12 @@ export function seesVisitorsAt(
   installed: Pick<InstalledWorldResources, "resources">,
   spaceId: SpaceId,
   personaId: string,
+  modality: "sound" | "sight" = "sight",
 ) {
   const policy = installedPerceptionPolicy(installed);
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
-  return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, "sight");
+  return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, modality);
 }
 
 // Visitors share the reader's room origin. Give the resolver a read-only target
@@ -1128,6 +1132,42 @@ export async function readScenePerceptions(
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
+    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
+      const actor = event.attribution.personaId;
+      if (!visitors || !actor || actor === personaId || !(await sees())) continue;
+      const prior = observerIn(entry.before, heard !== undefined);
+      const wasDark = prior && visitorDark(prior.policy, spaceId, entry.before, prior.senses);
+      const light =
+        !!wasDark === !!dark ? undefined : dark ? "It is dark here now." : "Light reaches you now.";
+      const visible =
+        (!wasDark || !dark) &&
+        (!policy ||
+          perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
+      const act =
+        visible &&
+        describeHandling(event, actor, spaceId, at, visitors, visitor, publicVisitor, !!light);
+      if (!act && !light) continue;
+      await emit(
+        event.partitionSequence,
+        event,
+        act ? "handling" : "light",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-handling@1",
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: act ? act.text + (light ? " " + light : "") : light!,
+          ...(act && act.targetId && { targetId: act.targetId }),
+        },
+        act ? { personId: actor, placeId: spaceId } : undefined,
+      );
+      continue;
+    }
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
       const { kind, text, speakerActorId } = speech;
@@ -1177,11 +1217,45 @@ export async function readScenePerceptions(
       ) {
         continue;
       }
-      if (
-        !speakerPersonaId ||
-        !visitorSpeechAt(speech, spaceId, { principalId, personaId, worldMembershipId })
-      )
+      if (!speakerPersonaId) continue;
+      if (!visitorSpeechAt(speech, spaceId, identity)) {
+        if (
+          kind !== "whisper" ||
+          speech.spaceId !== spaceId ||
+          dark ||
+          speakerPersonaId === personaId ||
+          (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+        )
+          continue;
+        const recipient = speech.recipientPersonaId;
+        const item =
+          visitors && speech.recipientActorId && visitorItemById(visitors, speech.recipientActorId);
+        const name = recipient
+          ? publicVisitor(recipient).name
+          : item && visitorItem(visitors!, visitor, item, true)?.name;
+        if (!name) continue;
+        await emit(
+          event.partitionSequence,
+          event,
+          "gesture",
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-speech@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: `${publicVisitor(speakerPersonaId).name} whispers to ${name}.`,
+          },
+          { personId: speakerPersonaId, placeId: spaceId },
+          undefined,
+          recipient ? [{ kind: "persona", personaId: recipient }] : undefined,
+        );
         continue;
+      }
       const modality = kind === "emote" ? "sight" : "sound";
       if (dark && modality === "sight") continue;
       if (
@@ -1477,11 +1551,7 @@ export async function readScenePerceptions(
           );
           if (room) request.notebook.arrived(event, room, await sees());
         }
-      } else if (
-        (request.after !== undefined || request.onVisibleTransition) &&
-        event.attribution.personaId &&
-        !dark
-      ) {
+      } else if (event.attribution.personaId) {
         const visit = decodeVisitorTransition(event);
         const action =
           placeAfter(visit) === spaceId
@@ -1491,7 +1561,32 @@ export async function readScenePerceptions(
             : placeBefore(visit) === spaceId
               ? "left"
               : undefined;
-        if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+        const visible =
+          action &&
+          !dark &&
+          (await sees()) &&
+          (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"));
+        const footsteps =
+          action &&
+          visit.kind === "moved" &&
+          visit.laden &&
+          (await bodySensesOf()).includes("hearing") &&
+          (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
+        if (footsteps && (!visible || request.after === undefined)) {
+          await emit(event.partitionSequence, event, "footsteps", {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-transition@1",
+            reasonCode: "space-contents",
+            modality: "sound",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: "You hear heavy footsteps.",
+          });
+        }
+        if (action && visible && (request.after !== undefined || request.onVisibleTransition)) {
           request.onVisibleTransition?.(
             position(event.partitionSequence),
             event.attribution.personaId,
@@ -1520,7 +1615,9 @@ export async function readScenePerceptions(
               simulationTime: event.simulationTime,
               spaceId,
               detailLevel: "full",
-              description: place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`,
+              description:
+                (place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`) +
+                (footsteps ? " You hear heavy footsteps." : ""),
             },
             subject,
           );

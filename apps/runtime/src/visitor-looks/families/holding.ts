@@ -39,7 +39,7 @@ export const holdingLookFamily: LookFamily<"holding"> = {
         const you = { ...visitor, principalId: authorization.principalId };
         // Others' hands are counted only for whoever sees them here.
         const here = holdings?.some(({ outside }) => outside === "count")
-          ? await peopleHere(look)
+          ? await peopleHere(look, true)
           : [];
         const beside = sight.beside
           .filter(({ personaId }) => here.includes(personaId))

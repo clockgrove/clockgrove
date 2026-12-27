@@ -554,6 +554,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       return { outcome, unobserved: { ok: false, error: "on-the-way" } };
     try {
       const look = await lookAt(token, scope);
+      if (outcome.status === "refused" && typeof outcome.reason === "string") {
+        const action = message(payload?.action);
+        const changedThing =
+          action?.objectId ?? action?.target ?? payload?.targetId ?? payload?.objectId;
+        if (typeof changedThing === "string") {
+          const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { changedThing });
+          if (typeof change === "string")
+            outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
+        }
+      }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
       const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.

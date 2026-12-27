@@ -73,7 +73,15 @@ const MAX_LATEST = 100;
 
 function splitReread(body: unknown): { scope: unknown; query: GuestReread | undefined } {
   if (typeof body !== "object" || body === null) return { scope: body, query: undefined };
-  const { eventIds: ids, latest, ...scope } = body as Record<string, unknown>;
+  const { eventIds: ids, latest, changedThing, ...scope } = body as Record<string, unknown>;
+  if (changedThing !== undefined) {
+    if (ids !== undefined || latest !== undefined)
+      throw new ContractDecodeError("changedThing", "expected one thing");
+    return {
+      scope,
+      query: { changedThing: decodeOpaqueId(changedThing, "ObjectId", "changedThing") },
+    };
+  }
   if (ids !== undefined) {
     if (!Array.isArray(ids) || !ids.length || latest !== undefined)
       throw new ContractDecodeError("eventIds", "expected citations");
