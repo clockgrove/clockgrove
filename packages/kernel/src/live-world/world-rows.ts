@@ -1030,14 +1030,26 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   if (event.type === "place.departed")
     return {
       named: event.payload.cargo.entities.map(({ objectId }) => objectId),
-      personas: ids([event.payload.cargo.visitor?.personaId]),
+      personas: ids([
+        event.payload.cargo.visitor?.personaId,
+        ...(event.payload.cargo.companions ?? []).map((one) => one.body.personaId),
+      ]),
     };
   if (event.type === "place.arrived")
-    return { spaces: [event.payload.spaceId], personas: ids([event.payload.player?.as.personaId]) };
+    return {
+      spaces: [event.payload.spaceId],
+      personas: ids([
+        event.payload.player?.as.personaId,
+        ...(event.payload.cargo.companions ?? []).map((one) => one.as.personaId),
+      ]),
+    };
   if (event.type === "place.returned")
     return {
       spaces: event.payload.cargo.entities.slice(0, 1).map(({ spaceId }) => spaceId),
-      personas: ids([event.payload.cargo.visitor?.personaId]),
+      personas: ids([
+        event.payload.cargo.visitor?.personaId,
+        ...(event.payload.cargo.companions ?? []).map((one) => one.body.personaId),
+      ]),
     };
   if (event.type === "place.refused") return {};
   // Those who bear something go with it, and all they hold; a visitor among them by their persona.

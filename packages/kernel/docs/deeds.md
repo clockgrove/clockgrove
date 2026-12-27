@@ -22,6 +22,10 @@ asked is its own deed.
 | `gave` | gave something to, fed or bandaged another, even with theirs |
 | `returned` | put another's thing back with that other |
 
+A joined visitor can send `visitor.shove` with the visible resident’s `characterId`. This records
+a bare-handed `visitor.use` with `use: "shove"`. It leaves everyone in place and unharmed.
+The usual senses and deed policy apply. A pack can react to the perception or set a duration.
+
 A thing is whose its [ownership](../../domain/docs/ownership.md) says, a part whose the whole was. A loose thing nobody owns
 makes [no deed](visitor-acts.md), nor does an act on one's own thing, a settled trade, or moving or
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
@@ -30,7 +34,7 @@ What goes along inside a moved thing, or is used up with another to
 thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed. What several lift is their asker's deed.
 `part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
 
-[word-budget]: # (275)
+[word-budget]: # (322)
 
 ## The belief
 
@@ -181,3 +185,17 @@ The guard starts once the belief is recorded. It does not prevent the original
 theft that gave rise to it.
 
 [word-budget]: # (85)
+
+## Asking for discretion
+
+A visitor can ask a visible resident here to keep quiet about the visitor's own
+persona. Use `visitor.ask` with `characterId` and `action: {kind: "quiet"}`, or
+`shared_ask` with `act: "quiet"`. The resident must learn and use relationships
+in a world with tell or warn enabled.
+
+The decision uses the most recent deeds attributed to that persona, up to the
+ordinary learned decision limit per resident. The resident agrees on a welcome and declines otherwise. The answer reveals no
+evidence. A `visitor.quiet` fact records agreement for the attributed persona
+on the resident. An agreement stands even if regard later changes.
+
+[word-budget]: # (108)

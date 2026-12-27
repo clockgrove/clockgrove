@@ -9,6 +9,7 @@ import {
   type EventId,
   type ObjectId,
   type PartitionId,
+  type RelationshipRevisedPayload,
   type RuleFiringId,
   type SimTimeMs,
   type SpaceId,
@@ -168,6 +169,8 @@ export interface PlaceRecord {
 export interface LockedPartitionState {
   readonly canRestore?: boolean;
   readonly restoreElsewhere?: readonly WorldEntity[];
+  /** Offline exploration only. Never decoded from a visitor command. */
+  readonly exploreOutcome?: WorldKernelInput["exploreOutcome"];
   readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
   /** Authorized players, including those whose bodies are temporarily out of play. */
@@ -244,6 +247,12 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
+  /** Private evidence for an answer about the requesting persona. */
+  readonly discretion?: {
+    readonly personaId: string;
+    readonly beliefs: readonly BeliefRevisedPayload[];
+    readonly relationships: readonly RelationshipRevisedPayload[];
+  };
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];
@@ -255,6 +264,7 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
+  readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
   readonly guards?: readonly string[];
   readonly actorIds: readonly string[];
@@ -289,6 +299,7 @@ export interface Dealt {
 
 /** What a place asks of its world's others about a player who joins, or takes a way out of it. */
 export interface ElsewhereInWorld {
+  readonly company?: ReadonlyMap<string, ElsewhereInWorld["memberships"]>;
   /** The rooms the player may act in, each by the name its membership gives them. */
   readonly memberships: readonly {
     readonly spaceId: SpaceId;

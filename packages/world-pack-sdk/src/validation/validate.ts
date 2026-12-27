@@ -1438,6 +1438,7 @@ export async function validateWorldPackSource(
     legacy &&
     (ports.requireLivingObjectives ||
       visitorPolicy?.sharedGuests ||
+      visitorPolicy?.privateGuests ||
       visitorPolicy?.livingOnly ||
       games ||
       clockPolicy.time === "play" ||

@@ -70,6 +70,7 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
     "visitor.bar",
     "visitor.brace",
     "visitor.bring",
+    "visitor.care",
     "visitor.commons",
     "visitor.detain",
     "visitor.emote",

@@ -94,3 +94,56 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
   expect(played.value.media.words).toBe("A pier in the rain.");
   await replays();
 });
+
+it("lets a guest answer an unseen lift request without naming the load", async ({
+  onTestFinished,
+}) => {
+  const world = await (await guestWorlds(onTestFinished))("unseen", true, undefined, {
+    policy: (policy) => ({
+      carrying: true,
+      spaces: policy.spaces.map((room) => ({ ...room, dark: true })),
+      mobility: {
+        ...policy.mobility!,
+        archetypes: policy.mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+        ),
+      },
+    }),
+    facts: [
+      { subject: chest, fact: "mass", value: 20000 },
+      { subject: chest, fact: "people", value: 2 },
+      { subject: chest, fact: "size", value: "two-person" },
+    ],
+  });
+  const join = async () => (await world.call("shared_join")).value;
+  const ada = await join(),
+    bo = await join();
+  const look = async () => (await world.call("shared_look", { token: bo.token })).value;
+  await look();
+  for (const kind of ["decline", "accept"]) {
+    const ask = await world.call("shared_commons", {
+      token: ada.token,
+      kind: "lift",
+      objectId: chest,
+      personId: bo.personaId,
+    });
+    expect(ask.value.outcome).toMatchObject({ status: "committed" });
+    const view = await look();
+    expect(view.perceived).toContain(
+      "Someone asks you to help lift something. You can accept or decline.",
+    );
+    expect(view.lifts).toMatchObject([
+      { state: "asked", name: "something", bearers: [{ name: "Someone" }] },
+    ]);
+    expect(JSON.stringify(view.lifts)).not.toMatch(/chest/i);
+    const [request] = view.lifts;
+    const reply = await world.call("shared_commons", {
+      token: bo.token,
+      kind,
+      help: "lift",
+      objectId: request.objectId,
+      personId: request.bearers[0].id,
+    });
+    expect(reply.value.outcome).toMatchObject({ status: "committed" });
+  }
+});

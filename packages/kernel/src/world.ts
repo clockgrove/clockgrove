@@ -156,6 +156,7 @@ export type {
   WorldSemanticEvent,
 } from "./world/input.js";
 export {
+  departureClearance,
   type LeavingPlayer,
   type OtherRoom,
   outsideRoom,

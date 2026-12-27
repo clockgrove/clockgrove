@@ -70,6 +70,7 @@ import {
   emptyVisitorSenses,
   FACT_SENSES,
   holdingPiece,
+  identifiableItem,
   isBroughtArchetype,
   knownVisitorItem,
   lookAsVisitor,
@@ -804,6 +805,8 @@ export async function readScenePerceptions(
       stoodIn(spaceId: SpaceId): void;
     };
     readonly guestEvidence?: {
+      /** A recap keeps its own bounded items and needs no copy of the scene frames. */
+      readonly page?: { readonly through: bigint; complete(): boolean };
       joined(sequence: bigint): void;
       perceived(
         frame: ScenePerception,
@@ -1057,7 +1060,7 @@ export async function readScenePerceptions(
     people?: readonly Holder[],
   ) {
     if (frame.modality === "sight" && !(await sees())) return;
-    frames.push(frame);
+    if (!request.guestEvidence?.page) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
   const finish = () => ({ cursor, start: { cursor, state }, frames });
@@ -1075,7 +1078,8 @@ export async function readScenePerceptions(
     frames.push(gap);
     after = floor;
   }
-  const last = request.notebook?.through ?? head;
+  const page = request.guestEvidence?.page;
+  const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);
   const observerId = `scene:${personaId}`;
   const hearings: {
     eventId: string;
@@ -1088,7 +1092,7 @@ export async function readScenePerceptions(
     ? (await mayVisit())
       ? []
       : undefined
-    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, head)));
+    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
   for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.
@@ -1167,6 +1171,7 @@ export async function readScenePerceptions(
       ...(request.notebook && { replay: request.notebook.replay }),
     },
   )) {
+    if (page?.complete()) return finish();
     if (!entry) {
       if (!frames.length) frames.push(gap);
       await hearThrough(last);
@@ -1970,11 +1975,16 @@ export async function readScenePerceptions(
         const item = map?.entities.find((one) => one.id === id);
         return item && visitorItem(map!, visitor, item, !dark);
       };
+      const unknown =
+        kernelEvent.type === "lift.asked" &&
+        (!map ||
+          !identifiableItem(map, visitor, kernelEvent.payload.objectId, !dark && (await sees())));
       const line = describeTogether(kernelEvent, {
-        player: (id) => publicVisitor(at, id).name,
+        player: (id) => (unknown ? "Someone" : publicVisitor(at, id).name),
         personaId,
         spaceId,
         nameOf(id) {
+          if (unknown) return undefined;
           const item = shown(id);
           return item && ("article" in item ? `${item.article} ${item.name}` : item.name);
         },
@@ -1996,7 +2006,7 @@ export async function readScenePerceptions(
       )
         continue;
       const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
-      const targetId = objectId && (map ? shown(objectId)?.id : objectId);
+      const targetId = !unknown && objectId && (map ? shown(objectId)?.id : objectId);
       await emit(
         event.partitionSequence,
         event,
@@ -2016,7 +2026,7 @@ export async function readScenePerceptions(
         },
         undefined,
         undefined,
-        people,
+        unknown ? [] : people,
       );
       continue;
     }

@@ -100,9 +100,10 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 
 ## Guests in the shared space
 
-Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player) join the world's shared space through its
-`/mcp` ([guest play](../../../docs/protocols/mcp/guest-play.md)). Omitted or false,
-guests play only the older private games.
+Set `privateGuests: true` alone to let [guests](../../../docs/protocols/mcp/guest-play.md) start
+private worlds and invite friends while the town stays closed. Set `sharedGuests: true` to open the town.
+By default `privateGuests` follows `sharedGuests`, so an open town offers both unless you set
+`privateGuests: false`. With neither flag guests cannot enter living worlds.
 
 Set `livingOnly: true` to refuse starts through the old private-game engine. Players use `play_start` for a private world. This setting grants no access.
 
@@ -150,8 +151,8 @@ Without the field, the edition uses a plain default built from the world's name.
 
 ## Notebook
 
-Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
-with what they perceived and who told them what. Omitted or false, players have none.
+Private worlds give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Set `notebook: false` to turn it off. Towns give players one only with `notebook: true`.
 
 ## Act lengths and what rouses a player
 

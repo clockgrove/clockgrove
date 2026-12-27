@@ -98,6 +98,7 @@ it.skipIf(parent)(
           "visitor.commons",
           "visitor.fastening",
           "visitor.mobility",
+          "visitor.quiet",
           "visitor.referee",
           "visitor.standing",
           "visitor.use",

@@ -4,6 +4,23 @@ import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visito
 
 type VisitorScope = Parameters<typeof authorizeReader>[2];
 
+/** Private birth opens an undo line even before the first act (open_undo_line). */
+export function keepsNotebook(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: { readonly tenantId: string; readonly worldId: string },
+  declared: boolean | undefined,
+): Promise<boolean> {
+  if (declared !== undefined) return Promise.resolve(declared);
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      "SELECT 1 FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2",
+      [scope.tenantId, scope.worldId],
+    );
+    return rows.length !== 0;
+  });
+}
+
 /** What the answer to one of a visitor's own acts told them, and where the act stands in the journal. */
 export interface OwnAnswer {
   /** The act's first event or, when a character's no left none, its command. */

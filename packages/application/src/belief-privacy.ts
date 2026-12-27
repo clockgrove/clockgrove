@@ -54,8 +54,14 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
     };
   };
   const { player, ...told } = crossed.payload;
-  const { stances, visitor, ...cargo } = told.cargo;
-  if (stances === undefined && visitor === undefined && player === undefined) return event;
+  const { stances, visitor, companions, ...cargo } = told.cargo;
+  if (
+    stances === undefined &&
+    visitor === undefined &&
+    companions === undefined &&
+    player === undefined
+  )
+    return event;
   const kernelEvent = encodeCanonicalNode({ ...crossed, payload: { ...told, cargo } });
   const payload = { ...recorded, kernelEvent };
   return { ...event, payload, payloadHash: computePayloadHash(payload) };

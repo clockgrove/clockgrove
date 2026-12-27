@@ -223,7 +223,14 @@ export const speechFamily: VisitorFamily<"speech"> = {
       (character !== undefined && !characterPresent(state, spaceId, character))
     )
       return refusedAt("payload.recipient", "absent", "Recipient unavailable.");
-    const witnessed = witnessedSpeech(speech, spaceId, state, personaId, act.perception?.policy);
+    const witnessed = witnessedSpeech(
+      speech,
+      spaceId,
+      state,
+      personaId,
+      act.perception?.policy,
+      act,
+    );
     // Nobody is held by words they did not hear.
     const listener =
       addressedId && witnessed.witnesses.includes(addressedId) ? addressedId : undefined;

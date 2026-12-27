@@ -2146,6 +2146,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
   const events = result.events.map((event) => {
     // Secondary drafts carry canonical actor IDs even when the visitor used a protected handle.
     if (
+      event.type === "visitor.quiet" ||
       (command.type === VISITOR_REFEREE && event.type !== VISITOR_REFEREE) ||
       ("kernelEvent" in (event.payload as object) && isVisitorCommand(command.type))
     ) {
@@ -2216,6 +2217,8 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     }
     if (event.type !== VISITOR_TRANSITION) return event;
     const {
+      heardArrivals: _heardArrivals,
+      heardDepartures: _heardDepartures,
       arrivals: _arrivals,
       departures: _departures,
       from: _from,

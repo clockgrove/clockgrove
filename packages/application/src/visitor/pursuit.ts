@@ -61,7 +61,7 @@ export function pursuitEvents(
   } else if (source.type === VISITOR_TRANSITION) {
     const transition = decodeVisitorTransition(source);
     if (transition.kind === "moved" && transition.laden)
-      for (const id of transition.arrivals) heard.add(id);
+      for (const id of transition.heardArrivals ?? []) heard.add(id);
   }
   return causedEvents(
     hunt,

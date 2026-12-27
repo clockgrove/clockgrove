@@ -22,9 +22,9 @@ export type FamilyWords =
   | {
       /**
        * Where its case is said: the lighthouse, alone or once someone else has joined (`company`), one
-       * whose time moves with play (`paced`), Tallowmere's town or Wickerfold's farm.
+       * whose time moves with play (`paced`), one where residents tell of deeds (`witnesses`), Tallowmere's town or Wickerfold's farm.
        */
-      readonly world: "lighthouse" | "company" | "paced" | "town" | "farm";
+      readonly world: "lighthouse" | "company" | "paced" | "witnesses" | "town" | "farm";
       /** Its place in that world's one guest's day, lowest first; the same place goes by id. */
       readonly order: number;
       readonly says: Case;

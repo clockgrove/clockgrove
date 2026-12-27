@@ -3,13 +3,11 @@ import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   decideVisitorAction,
+  identifiableItem,
   lookAsVisitor,
   type VisitorMap,
   visitorDark,
-  visitorHandle,
   visitorInView,
-  visitorItem,
-  visitorItemById,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
@@ -113,13 +111,7 @@ export function namedApart(
   lit: boolean,
   held = false,
 ): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
-  const item = visitorItemById(policy, objectId);
-  const view = item && visitorItem(policy, visitor, item, lit);
-  // In the light a group hides which of its things is which; in the dark only what is carried or
-  // found by touch or ear can be named.
-  return item && view?.id === visitorHandle(policy, item) && (lit || held || item.discoverBy)
-    ? { ...view, item }
-    : undefined;
+  return identifiableItem(policy, visitor, objectId, lit, held);
 }
 
 /** The kinds of thing the world lets anyone move. */

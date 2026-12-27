@@ -13,7 +13,7 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `list`, `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
+the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` suffices. For `list`, `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ the scope. For `list`, `start`, `enter` and `rule` the scope is the town's; for 
 | `remove` | `personId` | `removed` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?`, `guestLimit?` | `ok` |
 
-- `entry` says who may enter: `anyone` who is in the town, those `invited` (the default), or `one`
+- `entry` says who may enter: `anyone` with entry rights, those `invited` (the default), or `one`
   person, who gets no invitation.
 - `time` is `own` or `play`, where the pack [leaves it open](time-with-play.md#which-worlds-have-it).
 - The same person and `key` get the same world again, with a new invitation. With another `time` they
@@ -87,7 +87,8 @@ the HTTP fields.
 
 ## Who is there
 
-Entering copies the person's own memberships of the town, so nobody gains a right by it. A person may
+Entering copies town memberships. A private-only guest has only entry authority in town.
+Inside the private world they receive guest visitor rights, limited to observation for watchers. A person may
 enter at any time, and [leave](visitor-anchors.md#leaving) at any time.
 
 The town's owners oversee it from the start: they have their views of the town there, but are not in

@@ -49,6 +49,7 @@ function crossingsOf(
     if (event.type === VISITOR_TRANSITION) {
       const visitor = visitorOf(event.attribution);
       const way = decodeVisitorTransition(event);
+      if (way.kind === "moved" && way.crossing === "returns") return [];
       if (way.kind === "left") return [{ event, visitor, from: way.spaceId }];
       return [
         {

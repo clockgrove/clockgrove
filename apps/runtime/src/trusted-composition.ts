@@ -274,6 +274,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       const place = await this.dependencies.guestActivity(authentication.issuer, tokenSubject, {
         ...identified.scope,
         activityOnly: true,
+        privateEntry: requiredGrant === "runtime:private-world-entry",
       });
       if (typeof place === "string" || place.principalId !== identified.principalId)
         throw new AuthenticationRefusedError("guest place unavailable");

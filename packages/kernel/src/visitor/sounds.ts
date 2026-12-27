@@ -11,7 +11,7 @@ import {
 import type { VisitorMap } from "./map.js";
 import { roomsWithBuilt, routes } from "./routes.js";
 import { openings } from "./spans.js";
-import { visitorWitnesses } from "./witnesses.js";
+import { residentUses, visitorWitnesses } from "./witnesses.js";
 
 /**
  * The sounds a visitor makes on purpose. `carries` is how loud it is: how many ways out it is heard
@@ -106,24 +106,33 @@ export function heardVisitorSound(
     const bearing = bearings.get(listener);
     return { distance: reach.get(listener) ?? 1, ...(bearing && { bearing }) };
   };
+  const bodies = new Map<string, (typeof state.entities)[number]>(
+    state.entities.map((one) => [one.objectId, one]),
+  );
+  const uses = (id: string, sense: "sight" | "hearing") => {
+    const actor = bodies.get(id);
+    return actor && residentUses(map, actor, sense);
+  };
   if (!perceivers) {
-    const witnesses = visitorWitnesses(state, spaceId).arrivals;
+    const witnesses = visitorWitnesses(state, spaceId).arrivals.filter((id) => uses(id, "hearing"));
     const faint = [...reach.keys()]
       .filter((id) => id !== spaceId)
       .flatMap((id) =>
-        visitorWitnesses(state, id as SpaceId).arrivals.map((actorId) => ({
-          actorId,
-          spaceId: id,
-          ...faintAt(id),
-        })),
+        visitorWitnesses(state, id as SpaceId)
+          .arrivals.filter((id) => uses(id, "hearing"))
+          .map((actorId) => ({
+            actorId,
+            spaceId: id,
+            ...faintAt(id),
+          })),
       )
       .sort((a, b) => (a.actorId < b.actorId ? -1 : 1));
-    return { witnesses, saw: dark ? [] : witnesses, faint };
+    return { witnesses, saw: dark ? [] : witnesses.filter((id) => uses(id, "sight")), faint };
   }
   const { policy, actors } = perceivers;
   const declared = new Set(actors);
   const heard = resolveVisitorSoundAudience(state, spaceId, personaId, reach, policy).filter(
-    ({ observerId }) => declared.has(observerId),
+    ({ observerId }) => declared.has(observerId) && uses(observerId, "hearing"),
   );
   const seen = dark
     ? new Set<string>()
@@ -136,7 +145,7 @@ export function heardVisitorSound(
   );
   return {
     witnesses,
-    saw: witnesses.filter((id) => seen.has(id)),
+    saw: witnesses.filter((id) => seen.has(id) && uses(id, "sight")),
     faint: heard
       .filter(({ detailLevel }) => detailLevel !== "full")
       .map(({ observerId }) => ({

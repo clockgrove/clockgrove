@@ -81,6 +81,16 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
     answered(call, tool, { token, ...args }, OWN, undo && expect.any(Boolean));
   const seen = await play("play_look");
   expect(seen.look).toMatchObject({ place: { id: HALL }, people: [{ kind: "visitor" }] });
+  expect(seen.look.condition).toBeUndefined();
+  expect(seen.look.care).toBeUndefined();
+  expect(seen.look.self).toBeUndefined();
+  expect(
+    seen.may.act
+      .map(({ kind }: { kind: string }) => kind)
+      .filter((kind: string) =>
+        ["wear", "remove", "eat", "drink", "rest", "observe", "treat", "fatal"].includes(kind),
+      ),
+  ).toEqual([]);
   expect(seen.look.actions).toBeUndefined();
   expect(seen.may.act).toContainEqual({ kind: "say" });
   // The author's own recording may be played where visitors may bring none.
