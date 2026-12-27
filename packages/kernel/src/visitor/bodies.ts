@@ -410,6 +410,7 @@ export function recordHolder(
   state: WorldState,
   objectId: ObjectId,
   holder: Holder | null,
+  fromContainer?: ObjectId,
 ): WorldState {
   const facts = state.fastenings;
   if (facts?.braces.some((b) => b.objectId === objectId))
@@ -429,6 +430,32 @@ export function recordHolder(
             }
           : body,
       ),
+    };
+  }
+  if (holder?.kind === "persona") {
+    const inside = new Map<ObjectId, ObjectId[]>();
+    for (const thing of state.entities) {
+      const parent = thing.containment?.containerId;
+      if (!parent) continue;
+      const children = inside.get(parent) ?? [];
+      children.push(thing.objectId);
+      inside.set(parent, children);
+    }
+    const carried = new Set([objectId]);
+    for (const id of carried) for (const child of inside.get(id) ?? []) carried.add(child);
+    state = {
+      ...state,
+      entities: state.entities.map((thing) => {
+        if (!carried.has(thing.objectId)) return thing;
+        const containerId =
+          thing.objectId === objectId ? fromContainer : thing.containment?.containerId;
+        const home = thing.carriage ?? {
+          spaceId: thing.spaceId,
+          pose: thing.pose,
+          ...(containerId && { containerId }),
+        };
+        return { ...thing, carriage: { ...home, last: holder.personaId } };
+      }),
     };
   }
   return withThing(state, objectId, ({ heldBy: _, ...thing }) =>

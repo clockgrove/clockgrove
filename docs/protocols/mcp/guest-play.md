@@ -103,6 +103,19 @@ the transcript, with audio for apps presenting sound. A refusal or expired clip 
 
 [word-budget]: # (110)
 
+## Shared things
+
+A visible player's `people[].carrying` lists hidden finds they carry openly by name and public id.
+Hearing a voice in darkness reveals no inventory. Giving a find teaches its recipient the thing.
+
+From the entry after another player joins, send `play_act` with
+`{kind: "carry", act: "recall", thingId}` to return a thing another player holds or that a departed
+player carried last. Its contents go with it. It returns to its original room, inside its original
+container if that still lies there unheld with room. Joint loads and unknown finds cannot be called.
+The usual undo and time rules apply.
+
+[word-budget]: # (100)
+
 ## Acts given ahead
 
 `stand` takes one `instruction`, which [the world follows](../../../packages/kernel/docs/standing.md) while the

@@ -102,6 +102,7 @@ export interface MobilityPayload extends RecordedActs {
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
+  readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
   readonly spaceId: SpaceId;
@@ -216,6 +217,16 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...(resolved.kind === "give" &&
+        resolved.recipient.kind === "persona" &&
+        holdings.presentRecipient &&
+        visitorItemById(policy, resolved.objectId)?.discoverBy && {
+          learnedBy: {
+            personaId: holdings.presentRecipient.recipientPersonaId,
+            principalId: holdings.presentRecipient.recipientPrincipalId,
+            worldMembershipId: holdings.presentRecipient.recipientWorldMembershipId,
+          },
+        }),
       ...(resolved.kind !== "crossSpace" &&
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),

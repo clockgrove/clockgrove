@@ -54,7 +54,8 @@
                   "enum": [
                     "pickup",
                     "drop",
-                    "give"
+                    "give",
+                    "recall"
                   ]
                 },
                 "thingId": {

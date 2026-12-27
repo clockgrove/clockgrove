@@ -1,0 +1,161 @@
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  bracesAfter,
+  createWorldState,
+  DomainValidationError,
+  goneTo,
+  isBorne,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
+import { recordHolder } from "../bodies.js";
+import type { VisitorFamily } from "../family.js";
+import { discovered, type VisitorObserver } from "../knowledge.js";
+import { fitDenial } from "../loads.js";
+import { consentDenial } from "../owning.js";
+import { ceilingOf, type InstalledMap, resolve } from "../possessions.js";
+import { visitorHandle } from "../things.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    recalling: true;
+  }
+}
+
+export const recallingFamily: VisitorFamily<"recalling"> = {
+  id: "recalling",
+  // Calling one thing back takes as long as picking it up.
+  lengths: { recall: 10_000 },
+};
+
+type Caller = VisitorObserver & { personaId: WorldPersonaId; spaceId: SpaceId };
+interface Recall {
+  kind: "recalled";
+  objectId: ObjectId;
+  containerId?: ObjectId;
+}
+
+function tree(state: WorldState, root: ObjectId) {
+  const children = new Map<ObjectId, ObjectId[]>();
+  for (const thing of state.entities) {
+    const parent = thing.containment?.containerId;
+    if (!parent) continue;
+    const list = children.get(parent) ?? [];
+    list.push(thing.objectId);
+    children.set(parent, list);
+  }
+  const ids = new Set([root]);
+  for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
+  return ids;
+}
+
+function loose(entities: Map<string, WorldEntity>, thing: WorldEntity, moving?: Set<ObjectId>) {
+  for (let at: WorldEntity | undefined = thing; at; ) {
+    if (at.heldBy || moving?.has(at.objectId)) return false;
+    const parent: ObjectId | undefined = at.containment?.containerId;
+    if (!parent) return true;
+    at = entities.get(parent);
+  }
+  return false;
+}
+
+/** Only a name the caller can use may identify a hidden thing, even across rooms. */
+export function recallChoices(policy: InstalledMap, state: WorldState, caller: Caller) {
+  if (caller.spaceId !== policy.entrySpaceId || (state.visitors?.length ?? 0) < 2) return [];
+  const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
+  const present = new Set(
+    state.visitors?.filter((v) => v.spaceId || v.steppedOut).map((v) => v.personaId),
+  );
+  return policy.entities.flatMap((item) => {
+    const thing = entities.get(item.id);
+    if (!thing?.carriage?.last || (item.discoverBy && !discovered(caller, item.id))) return [];
+    const holder = thing.heldBy;
+    if (
+      holder
+        ? holder.kind !== "persona" || holder.personaId === caller.personaId
+        : present.has(thing.carriage.last) || !loose(entities, thing)
+    )
+      return [];
+    if (isBorne(state, item.id)) return [];
+    return [{ thing, item, id: visitorHandle(policy, item) }];
+  });
+}
+
+export function applyRecall(state: WorldState, fact: Recall) {
+  const { objectId, containerId } = fact;
+  const home = state.entities.find((t) => t.objectId === objectId)?.carriage;
+  if (!home) throw new DomainValidationError("recall", "missing home");
+  const moving = tree(state, objectId);
+  const released = recordHolder(state, objectId, null);
+  const entities = released.entities.map((thing) => {
+    if (!moving.has(thing.objectId)) return thing;
+    const moved = goneTo(thing, home.spaceId, home.pose);
+    if (thing.objectId !== objectId) return moved;
+    const { last: _, ...carriage } = home;
+    const { containerId: _old, ...base } = thing.containment!;
+    return { ...moved, carriage, containment: { ...base, ...(containerId && { containerId }) } };
+  });
+  return createWorldState(bracesAfter(state, { ...released, entities }));
+}
+
+export function decideRecall(
+  policy: InstalledMap,
+  state: WorldState,
+  caller: Caller,
+  roles: readonly string[],
+  target: string,
+) {
+  const no = (code: string, reason: string) => ({ ok: false as const, code, reason });
+  if ((state.visitors?.length ?? 0) < 2) return no("policy-denied", "Recall is for shared play.");
+  if (caller.spaceId !== policy.entrySpaceId)
+    return no("not-at-entry", "Call things back from the entry.");
+  const choices = recallChoices(policy, state, caller);
+  const names = choices.filter(({ item }) => item.name === target);
+  const choice =
+    choices.find(({ item, id }) => item.id === target || id === target) ??
+    (names.length === 1 ? names[0] : undefined);
+  if (!choice) return no("not-held", "There is nothing to call back by that name.");
+  const { thing } = choice;
+  const { objectId, spaceId } = thing;
+  const home = thing.carriage!;
+  const moving = tree(state, objectId);
+  const objects = state.entities.filter((t) => moving.has(t.objectId));
+  const unavailable = no("unavailable", "That cannot be called back.");
+  if (
+    !thing.containment ||
+    objects.some((t) => t.lifecycle && t.lifecycle.status !== "active") ||
+    consentDenial(policy, state, caller, moving) ||
+    policy.mobility?.ties?.some(
+      (t) => moving.has(t.objectId as ObjectId) !== moving.has(t.to as ObjectId),
+    )
+  )
+    return unavailable;
+  if (
+    spaceId !== home.spaceId &&
+    (objects.some((t) => ceilingOf(policy, t.archetypeId) !== "world") ||
+      resolve(
+        policy,
+        { ...caller, spaceId, roles },
+        { kind: "crossSpace", spaceId: home.spaceId },
+        objects,
+      ).denial)
+  )
+    return unavailable;
+  const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
+  const box = home.containerId && entities.get(home.containerId);
+  const fits =
+    box?.containment &&
+    box.spaceId === home.spaceId &&
+    loose(entities, box, moving) &&
+    state.entities.filter(
+      (t) => t.containment?.containerId === box.objectId && t.objectId !== objectId,
+    ).length < box.containment.capacity &&
+    !(policy.carrying && fitDenial(policy, state, objectId, box.objectId));
+  const fact: Recall = { kind: "recalled", objectId, ...(fits && { containerId: box.objectId }) };
+  try {
+    return { ok: true as const, state: applyRecall(state, fact), fact };
+  } catch (error) {
+    if (error instanceof DomainValidationError) return unavailable;
+    throw error;
+  }
+}

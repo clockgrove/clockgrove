@@ -24,6 +24,7 @@ declare module "../family.js" {
       readonly id: unknown;
       readonly name: unknown;
       readonly kind: unknown;
+      readonly carrying?: readonly unknown[];
     }[];
     /** The place's speed in percent, and what anyone there is told, while its time isn't the world's. */
     readonly pace?: unknown;
@@ -80,7 +81,13 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       },
       people: {
         order: 60,
-        value: (seen) => list(seen.people).map(({ id, name, kind }) => ({ id, name, kind })),
+        value: (seen) =>
+          list(seen.people).map(({ id, name, kind, carrying }) => ({
+            id,
+            name,
+            kind,
+            ...(Array.isArray(carrying) && { carrying }),
+          })),
       },
       watching: { order: 65, value: (seen) => (seen.watching === true ? true : undefined) },
     },
