@@ -113,7 +113,12 @@ export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
   readonly storage?: "saved" | "ephemeral";
   /** Caller-owned disposable database with a schema already installed, for restart journeys. */
-  readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
+  readonly database?: {
+    fixture: LocalDatabaseFixture;
+    mode: "provision" | "resume";
+    /** The journey delivers pending dispatches through the place owner itself. */
+    manualReactions?: boolean;
+  };
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
@@ -833,7 +838,7 @@ export async function runLocalWorld(
                             [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
                           }
                         : {}),
-                      ...(reactions
+                      ...(reactions && !provided?.manualReactions
                         ? {
                             [REACTIONS_QUEUE]: {
                               maxBatchTimeout: 0,

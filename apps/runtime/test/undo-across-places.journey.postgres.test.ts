@@ -100,7 +100,17 @@ it("keeps refusals across places at rest and on either side of a crossing", asyn
   );
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const sql = truthOf(fixture);
-    const serve = serving(fixture, worker, pack, path.join(directory, "games"));
+    const serve = serving(
+      fixture,
+      worker,
+      pack,
+      path.join(directory, "games"),
+      undefined,
+      {},
+      {
+        manualReactions: true,
+      },
+    );
     // The local worker leaves world reactions for the test to deliver through the place owner.
     const deliver = (tenantId: string, dispatch: string) =>
       withClient(fixture.environment, async (client) => {
