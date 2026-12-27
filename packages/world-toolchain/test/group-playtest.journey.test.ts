@@ -356,7 +356,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       status: "refused",
       code: "unavailable",
       reply:
-        "That couldn't be worked out just now. Named actions still work; try one of the actions look lists.",
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
       ruled: false,
     })),
   );

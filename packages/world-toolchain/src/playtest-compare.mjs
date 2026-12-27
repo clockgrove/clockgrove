@@ -47,6 +47,7 @@ const finite = (value) => (Number.isFinite(value) ? /** @type {number} */ (value
 
 /** @param {any} answer */
 function refusal(answer) {
+  if (answer?.outcome?.status === "refused") return answer.outcome.code ?? "refused";
   if (answer?.refusal) return String(answer.refusal.code);
   if (answer && typeof answer === "object" && (answer.ok === false || answer.error))
     return typeof answer.error === "string" ? answer.error : "error";
@@ -81,7 +82,9 @@ const answerOf = (call) => call?.answer?.answer ?? call?.answer;
 const hasPlayed = (run) =>
   run.won === true ||
   (run.calls ?? []).some((call) =>
-    [call?.answer, answerOf(call)].some((answer) => typeof answer?.gameId === "string"),
+    [call?.answer, answerOf(call)].some(
+      (answer) => typeof answer?.gameId === "string" || typeof answer?.world?.worldId === "string",
+    ),
   );
 
 /** The action an act call tried, without its game and token. @param {Call} call */
@@ -110,7 +113,7 @@ function played(run) {
   let place = null;
   calls.forEach((call, index) => {
     const before = place;
-    const name = answers[index]?.look?.name;
+    const name = answers[index]?.look?.place?.name ?? answers[index]?.look?.name;
     if (typeof name === "string") place = name;
     const key = `${call.name} ${canonical(call.input)}`;
     const answer = withoutTurn(answers[index]);
@@ -124,7 +127,7 @@ function played(run) {
         )
     )
       repeats++;
-    if (call.name !== "act") return;
+    if (call.name !== "act" && call.name !== "play_act") return;
     acts++;
     if (actsToWin === null && answers[index]?.outcome === "won") actsToWin = acts;
     const code = refusal(answers[index]);

@@ -162,13 +162,17 @@ export async function playClaude({
     let toolErrors = 0;
     let last;
     const gameIds = new Set();
+    const worlds = new Map();
     for (const call of calls.values()) {
       if (call.name === "start_game" && typeof call.answer?.token === "string") {
         credentials.add(call.answer.token);
         if (typeof call.answer.gameId === "string") gameIds.add(call.answer.gameId);
       }
-      if (call.name === "play_start" && typeof call.answer?.world?.worldId === "string")
+      if (call.name === "play_start" && typeof call.answer?.world?.worldId === "string") {
         gameIds.add(call.answer.world.worldId);
+        if (call.answer.token) worlds.set(call.answer.token, call.answer.world.worldId);
+      }
+      if (worlds.has(call.input?.token)) call.worldId = worlds.get(call.input.token);
       if (call.name === "play_games" && !call.error) {
         const { playing = [], ended = [] } = call.answer ?? {};
         for (const game of [...playing, ...ended]) {
