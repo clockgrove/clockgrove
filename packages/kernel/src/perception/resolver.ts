@@ -551,6 +551,7 @@ function observerExclusion(
   // Inattention never hides one's own action or one done to oneself.
   if (!participant && policy.inattentive.has(key)) return "inattentive";
   if (policy.access.get(id) === "deny") return "privacy-excluded";
+  return undefined;
 }
 
 /** Standing sounds supply their own reach. Only passive observer exclusions apply here. */
