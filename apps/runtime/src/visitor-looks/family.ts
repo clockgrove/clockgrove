@@ -101,6 +101,8 @@ export interface Ordered {
 }
 
 export interface LookPart extends Ordered {
+  /** This part describes the visitor's own body or choices and requires a player. */
+  readonly playerOnly?: true;
   /** Its fields of this look, in their order; one that has nothing to show is left out. */
   show(look: Look): Partial<LookFields> | Promise<Partial<LookFields>>;
 }

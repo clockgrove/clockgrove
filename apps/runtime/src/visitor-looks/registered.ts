@@ -43,7 +43,11 @@ export const glancedThings = (standing: Standing): readonly string[] =>
 /** Everything the families add to a look, in the order clients see it. */
 export async function lookFields(look: Look): Promise<Partial<LookFields>> {
   const fields: Partial<LookFields> = {};
-  for (const part of lookParts) Object.assign(fields, await part.show(look));
+  const { watching } = look;
+  for (const part of lookParts) {
+    if (watching && part.playerOnly) continue;
+    Object.assign(fields, await part.show(look));
+  }
   return fields;
 }
 
