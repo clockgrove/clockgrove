@@ -16,6 +16,10 @@
         "personId": {
           "type": "string",
           "minLength": 1
+        },
+        "confirm": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -121,6 +125,10 @@
         "exit": {
           "type": "string",
           "minLength": 1
+        },
+        "confirm": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
@@ -172,6 +180,10 @@
         "kind": {
           "type": "string",
           "const": "let-go"
+        },
+        "confirm": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [

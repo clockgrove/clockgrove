@@ -1,12 +1,16 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   canonicalBytes,
+  knownVisitorItem,
   sha256Hex,
   type VisitorUseTransition,
+  visitorDark,
+  visitorInView,
   visitorItemById,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
+import type { DamageNotice } from "./damage.js";
 import type { VisitorPayload } from "./family.js";
 
 /** The warned command an act confirms, when its payload names one. */
@@ -14,6 +18,13 @@ export function confirmationOf(payload: VisitorPayload) {
   return "confirmCommandId" in payload
     ? { confirmCommandId: decodeOpaqueId(payload.confirmCommandId, "CommandId") }
     : undefined;
+}
+
+/** Keep the receipt outside the family's exact action fields. */
+export function withoutConfirmation(payload: VisitorPayload) {
+  if (!confirmationOf(payload)) return payload;
+  const { confirmCommandId: _, ...fields } = payload;
+  return fields;
 }
 
 /**
@@ -40,7 +51,10 @@ export function confirming(
         personaId: act.personaId,
         membership: act.worldMembershipId,
         type: command.type,
-        act: named,
+        act:
+          command.type === "visitor.try"
+            ? withoutConfirmation(command.payload as VisitorPayload)
+            : named,
       }),
     );
   function warn(reason: string): WorldCommandAppend {
@@ -57,6 +71,15 @@ export function confirming(
   }
   return {
     warn,
+    falls(notices: readonly DamageNotice[], loss?: string): WorldCommandAppend | undefined {
+      const matches = this.matches();
+      if (confirmed && matches) return;
+      const names = foreseeableFalls(act, notices);
+      if (names.length)
+        return warn(`${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`);
+      if (!matches) return this.mismatch();
+      return loss ? warn(loss) : undefined;
+    },
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),
     mismatch: () =>
@@ -74,8 +97,8 @@ export function confirming(
         killed,
         torn,
       }: { use: string; breaking?: boolean; killed?: boolean; torn?: "brought" | "authored" },
+      notices: readonly DamageNotice[] = [],
     ): WorldCommandAppend | undefined {
-      if (confirmed) return;
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
@@ -84,7 +107,7 @@ export function confirming(
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
       )
-        return;
+        return this.falls(notices);
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${target.name}’s life.`
@@ -95,7 +118,37 @@ export function confirming(
                 : "nobody in this world can view or play it again"
             }.`
           : `This will permanently ${verb} ${target.name}.`;
-      return warn(reason);
+      return this.falls(notices, reason);
     },
   };
+}
+
+/** Read the scene before the act. A landing in this room cannot reveal a load upstairs. */
+function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
+  if (!notices.some(({ change }) => change.to === "fallen")) return [];
+  const { policy, state, spaceId, senses } = act;
+  if (visitorDark(policy, spaceId, state, senses)) return [];
+  const visible = visitorInView(policy, act.current, act, spaceId);
+  const name = (id: string) => {
+    const item = visible?.has(id) && visitorItemById(policy, id);
+    return item && knownVisitorItem(policy, act, item)?.name;
+  };
+  const names: string[] = [];
+  const unforeseen = new Set<string>();
+  for (const {
+    change: { objectId, by, to },
+  } of notices) {
+    const part = name(objectId);
+    if (!part || (by && (!name(by) || unforeseen.has(by)))) unforeseen.add(objectId);
+    else if (to === "fallen") names.push(part);
+  }
+  return names;
+}
+
+/** Include the whole request (including a carried act's skill claim), except the receipt itself. */
+export function confirmFalls(act: VisitorAct, notices: readonly DamageNotice[] = []) {
+  const payload = act.request.command.payload as VisitorPayload;
+  const confirmed = "confirmCommandId" in payload;
+  if (!confirmed && !notices.length) return;
+  return confirming(act, withoutConfirmation(payload), confirmed).falls(notices);
 }
