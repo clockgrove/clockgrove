@@ -26,14 +26,18 @@ export async function guestWorldProbe(
   guests: boolean,
   issuer: { aud: string; iss: string },
 ) {
-  async function call(name: string, args: Record<string, unknown>, refusal?: string) {
+  async function play(name: string, args: Record<string, unknown>) {
     const result = await guestTool(origin, name, args);
     const { text } = (result.content as { text: string }[])[0]!;
-    const value = JSON.parse(text);
+    return { failed: result.isError === true, value: JSON.parse(text) };
+  }
+
+  async function call(name: string, args: Record<string, unknown>, refusal?: string) {
+    const { failed, value } = await play(name, args);
     // Never put a whole tool reply (which can include a credential) in a failure.
-    const error = result.isError === true ? value.error : undefined;
+    const error = failed ? value.error : undefined;
     expect(error, name).toBe(refusal);
-    expect(result.isError === true, name).toBe(refusal !== undefined);
+    expect(failed, name).toBe(refusal !== undefined);
     return value;
   }
 
@@ -47,9 +51,12 @@ export async function guestWorldProbe(
   const claims = JSON.parse(Buffer.from(minted.token.split(".")[1], "base64url").toString());
   expect({ aud: claims.aud, iss: claims.iss }).toEqual(issuer);
 
-  const result = await guestTool(origin, "play_start", { key, token: minted.token, entry: "one" });
-  const started = JSON.parse((result.content as { text: string }[])[0]!.text);
-  if (result.isError) {
+  const { failed, value: started } = await play("play_start", {
+    key,
+    token: minted.token,
+    entry: "one",
+  });
+  if (failed) {
     // The tenant's owner sets the start rule independently of the pack.
     expect([started.status, started.error]).toEqual([409, "world-start-rule-unset"]);
     return "world-start-rule-unset";
@@ -57,6 +64,7 @@ export async function guestWorldProbe(
   const { token, world, personaId } = started;
   const privateWorldId = world.worldId;
   try {
+    expect(typeof privateWorldId).toBe("string");
     expect(started.entry).toBe("one");
     expect(typeof personaId).toBe("string");
     const before = await call("play_look", { token });
