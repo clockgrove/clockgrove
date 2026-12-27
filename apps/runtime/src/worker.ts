@@ -35,6 +35,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_BRING,
   VISITOR_COMMONS,
+  VISITOR_DECISION,
   VISITOR_EXAMINED,
   VISITOR_FASTENING,
   VISITOR_HEARING,
@@ -2093,6 +2094,7 @@ interface BuiltVisitorCommand {
 
 /** What visitors hear, sense and hold unseen, and who goes after them: no answer to a command carries it. */
 const HIDDEN_EVENTS: ReadonlySet<string> = new Set([
+  VISITOR_DECISION,
   VISITOR_HEARING,
   VISITOR_HOLDING,
   VISITOR_SENSE,

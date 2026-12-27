@@ -118,6 +118,8 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
             .replace('"B"', JSON.stringify(people[1]))
             .replace("OFFER", plot?.offers[0]?.id);
           const answer = await call(tool, { token: tokens[who], ...JSON.parse(named) });
+          // Only a private world has a leader.
+          for (const look of [answer.value, answer.value.look]) delete look?.leader;
           answers.push(`${tool} ${JSON.stringify(args)} ${JSON.stringify(answer)}`);
         }
         const kept = await truthOf(fixture)(

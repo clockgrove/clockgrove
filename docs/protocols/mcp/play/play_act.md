@@ -76,7 +76,8 @@ them.
 ## Helping at a way
 
 Ask someone here for a `leg-up`, to `steady` a way or to `hold-open` a way with
-`personId` and `exit`. A player sees the request in `wayHelp` and can `accept`
+`personId` and `exit`. Each participant sees the other’s `personName` in `wayHelp`
+while the request or help lasts. The helper can `accept`
 or `decline` with the indicated `personId`, `help` and `exit`. When `ready`, take
 the way. While `helping`, use `let-go` to free your hands. A leg up ends after
 one crossing. When carrying together, each player asks for their own leg up.

@@ -5,15 +5,18 @@ import {
   type DamageChange,
   type DamageEffects,
   type DamageLight,
+  perceiveVisitorSpeech,
   replayDamage,
   type VisitorMap,
   type VisitorSenses,
+  visitorAudience,
   visitorDark,
 } from "@clockgrove/kernel";
-
 import type { StoredEvent } from "../journal-reader.js";
 import { computePayloadHash } from "../journal-verification.js";
+import type { VisitorAct } from "./act.js";
 import { VISITOR_MOBILITY } from "./events.js";
+import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 
 /** Inspectors lack the caller's public operands. Withhold the embedded result too. */
 export function damageReceipt<
@@ -78,7 +81,74 @@ export function damageNotices(
   });
 }
 
-export const recordedDamage = (effects: DamageEffects) => encodeCanonicalNode(effects);
+interface WitnessedInjury {
+  observerId: string;
+  spaceId: string;
+  injury: "blow" | "fall" | "collapse";
+}
+
+/** A victim must be able to identify the visitor at contact, even when a fall reaches another room. */
+export function recordedDamage(effects: DamageEffects, act: VisitorAct) {
+  const victims = new Map<string, WitnessedInjury>();
+  if (act.perception)
+    for (const { target, actor, kind, spaceId } of effects.harm?.changes ?? []) {
+      if (
+        !("objectId" in target) ||
+        !actor ||
+        "objectId" in actor ||
+        actor.personaId !== act.personaId ||
+        spaceId !== act.spaceId ||
+        (kind !== "blow" && kind !== "fall" && kind !== "collapse")
+      )
+        continue;
+      const observerId = target.objectId;
+      if (
+        !victims.has(observerId) &&
+        visitorAudience(act.state, spaceId, act, act.perception.policy, observerId).seen.includes(
+          observerId,
+        )
+      )
+        victims.set(observerId, { observerId, spaceId, injury: kind });
+    }
+  return encodeCanonicalNode(
+    victims.size ? { ...effects, witnessed: [...victims.values()] } : effects,
+  );
+}
+
+export function witnessedInjuries(
+  event: RecordedVisitorEvent,
+  record: readonly unknown[],
+  other?: PerceiveRecorded,
+): PerceiveRecorded | undefined {
+  const actorId = event.attribution?.personaId;
+  const { witnessed } = decodeCanonicalNode(record) as { witnessed?: WitnessedInjury[] };
+  if (!actorId || !witnessed?.length) return other;
+  return (state, policy, options) => {
+    const injuries = witnessed.flatMap(({ observerId, spaceId, injury }) =>
+      perceiveVisitorSpeech(
+        state,
+        {
+          type: event.type,
+          eventId: event.eventId,
+          commandId: event.commandId,
+          actorId,
+          spaceId,
+          injury,
+          targetId: observerId,
+          observers: [{ observerId, modality: "sight", reasonCode: "direct-target" }],
+        },
+        policy,
+        options,
+      ),
+    );
+    // A source has one perception and episode per observer.
+    const owners = new Set(injuries.map(({ draft }) => draft.actorId));
+    return [
+      ...injuries,
+      ...(other?.(state, policy, options) ?? []).filter(({ draft }) => !owners.has(draft.actorId)),
+    ];
+  };
+}
 export function applyDamage(before: WorldState, state: WorldState, record: readonly unknown[]) {
   return replayDamage(before, state, decodeCanonicalNode(record) as DamageEffects);
 }

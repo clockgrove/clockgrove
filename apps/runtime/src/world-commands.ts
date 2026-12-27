@@ -1074,10 +1074,8 @@ export class PostgreSqlCommandOwner {
    * stepped out of the world is told what is open once they are back, as their next act brings them.
    */
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const { authorization, state, installed, visitor, watching } = await this.visitorRead(
-      scope,
-      context,
-    );
+    const { authorization, state, installed, visitor, watching, resources } =
+      await this.visitorRead(scope, context);
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
     const stored = state.document.state;
@@ -1118,6 +1116,7 @@ export class PostgreSqlCommandOwner {
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
     const world: ActsRead = {
+      resources,
       authorization,
       installed,
       state: current,

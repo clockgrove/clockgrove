@@ -54,6 +54,7 @@ import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
+import { decideEncounter } from "./resident-decision.js";
 import { playResidents } from "./resident-play.js";
 import { withRounds } from "./rounds.js";
 import { previewStakes } from "./stakes.js";
@@ -97,7 +98,10 @@ export async function runWorldCommand(
     family,
     command: { type },
   } = visit?.carried ?? { family: visit?.family, command };
-  const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
+  const decision =
+    !!ports.visitors?.policy.residentDecisions?.length &&
+    (visit?.family.id === "decisions" || type === "visitor.move" || type === "visitor.join");
+  const seen = decision || family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const readsHoldings = command.type === READ_HOLDINGS;
   const behavior =
@@ -311,7 +315,7 @@ export async function runWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
-        if ((residents || locked.encounters?.beliefs.length) && locked.live) {
+        if ((decision || residents || locked.encounters?.beliefs.length) && locked.live) {
           // Trials share the same immutable document, as with standing acts.
           const { live: _, ...snapshot } = locked;
           locked = snapshot;
@@ -571,7 +575,23 @@ export async function runWorldCommand(
             return { settled, tried: step.tried };
           });
         }
-        const kernelStep = perform(journalRequest, locked, visit);
+        const initial = perform(journalRequest, locked, visit);
+        const kernelStep =
+          decision && equipped && !locked.physicalBranch
+            ? decideEncounter(
+                {
+                  request: journalRequest,
+                  locked,
+                  behavior,
+                  installed: equipped,
+                  perception: perceived,
+                  wallTime,
+                },
+                initial,
+                model,
+                visit?.family.id === "decisions",
+              )
+            : initial;
         const step = equipped
           ? withPlayer(
               journalRequest,
@@ -638,7 +658,7 @@ export async function runWorldCommand(
         let perceptions = append.perceptions;
         if (
           perceptions &&
-          ((locked.encounters && append.privateResponses?.length) ||
+          (((decision || locked.encounters) && append.privateResponses?.length) ||
             append.events.some(isResidentEvidence))
         ) {
           const { partitionId, streamId } = journalRequest.route!;

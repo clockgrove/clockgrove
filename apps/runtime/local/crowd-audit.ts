@@ -103,7 +103,7 @@ export async function createCrowdAudit(
       const expected: {
         sequence: number;
         spaceId: string;
-        speech: { kind: string; speakerPersonaId: string; text: string };
+        speech?: { kind: string; speakerPersonaId: string; text: string };
       }[] = [];
       for (const { type, sequence, payload, persona } of facts) {
         if (type === "VisitorTransition" && persona === personaId) room = payload.spaceId;
@@ -117,6 +117,9 @@ export async function createCrowdAudit(
             speech: { kind: "say", speakerPersonaId: persona, text: payload.text },
           });
         }
+        // Everyone else here sees a thing taken, dropped or given.
+        if (type === "visitor.mobility" && payload.spaceId === room && persona !== personaId)
+          expected.push({ sequence, spaceId: room });
       }
       await withClient(fixture.environment, async (client) => {
         const feed = await readScenePerceptions(
@@ -137,16 +140,14 @@ export async function createCrowdAudit(
           { describe: false, cues: [], ...(start ? { start, cursor: start.cursor } : {}) },
         );
         const actual = feed.frames.map((frame) => {
-          assert(
-            "speech" in frame && frame.speech,
-            `unexpected frame for ${personaId}: ${frame.type}`,
-          );
-          assert.equal(frame.modality, "sound");
+          assert(frame.type === "perception", `unexpected frame for ${personaId}: ${frame.type}`);
+          const speech = "speech" in frame ? frame.speech : undefined;
+          assert.equal(frame.modality, speech ? "sound" : "sight");
           assert.equal(frame.detailLevel, "full");
           return {
             sequence: Number(frame.cursor.split(".")[0]),
             spaceId: frame.spaceId,
-            speech: frame.speech,
+            ...(speech && { speech }),
           };
         });
         assert.deepEqual(actual, expected, personaId);

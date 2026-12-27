@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { guestLabel } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -174,7 +175,11 @@ export function privateWorldsPort(
             scope.worldId,
             scope.timelineId,
           ]);
-          return rows[0] as Leader | undefined;
+          const leader = rows[0] as Leader | undefined;
+          // Someone who chose no name is stored without one, and answers to their guest name.
+          if (leader && leader.name === leader.id)
+            return { ...leader, name: guestLabel(leader.id) ?? "A visitor" };
+          return leader;
         }),
       ),
     list: (town, context) =>

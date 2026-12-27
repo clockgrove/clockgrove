@@ -47,11 +47,20 @@ function session(
   {
     tired = false,
     harmSteps,
-  }: { tired?: boolean; harmSteps?: { blow: number; fall?: number; collapse?: number } } = {},
+    round = false,
+    unattended = false,
+    occluded = false,
+  }: {
+    unattended?: boolean;
+    tired?: boolean;
+    round?: boolean | "resident" | "drop";
+    occluded?: boolean;
+    harmSteps?: { residents?: boolean; blow: number; fall?: number; collapse?: number };
+  } = {},
 ) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
-  const physical = harmSteps?.fall || harmSteps?.collapse;
+  const physical = harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
   const coat = {
     ...(physical && {
       containment: { kind: "object", capacity: 1 },
@@ -76,7 +85,15 @@ function session(
           },
         }
       : pack;
-  const goods = offer ? [coat, { ...coat, objectId: "hat" }] : [coat];
+  const goods = round
+    ? [
+        coat,
+        { pose, archetypeId, spaceId: "zone", objectId: "guard", conversationMode: "cognitive" },
+        { ...coat, objectId: "club", heldBy: { kind: "character", objectId: "guard" } },
+      ]
+    : offer
+      ? [coat, { ...coat, objectId: "hat" }]
+      : [coat];
   const parts = harmSteps?.collapse
     ? ["panel", "post"].map((objectId) => ({ ...coat, objectId }))
     : [];
@@ -91,19 +108,24 @@ function session(
       a.objectId < b.objectId ? -1 : 1,
     ) as never,
   });
-  for (const name of ["pat", "doc", "sam"])
-    start = placeBody(
-      start,
-      identity(name) as never,
-      { kind: "joined", spaceId: "zone" as never },
-      ("join-" + name) as never,
-      policy,
-    );
-  start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
-  for (const { objectId } of supplies)
-    start = recordHolder(start, objectId as never, { kind: "persona", personaId: "pat" as never });
-  if (offer)
-    start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
+  if (!unattended) {
+    for (const name of ["pat", "doc", "sam"])
+      start = placeBody(
+        start,
+        identity(name) as never,
+        { kind: "joined", spaceId: "zone" as never },
+        ("join-" + name) as never,
+        policy,
+      );
+    start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
+    for (const { objectId } of supplies)
+      start = recordHolder(start, objectId as never, {
+        kind: "persona",
+        personaId: "pat" as never,
+      });
+    if (offer)
+      start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
+  }
   const initial = createWorldState({
     ...start,
     ...(parts.length && {
@@ -132,7 +154,7 @@ function session(
         },
       ],
     }),
-    visitors: start.visitors!.map((b) => ({
+    visitors: (start.visitors ?? []).map((b) => ({
       ...b,
       ...(tired && b.personaId === "pat" && { tiredUntil: 20000n as typeof state.simulationTime }),
       ...(b.personaId === "doc" && { knowHow: ["aid"] }),
@@ -142,9 +164,31 @@ function session(
   const installed = {
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
-    ...(parts.length && {
+    ...(round && {
+      residentRounds: [
+        {
+          actorId: "guard",
+          startSpaceId: "zone",
+          intervalMs: 100,
+          repeat: true,
+          steps: [
+            {
+              kind: round === "drop" ? "drop" : "strike",
+              objectId: "club",
+              ...(round === "resident" && { targetId: "exposed-weather" }),
+            },
+          ],
+        },
+      ],
+    }),
+    ...((parts.length || round || harmSteps?.residents) && {
       entities: [
         ...policy.entities,
+        ...["exposed-weather", ...(round ? ["club", "guard"] : [])].map((id) => ({
+          id,
+          name: id,
+          description: id,
+        })),
         ...parts.map(({ objectId: id }) => ({ id, name: id, description: id })),
       ],
     }),
@@ -262,8 +306,31 @@ function session(
             },
           },
         }),
+        ...(harmSteps?.residents && {
+          perception: {
+            policyFor: async () => ({
+              policyVersion: "eyes@1",
+              actors: ["exposed-weather", "sheltered-weather"],
+              modality: "sight",
+              modalities: {},
+              policy: {
+                version: 3,
+                modalities: [{ modality: "sight", range: 1000 }],
+                viewers: [],
+                subscribers: [],
+                attention: [],
+                occlusions: occluded ? [{ observerId: "exposed-weather", modality: "sight" }] : [],
+                access: [],
+              },
+            }),
+          },
+        }),
         dueWork: { pendingWork: async () => ({}) },
-        behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
+        behavior: {
+          behaviorFor: async () => behavior,
+          visitorPolicyFor: async () => installed,
+          spacesFor: async () => [{ id: "zone", version: 1 }],
+        },
         ...(visiting && {
           visitors: {
             policy: installed,
@@ -275,6 +342,7 @@ function session(
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
+              ...(round && !visiting && { live: new LivePartition(document) }),
               clockPolicy,
               revision,
               schedules: document.schedules,
@@ -282,9 +350,11 @@ function session(
               packContentHash: behavior.contentHash,
               holdings: {
                 possessions: visitorsOf(document.state).held(),
-                presentPersonas: ["pat", "sam", "doc"].filter((id) => id !== name),
+                presentPersonas: unattended
+                  ? []
+                  : ["pat", "sam", "doc"].filter((id) => id !== name),
               },
-              visitorAnchor: body(name).spaceId,
+              visitorAnchor: body(name)?.spaceId,
               warningActHash: confirmCommandId && warnings.get(confirmCommandId),
             } as never);
             return { value: append.stableResult, events: [], projectionDelta: null };
@@ -311,7 +381,13 @@ function session(
       );
       expect(replay.state).toEqual(document.state);
     } else expect(append.events).toEqual([]);
-    return { ...result, id, events: append.events, delta: append.projectionDelta };
+    return {
+      ...result,
+      id,
+      memories: append.perceptions?.perceptions?.map((e) => e.draft),
+      events: append.events,
+      delta: append.projectionDelta,
+    };
   }
   const menu = (name: string) =>
     run(name, { action: "What now?" }, undefined, "visitor.referee").then(
@@ -326,6 +402,9 @@ function session(
     run,
     body,
     revision: () => document.state.revision,
+    resident: () =>
+      document.state.wellbeing?.entries.find((e) => e.objectId === "exposed-weather")?.health,
+    uses: () => document.state.entities.find((e) => e.objectId === "club")?.damage?.uses,
     stock: (id: string) =>
       document.state.entities.find((e) => e.objectId === id)?.resource?.quantity,
     coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
@@ -636,4 +715,189 @@ it("requires agreement before lifting a support and charges one landing per body
   expect(lifted.events[1]?.payload).toMatchObject({
     notice: { change: { objectId: "panel", how: "collapse" } },
   });
+});
+
+it("replays a scheduled blow only after agreement and stops on withdrawal", async () => {
+  const { run, advance, body, uses } = session(true, false, false, {
+    round: true,
+    harmSteps: { blow: 2500 },
+  });
+  const choice = { kind: "harm-agreement", choice: "present" };
+  await run("doc", choice);
+  await run("pat", choice);
+  const missed = await advance(100n);
+  expect(missed.refusal).toBeUndefined();
+  expect(uses()).toBeUndefined();
+  const step = (batch: typeof missed) => batch.events.find((e) => e.type === "resident.stepped")!;
+  const payload = (batch: typeof missed) =>
+    decodeCanonicalNode((step(batch).payload as { kernelEvent: CanonicalNode }).kernelEvent);
+  expect(payload(missed)).toMatchObject({
+    payload: { refusal: "Everyone present must agree before a player can be hurt." },
+  });
+  await run("sam", choice);
+  const struck = await advance(200n);
+  expect(struck.refusal).toBeUndefined();
+  expect(uses()).toBe(1);
+  const inspected = withoutBeliefs(step(struck));
+  expect(
+    decodeCanonicalNode((inspected.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({ payload: { actorId: "guard", index: 0, nextAt: 300n } });
+  expect(JSON.stringify(inspected.payload)).not.toContain("member-doc");
+  expect(body("doc").needs).toMatchObject({
+    health: 7500,
+    injury: { cause: step(struck).eventId },
+  });
+  expect(payload(struck)).toMatchObject({
+    payload: {
+      damage: {
+        harm: {
+          changes: [
+            {
+              kind: "blow",
+              actor: { objectId: "guard" },
+              target: identity("doc"),
+              from: 10000,
+              to: 7500,
+              cause: step(struck).eventId,
+            },
+          ],
+        },
+      },
+    },
+  });
+  await run("pat", { ...choice, choice: "withdraw" });
+  await advance(300n);
+  expect(uses()).toBe(1);
+});
+
+it("forms a direct memory for the resident who saw Pat strike them", async () => {
+  const { run, resident } = session(true, false, false, {
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await run(
+    "pat",
+    { action: { kind: "hit", toolId: "coat", targetId: "exposed-weather" } },
+    undefined,
+    "visitor.use",
+  );
+  expect(hit.refusal).toBeUndefined();
+  expect(resident()).toBe(8500);
+  expect(hit.memories).toMatchObject([
+    {
+      type: "PerceptionRecorded",
+      actorId: "exposed-weather",
+      payload: { perceived: { actorId: "pat", targetId: "exposed-weather", injury: "blow" } },
+    },
+    {
+      type: "EpisodeRecorded",
+      actorId: "exposed-weather",
+      payload: { participants: ["pat", "exposed-weather"], sourceEventId: hit.events[0]!.eventId },
+    },
+  ]);
+});
+
+it("does not identify a visitor hidden from the injured resident", async () => {
+  const { run, resident } = session(true, false, false, {
+    occluded: true,
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await run(
+    "pat",
+    { action: { kind: "hit", toolId: "coat", targetId: "exposed-weather" } },
+    undefined,
+    "visitor.use",
+  );
+  expect(resident()).toBe(8500);
+  expect(hit.memories).toEqual([]);
+});
+
+it("records the journal cause of a resident blow without players", async () => {
+  const { advance, resident } = session(true, false, false, {
+    unattended: true,
+    round: "resident",
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await advance(100n);
+  expect(resident()).toBe(8500);
+  const step = hit.events.find((event) => event.type === "resident.stepped")!;
+  expect(
+    decodeCanonicalNode((step.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({ payload: { damage: { harm: { changes: [{ cause: step.eventId }] } } } });
+});
+
+it("remembers a visible guard who struck a resident during a round", async () => {
+  const { advance, resident } = session(true, false, false, {
+    round: "resident",
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await advance(100n);
+  expect(hit.refusal).toBeUndefined();
+  expect(resident()).toBe(8500);
+  expect(hit.memories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "EpisodeRecorded",
+        actorId: "exposed-weather",
+        payload: expect.objectContaining({ participants: ["guard", "exposed-weather"] }),
+      }),
+    ]),
+  );
+});
+
+it("refuses a guard's drop atomically and remembers the subsequent agreed landing", async () => {
+  const { run, advance, resident, body } = session(true, false, false, {
+    round: "drop",
+    harmSteps: { blow: 1500, fall: 1200, residents: true },
+  });
+  const missed = await advance(100n);
+  expect(missed.events.some((e) => e.type === "resident.dropped")).toBe(false);
+  expect(resident()).toBe(10000);
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
+  const landed = await advance(200n);
+  expect(landed.refusal).toBeUndefined();
+  expect(resident()).toBe(8800);
+  expect(body().needs).toMatchObject({
+    health: 8800,
+    injury: { cause: landed.events.find((e) => e.type === "resident.dropped")!.eventId },
+  });
+  expect(landed.memories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "PerceptionRecorded",
+        actorId: "exposed-weather",
+        payload: expect.objectContaining({
+          perceived: expect.objectContaining({ actorId: "guard", injury: "fall" }),
+        }),
+      }),
+    ]),
+  );
+});
+
+it("a resident remembers who dropped the thing that hurt them", async () => {
+  const { run, resident } = session(true, false, false, {
+    harmSteps: { blow: 1500, fall: 800, residents: true },
+  });
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
+  const drop = await run(
+    "pat",
+    { action: { kind: "drop", objectId: "coat" } },
+    undefined,
+    "visitor.mobility",
+  );
+  expect(drop.refusal).toBeUndefined();
+  expect(resident()).toBe(9200);
+  expect(drop.memories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "EpisodeRecorded",
+        actorId: "exposed-weather",
+        payload: expect.objectContaining({
+          participants: ["pat", "exposed-weather"],
+          sourceEventType: "visitor.mobility",
+        }),
+      }),
+    ]),
+  );
 });

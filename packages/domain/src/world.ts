@@ -89,6 +89,7 @@ import {
 } from "./section-list.js";
 import { lifecycleDeath } from "./sections/lifecycle.js";
 import { liftsAfter } from "./sections/people.js";
+import { isResidentContact } from "./sections/residentRounds.js";
 import { validateResourcePerception } from "./sections/resources.js";
 import { type AnchorGraph, parseAnchorGraph } from "./spatial/anchors.js";
 import { validateSemanticHierarchy } from "./spatial/hierarchy.js";
@@ -1037,6 +1038,17 @@ export function reducePlaceEvent(
     event,
   );
   if (event.playerVitals !== undefined) {
+    // A contact ends the interval. Settle elapsed health first, then apply
+    // the injury so recovery and threshold causes retain their time order.
+    if (isResidentContact(event)) {
+      const visitors = applyVitals(
+        advanced.visitors ?? [],
+        event.playerVitals,
+        state.simulationTime,
+        event.simulationTime,
+      );
+      return reducePhysicalEvent(state, event, { ...advanced, visitors }, elsewhere);
+    }
     const next = reducePhysicalEvent(state, event, advanced, elsewhere);
     return nextWorldState(next, {
       ...next,

@@ -410,6 +410,7 @@ export type AskedAction =
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =
+  | { kind: "commons"; action: { kind: "encounter"; label: string } }
   | {
       kind: "commons";
       action: {
