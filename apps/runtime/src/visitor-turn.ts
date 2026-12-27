@@ -19,7 +19,7 @@ export async function readVisitorTurn(
   const { authorization, visitor, state, sight } = read;
   const scene = livingLook(state, sight);
   if (!scene.ok) return scene;
-  const { view, light, residents, carried } = scene;
+  const { view, lighting, residents, carried } = scene;
   const { personaId } = sight.observer;
   const people = await peopleHere({
     ...read,
@@ -42,7 +42,7 @@ export async function readVisitorTurn(
         ...view,
         entities: view.entities.filter(({ id }) => !residents.has(id)),
       },
-      light,
+      light: lighting.light,
       inventory: carried,
       people: [
         ...people.map(read.person),

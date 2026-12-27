@@ -23,6 +23,7 @@ async function around({
   blind = false,
   touch = true,
   lit = false,
+  lampInHand = false,
   mass = 12000,
   hidden = false,
   carry = true,
@@ -90,7 +91,11 @@ async function around({
     policy,
     anchor: "hall",
     observer: { personaId: "ada", senses: { ...emptyVisitorSenses, burning: lit ? ["lamp"] : [] } },
-    possessions: [held("other", "bob"), ...(carry ? [held("rag", "ada")] : [])],
+    possessions: [
+      held("other", "bob"),
+      ...(lampInHand ? [held("lamp", "ada")] : []),
+      ...(carry ? [held("rag", "ada")] : []),
+    ],
   };
   const read = {
     state,
@@ -107,7 +112,7 @@ async function around({
   const fields = await Promise.all(
     [carryingLookFamily, elementsLookFamily].map((f) => f.looks![0]!.show(look)),
   );
-  const raw = { ...scene.view, light: scene.light, ...Object.assign({}, ...fields) };
+  const raw = { ...scene.view, ...scene.lighting, ...Object.assign({}, ...fields) };
   return { raw, app: decodeWorldLook(raw), desk: decodePrivateGameAnswer(turn.answer) };
 }
 it("shows only perceived placements and light to apps and the desk", async () => {
@@ -130,6 +135,9 @@ it("shows only perceived placements and light to apps and the desk", async () =>
   expect(lit.app.light).toBe("lantern");
   expect(lit.app.entities.at(-1)).toEqual({ ...label("lamp"), lit: true });
   expect(lit.desk.look).toMatchObject({ entities: lit.app.entities });
+  const held = await around({ lit: true, lampInHand: true });
+  expect(held.app.burning).toEqual(["lamp"]);
+  expect(held.desk.inventory).toEqual([{ ...label("lamp"), lit: true }, label("rag")]);
 });
 it("says only the load band and its words when bearing a load", async () => {
   expect((await around({ carry: false })).app.load).toBeUndefined();
@@ -153,6 +161,7 @@ it("feels only personal and held conditions without vision", async () => {
     expect(app.self).toEqual({ wetness: 5000, warm: false, cold: true });
     expect(raw.elements).toEqual([{ id: "rag", heat: "hot", wetness: "soaked" }]);
     expect(app.light).toBe("dark");
+    expect(app.burning).toBeUndefined();
     expect(JSON.stringify(desk)).not.toContain('"lit"');
     expect(JSON.stringify(desk)).not.toContain("stone");
     const none = await around({ ...options, touch: false });

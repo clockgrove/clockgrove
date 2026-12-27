@@ -1266,7 +1266,7 @@ export class PostgreSqlCommandOwner {
     const world = state.document.state;
     const scene = livingLook(world, sight);
     if (!scene.ok) return scene;
-    const { view, light, shown } = scene;
+    const { view, lighting, shown } = scene;
     const fields = await lookFields({
       client: this.client,
       authorization,
@@ -1282,7 +1282,7 @@ export class PostgreSqlCommandOwner {
       watching,
       clockPolicy: state.clockPolicy,
     });
-    return { ...view, light, ...fields };
+    return { ...view, ...lighting, ...fields };
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {

@@ -63,6 +63,8 @@ const look = lenient(
   },
   {
     light: decodePrivateGameLight,
+    /** Public handles of visible flames, including lights in hand. */
+    burning: list(string),
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
     self: lenient({ wetness: integer, warm: flag, cold: flag }),
     elements: list(

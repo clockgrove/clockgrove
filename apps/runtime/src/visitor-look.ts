@@ -9,6 +9,7 @@ import {
   visitorInView,
   visitorInventory,
   visitorItem,
+  visitorItemById,
   visitorItemsOf,
   visitorSpace,
 } from "@clockgrove/kernel";
@@ -20,7 +21,7 @@ type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: strin
 export type LivingScene = {
   ok: true;
   view: Omit<Room, "entities"> & { entities: Thing[] };
-  light: "dark" | "lantern" | "daylight";
+  lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
   residents: ReadonlySet<string>;
   shown: ReadonlyMap<string, Thing>;
@@ -51,18 +52,18 @@ export function livingLook(
     const parent = seen.entity.containment?.containerId;
     if (parent && (!visible || !shown.has(parent))) continue;
     if (dark && !seen.held) continue;
-    for (const item of visitorItemsOf(policy, [id])) {
-      const view = visitorItem(policy, observer, item, !dark);
-      if (!view || (seen.loose && !seen.held && !loose.has(view.id))) continue;
-      const individual = view.id === visitorHandle(policy, item);
-      const thing: Thing = visible ? view : { id: view.id, name: view.name, description: UNSEEN };
-      if (visible && !policy.secretElements?.has(id)) {
-        const fire = state.elements?.things[id]?.heat === "burning";
-        if (item.light || fire) thing.lit = fire || burning.has(id);
-      }
-      if (individual && isCharacter(seen.entity)) residents.add(view.id);
-      shown.set(id, thing);
+    const item = visitorItemById(policy, id);
+    if (!item) continue;
+    const view = visitorItem(policy, observer, item, !dark);
+    if (!view || (seen.loose && !seen.held && !loose.has(view.id))) continue;
+    const individual = view.id === visitorHandle(policy, item);
+    const thing: Thing = visible ? view : { id: view.id, name: view.name, description: UNSEEN };
+    if (visible && !policy.secretElements?.has(id)) {
+      const fire = state.elements?.things[id]?.heat === "burning";
+      if (item.light || fire) thing.lit = fire || burning.has(id);
     }
+    if (individual && isCharacter(seen.entity)) residents.add(view.id);
+    shown.set(id, thing);
   }
   // Collapse groups separately at each public placement, in pack order.
   for (const item of visitorItemsOf(policy, shown.keys())) {
@@ -70,7 +71,7 @@ export function livingLook(
     const seen = inView.get(item.id)!;
     const parent = seen.entity.containment?.containerId;
     const holder = parent && shown.get(parent);
-    const key = JSON.stringify([thing.id, holder?.id]);
+    const key = seen.held ? thing.id : JSON.stringify([thing.id, holder?.id]);
     const entries = seen.held ? inventory : placements;
     const existing = entries.get(key);
     if (existing) {
@@ -84,18 +85,21 @@ export function livingLook(
       ...(holder && { container: { id: holder.id, name: holder.name } }),
     });
   }
-  const held = new Map([...inventory.values()].map((item) => [item.id, item]));
+
   const carried = visitorInventory(possessions, observer.personaId).flatMap((id) => {
     const item = shown.get(id);
-    if (!item || !held.has(item.id)) return [];
-    const entry = held.get(item.id)!;
-    held.delete(item.id);
+    if (!item || !inventory.has(item.id)) return [];
+    const entry = inventory.get(item.id)!;
+    inventory.delete(item.id);
     return [entry];
   });
+  // Inventory itself lists handles only. Include visible carried lights alongside room fires.
+  const flames = new Set<string>();
+  for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
   return {
-    ok: true as const,
+    ok: true,
     view: { ...base, entities: [...placements.values()] },
-    light,
+    lighting: { light, ...(flames.size && { burning: [...flames] }) },
     carried,
     residents,
     shown,
