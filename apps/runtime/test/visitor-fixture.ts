@@ -504,9 +504,11 @@ export async function visitorFixture(
   referee?: WorldCommandPorts["referee"],
   /** Whether residents perceive what visitors do, by the perception policy of the installed pack. */
   perceives = false,
+  configure?: (source: FixtureSource) => Promise<void>,
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
+  await configure?.(source);
   const packed = await packWorld(source);
   if (!packed.behavior) throw new Error("missing fixture behavior");
   const world = { ...packed, behavior: packed.behavior };

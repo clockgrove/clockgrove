@@ -804,6 +804,9 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
+          const guardEvidence = learning?.guards && await readGuardEvidence(
+            this.client, {...key,worldId: request.command.target.worldId},learning.guards,physicalBranch
+          );
           const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
           const learned =
             learners.length === 0
@@ -1074,6 +1077,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
+                ...(guardEvidence && { guardEvidence }),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
                 ...(gameTables.size ? { gameTables } : {}),
               });
@@ -1522,27 +1526,7 @@ export async function readTimelineLearnedCognition(
 export const stillRemembered = (event: string) =>
   `AND ((SELECT clockgrove.media_epoch($1, $2)) = 0 OR NOT clockgrove.about_erased_media($1, $2, ${event}))`;
 
-/**
- * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
- * the world owner's ceiling, inside the command's transaction. For each actor, its held current
- * beliefs (`clockgrove.actor_beliefs`, `active` or `weakened`, most confident first, then belief ID),
- * its `contradicted` ones in the same order (the scorer's `believed-unavailable` test),
- * and its `direct` episodes that give it an entry (labelled `direct`, its own, with another
- * participant: the rows the fold turns into entries), in episode ID order, at most
- * `LEARNED_READ_LIMIT` of each: the kernel keeps at most that many entries per actor, highest value
- * then ref, so no decision reads past them. A row that does not decode reads as `malformed-row`.
- * Each reads its own index (`actor_beliefs_held`, `cognitive_events_direct_episodes`, migration 0095).
- * A world without rows reads none.
- */
-export async function readLearnedCognition(
-  client: PostgreSqlClient,
-  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
-  actorIds: readonly string[],
-  branch = false,
-): Promise<StoredLearnedCognition | "malformed-row"> {
-  const result = await client.query(
-    branch
-      ? `WITH ${COGNITIVE_OVERLAY_CTE},
+const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
      inherited_beliefs AS (
        SELECT DISTINCT ON (event.actor_id, event.payload->>'beliefId')
               event.actor_id, event.payload->>'beliefId' AS belief_id, event.payload,
@@ -1563,7 +1547,56 @@ export async function readLearnedCognition(
         WHERE NOT EXISTS (SELECT 1 FROM clockgrove.actor_beliefs local
           WHERE local.tenant_id = $1 AND local.world_id = $2 AND local.timeline_id = $3
             AND local.actor_id = inherited.actor_id AND local.belief_id = inherited.belief_id)
-     )
+     )`;
+
+/** One surviving witness to the guard condition suffices. Unrelated, higher confidence
+ * memories must never displace it from a decision's bounded read. */
+async function readGuardEvidence(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actors: readonly string[],
+  branch: boolean,
+) {
+  const result = await client.query(
+    `${branch ? inheritedBeliefs : ""}
+     SELECT held.payload FROM unnest($4::text[]) AS actor(actor_id)
+     CROSS JOIN LATERAL (
+       SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
+        WHERE ${branch ? "" : "belief.tenant_id = $1 AND belief.world_id = $2 AND belief.timeline_id = $3 AND"}
+          belief.actor_id = actor.actor_id AND belief.status IN ('active','weakened','consolidated')
+          AND belief.confidence > 0 AND coalesce(belief.payload->>'evidenceStatus','') <> 'contradicted'
+          AND belief.payload->'deed'->>'ownerId' = actor.actor_id
+          AND belief.payload->'deed'->>'allowed' IS NULL
+          AND belief.payload->'proposition'->>'relation' IN ('forced','took','broke')
+          ${stillRemembered("belief.revision_event_id")}
+        ORDER BY belief.confidence DESC, belief.belief_id LIMIT 1
+     ) AS held`,
+    [key.tenantId, key.worldId, key.timelineId, actors],
+  );
+  return result.rows.map(row => decodeBeliefRevised(record(row,"guard evidence").payload));
+}
+
+/**
+ * The learned cognition a command's decisions read, as recorded when it starts: one statement, under
+ * the world owner's ceiling, inside the command's transaction. For each actor, its held current
+ * beliefs (`clockgrove.actor_beliefs`, `active` or `weakened`, most confident first, then belief ID),
+ * its `contradicted` ones in the same order (the scorer's `believed-unavailable` test),
+ * and its `direct` episodes that give it an entry (labelled `direct`, its own, with another
+ * participant: the rows the fold turns into entries), in episode ID order, at most
+ * `LEARNED_READ_LIMIT` of each: the kernel keeps at most that many entries per actor, highest value
+ * then ref, so no decision reads past them. A row that does not decode reads as `malformed-row`.
+ * Each reads its own index (`actor_beliefs_held`, `cognitive_events_direct_episodes`, migration 0095).
+ * A world without rows reads none.
+ */
+export async function readLearnedCognition(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorIds: readonly string[],
+  branch = false,
+): Promise<StoredLearnedCognition | "malformed-row"> {
+  const result = await client.query(
+    branch
+      ? `${inheritedBeliefs}
      SELECT 'belief' AS kind, held.payload
        FROM unnest($4::text[]) AS actor (actor_id)
        CROSS JOIN LATERAL (

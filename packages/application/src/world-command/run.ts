@@ -223,10 +223,14 @@ export async function runWorldCommand(
           perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
         }
       : undefined;
+  const guards = visit && beliefs && perception?.deeds?.encounters?.includes("guard")
+    ? perception.actors.filter(id => learningOn(beliefs,id))
+    : [];
   const learning =
-    request.clockCommand === undefined && (learners.length > 0 || lead)
+    request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }
             : {}),
