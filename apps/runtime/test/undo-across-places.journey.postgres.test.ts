@@ -102,7 +102,7 @@ it("keeps a refusal across places, restart and replay and only offers undo after
     const sql = truthOf(fixture);
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));
     const player = await serve("provision", async (world, call) => {
-      const { start } = undoing(world, call, sql);
+      const { start, command } = undoing(world, call, sql);
       const mine = await start();
       const { token, scope } = mine;
       const friend = (await call("play_join", { invitation: mine.invitation })).value;
@@ -134,13 +134,28 @@ it("keeps a refusal across places, restart and replay and only offers undo after
         ).toMatchObject({ outcome: "committed" });
       });
       expect((await call("play_look", away)).value.may.undo).toBe(true);
+      // The pilot leaves after the bluff. The local worker leaves world reactions for us to deliver.
+      await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-move-object')
+        WHERE world_id='${scope.worldId}' AND persona_id='${mine.personaId}'`);
+      const revision = await sql(
+        `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
+      );
+      await command(
+        scope,
+        mine,
+        "place.depart",
+        { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
+        "committed",
+        "pilot-departs",
+        { partitionRevision: BigInt(revision) },
+      );
       const asked = (await call("play_undo", { token })).value.outcome;
       expect(asked.code).toBe("agreement-needed");
       const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
         .value.outcome;
       expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
       expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
-      return mine;
+      return { scope, token: friend.token };
     });
     await serve("resume", async (world, call) => {
       const { owner } = undoing(world, call, sql);
