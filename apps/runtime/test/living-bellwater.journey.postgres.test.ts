@@ -97,10 +97,12 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         );
         expect(transfers).toEqual(
           [
-            "20000 resident.took bellwater.pin bellwater.roost",
-            "60000 resident.dropped bellwater.pin bellwater.gallery",
-            "60000 resident.took bellwater.bell bellwater.gallery",
-            "180000 resident.dropped bellwater.bell bellwater.choir",
+            "10000 resident.took bellwater.key bellwater.base",
+            "70000 resident.took bellwater.pin bellwater.roost",
+            "90000 resident.dropped bellwater.pin bellwater.gallery",
+            "90000 resident.took bellwater.bell bellwater.gallery",
+            "150000 resident.dropped bellwater.bell bellwater.choir",
+            "190000 resident.dropped bellwater.key bellwater.base",
           ].join(","),
         );
         const ask = async (personId: string, text: string) => {

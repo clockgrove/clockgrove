@@ -33,8 +33,8 @@ use the same exits, objects and handoff. The living world reports these differen
 
 - Guest tokens and invitations identify players. Time advances with play, so
   answers carry elapsed time and observations instead of turn numbers.
-- The tinker takes a pin from the roost, swaps it for the tide bell in the gallery
-  and carries the bell to the choir. Each step takes twenty seconds of play.
+- The tinker borrows the key, takes a pin from the roost, swaps it for the tide bell in the gallery
+  and carries the bell to the choir. He returns the key to the hut. Each step takes ten seconds of play.
   The cups ring within earshot of the mouth and seep. Back at the hut, ask the tinker
   “Where did you find the tide bell?”
 - The hermit's description carries the route clue. With models off her reply
