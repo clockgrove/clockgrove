@@ -345,7 +345,10 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       }
       await expect
         .poll(() => here.perceptions.at(-1))
-        .toMatchObject({ modality: "sight", description: "Something breaks." });
+        .toMatchObject({
+          modality: "sight",
+          description: "Desk breaks into 2 boards and splinters.",
+        });
       await expect
         .poll(() => there.perceptions.map((event) => event.modality))
         .toEqual(["sound", "sound"]);
@@ -420,7 +423,8 @@ async function strikeWithHammer(
           modality: "sound",
           detailLevel: "full",
           reasonCode: "space-contents",
-          description: "You hear a sound.",
+          description:
+            targetId === glass ? "You hear a crash here." : "You hear a sharp blow here.",
         },
       ]);
     await expect
@@ -430,7 +434,10 @@ async function strikeWithHammer(
           modality: "sound",
           detailLevel: "reduced",
           reasonCode: "nearby-peer",
-          description: "You hear an indistinct noise.",
+          description:
+            targetId === glass
+              ? "You hear a crash from the way “south”."
+              : "You hear a sharp blow from the way “south”.",
         },
       ]);
   };

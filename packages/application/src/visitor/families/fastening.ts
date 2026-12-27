@@ -206,7 +206,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const payload: FasteningPayload = {
       ...("targetId" in decision && decision.targetId && { targetId: decision.targetId }),
       ...decision.change,
-      ...(decision.change.latch?.condition === "broken" &&
+      ...("latch" in decision.change &&
+        decision.change.latch?.condition === "broken" &&
         act.perception?.policy.deeds && { forceEvent: act.eventId }),
       outcome: decision.outcome,
       revision: (state.revision + 1n).toString(),
@@ -220,7 +221,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const append = acting.append(VISITOR_FASTENING, entry ? { ...payload, entry } : payload, {
       changed: next,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
-      receipt: { fastening: payload.outcome },
+      receipt: {
+        fastening: payload.outcome,
+        ...("explanation" in decision &&
+          decision.explanation && { fasteningReason: decision.explanation }),
+      },
       ...(force && {
         sound: {
           kind: "noise" as const,

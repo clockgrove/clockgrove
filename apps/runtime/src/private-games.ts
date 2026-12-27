@@ -1703,22 +1703,41 @@ export function openPrivateGames(options: {
         body: JSON.parse(stored.body),
       });
     }
-    if (path === "/internal/guest-actions" && request.method === "POST") {
-      const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
-      const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
-      if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
-        return json({ error: "invalid-token" }, 401);
-      // A key belongs to the guest in the world their token plays in: the same key in another world is
-      // another act, and neither its answer nor its kept bytes cross over.
-      const { tenantId, worldId, timelineId } = tokenScope(verified);
-      const owner = fingerprint(
-        JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
-      );
+    if (
+      (path === "/internal/guest-actions" || path === "/internal/member-actions") &&
+      request.method === "POST"
+    ) {
       let value: Record<string, unknown> = {};
       try {
         const parsed: unknown = JSON.parse((await body(request, MAX_ANSWER)) ?? "");
         if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
       } catch {}
+      let owner: string;
+      if (path === "/internal/member-actions") {
+        // Internal binding only. MCP has authenticated the principal and checked the destination.
+        const scope = guestWorld(value.scope);
+        if (!scope || typeof value.member !== "string") return json({ error: "invalid-body" }, 400);
+        owner = fingerprint(
+          JSON.stringify([
+            "member",
+            value.member,
+            guestScope().tenantId,
+            scope.worldId,
+            scope.timelineId,
+          ]),
+        );
+      } else {
+        const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+        const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+        if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
+          return json({ error: "invalid-token" }, 401);
+        // A key belongs to the guest in the world their token plays in: the same key in another world is
+        // another act, and neither its answer nor its kept bytes cross over.
+        const { tenantId, worldId, timelineId } = tokenScope(verified);
+        owner = fingerprint(
+          JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
+        );
+      }
       const { key, request: sent, step, holder, bytes, listener, replaces, answer } = value;
       if (
         typeof key !== "string" ||

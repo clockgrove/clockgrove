@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/domain";
 import {
   emptyVisitorSenses,
+  hidesVisitorItems,
   type PlaceSeeds,
   returnBody,
   sensesOf,
@@ -42,6 +43,7 @@ import { frameOf } from "../visitor/mobility.js";
 import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
+import { actionOf } from "../visitor/reading.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest } from "../visitor/working.js";
@@ -130,6 +132,8 @@ export function visitorPlace(
     referenced: new Set(),
     receivers: new Set(named),
   };
+  if (reads.localOwners && anchor && locked.live)
+    for (const body of locked.live.visitors.standing(anchor)) place.personas.push(body.personaId);
   // A vote can start someone else’s requested rest in another room.
   if (
     policy.tiredness?.warm &&
@@ -139,7 +143,16 @@ export function visitorPlace(
       if (choice.until !== undefined) place.personas.push(choice.personaId);
   for (const read of visitReads) read(context, place);
   const { receivers: _, referenced, ...seeds } = place;
-  return { ...seeds, named: [...named], referenced: [...referenced] };
+  // A drop or a load can spill hidden contents. Record discoveries for every witness.
+  const action = actionOf(payload)?.kind;
+  const canReveal =
+    (action === "drop" || action === "placeInContainer") && hidesVisitorItems(policy);
+  return {
+    ...seeds,
+    ...(canReveal && { allVisitors: true }),
+    named: [...named],
+    referenced: [...referenced],
+  };
 }
 
 function actingPlayer(request: JournalExecuteRequest) {

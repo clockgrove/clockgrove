@@ -3,6 +3,7 @@ import { personaHolder } from "@clockgrove/domain";
 import {
   decideReading,
   decideTeaching,
+  hasLessons,
   knownTo,
   personName,
   resolveVisitorTarget,
@@ -51,7 +52,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
   },
   offers(scene) {
     const { act, policy, state, things } = scene;
-    if (!policy.knowHow) return [];
+    if (!hasLessons(policy)) return [];
     const self = personaHolder(act.personaId);
     const teacher = { person: self, spaceId: act.spaceId, canShow: () => lit };
     const lit = !visitorDark(policy, act.spaceId, state, act.senses);

@@ -45,6 +45,7 @@ export const careLookFamily: LookFamily<"care"> = {
   looks: [
     {
       order: 72,
+      playerOnly: true,
       async show(look) {
         const {
           state,
@@ -54,9 +55,8 @@ export const careLookFamily: LookFamily<"care"> = {
           resources,
           view,
         } = look;
-        if (look.guest && !look.playingGuest) return {};
         if (!policy.playerNeeds) {
-          return policy.tiredness?.warm && look.playingGuest && look.clockPolicy?.time === "play"
+          return policy.tiredness?.warm && look.clockPolicy?.time === "play"
             ? { care: [{ act: { kind: "rest" }, says: "rest" }] }
             : {};
         }
@@ -73,7 +73,7 @@ export const careLookFamily: LookFamily<"care"> = {
         const { shown, inView } = livingLook(look);
         const worn = condition.worn.flatMap((id) => shown.get(id)?.id ?? []);
         const personal = { condition: { ...condition, worn, text: feeling(condition) } };
-        if (!look.playingGuest || body?.needs?.diedBy || body?.steppedOut) return personal;
+        if (body?.needs?.diedBy || body?.steppedOut) return personal;
         const things = [...shown].flatMap(([id, thing]) => {
           const item = visitorItemById(policy, id);
           const seen = inView.get(id);

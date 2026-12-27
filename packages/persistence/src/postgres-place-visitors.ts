@@ -183,12 +183,10 @@ export class PlaceVisitors {
     let candidates = named ? visitors.using(named.personaId) : [];
     // A gift goes to whoever used the persona last; words need exactly one visitor using it here.
     if (named?.gift) candidates = [...candidates].sort((a, b) => b.turn - a.turn).slice(0, 1);
-    const local = candidates.filter(
-      (body) =>
-        isPlaced(body) &&
-        body.spaceId === visitorAnchor &&
-        this.#authorized.get(visitorKey(body)) === true,
+    const eligible = candidates.filter(
+      (body) => isPlaced(body) && this.#authorized.get(visitorKey(body)) === true,
     );
+    const local = eligible.filter((body) => body.spaceId === visitorAnchor);
     const recipient = local.length === 1 ? local[0] : undefined;
     const presentRecipient = recipient && {
       recipientPersonaId: recipient.personaId,
@@ -208,7 +206,11 @@ export class PlaceVisitors {
           : {}),
         holdings: {
           possessions: this.possessions,
-          presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
+          presentPersonas: named?.permission
+            ? eligible.map((body) => body.personaId)
+            : presentRecipient
+              ? [presentRecipient.recipientPersonaId]
+              : [],
           ...(presentRecipient ? { presentRecipient } : {}),
         },
       },

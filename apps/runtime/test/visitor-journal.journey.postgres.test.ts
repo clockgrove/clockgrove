@@ -256,7 +256,7 @@ it("binds the warning for a visible load to the pickup, player and current scene
       notice: { change: { objectId: "beacon.hammer", to: "fallen" } },
     });
     expect((await read(cursor)).frames).toContainEqual(
-      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+      expect.objectContaining({ modality: "sight", description: "Hammer falls." }),
     );
   });
 });
@@ -302,7 +302,7 @@ it("sees the last light fall out of the gallery on replay", async () => {
     });
     const { frames } = await read(cursor);
     expect(frames).toContainEqual(
-      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+      expect.objectContaining({ modality: "sight", description: "Hammer falls." }),
     );
     expect(
       JSON.stringify(frames, (_, value) => (typeof value === "bigint" ? String(value) : value)),

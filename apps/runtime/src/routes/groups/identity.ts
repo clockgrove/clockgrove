@@ -4,7 +4,7 @@ import { GUEST_JOIN_ROUTE, guestJoin } from "../../guest-shared.js";
 import { identityLink } from "../../identity-links.js";
 import { authenticationRefusalBody } from "../../trusted-composition.js";
 import { type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readBoundedText } from "../requests.js";
+import { jsonResponse, type RequestNote, readBoundedText, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -65,9 +65,11 @@ async function joinAsGuest(
       server.bindings.identityLinking,
       note,
       (max) => readBoundedText(request, max),
+      readMetadata,
     );
   } catch (error) {
-    if (!(error instanceof AuthenticationRefusedError)) throw error;
+    if (!(error instanceof AuthenticationRefusedError))
+      return server.worldCommandFailure(note, error, true, true);
     note.authorization = "unauthenticated";
     note.code = "authentication_refused";
     return jsonResponse(authenticationRefusalBody(error), 401, { "cache-control": "no-store" });

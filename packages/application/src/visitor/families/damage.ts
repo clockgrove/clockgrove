@@ -4,6 +4,7 @@ import {
   type DamageAct,
   decideDamage,
   perceiveDamage,
+  recordDiscovery,
   visitorBodySenses,
   visitorDark,
   visitorFact,
@@ -196,7 +197,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       act.eventId,
     );
     if (!result.ok) return refused(result);
-    const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
+    const notices = damageNotices(map, act.state, result.state, result.changes, act.senses, act);
     const broken = result.changes.some((c) => c.objectId === targetId && c.to === "broken");
     const warning =
       action.kind === "strike"
@@ -225,6 +226,15 @@ export const damageFamily: VisitorFamily<"damage"> = {
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });
     return act.perceiveEvents(append);
+  },
+  facts: {
+    [VISITOR_USE](state, { payload }) {
+      const found = (payload as Recorded).notice?.discoveries;
+      if (found)
+        for (const who of found.witnesses)
+          for (const id of found.items) state = recordDiscovery(state, who, id);
+      return state;
+    },
   },
   replay: {
     [VISITOR_USE](state, payload) {

@@ -57,7 +57,7 @@ import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from 
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
-import { consentDenial } from "./owning.js";
+import { damageDenial, fireDenial } from "./owning.js";
 import {
   ceilingOf,
   type InstalledMap,
@@ -65,7 +65,7 @@ import {
   type MobilityState,
   type Visitor,
 } from "./possessions.js";
-import { visitorInView, visitorTargetDenial } from "./reach.js";
+import { holdView, visitorInView, visitorTargetDenial } from "./reach.js";
 import type { BreakLoss } from "./restore.js";
 import { type BodyLimits, bodyLimits, residentUses } from "./witnesses.js";
 
@@ -500,7 +500,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           return refuse("target-unreachable", "That player is out of reach.");
         contacts.push({ kind: "blow", actor, target: targets[0]!, toolId });
       } else contacts.push({ kind: "blow", actor, target: { objectId: action.targetId }, toolId });
-      affected.add(toolId);
       return wear(tool, weight);
     }
     const targetId = action.targetId;
@@ -519,10 +518,11 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (sealed(policy, targetId, "mass")) return refuse("sealed", "That mass is final.");
       if (children(state, stuff.objectId).length || stuff.resource?.quantity)
         return refuse("not-empty", "Empty it first.");
-      if (
-        policy.mobility?.ties?.some((t) => t.objectId === stuff.objectId || t.to === stuff.objectId)
-      )
-        return refuse("fastened", "Unfasten it first.");
+      const tie = policy.mobility?.ties?.find(
+        (t) => t.objectId === stuff.objectId || t.to === stuff.objectId,
+      );
+      if (tie)
+        return refuse("fastened", holdView(policy, current, visitor).tie(tie, stuff.objectId));
       const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
       const own = target.damage?.piece;
       const sibling =
@@ -576,6 +576,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const uses = (tool.damage?.uses ?? 0) + 1;
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");
+    affected.add(tool.objectId);
     const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
@@ -669,8 +670,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         ? get(at)!
         : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
     const position = { spaceId: place.spaceId, pose: place.pose };
-    for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);
+    for (const child of contents) affected.add(child.objectId);
     changes.push({
       cause,
       personaId,
@@ -710,8 +711,20 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       }
     }
   }
-  const denied = visitor && consentDenial(policy, current.state, visitor, affected);
-  if (denied) return denied;
+  if (visitor) {
+    const denied =
+      damageDenial(
+        policy,
+        current.state,
+        visitor,
+        affected,
+        changes.filter((change) => change.to === "fallen").map((change) => change.objectId),
+      ) ??
+      fireDenial(policy, current.state, visitor, (alight) =>
+        additionalLosses(policy, current, { state, possessions }, cause, alight),
+      );
+    if (denied) return denied;
+  }
   if (visitor && act.kind === "mend" && policy.carrying) {
     const live = withDamage(policy, state);
     if (!canCarry(live, { state, possessions }, visitor.personaId))
@@ -757,6 +770,31 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   };
   state = trackBreaks(bracesAfter(current.state, state), wrecks);
   return { ok: true, state, possessions, changes, effects, affected } as const;
+}
+
+/** Fire may remove the last remaining brace later. Simulate both futures without
+ * committing either, so an unrelated act is never charged for an inevitable fall.
+ * Exposure has no visitor and therefore cannot start another forecast. */
+function additionalLosses(
+  policy: InstalledMap,
+  before: MobilityState,
+  after: MobilityState,
+  cause: EventId,
+  alight: readonly string[],
+): { affected: string[]; falling: string[] } {
+  const none = { affected: [], falling: [] };
+  const absent = new Set(alight);
+  const first = absent.values().next().value;
+  const root = first && findEntity(before.state.entities, first);
+  if (!root) return none;
+  const future = settleExposure(policy, after, root, cause, "fire", absent);
+  if (!future.ok || !future.affected.size) return none;
+  const prior = settleExposure(policy, before, root, cause, "fire", absent);
+  const affected = [...future.affected].filter((id) => !prior.ok || !prior.affected.has(id));
+  const falling = future.changes
+    .filter((c) => c.to === "fallen" && affected.includes(c.objectId))
+    .map((c) => c.objectId);
+  return { affected, falling };
 }
 
 export interface DamageLight extends BodyLimits {

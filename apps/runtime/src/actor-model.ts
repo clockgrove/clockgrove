@@ -80,6 +80,7 @@ import { lapseNotice } from "@clockgrove/simulator";
 import { now } from "./clock.js";
 import { observeGateway } from "./engine-telemetry.js";
 import { isGuestPrincipal } from "./guest-shared.js";
+import { spokenSession } from "./guest-talk.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
 import {
@@ -918,7 +919,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const disclosure = promptDisclosure(prompt);
     const withheld = disclosure?.withheld ?? 0;
     const system =
-      `${actorSystem(grants, scene, deps.configuration, isGuestPrincipal(participant.principalId))}\n\n${SOURCE_INSTRUCTIONS}` +
+      `${actorSystem(grants, scene, deps.configuration, spokenSession(session) || isGuestPrincipal(participant.principalId))}\n\n${SOURCE_INSTRUCTIONS}` +
       talkPolicyInstructions(disclosure, steering, participant.personaId);
     const sourced: ReplyContext = {
       input,

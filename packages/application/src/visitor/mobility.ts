@@ -249,7 +249,7 @@ export function movePossessions(
   if (settled && !settled.ok) return { ...settled, evidence };
   const effects = settled?.effects;
   const next = createWorldState({ ...(settled ?? result).state, revision: state.revision + 1n });
-  const notices = effects ? damageNotices(policy, state, next, effects.changes, senses) : [];
+  const notices = effects ? damageNotices(policy, state, next, effects.changes, senses, act) : [];
   const broken =
     resolved.kind === "drop" &&
     notices.find(({ change }) => change.objectId === resolved.objectId && change.to === "broken");
@@ -645,7 +645,7 @@ export function afterSupportChange(
   );
   if (!result.ok) return result;
   if (!result.changes.length) return unchanged;
-  const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
+  const notices = damageNotices(map, act.state, result.state, result.changes, act.senses, act);
   notices[0] = { ...notices[0]!, cascade: recordedDamage(result.effects, act) };
   return { ok: true, state: result.state, notices } as const;
 }
