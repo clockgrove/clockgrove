@@ -82,7 +82,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
-  readonly roles: readonly string[];
+  readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;
   /** The looker is a guest of the world's shared space. */
   readonly guest: boolean;

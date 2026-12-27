@@ -92,7 +92,7 @@ const variants = {
   trades: ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"],
   undoing: ["undo", "undo-agree", "undo-decline"],
 } as const;
-type Listed = { [F in keyof typeof variants]: (typeof variants)[F][number] };
+type Listed = { -readonly [F in keyof typeof variants]: (typeof variants)[F][number] };
 
 const exceptions = new Map([
   ["answer", "The resident answers in its own voice."],

@@ -3,7 +3,6 @@ import type { SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
-  decideVisitorShove,
   type HeardSound,
   hasVisitorLights,
   heardStandingSounds,
@@ -102,13 +101,12 @@ function playerActs(look: Look): OpenAct[] {
   const current = { state, possessions };
   const here = { ...observer, spaceId };
   const actions: OpenAct[] = [];
-  for (const characterId of residents)
-    if (decideVisitorShove(policy, current, here, characterId).ok)
-      actions.push({ kind: "shove", characterId });
   for (const [id, thing] of shown) {
     const item = visitorItemById(policy, id);
     if (!item || thing.id !== visitorHandle(policy, item)) continue;
     const { entity, loose, held } = inView.get(id)!;
+    if (residents.has(thing.id) && entity.spaceId === spaceId)
+      actions.push({ kind: "shove", characterId: thing.id });
     if (item.cover && loose && !held && !entity.heldBy)
       actions.push({ kind: "hide", target: thing.id });
     const parent = entity.containment?.containerId;

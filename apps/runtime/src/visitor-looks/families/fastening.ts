@@ -58,7 +58,10 @@ function available(look: Look) {
     const { entity, held, loose } = inView.get(id)!;
     if (policy.carrying && visitorFact(map, id, "propulsion")) {
       if (loose || held) {
-        const authority = { roles: look.roles, spaceDefinitions: installedSpaces(look.resources) };
+        const authority = {
+          roles: look.roles ?? [],
+          spaceDefinitions: installedSpaces(look.resources),
+        };
         for (const { name: exit } of exits) {
           const action = { kind: "brace", objectId: thing.id, exit } as const;
           if (
