@@ -230,7 +230,8 @@ export function bind(action, visitor, visitors, games, here) {
     }
     if (value.self) return visitor.id;
     if (entities.has(key) && value.name) {
-      const found = [...here.keys()].filter(id=>same(visitor.known.get(id),value));
+      const scope = key==="want" ? visitor.known : here;
+      const found = [...scope.keys()].filter(id=>same(visitor.known.get(id),value));
       if (found.length !== 1) throw new Error(`${found.length} matches for "${value.name}"`);
       return found[0];
     }

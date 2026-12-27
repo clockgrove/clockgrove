@@ -240,8 +240,8 @@ export async function saveGolden(args) {
     return 1;
   }
   for (const [index,step] of steps.entries()) {
-    const field = step.action.kind==="talk" && step.player ? "text":WORDS[step.action.kind];
-    if (step.player && field && !step.action[field])
+    const field = step.action.kind==="talk" && "player" in step ? "text":WORDS[step.action.kind];
+    if ("player" in step && field && !step.action[field])
       console.warn(`Step ${index+1} (${step.action.kind}) uses substitute wording. Supply --wording ${index+1}=TEXT to replace it.`);
   }
   const golden = { pack: { id: record.pack?.id, version: record.pack?.version }, steps };
