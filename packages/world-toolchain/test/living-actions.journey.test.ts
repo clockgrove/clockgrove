@@ -41,6 +41,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
       })),
       mobility: {
         ...policy.mobility,
+        acceptsGifts: [],
         archetypes: policy.mobility!.archetypes.map((a) => ({
           ...a,
           mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
@@ -94,7 +95,15 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     const edge = checked.result.routes.edges.find(
       (e: { from: number; step: unknown }) => e.from === from && isDeepStrictEqual(e.step, step),
     );
-    expect(edge, JSON.stringify(step)).toBeDefined();
+    expect(
+      edge,
+      JSON.stringify({
+        step,
+        from,
+        last: checked.result.routes.edges.at(-1)?.from,
+        stopped: checked.result.stopped,
+      }),
+    ).toBeDefined();
     from = edge.to;
   }
   expect(replay([...handoff, pickup, open, move])).toMatchObject({

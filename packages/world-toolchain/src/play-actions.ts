@@ -105,6 +105,7 @@ function amountField(offer: VisitorOffer) {
     const ask = offer.asks[field];
     if (ask?.kind === "amount") return { field, most: ask.most };
   }
+  return undefined;
 }
 
 function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
@@ -302,13 +303,15 @@ export async function* choices(
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
   const open = state.games?.open.find((g) => g.game === game.id);
+  const spaceOf = (player: number) =>
+    state.visitors?.find((v) => v.personaId === person(player).personaId)?.spaceId;
+  for (let player = 1; player <= players; player++) {
+    if (!spaceOf(player)) yield [{ player, kind: "join" }];
+  }
   for (let player = 1; player <= players; player++) {
     const { personaId } = person(player);
-    const space = state.visitors?.find((v) => v.personaId === personaId)?.spaceId;
-    if (!space) {
-      yield [{ player, kind: "join" }];
-      continue;
-    }
+    const space = spaceOf(player);
+    if (!space) continue;
     const offers = scope.needed ? await menu(player) : [];
     if (!offers) {
       yield "visitor menu unavailable";
@@ -319,7 +322,11 @@ export async function* choices(
         yield { kind: "move", exit: exit.name };
       if (objects.length || game.tests?.length)
         yield* handling(policy, position, player, space!, objects);
-      for (const offer of offers ?? []) {
+      // Explore transfers before changes to fixtures. This keeps the
+      // alternatives for the next holder near the front of the layer.
+      for (const offer of [...(offers ?? [])].sort(
+        (a, b) => Number(b.act.kind === "give") - Number(a.act.kind === "give"),
+      )) {
         if (!scope.relevant(offer)) continue;
         if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {
@@ -352,7 +359,7 @@ export async function* choices(
       )
         yield TRY_RESULTS.map((result) => ({ player, ...action, result }));
     }
-    if (scope.departure) yield [{ player, kind: "leave" }];
+
     if (!open) continue;
     if (game.turns) yield [{ player, kind: "game-pass" }];
     if (game.start.on !== "players" || open.players.length >= players) continue;
@@ -367,4 +374,7 @@ export async function* choices(
           yield [{ player, kind: "game-invite", guest }];
       }
   }
+  if (scope.departure)
+    for (let player = 1; player <= players; player++)
+      if (spaceOf(player)) yield [{ player, kind: "leave" }];
 }
