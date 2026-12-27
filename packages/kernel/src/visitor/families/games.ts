@@ -28,7 +28,6 @@ import {
   type WorldEntity,
 } from "@clockgrove/domain";
 import {
-  type CharacterChoice,
   characterSeat,
   type GameMove,
   leaveRound,
@@ -82,7 +81,6 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 /** The world as a game's conditions read it. */
 export interface GameWorld {
   readonly holdings?: PrivateHoldings;
-  readonly chooseCharacter?: CharacterChoice;
   readonly moves?: readonly GameMove[];
   /** The moves are a settled round's orders: each is settled before the next, as if sent alone. */
   readonly inOrder?: boolean;
@@ -543,8 +541,10 @@ export function settleGames(
         open.players.length < players.max &&
         !plays(open, arrived.person)
       )
+        const side=seatFor(current());
         record({
           action: "game-join",
+          ...(side && {sideId:side.id}),
           ...arrived.person,
           gameId: open.gameId,
           begins: beginsWithOneMore(game, open),
@@ -604,8 +604,10 @@ export function settleGames(
       for (const { actorId } of characters) {
         const seat = characterSeat(actorId);
         if (current().players.some((one) => samePerson(one, seat))) continue;
+        const side=seatFor(current());
         record({
           action: "game-join",
+          ...(side && {sideId:side.id}),
           gameId,
           ...seat,
           begins: beginsWithOneMore(game, current()),
@@ -643,9 +645,6 @@ export function settleGames(
         (who: GamePerson) => character(who) || (world.present?.(who) ?? true),
         world.wallTime,
         record,
-        (player: GamePlayer) =>
-          !gameActRefusal(game, current(), player, world, dealtPieces, "game-agree"),
-        world.chooseCharacter,
       ] as const;
       const earned =
         world.inOrder && moves.length

@@ -37,6 +37,7 @@ import { encodePartitionState } from "../partition-state.js";
 import { VISITOR_COMMONS } from "../visitor/events.js";
 import { type Acting, actFor, withActs } from "./acting.js";
 import { followingEvent, holdingEvent } from "./record.js";
+import { residentBody } from "./resident-play.js";
 import { orderAct, orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -196,8 +197,9 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
     /** Does one order on the state as it now is, or says why it cannot be done. */
     const attempt = (who: SealedGiven, order: ReturnType<typeof orderAct>, kind: string) => {
       const visitors = visitorsOf(after.state);
-      const body = visitors.body(personOf(who) as VisitorIdentity);
-      const roles = locked.visitorRoles?.[keyOf(who)];
+      const resident=residentBody(after.state,who,cause);
+      const body = resident ?? visitors.body(personOf(who) as VisitorIdentity);
+      const roles = resident ? [] : locked.visitorRoles?.[keyOf(who)];
       if (!body?.spaceId || body.steppedOut?.mode === "out")
         return { why: "you were not in the world." };
       if (!roles) return { why: "you may no longer act here." };

@@ -44,6 +44,7 @@ import {
   UtilityPrepared,
   WorldBehaviorMismatchError,
 } from "./errors.js";
+import { playResidents } from "./resident-play.js";
 import { CharactersPrepared } from "./game-character.js";
 import { refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
@@ -255,6 +256,12 @@ export async function runWorldCommand(
     ports.journal.executeWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
+        const residents = behavior && installed?.games?.some(game=>game.turns?.characters);
+        if(residents && locked.live){
+          // Trials share the same immutable document, as with standing acts.
+          const {live:_,...snapshot}=locked;
+          locked=snapshot;
+        }
         decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
@@ -294,7 +301,7 @@ export async function runWorldCommand(
             throw new PlaceMessageRefusedError(
               `${placeMessage.kind}: ${JSON.stringify(step.stableResult)}`,
             );
-          return withHoldings(
+          const settle = (step:WorldCommandAppend)=>withHoldings(
             journalRequest,
             locked,
             withGames(
@@ -306,11 +313,14 @@ export async function runWorldCommand(
               perceived,
               began,
               wallTime,
-              model,
-              String(revision),
+
             ),
-            games,
+            games,!!residents
           );
+          const first=settle(step);
+          if(!residents||!installed||!behavior||!first.after||!first.events.length||first.continuation||locked.physicalBranch)return first;
+          const {after:_,...played}=playResidents({request:journalRequest,locked,behavior,installed:ports.visitors??{policy:installed,contentHash:behavior.contentHash,...(spaces&&{spaceDefinitions:spaces}),...(facts&&{facts})},perception:perceived,wallTime},first,settle,model);
+          return played;
         };
         const anchor = locked.visitorAnchor;
         if (visit) {

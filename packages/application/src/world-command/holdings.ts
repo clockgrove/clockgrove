@@ -52,9 +52,11 @@ export function withHoldings(
   locked: LockedPartitionState,
   append: WorldCommandAppend,
   policy: Pick<VisitorMap, "holdings"> | undefined,
+  retain = false,
 ): WorldCommandAppend {
   // The state an act left is handed over for what follows from it alone, and goes no further.
-  const { after, dealt, ...act } = append;
+  const { after, dealt, ...rest } = append;
+  const act = retain && after ? {...rest,after} : rest;
   const { events, state, rowChanges } = act;
   if (
     !policy?.holdings?.length ||
@@ -90,15 +92,11 @@ export function withHoldings(
   for (const fact of facts) all.push(holdingEvent(request, all, time, fact));
   verifyJournalRequest({ ...request, events: all }, JOURNAL_EVENT_REGISTRY);
   const commit = live?.amend({ privateHoldings: held }, random);
-  const next =
-    commit?.state ??
-    encodePartitionState({
-      ...after!,
-      state: withPrivateHoldings(after!.state, held),
-      randomState: random,
-    });
+  const leftAfter = after && {...after,state:withPrivateHoldings(after.state,held),randomState:random};
+  const next = commit?.state ?? encodePartitionState(leftAfter!);
   return {
     ...act,
+    ...(retain && leftAfter && {after:leftAfter}),
     events: all,
     state: next,
     ...(commit && { rowChanges: commit.rowChanges }),

@@ -53,7 +53,6 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { type CharacterModel, characterChoices } from "./game-character.js";
 import { dealHands } from "./holdings.js";
 import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
@@ -204,8 +203,6 @@ export function withGames(
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
   wallTime?: () => bigint,
-  model?: CharacterModel,
-  basis?: string,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
   const { tried, gameMoves, ...act } = append;
@@ -253,12 +250,6 @@ export function withGames(
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
   let earned = 0;
   const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
-  const choices =
-    (model || locked.characterAnswers) &&
-    basis &&
-    policy.games.some((game) => game.turns?.characters)
-      ? characterChoices(request.command.commandId, basis, model, locked.characterAnswers)
-      : undefined;
   const actor =
     principalId && worldMembershipId && personaId
       ? personOf({ principalId, worldMembershipId, personaId })
@@ -271,7 +262,6 @@ export function withGames(
     {
       time,
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
-      ...(choices && { chooseCharacter: choices.chooseCharacter }),
       ...(gameMoves && { moves: gameMoves }),
       inOrder: request.command.type === "world.game-deadline",
       ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),
@@ -331,7 +321,6 @@ export function withGames(
       return found ?? undefined;
     },
   );
-  choices?.prepare();
   if (!settled.facts.length) return act;
 
   const added: JournalEventDraft[] = [];

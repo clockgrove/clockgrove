@@ -2,7 +2,7 @@ import type { VisitorBody, WorldBehaviorPack } from "@clockgrove/domain";
 import { sensesOf, visitorsOf } from "@clockgrove/kernel";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
-import type { ActPerception } from "../visitor/act.js";
+import type { ActPerception, VisitorAct } from "../visitor/act.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { familiesOf } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
@@ -68,6 +68,7 @@ export function actFor(
     act: { type, payload },
     cause,
     settling,
+    inspect,
   }: {
     readonly body: VisitorBody & { readonly spaceId: NonNullable<VisitorBody["spaceId"]> };
     readonly roles: readonly string[];
@@ -77,6 +78,7 @@ export function actFor(
     };
     readonly cause: string;
     readonly settling?: SettlingRound;
+    readonly inspect?: (act: VisitorAct) => void;
   },
 ): WorldCommandAppend {
   const attributed = attributedTo(request, body, cause);
@@ -114,7 +116,7 @@ export function actFor(
     sensesOf(visitors, body),
     perception,
     locked.sharedWorld === true || visitors.shared(),
-    { visitor: body, offset, roles, ...(settling && { settling }) },
+    { visitor: body, offset, roles, ...(inspect && {inspect}), ...(settling && { settling }) },
   );
 }
 
