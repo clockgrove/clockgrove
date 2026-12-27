@@ -51,7 +51,9 @@ it.concurrent("tells only of a skip still waiting for Ada's word", async ({ onTe
     ).toEqual([ada.personaId]);
   };
   // A request is personal skip news. Bo chose it too, but already voted.
-  await register(bo.token);
+  const other = await teller(URL_);
+  town.answers(other.feed.createWebhookHandler());
+  await other.register(bo.token);
   await call("news", { token: bo.token, kinds: ["skip"] });
   await ask("first");
   expect(await sweep(15 * MINUTE)).toEqual([]);
