@@ -3,6 +3,7 @@
 // test-claim: A living game's private score explanations follow acts, perceptions and undo.
 // test-reason: Requires two authenticated guests in a private world, replay and actual command receipts.
 import { expect, it } from "vitest";
+import { outcomeText } from "../../../templates/play-view/index.js";
 import { guestWorlds } from "./guest-shared-world.js";
 
 it("explains only my points and what I perceived, through undo", async ({ onTestFinished }) => {
@@ -47,7 +48,18 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   };
   const { call } = await start("scores", true, undefined, {
     time: "either",
-    policy: { games: [game] },
+    policy: {
+      games: [
+        game,
+        {
+          ...game,
+          id: "race",
+          name: "Race",
+          score: { name: "Finish" },
+          endings: [{ ...game.endings[0], when, points: 4, says: "First up!" }],
+        },
+      ],
+    },
   });
   const ask = async (tool: string, args: Record<string, unknown> = {}) => {
     const result = await call(tool, args);
@@ -74,13 +86,36 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
     expect.objectContaining({ text: expect.stringContaining("You look closely at Desk") }),
   );
   expect(JSON.stringify(await history(other))).not.toContain("You look closely");
+  const thing = "beacon.hammer";
+  await ask("shared_carry", { token, act: "pickup", thingId: thing });
+  expect((await ask("play_why", { token, thing })).entries).toContainEqual(
+    expect.objectContaining({ text: expect.stringMatching(/^You picked up /u) }),
+  );
   const move = () => ask("play_act", { token, action: { kind: "go", exit: "north" } });
   const answer = await move();
   const changes = [
     { worth: 3, says: "You reached the lookout." },
     { worth: -1, says: "You paid the stair toll." },
   ].map((change) => ({ ...change, act: "move", at: expect.stringMatching(/^\d+$/u) }));
-  expect(answer.outcome.scoreChanges).toEqual(changes.map((change) => ({ ...change, gameId })));
+  const bonus = {
+    gameId: "game-2",
+    act: "move",
+    worth: 4,
+    says: "First up!",
+    at: expect.stringMatching(/^\d+$/u),
+  };
+  expect(answer.outcome.scoreChanges).toEqual([
+    ...changes.map((change) => ({ ...change, gameId })),
+    bonus,
+  ]);
+  expect(outcomeText(answer.outcome)).toContain(
+    "+3 You reached the lookout.\n-1 You paid the stair toll.",
+  );
+  expect((await ask("play_why", { token, gameId: "game-2" })).score).toEqual({
+    name: "Finish",
+    yours: 4,
+    changes: [{ act: "move", worth: 4, says: "First up!", at: bonus.at }],
+  });
   const score = { ...zero, yours: 2, shared: 2, rank: "Scout", changes };
   expect((await view()).score).toEqual(score);
   const why = async (by = token) => (await ask("play_why", { token: by, gameId })).score;
@@ -90,7 +125,11 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   expect(JSON.stringify([initial, answer, await view()])).not.toMatch(
     /secret|Hidden lantern|Keeper/u,
   );
-  expect((await ask("play_undo", { token })).outcome.status).toBe("committed");
+  const undo = (await ask("play_undo", { token })).outcome;
+  expect(undo.status).toBe("committed");
+  expect(undo.scoreChanges).toContainEqual(
+    expect.objectContaining({ worth: -3, says: "You reached the lookout." }),
+  );
   expect(await why()).toEqual(zero);
   await move();
   expect(await why()).toEqual(score);

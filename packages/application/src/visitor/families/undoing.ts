@@ -2,6 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   applyKeptPoints,
   createWorldState,
+  gameFactOf,
   keptThroughUndo,
   samePerson,
   type UndoneFact,
@@ -130,6 +131,32 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     const otherKept = back.places.flatMap((place) =>
       keptThroughUndo(act.policy.games, place.restoredGames, place.facts ?? []),
     );
+    const reversed = (facts: readonly unknown[], stays: typeof kept) =>
+      facts.flatMap((value) => {
+        const point = gameFactOf(value);
+        if (
+          point?.action !== "game-points" ||
+          !samePerson(point, act) ||
+          stays.some(
+            (one) =>
+              one.gameId === point.gameId && one.points === point.points && samePerson(one, act),
+          )
+        )
+          return [];
+        return [
+          {
+            gameId: point.gameId,
+            act: "undo",
+            at: state.simulationTime.toString(),
+            worth: -point.worth,
+            says: point.credit?.says ?? point.points,
+          },
+        ];
+      });
+    const scoreChanges = [
+      ...reversed(back.facts, kept),
+      ...back.places.flatMap((place) => reversed(place.facts ?? [], otherKept)),
+    ];
     const retained = new Set(
       act.behavior.policy.stances?.subjects
         .filter((subject) => subject.undo === "kept")
@@ -170,6 +197,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         announced: back.places.length > 0,
         ...(returned && { visitorSpaceId: returned.anchor }),
         receipt: {
+          ...(scoreChanges.length && { scoreChanges }),
           undone: {
             acts,
             players,

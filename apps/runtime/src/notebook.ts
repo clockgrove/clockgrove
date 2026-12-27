@@ -387,6 +387,20 @@ export async function readNotebook(
         notebook: {
           through,
           replay,
+          ...(thing !== undefined && {
+            handled(event: StoredEvent, item: { id: string; name: string }, verb: string) {
+              written.push({
+                sequence: event.partitionSequence,
+                entry: {
+                  kind: "perceived",
+                  eventId: event.eventId,
+                  at: event.simulationTime.toString(),
+                  text: `You ${verb} ${item.name}.`,
+                  about: [known.shown(item)],
+                },
+              });
+            },
+          }),
           stoodIn(id) {
             const { name } = known.stoodIn(id) ?? {};
             if (name !== undefined) rooms.set(id, name);
