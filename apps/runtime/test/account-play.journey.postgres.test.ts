@@ -2,26 +2,10 @@
 // test-seconds: 40
 // test-claim: Members and guests play together through the living tools, with the same public names, perceptions and game.
 // test-reason: Exercises issuer verification, the real Worker and PostgreSQL from two independent MCP connections.
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
-import { eventClient, guestWorlds, poster } from "./guest-shared-world.js";
+import { member } from "./account-tools.js";
+import { guestWorlds, poster } from "./guest-shared-world.js";
 import type { Body } from "./lighthouse-world.js";
-
-async function member(origin: string, credential: string) {
-  const { client } = eventClient("member");
-  onTestFinished(() => client.close());
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
-      requestInit: { headers: { authorization: "Bearer " + credential } },
-    }),
-  );
-  return async (name: string, args: object = {}) => {
-    const result = await client.callTool({ name, arguments: args });
-    const [first, ...media] = result.content as { text: string }[];
-    const value = JSON.parse(first!.text) as Body;
-    return { ...value, media } as Body;
-  };
-}
 
 it("plays a named game with a guest as a signed-in visitor", async () => {
   const start = await guestWorlds(onTestFinished);
