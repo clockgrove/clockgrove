@@ -395,13 +395,13 @@ unchanged.
 `clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
 writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
 `.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
-saved, and only when its last `playing` or `won` answer, the one the recorder reads `won` from,
-won; an existing golden is never overwritten. The command exits 0 when saved, 1 when the
+saved. A solo living run needs a game read after each act through the first win. Other runs require that the last `playing` or `won` answer, the one the recorder reads `won` from,
+won. An existing golden is never overwritten. The command exits 0 when saved, 1 when the
 record is unreadable, not won, the golden exists or a wording is missing or misplaced, and 2 for a
 usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
-with one step per played `act` call of the game whose answer set the win; the record's other
+with one step per played `play_act` or `act` call of the game whose answer set the win; the record's other
 games are left out.
 `outcome` is the refusal code, or `playing` or `won`.
 `place` is the answer's look name, `carried` the sorted inventory names and `score` the
@@ -421,7 +421,7 @@ fixed wording (`Try it.` for an attempt, `Hello.` for a say, no topic for a talk
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
-calls `look` and stops the golden at the first outcome or state difference. Each golden prints
+calls `play_look` or `look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 
 For a pack with `livingOnly: true`, replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Other verbs fail at their step.

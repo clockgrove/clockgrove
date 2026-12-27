@@ -227,7 +227,8 @@ export function oddActions(calls) {
   };
   calls.forEach(({ name, input, answer, error }, index) => {
     if (error || answer === null || answer === undefined) return;
-    const settled = name === "shared_retry" ? pending.get(input?.retry) : undefined;
+    const settled =
+      name === "shared_retry" || name === "play_act" ? pending.get(input?.retry) : undefined;
     if (settled) {
       Object.assign(settled, shared(answer?.outcome));
       awaiting(settled, answer?.outcome);
@@ -236,11 +237,12 @@ export function oddActions(calls) {
     if (
       !(
         name === "shared_attempt" ||
+        (name === "play_act" && typeof input?.words === "string") ||
         ((name === "act" || name === "play_act") && input?.action?.kind === "attempt")
       )
     )
       return;
-    const text = input?.text ?? input?.action?.text ?? null;
+    const text = input?.text ?? input?.words ?? input?.action?.text ?? null;
     if (name === "shared_attempt" || name === "play_act") {
       const entry = { call: index + 1, text, ...shared(answer?.outcome) };
       tried.push(entry);

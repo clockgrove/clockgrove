@@ -401,7 +401,7 @@ export default {
       const engine = await worker.fetch(request, env);
       if (!engine.ok) return engine;
       // Only the town owns the local game ledger. A private world's costs are all in PostgreSQL.
-      const query = await privateRequest.clone().json<{ worldId: string }>();
+      const query = (await privateRequest.clone().json()) as { worldId: string };
       if (query.worldId !== env.LOCAL_TOWN_WORLD_ID) return engine;
       const clients = await games.fetch(privateRequest);
       if (!clients.ok)

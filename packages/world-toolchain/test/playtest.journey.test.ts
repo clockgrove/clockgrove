@@ -121,6 +121,22 @@ it("records isolated guest cave runs through the installed CLI and fails when no
     const text = await readFile(join(folder, file), "utf8");
     expect(text).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
     const record = JSON.parse(text);
+    if (record.won) {
+      const { goldenSteps } = await import("../src/golden.mjs");
+      const steps = goldenSteps(record);
+      expect(steps?.map((step) => step.action.kind)).toEqual([
+        "pickup",
+        "move",
+        "pickup",
+        "move",
+        "drop",
+      ]);
+      expect(steps?.at(-1)).toMatchObject({
+        action: { objectId: { name: "singing stone", carried: true } },
+        outcome: "won",
+        state: { place: "hut", carried: ["key"], score: 1 },
+      });
+    }
     games.set(record.calls[0].answer.world.worldId, record.won);
     expect(record.setId).toEqual(expect.any(String));
     sets.set(record.setId, (sets.get(record.setId) ?? 0) + 1);

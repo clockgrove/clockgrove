@@ -101,6 +101,86 @@ function self(answer) {
 /** @param {any} call @returns {string|undefined} */
 const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
 
+/** Pair each living act with the player's next score read, stopping at the first win.
+ * @param {any[]} calls @returns {Step[]|null}
+ */
+function livingSteps(calls) {
+  const win = calls.find(
+    (call) =>
+      call.name === "play_games" &&
+      !call.error &&
+      call.answer?.ended?.some((/** @type {any} */ game) =>
+        game.players.some((/** @type {any} */ player) => player.you && player.result === "win"),
+      ),
+  );
+  if (!win?.worldId) return null;
+  /** @type {Map<string, Reference>} */
+  const known = new Map();
+  /** @type {Step[]} */
+  const steps = [];
+  let pending;
+  for (const call of calls) {
+    if ((call.answer?.world?.worldId ?? call.worldId) !== win.worldId || call.error) continue;
+    const { look, outcome } = call.answer ?? {};
+    if (call.name === "play_act") {
+      if (pending || !look || !outcome) return null;
+      const input = call.input?.action ?? { kind: "attempt" };
+      // Save only replayable fields. Never copy free-form words or credentials.
+      let action;
+      switch (input.kind) {
+        case "go":
+          action = { kind: "move", exit: input.exit };
+          break;
+        case "carry":
+          if (!["pickup", "drop"].includes(input.act)) return null;
+          action = { kind: input.act, objectId: input.thingId };
+          break;
+        case "attempt":
+        case "touch":
+        case "listen":
+        case "wait":
+          action = { kind: input.kind };
+          break;
+        case "light":
+        case "extinguish":
+          action = { kind: input.kind, target: input.target };
+          break;
+        case "put":
+          action = { kind: "put", objectId: input.objectId, containerId: input.containerId };
+          break;
+        default:
+          return null;
+      }
+      for (const key of OPERANDS) {
+        const id = /** @type {Record<string,any>} */ (action)[key];
+        if (typeof id !== "string") continue;
+        if (!known.has(id)) return null;
+        Object.assign(action, { [key]: { ...known.get(id) } });
+      }
+      pending = { action, look, outcome };
+    }
+    if (look) learn(livingLook(look, known), known);
+    if (call.name !== "play_games" || !pending) continue;
+    const games = [...call.answer.playing, ...call.answer.ended];
+    if (games.length !== 1 || games[0].players.length !== 1) return null;
+    const [player] = games[0].players;
+    const { action, look: after, outcome: receipt } = pending;
+    steps.push({
+      action,
+      ...(receipt.ruling && { ruled: true }),
+      ...observe({
+        outcome: receipt.code ?? (player.result === "win" ? "won" : "playing"),
+        look: after.place,
+        inventory: livingLook(after, known).answer.inventory,
+        score: player.score,
+      }),
+    });
+    if (call === win) return steps;
+    pending = undefined;
+  }
+  return null;
+}
+
 /**
  * The steps of the game that set the record's result: each `act` with its operands as references
  * and the agent's own words left out. Like the recorder, the result is the last call whose answer
@@ -109,6 +189,8 @@ const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
  */
 export function goldenSteps(record) {
   const calls = Array.isArray(record.calls) ? record.calls : [];
+  if (calls.some((/** @type {any} */ call) => call?.name === "play_start"))
+    return livingSteps(calls);
   const last = calls.findLast((/** @type {any} */ call) =>
     ["playing", "won"].includes(played(call?.answer)?.outcome),
   );
@@ -301,6 +383,13 @@ export function resolve(action, look, player) {
  */
 export function livingAction(action) {
   switch (action.kind) {
+    case "touch":
+    case "listen":
+    case "wait":
+    case "light":
+    case "extinguish":
+    case "put":
+      return action;
     case "attempt":
       return { kind: "attempt", text: action.text };
     case "move":

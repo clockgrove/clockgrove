@@ -137,7 +137,8 @@ export function goalProgress(parts, given) {
   const origins = [];
   const calls = given.map((call) => {
     const origin =
-      call.name === "shared_retry" && typeof call.input?.retry === "string"
+      (call.name === "shared_retry" || call.name === "play_act") &&
+      typeof call.input?.retry === "string"
         ? pending.get(call.input.retry)
         : undefined;
     const retry = call.answer?.outcome?.retry;
@@ -158,7 +159,8 @@ export function goalProgress(parts, given) {
   const refused = (call) =>
     call.answer?.refusal !== undefined || call.answer?.answer?.refusal !== undefined;
   /** @param {Call} call */
-  const kind = (call) => call.input?.action?.kind;
+  const kind = (call) =>
+    typeof call.input?.words === "string" ? "attempt" : call.input?.action?.kind;
   const self = new Set();
   for (const call of calls) {
     if (
