@@ -3,6 +3,7 @@ import { createWorldState, personaHolder, type WorldState } from "@clockgrove/do
 import {
   afterFastening,
   barRoles,
+  consentDenial,
   decideFastening,
   type FasteningAct,
   type FasteningChange,
@@ -113,7 +114,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const sensing = fasteningSense(map, !visitorDark(policy, spaceId, state, act.senses));
     if (sensing) {
       const roles = things
-        .filter((t) => t.loose)
+        .filter((thing) => thing.loose && !consentDenial(map, state, act, [thing.objectId]))
         .map((thing) => ({ thing, roles: barRoles(map, state, thing.entity, thing.held) }));
       const targets = roles.filter((r) => r.roles?.target);
       for (const { thing: board, roles: role } of roles) {

@@ -67,6 +67,19 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       const response = await post("/v1/runtime/commands", body, token);
       const result = await response.json();
       const decoded = decodeVisitorCommandResult(result, commandId);
+      if (action.kind === "bar" && decoded.status === "committed") {
+        const { events } = decodeCanonicalNode(result) as {
+          events: { type: string; payload: unknown }[];
+        };
+        if (action.targetId === "beacon.desk")
+          expect(events.find((e) => e.type === "visitor.mobility")?.payload).toEqual({
+            kind: "drop",
+          });
+        else
+          expect(events.find((e) => e.type === "visitor.fastening")?.payload).toEqual({
+            outcome: "barred",
+          });
+      }
       if (action.kind === "force" && decoded.status === "committed") {
         const { events } = decodeCanonicalNode(result) as {
           events: { type: string; payload: unknown }[];
