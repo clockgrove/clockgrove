@@ -334,9 +334,10 @@ export const resourceSchema = dataSchema(
     .strictObject({
       kind: resourceKindSchema,
       quantity: materialQuantitySchema,
-      capacity: positiveVersion.optional(),
+      capacity: materialQuantitySchema.refine((n) => n > 0).optional(),
+      lowReported: z.literal(true).optional(),
       lightNotices: z
-        .strictObject({ lowAt: positiveVersion, low: name, out: name })
+        .strictObject({ lowAt: materialQuantitySchema.refine((n) => n > 0), low: name, out: name })
         .readonly()
         .optional(),
     })

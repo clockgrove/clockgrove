@@ -96,7 +96,18 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         }
         await go("gallery");
         oil(await act(take("cave.stone")), refill ? 1 : 3);
+        if (refill) {
+          const spent = await act({ kind: "sleep", minutes: 1 });
+          expect(spent.light).toBe("dark");
+          expect(notices).toEqual([low, out, low, out]);
+        }
         await go("ledge", "stairs", "seep", "mouth", "hut");
+        if (friend) {
+          const away = await call("play_look", { token: friend });
+          expect(away.error).toBe(false);
+          expect(away.value.perceived).not.toContain(low);
+          expect(away.value.perceived).not.toContain(out);
+        }
         expect(notices).toEqual(refill ? [low, out, low, out] : [low, out]);
         const win = { result: "win", score: 1 };
         expect((await call("play_games", { token: friend ?? token })).value.ended).toMatchObject([

@@ -167,7 +167,7 @@ export type AmountEventData =
     }>
   | Readonly<{
       type: "amount.joined";
-      /** All of `fromObjectId` went into `toObjectId`; `name` is that of an individual who rejoined. */
+      /** As much of `fromObjectId` as fits went into `toObjectId`; `name` is that of an individual who rejoined. */
       payload: Readonly<{
         fromObjectId: ObjectId;
         toObjectId: ObjectId;
@@ -422,6 +422,7 @@ function changed(
   entities: readonly WorldEntity[],
   { objectId, kind }: Omit<Units, "quantity">,
   delta: number,
+  burningUse = false,
 ): readonly WorldEntity[] {
   const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
@@ -432,8 +433,23 @@ function changed(
     quantity > (entity.resource.capacity ?? Number.MAX_SAFE_INTEGER)
   )
     bad("quantity", "impossible amount");
+  const { lowReported, ...resource } = entity.resource;
+  const warned =
+    delta <= 0 &&
+    quantity > 0 &&
+    (lowReported ||
+      (burningUse &&
+        delta < 0 &&
+        resource.lightNotices &&
+        quantity <= resource.lightNotices.lowAt));
   return withEntities(entities, [
-    [objectId, { ...entity, resource: { ...entity.resource, quantity } }],
+    [
+      objectId,
+      {
+        ...entity,
+        resource: { ...resource, quantity, ...(warned && { lowReported: true as const }) },
+      },
+    ],
   ]);
 }
 
@@ -585,7 +601,12 @@ function changedThings(
       const { quantity, short, change } = payload;
       if (quantity < 0 || !Number.isSafeInteger(short) || short < 0)
         bad("quantity", "expected whole units");
-      const next = changed(entities, payload, change === "make" ? quantity : -quantity);
+      const next = changed(
+        entities,
+        payload,
+        change === "make" ? quantity : -quantity,
+        change === "use" && !!thing(payload.objectId).burning,
+      );
       if (!payload.extinguish) return { entities: next, spent: [payload.objectId] };
       const { burning, ...empty } = thing(payload.objectId);
       if (!burning || change !== "use" || empty.resource?.quantity !== quantity)
@@ -593,7 +614,7 @@ function changedThings(
       return {
         spent: [payload.objectId],
         entities: withEntities(next, [
-          [payload.objectId, { ...empty, resource: { ...empty.resource, quantity: 0 } }],
+          [payload.objectId, { ...empty, resource: findEntity(next, payload.objectId)!.resource! }],
         ]),
       };
     }

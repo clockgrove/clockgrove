@@ -70,8 +70,8 @@ own time, so a month settled at once equals one lived through.
 A resource may declare a positive `capacity`. Joins leave the excess at the source (an
 indivisible amount must fit whole). A scheduled `make` fills only the remaining room.
 A burning resource may declare `lightNotices: {lowAt, low, out}`. Visitors who can see
-the flame see `low` when use crosses down to or below the positive threshold and `out`
-on extinction, which takes precedence. Refilling above the threshold rearms the warning.
+the flame see `low` on the first burn at or below the positive threshold and `out`
+on extinction, which takes precedence. Adding fuel clears the recorded `lowReported` flag.
 
 [word-budget]: # (75)
 

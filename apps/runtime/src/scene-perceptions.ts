@@ -50,6 +50,7 @@ import {
   characterHolder,
   clashOf,
   decodeHoldingFact,
+  findEntity,
   fixedPoint,
   gamePhase,
   type Holder,
@@ -1311,7 +1312,7 @@ export async function readScenePerceptions(
       // Resolve the last flicker while the flame itself still lights the room.
       const { objectId, quantity, extinguish } = kernelEvent.payload;
       const { before } = entry;
-      const lamp = before.entities.find((thing) => thing.objectId === objectId);
+      const lamp = findEntity(before.entities, objectId);
       const fuel = lamp?.resource;
       const words = fuel?.lightNotices;
       if (
@@ -1325,13 +1326,14 @@ export async function readScenePerceptions(
       ) {
         const description = extinguish
           ? words.out
-          : fuel.quantity > words.lowAt && fuel.quantity - quantity <= words.lowAt
+          : !fuel.lowReported && findEntity(at.entities, objectId)?.resource?.lowReported
             ? words.low
             : undefined;
-        const item = visitors && visitorItemById(visitors, objectId);
         if (
           description &&
-          (!item || !visitors || knownVisitorItem(visitors, visitor, item)) &&
+          visitors &&
+          !visitors.secretElements?.has(objectId) &&
+          identifiableItem(visitors, visitor, objectId, true) &&
           (!policy ||
             hasFullDetail(
               senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
