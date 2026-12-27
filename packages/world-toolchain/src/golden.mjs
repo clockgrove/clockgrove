@@ -469,86 +469,96 @@ export async function play(client, steps, route) {
     const visitor = visitors[(step.player ?? 1) - 1];
     if (!visitor) return fail(index, "player absent");
     const { token, known } = visitor;
-    const inspect = () =>
-      tool(client, "play_look", { token, ...(step.action.tradeId && { plot: {} }) });
-    let look = await inspect();
-    // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
-    if (visitor.crossing) {
-      const deadline = Date.now() + 30000;
-      while (!look.value?.look?.place && Date.now() < deadline) {
-        await delay(250);
-        look = await inspect();
-      }
-      if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
-      visitor.crossing = false;
-    }
-    if (look.error) return fail(index, look.error);
-    const here = livingLook(look.value.look, known);
-    remember(visitor, look.value, 0);
-    let action;
-    if (step.player) {
-      /** @type {any[]} */
-      let games = [];
-      const instance =
-        step.action.gameId ??
-        (route && !step.state && gameOperand(step.action.kind) ? { game: route.game } : undefined);
-      if (instance) {
-        const read = await tool(client, "play_games", { token });
-        if (read.error) return fail(index, read.error);
-        games = [...read.value.playing, ...read.value.invitations];
-      }
-      try {
-        action = bind(
-          instance ? { ...step.action, gameId: instance } : step.action,
-          visitor,
-          visitors,
-          games,
-          learn(here),
-        );
-      } catch (error) {
-        return fail(index, error.message);
-      }
-      if (action.kind === "order" && step.wording) action.words ??= "Hello.";
-      else if (PLACEHOLDER[action.kind]) action.text ??= PLACEHOLDER[action.kind];
-      if (action.kind === "game-hint") {
-        const fresh = await tool(client, "play_hint", {
-          token,
-          gameId: action.gameId,
-          level: action.quote?.level ?? action.level,
-        });
-        const purchase = fresh.value?.hint?.action;
-        if (purchase?.kind !== "game-hint" || purchase.gameId !== action.gameId)
-          return fail(index, fresh.error ?? "missing hint quote");
-        action = purchase;
-      }
+    const returning = step.action.kind === "play_join";
+    let acted;
+    if (returning) {
+      // A visitor who left has no place to inspect until they re-enter.
+      acted = await tool(client, "play_join", { token });
     } else {
-      const resolved = resolve(step.action, here, visitor.id);
-      if (!resolved.action) return fail(index, resolved.problem ?? "nothing to act on");
-      action = resolved.action;
-    }
-    const act = livingAction(action);
-    const { kind, ...args } = act;
-    const acted =
-      kind === "play_undo" || kind === "play_leave"
-        ? await tool(client, kind, { ...args, token })
-        : await tool(
-            client,
-            "play_act",
-            kind === "retry"
-              ? { token, retry: act.retry }
-              : kind === "words"
-                ? { token, words: act.text, toolId: act.toolId, targetId: act.targetId }
-                : { token, action: act },
+      const inspect = () =>
+        tool(client, "play_look", { token, ...(step.action.tradeId && { plot: {} }) });
+      let look = await inspect();
+      // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
+      if (visitor.crossing) {
+        const deadline = Date.now() + 30000;
+        while (!look.value?.look?.place && Date.now() < deadline) {
+          await delay(250);
+          look = await inspect();
+        }
+        if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
+        visitor.crossing = false;
+      }
+      if (look.error) return fail(index, look.error);
+      const here = livingLook(look.value.look, known);
+      remember(visitor, look.value, 0);
+      let action;
+      if (step.player) {
+        /** @type {any[]} */
+        let games = [];
+        const instance =
+          step.action.gameId ??
+          (route && !step.state && gameOperand(step.action.kind)
+            ? { game: route.game }
+            : undefined);
+        if (instance) {
+          const read = await tool(client, "play_games", { token });
+          if (read.error) return fail(index, read.error);
+          games = [...read.value.playing, ...read.value.invitations];
+        }
+        try {
+          action = bind(
+            instance ? { ...step.action, gameId: instance } : step.action,
+            visitor,
+            visitors,
+            games,
+            learn(here),
           );
+        } catch (error) {
+          return fail(index, error.message);
+        }
+        if (action.kind === "order" && step.wording) action.words ??= "Hello.";
+        else if (PLACEHOLDER[action.kind]) action.text ??= PLACEHOLDER[action.kind];
+        if (action.kind === "game-hint") {
+          const fresh = await tool(client, "play_hint", {
+            token,
+            gameId: action.gameId,
+            level: action.quote?.level ?? action.level,
+          });
+          const purchase = fresh.value?.hint?.action;
+          if (purchase?.kind !== "game-hint" || purchase.gameId !== action.gameId)
+            return fail(index, fresh.error ?? "missing hint quote");
+          action = purchase;
+        }
+      } else {
+        const resolved = resolve(step.action, here, visitor.id);
+        if (!resolved.action) return fail(index, resolved.problem ?? "nothing to act on");
+        action = resolved.action;
+      }
+      const act = livingAction(action);
+      const { kind, ...args } = act;
+      acted =
+        kind === "play_undo" || kind === "play_leave"
+          ? await tool(client, kind, { ...args, token })
+          : await tool(
+              client,
+              "play_act",
+              kind === "retry"
+                ? { token, retry: act.retry }
+                : kind === "words"
+                  ? { token, words: act.text, toolId: act.toolId, targetId: act.targetId }
+                  : { token, action: act },
+            );
+    }
     if (acted.error) return fail(index, acted.error);
     const { outcome, look: after } = acted.value;
-    if (!outcome) return fail(index, "act gave no outcome");
+    if (returning && !acted.value.token) return fail(index, "could not rejoin");
+    if (!returning && !outcome) return fail(index, "act gave no outcome");
     remember(visitor, acted.value, index + 1);
-    visitor.crossing = !!outcome.crossing;
+    visitor.crossing = !!outcome?.crossing;
     const inventory = after && livingLook(after, known).answer.inventory;
-    if (step.status && step.status !== outcome.status)
-      return fail(index, `status expected ${step.status}, got ${outcome.status}`);
-    if (route && !step.state && outcome.code) return fail(index, outcome.code);
+    if (step.status && step.status !== outcome?.status)
+      return fail(index, `status expected ${step.status}, got ${outcome?.status}`);
+    if (route && !step.state && outcome?.code) return fail(index, outcome.code);
     if (step.afterJoin) {
       const problem = await seat(step.afterJoin);
       if (problem) return fail(index, problem);
@@ -574,7 +584,7 @@ export async function play(client, steps, route) {
         step,
         observe({
           outcome:
-            outcome.code ?? (player?.result === "win" ? "won" : (player?.result ?? "playing")),
+            outcome?.code ?? (player?.result === "win" ? "won" : (player?.result ?? "playing")),
           look: after?.place,
           inventory,
           score: step.player && !step.observer ? null : player?.score,

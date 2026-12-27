@@ -353,6 +353,7 @@ export function livingSteps(calls, lookAt, observe) {
       visitors.length = 0;
       slots.clear();
     }
+    const returning = call.name === "play_join" && slots.has(identity);
     if (entering && !slots.has(identity)) {
       visitors.push(visitorOf(answer));
       slots.set(identity, visitors.length);
@@ -368,26 +369,26 @@ export function livingSteps(calls, lookAt, observe) {
     }
     const visitor = visitors[player - 1];
     const { look, outcome } = answer;
-    const mutation = ["play_act", "play_leave", "play_undo"].includes(call.name);
+    const mutation = returning || ["play_act", "play_leave", "play_undo"].includes(call.name);
     if (mutation) {
-      const { token, key, ...args } = call.input;
+      const { token, key, ...args } = call.input ?? {};
       const input =
         call.name === "play_act" ? call.input : { action: { kind: call.name, ...args } };
       const kind = input.action?.kind ?? (input.retry ? "retry" : "words");
       const index = steps.length + 1;
       let action;
       try {
-        if (!outcome) unsupported("outcome");
+        if (!returning && !outcome) unsupported("outcome");
         // A repeated idempotency key may have returned a prior receipt without acting.
         if (key !== undefined) {
           if (visitor.keys.has(key)) unsupported("key");
           visitor.keys.add(key);
         }
-        action = project(input, visitor, visitors, index);
+        action = returning ? { kind: "play_join" } : project(input, visitor, visitors, index);
       } catch (error) {
         throw new Error(`Step ${index} (${kind}): ${error.message}`);
       }
-      const original = call.input.action;
+      const original = call.input?.action;
       const room = visitor.look.place?.id;
       const way = exits.get(passage(room, original?.exit));
       if (typeof action.target === "string")
@@ -426,10 +427,10 @@ export function livingSteps(calls, lookAt, observe) {
         seated: visitors.length,
         action,
         ...(original?.kind === "order" && original.words !== undefined && { wording: true }),
-        ...(outcome.ruling && { ruled: true }),
-        status: outcome.status,
+        ...(outcome?.ruling && { ruled: true }),
+        status: outcome?.status,
         ...observe({
-          outcome: outcome.code ?? "playing",
+          outcome: outcome?.code ?? "playing",
           look: rooms.has(look?.place?.id) ? { name: rooms.get(look.place.id) } : look?.place,
           inventory: after?.answer.inventory,
         }),

@@ -107,6 +107,10 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
     await act(1, "game-start", { game });
     const [{ id: gameId }] = (await run(1, "play_games")).playing;
     const friend = await run(2, "play_join", { invitation: host.invitation });
+    if (game === "travel") {
+      expect((await run(2, "play_leave")).outcome.status).toBe("committed");
+      expect((await run(2, "play_join")).personaId).toBe(friend.personaId);
+    }
     const hall = (await run(1, "play_look")).look;
     expect(hall.people.some((p: { id: string }) => p.id === friend.personaId)).toBe(true);
     await act(1, "game-invite", { gameId, personaId: friend.personaId });
@@ -160,8 +164,11 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
     expect(saved).not.toMatch(/Private |visitor-offer-|proposal-|game-1|token|model|cost| for 1/u);
     const { steps } = JSON.parse(saved);
     expect(steps).toHaveLength(
-      calls.filter((c) => ["play_undo", "play_leave", "play_act"].includes(c.name)).length,
+      calls.filter((c) => ["play_undo", "play_leave", "play_act"].includes(c.name)).length +
+        (game === "travel" ? 1 : 0),
     );
+    if (game === "travel")
+      expect(steps[2]).toMatchObject({ player: 2, seated: 2, action: { kind: "play_join" } });
     expect(steps.at(-1).state.score).toBe(score);
     const result = await play(client, steps);
     expect(result.failure).toBeUndefined();
