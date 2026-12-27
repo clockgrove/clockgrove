@@ -24,7 +24,7 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       hintFallback: "Think again.",
     };
   }
-  const { call } = await start("routes", true, undefined, {
+  const routes = await start("routes", true, undefined, {
     time: "play",
     refereeScript: {
       "Look for a way out.": cleared,
@@ -66,18 +66,19 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       })),
     }),
   });
-  async function play(game: string) {
-    const { token } = (await call("play_join")).value;
-    const began = await call("play_act", { token, action: { kind: "game-start", game } });
+  const { call } = routes;
+  async function play(game: string, invoke = call) {
+    const { token } = (await invoke("play_join")).value;
+    const began = await invoke("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
     return {
       token,
       async ask(level = "answer") {
-        const result = await call("play_hint", { token, level });
+        const result = await invoke("play_hint", { token, level });
         return result.value.hint?.text ?? result.text;
       },
       async go(exit: string) {
-        const result = await call("shared_go", { token, exit });
+        const result = await invoke("shared_go", { token, exit });
         expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });
       },
     };
@@ -107,4 +108,45 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   const felt = await call("play_act", { token: hidden.token, action: { kind: "touch" } });
   expect(felt.value.outcome, felt.text).toMatchObject({ status: "committed" });
   expect(await hidden.ask()).toBe("Pick up Axe.");
+
+  const objects = await start("objects", true, undefined, {
+    time: "play",
+    stacks: { hammer: ["nail", 2] },
+    refereeScript: {
+      "Use Desk to consume Hammer.": cleared,
+      "Take Axe from Chair.": cleared,
+      "There is no way back.": cleared,
+    },
+    policy: (policy) => ({
+      spaces: policy.spaces.map((space) => ({ ...space, exits: [] })),
+      mobility: {
+        ...policy.mobility!,
+        archetypes: policy.mobility!.archetypes.map((kind) =>
+          kind.id === "beacon.chair-kind" ? { ...kind, container: { open: true } } : kind,
+        ),
+      },
+      entities: policy.entities.map((item) => {
+        if (item.id === "beacon.desk") return { ...item, toolUses: ["consume"] };
+        if (item.id === "beacon.hammer")
+          return { ...item, targetUses: ["consume"], visitorUses: ["consume"] };
+        return item;
+      }),
+      games: [
+        game("empty", { is: "thing-state", thing: "beacon.hammer", state: "consumed" }),
+        game("stow", { is: "thing-inside", thing: "beacon.hammer", container: "beacon.chair" }),
+      ],
+    }),
+  });
+  const empty = await play("empty", objects.call);
+  expect.soft(await empty.ask()).toBe("Use Desk to consume Hammer.");
+  const stow = await play("stow", objects.call);
+  for (const action of [
+    { kind: "pickup", objectId: "beacon.axe-01" },
+    { kind: "put", objectId: "beacon.axe-01", containerId: "beacon.chair" },
+    { kind: "pickup", objectId: "beacon.hammer" },
+  ]) {
+    const result = await objects.call("play_act", { token: stow.token, action });
+    expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });
+  }
+  expect(await stow.ask()).toBe("Take Axe from Chair.");
 });
