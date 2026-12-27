@@ -422,11 +422,9 @@ it("brings back a player who died, and all that ended with them", async ({ onTes
     },
     visitors: (policy) => {
       delete policy.games;
-      const when = { kind: "moved", spaceId: "wick.village" };
-      const points = [{ id: "here", when }];
       Object.assign(policy, {
         ...{ playerNeeds: {}, carrying: true },
-        game: { points, win: { points: ["here"] }, harm: true },
+        game: { harm: true },
       });
     },
     facts: [fact("mass", 20_000), fact("people", 2), fact("size", "two-person")],

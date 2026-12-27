@@ -1427,6 +1427,28 @@ export async function validateWorldPackSource(
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
   const games = visitorPolicy?.games;
+  const legacy = visitorPolicy?.game;
+  if (
+    legacy &&
+    (ports.requireLivingObjectives ||
+      visitorPolicy?.sharedGuests ||
+      visitorPolicy?.livingOnly ||
+      games ||
+      clockPolicy.time === "play" ||
+      clockPolicy.time === "either")
+  ) {
+    const missingWin =
+      (legacy.win || legacy.expedition || legacy.cave) &&
+      !games?.some((game) => game.endings.some((e) => e.result === "win" || e.others === "win"));
+    const missingPoints =
+      legacy.points?.length && !games?.some((game) => game.score?.points?.length);
+    if (missingWin || missingPoints)
+      fail(
+        "INVALID_POLICY",
+        visitorPolicyLoc + ".game",
+        "Living worlds read wins from games[].endings with result win and points from games[].score.points. Replace the old game objective.",
+      );
+  }
   games?.forEach((game, i) => {
     game.turns?.characters?.forEach(({ actorId }, j) => {
       if (!actorIds.has(actorId))
