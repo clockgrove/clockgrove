@@ -2,6 +2,8 @@
 // recorded events (issue 1931): the one that last put it down and the one that brought it in. Then who
 // wrote on it or tore it up, and what it answers or is answered by (issue 1932).
 
+import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   leftSentence,
   markSentence,
@@ -10,8 +12,17 @@ import {
   visitorHandle,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { thingLeavings } from "@clockgrove/persistence";
+import {
+  type HydratedWorldOwner,
+  type PostgreSqlClient,
+  type PostgreSqlWorldOwnerReader,
+  thingLeavings,
+  visitorSince,
+} from "@clockgrove/persistence";
+import { readScenePerceptions } from "./scene-perceptions.js";
+import type { RuntimeScope } from "./types.js";
 import { behaviorPolicy, type VisitorPlotRead } from "./visitor-plot.js";
+import { worldAuthorization } from "./world-commands.js";
 
 const DAY_MS = 86_400_000n;
 
@@ -26,9 +37,63 @@ type Read = Pick<
   VisitorPlotRead,
   "authorization" | "head" | "state" | "resources" | "personaId" | "sight"
 > & {
+  readonly perceivedMedia: (objectId: string) => Promise<readonly string[]>;
   readonly visitor: Parameters<typeof thingLeavings>[2];
   readonly person: (personaId: string) => { readonly id: string; readonly name: string };
 };
+
+/** Stream the same history as the visitor feed without advancing it or retaining its frames. */
+export async function perceivedMedia(
+  client: PostgreSqlClient,
+  reader: PostgreSqlWorldOwnerReader,
+  context: TrustedExecutionContext,
+  scope: RuntimeScope,
+  stored: HydratedWorldOwner,
+  objectId: string,
+) {
+  const { personaId, worldMembershipId, principalId } = context;
+  if (!personaId || !worldMembershipId) return [];
+  const since = await visitorSince(
+    client,
+    {
+      ...worldAuthorization(context),
+      callerKind: context.callerKind,
+      authentication: context.authentication,
+    },
+    { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId },
+  );
+  if (since === undefined) return [];
+  const ids: string[] = [];
+  await readScenePerceptions(
+    client,
+    reader,
+    context,
+    {
+      principalId,
+      acknowledgedRevision: null,
+      connectionVersion: 1,
+      audience: { ...scope, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
+    },
+    {
+      after: since - 1n,
+      stored,
+      describe: false,
+      cues: [],
+      mediaHistory: {
+        objectId,
+        perceived(event) {
+          ids.push(event.eventId);
+        },
+      },
+      guestEvidence: {
+        page: { through: stored.coveredHeadSequence, complete: () => false },
+        joined() {},
+        perceived() {},
+      },
+    },
+  );
+  return ids;
+}
 
 /** Refused, saying nothing of what is there, for a thing the visitor can't tell or reach. */
 export async function readVisitorLeft(
@@ -69,6 +134,7 @@ export async function readVisitorLeft(
     resolved.objectId,
     read.head,
     before,
+    await read.perceivedMedia(resolved.objectId),
   );
   const person = (id: string) =>
     id === personaId ? { ...read.person(id), name: "You" } : read.person(id);
@@ -105,7 +171,7 @@ export async function readVisitorLeft(
     thing: { id: visitorHandle(policy, item), name: item.name },
     by: last?.by ?? null,
     at: last?.at ?? null,
-    text: last?.text ?? leftSentence(thing),
+    text: last?.text ?? `You did not see who left ${thing} here.`,
     causes: [...causes, ...marked],
     ...(earlier !== undefined && { earlier }),
   } as const;

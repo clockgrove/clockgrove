@@ -95,6 +95,7 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
+  readonly perceivedMedia: (objectId: string) => Promise<readonly string[]>;
   readonly installed: InstalledVisitorPolicy;
 }
 

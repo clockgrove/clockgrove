@@ -203,6 +203,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { perceivedMedia } from "./visitor-left.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
   glancedThings,
@@ -1133,6 +1134,7 @@ export class PostgreSqlCommandOwner {
       installed,
       sight: await this.visitorSight(read),
       person: (id) => publicVisitor(state.document.state, id),
+      perceivedMedia: (id) => perceivedMedia(this.client, this.reader, context, scope, state, id),
     };
   }
 

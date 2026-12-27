@@ -8,6 +8,7 @@ import {
   decodeTimelineClockPolicy,
   decodeVisitorExamined,
   decodeVisitorMedia,
+  decodeVisitorSense,
   decodeVisitorSound,
   decodeVisitorSpeech,
   decodeVisitorTransition,
@@ -133,7 +134,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { claimedThing, describeHandling } from "./scene-friends.js";
+import { claimedThing, describeHandling, thingAct } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -631,6 +632,7 @@ function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
 
 /** The visitor and place a join or movement perception is about. */
 export interface TransitionSubject {
+  readonly otherThingId?: string;
   readonly personId: string;
   readonly placeId: string;
 }
@@ -670,22 +672,19 @@ export function publicLabels(visitor: SceneVisitor, lit: boolean): VisitorPolicy
 // The player knows their own handling, never the contents moved with it or a character's response.
 function noteHandling(
   event: StoredEvent,
-  identity: { principalId: string; personaId: string; worldMembershipId: string },
   visitors: VisitorMap,
   visitor: SceneVisitor | undefined,
   write: (event: StoredEvent, item: { id: string; name: string }, verb: string) => void,
 ) {
-  if (
-    event.principalId !== identity.principalId ||
-    event.attribution.personaId !== identity.personaId ||
-    event.attribution.worldMembershipId !== identity.worldMembershipId
-  )
-    return;
   const handled = (id: string, verb: string) => {
     const item = visitorItemById(visitors, id);
     const shown = item && visitorItem(visitors, visitor, item, true);
     if (shown) write(event, shown, verb);
   };
+  if (event.type === VISITOR_SENSE) {
+    const fact = decodeVisitorSense(event);
+    if (fact.kind === "light-changed") handled(fact.objectId, fact.burning ? "lit" : "put out");
+  }
   if (event.type === VISITOR_MOBILITY) {
     const { action, asked, fitPart } = event.payload as {
       action: MobilityAction;
@@ -801,12 +800,18 @@ export async function readScenePerceptions(
     readonly notebook?: {
       readonly through: bigint;
       readonly replay: ReplayBudget;
-      handled?(event: StoredEvent, item: { id: string; name: string }, verb: string): void;
+      handled?(
+        event: StoredEvent,
+        item: { id: string; name: string },
+        verb: string,
+        other?: { id: string; name: string },
+      ): void;
       /** `sees`: whether their body has sight, without which a room is only what stands in it. */
       arrived(event: StoredEvent, room: SceneSpaceDescription, sees: boolean): void;
       /** They stood in a place that was not dark to them. */
       stoodIn(spaceId: SpaceId): void;
     };
+    readonly mediaHistory?: { objectId: string; perceived(event: StoredEvent): void };
     readonly guestEvidence?: {
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
@@ -827,7 +832,9 @@ export async function readScenePerceptions(
   const { audience } = attachment;
   const { worldMembershipId, personaId, principalId, tenantId } = context;
   // Whoever acts in a preview is given there only the right to act, and their notebook is read by it.
-  const acting = request.notebook !== undefined && audience.timelineId.startsWith("branch:");
+  const acting =
+    (request.notebook !== undefined || request.mediaHistory !== undefined) &&
+    audience.timelineId.startsWith("branch:");
   assertWorldCommandContext(context, audience, acting ? undefined : OBSERVE_GRANT);
   if (
     principalId !== attachment.principalId ||
@@ -1300,13 +1307,84 @@ export async function readScenePerceptions(
     }
     // A guest who left perceives nothing until they join again.
     if (request.after !== undefined && placeIn(at) === null && !ownVisit) continue;
-    if (request.notebook && !placeIn(at)) continue;
+    if ((request.notebook || request.mediaHistory) && !placeIn(at)) continue;
     const anchor = { observerId, spaceId, ceiling: "full" } as const;
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
-    if (request.notebook?.handled && visitors && !dark)
-      noteHandling(event, identity, visitors, visitor, request.notebook.handled);
+    const ownAct =
+      event.principalId === principalId &&
+      actingPersona === personaId &&
+      event.attribution.worldMembershipId === worldMembershipId;
+    const change = thingAct(event, entry.before, at);
+    const media = request.mediaHistory;
+    const recordMedia = () => {
+      if (!media) return;
+      if (
+        change?.id === media.objectId ||
+        change?.other === media.objectId ||
+        (event.type === VISITOR_MOBILITY &&
+          (event.payload as { action: { objectId?: string } }).action.objectId === media.objectId)
+      )
+        media.perceived(event);
+    };
+    if (ownAct) {
+      recordMedia();
+      if (
+        request.notebook?.handled &&
+        visitors &&
+        !change &&
+        (!dark || event.type === VISITOR_SENSE)
+      )
+        noteHandling(event, visitors, visitor, request.notebook.handled);
+    }
+    if (change && visitors && actingPersona && change.spaceId === spaceId) {
+      const prior = observerIn(entry.before, heard !== undefined);
+      const visible =
+        ownAct ||
+        (!dark &&
+          (await sees()) &&
+          (!policy || perceivesVisitor(entry.before, policy, anchor, event.eventId, "sight")));
+      if (visible) {
+        const item =
+          (await shownThing(at, visitor, change.id)) ??
+          (await shownThing(entry.before, prior, change.id));
+        const other = change.other && (await shownThing(at, visitor, change.other));
+        if (item && (!change.other || other)) {
+          const what = item.name + (other ? " with " + other.name : "");
+          if (ownAct) {
+            request.notebook?.handled?.(event, item, change.past, other || undefined);
+          } else {
+            recordMedia();
+            await emit(
+              event.partitionSequence,
+              event,
+              "handling",
+              {
+                protocolVersion: 1,
+                type: "perception",
+                cursor: position(event.partitionSequence),
+                resolverVersion: "visitor-handling@1",
+                reasonCode: "space-contents",
+                modality: "sight",
+                simulationTime: event.simulationTime,
+                spaceId,
+                detailLevel: "full",
+                description:
+                  publicVisitor(at, actingPersona).name + " " + change.present + " " + what + ".",
+                targetId: item.id,
+              },
+              {
+                personId: actingPersona,
+                placeId: spaceId,
+                ...(other && { otherThingId: other.id }),
+              },
+            );
+          }
+        }
+      }
+      if (event.type !== VISITOR_USE) continue;
+    }
     if (event.type === "visitor.care") {
       // A recovery may move the player and extinguish the only light. Resolve sight at the fall.
       const { before } = entry;
@@ -1382,6 +1460,7 @@ export async function readScenePerceptions(
           claim,
         ));
       if (!act && !light) continue;
+      if (act && act.targetId) recordMedia();
       await emit(
         event.partitionSequence,
         event,

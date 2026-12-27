@@ -396,15 +396,20 @@ export async function readNotebook(
           through,
           replay,
           ...(thing !== undefined && {
-            handled(event: StoredEvent, item: { id: string; name: string }, verb: string) {
+            handled(
+              event: StoredEvent,
+              item: { id: string; name: string },
+              verb: string,
+              other?: { id: string; name: string },
+            ) {
               written.push({
                 sequence: event.partitionSequence,
                 entry: {
                   kind: "perceived",
                   eventId: event.eventId,
                   at: event.simulationTime.toString(),
-                  text: `You ${verb} ${item.name}.`,
-                  about: [known.shown(item)],
+                  text: `You ${verb} ${item.name}${other ? " with " + other.name : ""}.`,
+                  about: subjects(known.shown(item), other && known.shown(other)),
                 },
               });
             },
@@ -484,6 +489,7 @@ export async function readNotebook(
                   ...others,
                   known.item(full?.actorId),
                   known.item(full?.targetId),
+                  known.item(subject?.otherThingId),
                   here,
                 ),
                 ...((category === DANGER ||

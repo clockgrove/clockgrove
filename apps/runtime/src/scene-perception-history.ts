@@ -19,18 +19,22 @@ import {
   SET_PLACE_SPEED,
   type StoredEvent,
   snapshotCompatibility,
+  VISITOR_BROUGHT,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_FASTENING,
   VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_REPLIED,
   VISITOR_SENSE,
   VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
   VISITOR_WAIT,
+  VISITOR_WRITTEN,
   type VisitorRefereePayload,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
@@ -246,6 +250,10 @@ export function turnOpening(payload: unknown) {
  * only change the state.
  */
 const isShown = ({ type, payload }: StoredEvent) =>
+  type === VISITOR_FASTENING ||
+  type === VISITOR_BROUGHT ||
+  type === VISITOR_WRITTEN ||
+  type === VISITOR_REPLIED ||
   type === VISITOR_MOBILITY ||
   (type === VISITOR_SENSE && (payload as { kind: string }).kind === "light-changed") ||
   type === VISITOR_TRANSITION ||

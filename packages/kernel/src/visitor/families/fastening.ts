@@ -285,7 +285,7 @@ export function decideFastening(
           displaced: result.displaced.map((b) => b.objectId),
         }
       : {};
-    return { ok: true, change, outcome: result.ok ? "forced" : "held" } as const;
+    return { ok: true, change, targetId: id, outcome: result.ok ? "forced" : "held" } as const;
   }
   const local = hold.fastening?.to ? visitorInView(policy, current, visitor, spaceId) : undefined;
   const result = changeFastening(hold, action.kind, {
@@ -309,6 +309,7 @@ export function decideFastening(
   }
   return {
     ok: true,
+    targetId: id,
     change: { latch: { id: result.fasteningId, condition: result.condition } },
     outcome: result.condition,
   } as const;
