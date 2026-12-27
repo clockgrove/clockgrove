@@ -254,7 +254,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
     const feed = async () => (await tool("shared_wait",cy)).perceived as string[];
-    expect(await feed()).toContainEqual(expect.stringMatching(/^Guest .*A red door .*…/u));
+    expect(await feed()).toContainEqual(expect.stringMatching(/^A photograph shows: “A red door .*…”$/u));
     // Once Cy takes back their yes, Di has the words alone, and Cy still opens their own.
     const consent = (agreed: unknown) =>
       fetch(`${live.origin}/v1/runtime/media/consent`, {

@@ -372,7 +372,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const statuses = [];
       for (const bearer of [undefined, `${game.token}x`, other.token, member])
         statuses.push((await toGame(bearer, unfinished(0))).status);
-      expect(statuses).toEqual([401, 401, 404, 404]);
+      expect(statuses).toEqual([401, 401, 403, 403]);
       expect(desk.intakes.length).toBe(intakes);
       const mine = await guestApp.tool("play_media_send", {
         ...game,
