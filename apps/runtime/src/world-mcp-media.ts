@@ -2,7 +2,8 @@
 // through its host's connection sends a file as the member that connection is signed in as.
 import { fromJsonSchema, type JsonSchemaType, type McpServer } from "@modelcontextprotocol/server";
 import { appOnly, kind, message, object, text } from "./guest-tools/schema.js";
-import { missingFile } from "./guest-tools/send-file.js";
+import { missingFile, PLAY_FILE, SEND_PLAY, sendToWorld } from "./guest-tools/send-file.js";
+import type { SharedPlay } from "./guest-tools/shared-play.js";
 import { type FileTools, UPLOAD } from "./mcp-file.js";
 import type { WorldMcpReadApplication } from "./world-mcp-reads.js";
 
@@ -43,15 +44,18 @@ export const memberFileTools = (
   application: WorldMcpReadApplication,
   credential: string,
   charge: () => Promise<void>,
+  play?: SharedPlay,
 ): Pick<FileTools, "schemas" | "send"> => ({
-  schemas: { [SEND]: fileSchema },
-  async send({ args }, file) {
+  schemas: { [SEND]: fileSchema, ...(play && { [SEND_PLAY]: object(PLAY_FILE, ["agree"]) }) },
+  async send({ name, args }, file) {
     const { scope, kind, agree } = args as {
       scope: Record<string, string>;
       kind: string;
       agree?: string;
     };
     await charge();
+    if (name === SEND_PLAY && play)
+      return sendToWorld(play, { token: String(args.token), kind, ...(agree && { agree }) }, file);
     if (agree !== undefined) {
       const agreed = await ask(application, credential, "consent", { ...scope, agree });
       if (!agreed.ok) return agreed;

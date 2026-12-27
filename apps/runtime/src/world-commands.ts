@@ -720,8 +720,6 @@ class PreviewKernelProbe extends Error {
   }
 }
 
-
-
 /** A caller invited only to watch a private world: they see it from where visitors enter, and act nowhere. */
 export function isWorldWatcher(context: Pick<TrustedExecutionContext, "roles">) {
   return context.roles.map(String).includes("world-watcher");

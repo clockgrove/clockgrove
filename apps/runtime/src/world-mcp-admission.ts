@@ -5,6 +5,7 @@ import {
 } from "@clockgrove/application";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
+import { memberPlay } from "./member-play.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { memberFileTools } from "./world-mcp-media.js";
 import {
@@ -47,11 +48,19 @@ export async function handleAdmittedWorldMcpRequest(
     let charged = false;
     try {
       body = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
-        ...memberFileTools(application, credential, async () => {
-          // A file's exchange takes the most an exchange can, before any of the file is read.
-          charged = true;
-          await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
-        }),
+        ...memberFileTools(
+          application,
+          credential,
+          async () => {
+            // A file's exchange takes the most an exchange can, before any of the file is read.
+            charged = true;
+            await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
+          },
+          application.play && !isGuestPrincipal(principalId)
+            ? memberPlay(application.play, principalId, credential, new URL(request.url).origin)
+                .shared
+            : undefined,
+        ),
         runs: (...tried) => runsTool(request, ...tried),
       });
     } catch (error) {

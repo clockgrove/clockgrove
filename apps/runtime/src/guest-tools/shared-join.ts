@@ -14,13 +14,21 @@ export async function join(
 ) {
   const { required, charge, command, lookAt, perceptions, placeActions } = shared;
   const existing = typeof resume === "object" ? resume.passToken : resume;
-  const identity =
-    existing === undefined
+  const identity = shared.member
+    ? {
+        scope: await shared.authorizedScope(existing ?? "town"),
+        token: "town",
+        town: await shared.member.home(),
+        narrator: (await required("games", "/internal/guest-narrator")).narrator,
+      }
+    : existing === undefined
       ? await required("games", GUEST_PATH, undefined, {})
       : await required("games", GUEST_PATH, existing);
   const token = existing ?? String(identity.token);
   const scope = sharedScope(identity.scope);
-  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+  const admitted = shared.member
+    ? await shared.observe("/v1/runtime/visitors/context", token, scope, { revision: false })
+    : await required("runtime", GUEST_JOIN_ROUTE, token, scope);
   try {
     // A private pass can belong to a watcher, who cannot issue visitor.join.
     if (

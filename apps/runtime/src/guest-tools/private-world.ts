@@ -5,7 +5,8 @@ import { join } from "./shared-join.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
 /** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
-async function townGuest({ required, charge }: SharedPlay, resume?: string) {
+async function townGuest({ required, charge, member }: SharedPlay, resume?: string) {
+  if (member) return { token: resume ?? "town", town: await member.home() };
   const identity =
     resume === undefined
       ? await required("games", GUEST_PATH, undefined, {})
@@ -20,14 +21,17 @@ async function townGuest({ required, charge }: SharedPlay, resume?: string) {
 }
 
 /** Exchanges the guest's token for one whose every shared_* call is in the world `answer` names. */
-async function inWorld({ required }: SharedPlay, token: string, answer: Fields) {
+async function inWorld({ required, member }: SharedPlay, token: string, answer: Fields) {
   const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
   const world = { worldId, timelineId, spaceId };
+  if (member) return member.bind(world);
   return String((await required("games", GUEST_PATH, token, { world })).token);
 }
 
 export async function playerWorlds(shared: SharedPlay, token: string) {
-  const identity = await shared.required("games", GUEST_PATH, token);
+  const identity = shared.member
+    ? { town: await shared.member.home(), scope: undefined }
+    : await shared.required("games", GUEST_PATH, token);
   const town = sharedScope(identity.town ?? identity.scope);
   await shared.charge(token);
   const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {

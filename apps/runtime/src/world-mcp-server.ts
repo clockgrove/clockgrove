@@ -17,6 +17,7 @@ import {
 } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
+import { memberPlay } from "./member-play.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { registerMediaTools } from "./world-mcp-media.js";
@@ -341,6 +342,13 @@ export async function handleWorldMcpRequest(
           },
         );
       }
+      if (subscriber && application.play)
+        memberPlay(
+          application.play,
+          subscriber.principalId,
+          credential,
+          new URL(request.url).origin,
+        ).register(server, fail, sent);
       registerMediaTools(server, { application, credential, fail, sent });
       server.registerTool(
         "command_submit",
@@ -360,6 +368,7 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
+      apps: subscriber && application.play?.apps,
       events: (call) =>
         worldMcpEvents(
           application,

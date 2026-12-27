@@ -193,6 +193,13 @@ const RUNNING = {
 
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
+  readonly member?: {
+    credential: string;
+    subject: string;
+    destination(token: string): Promise<Fields>;
+    home(): Promise<Fields>;
+    bind(world: Fields): Promise<string>;
+  };
   readonly games?: ((request: Request) => Promise<Response>) | undefined;
   readonly runtime?: ((request: Request) => Promise<Response>) | undefined;
   readonly charge?:
@@ -222,7 +229,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const headers = new Headers({
       "content-type": file ? "application/octet-stream" : "application/json",
     });
-    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    if (guest.member && serve === "runtime")
+      headers.set("authorization", "Bearer " + guest.member.credential);
+    else if (token !== undefined && !guest.member) headers.set("authorization", `Bearer ${token}`);
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
@@ -518,6 +527,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
   async function authorizedScope(token: string) {
+    if (guest.member) return guest.member.destination(token);
     return sharedScope((await required("games", GUEST_PATH, token)).scope);
   }
   async function scopeOf(token: string) {
@@ -581,9 +591,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
         }
       }
-      if (type === "visitor.join" && (outcome.status === "committed" || outcome.status === "waiting")) {
+      if (
+        type === "visitor.join" &&
+        (outcome.status === "committed" || outcome.status === "waiting")
+      ) {
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
-        return { ...(opening !== undefined && {opening}), outcome, look, ...unread };
+        return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
       }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
       const unread = await perceptions(token, scope, look);
@@ -666,7 +679,17 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   ) {
     await charge(token);
     const step = (fields: Fields) =>
-      required("games", GUEST_ACTIONS, token, { key, request, ...fields });
+      guest.member
+        ? authorizedScope(token).then((scope) =>
+            required("games", "/internal/member-actions", undefined, {
+              key,
+              request,
+              ...fields,
+              member: guest.member?.subject,
+              scope,
+            }),
+          )
+        : required("games", GUEST_ACTIONS, token, { key, request, ...fields });
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
@@ -756,6 +779,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   // One stateless exchange can keep checking the same stream. It shares only its admission
   // charge (`charge` is once per exchange), never the guest authorization or the world scope.
   return {
+    member: guest.member,
     retrySecret: guest.retrySecret,
     required,
     observe,
@@ -955,6 +979,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            if (context.shared.member && given.token === undefined) given.token = "town";
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);

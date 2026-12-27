@@ -16,7 +16,6 @@ export const speechLookFamily: LookFamily<"speech"> = {
     {
       order: 20,
       show({ view, state }) {
-
         // The listed characters that converse in their own voice, as `addressed` admits them to a talk.
         const residents = view.entities
           .filter(({ id }) => {
