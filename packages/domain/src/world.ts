@@ -88,6 +88,7 @@ import {
   STATE_FIELDS,
   THING_FIELDS,
 } from "./section-list.js";
+import { isStructuralContact } from "./sections/damage.js";
 import { lifecycleDeath } from "./sections/lifecycle.js";
 import { liftsAfter } from "./sections/people.js";
 import { isResidentContact } from "./sections/residentRounds.js";
@@ -1052,10 +1053,7 @@ function reduceContact(state: WorldState, event: WorldEvent, elsewhere: Elsewher
   if (event.playerVitals !== undefined) {
     // A contact ends the interval. Settle elapsed health first, then apply
     // the injury so recovery and threshold causes retain their time order.
-    if (
-      isResidentContact(event) ||
-      (event.type === "structure.damaged" && event.payload.damage?.harm)
-    ) {
+    if (isResidentContact(event) || isStructuralContact(event)) {
       const visitors = applyVitals(
         advanced.visitors ?? [],
         event.playerVitals,
