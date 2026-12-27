@@ -107,12 +107,14 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
   });
   for (const exit of ["stairs", "slide"])
     expect(await go(exit)).toMatchObject({ status: "committed" });
+  const visit = "Visit would not bear all you carry. You could stay where you are.";
   expect(await store()).toEqual({
     backTo,
     exits: ["stairs", "visit"],
-    text: "stairs → visit (Visit would not bear all you carry. You could stay where you are.)",
+    text: `stairs → visit (${visit})`,
   });
   expect(await go("stairs")).toMatchObject({ status: "committed" });
+  expect(await go("visit")).toMatchObject({ status: "refused", reason: visit });
   expect(await ask()).toEqual({ backTo: gallery, exits: ["path"], text: "path (Bring the axe.)" });
   expect(await go("path")).toMatchObject({ status: "refused", reason: "Bring the axe." });
   expect(await go("slide")).toMatchObject({ status: "committed" });

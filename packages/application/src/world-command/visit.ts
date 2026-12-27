@@ -448,23 +448,23 @@ export function withdrawGone(
 }
 
 /** Judge known exits with the admitted move itself. Each branch gets its own document, never the
- * mutable live partition. A refused crossing leaves the load beyond it undetermined. */
+ * mutable live partition. No part of the resulting append is written. */
 export function visitorMoveJudge(
   request: JournalExecuteRequest & { route: NonNullable<JournalExecuteRequest["route"]> },
   locked: LockedPartitionState,
   installed: InstalledVisitorPolicy,
   behavior: WorldBehaviorPack,
 ) {
-  const { live, ...snapshot } = locked;
+  const { live: _live, ...snapshot } = locked;
   const attribution = decodeAttributionEnvelope({
     ...request.command.attribution,
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
   });
-  const senses = locked.visitorSenses ?? emptyVisitorSenses;
-  const possessions = locked.holdings?.possessions ?? [];
+  const senses = snapshot.visitorSenses ?? emptyVisitorSenses;
+  const possessions = snapshot.holdings?.possessions ?? [];
   const personaId = request.authorityDecision.inputs.personaId!;
   return (from: SpaceId, exit: string, projected?: WorldState) => {
-    const state = projected ?? locked.document.state;
+    const state = projected ?? snapshot.document.state;
     const command = {
       ...request.command,
       expected: { partitionRevision: state.revision },
@@ -495,14 +495,14 @@ export function visitorMoveJudge(
         ...snapshot,
         visitorAnchor: from,
         revision: state.revision,
-        document: { ...locked.document, state },
+        document: { ...snapshot.document, state },
       },
       attribution,
       behavior,
       state,
       senses,
       undefined,
-      locked.sharedWorld === true || visitorsOf(state).shared(),
+      snapshot.sharedWorld === true || visitorsOf(state).shared(),
     );
     if (result.outcome === "committed") return { spaceId, state: result.after?.state };
     const answer = result.stableResult as { refusal?: { reason?: string } };

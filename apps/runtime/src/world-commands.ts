@@ -1137,7 +1137,7 @@ export class PostgreSqlCommandOwner {
       state: state.document.state,
       resources,
       installed,
-      withMoves: async (exit, search) => {
+      moveJudge: async (exit) => {
         assertWorldCommandContext(context, scope, "runtime:world-command");
         const { partitionId, streamId, routingEpoch } = await this.reader.route(
           authorization,
@@ -1198,7 +1198,7 @@ export class PostgreSqlCommandOwner {
         // Only a command can judge the other bearers' membership and the party's passage to
         // another place. Abort before append, including when the journal declines admission.
         const rollback = new Error("directions");
-        let answer: ReturnType<typeof search> | undefined;
+        let judge: ReturnType<typeof visitorMoveJudge> | undefined;
         try {
           await withAtomicWorldCommands(this.client, authorization, async (scoped) => {
             const journal = new PostgreSqlWorldCommandJournal(
@@ -1215,7 +1215,7 @@ export class PostgreSqlCommandOwner {
                   locked.coveredHeadSequence === state.coveredHeadSequence &&
                   locked.packContentHash === installed.contentHash
                 )
-                  answer = search(visitorMoveJudge(request, locked, installed, pack));
+                  judge = visitorMoveJudge(request, locked, installed, pack);
                 throw rollback;
               },
               undefined,
@@ -1228,7 +1228,7 @@ export class PostgreSqlCommandOwner {
         } catch (error) {
           if (error !== rollback) throw error;
         }
-        return answer;
+        return judge;
       },
       sight: await this.visitorSight(read),
       person: (id) => publicVisitor(state.document.state, id),

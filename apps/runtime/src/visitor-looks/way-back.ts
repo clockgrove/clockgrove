@@ -13,7 +13,7 @@ interface Step {
 
 /** Search only the caller's map. A guessed id cannot distinguish an unseen place from a missing one. */
 export async function wayBack(
-  { authorization, visitor, state, sight, withMoves }: SightedRead,
+  { authorization, visitor, state, sight, moveJudge }: SightedRead,
   backTo: string,
 ) {
   const { anchor, policy } = sight;
@@ -36,43 +36,41 @@ export async function wayBack(
   if (anchor === backTo) return answer([]);
   const first = visitorSpace(policy, anchor)?.exits.find(({ to }) => visited.has(to));
   if (!first) return refused;
-  return (
-    (await withMoves(first.name, (judge) => {
-      function search(start: SpaceId, allowBlocked: boolean) {
-        const reached = new Map<string, Step>();
-        let frontier = new Map<SpaceId, WorldState | undefined>([[start, state]]);
-        for (let distance = 1; frontier.size; distance++) {
-          const next = new Map<SpaceId, WorldState | undefined>();
-          for (const [from, projected] of frontier) {
-            const room = visitorSpace(policy, from);
-            if (!room || room.denyEntry !== undefined) continue;
-            for (const { name, to } of room.exits) {
-              const previous = reached.get(to);
-              if (!visited.has(to) || to === start || (previous && previous.distance < distance))
-                continue;
-              const step = judge(from, name, projected);
-              if (!step || step.spaceId !== to || (!allowBlocked && step.reason !== undefined))
-                continue;
-              const obstacles =
-                (reached.get(from)?.obstacles ?? 0) + Number(step.reason !== undefined);
-              // Finish this distance before expanding it. A later path may need fewer changes.
-              if (previous && previous.obstacles <= obstacles) continue;
-              reached.set(to, { from, exit: name, reason: step.reason, obstacles, distance });
-              next.delete(step.spaceId);
-              next.set(step.spaceId, step.state);
-            }
-          }
-          if (reached.has(backTo)) {
-            const steps: Step[] = [];
-            for (let step = reached.get(backTo); step; step = reached.get(step.from))
-              steps.push(step);
-            return answer(steps.reverse());
-          }
-          frontier = next;
+  const decide = await moveJudge(first.name);
+  if (!decide) return refused;
+  const judge = decide;
+  function search(start: SpaceId, allowBlocked: boolean) {
+    const reached = new Map<string, Step>();
+    let frontier = new Map<SpaceId, WorldState | undefined>([[start, state]]);
+    for (let distance = 1; frontier.size; distance++) {
+      const next = new Map<SpaceId, WorldState | undefined>();
+      for (const [from, projected] of frontier) {
+        const room = visitorSpace(policy, from);
+        if (!room || room.denyEntry !== undefined) continue;
+        for (const { name, to } of room.exits) {
+          const previous = reached.get(to);
+          if (!visited.has(to) || to === start || (previous && previous.distance < distance))
+            continue;
+          if (previous && previous.obstacles === 0) continue;
+          const step = judge(from, name, projected);
+          if (!step || step.spaceId !== to || (!allowBlocked && step.reason !== undefined))
+            continue;
+          const obstacles = (reached.get(from)?.obstacles ?? 0) + Number(step.reason !== undefined);
+          // Finish this distance before expanding it. A later path may need fewer changes.
+          if (previous && previous.obstacles <= obstacles) continue;
+          reached.set(to, { from, exit: name, reason: step.reason, obstacles, distance });
+          next.delete(step.spaceId);
+          next.set(step.spaceId, step.state);
         }
-        return undefined;
       }
-      return search(anchor, false) ?? search(anchor, true);
-    })) ?? refused
-  );
+      if (reached.has(backTo)) {
+        const steps: Step[] = [];
+        for (let step = reached.get(backTo); step; step = reached.get(step.from)) steps.push(step);
+        return answer(steps.reverse());
+      }
+      frontier = next;
+    }
+    return undefined;
+  }
+  return search(anchor, false) ?? search(anchor, true) ?? refused;
 }
