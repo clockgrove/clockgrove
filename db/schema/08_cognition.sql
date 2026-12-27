@@ -215,7 +215,7 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
        AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
        AND i.actor_sequence <= scope.through_sequence
      WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
-       AND i.search_vector @@ 'visitortransition'::tsquery
+       AND i.search_vector @@ clockgrove.actor_memory_query('VisitorTransition')
        AND i.content LIKE 'episode VisitorTransition %'
      ORDER BY i.actor_sequence DESC LIMIT 512
   ), witnessed AS (
