@@ -175,6 +175,7 @@ interface StatePart {
   readonly validate: (value: never) => unknown;
   readonly id: (record: never) => unknown;
   readonly limit: number;
+  readonly householdLimit: number;
 }
 export const byObjectId = (record: { readonly objectId: string } | string) =>
   typeof record === "string" ? record : record.objectId;
@@ -188,8 +189,9 @@ export function listPart<Item>(
   validate: (value: unknown) => unknown,
   id: (record: Item) => unknown,
   limit: number,
+  householdLimit = limit,
 ): (before: WorldState, next: WorldState) => void {
-  const part: StatePart = { validate, id, limit };
+  const part: StatePart = { validate, id, limit, householdLimit };
   return (before, next) => {
     if (next[key] !== before[key] && Object.hasOwn(next, key))
       validateChangedPart(before[key], next[key], part);
@@ -202,19 +204,23 @@ export function listPart<Item>(
  */
 export function livesPart(
   key: "lifecycle" | "wellbeing",
-  validate: (value: unknown, path: undefined, limit?: number) => void,
+  validate: (value: unknown, path: undefined, limit?: number, householdLimit?: number) => void,
 ) {
-  const checks = (limit: number): LivesPart => {
-    const checked = (value: unknown) => validate(value, undefined, limit);
+  const checks = (limit: number, householdLimit = limit): LivesPart => {
+    const checked = (value: unknown) => validate(value, undefined, limit, householdLimit);
     return {
       check: (state) => validateOwnedPart<unknown>(state[key], checked),
-      change: listPart(key, checked, byObjectId, limit),
+      change: listPart(key, checked, byObjectId, limit, householdLimit),
     };
   };
   const normal = checks(LIFECYCLE_MAX_ENTRIES);
+  // Departures keep household IDs. A place can see arbitrarily many distinct
+  // households over time, even if it never holds more than one resident at once.
+  const place = key === "lifecycle" ? checks(LIFECYCLE_MAX_ENTRIES, Infinity) : normal;
   const of = (state: WorldState) => {
+    if (state.place === undefined) return normal;
     const limit = livesKept(state);
-    return limit === LIFECYCLE_MAX_ENTRIES ? normal : checks(limit);
+    return limit === LIFECYCLE_MAX_ENTRIES ? place : checks(limit, Infinity);
   };
   return {
     check: (state: WorldState) => of(state).check(state),
@@ -231,10 +237,15 @@ interface LivesPart {
  * order they stand in still sees every pair the change made. Throws when a new record's id is
  * already taken or the list outgrew its limit.
  */
-function changedRecords(before: unknown, after: readonly unknown[], part: StatePart): unknown[] {
+function changedRecords(
+  before: unknown,
+  after: readonly unknown[],
+  part: StatePart,
+  limit = part.limit,
+): unknown[] {
   if (before === after) return [];
   const held = new Set(Array.isArray(before) ? before : []);
-  if (after.length > part.limit && after.length > held.size)
+  if (after.length > limit && after.length > held.size)
     throw new DomainValidationError("state", "too many records");
   const changed = after.map((record) => !held.has(record));
   const id = part.id as (record: unknown) => unknown;
@@ -258,7 +269,14 @@ function validateChangedPart(before: unknown, after: unknown, part: StatePart): 
         // The dead of the lineage are sealed once checked; a new lineage is checked whole.
         return [
           key,
-          Array.isArray(value) && key !== "lineage" ? changedRecords(prior, value, part) : value,
+          Array.isArray(value) && key !== "lineage"
+            ? changedRecords(
+                prior,
+                value,
+                part,
+                key === "households" ? part.householdLimit : part.limit,
+              )
+            : value,
         ];
       }),
     );

@@ -452,9 +452,10 @@ export function validateLifecycleState(
   value: unknown,
   path = "state.lifecycle",
   limit = LIFECYCLE_MAX_ENTRIES,
+  householdLimit = limit,
 ): asserts value is LifecycleState {
   const root = exactObject(value, ["households", "entries"], path, ["lineage"]);
-  const households = array(root.households, `${path}.households`, 0, limit);
+  const households = array(root.households, `${path}.households`, 0, householdLimit);
   let previousHousehold: string | undefined;
   for (const [index, household] of households.entries()) {
     const id = name(household, `${path}.households[${index}]`);
