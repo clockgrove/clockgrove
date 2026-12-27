@@ -1,20 +1,27 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { WorldBehaviorPack } from "@clockgrove/domain";
-import type { VisitorTransition } from "@clockgrove/kernel";
+import {
+  type PlaceCargo,
+  type VisitorBody,
+  type VisitorIdentity,
+  visitorKey,
+  type WorldBehaviorPack,
+} from "@clockgrove/domain";
+import { followBinding, standingResponse, type VisitorTransition } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
+import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { witnessedVisit } from "../visitor/transitions.js";
 import { attributedTo, withActs } from "./acting.js";
-import type { PlaceMessage } from "./place-message.js";
+import { departingPlayers, type PlaceMessage } from "./place-message.js";
 import { appendControl } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 /**
- * `step`, which recorded what another place's event means here, with the player it brought coming in:
- * from the other place, or back from the way there. It is that player's own coming, whoever records it.
+ * Record each crossing under the player's own identity. The move already recorded the
+ * initiator's departure. Arrival and compensation place everyone from the same envelope.
  */
 export function withPlayer(
   request: JournalExecuteRequest,
@@ -24,52 +31,141 @@ export function withPlayer(
   { behavior, installed }: { behavior: WorldBehaviorPack; installed: InstalledVisitorPolicy },
   perception: ActPerception | undefined,
 ): WorldCommandAppend {
-  if (message === undefined || !("crossing" in message)) return step;
-  const { player, cargo, fromSpaceId, toSpaceId } = message.crossing.departure;
+  const departed = step.events.find((event) => event.type === "place.departed");
   const brought = step.events.find(
-    ({ type }) => type === "place.arrived" || type === "place.returned",
+    (event) => event.type === "place.arrived" || event.type === "place.returned",
   );
-  if (player === undefined || cargo.visitor === undefined || brought === undefined) return step;
-  if (!step.after || !step.state) throw new TypeError("a player comes into a locked world");
-  const back = message.kind === "return";
-  const visitor = back ? cargo.visitor : { ...cargo.visitor, ...player.as };
-  const transition: VisitorTransition = {
-    kind: "moved",
-    fromSpaceId: back ? toSpaceId : fromSpaceId,
-    spaceId: back ? fromSpaceId : toSpaceId,
-    exit: player.exit,
-    crossing: back ? "returns" : "arrives",
-  };
-  const attributed = attributedTo(request, visitor, message.commandId);
-  const { state } = step.after;
-  const entered = appendControl(
-    attributed,
-    { ...locked, document: step.after },
-    VISITOR_TRANSITION,
-    witnessedVisit(transition, state),
-    {
-      causationId: decodeOpaqueId(brought.eventId, "CausationId"),
-      ...pursuedBy(installed.facts, {
-        ...{ policy: installed.policy, state, behavior, perception, actor: visitor },
-        commandId: request.command.commandId,
-        attribution: {
-          ...attributed.command.attribution,
-          authorityDecisionId: request.authorityDecision.authorityDecisionId,
+  const source = departed ?? brought;
+  const departure = departed
+    ? departingPlayers(departed)
+    : message && "crossing" in message
+      ? message.crossing.departure
+      : undefined;
+  if (!source || !departure?.player || !departure.cargo.visitor) return step;
+  const { player, cargo, toSpaceId: to } = departure;
+  const back = message?.kind === "return";
+  const party = [
+    ...(!departed ? [{ body: departure.cargo.visitor, as: player.as }] : []),
+    ...(cargo.companions ?? []),
+  ];
+  if (!party.length) return step;
+  const events = [...step.events];
+  const acts: WorldCommandAppend[] = [];
+  const privateResponses = [...(step.privateResponses ?? [])];
+  let current = step;
+  function add(act: WorldCommandAppend, hidden: boolean) {
+    acts.push(act);
+    events.push(...act.events);
+    if (hidden) privateResponses.push(...act.events.map((event) => event.eventId));
+    current = act;
+  }
+  for (const { body, as } of party) {
+    const visitor = back || departed ? body : as;
+    const after = current.after!;
+    const state = after.state;
+    const from = body.spaceId!;
+    const transition: VisitorTransition = {
+      kind: "moved",
+      fromSpaceId: back ? to : from,
+      spaceId: back ? from : to,
+      exit: player.exit,
+      crossing: departed ? "departs" : back ? "returns" : "arrives",
+    };
+    const attributed = attributedTo(
+      request,
+      visitor,
+      message?.commandId ?? request.command.commandId,
+    );
+    add(
+      appendControl(
+        attributed,
+        { ...locked, document: after },
+        VISITOR_TRANSITION,
+        witnessedVisit(transition, state),
+        {
+          causationId: decodeOpaqueId(source.eventId, "CausationId"),
+          ...(!departed &&
+            pursuedBy(installed.facts, {
+              policy: installed.policy,
+              state,
+              behavior,
+              perception,
+              actor: visitor,
+              commandId: request.command.commandId,
+              attribution: {
+                ...attributed.command.attribution,
+                authorityDecisionId: request.authorityDecision.authorityDecisionId,
+              },
+            })),
         },
-      }),
-    },
-    step.events.length,
-  );
-  if (!entered.after || !entered.state) throw new TypeError("a player comes into a locked world");
+        events.length,
+      ),
+      !!departed,
+    );
+    if (brought && !back && body.standing && "instruction" in body.standing) {
+      const standing = continued(
+        body.standing,
+        party,
+        departure.cargo,
+        state.simulationTime,
+        source.eventId,
+      );
+      if (standing !== body.standing)
+        add(
+          appendControl(
+            attributedTo(request, visitor, standing.cause),
+            { ...locked, document: current.after! },
+            "visitor.standing",
+            standing,
+            { causationId: decodeOpaqueId(standing.cause, "CausationId") },
+            events.length,
+          ),
+          true,
+        );
+    }
+  }
   return withActs(
     { request, locked, perception },
     step,
-    [{ ...entered, ...(perception && { perceptions: perception }) }],
-    {
-      after: entered.after,
-      state: entered.state,
-      events: [...step.events, ...entered.events],
-      privateResponses: step.privateResponses ?? [],
-    },
+    acts.map((act) => ({ ...act, ...(perception && { perceptions: perception }) })),
+    { after: current.after!, state: current.state!, events, privateResponses },
   );
+}
+
+function continued(
+  standing: Extract<NonNullable<VisitorBody["standing"]>, { instruction: unknown }>,
+  party: readonly { body: VisitorBody; as: VisitorIdentity }[],
+  cargo: PlaceCargo,
+  time: bigint,
+  by: string,
+) {
+  const { cause, instruction, leader } = standing;
+  if (instruction.kind === "until") {
+    const response = standingResponse(instruction, {
+      time,
+      elapsed: false,
+      arrival: false,
+      sound: false,
+    });
+    if (response?.ended) return { cause, ended: response.ended, by };
+  }
+  if (instruction.kind !== "follow" && instruction.kind !== "lift") return standing;
+  for (const { body, as } of party) {
+    if (instruction.personaId !== body.personaId) continue;
+    const rebound = { ...instruction, personaId: as.personaId };
+    if (instruction.kind === "follow" && leader === followBinding(body))
+      return { cause, instruction: rebound, leader: followBinding(as) };
+    if (instruction.kind === "lift") {
+      const item = cargo.entities.find(
+        ({ objectId }) => computePayloadHash([visitorKey(body), objectId]) === leader,
+      );
+      if (item)
+        return {
+          cause,
+          instruction: rebound,
+          leader: computePayloadHash([visitorKey(as), item.objectId]),
+        };
+    }
+  }
+  return { cause, ended: "You cannot continue that instruction here.", by };
 }

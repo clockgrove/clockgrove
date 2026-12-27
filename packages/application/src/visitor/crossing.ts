@@ -1,7 +1,5 @@
 import {
-  borneBy,
   type PlaceDeclaration,
-  personaHolder,
   placeOfSpace,
   type VisitorIdentity,
   type WorldBehaviorPolicy,
@@ -12,16 +10,15 @@ import {
   executeWorldKernel,
   restoreNamedRandomState,
   type VisitorTransition,
-  visitorInventory,
   type WorldKernelInput,
 } from "@clockgrove/kernel";
 import { PlacesUnreadError } from "../world-command/errors.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { type ElsewhereInWorld, WORLD_COMMAND_ID_STREAM } from "../world-command/types.js";
 import { homeOf, roomsElsewhere } from "../world-places.js";
-import { heldBy, refused, type VisitorAct } from "./act.js";
+import { refused, type VisitorAct } from "./act.js";
 import { VISITOR_TRANSITION } from "./events.js";
-import { movePossessions, refusedMovement } from "./mobility.js";
+import { travellingParty } from "./party.js";
 import { witnessedVisit } from "./transitions.js";
 
 // A player's own way into another place of the world ([places](../../../../docs/protocols/places.md)).
@@ -69,8 +66,6 @@ export function crossPlaces(
   const to = placeOfSpace(behavior.policy, spaceId);
   const member = memberOf(behavior.policy, to, installed.policy.entrySpaceId, elsewhere);
   if (member === undefined) return leadsOut("You have no place of your own where it goes.");
-  if (borneBy(state, personaHolder(personaId), moved.fromSpaceId))
-    return leadsOut("Set down what you carry with others first.");
   const body = state.visitors?.find(
     (one) =>
       one.principalId === principalId &&
@@ -83,26 +78,33 @@ export function crossPlaces(
     ...(installed.spaceDefinitions ?? []),
   ]).filter((one) => one.spaceId === spaceId);
   if (room === undefined) throw new TypeError("a way leads to an installed room");
-  let along: NonNullable<WorldKernelInput["along"]> = [];
-  let laden = false;
-  if (visitorInventory(locked.holdings?.possessions ?? [], personaId).length > 0) {
-    const held = heldBy(act);
-    if (!held.ok) return held.refusal;
-    // The room is no part of this place's state. Only whether they may go is asked, never where it is.
-    const { parentFrameId: _, parentTransform: _transform, ...frame } = state.spatialFrames[0]!;
-    const spatialFrames = [...state.spatialFrames, { ...frame, frameId: room.frameId }].sort(
-      (left, right) => (left.frameId < right.frameId ? -1 : 1),
-    );
-    const going = movePossessions(
-      { ...act, state: { ...state, spatialFrames } },
-      held,
-      spaceId,
-      moved.exit,
-    );
-    if (!going.ok) return refusedMovement(going);
-    along = going.payload.objectIds;
-    laden = going.laden === true;
-  }
+  // Only the remote frame's existence matters for the ordinary mobility judgment.
+  const { parentFrameId: _, parentTransform: _transform, ...frame } = state.spatialFrames[0]!;
+  const spatialFrames = [...state.spatialFrames, { ...frame, frameId: room.frameId }].sort(
+    (left, right) => (left.frameId < right.frameId ? -1 : 1),
+  );
+  const here = { ...state, spatialFrames };
+  const party = travellingParty(
+    { ...act, state: here, current: { ...act.current, state: here } },
+    body,
+    moved,
+    (other) => {
+      const memberships = elsewhere.company?.get(other.principalId);
+      const destination =
+        memberships &&
+        memberOf(behavior.policy, to, installed.policy.entrySpaceId, { ...elsewhere, memberships });
+      return (
+        destination && {
+          body: other,
+          as: identityOf(destination, other.principalId),
+          memberSpaceId: destination.spaceId,
+        }
+      );
+    },
+  );
+  if ("refusal" in party) return party.refusal;
+  if ("blocked" in party) return leadsOut("You cannot take that load through together.");
+  const { along, laden, companions } = party;
   const { schedules, randomState } = locked.document;
   const left = executeWorldKernel({
     partition: {
@@ -143,6 +145,7 @@ export function crossPlaces(
     along,
     passages: installed.policy,
     player: {
+      companions,
       ...{ body, as: identityOf(member, principalId) },
       ...{ memberSpaceId: member.spaceId, exit: moved.exit },
     },
@@ -154,11 +157,12 @@ export function crossPlaces(
   }
   const { events, state: changed, schedules: remaining } = left.result;
   const transition = { ...moved, crossing: "departs", ...(laden && { laden }) } as const;
-  return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
+  const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
     ...{ lifecycle: events, changed, remaining },
     // From now on they act by the membership that this room of the other place knows them by.
     receipt: { crossing: { spaceId: member.spaceId } },
   });
+  return party.jointPersonas ? { ...append, jointPersonas: party.jointPersonas } : append;
 }
 
 const identityOf = (

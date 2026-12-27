@@ -18,21 +18,36 @@ type Timeline = Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">
  */
 export async function readMemberships(
   client: PostgreSqlClient,
-  { tenantId, worldId, timelineId }: Timeline,
+  timeline: Timeline,
   person: string,
 ): Promise<ElsewhereInWorld["memberships"]> {
+  return (await readPartyMemberships(client, timeline, [person])).get(person) ?? [];
+}
+
+export async function readPartyMemberships(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: Timeline,
+  people: readonly string[],
+) {
   const { rows } = await client.query(
-    "SELECT space_id, membership_id, persona_id FROM clockgrove.player_memberships($1,$2,$3,$4)",
-    [tenantId, worldId, timelineId, person],
+    `SELECT person, space_id, membership_id, persona_id FROM unnest($4::text[]) AS person
+    CROSS JOIN LATERAL clockgrove.player_memberships($1,$2,$3,person)
+    ORDER BY person COLLATE "C", space_id COLLATE "C"`,
+    [tenantId, worldId, timelineId, [...new Set(people)].sort()],
   );
-  return rows.map((value) => {
+  const result = new Map<string, ElsewhereInWorld["memberships"][number][]>();
+  for (const value of rows) {
     const row = record(value, "membership");
-    return {
+    const person = text(row, "person");
+    const entries = result.get(person) ?? [];
+    entries.push({
       spaceId: decodeOpaqueId(text(row, "space_id"), "SpaceId"),
       worldMembershipId: decodeOpaqueId(text(row, "membership_id"), "WorldMembershipId"),
       personaId: decodeOpaqueId(text(row, "persona_id"), "WorldPersonaId"),
-    };
-  });
+    });
+    result.set(person, entries);
+  }
+  return result;
 }
 
 /**
@@ -56,13 +71,21 @@ export async function readArrivalAdmitted(
     payload: departure.payload,
   });
   if (player === undefined) return undefined;
-  const { as, memberSpaceId } = player;
-  const theirs = await readMemberships(client, { tenantId, worldId, timelineId }, as.principalId);
-  return theirs.some(
-    (one) =>
-      one.spaceId === memberSpaceId &&
-      one.worldMembershipId === as.worldMembershipId &&
-      one.personaId === as.personaId,
+  const party = [player, ...(player.companions ?? [])];
+  const theirs = await readPartyMemberships(
+    client,
+    { tenantId, worldId, timelineId },
+    party.map((one) => one.as.principalId),
+  );
+  return party.every(({ as, memberSpaceId }) =>
+    theirs
+      .get(as.principalId)
+      ?.some(
+        (one) =>
+          one.spaceId === memberSpaceId &&
+          one.worldMembershipId === as.worldMembershipId &&
+          one.personaId === as.personaId,
+      ),
   );
 }
 

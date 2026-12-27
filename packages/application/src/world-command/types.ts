@@ -287,6 +287,7 @@ export interface Dealt {
 
 /** What a place asks of its world's others about a player who joins, or takes a way out of it. */
 export interface ElsewhereInWorld {
+  readonly company?: ReadonlyMap<string, ElsewhereInWorld["memberships"]>;
   /** The rooms the player may act in, each by the name its membership gives them. */
   readonly memberships: readonly {
     readonly spaceId: SpaceId;
