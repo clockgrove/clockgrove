@@ -353,7 +353,11 @@ export interface WorldCommandAppend {
   readonly dealt?: Dealt;
   /** What the visitor's client claimed of the act, and when: recorded with what games make of it. */
   readonly gameMoves?: readonly GameMove[];
-  readonly tried?: { readonly fact: GameTry; readonly at: SimTimeMs };
+  readonly tried?: {
+    readonly fact: GameTry;
+    readonly at: SimTimeMs;
+    readonly miss?: { readonly spaceId: SpaceId; readonly witnesses: readonly string[] };
+  };
   /**
    * The rows the act changed, when it ran on its owner's live world; otherwise they are the
    * difference between the rows it was given and those of `state`.

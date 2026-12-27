@@ -60,6 +60,7 @@ async function lighthouse(
   mayStop = false,
   ownership?: OwnershipPolicy,
   clockPolicy?: TimelineClockPolicy,
+  possessions: readonly object[] = [],
 ) {
   const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
   const ports = { sha256: sha256Hex };
@@ -124,7 +125,7 @@ async function lighthouse(
               ...{ revision: head.revision, packContentHash: behavior.contentHash },
               visitorAnchor: bodies.find(({ personaId }) => personaId === name)?.spaceId ?? null,
               visitorListeners: bodies,
-              holdings: { possessions: [], presentPersonas: [] },
+              holdings: { possessions, presentPersonas: [] },
               ...(clockPolicy && { clockPolicy }),
             } as never);
             live.settle(append.outcome === "committed");
@@ -295,4 +296,77 @@ it("takes as long as the act it covers where time moves with play, also when the
   // To listen is a gesture that takes no time, and a claim adds none.
   expect([skill(heard), took(heard)]).toMatchObject([{ test: "ear", happens: true }, undefined]);
   expect([refusal(code), took(code)]).toEqual(["unknown-game", undefined]);
+});
+
+const swingAct = {
+  gameId: "game-1",
+  type: "visitor.use",
+  action: { toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" },
+};
+
+it("projects skill outcomes without acting, within the author's disclosure", async () => {
+  for (const hide of [false, true]) {
+    const tests = [{ ...swingTest, ...(hide && { preview: "words" }) }];
+    const { send, commons, live, journal } = await lighthouse(game({ tests }));
+    await send("visitor.join");
+    await commons({ kind: "game-start", game: "climb" });
+    const before = live.document;
+    const count = journal.length;
+    const preview = await send("visitor.try", { ...swingAct, result: "preview" });
+    const projected = (result: "good" | "fair" | "poor", score: number) => ({
+      ...swingTest[result],
+      ...(!hide && { score, ending: null }),
+    });
+    expect(preview.stableResult).toEqual({
+      status: "preview",
+      stakes: {
+        test: "swing",
+        does: swingTest.does,
+        results: {
+          good: projected("good", 3),
+          fair: projected("fair", 1),
+          poor: projected("poor", 0),
+        },
+      },
+    });
+    expect(live.document).toEqual(before);
+    expect(journal).toHaveLength(count);
+  }
+});
+
+it("protects skill targets held by another player before preview and every claim", async () => {
+  const held = [{ objectId: "beacon.desk", holder: { kind: "persona", personaId: "bo" } }];
+  const { send, commons, journal } = await lighthouse(game(), false, undefined, undefined, held);
+  await send("visitor.join");
+  await send("visitor.join", {}, "bo");
+  await commons({ kind: "game-start", game: "climb" });
+  const count = journal.length;
+  for (const result of ["preview", "good", "fair", "poor"])
+    expect((await send("visitor.try", { ...swingAct, result })).stableResult).toMatchObject({
+      status: "refused",
+      refusal: {
+        code: "skill-not-yours",
+        reason: "A test of skill cannot take or change what another player holds.",
+      },
+    });
+  expect(journal).toHaveLength(count);
+});
+
+it("defaults skill acts to fair with earned points and truthful attribution", async () => {
+  const { send, commons, player, journal } = await lighthouse(game());
+  await send("visitor.join");
+  await commons({ kind: "game-start", game: "climb" });
+  const plain = await send(swingAct.type, swingAct.action);
+  expect(skill(plain)).toEqual({
+    test: "swing",
+    result: "fair",
+    source: "fair-default",
+    ...swingTest.fair,
+  });
+  expect(player().score).toBe(1);
+  expect(journal.map((e) => e.payload)).toContainEqual(
+    expect.objectContaining({
+      fact: expect.objectContaining({ action: "game-try", result: "fair", source: "fair-default" }),
+    }),
+  );
 });

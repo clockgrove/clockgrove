@@ -132,7 +132,8 @@ export function withoutGames<
         : undefined;
     if (!fact) return [event];
     if (event !== own) return [];
-    const payload = { ...(event.payload as object), fact: gameReceipt(fact) };
+    const { miss: _miss, ...publicFields } = event.payload as { miss?: unknown };
+    const payload = { ...publicFields, fact: gameReceipt(fact) };
     return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
   });
 }
@@ -359,6 +360,7 @@ export function withGames(
       revision: revision.toString(),
       simulationTime: time.toString(),
       fact,
+      ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
     });
   }
   const games: unknown = settled.games;

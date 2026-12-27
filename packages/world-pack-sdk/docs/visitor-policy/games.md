@@ -62,7 +62,7 @@ A condition, at most 128 in a game, is one of:
 ## Tests of skill in a game
 
 Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
-[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`: that is all
+[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`. Set optional `preview: "words"` to withhold projected scores and endings. A result is all
 [a claim](../../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed under [tests of skill](single-player-game.md#tests-of-skill), and no two

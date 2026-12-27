@@ -190,7 +190,9 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
     perception.perceived?.targetId !== undefined
       ? policy.emptyArrivalWeight
       : // Ordinary changes of amounts are remembered for their deeds alone.
-        perception.sourceEventType === "visitor.commons" && perception.modality !== "sound"
+        perception.sourceEventType === "visitor.commons" &&
+          perception.modality !== "sound" &&
+          perception.resolverVersion !== "visitor.failed-try@1"
         ? 0
         : (policy.eventWeights[perception.sourceEventType] ?? 0);
   const score =
