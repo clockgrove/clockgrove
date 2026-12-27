@@ -429,7 +429,12 @@ export async function runLocalWorld(
     if (options.storage === "saved")
       save = await openLocalSave(pack, artifact.contentHash, options);
     // A visitor crossing between places arrives through a world reaction.
-    const reactions = showcase || !!placesPolicyOf(birth.resources.filter(({kind})=>kind==="policies"),decodeResource);
+    const reactions =
+      showcase ||
+      !!placesPolicyOf(
+        birth.resources.filter(({ kind }) => kind === "policies"),
+        decodeResource,
+      );
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
@@ -800,9 +805,11 @@ export async function runLocalWorld(
                 ...(showcase
                   ? {
                       COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
-} : {}),
-...(reactions ? {
-WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                    }
+                  : {}),
+                ...(reactions
+                  ? {
+                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
                       WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
                     }
                   : {}),
@@ -816,9 +823,11 @@ WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
                       ...(showcase
                         ? {
                             [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
-} : {}),
-...(reactions ? {
-[REACTIONS_QUEUE]: {
+                          }
+                        : {}),
+                      ...(reactions
+                        ? {
+                            [REACTIONS_QUEUE]: {
                               maxBatchTimeout: 0,
                               // Match the native owner's reaction retry ceiling.
                               maxRetries: 30,
