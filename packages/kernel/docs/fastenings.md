@@ -40,7 +40,7 @@ drop, so a thing that breaks on landing cannot hold the lid.
 A broken fastening shows marks of force in sight, on either face of a door
 or on the thing itself, including close examination. A failed attempt leaves none.
 
-A visitor walking over soft footing leaves a trail at each soft end of the
+Anyone walking over soft footing leaves a trail at each soft end of the
 passage. It points toward the exit or in from the return way. Short, ordinary
 and tall bodies leave small, medium and large prints. Unspecified height counts
 as ordinary. For a shared lift the leader sets the trail. Prints name nobody. A local look requires sight and light.

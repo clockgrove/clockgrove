@@ -235,7 +235,17 @@ export const liftingPersonas = ({ lifts = [] }: Partial<Pick<WorldState, "lifts"
  * The walks this ends are settled as a walk is. A force mark needs the destination and its light.
  */
 export const goingScope: Scope = (payload, input) => ({
-  ...(headerOf(input).fastenings?.forceEvents && { spaces: strings([payload.toSpaceId]) }),
+  ...(headerOf(input).fastenings?.forceEvents && {
+    spaces: strings([
+      payload.toSpaceId,
+      ...(input.people?.policy.spaces
+        .filter(
+          (room) =>
+            typeof payload.toSpaceId === "string" && room.lights?.includes(payload.toSpaceId),
+        )
+        .map((room) => room.id) ?? []),
+    ]),
+  }),
   things: sender(input),
   named: strings(Array.isArray(input.along) ? input.along : []),
   personas: liftingPersonas(headerOf(input)),

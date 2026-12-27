@@ -117,3 +117,33 @@ it("records the resident's size when sent on foot by a visitor", async () => {
     { spaceId: gallery, size: "small", direction: "toward", exit: "south" },
   ]);
 });
+
+it("suspects a forced door after rain without inventing a height or a face", async () => {
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      fastenings: [
+        { id: "door", kind: "latch", on: { spaceId: hall, exit: "north" }, withstands: 1 },
+      ],
+    }),
+    [{ subject: hall, fact: "footing", value: "soft" }],
+    {},
+    { ...PERCEPTION, deeds: DEFAULT_DEED_POLICY },
+  );
+  await world.join("ada");
+  expect((await world.act("ada", "visitor.force", { target: "north" })).refusal).toBeUndefined();
+  await world.act("ada", "visitor.move", { exit: "north" });
+  await world.act("ada", "world.weather.set", { schemaVersion: 2, rainIntensity: 5000 });
+  const arrival = await world.act("beacon.pilot", "character.go", {
+    toSpaceId: hall,
+    reason: "See what happened.",
+  });
+  const marks = arrival.append.perceptions?.perceptions?.flatMap((one) => one.deeds ?? []);
+  expect(marks).toHaveLength(1);
+  expect(marks?.[0]).toMatchObject({
+    kind: "forced",
+    confidence: 6000,
+    deed: { source: "trace", placeId: hall },
+  });
+  expect(marks?.[0]?.deed).not.toHaveProperty("doer");
+});

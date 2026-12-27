@@ -52,7 +52,6 @@ import {
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
-import { residentTracks } from "../cognition/traces.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
 import { invalid, RefusalSignal, refusal } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
@@ -112,6 +111,7 @@ import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { destinationHeld } from "../visitor/fastenings.js";
+import { residentTracks } from "../visitor/resident-tracks.js";
 import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
 import { claimLapse } from "./claims.js";

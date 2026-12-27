@@ -21,13 +21,13 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
-import { residentTracks } from "../cognition/traces.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import { CommandRegistry, type HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { cancelSchedule, upsertSchedule } from "../scheduler.js";
 import { liftingPersonas, type Scope, surfaceScope } from "../scopes.js";
 import { fasteningCondition } from "../visitor/fastenings.js";
+import { residentTracks } from "../visitor/resident-tracks.js";
 import { waterAt, worldContinuousAt } from "./continuous.js";
 import { thingsInWorld } from "./executing.js";
 import type {

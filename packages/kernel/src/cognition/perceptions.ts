@@ -714,7 +714,14 @@ export function perceiveWorldEvent(
       policy.deeds
     ) {
       deeds.push(
-        ...readMarks(state, before, source.kernelEvent.payload, policy.policy, policy.deeds),
+        ...readMarks(
+          state,
+          before,
+          source.kernelEvent.payload,
+          policy.policy,
+          policy.deeds,
+          cognitionTime(state.simulationTime),
+        ),
       );
     }
     const episode =
