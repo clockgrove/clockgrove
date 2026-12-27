@@ -2,7 +2,9 @@
 // test-seconds: 10
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
 
+import { advanceDueWork } from "@clockgrove/application";
 import { DEFAULT_RELATIONSHIP_POLICY, reviseRelationship } from "@clockgrove/kernel";
+import { PostgreSqlDueWorkReader, PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
@@ -12,6 +14,7 @@ import {
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
@@ -93,11 +96,11 @@ async function friendship(
  SELECT tenant_id,world_id,timeline_id,actor_id,payload->>'relationshipId','${pilot}','trust',1,event_id,8000,payload,principal_id FROM friend`);
 }
 
-it.each(["tell", "warn", "quiet", "unknown"])(
+it.each(["tell", "warn", "quiet", "unknown", "continued"])(
   "answers a call and respects private knowledge (%s)",
   async (mode) => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-      const { submit, sql, target, route } = await visitorFixture(
+      const { submit, sql, target, route, provisioned, visitors } = await visitorFixture(
         fixture,
         "sight",
         undefined,
@@ -124,6 +127,44 @@ it.each(["tell", "warn", "quiet", "unknown"])(
         );
       expect(await account()).toBe("");
       await friendship(sql, target);
+      if (mode === "continued") {
+        const { partition, authorization } = provisioned;
+        const advanced = await withClient(fixture.environment, (client) =>
+          advanceDueWork(
+            {
+              ...partition,
+              through: 1_200_000n,
+              budget: { maxInputs: 1, maxEvents: 256 },
+              maxCommands: 8,
+            },
+            {
+              journal: new PostgreSqlWorldCommandJournal(client),
+              dueWork: new PostgreSqlDueWorkReader(client),
+              behavior: provisioned.behavior,
+              visitors,
+              perception: new PostgreSqlCommandOwner(client).behaviorPorts(authorization, {
+                ...target,
+                spaceId: route.spaceId,
+              }).perception,
+            },
+          ),
+        );
+        expect(advanced.status).toBe("advanced");
+        const last = advanced.commands.at(-1)!;
+        expect(last.commandId).toMatch(/^trusted:continue:/);
+        expect(last.value).toMatchObject({ status: "committed", complete: true });
+        expect(
+          await sql(
+            `SELECT string_agg(event_type,',' ORDER BY partition_sequence) FROM clockgrove.events WHERE command_id='${last.commandId}' AND event_id LIKE command_id || ':event:%' AND event_type IN ('character.called','character.arrived','social.told')`,
+          ),
+        ).toBe("character.called,character.arrived,social.told");
+        expect(
+          await sql(
+            "SELECT count(*) FROM clockgrove.partition_states WHERE continuation_command_id IS NOT NULL",
+          ),
+        ).toBe("0");
+        return;
+      }
       const result = await submit("drop", { kind: "drop", objectId }, 1n);
       if (result.value.status !== "committed") throw new Error("Drop refused");
       expect(result.events.map((e) => e.type)).toEqual(["visitor.mobility"]);
