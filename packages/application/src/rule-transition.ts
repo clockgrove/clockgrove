@@ -29,7 +29,7 @@ import type { PhysicalReplayEvent } from "./partition-replay.js";
 import { plainValue } from "./partition-state.js";
 import { visitorActsDone } from "./visitor/deeds.js";
 import { VISITOR_MOBILITY, VISITOR_SENSE } from "./visitor/events.js";
-import { decodeVisitorSound, VISITOR_SOUND } from "./visitor/families/sounding.js";
+import { decodeVisitorSound, VISITOR_SOUND } from "./visitor/families.list.js";
 import { changesWorld, replayVisitorEvent } from "./visitor/registered.js";
 import {
   type PerceivedCause,
