@@ -2,6 +2,7 @@
 // test-seconds: 40
 // test-claim: The deploy probe plays and releases a private world and distinguishes guest and start rule refusals.
 // test-reason: Guest MCP, world admission and keeper release require a Worker and PostgreSQL.
+import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds, playground } from "./guest-shared-world.js";
@@ -9,7 +10,11 @@ import { guestWorldProbe } from "./guest-world-probe.js";
 
 it("checks private play and both refusals through the deploy probe", async () => {
   const start = await guestWorlds(onTestFinished);
-  const { world, fixture } = await start("town", true);
+  const { world, fixture } = await start(
+    "town",
+    true,
+    fileURLToPath(new URL("../../../worlds/fixture", import.meta.url)),
+  );
   const issuer = { iss: "urn:clockgrove:private-games", aud: "clockgrove-local" };
   const probe = () => guestWorldProbe(world.origin, true, issuer);
   expect(await probe()).toBe("given-up");
