@@ -11,7 +11,10 @@
 
 A **scene** projects one timeline’s space via snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Send UTF-8 JSON text frames. Diagnostic correlation IDs reject outer whitespace.
 
-[word-budget]: # (36)
+To view a [historical fork](timelines.md#opening-an-earlier-point), pass the scope
+returned by `WorldClient.forkAt` to a new connection. The live socket keeps its original scope.
+
+[word-budget]: # (62)
 
 ## Value conventions
 

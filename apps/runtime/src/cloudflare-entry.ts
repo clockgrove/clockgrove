@@ -1670,6 +1670,23 @@ export function composeTurnOwners(
   };
 }
 
+function physicalReadWorld(env: RuntimeEnvironment): RuntimeAuthenticationDependencies["world"] {
+  return {
+    resolveWorld: (principal, scope, metadata) =>
+      authenticationRead(
+        env.WORLD_AUTHORIZATION_DATABASE_URL,
+        "clockgrove_world_reader",
+        (client) =>
+          new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+            principal,
+            scope,
+            "read",
+            metadata,
+          ),
+      ),
+  };
+}
+
 /** The world debugger's journal window and replay (0080); replay reads snapshots and the birth. */
 export function composeJournalInspector(
   env: RuntimeEnvironment,
@@ -1686,6 +1703,7 @@ export function composeJournalInspector(
           }),
           new PostgreSqlRuntimeStateReader(client, composeBranchTimelines(env, client)),
           composeBranchTimelines(env, client),
+          physicalReadWorld(env),
         ),
       ),
     );
@@ -3631,20 +3649,7 @@ function defaultRuntimeComposition(
             ),
         ),
     },
-    physicalReadWorld: {
-      resolveWorld: (principal, scope, metadata) =>
-        authenticationRead(
-          env.WORLD_AUTHORIZATION_DATABASE_URL,
-          "clockgrove_world_reader",
-          (client) =>
-            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
-              principal,
-              scope,
-              "read",
-              metadata,
-            ),
-        ),
-    },
+    physicalReadWorld: physicalReadWorld(env),
     // Acts remember who is asking per composition's databases (issue 1970); `composeRuntime`
     // narrows it to the issuers that verify tokens, or drops it when none can.
     memory: new CallerAuthorityMemory(
@@ -4470,6 +4475,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         withHyperdrivePostgreSqlClient(connection, (client) =>
           preparePreviewExperiment(client, composeArtifactStore(env, client), input, parent),
         ),
+      forkAt: (input, parent) =>
+        withHyperdrivePostgreSqlClient(connection, async (client) => {
+          const forks = new PostgreSqlTimelineForks(client, {
+            artifacts: composeArtifactStore(env, client),
+          });
+          return (await forks.fork(parent, input)).branchTimelineId;
+        }),
       forkPreviewPair: (input, parent) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
           new PostgreSqlTimelineForks(client, {

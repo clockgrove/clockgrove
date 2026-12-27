@@ -40,6 +40,7 @@ import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { VISITOR_HEARING, VISITOR_SENSE } from "./events.js";
 import type { VisitorFactEvent } from "./family.js";
+import { isLightSeen, type LightSeen, witnessedLight } from "./lights.js";
 import { isRecord } from "./reading.js";
 
 type SenseAction = Parameters<typeof decideLivingSense>[3];
@@ -80,7 +81,7 @@ interface ResidentHearing {
 type Draft = Pick<
   JournalEventDraft<
     typeof VISITOR_SENSE | typeof VISITOR_HEARING,
-    Sense | Hearing | ResidentHearing
+    Sense | Hearing | ResidentHearing | LightSeen
   >,
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
 >;
@@ -135,6 +136,7 @@ type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current"
   Attribution & {
     readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
+    readonly beforePlacement?: WorldState;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
   };
 
@@ -203,6 +205,25 @@ function settle(input: Settlement | PhysicalSettlement) {
         VISITOR_SENSE,
         fact.kind === "light-changed" && input.asked ? { ...fact, asked: input.asked } : fact,
       );
+      if (fact.kind === "light-changed") {
+        const seen = witnessedLight(
+          input,
+          fact.objectId,
+          fact.burning ? "light" : "put out",
+          fact.burning ? senses : input.senses,
+        );
+        if (seen) append(VISITOR_SENSE, seen);
+      }
+    }
+  }
+  if (input.perceivers?.actors.length && action.kind === "placeInContainer") {
+    for (const id of input.senses.burning) {
+      const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+      if (!now?.containment?.containerId) continue;
+      const prior = typeof before === "function" ? before(id) : findEntity(before.entities, id);
+      if (!prior || prior.containment?.containerId) continue;
+      const seen = witnessedLight(input, id, "cover", input.senses);
+      if (seen) append(VISITOR_SENSE, seen);
     }
   }
   if (policy.standingSounds?.length) {
@@ -336,6 +357,10 @@ function privatePayload(event: VisitorFactEvent, type: string) {
   if (event.type !== type || !isRecord(payload) || computePayloadHash(payload) !== payloadHash)
     return malformed();
   return payload;
+}
+
+export function isResidentEvidence(event: VisitorFactEvent) {
+  return isResidentHearing(event) || isLightSeen(event);
 }
 
 export function isResidentHearing(event: VisitorFactEvent): boolean {

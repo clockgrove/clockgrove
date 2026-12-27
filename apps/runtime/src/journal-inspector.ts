@@ -17,6 +17,7 @@ import {
   shownWithout,
   snapshotCompatibility,
   WORLD_GENESIS_CREATED,
+  type WorldAuthorizationPort,
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeBrowserScope, type PrincipalId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -36,6 +37,14 @@ import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
 import { openingCauses } from "./opening-causes.js";
 import type { RuntimeScope } from "./types.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
+import {
+  decodeMerged,
+  type JournalCursor,
+  journalPlaces,
+  journalRow,
+  type MergedRead,
+  mergedPage,
+} from "./world-journal.js";
 
 /** The journal inspection's route (`docs/protocols/living-yard-observation.md`). */
 export const JOURNAL_ROUTES = ["/v1/runtime/journal"] as const;
@@ -43,16 +52,20 @@ export const JOURNAL_ROUTES = ["/v1/runtime/journal"] as const;
 /**
  * Strict `{ schemaVersion: 1, tenantId, worldId, timelineId, spaceId }` plus, optionally,
  * `beforeSequence` (a page cursor) and `replayTo` (a partition sequence to replay to), each a
- * positive decimal string.
+ * positive decimal string. With `allPlaces: true`, use `limit` and `cursor` instead.
  */
 export interface JournalInput {
   readonly scope: RuntimeScope;
+  readonly merged?: MergedRead;
   readonly beforeSequence?: bigint;
   readonly replayTo?: bigint;
 }
 
 /** One journal event and its recorded cause, as the envelope holds them; no payload. */
 export interface JournalEventRow {
+  readonly placeId: string;
+  readonly spaceId: string;
+  readonly partitionId: string;
   readonly eventId: string;
   readonly type: string;
   readonly partitionSequence: string;
@@ -95,7 +108,8 @@ export interface JournalPage {
   readonly schemaVersion: 1;
   readonly journalHead: string;
   readonly opening?: readonly import("@clockgrove/contracts").OpeningCause[];
-  /** Newest first: every event of one window of partition positions the caller may read. */
+  /** Merged pages follow engine order. Local pages are newest first. */
+  readonly cursor?: JournalCursor | null;
   readonly events: readonly JournalEventRow[];
   /** The cursor of the next older window, or null at the start of the journal. */
   readonly beforeSequence: string | null;
@@ -112,7 +126,7 @@ export interface JournalPage {
 const REPLAY_LIMIT_EVENTS = 2_000n;
 
 const KEYS = ["schemaVersion", "tenantId", "worldId", "timelineId", "spaceId"];
-const OPTIONAL = ["beforeSequence", "replayTo"];
+const OPTIONAL = ["beforeSequence", "replayTo", "allPlaces", "limit", "cursor"];
 
 function sequence(value: unknown, path: string): bigint {
   if (typeof value !== "string" || !/^[1-9][0-9]{0,18}$/u.test(value))
@@ -139,6 +153,7 @@ export function decodeJournalInput(value: unknown): JournalInput {
   assertIdLengths(Object.values(scope));
   return {
     scope,
+    ...decodeMerged(input),
     ...(input.beforeSequence === undefined
       ? {}
       : { beforeSequence: sequence(input.beforeSequence, "request.beforeSequence") }),
@@ -149,7 +164,7 @@ export function decodeJournalInput(value: unknown): JournalInput {
 }
 
 /**
- * The world debugger's journal (issue 327): one window of the space's journal, newest first, every
+ * The world debugger’s journal in engine order across places or newest first locally. Includes every
  * event type the caller's ceiling may read, each with the cause its envelope records; and, on
  * request, a replay to one journal position. The causal chain's `runtime:world-inspect` grant and
  * `operator_evidence` ceiling, rate limit and audit, with subject `journal`. Reads under the
@@ -166,6 +181,7 @@ export class PostgreSqlJournalInspector {
       PostgreSqlBranchTimelines,
       "readHistoryCut" | "readHistoryStart"
     >,
+    private readonly memberships?: WorldAuthorizationPort,
   ) {
     this.audit = new PostgreSqlInspectorAudit(client);
   }
@@ -181,6 +197,7 @@ export class PostgreSqlJournalInspector {
     }
     const authorization = worldAuthorization(context);
     await this.audit.admit(authorization);
+    let decision: InspectorAccess["decision"] = "allow";
     let reasonCode: InspectorAccess["reasonCode"] = "failed";
     try {
       const cut = await this.branches?.readHistoryCut(authorization, input.scope);
@@ -191,6 +208,20 @@ export class PostgreSqlJournalInspector {
             partitionId: cut.partitionId,
           })
         : (await this.state.read(authorization, input.scope)).placement;
+      const places = cut ? undefined : await journalPlaces(this.client, authorization, input.scope);
+      if (input.merged) {
+        if (cut) throw new ContractDecodeError("request.allPlaces", "live journal required");
+        const page = await mergedPage(
+          this.memberships,
+          history,
+          authorization,
+          input.scope,
+          places,
+          input.merged,
+        );
+        reasonCode = "served";
+        return page;
+      }
       const partition = {
         tenantId: input.scope.tenantId,
         worldId: input.scope.worldId,
@@ -222,29 +253,21 @@ export class PostgreSqlJournalInspector {
         schemaVersion: 1,
         journalHead: head.toString(),
         ...(birth && { opening: birth.opening }),
-        events: window.events.map((event) => ({
-          eventId: event.eventId,
-          type: event.type,
-          partitionSequence: event.partitionSequence.toString(),
-          simulationTime: event.simulationTime.toString(),
-          recordedAt: event.recordedAt,
-          privacyClass: event.privacyClass,
-          commandId: event.commandId,
-          causationId: event.causationId ?? null,
-          effectiveActorId: event.attribution.effectiveActorId,
-          causalRootActionId: event.attribution.causalRootActionId,
-          ruleFiringId: event.ruleFiringId ?? null,
-          decisionTraceId: event.decisionTraceId ?? null,
-          ...(window.takenBack.has(event) && { takenBack: true as const }),
-        })),
+        events: window.events.map((event) =>
+          journalRow(event, input.scope.spaceId, places, window.takenBack.has(event)),
+        ),
         beforeSequence: window.beforeSequence?.toString() ?? null,
         ...(replay === undefined ? {} : { replay }),
       };
     } catch (error) {
+      if (error instanceof AuthorizationRefusedError) {
+        decision = "deny";
+        reasonCode = "authority-mismatch";
+      }
       if (error instanceof JournalRouteNotFoundError) reasonCode = "not-found";
       throw error;
     } finally {
-      await this.audit.record(authorization, access(input, "allow", reasonCode));
+      await this.audit.record(authorization, access(input, decision, reasonCode));
     }
   }
 

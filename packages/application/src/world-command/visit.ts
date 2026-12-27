@@ -27,6 +27,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
+import { VISITOR_TRANSITION } from "../visitor/events.js";
 import { moveDenial, plainTry, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -38,10 +39,11 @@ import type {
 import { isHarmChoice } from "../visitor/harm-choice.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
+import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
-import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
+import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
@@ -95,6 +97,9 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
+  // A landing needs every voter and every body in the landing room.
+  const steps = policy.playerNeeds?.harmSteps;
+  if (steps?.fall || (steps?.collapse && world.structure)) return undefined;
   if (
     locked.players?.some(
       (p) =>
@@ -232,8 +237,8 @@ export function runVisit(
   const leaves = (to: SpaceId) => outOfPlace(behavior.policy, state, to);
   const onlyThemselves = leadsOut("You can only go there by taking it yourself.");
   if (standing && leaves(spaceId)) return onlyThemselves;
-  /** Whether the act undid an offer, which ends with it: both are told of that. */
-  let ended = false;
+  /** Whether the act ended an offer or changed a way agreement. */
+  let agreementChanged = false;
   // Who goes after the visitor, and an offer that ends, are of the act too: the state its events left
   // is the one it appended, not the one its family made.
   const perceived = (append: WorldCommandAppend): WorldCommandAppend =>
@@ -291,8 +296,12 @@ export function runVisit(
       ...(accountEvidence && !standing && { accountEvidence }),
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
-      append: (type, payload, record) =>
-        appendControl(
+      append: (type, payload, record = {}) => {
+        if (state.games?.open.length && policy.games?.some((game) => game.needs)) {
+          const denial = missingPiece(act, doneBy({ type, payload, record }));
+          if (denial) return denial;
+        }
+        return appendControl(
           request,
           locked,
           type,
@@ -320,13 +329,14 @@ export function runVisit(
             ),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
-              ended ||= lapses.length > 0;
+              agreementChanged ||= lapses.length > 0 || state.waySupport !== after.waySupport;
               return lapses;
             },
             ...(returning && { returning: true }),
           },
           standing?.offset,
-        ),
+        );
+      },
       perceiveEvents: perceived,
     };
     return act;
@@ -350,7 +360,11 @@ export function runVisit(
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
     return append.outcome === "committed" &&
-      (ended || (installed.policy.standingSounds?.length && append.events.some(isResidentHearing)))
+      (agreementChanged ||
+        append.events.some(
+          (event) =>
+            isResidentEvidence(event) || (state.waySupport && event.type === VISITOR_TRANSITION),
+        ))
       ? perceived(append)
       : append;
   };
