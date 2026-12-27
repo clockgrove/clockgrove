@@ -42,7 +42,14 @@ export function leaveTracks(state: WorldState, tracks: readonly Track[] | undefi
 }
 
 export function footprintsAfter(state: WorldState, event: WorldEvent): WorldState {
-  if (event.type === "character.arrived") return leaveTracks(state, event.payload.tracks);
+  if (event.type === "social.promise-kept") return leaveTracks(state, event.tracks);
+  if (
+    event.type === "character.arrived" ||
+    event.type === "order.moved" ||
+    event.type === "place.departed" ||
+    event.type === "place.arrived"
+  )
+    return leaveTracks(state, event.payload.tracks);
   if (
     !state.footprints ||
     (event.type !== "weather.changed" && event.type !== "weather.transitioned") ||

@@ -380,6 +380,9 @@ export function runKernel(
           state.structure?.some((part) => part.build)) && {
           passages: placementPolicy,
         }),
+      ...(placementPolicy?.facts?.some((f) => f.fact === "footing" && f.value === "soft") && {
+        ground: placementPolicy,
+      }),
       ...orderFacts(state, locked, placementPolicy),
       ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
     }) as unknown as WorldKernelInput;

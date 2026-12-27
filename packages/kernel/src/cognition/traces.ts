@@ -10,7 +10,7 @@ import { heldByCharacter } from "../visitor/characters.js";
 import { livingDoor, passageHeld } from "../visitor/fastenings.js";
 import { walkMarks } from "../visitor/footprints.js";
 import { visitorDark } from "../visitor/light.js";
-import { bodyKind } from "../visitor/loads.js";
+import { bodyKind, type CarryingMap } from "../visitor/loads.js";
 import { visitorInView } from "../visitor/reach.js";
 import { visitorItemById } from "../visitor/things.js";
 import { residentUses } from "../visitor/witnesses.js";
@@ -18,6 +18,37 @@ import type { WorldKernelInput } from "../world/input.js";
 import { deedIdOf, type ObservedDeed } from "./deeds.js";
 
 type Arrival = Extract<CharacterEventData, { type: "character.arrived" }>["payload"];
+
+/** A destination-only walk takes the first usable way there. */
+export function residentTracks(
+  policy: CarryingMap | undefined,
+  state: WorldState,
+  actor: WorldEntity | undefined,
+  spaceId: SpaceId,
+  inventory: readonly string[],
+  crossing?: "departs" | "arrives",
+) {
+  if (!policy?.facts || !actor) return {};
+  const fromSpaceId = actor.spaceId;
+  const way = policy.spaces
+    .find((room) => room.id === fromSpaceId)
+    ?.exits.find(
+      (exit) =>
+        exit.to === spaceId &&
+        !exit.way?.high &&
+        !exit.way?.steady &&
+        (crossing === "arrives" || !passageHeld(policy, state, fromSpaceId, exit.name)),
+    );
+  return way
+    ? walkMarks(
+        policy,
+        state,
+        { kind: "moved", fromSpaceId, spaceId, exit: way.name, ...(crossing && { crossing }) },
+        bodyKind(actor),
+        inventory,
+      )
+    : {};
+}
 
 export function arrivalEvidence(
   state: WorldState,
@@ -27,25 +58,13 @@ export function arrivalEvidence(
 ) {
   if (!people) return {};
   const { policy, possessions } = people;
-  const fromSpaceId = actor.spaceId;
-  const way = policy.spaces
-    .find((room) => room.id === fromSpaceId)
-    ?.exits.find(
-      (exit) =>
-        exit.to === spaceId &&
-        !exit.way?.high &&
-        !exit.way?.steady &&
-        !passageHeld(policy, state, fromSpaceId, exit.name),
-    );
-  const tracks = way
-    ? walkMarks(
-        policy,
-        state,
-        { kind: "moved", fromSpaceId, spaceId, exit: way.name },
-        bodyKind(actor),
-        heldByCharacter(possessions, actor.objectId),
-      )
-    : {};
+  const tracks = residentTracks(
+    policy,
+    state,
+    actor,
+    spaceId,
+    heldByCharacter(possessions, actor.objectId),
+  );
   const events = state.fastenings?.forceEvents;
   if (!events || !residentUses(policy, actor, "sight") || visitorDark(policy, spaceId, state))
     return tracks;

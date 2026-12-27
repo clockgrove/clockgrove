@@ -21,6 +21,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
+import { residentTracks } from "../cognition/traces.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import { CommandRegistry, type HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
@@ -229,6 +230,8 @@ export function departTo(
         player: { as: player.as, memberSpaceId: player.memberSpaceId, exit: player.exit },
       }),
       ...(along.length > 0 && { along }),
+      ...(isCharacter(traveller) &&
+        residentTracks(input.ground, state, traveller, room.spaceId, along, "departs")),
       fromPlaceId: state.place!.placeId,
       fromSpaceId: player?.body.spaceId ?? traveller!.spaceId,
       toPlaceId: room.placeId,
@@ -343,10 +346,21 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
       return immediateCommandResult(context);
     }
     const frame = state.spatialFrames.find(({ frameId }) => frameId === departure.toFrameId)!;
+    const actor = objectId && cargo.entities.find((one) => one.objectId === objectId);
     emit({
       type: "place.arrived",
       payload: {
         ...answers,
+        ...(actor &&
+          isCharacter(actor) &&
+          residentTracks(
+            input.ground,
+            state,
+            actor,
+            departure.toSpaceId,
+            departure.along ?? [],
+            "arrives",
+          )),
         departedAt,
         fromPlaceId,
         fromSpaceId,

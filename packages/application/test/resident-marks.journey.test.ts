@@ -91,3 +91,29 @@ it("withholds the marks from reduced sight", async () => {
   expect(seen?.deed?.doer?.personId).toBe("visitor-person-1");
   expect(found).toEqual([]);
 });
+
+it("records the resident's size when sent on foot by a visitor", async () => {
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      entities: policy.entities.map((one) =>
+        one.id === pilot ? { ...one, manner: { heeds: ["go"] } } : one,
+      ),
+    }),
+    [
+      { subject: gallery, fact: "footing", value: "soft" },
+      { subject: "beacon.pilot-kind", fact: "height", value: "short" },
+      { subject: "visitor", fact: "height", value: "tall" },
+    ],
+  );
+  await world.join("ada");
+  await world.act("ada", "visitor.move", { exit: "north" });
+  const sent = await world.act("ada", "visitor.ask", {
+    characterId: pilot,
+    action: { kind: "go", exit: "south" },
+  });
+  expect(sent.refusal).toBeUndefined();
+  expect(world.state().footprints).toMatchObject([
+    { spaceId: gallery, size: "small", direction: "toward", exit: "south" },
+  ]);
+});

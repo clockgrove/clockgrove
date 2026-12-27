@@ -94,11 +94,10 @@ function visitorHeight(act: SettledAct): DoneDeed["height"] {
   return undefined;
 }
 
-const recorded = (act: SettledAct, done: Omit<DoneDeed, "doerId">): RecordedDeed => ({
-  ...done,
-  ...(visitorHeight(act) && { height: visitorHeight(act)! }),
-  ...circumstances(act, done.thingId),
-});
+function recorded(act: SettledAct, done: Omit<DoneDeed, "doerId">): RecordedDeed {
+  const height = visitorHeight(act);
+  return { ...done, ...(height && { height }), ...circumstances(act, done.thingId) };
+}
 
 /** `deeds`, and `plain` on `thingId` itself when that was none of them, with what lay `beside` it. */
 function actsOf(

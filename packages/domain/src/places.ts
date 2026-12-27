@@ -459,6 +459,7 @@ export interface PlayerCrossing {
 }
 
 export interface PlaceDeparture {
+  readonly tracks?: readonly import("./footprints.js").Track[];
   /** The traveller; the rest of the cargo is inside it or goes along with it. */
   readonly objectId?: ObjectId;
   /** The traveller, when a player goes: their body is in the cargo, and what they take goes along. */
@@ -486,6 +487,7 @@ export type PlaceEventData =
   | Readonly<{
       type: "place.arrived";
       payload: AnswersDeparture & {
+        readonly tracks?: readonly import("./footprints.js").Track[];
         readonly departedAt: SimTimeMs;
         readonly fromPlaceId: string;
         readonly fromSpaceId: SpaceId;

@@ -36,8 +36,8 @@ import {
   passiveSoundListener,
   RESOLVER_VERSION,
   resolveDelivery,
-  resolveElementAudience,
   resolveVisitorSpeechAudience,
+  visitorSight,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import type { VisitorMap } from "../visitor/map.js";
@@ -615,12 +615,8 @@ export function perceiveWorldEvent(
     modality === "sight" &&
     !("kernelEvent" in source) &&
     !state.entities.some((one) => one.objectId === first.doerId)
-      ? resolveVisitorSpeechAudience(state, spaceId, first.doerId, "sight", policy.policy)
+      ? visitorSight(state, spaceId, first.doerId, policy.policy)
       : undefined;
-  const silhouettes =
-    recognised && first?.height
-      ? resolveElementAudience(state, policy.policy, spaceId, undefined, "sight", {})
-      : [];
   const reasons = [...outcome.value.reasons]
     .filter(
       (reason) =>
@@ -703,11 +699,9 @@ export function perceiveWorldEvent(
           decodePerceptionRecorded(draft.payload),
           policy.deeds ?? DEFAULT_DEED_POLICY,
           recognised
-            ? recognised.has(reason.observerId)
+            ? recognised.get(reason.observerId) === "full"
             : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
-          silhouettes.some(
-            (one) => one.observerId === reason.observerId && one.detailLevel === "reduced",
-          ),
+          recognised?.get(reason.observerId) === "reduced",
         ) ?? []
       );
     });

@@ -52,6 +52,7 @@ import {
   worldEventVersion,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { residentTracks } from "../cognition/traces.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
 import { invalid, RefusalSignal, refusal } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
@@ -493,7 +494,21 @@ export function runWorld(
       // What the old place did to them is settled before they leave it.
       for (const actor of leaving) integrateActor(actor, at);
       for (const { type, payload } of brokenOff) emit(event(type, promise.deadline, payload));
-      emit(event("social.promise-kept", promise.deadline, promise));
+      const kept = event("social.promise-kept", promise.deadline, promise);
+      emit(
+        task && input.ground
+          ? {
+              ...kept,
+              ...residentTracks(
+                input.ground,
+                current(),
+                objectsOf(current(), promise.promisorId),
+                task.spaceId,
+                task.carried,
+              ),
+            }
+          : kept,
+      );
       shelterChanged = true;
     }
     return true;
@@ -580,7 +595,15 @@ export function runWorld(
       for (const actor of leaving) integrateActor(actor, at);
       for (const { type, payload } of brokenOff) emit(event(type, at, payload));
       if (words) emit(event(words.type, at, words.payload));
-      emit(event(type, at, step));
+      if (next.type === "order.moved" && input.ground) {
+        const { objectId, spaceId, moved } = next.payload;
+        emit(
+          event("order.moved", at, {
+            ...next.payload,
+            ...residentTracks(input.ground, now, objectsOf(now, objectId), spaceId, moved),
+          }),
+        );
+      } else emit(event(type, at, step));
       for (const work of orderWork(now, next, input.orderFacts))
         emit(event(work.type, at, work.payload));
       shelterChanged = true;
