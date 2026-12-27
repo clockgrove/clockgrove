@@ -138,6 +138,7 @@
               "act": {
                 "type": "string",
                 "enum": [
+                  "quiet",
                   "go",
                   "take",
                   "drop",
@@ -182,7 +183,7 @@
               "act"
             ],
             "additionalProperties": false,
-            "description": "Ask a character here to do something: go through `exit`, take or drop `thingId`, give it to `toId` (your own personaId for yourself), use `thingId` on `targetId`, or teach you `knowHow`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason."
+            "description": "Ask a character here to do something: keep quiet about you (act quiet), go through `exit`, take or drop `thingId`, give it to `toId` (your own personaId for yourself), use `thingId` on `targetId`, or teach you `knowHow`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason."
           },
           {
             "type": "object",
