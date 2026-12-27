@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { playClaude } from "./claude.mjs";
+import { livingPrompt, livingTools, playClaude } from "./claude.mjs";
 import { groupPlaytest } from "./group-playtest.mjs";
+import { readVisitorPolicy } from "./perception-check.mjs";
 
 /** @param {string} value */
 function positive(value) {
@@ -106,15 +107,37 @@ export function describe({ outcome, failure }) {
 }
 
 /**
- * @param {{origin:string, owner:{credential:string}}} ready
+ * @param {{origin:string, owner:{credential:string}, scope:any}} ready
+ * @param {any} world
  * @param {string} gameId
  * @param {AbortSignal} signal
  */
-async function gameTotal(ready, gameId, signal) {
+async function gameTotal(ready, gameId, signal, world) {
   const response = await fetch(
-    new URL(`/v1/private-games/${encodeURIComponent(gameId)}/costs`, ready.origin),
+    new URL(
+      world
+        ? "/v1/runtime/model-costs/query"
+        : `/v1/private-games/${encodeURIComponent(gameId)}/costs`,
+      ready.origin,
+    ),
     {
-      headers: { authorization: `Bearer ${ready.owner.credential}` },
+      headers: {
+        authorization: `Bearer ${ready.owner.credential}`,
+        "content-type": "application/json",
+      },
+      ...(world && {
+        method: "POST",
+        body: JSON.stringify({
+          version: 1,
+          tenantId: ready.scope.tenantId,
+          worldId: gameId,
+          timelineId: world.timelineId,
+          spaceId: world.spaceId,
+          fromMs: 0,
+          toMs: Date.now() + 1,
+          groupBy: "world",
+        }),
+      }),
       signal,
       redirect: "error",
     },
@@ -203,6 +226,8 @@ export const openWorld = startWorld;
 async function attempt(pack, interrupt, limit) {
   const { ready, secrets, close } = await startWorld(pack, interrupt);
   try {
+    const policy = await readVisitorPolicy(pack);
+    const living = policy?.livingOnly === true;
     const agentTimeout = AbortSignal.timeout(limit);
     const {
       agent,
@@ -218,6 +243,10 @@ async function attempt(pack, interrupt, limit) {
       ...result
     } = await playClaude({
       url: ready.mcpUrl,
+      ...(living && {
+        tools: livingTools,
+        prompt: livingPrompt + " Solve the game and maximize your score. Stop when you win.",
+      }),
       signal: AbortSignal.any([interrupt, agentTimeout]),
       secrets,
     });
@@ -225,10 +254,22 @@ async function attempt(pack, interrupt, limit) {
       { won: result.won, exitCode, exitSignal, spawnError, diagnostics, detail },
       { interrupted: interrupt.aborted, timedOut: agentTimeout.aborted },
     );
+    if (living && result.score !== null && policy.games?.length === 1) {
+      const points = policy.games[0].score?.points;
+      if (points)
+        result.maximumScore = points.reduce(
+          (/** @type {number} */ sum, /** @type {any} */ point) => sum + point.worth,
+          0,
+        );
+    }
     const games = [];
     for (const gameId of gameIds) {
       const costSignal = AbortSignal.any([interrupt, AbortSignal.timeout(limit)]);
-      const total = await gameTotal(ready, gameId, costSignal).catch(() => null);
+      const world = result.calls.find(
+        (/** @type {any} */ call) =>
+          call.name === "play_start" && call.answer?.world?.worldId === gameId,
+      )?.answer.world;
+      const total = await gameTotal(ready, gameId, costSignal, world).catch(() => null);
       games.push({ gameId, world: total });
     }
     return {

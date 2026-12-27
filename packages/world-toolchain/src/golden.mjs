@@ -301,6 +301,8 @@ export function resolve(action, look, player) {
  */
 export function livingAction(action) {
   switch (action.kind) {
+    case "attempt":
+      return { kind: "attempt", text: action.text };
     case "move":
       return { kind: "go", exit: action.exit };
     case "pickup":

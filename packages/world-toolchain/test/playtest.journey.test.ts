@@ -5,18 +5,18 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
-import { engineFixture } from "../../simulator/test/engine-fixture.js";
+import { caveFixture } from "../../simulator/test/cave-fixture.js";
 import { installRuntime, installToolchain } from "./installed-runtime.js";
 
 const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.meta.url)).resolve(
   "@modelcontextprotocol/client",
 );
 const route = [
-  { kind: "pickup", objectId: "cave.key" },
-  { kind: "move", exit: "mouth" },
-  { kind: "pickup", objectId: "cave.stone" },
-  { kind: "move", exit: "hut" },
-  { kind: "deposit", objectId: "cave.stone" },
+  { kind: "carry", act: "pickup", thingId: "cave.key" },
+  { kind: "go", exit: "mouth" },
+  { kind: "carry", act: "pickup", thingId: "cave.stone" },
+  { kind: "go", exit: "hut" },
+  { kind: "carry", act: "drop", thingId: "cave.stone" },
 ];
 
 // Only the player is scripted. Emit the SDK's actual MCP content in Claude Code's stream format.
@@ -29,7 +29,7 @@ const args = process.argv.slice(2);
 const option = key => args[args.indexOf(key)+1];
 assert(args.includes("--print") && args.includes("--strict-mcp-config") && args.includes("--no-session-persistence"));
 assert.equal(option("--tools"), "");
-assert.deepEqual(args.slice(args.indexOf("--allowedTools")+1, args.indexOf("--")), ["mcp__world__start_game","mcp__world__look","mcp__world__act"]);
+assert.deepEqual(args.slice(args.indexOf("--allowedTools")+1, args.indexOf("--")), ["mcp__world__play_start","mcp__world__play_look","mcp__world__play_act","mcp__world__play_games"]);
 assert.equal(option("--output-format"), "stream-json");
 const {world} = JSON.parse(option("--mcp-config")).mcpServers;
 const url = new URL(world.url);
@@ -49,11 +49,16 @@ async function call(name,input) {
   console.log(JSON.stringify({type:"user",message:{content:[{type:"tool_result",tool_use_id:id,content}]}}));
   return JSON.parse(content[0].text);
 }
-const {gameId,token} = await call("start_game",{});
-await call("look",{gameId,token:"a"});
-await call("look",{gameId,token});
-if(win) for(const action of ${JSON.stringify(route)}) await call("act",{gameId,token,action});
-else await call("start_game",{});
+const {token} = await call("play_start",{entry:"one"});
+await call("play_look",{token:"a"});
+await call("play_look",{token});
+if(win) for(const action of ${JSON.stringify(route)}) {
+  await call("play_act",{token,action});
+  await call("play_games",{token});
+} else {
+  const second = await call("play_start",{entry:"one"});
+  await call("play_games",{token:second.token});
+}
 await client.close();
 if (win) process.exitCode = 1;
 else console.log(JSON.stringify({type:"result",subtype:"success",result:"I won!",
@@ -64,9 +69,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
   const cwd = await mkdtemp(join(tmpdir(), "playtest-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const options = await installRuntime(cwd);
-  const {
-    source: { manifest, resources },
-  } = await engineFixture();
+  const { manifest, resources } = await caveFixture();
   for (const [path, bytes] of Object.entries(resources)) {
     const file = join(cwd, "cave/resources", path);
     await mkdir(dirname(file), { recursive: true });
@@ -118,7 +121,7 @@ it("records isolated guest cave runs through the installed CLI and fails when no
     const text = await readFile(join(folder, file), "utf8");
     expect(text).not.toMatch(/eyJ[\w-]+\.[\w-]+\.[\w-]+/u);
     const record = JSON.parse(text);
-    games.set(record.calls[0].answer.gameId, record.won);
+    games.set(record.calls[0].answer.world.worldId, record.won);
     expect(record.setId).toEqual(expect.any(String));
     sets.set(record.setId, (sets.get(record.setId) ?? 0) + 1);
     const world = {
@@ -132,16 +135,16 @@ it("records isolated guest cave runs through the installed CLI and fails when no
       cacheWriteInputTokens: 0,
       reasoningTokens: 0,
     };
-    const gameIds = [record.calls[0].answer.gameId];
+    const gameIds = [record.calls[0].answer.world.worldId];
     if (!record.won) {
-      const second = record.calls[3].answer.gameId;
+      const second = record.calls[3].answer.world.worldId;
       expect(second).toEqual(expect.any(String));
       expect(second).not.toBe(gameIds[0]);
       gameIds.push(second);
     }
     expect(record.games).toEqual(gameIds.map((gameId) => ({ gameId, world })));
     expect(record).toMatchObject({
-      gameId: record.calls[0].answer.gameId,
+      gameId: record.calls[0].answer.world.worldId,
       costs: {
         agent: record.won
           ? null
@@ -166,16 +169,24 @@ it("records isolated guest cave runs through the installed CLI and fails when no
       actions: record.won ? 5 : 0,
       score: record.won ? 1 : 0,
       calls: [
-        { name: "start_game", answer: { answer: { outcome: "playing" } } },
-        { name: "look", input: { token: "[redacted]" }, answer: { ok: false } },
-        { name: "look", answer: { place: { name: "hut" } } },
+        { name: "play_start", answer: { look: { place: { id: "cave.hut" } } } },
+        { name: "play_look", input: { token: "[redacted]" }, answer: { ok: false } },
+        { name: "play_look", answer: { look: { place: { name: "hut" } } } },
         ...(record.won
-          ? route.map((action, i) => ({
-              name: "act",
-              input: { action },
-              answer: { outcome: i === 4 ? "won" : "playing" },
-            }))
-          : [{ name: "start_game", answer: { answer: { outcome: "playing" } } }]),
+          ? route.flatMap((action, i) => [
+              { name: "play_act", input: { action }, answer: { outcome: { status: "committed" } } },
+              {
+                name: "play_games",
+                answer:
+                  i === 4
+                    ? { ended: [{ players: [{ you: true, result: "win", score: 1 }] }] }
+                    : { playing: [{ players: [{ you: true, score: 0 }] }] },
+              },
+            ])
+          : [
+              { name: "play_start", answer: { look: { place: { id: "cave.hut" } } } },
+              { name: "play_games", answer: { playing: [{ players: [{ you: true, score: 0 }] }] } },
+            ]),
       ],
     });
   }

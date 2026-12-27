@@ -161,7 +161,10 @@ export function goalProgress(parts, given) {
   const kind = (call) => call.input?.action?.kind;
   const self = new Set();
   for (const call of calls) {
-    if (call.name === "shared_join" && typeof call.answer?.personaId === "string")
+    if (
+      (call.name === "shared_join" || call.name === "play_start") &&
+      typeof call.answer?.personaId === "string"
+    )
       self.add(call.answer.personaId);
     walk(call.answer, (key, value) => {
       if (key === "guestId" && typeof value === "string") self.add(value);
@@ -170,8 +173,11 @@ export function goalProgress(parts, given) {
   /** @param {Call} call */
   const spoke = (call) =>
     !call.error &&
-    (((call.name === "shared_say" || call.name === "shared_whisper") &&
+    ((call.name === "play_act" &&
+      ["say", "talk", "whisper"].includes(kind(call)) &&
       status(call) === "committed") ||
+      ((call.name === "shared_say" || call.name === "shared_whisper") &&
+        status(call) === "committed") ||
       (call.name === "act" && (kind(call) === "say" || kind(call) === "talk") && !refused(call)));
   /** @param {Call} call */
   const heard = (call) => {
@@ -198,7 +204,17 @@ export function goalProgress(parts, given) {
   const { reach } = parts;
   let placeIndex = -1;
   if (reach) {
-    const index = calls.findIndex((call) => reachedIn(reach, call.answer));
+    const index = calls.findIndex((call) => {
+      if (call.error) return false;
+      if ("won" in reach && call.name.startsWith("play_"))
+        return (
+          call.name === "play_games" &&
+          call.answer?.ended?.some((/** @type {any} */ game) =>
+            game.players.some((/** @type {any} */ one) => one.you && one.result === "win"),
+          )
+        );
+      return reachedIn(reach, call.answer);
+    });
     if ("won" in reach) progress.push({ part: "won", met: index >= 0, call: at(index) });
     else {
       placeIndex = index;
@@ -224,6 +240,7 @@ export function goalProgress(parts, given) {
         !call.error &&
         ((call.name === "shared_wait" &&
           status(call) === (call.retried ? "committed" : "waited")) ||
+          (call.name === "play_act" && kind(call) === "wait" && status(call) === "waited") ||
           (call.name === "act" && kind(call) === "wait" && !refused(call)));
       if (!waited) return;
       if (
@@ -255,7 +272,10 @@ export function goalProgress(parts, given) {
     calls.forEach((call, i) => {
       if (
         call.error ||
-        !(call.name === "shared_attempt" || (call.name === "act" && kind(call) === "attempt"))
+        !(
+          call.name === "shared_attempt" ||
+          ((call.name === "act" || call.name === "play_act") && kind(call) === "attempt")
+        )
       )
         return;
       const attempt = origins[i] ?? given[i];

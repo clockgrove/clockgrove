@@ -180,7 +180,9 @@ A program without a trusted credential keeps using the guest token.
 `clockgrove world playtest --pack <directory> --app claude-code [--runs N] [--time-limit SECONDS]`
 starts one disposable world per attempt. Install Claude Code on PATH and set `CLAUDE_CODE_OAUTH_TOKEN`
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
-Each fresh session can use only `start_game`, `look` and `act`. Attempts run in sequence
+Each fresh session on a living-only pack uses `play_start` with entry `one`, `play_look`,
+`play_act` and `play_games`. The last tool shows the player's own win and score. The run
+uses the private world id as its game id. Other packs use `start_game`, `look` and `act`. Attempts run in sequence
 (default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
 bounds the agent session in seconds; world start-up has ten minutes.
 
@@ -188,7 +190,7 @@ Each attempt ends in one `outcome`: `won`, `played` (printed "played without win
 `timed-out` (printed "ran out of time": the session reached the time limit) or `failed`
 (printed "agent failed (<reason>)"). The world determines a win, and a win still counts
 if Claude Code later fails. Each summary reads `Run N: <outcome>, score S/M, K action calls`
-with `?` for an unavailable score and `act` calls including refusals, for example
+with `?` for an unavailable score and action calls including refusals, for example
 `Run 1: agent failed (not installed): <detail>, score ?/?, 0 action calls`.
 No wins means a nonzero exit.
 
@@ -270,8 +272,8 @@ selects this mode and `--runs` is rejected. The goals file is a non-empty JSON a
 `{"goal": text, "reach"?: {"place": space id} | {"won": true}, "talk"?: true, "stay"?: N, "odd"?: N}`
 (N a positive integer), each with at least one of `reach`, `talk`, `stay` and `odd` and no other
 key, every place a space of the pack's visitor policy; player k gets goal
-(k-1) mod length. Each player is a fresh Claude Code session limited to the guest tools:
-`start_game`, `look` and `act`, each player in its own private game, or with `--shared` the
+(k-1) mod length. Each player is a fresh Claude Code session using the same tools as a solo run
+in its own private world, or with `--shared` the
 ten `shared_*` tools of the world's [shared space](../../../docs/protocols/mcp/older-tools.md)
 (the pack must set `sharedGuests: true`; `examples/world-packs/shared-lighthouse` in this
 repository does, and the World playtest workflow's defaults play it shared, passing the key and
@@ -294,14 +296,14 @@ Each part is checked from the player's own calls and the world's answers, with n
 
 - `place`: an answer showed a `place` with the goal's id or its private handle
   `visitor-place-<index in the policy's spaces>`, or a `look` with the place's name, as a
-  private move's answer gives it; `won`: a `won` outcome.
+  private move's answer gives it; `won`: a `won` outcome or a `play_games` ending with `you: true` and `result: win` on the same player.
 - `talk`: met at the first call by which the player has both spoken (a committed `shared_say`
-  or `shared_whisper`, or a private `act` of kind `say` or `talk` not refused) and heard someone
+  or `shared_whisper`, or a private `play_act` or `act` of kind `say` or `talk` not refused) and heard someone
   else (a non-emote `speech` line whose speaker is not the player: not its `personaId` or
   `guestId`, not named `you`), another player or a character alike.
-- `stay` N: N waits (`shared_wait` answered `waited`, a private `act` of kind `wait` not
+- `stay` N: N waits (`shared_wait` answered `waited`, a private `play_act` or `act` of kind `wait` not
   refused); with a place, only waits at or after arrival whose answer shows the place count.
-- `odd` N: N attempts (`shared_attempt`, a private `act` of kind `attempt`, not tool errors)
+- `odd` N: N attempts (`shared_attempt`, a private `play_act` or `act` of kind `attempt`, not tool errors)
   the world ruled on, allowed or refused on their merits. An attempt is not ruled when its final
   answer is a referee failure (code `unavailable`, `referee-off`, `referee-budget`,
   `referee-unavailable`, `spend-cap-reached` or `budget_exceeded`, or "The referee is unavailable

@@ -4,21 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
-import { writeLighthouseGame } from "../../simulator/test/fixtures/winnability.js";
+import { writePrivateLighthouse } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { installRuntime } from "./installed-runtime.js";
 
 // The author's wording for the ruled attempt; the agent's own words are never saved.
 const text = "Pry at the desk drawer with the hammer claw, scratching the wood.";
 const agentText = "I'll jam the claw under the drawer lip and lever it, as my notes say.";
 const pair = { toolId: "beacon.hammer", targetId: "beacon.desk" };
-// The action names its tool and target, so the referee only grades the mark.
-const mark = { kind: "mark", grade: 1 };
+// The living referee chooses both operands from the player's words.
+const mark = { kind: "mark", grade: 1, ...pair };
 
 it("skips an AI-ruled golden unless live and counts the scripted repeats that match", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "playtest-live-golden-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const options = await installRuntime(cwd);
-  await writeLighthouseGame(join(cwd, "lighthouse"), {}, "cyclic");
+  await writePrivateLighthouse(join(cwd, "lighthouse"), "gallery");
   const { id, version } = JSON.parse(await readFile(join(cwd, "lighthouse/manifest.json"), "utf8"));
   const state = { look: { name: "Lighthouse hall" }, inventory: [], score: 0 };
   const things = [

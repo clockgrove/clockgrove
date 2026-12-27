@@ -21,7 +21,7 @@ export async function privateLighthouseSource(perceptions = false, keepRules = f
   return source;
 }
 
-export async function writePrivateLighthouse(path: string, route: "gallery" | "tower" | "hammer") {
+export async function lighthouseGameSource(route: "gallery" | "tower" | "hammer") {
   const gallery = { id: "charts", worth: 1, when: { is: "player-in", space: "beacon.gallery" } };
   const light = { id: "light", worth: 1, when: { is: "player-in", space: "beacon.tower" } };
   const tool = { id: "tool", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } };
@@ -33,9 +33,7 @@ export async function writePrivateLighthouse(path: string, route: "gallery" | "t
         ? "Take the hammer and reach the lantern room."
         : "Visit the gallery and lantern room.";
   const source = await privateLighthouseSource();
-  await writePack(
-    path,
-    await editVisitorPolicy(source, (policy) => ({
+  return editVisitorPolicy(source, (policy) => ({
       ...policy,
       livingOnly: true,
       sharedGuests: true,
@@ -72,6 +70,8 @@ export async function writePrivateLighthouse(path: string, route: "gallery" | "t
           ],
         },
       ],
-    })),
-  );
+    }));
+}
+export async function writePrivateLighthouse(path: string, route: Parameters<typeof lighthouseGameSource>[0]) {
+  await writePack(path, await lighthouseGameSource(route));
 }
