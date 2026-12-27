@@ -136,13 +136,13 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       expect((await call("play_look", away)).value.may.undo).toBe(true);
       // The pilot leaves after the bluff. The local worker leaves world reactions for us to deliver.
       await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-move-object')
-        WHERE world_id='${scope.worldId}' AND persona_id='${mine.personaId}'`);
+        WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
       const revision = await sql(
         `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
       );
       await command(
         scope,
-        mine,
+        { token: world.owner.credential, personaId: world.owner.principalId },
         "place.depart",
         { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
         "committed",
