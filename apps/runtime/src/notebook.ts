@@ -45,6 +45,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ReplayBudget } from "./scene-perception-history.js";
 import {
+  DANGER,
   HOLDING_ALONE,
   quotation,
   ROUND_ALONE,
@@ -480,7 +481,8 @@ export async function readNotebook(
                   known.item(full?.targetId),
                   here,
                 ),
-                ...((category === "turn" ||
+                ...((category === DANGER ||
+                  category === "turn" ||
                   category === HOLDING_ALONE ||
                   category === ROUND_ALONE) && { private: true }),
               },
