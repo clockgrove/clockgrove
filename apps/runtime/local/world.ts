@@ -106,6 +106,9 @@ export interface LocalDatabaseFixture {
   ): Promise<T>;
 }
 
+// A restarted Worker must be able to read the conversation artifacts of the same test database.
+const fixtureArtifacts = new WeakMap<LocalDatabaseFixture, string>();
+
 export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
   readonly storage?: "saved" | "ephemeral";
@@ -696,10 +699,15 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const artifactKey =
+            save?.artifact ??
+            ((provided?.mode === "resume" && fixtureArtifacts.get(provided.fixture)) ||
+              randomBytes(32).toString("base64url"));
+          if (provided) fixtureArtifacts.set(provided.fixture, artifactKey);
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
-            keys: { "local-kek-1": save?.artifact ?? randomBytes(32).toString("base64url") },
+            keys: { "local-kek-1": artifactKey },
           });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
