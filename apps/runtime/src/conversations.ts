@@ -386,17 +386,9 @@ export function transferAnswer(
 ): ConversationResponse | undefined {
   if (!isScriptedQuestion(input)) return;
   const sources = promptMemories(prompt).flatMap((memory) => {
-    const { transfer, names } = memory;
-    if (!transfer || !names) return [];
-    const thing = names[transfer.thingId];
-    const place = names[transfer.spaceId];
-    if (
-      !thing ||
-      !place ||
-      !Object.hasOwn(names, transfer.thingId) ||
-      !Object.hasOwn(names, transfer.spaceId)
-    )
-      return [];
+    const { transfer } = memory;
+    if (!transfer) return [];
+    const { thing, place } = transfer;
     const claim = `I ${transfer.action} the ${thing} in the ${place}.`;
     return [sourceOf({ ...memory, words: memoryWords(memory, personaId) }, claim)];
   });

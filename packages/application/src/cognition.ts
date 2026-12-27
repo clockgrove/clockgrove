@@ -250,10 +250,10 @@ export interface MemorySource extends KnownFrom {
   /** A personal transfer supported by this admitted record. */
   readonly transfer?: {
     readonly action: "found" | "left" | "gave away" | "received";
-    readonly thingId: string;
-    readonly spaceId: string;
+    readonly thing: string;
+    readonly place: string;
   };
-  /** Pack names for tellers and perceived transfers. */
+  /** What the pack calls each teller of it, by ID. */
   readonly names?: Readonly<Record<string, string>>;
   readonly record: KnownRecord;
 }

@@ -1171,7 +1171,13 @@ export class PostgreSqlActorDocuments {
     const ofKind = (kind: MemoryCandidate["kind"]) =>
       cited.filter((memory) => memory.kind === kind);
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
-    type Ground = KnownFrom & Pick<MemorySource, "transfer">;
+    type Ground = KnownFrom & {
+      transfer?: {
+        action: NonNullable<MemorySource["transfer"]>["action"];
+        thingId: string;
+        spaceId: string;
+      };
+    };
     const known = new Map<string, Ground | undefined>();
     if (beliefs.length > 0) {
       const read = (wanted: readonly { readonly beliefId: string; readonly revision: number }[]) =>
@@ -1282,20 +1288,20 @@ export class PostgreSqlActorDocuments {
             ? { how: { way: "told", tellerId: id } }
             : known.get(`${kind}:${id}@${revision}`);
         if (!from) return [];
-        const { transfer } = from;
-        const thing = transfer && labels?.[transfer.thingId];
-        const space = transfer && labels?.[transfer.spaceId];
-        const personal =
-          transfer && thing && space
-            ? { names: { ...names, [transfer.thingId]: thing, [transfer.spaceId]: space } }
-            : {};
+        const { transfer, ...ground } = from;
+        const thing =
+          transfer && labels && Object.hasOwn(labels, transfer.thingId) && labels[transfer.thingId];
+        const place =
+          transfer && labels && Object.hasOwn(labels, transfer.spaceId) && labels[transfer.spaceId];
         return [
           [
             memoryKey(memory),
             {
-              ...from,
+              ...ground,
               ...(names !== undefined && { names }),
-              ...personal,
+              ...(transfer &&
+                thing &&
+                place && { transfer: { action: transfer.action, thing, place } }),
               record: { kind, id, revision },
             },
           ] as const,
