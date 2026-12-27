@@ -23,6 +23,7 @@ import {
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
+import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
@@ -546,6 +547,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
+    // On the way to another place of the world there is nothing to see yet.
+    if (outcome.crossing !== undefined)
+      return { outcome, unobserved: { ok: false, error: "on-the-way" } };
     try {
       const look = await lookAt(token, scope);
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
@@ -886,7 +890,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       !spec.appOnly && {
         step: {
           schema: object({ tool: kind(name), ...fields }, optional),
-          run: async (context, args) => (await invoke(context, args)).answered,
+          run: async (context, args) =>
+            withPassage(context.shared, String(args.token), (await invoke(context, args)).answered),
         },
       }),
     register: (context) =>
@@ -917,9 +922,12 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
-            const { result: opened, shown } = opens
-              ? await withOpened(context.shared, String(given.token), answered, presents)
-              : { result: answered, shown: undefined };
+            const passed = await withPassage(context.shared, String(given.token), answered);
+            // Whoever goes to another place played nothing.
+            const { result: opened, shown } =
+              opens && passed === answered
+                ? await withOpened(context.shared, String(given.token), answered, presents)
+                : { result: passed, shown: undefined };
             const result =
               !clip && spec.tell
                 ? await spec.tell(

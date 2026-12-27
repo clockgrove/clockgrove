@@ -142,6 +142,8 @@ import {
   type PlaceClockFacts,
   type PlaceGlance,
   PlaceTimeStaleError,
+  PlayerElsewhereError,
+  type PlayerRemoval,
   type PostgreSqlArtifactStore,
   PostgreSqlBranchTimelines,
   PostgreSqlCatchUpWorkflowStore,
@@ -156,6 +158,7 @@ import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
   passedAtDesk,
+  readMemberships,
   readTimelineClockPolicy,
   requireVisitor,
   visitorsWhoMay,
@@ -222,7 +225,7 @@ export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
   /** Only a server-built leave can end another player's membership. */
-  readonly removePlayer?: string;
+  readonly removePlayer?: PlayerRemoval;
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
   readonly previewStep?: import("@clockgrove/application").PreviewRunFence;
   /** Set by the captured observation workflow; the public transport decoder excludes it. */
@@ -2154,7 +2157,13 @@ export class PostgreSqlCommandOwner {
     }
     return { time: null, budget: true };
   }
-  async removePlayer(scope: RuntimeScope, context: TrustedExecutionContext, personId: string) {
+  async removePlayer(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    personId: string,
+    /** Who that is, when the place asked first has said they are in this one. */
+    principalId?: string,
+  ): Promise<boolean> {
     const { tenantId, worldId, timelineId } = scope;
     const { routingEpoch, spaceId } = await this.reader.route(worldAuthorization(context), scope);
     const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
@@ -2163,7 +2172,7 @@ export class PostgreSqlCommandOwner {
         {
           scope: { ...scope, spaceId },
           ...(spaceId !== scope.spaceId && { room: scope.spaceId }),
-          removePlayer: personId,
+          removePlayer: { personaId: personId, ...(principalId && { principalId }) },
           epochs: { routingEpoch, authorityEpoch: routingEpoch },
           command: {
             schemaVersion: 1,
@@ -2191,7 +2200,29 @@ export class PostgreSqlCommandOwner {
       return result.value.status === "committed";
     } catch (error) {
       if (error instanceof AuthorizationRefusedError) return false;
-      throw error;
+      if (!(error instanceof PlayerElsewhereError)) throw error;
+      // They walked to another place. Whoever removes them does it there, by their own right in it, and
+      // the person goes, whom a room there may know by the persona another has elsewhere.
+      if (principalId !== undefined) return false;
+      const own = await withClientTransaction(
+        this.client,
+        { authorization: worldAuthorization(context) },
+        () => readMemberships(this.client, scope, context.principalId),
+      );
+      for (const { spaceId, personaId } of error.rooms) {
+        const mine = own.find((one) => one.spaceId === spaceId);
+        if (
+          mine !== undefined &&
+          (await this.removePlayer(
+            { ...scope, spaceId },
+            { ...context, ...mine },
+            personaId,
+            error.principalId,
+          ))
+        )
+          return true;
+      }
+      return false;
     }
   }
 

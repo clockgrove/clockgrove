@@ -9,6 +9,7 @@ import {
   learningOn,
   perceptionIdOf,
   pursuersOf,
+  withSharedWorld,
   worldLearnedCognition,
 } from "@clockgrove/kernel";
 import { isTrustedId } from "../authority-decision.js";
@@ -33,6 +34,7 @@ import {
 import { refused } from "../visitor/act.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
+import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
 import {
   GamesUnreadError,
@@ -58,6 +60,7 @@ import type {
   WorldCommandPorts,
   WorldCommandRequest,
   WorldCommandResult,
+  WorldCommandStep,
   WorldCommandValue,
 } from "./types.js";
 import { undoneElsewhere } from "./undone-elsewhere.js";
@@ -249,7 +252,7 @@ export async function runWorldCommand(
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
-      (locked) => {
+      inItsWorld((locked) => {
         decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
@@ -398,7 +401,7 @@ export async function runWorldCommand(
           visitors && locked.brought?.length
             ? { ...visitors, policy: withBrought(visitors.policy, locked.brought) }
             : visitors;
-        const step = runKernel(
+        const kernelStep = runKernel(
           journalRequest,
           behavior,
           kernel,
@@ -436,6 +439,16 @@ export async function runWorldCommand(
             : undefined,
           { spaces: leaves ? spaces : undefined, message: placeMessage },
         );
+        const step = equipped
+          ? withPlayer(
+              journalRequest,
+              locked,
+              kernelStep,
+              placeMessage,
+              { behavior, installed: equipped },
+              perceived,
+            )
+          : kernelStep;
         const result = settled(
           equipped
             ? withStanding(
@@ -475,7 +488,7 @@ export async function runWorldCommand(
           ...(undone && { elsewhere: undone }),
           ...(folded.failure !== undefined && { learnedReadFailure: folded.failure }),
         };
-      },
+      }),
       learning,
       changesetId,
       request.previewStep,
@@ -523,6 +536,12 @@ export async function runWorldCommand(
     events: result.events,
   };
 }
+
+/** `step`, told of the players who have been in the world's other places, whose consent it may need. */
+const inItsWorld =
+  (step: WorldCommandStep): WorldCommandStep =>
+  (locked) =>
+    withSharedWorld(locked.sharedWorld === true, () => step(locked));
 
 type FoldedLearned = Readonly<{ cognition?: LearnedCognition; failure?: LearnedReadFailure }>;
 

@@ -1,11 +1,14 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
-import { type VisitorTransition, visitorWitnesses } from "@clockgrove/kernel";
+import type { VisitorBody, WorldState } from "@clockgrove/domain";
+import { type PlaceHalf, type VisitorTransition, visitorWitnesses } from "@clockgrove/kernel";
+import { type CanonicalNode, decodeCanonicalNode } from "../canonical-node.js";
 import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 
 type WitnessedVisit = VisitorTransition & {
   readonly playerNeeds?: true;
+  /** How they were when they left the world from another of its places. */
+  readonly from?: PersonAsLeft;
   readonly arrivals: readonly string[];
   readonly departures: readonly string[];
 };
@@ -25,6 +28,15 @@ export function witnessedVisit(transition: VisitorTransition, state: WorldState)
       transition.kind === "moved" ? transition.fromSpaceId : undefined,
     ),
   };
+}
+
+/** What stays with a person whichever place they next stand in. */
+export type PersonAsLeft = Pick<VisitorBody, "needs" | "knowHow" | "tiredUntil">;
+
+function placeHalf(value: unknown): PlaceHalf {
+  if (value !== "departs" && value !== "arrives" && value !== "returns")
+    throw new PartitionStateIntegrityError("malformed-document");
+  return value;
 }
 
 /** Whether `actorId` is a character a visitor in `spaceId` can address now. */
@@ -63,6 +75,9 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       departures,
       ...("playerNeeds" in payload &&
         payload.playerNeeds === true && { playerNeeds: true as const }),
+      ...("from" in payload && {
+        from: decodeCanonicalNode(payload.from as CanonicalNode) as PersonAsLeft,
+      }),
     };
   if (payload.kind === "left" && arrivals.length === 0 && Object.keys(payload).length === 4)
     return { kind: "left", spaceId, arrivals, departures };
@@ -80,6 +95,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       exit: payload.exit,
       fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),
       ...("laden" in payload && payload.laden === true && { laden: true as const }),
+      ...("crossing" in payload && { crossing: placeHalf(payload.crossing) }),
     };
   throw new PartitionStateIntegrityError("malformed-document");
 }

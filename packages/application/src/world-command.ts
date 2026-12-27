@@ -70,6 +70,7 @@ export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export {
   type AnsweredOn,
   answersAnotherPlace,
+  crossingPlayer,
   isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
   type PlaceMessage,
@@ -77,6 +78,7 @@ export {
   placeMessages,
   type RecordedPlaceEvent,
   refusedDeparture,
+  rejoinCause,
 } from "./world-command/place-message.js";
 export { namesNothing, VisitorBusyError, visitorActKind } from "./world-command/play-time.js";
 export { eventSubject } from "./world-command/record.js";
@@ -90,6 +92,7 @@ export {
 } from "./world-command/trusted.js";
 export {
   DUE_WORK_ADVANCE_BUDGET,
+  type ElsewhereInWorld,
   type InLine,
   KERNEL_EVENT_PRIVACY_CLASS,
   type LateChoiceStep,

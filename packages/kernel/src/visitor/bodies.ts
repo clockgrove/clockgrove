@@ -40,7 +40,8 @@ export interface WorldVisitors {
   readonly all: () => readonly VisitorBody[];
   /** Whether a visitor has an active instruction. */
   readonly instructed?: () => boolean;
-  /** Whether two different players have ever been here: until then no one's consent is asked. */
+  /** Whether two different players have ever been here: until then no one's consent is asked. A place
+   * of a divided world may know only some of them (`withSharedWorld`). */
   readonly shared: () => boolean;
   /** Everything held, in ID order. */
   readonly held: () => readonly Possession[];
@@ -192,6 +193,8 @@ export function placeBody(
   transition: VisitorTransition,
   placedBy: EventId,
   policy?: Pick<VisitorMap, "playerNeeds">,
+  /** How they were when they left the world from another of its places. */
+  from?: Pick<VisitorBody, "needs" | "knowHow" | "tiredUntil">,
 ): WorldState {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -202,11 +205,15 @@ export function placeBody(
   );
   const last = others.reduce((turn, other) => Math.max(turn, other.turn), 0);
   const { turn = 0, discoveries = [], crossings = [] } = body ?? {};
-  const way = transition.kind === "moved" && {
-    fromSpaceId: transition.fromSpaceId,
-    spaceId: transition.spaceId,
-    exit: transition.exit,
-  };
+  const crossing = transition.kind === "moved" ? transition.crossing : undefined;
+  // The place they come to remembers the way they came; whoever is turned back went none.
+  const stays = transition.kind === "moved" && crossing !== "departs";
+  const way = transition.kind === "moved" &&
+    (crossing === undefined || crossing === "arrives") && {
+      fromSpaceId: transition.fromSpaceId,
+      spaceId: transition.spaceId,
+      exit: transition.exit,
+    };
   const gone =
     !way ||
     crossings.some(
@@ -216,8 +223,9 @@ export function placeBody(
   // Whoever goes through a way alone, or leaves the world, lifts nothing any more.
   const person: Holder = { kind: "persona", personaId: visitor.personaId };
   // Whoever comes to a persona others have used knows what it knows, and is as tired.
-  const { knowHow, tiredUntil } = body ?? others[0] ?? {};
+  const { knowHow, tiredUntil } = from ?? body ?? others[0] ?? {};
   const needs =
+    from?.needs ??
     body?.needs ??
     (policy?.playerNeeds && {
       hunger: 0,
@@ -234,21 +242,22 @@ export function placeBody(
   return withPlacedBody(withoutLiftsOf(state, { person, others }), {
     ...identityOf(visitor),
     ...(needs && {
-      needs:
-        transition.kind === "moved"
-          ? needs
-          : {
-              ...needs,
-              integratedAt: state.simulationTime,
-              worn: [],
-            },
+      needs: stays
+        ? needs
+        : {
+            ...needs,
+            integratedAt: state.simulationTime,
+            worn: [],
+          },
     }),
     ...(knowHow && { knowHow }),
     ...(tiredUntil !== undefined && { tiredUntil }),
     spaceId: placeAfter(transition),
     placedBy,
-    ...(body?.steppedOut && transition.kind === "moved" && { steppedOut: body.steppedOut }),
-    ...(body?.standing && transition.kind !== "left" && { standing: body.standing }),
+    ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
+    ...(body?.standing &&
+      transition.kind !== "left" &&
+      crossing === undefined && { standing: body.standing }),
     turn: turn > last ? turn : last + 1,
     discoveries,
     crossings: gone ? crossings : [...crossings, way],

@@ -9,9 +9,12 @@ import {
   isCharacter,
   isCharacterText,
   LIFECYCLE_MAX_ENTRIES,
+  openExchanges,
   type PlaceDeparture,
   type PlaceEventData,
+  type PlayerCrossing,
   pendingTaskOf,
+  type VisitorBody,
   WORLD_MAX_THINGS,
   type WorldState,
   withContents,
@@ -45,6 +48,11 @@ export interface OtherRoom {
   readonly spaceId: PlaceDeparture["toSpaceId"];
   readonly frameId: PlaceDeparture["toFrameId"];
   readonly placeId: string;
+}
+
+/** A player as they leave for another place, by the way they take, and who they are there. */
+export interface LeavingPlayer extends PlayerCrossing {
+  readonly body: VisitorBody & { readonly spaceId: PlaceDeparture["fromSpaceId"] };
 }
 
 /** The recorded departure an arrival or a return answers, as its owner read it from the journal. */
@@ -101,18 +109,20 @@ const crossingScope: Scope = (payload, input) => {
 };
 
 /**
- * Sends `objectId`, with all they carry and `along`, to a room of another place. What is recorded of
+ * Sends `objectId`, or the player, with all they carry and `along`, to a room of another place. What is recorded of
  * them is settled to now and leaves with them in the one event, so they are nowhere else from here on.
  */
 export function departTo(
   context: WorldContext,
   {
     objectId,
+    player,
     along,
     room,
     reason,
   }: {
-    readonly objectId: ObjectId;
+    readonly objectId?: ObjectId;
+    readonly player?: LeavingPlayer;
     readonly along: readonly ObjectId[];
     readonly room: OtherRoom;
     readonly reason: string;
@@ -120,7 +130,8 @@ export function departTo(
 ): HandlerOutput<WorldState, WorldHandlerExtra> {
   const { state, input } = context;
   const { policy } = input.pack.pack;
-  const moving = withContents(state.entities, [objectId, ...along]);
+  const goer = objectId === undefined ? [] : [objectId];
+  const moving = withContents(state.entities, [...goer, ...along]);
   if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
   const held = heldInPlace(policy, state, moving);
   if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
@@ -154,12 +165,23 @@ export function departTo(
     )
   )
     return refuse("payload.objectId", "place.held-by-water");
-  const traveller = findThing(state, objectId)!;
-  const changes = settleLeaving(
-    context,
-    moving,
-    exchangesBrokenOff(state, moving, { objectId, reason }),
-  );
+  const traveller = objectId === undefined ? undefined : findThing(state, objectId)!;
+  const personaId = player?.body.personaId;
+  const changes = settleLeaving(context, moving, [
+    ...openExchanges(state).flatMap((open) =>
+      open.personaId === personaId
+        ? [
+            {
+              type: "exchange.ended" as const,
+              payload: { actorId: open.actorId, personaId, by: "player" as const },
+            },
+          ]
+        : [],
+    ),
+    ...exchangesBrokenOff(state, moving, objectId && { objectId, reason }).filter(
+      ({ payload }) => payload.personaId !== personaId,
+    ),
+  ]);
   const settle = physicalEmitter(context);
   const { simulationTime } = state;
   for (const { objectId: id } of state.ecology?.waterHolders ?? []) {
@@ -170,7 +192,7 @@ export function departTo(
   for (const plant of worldContinuousAt(context.workingState(), policy, simulationTime, moving)
     .plants)
     settle({ type: "growth.integrated", payload: { ...plant, integratedAt: simulationTime } });
-  if (isCharacter(traveller))
+  if (objectId !== undefined && isCharacter(traveller))
     (settle as (event: CharacterEventData) => void)({
       type: "character.left",
       payload: { objectId, toSpaceId: room.spaceId, reason },
@@ -181,10 +203,13 @@ export function departTo(
   (settle as (event: PlaceEventData) => void)({
     type: "place.departed",
     payload: {
-      objectId,
+      ...(objectId !== undefined && { objectId }),
+      ...(player && {
+        player: { as: player.as, memberSpaceId: player.memberSpaceId, exit: player.exit },
+      }),
       ...(along.length > 0 && { along }),
       fromPlaceId: state.place!.placeId,
-      fromSpaceId: traveller.spaceId,
+      fromSpaceId: player?.body.spaceId ?? traveller!.spaceId,
       toPlaceId: room.placeId,
       toSpaceId: room.spaceId,
       toFrameId: room.frameId,
@@ -194,6 +219,7 @@ export function departTo(
         moving,
         theirs.map(({ payload, dueAt }) => ({ objectId: payload.objectId, dueAt })),
         fastenings.filter(({ on }) => moving.has(on.entityId)).map(({ id }) => id),
+        player?.body,
       ),
     },
   });
@@ -210,6 +236,13 @@ function runDepart(context: WorldContext): HandlerOutput<WorldState, WorldHandle
   const { objectId, toSpaceId, reason } = context.payload as Record<string, string>;
   const room = input.otherRooms?.find(({ spaceId }) => spaceId === toSpaceId);
   if (state.place === undefined || room === undefined) return refuse("payload.toSpaceId");
+  if (input.player !== undefined)
+    return departTo(context, {
+      player: input.player,
+      along: input.along ?? [],
+      room,
+      reason: reason!,
+    });
   const traveller = findThing(state, objectId!);
   if (
     traveller === undefined ||
@@ -233,7 +266,15 @@ function turnedAway(state: WorldState, { departure, refuse: found }: PlaceCrossi
   const { cargo, toFrameId, toPlaceId } = departure;
   if (toPlaceId !== state.place?.placeId) return "place.other";
   if (!state.spatialFrames.some(({ frameId }) => frameId === toFrameId)) return "place.no-room";
-  if (cargo.entities.some(({ objectId }) => findThing(state, objectId) !== undefined))
+  const { principalId } = departure.player?.as ?? {};
+  if (
+    cargo.entities.some(({ objectId }) => findThing(state, objectId) !== undefined) ||
+    state.visitors?.some(
+      (body) =>
+        body.principalId === principalId &&
+        (body.spaceId !== null || body.steppedOut !== undefined),
+    )
+  )
     return "place.already-here";
   // Births to come keep their room, here and among those who have come.
   const births =
@@ -258,13 +299,19 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
     return refuse("payload.departureEventId");
   const emit = physicalEmitter(context) as (event: PlaceEventData) => void;
   const { departure, departedAt } = crossing;
-  const { objectId, cargo, fromPlaceId, fromSpaceId } = departure;
-  const answers = { objectId, departureEventId: crossing.departureEventId };
+  const { objectId, player, cargo, fromPlaceId, fromSpaceId } = departure;
+  const answers = {
+    ...(objectId !== undefined && { objectId }),
+    departureEventId: crossing.departureEventId,
+  };
   if (crossing.refusal !== undefined) {
     const { eventId: refusalEventId, check } = crossing.refusal;
     emit({
       type: "place.returned",
-      payload: { ...answers, departedAt, refusalEventId, check, cargo },
+      payload: {
+        ...{ ...answers, departedAt, refusalEventId, check, cargo },
+        ...(player && { fromSpaceId: departure.toSpaceId }),
+      },
     });
   } else {
     const check = turnedAway(state, crossing);
@@ -282,6 +329,7 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
         fromSpaceId,
         spaceId: departure.toSpaceId,
         pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
+        ...(player && { player }),
         cargo,
       },
     });

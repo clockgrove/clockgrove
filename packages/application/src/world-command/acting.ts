@@ -113,14 +113,14 @@ export function actFor(
     after.state,
     sensesOf(visitors, body),
     perception,
-    visitors.shared(),
+    locked.sharedWorld === true || visitors.shared(),
     { visitor: body, offset, roles, ...(settling && { settling }) },
   );
 }
 
 /** `step` with the players' acts it brought about, whose `events` and state follow its own. */
 export function withActs(
-  { request, locked, perception }: Acting,
+  { request, locked, perception }: Pick<Acting, "request" | "locked" | "perception">,
   step: WorldCommandAppend,
   acts: readonly WorldCommandAppend[],
   {

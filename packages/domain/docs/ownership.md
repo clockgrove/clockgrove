@@ -35,7 +35,8 @@ optional:
 
 ## Consent
 
-The rule holds once two different players have ever been in the world (`sharedWorld`). Before that
+The rule holds once two different players have ever been in the world (`sharedWorld`), in whichever
+of its [places](../../../docs/protocols/places.md). Before that
 nobody is asked, and every act does what it always did.
 
 Taking, giving away, putting in something, leading, feeding from, breaking, tearing, forcing and using

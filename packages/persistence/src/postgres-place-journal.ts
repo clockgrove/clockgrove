@@ -68,6 +68,7 @@ import {
 } from "./postgres-capture-chain.js";
 import { mapDatabaseError } from "./postgres-journal.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
+import { readSharedWorld } from "./postgres-place-elsewhere.js";
 import {
   type GlancedPlace,
   glanceAt,
@@ -128,6 +129,8 @@ interface PlaceMemory {
   readonly cognition: EncodedPartitionCognition | undefined;
   /** Who holds what, where each visitor is and what they know, every stepped act applied. */
   readonly visitors: PlaceVisitors;
+  /** Whether another place has said that two players have been in the world, which holds until an undo ends this memory. */
+  sharedWorld: boolean;
   /** The learned cognition acts have read, by actor, each fenced by its version. */
   readonly learned: Map<string, HeldLearnedCognition>;
   /** The same place with its world live, which `locked` hands each act's step. */
@@ -595,6 +598,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
     let unsaid: { readonly memory: PlaceMemory; readonly gone: boolean } | undefined;
+    let askedShared: PlaceMemory | undefined;
     for (let stale = false; ; ) {
       // An exact retry of an act still waiting for its answer gets that answer, however often the act
       // is stepped again first.
@@ -675,6 +679,30 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         }
         continue;
       }
+      // Players enter by the first place, so only it knows of all of them. Another asks it for each act
+      // until there have been two.
+      const { place } = memory.live.head;
+      if (
+        place !== undefined &&
+        !place.first &&
+        !memory.sharedWorld &&
+        askedShared !== memory &&
+        !memory.live.visitors.shared()
+      ) {
+        try {
+          memory.sharedWorld = await this.#connect(act, (client) =>
+            withClientTransaction(client, { authorization: request.authorization }, () =>
+              asWorldOwner(client, request.authorization, request.command.target, () =>
+                readSharedWorld(client, request.command.target),
+              ),
+            ),
+          );
+        } catch {
+          return alone();
+        }
+        askedShared = memory;
+        continue;
+      }
       const passes = passesOrder(nextStepAt(memory.live.head.orders), request.command);
       const asked = PlaceVisitors.asked(
         request,
@@ -717,6 +745,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             : {}),
           ...(evidence.bringing === undefined ? {} : { bringing: evidence.bringing }),
           ...(unsaid?.gone && { unsaid: true as const }),
+          ...(memory.sharedWorld && { sharedWorld: true as const }),
           policyProposalAuthorized: evidence.proposal !== undefined,
           clockPolicy: memory.clockPolicy,
           ...(evidence.witnessedLead === undefined
@@ -1314,6 +1343,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             clockPolicyText: (row.clock_policy as string | null) ?? null,
             cognition,
             visitors,
+            sharedWorld: false,
             learned: new Map(),
             rows: () => decodeStateRows((row.aggregate as { rows: unknown }).rows),
             admittedHorizon: BigInt(row.horizon as string),

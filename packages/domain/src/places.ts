@@ -14,11 +14,13 @@ import type { ThingElements, WorldElements } from "./elements.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { LifecycleEntry } from "./lifecycle/lifecycle.js";
 import { orderThings, underWay } from "./orders.js";
+import type { Owner } from "./ownership.js";
 import { openLifts } from "./people.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import type { StancesState } from "./stances.js";
 import type { SurfaceCarried } from "./surface.js";
+import { type VisitorBody, type VisitorIdentity, visitorKey } from "./visitor-body.js";
 import type { WellbeingEntry } from "./wellbeing/wellbeing.js";
 import type {
   WorldBehaviorPack,
@@ -415,6 +417,8 @@ export interface PlaceCargo {
   readonly latches?: Latches;
   /** What they have heard that ended a stance of theirs or closed a subject. */
   readonly stances?: StancesState;
+  /** The player on the way, as they stood; what they hold is among the things. */
+  readonly visitor?: VisitorBody;
   /** When each living actor was next to decide. */
   readonly decisions?: readonly { readonly objectId: ObjectId; readonly dueAt: SimTimeMs }[];
 }
@@ -426,9 +430,20 @@ export interface PlaceCargoElement {
   readonly state: ThingElements;
 }
 
+/** A player's own way to another place. */
+export interface PlayerCrossing {
+  /** Who they are there, by the membership they hold of the place. */
+  readonly as: VisitorIdentity;
+  /** The room that membership is of: the same IDs in another room are another membership. */
+  readonly memberSpaceId: SpaceId;
+  readonly exit: string;
+}
+
 export interface PlaceDeparture {
   /** The traveller; the rest of the cargo is inside it or goes along with it. */
-  readonly objectId: ObjectId;
+  readonly objectId?: ObjectId;
+  /** The traveller, when a player goes: their body is in the cargo, and what they take goes along. */
+  readonly player?: PlayerCrossing;
   readonly along?: readonly ObjectId[];
   readonly fromPlaceId: string;
   readonly fromSpaceId: SpaceId;
@@ -441,7 +456,8 @@ export interface PlaceDeparture {
 
 /** Which departure an arrival, a refusal or a return answers. */
 interface AnswersDeparture {
-  readonly objectId: ObjectId;
+  /** The traveller; absent when it is a player, whom the departure names. */
+  readonly objectId?: ObjectId;
   readonly departureEventId: EventId;
 }
 
@@ -456,6 +472,7 @@ export type PlaceEventData =
         readonly fromSpaceId: SpaceId;
         readonly spaceId: SpaceId;
         readonly pose: SemanticPose;
+        readonly player?: PlayerCrossing;
         readonly cargo: PlaceCargo;
       };
     }>
@@ -471,6 +488,8 @@ export type PlaceEventData =
         readonly departedAt: SimTimeMs;
         readonly refusalEventId: EventId;
         readonly check: string;
+        /** The room a player was on the way to, which they come back from. */
+        readonly fromSpaceId?: SpaceId;
         readonly cargo: PlaceCargo;
       };
     }>;
@@ -536,7 +555,10 @@ export function cargoOf(
   decisions: NonNullable<PlaceCargo["decisions"]>,
   /** The fastenings the pack puts on one of them. */
   fastenings: readonly string[] = [],
+  /** The player who takes them. An instruction they left, and what hid them, stay behind. */
+  player?: VisitorBody,
 ): PlaceCargo {
+  const { standing: _, coverId: _cover, steppedOut: _out, ...visitor } = player ?? {};
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   const theirs = <T extends { readonly objectId: string }>(items: readonly T[] | undefined) =>
     items?.filter(({ objectId }) => moving.has(objectId)) ?? [];
@@ -571,6 +593,7 @@ export function cargoOf(
     ) as Partial<PlaceCargo>),
     ...(latches.length > 0 && { latches: Object.fromEntries(latches) }),
     ...(stances && (stances.ended.length > 0 || stances.closed.length > 0) && { stances }),
+    ...(player && { visitor: visitor as VisitorBody }),
   };
 }
 
@@ -581,7 +604,7 @@ export function cargoOf(
 function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
   if (by === 0n) return cargo;
   const on = <T extends bigint | null>(time: T): T => (time === null ? time : time + by) as T;
-  const integrated = <T extends { readonly integratedAt: SimTimeMs }>(record: T): T => ({
+  const integrated = <T extends { readonly integratedAt: bigint }>(record: T): T => ({
     ...record,
     integratedAt: on(record.integratedAt),
   });
@@ -592,8 +615,16 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
     cargo[key] === undefined
       ? {}
       : { [key]: (cargo[key] as readonly unknown[]).map(change as (item: unknown) => unknown) };
+  const { visitor } = cargo;
   return {
     ...cargo,
+    ...(visitor && {
+      visitor: {
+        ...visitor,
+        ...(visitor.needs && { needs: integrated(visitor.needs) }),
+        ...(visitor.tiredUntil !== undefined && { tiredUntil: on(visitor.tiredUntil) }),
+      },
+    }),
     entities: cargo.entities.map((entity) => ({
       ...entity,
       ...(entity.needs && { needs: integrated(entity.needs) }),
@@ -617,6 +648,63 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
       },
       death: entry.death && { ...entry.death, diedAt: on(entry.death.diedAt) },
     })),
+  };
+}
+
+/** What a player brings, as theirs by the persona they use where they come to. */
+function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
+  const { visitor } = cargo;
+  if (visitor === undefined) return cargo;
+  const from = visitor.personaId;
+  const to = as.personaId;
+  const { principalId, worldMembershipId } = as;
+  const theirs = <T extends Owner>(one: T): T =>
+    one.kind === "persona" && one.personaId === from ? { ...one, personaId: to } : one;
+  return {
+    ...cargo,
+    visitor: { ...visitor, principalId, worldMembershipId, personaId: to },
+    ...(from !== to && {
+      entities: cargo.entities.map((entity) => ({
+        ...entity,
+        ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
+        ...(entity.ownership?.owner && {
+          ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
+        }),
+      })),
+    }),
+  };
+}
+
+/**
+ * The state with the player at `threshold`, the room they come from: the transition recorded next
+ * takes them in. Whoever has been here before still knows what they found here.
+ */
+function withVisitor(
+  state: WorldState,
+  visitor: VisitorBody | undefined,
+  threshold: SpaceId | undefined,
+): WorldState {
+  if (visitor === undefined || threshold === undefined) return state;
+  const key = visitorKey(visitor);
+  const others = state.visitors?.filter((other) => visitorKey(other) !== key) ?? [];
+  const known = state.visitors?.find((other) => visitorKey(other) === key);
+  if (known !== undefined && (known.spaceId !== null || known.steppedOut !== undefined))
+    fail("event.payload.cargo.visitor", "is already here");
+  const ways = new Set<string>();
+  const crossings = [...(known?.crossings ?? []), ...visitor.crossings].filter((way) => {
+    const name = JSON.stringify([way.fromSpaceId, way.spaceId, way.exit]);
+    return !ways.has(name) && ways.add(name);
+  });
+  const body: VisitorBody = {
+    ...visitor,
+    spaceId: threshold,
+    turn: Math.max(visitor.turn, known?.turn ?? 0),
+    discoveries: [...new Set([...(known?.discoveries ?? []), ...visitor.discoveries])],
+    crossings,
+  };
+  return {
+    ...state,
+    visitors: [...others, body].sort((left, right) => compare(visitorKey(left), visitorKey(right))),
   };
 }
 
@@ -830,14 +918,20 @@ export function reducePlaceCrossing(
   }
   const { cargo } = event.payload;
   const ids = new Set<string>(cargo.entities.map((entity) => entity.objectId));
-  if (!ids.has(objectId) || ids.size !== cargo.entities.length)
+  const { visitor } = cargo;
+  if (
+    (objectId === undefined
+      ? visitor === undefined
+      : visitor !== undefined || !ids.has(objectId)) ||
+    ids.size !== cargo.entities.length
+  )
     fail("event.payload.cargo", "must hold the traveller, and each thing once");
   if (event.type === "place.departed") {
     const { along = [], fromPlaceId, toPlaceId, reason } = event.payload;
     if (fromPlaceId !== state.place.placeId || toPlaceId === fromPlaceId)
       fail("event.payload.toPlaceId", "must be another place");
     if (!isCharacterText(reason)) fail("event.payload.reason", "expected a line of text");
-    const moving = withContents(state.entities, [objectId, ...along]);
+    const moving = withContents(state.entities, [...(objectId ? [objectId] : []), ...along]);
     if (moving.size !== ids.size || [...moving].some((id) => !ids.has(id)))
       fail("event.payload.cargo", "must be the traveller and all they carry");
     return withoutCargo(state, cargo);
@@ -845,7 +939,11 @@ export function reducePlaceCrossing(
   const elapsed = event.simulationTime - event.payload.departedAt;
   if (elapsed < 0n) fail("event.simulationTime", "nobody arrives before they left");
   const settled = settledAt(cargo, elapsed);
-  if (event.type === "place.returned") return withCargo(state, settled);
-  const { spaceId, pose } = event.payload;
-  return withCargo(state, settled, { spaceId, pose });
+  if (event.type === "place.returned")
+    return withVisitor(withCargo(state, settled), settled.visitor, event.payload.fromSpaceId);
+  const { spaceId, pose, player, fromSpaceId } = event.payload;
+  if ((player === undefined) !== (visitor === undefined))
+    fail("event.payload.player", "a body comes with who it is here");
+  const brought = player === undefined ? settled : broughtBy(settled, player.as);
+  return withVisitor(withCargo(state, brought, { spaceId, pose }), brought.visitor, fromSpaceId);
 }

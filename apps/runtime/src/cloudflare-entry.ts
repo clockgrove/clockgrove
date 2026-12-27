@@ -1423,10 +1423,12 @@ export async function perceiveScene(
       ).observeCanonical(scope, context);
       // Only a world with plots, with amounts of its own or with things that are someone's pays for
       // this read: the actor is told of the plots it tends, of amounts in their units, and of whose
-      // things are, which the pack may say where another could harm them.
+      // things are, which the pack may say where another could harm them: in a world of many places
+      // that other may be in any of them.
       const policy =
         focus?.actorId !== undefined &&
         (stored.document.state.plots !== undefined ||
+          stored.document.state.place !== undefined ||
           visitorsOf(stored.document.state).shared() ||
           stored.document.state.entities.some(
             ({ resource, ownership }) =>

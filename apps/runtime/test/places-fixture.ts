@@ -63,6 +63,7 @@ export async function placesSource({
   change = (own) => own,
   openingMs,
   visitors,
+  ownership,
   escaped = false,
   stocked = false,
 }: {
@@ -75,6 +76,8 @@ export async function placesSource({
   readonly openingMs?: bigint;
   /** What a visitor policy over the rooms says besides them; without it the pack has none. */
   readonly visitors?: object;
+  /** Whose things are, as the behavior policy says it. */
+  readonly ownership?: object;
   /** The pack spells the field that declares its places with an escape, which says the same. */
   readonly escaped?: boolean;
   /** Each room has a larder and a basket too, with food in them. */
@@ -167,6 +170,7 @@ export async function placesSource({
               },
             })),
           }),
+          ...(ownership && { ownership }),
           ...(declared && {
             places: change(
               indexes.map((index) => ({ placeId: place(index), spaces: [room(index)] })),

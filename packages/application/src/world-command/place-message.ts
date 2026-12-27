@@ -9,19 +9,21 @@ import {
 import {
   type PlaceDeclaration,
   type PlaceEventData,
+  type PlayerCrossing,
   placeOfSpace,
   undoneFactOf,
 } from "@clockgrove/domain";
 import { canonicalBytes, type PlaceCrossing, sha256Hex } from "@clockgrove/kernel";
 import { TRUSTED_ID_PREFIX } from "../authority-decision.js";
 import { decodeCanonicalNode } from "../canonical-node.js";
+import type { StoredEvent } from "../journal-reader.js";
 import {
   CLOCK_POLICY_CHANGED,
   decodeTimelineClockPolicy,
   isWorldClockControl,
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
-import { VISITOR_COMMONS } from "../visitor/events.js";
+import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
 import { homeOf } from "../world-places.js";
 import { TRUSTED_COMMAND_ISSUED_AT, type WorldCommandRequest } from "./types.js";
 
@@ -104,10 +106,32 @@ export function refusedDeparture(refusal: RecordedPlaceEvent): EventId {
   return kernelEventOf<Recorded<"place.refused">>(refusal).payload.departureEventId;
 }
 
+/** Who the player on the way is where they go, and by which room's membership, by an event of `PLACE_MESSAGE_EVENTS`; nobody mostly. */
+export function crossingPlayer(
+  event: Pick<RecordedPlaceEvent, "type" | "payload">,
+): PlayerCrossing | undefined {
+  if (event.type !== "place.departed") return undefined;
+  return kernelEventOf<Recorded<"place.departed">>(event).payload.player;
+}
+
 /** Where a world that can go back stood as an event was read, and the answers to it taken back, by place. */
 export interface AnsweredOn {
   readonly undoLine: bigint;
   readonly takenBack: ReadonlyMap<string, number>;
+}
+
+/**
+ * The command by which a player who joins again last left the world from another of its places: they are
+ * as it left them, so it is their joining's cause.
+ */
+export function rejoinCause({
+  type,
+  payload,
+  causationId,
+}: Pick<StoredEvent, "type" | "payload" | "causationId">): CommandId | undefined {
+  if (type !== VISITOR_TRANSITION || causationId === undefined) return undefined;
+  if ((payload as { readonly kind?: unknown }).kind !== "joined") return undefined;
+  return decodeOpaqueId(causationId.slice(0, causationId.lastIndexOf(":event:")), "CommandId");
 }
 
 /**

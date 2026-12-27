@@ -30,6 +30,14 @@ export class PlaceMessageRefusedError extends Error {
 }
 
 /**
+ * The act asks of the world's other places, which this step was not told of: it runs alone instead,
+ * where they are read. Nothing is written.
+ */
+export class PlacesUnreadError extends Error {
+  override readonly name = "PlacesUnreadError";
+}
+
+/**
  * While a player waits, this step went past `at`, where something roused them, or got only as far as
  * `at`. Nothing is written: the world steps to `at` instead.
  */

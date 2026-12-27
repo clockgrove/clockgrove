@@ -67,12 +67,18 @@ export const executing: {
    * they must already be integrated through its clock. An act's checks keep lazy integration.
    */
   actless: boolean;
+  /**
+   * Whether the act is in a world of many places that two players have been in, which the place it runs
+   * on may not know from its own visitors (`withSharedWorld`).
+   */
+  sharedWorld: boolean;
 } = {
   policy: undefined,
   processVerdicts: undefined,
   surfaceStates: undefined,
   place: undefined,
   actless: false,
+  sharedWorld: false,
 };
 
 /**
@@ -103,6 +109,18 @@ export function withProcessVerdicts<T>(
     return run();
   } finally {
     executing.processVerdicts = previous;
+  }
+}
+
+/** Runs an act of one place, told whether two players have been in its world at all. */
+// package-export
+export function withSharedWorld<T>(shared: boolean, run: () => T): T {
+  const previous = executing.sharedWorld;
+  executing.sharedWorld = shared;
+  try {
+    return run();
+  } finally {
+    executing.sharedWorld = previous;
   }
 }
 

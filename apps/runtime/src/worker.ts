@@ -2218,6 +2218,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
     const {
       arrivals: _arrivals,
       departures: _departures,
+      from: _from,
       ...payload
     } = decodeVisitorTransition(event);
     return { ...event, payload, payloadHash: computePayloadHash(payload) };

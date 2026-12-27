@@ -72,7 +72,7 @@ does everyone's orders: whoever had given some must agree before a settled round
 | `world-goes-on` | Its time runs on its own and [anyone](private-worlds.md) may enter. |
 | `nothing-to-undo` | The caller has no act left to take back. |
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
-| `other-place` | Since the point, in another [place](places.md) of the world than the asker's, any player, the asker too, acted, was given points, took an act back or sent an act that waits. |
+| `other-place` | Since the point, in another [place](places.md) of the world than the asker's, any player, the asker too, acted, left or came in, was given points, took an act back or sent an act that waits. |
 | `previewed` | A [preview](preview.md) was made of the world since the point. |
 
 [word-budget]: # (70)

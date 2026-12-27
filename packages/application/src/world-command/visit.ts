@@ -1,7 +1,6 @@
 import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   type CommandWorld,
-  placeOfSpace,
   type VisitorIdentity,
   visitorKey,
   type WorldBehaviorPack,
@@ -16,6 +15,7 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
+import { leadsOut, outOfPlace } from "../visitor/crossing.js";
 import { withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
@@ -199,15 +199,11 @@ export function runVisit(
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
   const { spaceId } = decided;
-  // Only characters and things cross between places so far; a player stays in the place they entered.
-  if (state.place && placeOfSpace(behavior.policy, spaceId)?.placeId !== state.place.placeId)
-    return {
-      ...refused({
-        code: "other-place",
-        reason: "That way leads out of this place, and you cannot go there yet.",
-      }),
-      visitorDenial: "policy-denied",
-    };
+  // A player leaves the place by their own move alone: not by an instruction they left, nor by an act
+  // that carries the move.
+  const leaves = (to: SpaceId) => outOfPlace(behavior.policy, state, to);
+  const onlyThemselves = leadsOut("You can only go there by taking it yourself.");
+  if (standing && leaves(spaceId)) return onlyThemselves;
   /** Whether the act undid an offer, which ends with it: both are told of that. */
   let ended = false;
   // Who goes after the visitor, and an offer that ends, are of the act too: the state its events left
@@ -300,7 +296,12 @@ export function runVisit(
   };
   const act = actAt(decided.spaceId);
   const sent = carried
-    ? { ...act, carried: carriedBy(carried.family, carried.decide(anchor, act), actAt) }
+    ? {
+        ...act,
+        carried: carriedBy(carried.family, carried.decide(anchor, act), actAt, (to) =>
+          leaves(to) ? onlyThemselves : undefined,
+        ),
+      }
     : act;
   const run = () => {
     const judged = () => family.run(sent, decided);
@@ -367,9 +368,11 @@ function carriedBy(
   family: VisitorFamily,
   decided: ReturnType<AdmittedVisitorAct["decide"]>,
   actAt: (spaceId: SpaceId) => VisitorAct,
+  denied: (spaceId: SpaceId) => WorldCommandAppend | undefined,
 ): NonNullable<VisitorAct["carried"]> {
-  if (!decided.ok) {
-    const refusal = declined(family, decided);
+  const kept = decided.ok ? denied(decided.spaceId) : declined(family, decided);
+  if (!decided.ok || kept) {
+    const refusal = kept!;
     return { judge: () => ({ refused: refusal }), run: () => refusal };
   }
   const at = actAt(decided.spaceId);
