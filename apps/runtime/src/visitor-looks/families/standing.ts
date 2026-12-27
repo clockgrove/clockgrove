@@ -6,6 +6,7 @@ declare module "../family.js" {
     standing: true;
   }
   interface LookFields {
+    readonly workActs: readonly string[];
     readonly standing: { readonly private: true } & (
       | { readonly instruction: StandingInstruction }
       | { readonly ended: string }
@@ -19,9 +20,11 @@ export const standingLookFamily: LookFamily<"standing"> = {
   looks: [
     {
       order: 75,
-      show({ sight: { act } }) {
-        if (!act) return {};
+      show({ sight: { act, policy } }) {
+        const work = policy.workActs?.length ? { workActs: policy.workActs } : {};
+        if (!act) return work;
         return {
+          ...work,
           standing:
             "instruction" in act
               ? { private: true, instruction: act.instruction }

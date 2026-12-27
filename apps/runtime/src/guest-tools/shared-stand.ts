@@ -6,7 +6,7 @@ defineSharedTool<{ token: string; instruction: StandingInstruction }>({
   name: "shared_stand",
   commands: ["visitor.stand"],
   keyed: true,
-  description: `Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. For pack work use kind work, type (such as visitor.commons) and its ordinary payload without schemaVersion, including the object. Optionally stop after count completions or at until (absolute simulation milliseconds). Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped.${after}`,
+  description: `Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. For a kind in look.workActs use kind work, type (such as visitor.commons) and its ordinary payload without schemaVersion, including the object. Optionally stop after count completions or at until (absolute simulation milliseconds). Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped.${after}`,
   properties: {
     token: text,
     instruction: {

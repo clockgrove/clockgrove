@@ -264,6 +264,8 @@ export interface PendingWorldWork {
   readonly simulationTime: bigint;
   /** The next deadline: the earliest pending schedule's due time, or `null` when nothing is queued. */
   readonly nextDueAt: bigint | null;
+  /** Never batch past a standing completion. Each repetition sees its own instant. */
+  readonly standingDueAt?: bigint;
   /** The open continuation, verified, and the trusted ID of its next chunk. */
   readonly continuation?: Readonly<{ commandId: CommandId; record: WorldContinuationRecord }>;
 }
@@ -645,8 +647,11 @@ export async function advanceDueWork(
       (pending.nextDueAt !== null && pending.nextDueAt <= request.through) ||
       (request.settle === true && pending.simulationTime < request.through)
     ) {
-      const target =
-        request.through > pending.simulationTime ? request.through : pending.simulationTime;
+      const through =
+        pending.standingDueAt !== undefined && pending.standingDueAt < request.through
+          ? pending.standingDueAt
+          : request.through;
+      const target = through > pending.simulationTime ? through : pending.simulationTime;
       const lazy = pending.nextDueAt === null || pending.nextDueAt > request.through;
       command = dueWorkAdvanceCommand(request, pending.revision, target, budget, lazy);
     } else {

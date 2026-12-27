@@ -1,8 +1,9 @@
 declare module "../map.js" {
   interface VisitorMap {
     /** How long kinds of act take here, in milliseconds, instead of what their families say. */
-    readonly workActs?: readonly string[];
     readonly actLengths?: Readonly<Record<string, number>>;
+    /** Timed kinds a joined player may repeat as standing work. */
+    readonly workActs?: readonly string[];
     /** How a body behaves while its player steps out. Defaults to live. */
     readonly steppedOutBody?: "live" | "out" | "follow";
     /** What ends a wait early, where time moves with play. */

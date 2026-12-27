@@ -143,7 +143,7 @@ player is away. Each replaces the last, and `{kind: "stop"}` ends it. To follow 
 `{kind: "follow", personaId}` with their id from `people`. `{kind: "task", task: "listen"}` keeps listening, and
 `{kind: "wait", perception: "arrival"}` waits for company.
 
-For work, send `{kind: "work", type: "visitor.commons", payload: {action: {kind: "plot-water", plotId, quantity: 1}}, count: 3}` when the pack lists `plot-water` in `workActs`. Omit count to continue, or set until to an absolute simulation millisecond string.
+For work, send `{kind: "work", type: "visitor.commons", payload: {action: {kind: "plot-water", plotId, quantity: 1}}, count: 3}` when `look.workActs` lists `plot-water`. Omit count to continue, or set until to an absolute simulation millisecond string.
 
 For "I'll help you lift the chest", send `{kind: "lift", personaId, objectId}`. The friend later sends the act
 `lift` with the same `objectId` and the helper's id as `personId`. Both must still be there; the helper need

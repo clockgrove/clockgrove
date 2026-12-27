@@ -35,7 +35,6 @@ function text(row: Row, key: string): string {
  * the two differ.
  */
 // Qualify the stored numeric columns: SELECT's text aliases otherwise sort lexically.
-
 export const DUE_ORDER = "schedule.due_at, schedule.priority, schedule.tie_break_key";
 /** The next standing job, alongside the partition's processes and schedules. Visitor
  * rows are canonical nodes, with each object represented as ordered name/value pairs. */
@@ -192,7 +191,8 @@ export class PostgreSqlDueWorkReader implements DueWorkReader {
       const result = await this.client.query(
         `SELECT state.revision::text AS revision, state.simulation_time::text AS simulation_time,
                 state.continuation, state.continuation_hash, state.continuation_command_id,
-                least(state.next_process_due_at, ${STANDING_DUE}, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
+                ${STANDING_DUE}::text AS standing_due_at,
+                least(state.next_process_due_at, (SELECT schedule.due_at FROM clockgrove.partition_schedules AS schedule
                   WHERE schedule.tenant_id = state.tenant_id
                     AND schedule.timeline_id = state.timeline_id
                     AND schedule.partition_id = state.partition_id
@@ -207,11 +207,15 @@ export class PostgreSqlDueWorkReader implements DueWorkReader {
       if (value === undefined) return undefined;
       const row = record(value, "pending work");
       const nextDueAt = row.next_due_at;
+      const standing = row.standing_due_at;
+      const scheduled = typeof nextDueAt === "string" ? BigInt(nextDueAt) : null;
+      const due = typeof standing === "string" ? BigInt(standing) : undefined;
       const stored = continuationOf(row);
       return {
         revision: BigInt(text(row, "revision")),
         simulationTime: BigInt(text(row, "simulation_time")),
-        nextDueAt: typeof nextDueAt === "string" ? BigInt(nextDueAt) : null,
+        nextDueAt: due !== undefined && (scheduled === null || due < scheduled) ? due : scheduled,
+        ...(due !== undefined && { standingDueAt: due }),
         ...(stored === undefined
           ? {}
           : {

@@ -150,13 +150,12 @@ for (const time of ["own", "play"] as const)
       await advance(1000n);
       expect((await pending())?.nextDueAt).toBe(start + 2000n);
       expect(await cuts()).toEqual([]);
-      await advance(2000n);
-      expect(await ended("cut")).toBe("");
-      expect((await pending())?.nextDueAt).toBe(start + 4000n);
+      // One catch-up request must still perform two separately timed acts.
       await advance(4000n);
       expect(await cuts()).toEqual(
         ["2000", "4000"].map((ms) => [String(start + BigInt(ms)), "reader", "cut:event:0"]),
       );
+      expect((await pending())?.standingDueAt).toBeUndefined();
       expect(await ended("cut")).toBe("You finished the work you asked for.");
       const owner = await withClient(fixture.environment, (client) =>
         new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope),
@@ -170,10 +169,11 @@ for (const time of ["own", "play"] as const)
       await stand("deadline", { until: String(start + 7000n) });
       await advance(7000n);
       expect(await ended("deadline")).toBe("The time you set for work has come.");
-      await stand("thirst");
+      await advance(58000n);
+      await stand("thirst", { payload: { action: { ...action, quantity: 1 } } });
       await advance(60000n);
       expect(await ended("thirst")).toBe("You are too thirsty to keep working.");
-      await stand("revoked");
+      await stand("revoked", { payload: { action: { ...action, quantity: 1 } } });
       await sql(
         "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",
       );

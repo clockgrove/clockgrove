@@ -17,8 +17,9 @@ declare module "../visitor-policy.js" {
      * the engine's own lengths; 0 takes no time. Talk, orders, sounds, showing, passing a piece held
      * unseen, looking closely and taking an act back never take any.
      */
-    readonly workActs?: readonly string[];
     readonly actLengths?: Readonly<Record<string, number>>;
+    /** Timed kinds a joined player may repeat as standing work. */
+    readonly workActs?: readonly string[];
     /** How a body behaves while its player steps out. Defaults to live. */
     readonly steppedOutBody?: "live" | "out" | "follow";
     /** What ends a wait early where time moves with play. */
