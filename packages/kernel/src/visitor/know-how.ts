@@ -258,11 +258,12 @@ export function decideTeaching(
 /** Reading a thing at hand for what it teaches. Nothing in it that is new is an answer, not an act. */
 export function decideReading(
   policy: PeopleMap,
-  state: People,
+  state: People & Pick<WorldState, "elements">,
   person: Holder,
   objectId: ObjectId,
 ) {
   if (
+    state.elements?.things[objectId]?.ash ||
     !visitorBodySenses(policy).includes("sight") ||
     visitorFactRecord(policy, objectId, "writing")?.secret
   )

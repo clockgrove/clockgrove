@@ -15,6 +15,7 @@ function inaccessible(act: PossessionAct) {
   while (ancestor) {
     const id = ancestor.objectId;
     if (
+      act.state.elements?.things[id]?.ash ||
       seen.has(id) ||
       moving.has(id) ||
       !local(ancestor) ||

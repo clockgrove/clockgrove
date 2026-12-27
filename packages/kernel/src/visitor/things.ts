@@ -4,6 +4,9 @@ import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
 import { op, visit } from "./steps.js";
 
+// package-export
+export const ASH_DESCRIPTION = "It has burned to dry ash.";
+
 export type Item = VisitorMap["entities"][number];
 export type Condition = NonNullable<VisitorMap["stateConditions"]>[number];
 

@@ -11,9 +11,11 @@ import {
   type WorldElements,
   withWaterBodies,
 } from "../elements.js";
+import { entitiesInside, findEntity, withEntities } from "../entity-list.js";
 import { declare } from "../events/declaration.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
+import type { WorldEntity, WorldState } from "../world.js";
 
 declare module "../section.js" {
   interface WorldSections {
@@ -132,6 +134,29 @@ function validate(value: WorldElements) {
     throw new DomainValidationError("state.elements.spilled", "duplicate spill");
 }
 
+/** Apply simultaneous losses against the same containment tree, even for nested fires. */
+function burnAway(state: WorldState, changes: readonly ElementChange[]) {
+  const { entities } = state;
+  const updates = new Map<string, WorldEntity>();
+  for (const change of changes) {
+    if (change.kind !== "burned") continue;
+    const id = change.objectId;
+    const fuel = findEntity(entities, id);
+    if (!fuel) continue;
+    const { burning: _, useCondition, ...ash } = updates.get(id) ?? fuel;
+    updates.set(id, ash);
+    let root = fuel;
+    while (root.containment?.containerId)
+      root = findEntity(entities, root.containment.containerId)!;
+    for (const childId of entitiesInside(entities, id)) {
+      const child = updates.get(childId) ?? findEntity(entities, childId)!;
+      const { containerId, ...containment } = child.containment!;
+      updates.set(childId, { ...child, containment, spaceId: root.spaceId, pose: root.pose });
+    }
+  }
+  return updates.size ? withEntities(entities, updates) : entities;
+}
+
 export const elementsSection: WorldSection<"elements"> = {
   id: "elements",
   state: {
@@ -179,6 +204,7 @@ export const elementsSection: WorldSection<"elements"> = {
     const next = { ...before, things, spilled, integratedAt: event.simulationTime };
     return {
       ...advanced,
+      entities: burnAway(advanced, event.payload.changes),
       elements: before.waters
         ? withWaterBodies(
             next,

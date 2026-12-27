@@ -1238,6 +1238,7 @@ export class PostgreSqlCommandOwner {
             .all()
             .flatMap((one) => (one.spaceId === standing.anchor ? [one.personaId] : [])),
         ],
+        fastenings: installed.policy.fastenings,
         referenced: [...named, ...glancedThings(standing)],
         flames: true,
       };

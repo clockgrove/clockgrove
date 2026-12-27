@@ -30,6 +30,9 @@ const BURN_INTERVALS: Partial<Readonly<Record<ElementClass, number>>> = {
 
 /** Ash keeps one part in a hundred of the fuel's mass (decision: the usual ash content of wood). */
 const ASH_PARTS = 100;
+export function ashMass(grams: number) {
+  return Math.max(1, Math.floor(grams / ASH_PARTS));
+}
 
 const LIQUIDS: readonly Pourable[] = ["water", "oil"];
 
@@ -439,7 +442,9 @@ export function stepElements(
   }
   if (act?.kind === "hold") {
     if (act.objectId === act.targetId) return { ok: false, code: "invalid-action" };
-    const hot = act.lit || burning(draft[act.objectId]);
+    const hot =
+      (exposure === "turn" || !draft[act.objectId]?.ash) &&
+      (act.lit || burning(draft[act.objectId]));
     if (!hot || !rules.materials.has(act.targetId) || draft[act.targetId]?.ash)
       return { ok: false, code: "no-effect" };
     const lit = burning(draft[act.targetId]);
@@ -613,9 +618,11 @@ export function stepElements(
     }
     if (world.burnThrough && !world.burnThrough(id, thing.by, world.placedBy(id))) continue;
     const { burnt: _, by, ...rest } = thing;
-    draft[id] = { ...rest, heat: "charred", ash: true };
+    // The turn game remembers the heat to restore. Living ash is always dry and cold on return.
+    const remains = exposure === "turn" ? rest : { ...unlit(thing), wetness: "dry" as const };
+    draft[id] = { ...remains, heat: "charred", ash: true };
     const grams = world.mass(id);
-    const ash = grams === undefined ? undefined : Math.max(1, Math.floor(grams / ASH_PARTS));
+    const ash = grams === undefined ? undefined : ashMass(grams);
     burned.push({ objectId: id, ...(by && { by }), ...(ash !== undefined && { ashGrams: ash }) });
     changes.push({
       kind: "burned",

@@ -62,7 +62,7 @@ export function decideVisitorMedia(
     } as const;
   const works = (id: string) => {
     const condition = current.state.entities.find((entity) => entity.objectId === id)?.useCondition;
-    return !condition?.broken && !condition?.consumed;
+    return !current.state.elements?.things[id]?.ash && !condition?.broken && !condition?.consumed;
   };
   if (!works(objectId))
     return { ok: false, code: "unplayable", reason: "It no longer works." } as const;
