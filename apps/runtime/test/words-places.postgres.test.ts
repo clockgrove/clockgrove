@@ -46,12 +46,16 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
   expect(again.outcome).toEqual(first.outcome);
   expect(again.token).toEqual(expect.any(String));
   expect(again.token === token).toBe(false);
+  const journal = journalOf(world);
   await expect
-    .poll(async () => (await call("shared_look", { token: again.token })).value.place?.name)
-    .toBe("Lantern room");
-  const events = await journalOf(world).events();
-  expect(events.filter(({ type }) => type.startsWith("place.")).map(({ type }) => type)).toEqual([
-    "place.departed",
-    "place.arrived",
-  ]);
+    .poll(async () =>
+      (await journal.events())
+        .filter(({ type }) => type.startsWith("place."))
+        .map(({ type }) => type),
+    )
+    .toEqual(["place.departed", "place.arrived"]);
+  expect((await call("shared_look", { token: again.token })).value.place).toMatchObject({
+    id: "beacon.tower",
+    name: "Lantern room",
+  });
 });

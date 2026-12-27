@@ -5819,7 +5819,8 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
         const undoLine = await deliverPlaceMessages(read, async (scope, message) => {
           const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
           if (owner.answerPlace === undefined) throw new Error("place owner unavailable");
-          return owner.answerPlace(scope, message);
+          // Workers RPC requires plain objects. Canonical cargo decodes to null-prototype records.
+          return owner.answerPlace(scope, structuredClone(message));
         });
         const disposition = await withHyperdrivePostgreSqlClient(
           env.HYPERDRIVE?.connectionString ?? "",
