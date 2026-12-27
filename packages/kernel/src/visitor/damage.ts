@@ -594,7 +594,17 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     // recovers its prior condition and the tool is not used a second time.
     const original = act.brokenId && get(act.brokenId);
     ({ state, possessions } = act.after);
-    if (original) {
+    // A pack can give props strike physics alone. Only declared matter
+    // and things made or damaged in play participate in physical breakage.
+    if (
+      original &&
+      !protectedBody(original) &&
+      (original.made ||
+        original.damage?.piece ||
+        original.damage?.step ||
+        (typeof visitorFact(policy, original.objectId, "mass") === "number" &&
+          typeof visitorFact(policy, original.objectId, "material") === "string"))
+    ) {
       const denied = strain(original, CONDITION_STEPS.length, "blow");
       if (denied) return denied;
     }

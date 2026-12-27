@@ -43,20 +43,38 @@ it("leaves the same glass and loose contents after an authored break or a blow",
 });
 
 it("shows the worse injury and mends from it even after an earlier repair", async () => {
-  const world = await living(await chairSource({}));
+  const targetId = "beacon.chair";
+  const world = await living(
+    await chairSource({}, [], (item) =>
+      item.id === targetId ? { ...item, visitorUses: ["strike"] } : item,
+    ),
+  );
   await world.join("ada");
   await world.play(["ada", chairInputs[0]]);
-  const targetId = "beacon.desk";
+  await world.act("ada", "visitor.use", { action: chairInputs[1] });
+  expect(world.thing(targetId)?.damage?.step).toBe("cracked");
   for (const [value, materialId] of [
-    ["cracked", "beacon.chair"],
+    ["cracked", "beacon.desk"],
     ["marked", "beacon.chest"],
   ] as const) {
     expect((await world.act("ada", "visitor.use", strike(targetId))).refusal).toBeUndefined();
     expect(world.thing(targetId)?.useCondition?.mark).toBe(3);
     const seen = await world.act("ada", "visitor.examine", { target: targetId });
-    expect(seen.examined?.facts.filter((f) => f.fact === "condition").map((f) => f.value)).toEqual([
-      value,
-    ]);
+    expect(seen).toMatchObject({
+      examined: {
+        facts: expect.arrayContaining([expect.objectContaining({ fact: "condition", value })]),
+      },
+    });
+    expect(seen).not.toMatchObject({
+      examined: {
+        facts: expect.arrayContaining([
+          expect.objectContaining({
+            fact: "condition",
+            value: value === "cracked" ? "marked" : "whole",
+          }),
+        ]),
+      },
+    });
     const mend = await world.act("ada", "visitor.use", {
       action: { kind: "mend", toolId, targetId, materialId },
     });

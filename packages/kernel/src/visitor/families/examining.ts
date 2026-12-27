@@ -97,11 +97,9 @@ function factsOf(
           ? feltMass(policy, state, thing.objectId)
           : fact === "material"
             ? material
-            : fact === "condition" && altered
-              ? injury
-              : fact === "condition"
-                ? (injury ?? authored(fact))
-                : authored(fact),
+            : fact === "condition"
+              ? (injury ?? (altered ? undefined : authored(fact)))
+              : authored(fact),
       ),
     ),
     ...changes.map((change) => ({
