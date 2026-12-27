@@ -327,10 +327,13 @@ export const askingFamily: VisitorFamily<"asking"> = {
       if (denial) return denial;
     }
     if (decided.outcome === "switch") {
+      if (asked.act.kind !== "light" && asked.act.kind !== "extinguish")
+        throw new Error("Only a light request can produce a switch");
+      // Settlement resolves the asker’s public operand again against the locked state.
       return act.append(VISITOR_SENSE, null, {
         settlement: {
           ...settling(act),
-          action: decided.action,
+          action: { kind: asked.act.kind, target: asked.act.objectId },
           asked: characterId,
           processes: act.behavior.policy.processes,
         },

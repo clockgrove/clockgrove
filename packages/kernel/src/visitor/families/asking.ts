@@ -171,7 +171,6 @@ export function decideAskedAct(
     return {
       ok: true,
       outcome: "switch",
-      action: { kind: asked.kind, target: asked.objectId },
     } as const;
   }
   if (asked.kind === "go") {
