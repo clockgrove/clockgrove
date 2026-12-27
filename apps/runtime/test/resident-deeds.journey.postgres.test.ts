@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 13
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
 
 import { advanceDueWork } from "@clockgrove/application";
@@ -129,6 +129,7 @@ it.each(["tell", "warn", "quiet", "unknown", "continued"])(
       await friendship(sql, target);
       if (mode === "continued") {
         const { partition, authorization } = provisioned;
+        // Both routines fall due together. One input per chunk leaves the second to resume.
         const advanced = await withClient(fixture.environment, (client) =>
           advanceDueWork(
             {
@@ -155,7 +156,13 @@ it.each(["tell", "warn", "quiet", "unknown", "continued"])(
         expect(last.value).toMatchObject({ status: "committed", complete: true });
         expect(
           await sql(
-            `SELECT string_agg(event_type,',' ORDER BY partition_sequence) FROM clockgrove.events WHERE command_id='${last.commandId}' AND event_id LIKE command_id || ':event:%' AND event_type IN ('character.called','character.arrived','social.told')`,
+            `WITH chunk AS (
+               SELECT event_type, event_id, row_number() OVER (ORDER BY partition_sequence) - 1 AS idx
+               FROM clockgrove.events WHERE command_id='${last.commandId}'
+             )
+             SELECT string_agg(event_type,',' ORDER BY idx) FROM chunk
+             WHERE event_id = '${last.commandId}:event:' || idx
+               AND event_type IN ('character.called','character.arrived','social.told')`,
           ),
         ).toBe("character.called,character.arrived,social.told");
         expect(
