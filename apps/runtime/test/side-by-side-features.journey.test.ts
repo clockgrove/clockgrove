@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 7
 // test-claim: Two branches of one commit that each add a made-up family's own words, its act of
-//   the commons and a sentence of guest-play.md merge with no conflict; the merged tree tells a
+//   the commons and edits to a play tool and its page merge with no conflict; the merged tree tells a
 //   guest's client both acts as each branch recorded its own
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,17 +11,28 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const PLAYED = "docs/protocols/mcp/guest-play.md";
+const PAGES = "docs/protocols/mcp/play";
 const GUEST = "apps/runtime/src/guest-tools";
 const RECORDED = "apps/runtime/test/goldens/guest-mcp-surface/tools";
 /** The older tool and the one that plays any world: both take the families' acts. */
 const TOOLS = ["shared_commons", "play_act"];
 
-/** What each branch adds; `beside` is in the paragraph of `guest-play.md` its sentence ends. */
+/** What each branch adds; `beside` is in the paragraph of the tool’s page its sentence ends. */
 const features = [
-  { id: "angling", act: "angle-cast", beside: "[whose a thing is]", says: "Anglers cast." },
+  {
+    id: "angling",
+    tool: "act",
+    source: "play-07-act.ts",
+    phrase: "Unknown act.",
+    act: "angle-cast",
+    beside: "[whose a thing is]",
+    says: "Anglers cast.",
+  },
   {
     id: "weaving",
+    tool: "games",
+    source: "play-12-games.ts",
+    phrase: "The games of this world",
     act: "weave-cloth",
     beside: "that the player's app ran",
     says: "Weavers may win too.",
@@ -47,7 +58,7 @@ const TOLD = `
   console.log(JSON.stringify(both));
 `;
 
-it("merges two features that each add an act, its words and a sentence", async ({
+it("merges two features that each add an act and its words and edit a play tool and its page", async ({
   onTestFinished,
 }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "clockgrove-features-"));
@@ -70,7 +81,7 @@ it("merges two features that each add an act, its words and a sentence", async (
   };
   git("clone", "--quiet", "--shared", root, ".");
   env.CONTRACT_BASE_COMMIT = git("rev-parse", "HEAD");
-  for (const { id, act, beside, says } of features) {
+  for (const { id, act, beside, says, tool, source, phrase } of features) {
     git("checkout", "--quiet", "-b", id, env.CONTRACT_BASE_COMMIT);
     const words = 'export const words = { unreached: "A made-up family." };\n';
     await put(`apps/runtime/test/guest-shared-words/${id}.ts`, () => words);
@@ -90,7 +101,9 @@ it("merges two features that each add an act, its words and a sentence", async (
         () => `${JSON.stringify(said, null, 2)}\n`,
       );
     // The sentence ends its paragraph.
-    await put(PLAYED, (text) => {
+    await put(`${GUEST}/${source}`, (text) => text.replace(phrase, `${says} ${phrase}`));
+    await put(`${PAGES}/play_${tool}.md`, (text) => {
+      expect(text).toContain(beside);
       const end = text.indexOf("\n", text.indexOf(beside));
       return `${text.slice(0, end)} ${says}${text.slice(end)}`;
     });
@@ -98,6 +111,10 @@ it("merges two features that each add an act, its words and a sentence", async (
     git("commit", "--quiet", "-m", id);
   }
   git("merge", "--quiet", "--no-ff", "-m", "merge", features[0]!.id);
+  for (const { tool, source, says } of features) {
+    for (const file of [`${GUEST}/${source}`, `${PAGES}/play_${tool}.md`])
+      expect(await readFile(path.join(directory, file), "utf8")).toContain(says);
+  }
   for (const modules of ["node_modules", "apps/runtime/node_modules"])
     await symlink(path.join(root, modules), path.join(directory, modules));
   const hooks = "./packages/simulator/cli/typescript-hooks.mjs";

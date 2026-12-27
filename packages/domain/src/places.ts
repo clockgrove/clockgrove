@@ -430,6 +430,7 @@ export interface PlaceCargo {
   readonly assetBindings?: readonly AuthoredAssetBinding[];
   /** How the lids and ties on them stand, by fastening, where an act has changed one. */
   readonly latches?: Latches;
+  readonly forceEvents?: Readonly<Record<string, string>>;
   /** What they have heard that ended a stance of theirs or closed a subject. */
   readonly stances?: StancesState;
   /** The player on the way, as they stood; what they hold is among the things. */
@@ -459,6 +460,7 @@ export interface PlayerCrossing {
 }
 
 export interface PlaceDeparture {
+  readonly tracks?: readonly import("./footprints.js").Track[];
   /** The traveller; the rest of the cargo is inside it or goes along with it. */
   readonly objectId?: ObjectId;
   /** The traveller, when a player goes: their body is in the cargo, and what they take goes along. */
@@ -486,6 +488,7 @@ export type PlaceEventData =
   | Readonly<{
       type: "place.arrived";
       payload: AnswersDeparture & {
+        readonly tracks?: readonly import("./footprints.js").Track[];
         readonly departedAt: SimTimeMs;
         readonly fromPlaceId: string;
         readonly fromSpaceId: SpaceId;
@@ -615,6 +618,9 @@ export function cargoOf(
   const latches = Object.entries(state.fastenings?.latches ?? {}).filter(([id]) =>
     fastenings.includes(id),
   );
+  const forceEvents = Object.entries(state.fastenings?.forceEvents ?? {}).filter(([id]) =>
+    fastenings.includes(id),
+  );
   const stances = state.stances && stancesWhere(state.stances, (actorId) => moving.has(actorId));
   return {
     entities: [...moving].sort(compare).map((id) => {
@@ -625,6 +631,7 @@ export function cargoOf(
     ...(Object.fromEntries(
       Object.entries(records).filter(([, items]) => items.length > 0),
     ) as Partial<PlaceCargo>),
+    ...(forceEvents.length && { forceEvents: Object.fromEntries(forceEvents) }),
     ...(latches.length > 0 && { latches: Object.fromEntries(latches) }),
     ...(stances && (stances.ended.length > 0 || stances.closed.length > 0) && { stances }),
     ...(player && { visitor: player }),
@@ -871,6 +878,9 @@ function withCargo(
         ...state.fastenings,
         braces: state.fastenings?.braces ?? [],
         latches: { ...state.fastenings?.latches, ...cargo.latches },
+        ...(cargo.forceEvents && {
+          forceEvents: { ...state.fastenings?.forceEvents, ...cargo.forceEvents },
+        }),
       },
     }),
     ...(cargo.stances && {
@@ -935,6 +945,13 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
       state.fastenings && {
         fastenings: {
           ...state.fastenings,
+          ...(cargo.forceEvents && {
+            forceEvents: Object.fromEntries(
+              Object.entries(state.fastenings.forceEvents ?? {}).filter(
+                ([id]) => !Object.hasOwn(cargo.forceEvents!, id),
+              ),
+            ),
+          }),
           latches: Object.fromEntries(
             Object.entries(state.fastenings.latches).filter(
               ([id]) => !Object.hasOwn(cargo.latches!, id),

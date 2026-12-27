@@ -4,9 +4,17 @@
 import "../src/world-commands.js";
 import { emptyVisitorSenses, lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { decodePrivateGameAnswer, decodeWorldLook } from "../../../packages/client/src/index.js";
+import {
+  decodePrivateGameAnswer,
+  decodeWorldLook,
+  worldTurnRecord,
+} from "../../../packages/client/src/index.js";
+import { altText } from "../../media-desk/src/picture/alt.js";
+import { buildView } from "../../media-desk/src/picture/view.js";
+import { readTurn } from "../../media-desk/src/radio/turn.js";
 import { screenedHint } from "../src/living-hints.js";
 import { carryingLookFamily } from "../src/visitor-looks/families/carrying.js";
+import { commonsLookFamily } from "../src/visitor-looks/families/commons.js";
 import { elementsLookFamily } from "../src/visitor-looks/families/elements.js";
 import { sensingLookFamily } from "../src/visitor-looks/families/sensing.js";
 import type { Look, SightedRead } from "../src/visitor-looks/family.js";
@@ -21,6 +29,7 @@ const thing = (objectId: string, containerId?: string, kind = "open") => ({
 });
 async function visitorRead({
   dark = false,
+  built = false,
   blind = false,
   touch = true,
   lit = false,
@@ -49,12 +58,30 @@ async function visitorRead({
   const heat = { heat: "hot", wetness: "soaked", holds: "oil", amount: 3 };
   const state = {
     entities,
+    ...(built && {
+      commons: { objects: [{ spaceId: "hall", objectId: "pot", name: "pot", description: "pot" }] },
+    }),
     visitors: [{ ...visitor, spaceId: "hall", needs: { wetness: 5000, worn: [] } }],
     elements: { things: { rag: heat, stone: heat, other: heat, treasure: heat }, water: [] },
   };
   const policy = {
     entrySpaceId: "hall",
-    spaces: [{ ...label("hall"), dark, exits: [] }],
+    commons: built,
+    spaces: [
+      {
+        ...label("hall"),
+        dark,
+        exits: built
+          ? [
+              { name: "back", to: "yard" },
+              { name: "arch", to: "yard", lit: true },
+              { name: "secret", to: "vault" },
+            ]
+          : [],
+      },
+      { ...label("yard"), exits: [] },
+      { ...label("vault"), exits: [] },
+    ],
     entities: entities.map(({ objectId: id }) => ({
       ...label(id),
       ...(id === "lamp" && { light: true }),
@@ -91,7 +118,24 @@ async function visitorRead({
   const sight = {
     policy,
     anchor: "hall",
-    observer: { personaId: "ada", senses: { ...emptyVisitorSenses, burning: lit ? ["lamp"] : [] } },
+    observer: {
+      personaId: "ada",
+      senses: {
+        ...emptyVisitorSenses,
+        crossings: built
+          ? [
+              {
+                kind: "moved",
+                personaId: "ada",
+                fromSpaceId: "hall",
+                spaceId: "yard",
+                exit: "back",
+              },
+            ]
+          : [],
+        burning: lit ? ["lamp"] : [],
+      },
+    },
     possessions: [
       held("other", "bob"),
       ...(lampInHand ? [held("lamp", "ada")] : []),
@@ -118,6 +162,7 @@ async function around(options?: Parameters<typeof visitorRead>[0]) {
   const fields = await Promise.all(
     [sensingLookFamily, carryingLookFamily, elementsLookFamily].map((f) => f.looks![0]!.show(look)),
   );
+  fields.push(await commonsLookFamily.looks![1]!.show(look));
   const raw = { ...view, ...Object.assign({}, ...fields) };
   return { raw, app: decodeWorldLook(raw), desk: decodePrivateGameAnswer(turn.answer) };
 }
@@ -199,4 +244,31 @@ it("counts only the visitor's own carried names as seen when screening a hint", 
   expect(unseen).not.toContain("rag");
   expect(seen).not.toContain("other");
   expect(unseen).toContain("other");
+});
+
+it("shares made things and only identifiable ways with the picture", async () => {
+  const seen = await around({ built: true });
+  expect(seen.app.made).toEqual([label("pot")]);
+  expect(seen.desk.look).toMatchObject({ entities: [...seen.app.entities, label("pot")] });
+  expect(altText(buildView(seen.desk)!)).toContain("stone (held by shelf)");
+  const radio = (look: typeof seen.app) => readTurn({ world: worldTurnRecord({ look }) });
+  expect(radio(seen.app)).toMatchObject({
+    lines: [{ text: "hall" }, { text: "Here: stone in or on shelf, shelf, box, lamp, pot." }],
+  });
+  const dark = await around({ built: true, dark: true });
+  expect(altText(buildView(dark.desk)!)).toContain("Ways out: back, arch.");
+  expect(dark.desk.look).toMatchObject({
+    exits: [{ name: "back" }, { name: "arch" }],
+    entities: [],
+  });
+  expect(JSON.stringify(dark.desk)).not.toMatch(/yard|vault|secret|pot/);
+  const blind = await around({ built: true, blind: true });
+  expect(radio(blind.app)).toMatchObject({ dark: true, lines: [{ text: "You cannot see." }] });
+  expect(blind.app).toMatchObject({ name: "Somewhere", entities: [], exits: [] });
+  expect(blind.desk.look).toMatchObject({
+    name: "Somewhere",
+    entities: [],
+    exits: [{ name: "back" }],
+  });
+  expect(JSON.stringify(blind.desk)).not.toMatch(/shelf|box|lamp|pot|yard|vault|secret/);
 });

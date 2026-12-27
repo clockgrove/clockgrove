@@ -7,7 +7,7 @@ out of play. A town has no undo.
 
 The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
 `{ kind: "undo-decline", undoId }`. Guests send it with
-[`play_undo`](mcp/guest-play.md#taking-back-an-act).
+[`play_undo`](mcp/play/play_undo.md#taking-back-an-act).
 
 [word-budget]: # (88)
 
@@ -38,8 +38,8 @@ another place, `undone.spaceId` names the membership room there and guest play r
 ## What undo keeps
 
 A [stance subject](../../packages/kernel/docs/stances.md) marked `"undo": "kept"` stays closed to
-the group if a false claim closed it. The `undone` fact records the retained closures for replay.
-The reply names the subject. A true claim can still open it. So it is wherever the character has gone since.
+the group after a false claim. The reply names it. Replay applies the `undone` fact at the character's restored place
+or on arrival if travelling. A true claim can reopen it.
 
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
 who had them, such as hints counted against them. They are carried in the `undone` fact, so replay
@@ -90,11 +90,10 @@ owner's journal page read the second, and mark what was taken back `takenBack: t
 
 ## Every store of a world
 
-`apps/runtime/test/undo-stores.postgres.test.ts` holds these lists to the database: a new table of a
-world must be added to one.
+`apps/runtime/test/undo-stores.postgres.test.ts` checks that these lists cover every world table.
 
-One that goes back is added to `undo_stores()` after the tables its rows refer to, gets the three
-`undo_` triggers, and `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
+A restored table follows its dependencies in `undo_stores()` and gets the three
+`undo_` triggers. `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
 on it. All are in `db/schema/30_undo.sql` or beside the table.
 
 **Goes back.** Each write to one of these keeps what the row held (`undo_images`), for a world that has
@@ -144,7 +143,9 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** Model calls and their cost: `model_calls`, `feature_model_calls`,
+**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) and
+their protected text in `living_reports` and `living_report_words`.
+Model calls and costs include `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
 `pilot_world_budgets`. [News](world-news.md) counts once a post of it succeeded; any other loses the
@@ -158,7 +159,7 @@ taken-back events: `member_news_signals`, `member_news_places`, `member_news_add
 `ingestion_deletions`, `embedding_routes`, `embedding_sweeps`. Asking to delete media ends undo to before
 that moment, so nothing erased comes back.
 
-What a player wrote for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
+Player writing for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
 `game_writings`. It left this world when it was written, worlds born since hold their own copies, and its
 town's moderators may be reading it. An ending taken back takes no new writing. When the players reach an
 ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
@@ -172,10 +173,10 @@ and writing again never crowds out what others left.
 `visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
 `runtime_operator_actions`, `owner_placements`, `world_modes`, `clock_admissions`.
 
-**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_manifests`, `changesets`,
+**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_points`, `fork_row_changes`, `fork_manifests`, `changesets`,
 `compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,
 `preview_installation_denials`, `preview_model_binding_denials`, `kept_worlds`, `world_invitations`,
 `pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
 `birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
-[word-budget]: # (463)
+[word-budget]: # (467)

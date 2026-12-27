@@ -53,6 +53,7 @@ export type FasteningAct =
   | { kind: "brace"; objectId: string; exit: string };
 
 export interface FasteningChange {
+  readonly forceEvent?: string;
   readonly latch?: { readonly id: string; readonly condition: FasteningCondition };
   readonly bar?: Bar;
   readonly tipped?: Brace;
@@ -70,6 +71,10 @@ export function afterFastening(state: WorldState, change: FasteningChange): Worl
     ...state,
     fastenings: {
       ...state.fastenings,
+      ...(latch &&
+        change.forceEvent && {
+          forceEvents: { ...state.fastenings?.forceEvents, [latch.id]: change.forceEvent },
+        }),
       latches: latch ? { ...latches, [latch.id]: latch.condition } : latches,
       braces: [...braces.filter((b) => !removed.has(b.objectId)), ...(tipped ? [tipped] : [])],
     },
@@ -285,7 +290,13 @@ export function decideFastening(
           displaced: result.displaced.map((b) => b.objectId),
         }
       : {};
-    return { ok: true, change, outcome: result.ok ? "forced" : "held" } as const;
+    return {
+      ok: true,
+      change,
+      // Without a latch change the act would otherwise leave no record of which thing held.
+      ...(id && !change.latch && { targetId: id }),
+      outcome: result.ok ? "forced" : "held",
+    } as const;
   }
   const local = hold.fastening?.to ? visitorInView(policy, current, visitor, spaceId) : undefined;
   const result = changeFastening(hold, action.kind, {

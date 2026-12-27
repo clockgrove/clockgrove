@@ -21,13 +21,46 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
     games: {
       order: 160,
       read: (value, at, { spaceIds, entityIds, policy }) =>
-        parseGames(value, at, spaceIds, entityIds, policy.holdings),
+        parseGames(
+          value,
+          at,
+          spaceIds,
+          entityIds,
+          policy.holdings,
+          new Set(policy.standingSounds?.map((sound) => sound.id)),
+        ),
     },
   },
   agrees: {
     // After games and know-how have both been read.
     order: 166,
     check({ path, policy }) {
+      policy.games?.forEach(({ needs }, i) => {
+        needs?.forEach(({ when }, j) => {
+          const at = `${path}.games[${i}].needs[${j}].when`;
+          if (when.kind === "use") {
+            const target = policy.entities.find((item) => item.id === when.targetId);
+            const tool = policy.entities.some(
+              (item) => item.id !== when.targetId && item.toolUses?.some((use) => use === when.use),
+            );
+            if (!tool || !target?.visitorUses?.some((use) => use === when.use))
+              fail(
+                "INVALID_POLICY",
+                `${at}.use`,
+                "expected a declared visitor use with a tool and target",
+              );
+          }
+          if (
+            when.kind === "moved" &&
+            !policy.spaces.some((space) => space.exits.some((exit) => exit.to === when.spaceId))
+          )
+            fail(
+              "INVALID_POLICY",
+              `${at}.spaceId`,
+              "expected a visitor exit leading to this space",
+            );
+        });
+      });
       if (!policy.games?.some(({ starts }) => starts)) return;
       const closed = new Set(
         policy.spaces.filter((room) => room.denyEntry !== undefined).map((room) => room.id),

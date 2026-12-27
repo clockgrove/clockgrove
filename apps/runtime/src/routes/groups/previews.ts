@@ -1,11 +1,15 @@
 import {
   AuthorizationRefusedError,
   BranchRefusedError,
+  decodeForkRequest,
   ForkRefusedError,
+  type ForkRequest,
   PAIRED_FIXTURE_INPUT,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
+  ContractDecodeError,
+  decodeBrowserScope,
   decodeCreatePreviewPair,
   decodePairedPreviewAdvance,
   decodePreviewActivityRequest,
@@ -13,6 +17,7 @@ import {
   decodePreviewRuleExperiment,
   type PairedPreviewAdvanceRequest,
 } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { ConversationRefusedError, lastTalkFrame } from "../../conversations.js";
 import { INSPECT_GRANT, OBSERVE_GRANT } from "../../inspector.js";
 import type { RuntimeOwnerBindings } from "../../worker.js";
@@ -30,6 +35,12 @@ import {
 } from "../requests.js";
 
 declare module "../group.js" {
+  interface RouteBindings {
+    readonly forkAt?: (
+      input: ForkRequest,
+      parent: TrustedExecutionContext,
+    ) => Promise<BrowserScope["timelineId"]>;
+  }
   interface RouteGroups {
     previews: true;
   }
@@ -45,6 +56,13 @@ export const previewsRoutes: RouteGroup<"previews"> = {
       right: { grant: "runtime:world-author" },
       handle: (server, request, note, right) =>
         previewCommand(server, request, note, right, "experiment"),
+    }),
+    route({
+      path: "/v1/runtime/previews/fork",
+      logs: "world_command_answered",
+      right: { grant: "runtime:world-author" },
+      handle: (server, request, note, right) =>
+        previewCommand(server, request, note, right, "historical"),
     }),
     route({
       path: "/v1/runtime/previews/fork-pair",
@@ -113,12 +131,28 @@ function previewComparison(
   });
 }
 
+function historicalFork(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new ContractDecodeError("fork", "expected a historical fork");
+  const { version, forkRequestId, journalPosition, ...ids } = value as Record<string, unknown>;
+  const scope = decodeBrowserScope(ids);
+  const request = decodeForkRequest({
+    version,
+    forkRequestId,
+    journalPosition,
+    tenantId: scope.tenantId,
+    worldId: scope.worldId,
+    parentTimelineId: scope.timelineId,
+  });
+  return { scope, request };
+}
+
 async function previewCommand(
   server: RouteServer,
   request: Request,
   note: RequestNote,
   right: GrantRight,
-  operation: "fork" | "advance" | "experiment",
+  operation: "historical" | "fork" | "advance" | "experiment",
 ): Promise<Response> {
   try {
     let body: unknown;
@@ -129,19 +163,23 @@ async function previewCommand(
       return body;
     });
     const input =
-      operation === "experiment"
-        ? decodePreviewRuleExperiment(body)
-        : operation === "fork"
-          ? decodeCreatePreviewPair(body)
-          : decodePairedPreviewAdvance(body);
+      operation === "historical"
+        ? historicalFork(body)
+        : operation === "experiment"
+          ? decodePreviewRuleExperiment(body)
+          : operation === "fork"
+            ? decodeCreatePreviewPair(body)
+            : decodePairedPreviewAdvance(body);
     const common = {
       ...identified,
       commandId:
-        "pairId" in input
-          ? input.pairId
-          : "originalRunId" in input
-            ? input.originalRunId
-            : input.runId,
+        "request" in input
+          ? input.request.forkRequestId
+          : "pairId" in input
+            ? input.pairId
+            : "originalRunId" in input
+              ? input.originalRunId
+              : input.runId,
     };
     const metadata = server.authenticator.metadata(common);
     const parent = await server.authenticator.authorize(common, metadata, right.grant);
@@ -152,6 +190,12 @@ async function previewCommand(
       requestId: metadata.requestId,
       correlationId: metadata.correlationId,
     };
+    if ("request" in input) {
+      if (!server.bindings.forkAt) return refusal(note, "owner_unavailable", 503);
+      const timelineId = await server.bindings.forkAt(input.request, parent);
+      note.outcome = "committed";
+      return jsonResponse({ ...input.scope, timelineId });
+    }
     if ("pairId" in input) {
       if (!server.bindings.forkPreviewPair) return refusal(note, "owner_unavailable", 503);
       const handles = await server.bindings.forkPreviewPair(input, parent);

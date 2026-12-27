@@ -2,6 +2,7 @@ import { roundRefusal, type SealedOrder, samePerson, sealedOrders } from "@clock
 import { visitorActLength } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
 import { visitorActKind } from "./play-time.js";
@@ -49,7 +50,7 @@ const known = (
   installed: InstalledVisitorPolicy,
 ) => {
   const { type, payload } = order;
-  if (!ORDERED.has(type)) return false;
+  if (!ORDERED.has(type) || isHarmChoice(order)) return false;
   try {
     return familiesOf(type).some((family) =>
       family.decode({ type, payload, installed, personaId: act.personaId }),

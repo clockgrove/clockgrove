@@ -1,5 +1,6 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { MAX_RUN_SEARCH_PAGE, type PrincipalId, RUN_STATUSES } from "@clockgrove/contracts";
+import { JOURNAL_WINDOW } from "@clockgrove/persistence";
 import {
   fromJsonSchema,
   type JsonSchemaType,
@@ -126,6 +127,7 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
       runId: id,
       fromMs: { type: "integer", minimum: 0 },
       toMs: { type: "integer", minimum: 0 },
+      clientReports: envelope({ before: id }, []),
       eventAfter: id,
       cursor: envelope({ recordedAt: id, callId: id, invocationId: id }, ["recordedAt", "callId"]),
       limit: { type: "integer", minimum: 1, maximum: MAX_RUN_SEARCH_PAGE },
@@ -136,6 +138,13 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
     {
       schemaVersion: version,
       ...scope,
+      allPlaces: { type: "boolean", const: true },
+      limit: { type: "integer", minimum: 1, maximum: JOURNAL_WINDOW },
+      cursor: {
+        type: "array",
+        minItems: 1,
+        items: envelope({ spaceId: id, after: id, head: id }),
+      },
       beforeSequence: { type: "string", pattern: "^[1-9][0-9]{0,18}$" },
       replayTo: { type: "string", pattern: "^[1-9][0-9]{0,18}$" },
     },
@@ -168,9 +177,9 @@ const readDescriptions: Partial<Record<WorldMcpReadTool, string>> = {
   decision_counterfactual:
     "Compare a retained utility draft or compiled policy decision and append a private receipt in the authorized child preview.",
   model_call_search:
-    "Inspect Talk and background model attempts, latency, tokens and costs by trace, command, run or time window. Pass nextCursor as cursor to continue.",
+    "Inspect Talk and background model attempts, latency, tokens and costs by trace, command, run or time window. Pass nextCursor as cursor to continue. With time filters alone, add clientReports: {} for a separate page of app reports.",
   world_journal:
-    "Read a page of the world journal under the existing inspector authority (runtime:world-inspect).",
+    "Read one place newest first, or set allPlaces to true for engine order across places. Pass the returned cursor until null. Requires runtime:world-inspect in each requested place.",
   event_why:
     "Explain a recorded event, command or schedule. An authorized author can select a preview to read its recorded private comparison.",
 };

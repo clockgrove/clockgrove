@@ -3,6 +3,8 @@ import { z } from "@clockgrove/model-gateway";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { assertIdLengths } from "./inspector.js";
 
+import { reportedPage } from "./living-reports.js";
+
 const talkInvocation = "00000000-0000-0000-0000-000000000000";
 const id = z
   .string()
@@ -25,6 +27,7 @@ const search = z.strictObject({
   runId: id.optional(),
   fromMs: milliseconds.optional(),
   toMs: milliseconds.optional(),
+  clientReports: z.strictObject({ before: deliveryPosition.optional() }).optional(),
   eventAfter: z.union([z.literal("head"), deliveryPosition]).optional(),
   cursor: z
     .strictObject({
@@ -47,6 +50,11 @@ export function decodeModelCallSearch(value: unknown) {
   } = search.parse(value);
   const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
   const { traceId, commandId, runId, cursor, fromMs, toMs } = filters;
+  if (
+    filters.clientReports &&
+    (filters.eventAfter || filters.feature || traceId || commandId || runId)
+  )
+    throw new Error("client reports support only time and page filters");
   if (filters.eventAfter !== undefined && (cursor || filters.feature))
     throw new Error("incompatible model event search");
   assertIdLengths([
@@ -149,6 +157,7 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
   }[];
   const last = rows.length > limit ? rows[limit - 1] : undefined;
   return {
+    ...(input.clientReports && { clientReports: await reportedPage(client, input) }),
     calls: rows
       .slice(0, limit)
       .map(({ recordedAt, evidence, invocationId: _id, deliveryPosition, ...identity }) => ({

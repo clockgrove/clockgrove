@@ -875,6 +875,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "place.arrived",
   "place.refused",
   "place.returned",
+  "fastenings.opened",
   "exchange.opened",
   "exchange.ended",
   "person.learned",
@@ -884,6 +885,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "lift.raised",
   "lift.carried",
   "lift.set-down",
+  "way.released",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -944,6 +946,7 @@ const REPLAYED_REFERENCES = [
 const HEADER_ONLY: ReadonlySet<string> = new Set([
   "confrontation.started",
   "confrontation.opened",
+  "fastenings.opened",
   "character.turned",
   "character.called",
   "character.left",
@@ -952,6 +955,7 @@ const HEADER_ONLY: ReadonlySet<string> = new Set([
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
 const asksOnly = (type: string): boolean =>
   type.startsWith("social.") ||
+  type === "way.released" ||
   type.startsWith("lift.") ||
   type.startsWith("exchange.") ||
   HEADER_ONLY.has(type);

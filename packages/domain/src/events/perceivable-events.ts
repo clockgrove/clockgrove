@@ -36,6 +36,7 @@ export const PERCEIVABLE_EVENT_TYPES = Object.freeze([
   "lift.raised",
   "lift.carried",
   "lift.set-down",
+  "way.released",
   "order.told",
   // Only of a thing taken up: a carrier who finds nothing does nothing to be seen.
   "order.tried",

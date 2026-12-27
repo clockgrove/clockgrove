@@ -29,6 +29,7 @@ import {
   reviseWorldBeliefs,
   reviseWorldRelationships,
   type WorldPerceptionPolicy,
+  withWayNotices,
 } from "@clockgrove/kernel";
 import {
   type BeliefCheckSubject,
@@ -794,9 +795,18 @@ export function perceivePage(
       const changes = changesWorld(source.visitor.type);
       if (!changes && !source.perceive) continue;
       flush();
+      const before = state;
       if (changes) state = replayVisitorEvent(state, source.visitor);
-      const perceived = source.perceive?.(state, policy, options);
-      if (!perceived) continue;
+      const direct = source.perceive?.(state, policy, options);
+      const perceived = withWayNotices(
+        before,
+        state,
+        source.visitor,
+        policy,
+        options,
+        direct ?? [],
+      );
+      if (!direct && !perceived.length) continue;
       perceptions.push(...perceived);
       last = source;
     } else {

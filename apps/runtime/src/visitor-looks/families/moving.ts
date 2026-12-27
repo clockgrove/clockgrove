@@ -1,4 +1,5 @@
 import { decideVisitorAction } from "@clockgrove/kernel";
+import { livingLook } from "../../visitor-look.js";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -16,10 +17,16 @@ export const movingLookFamily: LookFamily<"moving"> = {
   looks: [
     {
       order: 30,
-      show({ view, state, watching, sight: { policy, observer } }) {
+      show(look) {
+        const {
+          view,
+          state,
+          watching,
+          sight: { policy, observer },
+        } = look;
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
-        const enterable = (policy.spaces.find(({ id }) => id === view.spaceId)?.exits ?? [])
-          .filter(
+        const enterable = livingLook(look)
+          .ways.filter(
             ({ name }) =>
               !watching &&
               decideVisitorAction(

@@ -15,6 +15,7 @@ import {
 import { answeredNo, refused, type VisitorAct } from "../act.js";
 import { advanceLift } from "../advance-lift.js";
 import { recordTold } from "../bearing.js";
+import { withoutConfirmation } from "../confirming.js";
 import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";
@@ -70,7 +71,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   checksGuards: true,
   decode({ payload, installed }) {
     const { action } = payload;
-    if (!holdsOnly(payload, "action") || !isRecord(action)) return undefined;
+    if (!holdsOnly(withoutConfirmation(payload), "action") || !isRecord(action)) return undefined;
     const way = readWayAction(action);
     if (way) return joined({ lifting: way });
     if (!installed.spaceDefinitions && action.kind !== "let-go") return undefined;

@@ -3,7 +3,6 @@
 // perceive already left empty, so a mystery panel has nothing to give away, here or to the painter.
 import {
   decodePrivateGameWhyChain,
-  type PrivateGameWhyChain,
   WHY_MISSED,
   WHY_PANELS,
   type WhyPanel,
@@ -203,6 +202,29 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
   return value as Record<string, unknown>;
 }
 
+/** Living worlds supply ordered perceptions, with no claim that one caused another. */
+function stripSource(value: unknown) {
+  if (typeof value !== "object" || !value || !("moments" in value)) {
+    const chain = decodePrivateGameWhyChain(value, "chain");
+    return { identity: [chain.gameId, chain.guestId, chain.thing], panels: whyPanels(chain) };
+  }
+  const { world, visitor, moments } = object(value, ["world", "visitor", "moments"]);
+  if (
+    typeof world !== "string" ||
+    typeof visitor !== "string" ||
+    !Array.isArray(moments) ||
+    moments.length > WHY_PANELS.most
+  )
+    throw new Error("Invalid living strip");
+  const panels = moments.map((entry): WhyPanel => {
+    const { caption, speaker } = object(entry, ["caption", "speaker"]);
+    if (typeof caption !== "string" || (speaker !== undefined && typeof speaker !== "string"))
+      throw new Error("Invalid perception");
+    return { caption, people: speaker ? [speaker] : [], things: [], missed: false };
+  });
+  return { identity: ["living", world, visitor, "moments"], panels };
+}
+
 /** Turns the reader's JSON into a form; anything outside the form throws, and is read again. */
 function decodeForm(value: unknown): Form {
   let cantTell = false;
@@ -275,13 +297,13 @@ export function createWhyStrips(deps: WhyStripsDeps): WhyStrips {
 
   return {
     async strip(holder, value, signal) {
-      let chain: PrivateGameWhyChain;
+      let source: ReturnType<typeof stripSource>;
       try {
-        chain = decodePrivateGameWhyChain(value, "chain");
+        source = stripSource(value);
       } catch {
         return "invalid";
       }
-      const panels = whyPanels(chain);
+      const { identity, panels } = source;
       const captions = panels.map(({ caption }) => caption);
       const inWords = (why: Unmade | "short"): WhyStrip => ({ painted: false, captions, why });
       if (panels.length < WHY_PANELS.least) return inWords("short");
@@ -292,15 +314,7 @@ export function createWhyStrips(deps: WhyStripsDeps): WhyStrips {
         return inWords("failed");
       }
       const name = sha256(
-        JSON.stringify([
-          holder.world,
-          holder.holder,
-          chain.gameId,
-          chain.guestId,
-          chain.thing,
-          facts,
-          lookDigest,
-        ]),
+        JSON.stringify([holder.world, holder.holder, ...identity, facts, lookDigest]),
       );
       return alone(JSON.stringify([holder.world, holder.holder]), signal, async (mine) => {
         const result = await check(

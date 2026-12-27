@@ -14,6 +14,7 @@ import {
   DomainValidationError,
   decodeHoldingFact,
   type Holder,
+  leaveTracks,
   type OwnershipPass,
   sealedFactOf,
   type VisitorIdentity,
@@ -68,7 +69,7 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const transition = decodeVisitorTransition(event);
     return placeBody(
-      state,
+      leaveTracks(state, transition.tracks),
       visitorOf(event.attribution),
       transition,
       decodeOpaqueId(event.eventId, "EventId") as EventId,

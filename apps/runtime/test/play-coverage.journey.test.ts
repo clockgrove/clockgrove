@@ -44,7 +44,7 @@ const variants = {
     "propose",
     "vote",
   ],
-  damage: ["hit", "mend"],
+  damage: ["hit", "mend", "strike"],
   elements: ["pour", "hold"],
   fastening: ["fasten", "unfasten", "force", "bar", "brace"],
   games: [
@@ -88,7 +88,7 @@ const variants = {
   ],
   sounding: ["sing", "hum", "whistle", "call", "knock", "clap", "noise"],
   speech: ["say", "emote", "whisper"],
-  standing: ["lift", "follow", "task", "until", "wait", "stop"],
+  standing: ["lift", "follow", "task", "until", "wait", "work", "stop"],
   trades: ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"],
   undoing: ["undo", "undo-agree", "undo-decline"],
 } as const;
@@ -104,6 +104,8 @@ it("covers every application visitor command and act with a play tool", () => {
   const tools = new Set(guestTools.flatMap((t) => t.names));
   expect(tools.has("play_act")).toBe(true);
   const acts = new Set(playedActs.keys());
+  // The object use named strike cannot target a player.
+  expect(acts.has("strike")).toBe(true);
   const choices = (act: string, field: string) =>
     (playedActs.get(act)?.properties[field]?.enum ?? []) as string[];
   const carrying = choices("carry", "act");
@@ -145,7 +147,7 @@ it("covers every application visitor command and act with a play tool", () => {
     properties: { kind: { const: string } };
   }[];
   expect(instructions.map((i) => i.properties.kind.const).sort()).toEqual([...standing].sort());
-  const asking = ["go", "take", "drop", "give", "use", "teach"] as const;
+  const asking = ["go", "take", "drop", "give", "use", "light", "extinguish", "teach"] as const;
   expectTypeOf<(typeof asking)[number]>().toEqualTypeOf<
     VisitorFamilies["asking"]["asked"]["act"]["kind"]
   >();

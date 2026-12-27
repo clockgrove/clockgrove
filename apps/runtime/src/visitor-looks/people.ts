@@ -40,14 +40,15 @@ const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
 
 /**
  * A visitor can recognise voices in darkness, but that does not let them count cards in other hands.
+ * A sightless body learns speakers through actual hearings, never from silent presence.
  */
 export async function peopleHere(
   look: Look,
   sightOnly = false,
 ): ReturnType<typeof presentVisitors> {
   const { client, authorization, visitor, state, resources, view, sight } = look;
-
   const senses = visitorBodySenses(sight.policy);
+  if (!senses.includes("sight")) return [];
   const dark = withoutSight(look);
   if (
     (dark && (sightOnly || !senses.includes("hearing"))) ||

@@ -192,6 +192,15 @@ export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
+  readonly releasedWays?: readonly string[];
+  readonly wayHelp?: readonly {
+    readonly exit: string;
+    readonly help: "steady" | "hold-open" | "leg-up";
+    readonly beneficiary: string;
+    readonly state: "helping" | "ended";
+  }[];
+  readonly lightActor?: "resident";
+  readonly lightAction?: "light" | "put out" | "cover";
   readonly standingSound?: string;
   readonly sound?: SoundCue;
   readonly waterLevels?: readonly WaterReading[];
@@ -265,6 +274,24 @@ export function decodePerceptionRecorded(
     (input.modality !== "sound" || input.sourceEventType !== "visitor.hearing")
   )
     throw new ContractDecodeError(path, "expected a standing sound hearing");
+  if (
+    perceived?.lightAction &&
+    (input.modality !== "sight" || input.sourceEventType !== "visitor.sense" || !perceived.targetId)
+  )
+    throw new ContractDecodeError(path, "expected a witnessed light change");
+  if (
+    perceived?.lightActor &&
+    (!perceived.actorId || !perceived.lightAction || perceived.lightAction === "cover")
+  )
+    throw new ContractDecodeError(path, "expected a resident switching a light");
+  if (
+    perceived?.releasedWays &&
+    (input.sourceEventType !== "way.released" ||
+      input.modality !== "sight" ||
+      !perceived.actorId ||
+      !perceived.releasedWays.length)
+  )
+    throw new ContractDecodeError(path, "expected a visible way release");
   if (perceived?.sound && input.modality !== "sound")
     throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({
@@ -292,7 +319,19 @@ function decodePerceived(
     input,
     ["simulationTime", "spaceId", "regionIds"],
     detailLevel === "full"
-      ? ["actorId", "actorIds", "targetId", "elementCues", "waterLevels", "sound", "standingSound"]
+      ? [
+          "actorId",
+          "actorIds",
+          "targetId",
+          "wayHelp",
+          "releasedWays",
+          "lightAction",
+          "lightActor",
+          "elementCues",
+          "waterLevels",
+          "sound",
+          "standingSound",
+        ]
       : ["recognizedId", "sound", "standingSound"],
     path,
   );
@@ -321,6 +360,35 @@ function decodePerceived(
   return freeze({
     simulationTime: nonNegativeInteger(input.simulationTime, `${path}.simulationTime`),
     spaceId: string(input.spaceId, `${path}.spaceId`),
+    ...(input.releasedWays === undefined
+      ? {}
+      : { releasedWays: array(input.releasedWays, `${path}.releasedWays`, string) }),
+    ...(input.wayHelp === undefined
+      ? {}
+      : {
+          wayHelp: array(input.wayHelp, `${path}.wayHelp`, (value, at) => {
+            const item = record(value, at);
+            exactKeys(item, ["exit", "help", "beneficiary", "state"], [], at);
+            return freeze({
+              exit: string(item.exit, `${at}.exit`),
+              beneficiary: string(item.beneficiary, `${at}.beneficiary`),
+              help: literal(item.help, ["steady", "hold-open", "leg-up"] as const, `${at}.help`),
+              state: literal(item.state, ["helping", "ended"] as const, `${at}.state`),
+            });
+          }),
+        }),
+    ...(input.lightActor === undefined
+      ? {}
+      : { lightActor: literal(input.lightActor, ["resident"] as const, `${path}.lightActor`) }),
+    ...(input.lightAction === undefined
+      ? {}
+      : {
+          lightAction: literal(
+            input.lightAction,
+            ["light", "put out", "cover"] as const,
+            `${path}.lightAction`,
+          ),
+        }),
     ...(input.standingSound === undefined
       ? {}
       : { standingSound: string(input.standingSound, `${path}.standingSound`) }),

@@ -291,6 +291,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
             ...((playerName ?? last?.playerName) && { playerName: playerName ?? last?.playerName }),
             ...(last?.needs && { needs: last.needs }),
             ...(last?.knowHow && { knowHow: last.knowHow }),
+            ...(last?.lessons && { lessons: last.lessons }),
             ...(last?.tiredUntil !== undefined && { tiredUntil: last.tiredUntil }),
           }),
         }),

@@ -34,6 +34,10 @@
     }
   },
   "optional": {
+    "confirm": {
+      "type": "string",
+      "minLength": 1
+    },
     "objectId": {
       "type": "string",
       "minLength": 1

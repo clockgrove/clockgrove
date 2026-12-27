@@ -1,6 +1,27 @@
 import { decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
 
+/** App evidence is never a world action or an engine charge. */
+export const LIVING_REPORT_META = "clockgrove.dev/client-report";
+export interface LivingReport {
+  reportId: string;
+  tool: string;
+  app: string;
+  version: string;
+  words?: string;
+  modelCalls: readonly {
+    feature: string;
+    requestedModel: string;
+    servedModel: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    /** The provider's USD amount, or null when it gave none. */
+    costUsd: number | null;
+    latencyMs: number;
+    firstTextMs: number | null;
+  }[];
+}
+
 type Player = { token: string };
 type Entry = { token?: string; name?: string };
 /** Acts are supplied by the world's registered families. Fill in the fields of a may.act choice. */

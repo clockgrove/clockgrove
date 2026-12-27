@@ -15,6 +15,7 @@ function narrator(look: Fields) {
   for (const { id, name } of list([
     look.place,
     ...list(look.things),
+    ...list(look.made),
     ...list(look.people),
     ...list(look.residents),
   ])) {
@@ -72,7 +73,12 @@ function radioTurn(result: Fields) {
   const place = message(look.place);
   const world = {
     place: place && { ...place, description: spoken(String(place.description)) },
-    things: list(look.things).map(({ id, name }) => ({ id, name })),
+    people: list(look.people).map(({ name }) => name),
+    things: [...list(look.things), ...list(look.made)].map(({ id, name, container }) => ({
+      id,
+      name,
+      ...(container !== undefined && { contained: true, holder: message(container)?.name }),
+    })),
     carried: look.inventory ?? [],
     heard: look.withoutHearing ? [] : (look.heard ?? []),
     lines,
@@ -100,8 +106,9 @@ export async function visitorTurn(
   const missing = { content: [UNAVAILABLE] };
   if (result.unobserved !== undefined) return missing;
   try {
-    const radio = clip ? { clip } : turnMedia === "pictures" ? undefined : radioTurn(result);
-    if (turnMedia !== "pictures" && !radio) return missing;
+    const audio = turnMedia === "sound" || turnMedia === "both";
+    const radio = clip ? { clip } : audio ? radioTurn(result) : undefined;
+    if (audio && !radio) return missing;
     const response = await shared.send(
       "runtime",
       "/v1/runtime/visitors/turn",

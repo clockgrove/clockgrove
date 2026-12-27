@@ -271,6 +271,21 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.invite_to_world(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.invite_to_world(text,text,text,text) TO clockgrove_runtime;
 
+-- The starter and play invitees are the only possible players unless anyone can enter.
+-- A caller outside the world learns nothing about its entry or even whether it exists.
+CREATE FUNCTION clockgrove.invited_players(t text, w text, tl text, s text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.has_runtime_context(t) AND EXISTS (
+    SELECT FROM clockgrove_birth.kept_worlds k
+    JOIN clockgrove.world_memberships m USING (tenant_id, world_id)
+    WHERE (k.tenant_id, k.world_id) = (t, w)
+      AND k.entry IN ('invited', 'one') AND NOT k.surrendered
+      AND (m.timeline_id, m.space_id, m.principal_id) = (tl, s, clockgrove.runtime_principal_id())
+      AND clockgrove.membership_in_force(m))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.invited_players(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.invited_players(text,text,text,text) TO clockgrove_runtime;
+
 -- Whether a private world's clock may rest until someone comes: no person has entered it or acted in
 -- it for an hour. NULL for a town, which never rests. Its time still runs, and whoever comes catches
 -- it up.

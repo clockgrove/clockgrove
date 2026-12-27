@@ -64,7 +64,11 @@ export type OwnerReads = {
 
 /** Each family's reads by name, from the world as `sighted` reads it for one visitor. */
 export function ownerReads(
-  sighted: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<SightedRead>,
+  sighted: (
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    name: string,
+  ) => Promise<SightedRead>,
 ): OwnerReads {
   const reads: Record<string, unknown> = {};
   for (const { reads: given = {} } of lookFamilies)
@@ -75,7 +79,7 @@ export function ownerReads(
         scope: RuntimeScope,
         context: TrustedExecutionContext,
         ...asked: unknown[]
-      ) => answered(await sighted(scope, context), ...asked);
+      ) => answered(await sighted(scope, context, name), ...asked);
     }
   return reads as OwnerReads;
 }

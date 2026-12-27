@@ -10,6 +10,7 @@ import {
   prepareClash,
   standingSoundHeard,
   usesVisitorSenses,
+  type VisitorMap,
   type VisitorSenses,
   visitorBodySenses,
   visitorHandle,
@@ -59,13 +60,18 @@ declare module "../family.js" {
  * change keeps the exit it was heard through then, wherever its source is now.
  */
 function heardIn(
-  policy: Parameters<typeof heardStandingSounds>[0],
+  policy: VisitorMap,
   spaceId: SpaceId,
   state: WorldState,
   senses: VisitorSenses,
   changes: readonly VisitorHeard[],
 ) {
-  const heard = heardStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses)), state);
+  const heard = heardStandingSounds(
+    policy,
+    spaceId,
+    new Set(burningSpaces(state, senses, policy)),
+    state,
+  );
   const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
   return {
     sounds: heard.map(({ text }) => text),

@@ -81,6 +81,7 @@ export function serving(
   /** The loopback model gateway of a test that stubs the model; without one, models are off. */
   gatewayOrigin?: string,
   refereeScript: NonNullable<Parameters<typeof runLocalWorld>[0]["refereeScript"]> = {},
+  { manualReactions = false } = {},
 ) {
   return async <T>(
     mode: "provision" | "resume",
@@ -90,7 +91,7 @@ export function serving(
     const ready = Promise.withResolvers<LocalWorldReady>();
     const running = runLocalWorld(
       {
-        database: { fixture, mode },
+        database: { fixture, mode, manualReactions },
         workerScript,
         pack,
         privateGameDirectory,

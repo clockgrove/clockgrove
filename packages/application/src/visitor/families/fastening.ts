@@ -20,6 +20,7 @@ import {
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
+import { withoutConfirmation } from "../confirming.js";
 import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap, moveThing } from "../mobility.js";
@@ -33,14 +34,15 @@ declare module "../family.js" {
     fastening: { fastening: FasteningAct };
   }
 }
-interface Recorded extends FasteningChange {
+export interface FasteningPayload extends FasteningChange {
+  readonly targetId?: string;
   readonly entry?: ReturnType<typeof forcedEntry>;
   readonly outcome: string;
   readonly revision: string;
   readonly simulationTime: string;
 }
 function replay(state: WorldState, payload: unknown) {
-  const record = payload as Recorded;
+  const record = payload as FasteningPayload;
   if (
     record.revision !== (state.revision + 1n).toString() ||
     BigInt(record.simulationTime) < state.simulationTime
@@ -65,14 +67,14 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       kind === "bar" &&
       typeof objectId === "string" &&
       typeof targetId === "string" &&
-      holdsOnly(payload, "objectId", "targetId")
+      holdsOnly(withoutConfirmation(payload), "objectId", "targetId")
     )
       return joined({ fastening: { kind, objectId, targetId } });
     if (
       kind === "brace" &&
       typeof objectId === "string" &&
       typeof exit === "string" &&
-      holdsOnly(payload, "objectId", "exit")
+      holdsOnly(withoutConfirmation(payload), "objectId", "exit")
     )
       return joined({ fastening: { kind, objectId, exit } });
     if (typeof target !== "string") return;
@@ -201,8 +203,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           ...(decision.brace.support && { support: decision.brace.support }),
         },
       );
-    const payload: Recorded = {
+    const payload: FasteningPayload = {
+      ...("targetId" in decision && decision.targetId && { targetId: decision.targetId }),
       ...decision.change,
+      ...(decision.change.latch?.condition === "broken" &&
+        act.perception?.policy.deeds && { forceEvent: act.eventId }),
       outcome: decision.outcome,
       revision: (state.revision + 1n).toString(),
       simulationTime: state.simulationTime.toString(),
@@ -242,7 +247,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
   },
   replay: { [VISITOR_FASTENING]: replay },
   recover(event) {
-    const { entry } = event.payload as Recorded;
+    const { entry } = event.payload as FasteningPayload;
     if (!entry) return;
     const { deed, targetId, spaceId } = entry;
     return perceiveDeeds(event, { deeds: [deed] }, { type: VISITOR_FASTENING, targetId, spaceId });
@@ -252,6 +257,6 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
 
 /** Neither the lock id nor the objects behind a door belong in the public answer. */
 export function fasteningReceipt(record: import("../../journal-reader.js").StoredEvent) {
-  const payload = { outcome: (record.payload as Recorded).outcome };
+  const payload = { outcome: (record.payload as FasteningPayload).outcome };
   return { ...record, payload, payloadHash: computePayloadHash(payload) };
 }

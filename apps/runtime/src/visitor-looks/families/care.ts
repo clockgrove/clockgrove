@@ -55,7 +55,11 @@ export const careLookFamily: LookFamily<"care"> = {
           resources,
           view,
         } = look;
-        if (!policy.playerNeeds) return {};
+        if (!policy.playerNeeds) {
+          return policy.tiredness?.warm && look.clockPolicy?.time === "play"
+            ? { care: [{ act: { kind: "rest" }, says: "rest" }] }
+            : {};
+        }
         const act = {
           ...visitor,
           principalId: authorization.principalId,
