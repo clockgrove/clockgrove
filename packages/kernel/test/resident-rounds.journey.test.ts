@@ -35,7 +35,10 @@ async function walk(mass = 1) {
       frame: { frameId: GROUND },
     })),
     carrying: true,
-    facts: [{ subject: "bell", fact: "mass", value: mass }],
+    facts: [
+      { subject: "bell", fact: "mass", value: mass },
+      { subject: "bell", fact: "material", value: "clay" },
+    ],
     mobility: {
       acceptsGifts: ["keeper"],
       archetypes: [{ id: "fixture.object", mobility: "world" }],
@@ -120,6 +123,7 @@ it("walks, swaps, drops and gives in play time with only local witnesses", async
   expect(thing("pin")?.heldBy).toBeUndefined();
   expect(thing("bell")?.spaceId).toBe("zone");
   expect(thing("bell")?.heldBy).toBeUndefined();
+  expect(thing("bell")?.damage?.step).toBe("cracked");
   expect(thing("letter")?.heldBy).toEqual({ kind: "character", objectId: "keeper" });
   expect(state.residentRounds).toEqual([{ actorId: "courier", index: 0, nextAt: null }]);
   const replay = foldWorldPerceptions(

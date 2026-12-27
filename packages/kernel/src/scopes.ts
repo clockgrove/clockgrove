@@ -99,6 +99,29 @@ const orderReads = (order: WorldOrder, facts: OrderFacts | undefined): readonly 
   return [carrierId, ...named, ...carried, ...inside, ...runners, ...(facts?.burning ?? [])];
 };
 
+/** Each due itinerary needs the participants' rooms, including what others put in their hands. */
+function roundThings(input: WorldKernelInput, through: unknown) {
+  if (typeof through !== "bigint") return [];
+  return (input.search?.map.residentRounds ?? []).flatMap((round) => {
+    const cursor = headerOf(input).residentRounds?.find((row) => row.actorId === round.actorId);
+    const at = cursor ? cursor.nextAt : BigInt(round.intervalMs);
+    if (at === null || at > through) return [];
+
+    return [
+      round.actorId,
+      ...round.steps.flatMap((step) =>
+        step.kind === "go"
+          ? []
+          : step.kind === "give"
+            ? [step.objectId, step.recipientId]
+            : step.kind === "swap"
+              ? [step.objectId, step.leaveId]
+              : [step.objectId],
+      ),
+    ];
+  });
+}
+
 /**
  * Whoever has promised to go somewhere by `through`, with what they hold: they go at their time, and
  * what is in any of those goes too. At most the first `most`, in the order they go; and so for whoever
@@ -109,24 +132,6 @@ const goingBy = (input: WorldKernelInput, through: unknown, most?: number): read
   if (typeof through !== "bigint") return [];
   const { promises = [], orders = [] } = headerOf(input);
   return [
-    ...(input.search?.map.residentRounds ?? []).flatMap((round) => {
-      const cursor = headerOf(input).residentRounds?.find((row) => row.actorId === round.actorId);
-      const at = cursor ? cursor.nextAt : BigInt(round.intervalMs);
-      if (at === null || at > through) return [];
-      // Read participants and their rooms, including anything visitors put into their hands.
-      return [
-        round.actorId,
-        ...round.steps.flatMap((step) =>
-          step.kind === "go"
-            ? []
-            : step.kind === "give"
-              ? [step.objectId, step.recipientId]
-              : step.kind === "swap"
-                ? [step.objectId, step.leaveId]
-                : [step.objectId],
-        ),
-      ];
-    }),
     ...orders.flatMap((order) =>
       order.nextAt !== null && order.nextAt <= through ? orderReads(order, input.orderFacts) : [],
     ),
@@ -192,7 +197,7 @@ export const movingScope: Scope = (payload, input) => {
       ? undefined
       : simulationTime + input.pack.pack.policy.decisionIntervalMs;
   return {
-    ...thingsScope("objectId", "portalId")(payload, input),
+    things: [...strings([payload.objectId, payload.portalId]), ...roundThings(input, through)],
     named: [...goingBy(input, through), ...lapsingBy(input, "thing", through)],
     referenced: offeredGoods(input),
     spaces: lapsingBy(input, "space", through),
@@ -282,6 +287,7 @@ export const dueChoiceScope: Scope = (payload, input) => {
   const choice = choiceOf(payload, input, strings([item?.payload?.objectId]));
   return {
     ...choice,
+    things: [...(choice.things ?? []), ...roundThings(input, item?.dueAt)],
     referenced: [...(choice.referenced ?? []), ...offeredGoods(input)],
     named: [...goingBy(input, item?.dueAt), ...lapsingBy(input, "thing", item?.dueAt)],
     spaces: lapsingBy(input, "space", item?.dueAt),
@@ -313,7 +319,7 @@ export const passingScope: Scope = (payload, input) => {
     .slice(0, Math.min(maxInputs, maxEvents))
     .map((item) => item.payload?.objectId);
   return {
-    things: due,
+    things: [...due, ...roundThings(input, target)],
     named: [...goingBy(input, target, maxEvents), ...lapsingBy(input, "thing", target, maxEvents)],
     referenced: offeredGoods(input),
     spaces: lapsingBy(input, "space", target, maxEvents),

@@ -5,6 +5,7 @@ import { declare } from "../events/declaration.js";
 import { bracesAfter } from "../fastenings.js";
 import { applyOwnershipPass, type OwnershipPass } from "../ownership.js";
 import { characterHolder, fitPart } from "../people.js";
+import { type PhysicalDamage, replayPhysicalDamage } from "../physical-damage.js";
 import type { WorldSection } from "../section.js";
 import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
 import { compareNames, validateOwnedPart } from "../state-checks.js";
@@ -16,6 +17,7 @@ export interface ResidentRoundCursor {
   readonly nextAt: SimTimeMs | null;
 }
 interface Transfer {
+  readonly damage?: PhysicalDamage;
   readonly actorId: ObjectId;
   readonly objectId: ObjectId;
   readonly spaceId: SpaceId;
@@ -120,6 +122,8 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
     );
     return event.type === "resident.gave"
       ? event.payload.passes.reduce(applyOwnershipPass, after)
-      : after;
+      : event.payload.damage
+        ? replayPhysicalDamage(state, after, event.payload.damage)
+        : after;
   },
 };

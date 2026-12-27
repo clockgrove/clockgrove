@@ -1,4 +1,4 @@
-import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import {
   characterHolder,
   isCharacter,
@@ -7,15 +7,16 @@ import {
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
 import { actingAs, busyWith, promisedDenial } from "../visitor/characters.js";
+import { moveWithDamage } from "../visitor/damage.js";
 import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
 import { emptyVisitorSenses } from "../visitor/knowledge.js";
 import { bearingDenial } from "../visitor/lifts.js";
 import { visitorDark } from "../visitor/light.js";
 import { bodyKind } from "../visitor/loads.js";
-import { decideVisitorMobility } from "../visitor/mobility.js";
 import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
@@ -86,6 +87,7 @@ function attempt(
   )
     return;
   const { objectId: actorId, spaceId } = actor;
+  map = { ...map, ...withAmounts(map, context.input.pack.pack.policy.amounts, state) };
   const visitors = visitorsOf(state);
   if (step.kind === "go") {
     const exit = map.spaces
@@ -115,17 +117,37 @@ function attempt(
   const actions: Effect[] = [];
   let current = theirs;
   function tryAct(action: MobilityAction) {
-    const result = decideVisitorMobility(policy, current, visitor, action);
-    if (!result.ok) return false;
-    current = result;
-    return true;
+    const cause = decodeOpaqueId(
+      "round-" + actorId + "-" + state.simulationTime + "-" + action.kind,
+      "EventId",
+    );
+    const { movement, damage } = moveWithDamage(policy, current, visitor, action, cause);
+    if (!movement.ok || (damage && !damage.ok)) return;
+    current = damage ?? movement;
+    if (!damage || (!damage.changes.length && damage.state.structure === state.structure))
+      return {};
+    const { changes, ...effects } = damage.effects;
+    return {
+      damage: {
+        ...effects,
+        changes: changes.map(({ objectId, made, pieces }) => ({
+          objectId,
+          ...(made && { made }),
+          ...(pieces && { pieces }),
+        })),
+      },
+    };
   }
   const objectId = step.objectId as ObjectId;
   const payload = { actorId, spaceId, objectId };
   if (step.kind === "drop" || step.kind === "swap") {
     const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;
-    if (!tryAct({ kind: "drop", objectId: leave })) return;
-    actions.push({ type: "resident.dropped", payload: { ...payload, objectId: leave } });
+    const dropped = tryAct({ kind: "drop", objectId: leave });
+    if (!dropped) return;
+    actions.push({
+      type: "resident.dropped",
+      payload: { ...payload, objectId: leave, ...dropped },
+    });
   }
   if (step.kind === "give") {
     const recipientId = step.recipientId as ObjectId;
@@ -145,13 +167,13 @@ function attempt(
     actions.push({ type: "resident.gave", payload: { ...payload, recipientId, passes } });
   }
   if (step.kind === "take" || step.kind === "swap") {
-    if (
-      visitorDark(policy, spaceId, state, senses) ||
-      tiredDenial(policy, state, person) ||
-      !tryAct({ kind: "pickup", objectId })
-    )
-      return;
-    actions.push({ type: "resident.took", payload }, ...workDone(policy, state, person));
+    if (visitorDark(policy, spaceId, state, senses) || tiredDenial(policy, state, person)) return;
+    const taken = tryAct({ kind: "pickup", objectId });
+    if (!taken) return;
+    actions.push(
+      { type: "resident.took", payload: { ...payload, ...taken } },
+      ...workDone(policy, state, person),
+    );
   }
   return { moves: [], actions };
 }
