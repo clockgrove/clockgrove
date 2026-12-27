@@ -1,60 +1,23 @@
 // test-tier: 0
 // test-seconds: 1.5
-// test-claim: A dark route through the humming cave, played by the real private game and sent by
+// test-claim: A dark route through the humming cave, played by the private living world and sent by
 //  the client to a real desk, is told truly on every turn: lighting or putting out a light is no
 //  move, a move in the dark names no place, nothing seen or held before is new, and no plain map
 //  text reaches the picture's edge.
-// Issue 2069: a dark route through the humming cave, played by the real private game, shaped by the
-// runtime's player answer and sent by the client SDK to a real desk, which pictures every turn.
+// Issue 2069: a dark route through the humming cave, played by the private living world, shaped by the
+// runtime's visitor turn and sent by the client SDK to a real desk, which pictures every turn.
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { AnswerHistory, decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  buildWorldPack,
-  decodeResource,
-  parseVisitorPolicy,
-  validateWorldPack,
-} from "@clockgrove/world-pack-sdk";
 import { XMLParser } from "fast-xml-parser";
 import { expect, it } from "vitest";
-import {
-  createPrivateGameWorld,
-  createSimulatorPackPorts,
-  seedGenesis,
-} from "../../../packages/simulator/src/index.js";
-import { shelfMap } from "../../../packages/simulator/test/fixtures/humming-cave.js";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { playerAnswer } from "../../runtime/src/private-game-view.js";
 import { createDesk } from "../src/desk.js";
 import { createPaintings, createPictures } from "../src/picture/index.js";
 import { createDeskServer } from "../src/server.js";
+import { cave, worldOf } from "./living-turn.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
-
-async function worldOf(source: Awaited<ReturnType<typeof shelfMap>>) {
-  const ports = { sha256: sha256Hex };
-  const packPorts = createSimulatorPackPorts(ports);
-  const built = await buildWorldPack(source, packPorts);
-  if (!built.ok) throw new Error(JSON.stringify(built.error));
-  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
-  const validated = await validateWorldPack(source, packPorts);
-  if (!seeded.ok || !validated.ok) throw new Error("The humming cave does not build");
-  const path = "policies/visitors.json";
-  const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-  const definition = {
-    state: seeded.value.bundle.state,
-    policy: { ...policy, spaceDefinitions: validated.value.spaces },
-  } as const;
-  let guests = 0;
-  const issuer = { issue: () => ({ gameId: "game-1", guestId: `guest-${++guests}` }) };
-  return { world: createPrivateGameWorld(definition, issuer), issuer };
-}
-
-async function cave() {
-  const { world, issuer } = await worldOf(await shelfMap());
-  return world.start(issuer);
-}
 
 const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
 const go = (exit: string) => ({ kind: "move", exit }) as const;
@@ -115,9 +78,6 @@ const ROUTE = [
   ],
 ] as const;
 
-const told = (answer: ReturnType<Awaited<ReturnType<typeof cave>>["read"]>) =>
-  decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(answer))));
-
 it("tells each turn of a dark route truly: a light change is no move, a dark move names no place, and nothing seen before is new", async () => {
   const recorded = await recordedDeps("clear");
   const desk = await createDesk(recorded.deps);
@@ -133,14 +93,14 @@ it("tells each turn of a dark route truly: a light change is no move, a dark mov
     media: { picture: { allowed: true } },
     mediaPass: await recorded.worldPass("picture"),
   } as Parameters<MediaDeskPictures["useSettings"]>[0]);
-  const game = await cave();
-  let before = told(game.read());
+  const turn = await cave();
+  let before = await turn();
   const first = await client.turn(before).picture;
   expect(first?.alt).toBe(
     `${where.hut.replace("shelf", "lantern (not lit), shelf")} You carry: nothing. With you: no one.`,
   );
   for (const [action, alt] of ROUTE) {
-    const answer = told(game.act(action));
+    const answer = await turn(action);
     expect(answer.refusal).toBeUndefined();
     const picture = await client.turn(answer, before).picture;
     expect(picture?.alt).toBe(alt);
@@ -153,16 +113,16 @@ it("tells each turn of a dark route truly: a light change is no move, a dark mov
 });
 
 it("marks nothing new that was found by touch, shown in an earlier panel or seen when the history is not known", async () => {
-  const game = await cave();
-  const answers = [told(game.read())];
-  const play = (action: Parameters<typeof game.act>[0]) => {
-    const answer = told(game.act(action));
+  const turn = await cave();
+  const answers = [await turn()];
+  const play = async (action: Parameters<typeof turn>[0]) => {
+    const answer = await turn(action);
     expect(answer.refusal).toBeUndefined();
     answers.push(answer);
     return answer;
   };
-  play(go("mouth"));
-  play(go("hut"));
+  await play(go("mouth"));
+  await play(go("hut"));
   const [hut, mouth, back] = answers;
 
   // The desk is asked for the return to the hut with no word of what the first turn showed.
@@ -193,14 +153,14 @@ it("marks nothing new that was found by touch, shown in an earlier panel or seen
   await desk.close();
 
   // Down again with the lantern, out in the seep, where the stone is found by touch and taken.
-  play({ kind: "pickup", objectId: lantern });
-  play(go("mouth"));
-  play({ kind: "light", target: lantern });
-  play(go("seep"));
-  play({ kind: "extinguish", target: lantern });
-  const stone = play({ kind: "touch" }).found?.[0]?.id;
+  await play({ kind: "pickup", objectId: lantern });
+  await play(go("mouth"));
+  await play({ kind: "light", target: lantern });
+  await play(go("seep"));
+  await play({ kind: "extinguish", target: lantern });
+  const stone = (await play({ kind: "touch" })).found?.[0]?.id;
   if (stone === undefined) throw new Error("The stone was not found");
-  play({ kind: "pickup", objectId: decodeOpaqueId(stone, "ObjectId") });
+  await play({ kind: "pickup", objectId: decodeOpaqueId(stone, "ObjectId") });
   const requests: { answer: unknown; before?: unknown; seen?: string[] }[] = [];
   const client = new MediaDeskPictures({
     deskUrl: "http://desk.test",
@@ -244,7 +204,7 @@ const HAMMER = decodeOpaqueId("beacon.hammer", "ObjectId");
 const CHEST = decodeOpaqueId("beacon.chest", "ObjectId");
 
 /** The alt text of each answer after the first, as an app that kept every answer asks for it. */
-function altsOf(answers: ReturnType<typeof told>[]): string[] {
+function altsOf(answers: ReturnType<typeof decodePrivateGameAnswer>[]): string[] {
   const pictures = createPictures(undefined);
   const history = new AnswerHistory();
   return answers.flatMap((answer, index) => {
@@ -258,7 +218,7 @@ function altsOf(answers: ReturnType<typeof told>[]): string[] {
 }
 
 it("calls held things neither new nor gained when the light groups them under another handle", async () => {
-  const { world, issuer } = await worldOf(
+  const { join } = await worldOf(
     await lighthouseSource((policy) => ({
       ...policy,
       spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
@@ -269,11 +229,11 @@ it("calls held things neither new nor gained when the light groups them under an
       ),
     })),
   );
-  const game = world.start(issuer);
+  const turn = await join("ada");
   const [hammer, axe] = ["visitor-object-5", "visitor-object-9"].map((handle) =>
     decodeOpaqueId(handle, "ObjectId"),
   );
-  const answers = [told(game.read())];
+  const answers = [await turn()];
   for (const action of [
     { kind: "touch" },
     { kind: "pickup", objectId: hammer! },
@@ -284,7 +244,7 @@ it("calls held things neither new nor gained when the light groups them under an
     { kind: "light", target: CHEST },
     { kind: "listen" },
   ] as const) {
-    const answer = told(game.act(action));
+    const answer = await turn(action);
     expect(answer.refusal).toBeUndefined();
     answers.push(answer);
   }
@@ -302,34 +262,42 @@ it("calls held things neither new nor gained when the light groups them under an
 });
 
 it("calls a thing named in an offer no news once it is accepted", async () => {
-  const { world, issuer } = await worldOf(
-    await lighthouseSource((policy) => ({ ...policy, game: { visitors: { maximum: 2 } } })),
-  );
-  const ada = world.start(issuer, { name: "Ada" });
-  expect(ada.act({ kind: "pickup", objectId: HAMMER }).refusal).toBeUndefined();
-  const joined = world.join(issuer, ada, { name: "Bo" });
-  if (!joined.ok) throw new Error(joined.refusal.reason);
-  const bo = joined.session;
-  const first = told(bo.read());
-  const [me] = first.people;
+  const { world, join } = await worldOf(await lighthouseSource((policy) => policy), true);
+  const ada = await join("ada");
+  await ada({ kind: "pickup", objectId: HAMMER });
+  const bo = await join("bo");
+  const first = await bo();
+  const took = await bo({ kind: "pickup", objectId: "beacon.axe-01" });
   expect(first.look.ok && first.look.entities.map(({ id }) => id)).not.toContain(HAMMER);
-  const give = { kind: "give", objectId: HAMMER, characterId: "visitor-person-2" } as const;
-  expect(ada.act(give).refusal).toBeUndefined();
-  const offered = told(bo.read());
+  const person = { id: world.body("ada")!.personaId, name: "Ada", kind: "visitor" };
+  const gift = await world.act("ada", "visitor.commons", {
+    action: {
+      kind: "trade-offer",
+      give: HAMMER,
+      want: "beacon.axe-01",
+      to: world.body("bo")!.personaId,
+    },
+  });
+  expect(gift.refusal).toBeUndefined();
+  const offer = world.state().trades![0]!;
+  const offered = decodePrivateGameAnswer({
+    ...(await bo()),
+    together: [
+      { kind: "asked", person, help: "give", objectId: offer.give.objectId, text: "A trade." },
+    ],
+  });
   expect(offered.together).toMatchObject([{ help: "give", objectId: HAMMER }]);
-  const yes = { kind: "accept", personId: me!.id, help: "give", objectId: HAMMER } as const;
-  const accepted = told(bo.act(yes));
+  const accepted = await bo({ kind: "trade-accept", tradeId: offer.tradeId });
   expect(accepted.refusal).toBeUndefined();
-  expect(altsOf([first, offered, accepted])[1]).toMatch(
-    /You carry: Hammer\. .*Since your last look: you now have Hammer\.$/u,
+  expect(altsOf([first, took, offered, accepted])[2]).toMatch(
+    /You carry: Hammer\. .*Since your last look: you now have Hammer, no longer in view: Axe\.$/u,
   );
 });
 
 it("tells a group's thing another visitor stowed as a change, without which, and paints the return", async () => {
-  const { world, issuer } = await worldOf(
+  const { join } = await worldOf(
     await lighthouseSource((policy) => ({
       ...policy,
-      game: { visitors: { maximum: 2 } },
       spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
       entities: policy.entities.map((item) => ({
         ...item,
@@ -346,19 +314,16 @@ it("tells a group's thing another visitor stowed as a change, without which, and
       },
     })),
   );
-  const ada = world.start(issuer, { name: "Ada" });
-  const joined = world.join(issuer, ada, { name: "Bo" });
-  if (!joined.ok) throw new Error(joined.refusal.reason);
-  const act = (action: Parameters<typeof ada.act>[0]) =>
-    expect(ada.act(action).refusal, JSON.stringify(action)).toBeUndefined();
-  act({ kind: "light", target: "beacon.glass" });
-  const before = told(joined.session.read());
+  const act = await join("ada");
+  const bo = await join("bo");
+  await act({ kind: "light", target: "beacon.glass" });
+  const before = await bo();
   const hammer = decodeOpaqueId("visitor-object-5", "ObjectId");
-  act({ kind: "extinguish", target: "beacon.glass" });
-  act({ kind: "pickup", objectId: hammer });
-  act({ kind: "put", objectId: hammer, containerId: CHEST });
-  act({ kind: "light", target: "beacon.glass" });
-  const answer = told(joined.session.read());
+  await act({ kind: "extinguish", target: "beacon.glass" });
+  await act({ kind: "pickup", objectId: hammer });
+  await act({ kind: "put", objectId: hammer, containerId: CHEST });
+  await act({ kind: "light", target: "beacon.glass" });
+  const answer = await bo();
 
   const [alt] = altsOf([before, answer]);
   expect(alt).toMatch(/Here: [^.]*tools[^.]*tools \(held by Chest\)/u);
