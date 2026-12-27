@@ -182,7 +182,12 @@ export function appendControl(
       for (const bearer of event.payload.bearers)
         if (bearer.kind === "persona") jointPersonas.add(bearer.personaId);
   }
+  // Once settling starts, even empty envelopes would count unseen falls and impacts.
+  // Observers learn of them through the journal's sight and sound projections.
+  const privateResponses: string[] = [];
   for (const notice of record.notices ?? []) {
+    const eventId = nextEventId();
+    if (notice.change.to === "fallen" || privateResponses.length) privateResponses.push(eventId);
     const payload = {
       notice,
       targetId: notice.change.objectId,
@@ -192,7 +197,7 @@ export function appendControl(
     events.push({
       ...envelope,
       schemaVersion: 2,
-      eventId: nextEventId(),
+      eventId,
       type: VISITOR_USE,
       causationId: decodeOpaqueId(notice.change.cause, "CausationId"),
       privacyClass: KERNEL_EVENT_PRIVACY_CLASS,
@@ -284,6 +289,7 @@ export function appendControl(
   const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
+    ...(privateResponses.length && {privateResponses}),
     ...(jointPersonas.size && { jointPersonas: [...jointPersonas] }),
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),
@@ -310,7 +316,7 @@ export function appendControl(
       revision: state.revision.toString(),
       simulationTime: simulationTime.toString(),
       complete: locked.continuation === undefined,
-      eventCount,
+      eventCount: eventCount - privateResponses.length,
       // The sender may sound a changed light. Its private sense event stays off the wire.
       ...(sensory?.events.some(
         ({ payload }) => "kind" in payload && payload.kind === "light-changed",

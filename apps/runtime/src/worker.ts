@@ -2143,17 +2143,7 @@ const withoutPlace = ({
 function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["command"]) {
   if (result.value.status === "denied")
     return { ...result, value: { ...result.value, reason: VISITOR_DENIED } };
-  // Even blank notice envelopes would count the falls and impacts in unseen rooms.
-  // Their only public account is the visitor's own sight or sound.
-  const visible = result.events.filter((event) => {
-    if (event.type !== VISITOR_USE) return true;
-    const {notice} = event.payload as { notice?: {change: {to:string}; cascade?:unknown} };
-    return !notice || (notice.change.to !== "fallen" && !notice.cascade);
-  });
-  if (visible.length !== result.events.length && result.value.status === "committed") {
-    result = {...result, value:{...result.value,eventCount:result.value.eventCount - (result.events.length-visible.length)}};
-  }
-  const events = visible.map((event) => {
+  const events = result.events.map((event) => {
     // Secondary drafts carry canonical actor IDs even when the visitor used a protected handle.
     if (
       event.type === "visitor.quiet" ||

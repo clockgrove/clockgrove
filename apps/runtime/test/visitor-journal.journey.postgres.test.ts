@@ -244,7 +244,9 @@ it("binds the warning for a visible load to the pickup, player and current scene
     const { cursor } = await read();
     const fall = await lift("yes", 1n, "again");
     expect(fall.value.status).toBe("committed");
-    expect(fall.events.at(-1)?.payload).toMatchObject({
+    expect(fall.events.map(({type})=>type)).toEqual(["visitor.mobility"]);
+    expect(fall.value).toMatchObject({eventCount:1});
+    expect(JSON.parse(await world.sql("SELECT payload FROM clockgrove.events WHERE command_id='yes' AND event_type='visitor.use'"))).toMatchObject({
       notice: { change: { objectId: "beacon.hammer", to: "fallen" } },
     });
     expect((await read(cursor)).frames).toContainEqual(
@@ -277,7 +279,9 @@ it("sees the last light fall out of the gallery on replay", async () => {
     const { cursor } = await read();
     const fall = await submit("lift", { kind: "pickup", objectId: "beacon.chair" }, 3n, alice);
     expect(fall.value.status).toBe("committed");
-    expect(fall.events.at(-1)?.payload).toMatchObject({
+    expect(fall.events.map(({type})=>type)).toEqual(["visitor.mobility"]);
+    expect(fall.value).toMatchObject({eventCount:1});
+    expect(JSON.parse(await world.sql("SELECT payload FROM clockgrove.events WHERE command_id='lift' AND event_type='visitor.use'"))).toMatchObject({
       notice: { origin: "beacon.gallery", originLit: true },
     });
     const { frames } = await read(cursor);

@@ -115,11 +115,13 @@ export function advanceLift(
         ? { ...event, principalId, attribution }
         : event,
   );
+  const hidden = new Set(append.privateResponses);
+  const extra = [...replied,...fell].filter(event=>!hidden.has(event.eventId));
   const answered = append.stableResult as { readonly eventCount: number };
   return act.perceiveEvents({
     ...append,
     events,
-    stableResult: { ...answered, eventCount: answered.eventCount - replied.length - fell.length },
-    privateResponses: [...replied, ...fell].map((event) => event.eventId),
+    stableResult: { ...answered, eventCount: answered.eventCount - extra.length },
+    privateResponses: [...hidden,...extra.map(event=>event.eventId)],
   });
 }
