@@ -20,7 +20,7 @@ import {
   type SpaceId,
   type StreamId,
 } from "@clockgrove/contracts";
-import { type GamesState, gameFactOf } from "@clockgrove/domain";
+import type { GamesState } from "@clockgrove/domain";
 import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
@@ -292,12 +292,7 @@ export class PostgreSqlWorldOwnerReader {
         [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
       ),
     );
-    return points.rows.flatMap((row) => {
-      const fact = gameFactOf(record(row, "points").fact);
-      if (fact?.action !== "game-points" || !fact.credit) return [];
-      const { at, act, says } = fact.credit;
-      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
-    });
+    return points.rows.map((row) => record(row, "points").fact);
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */

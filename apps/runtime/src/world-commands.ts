@@ -103,6 +103,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
   materialWorldEvent,
@@ -3219,12 +3220,18 @@ export class PostgreSqlCommandOwner {
     const authorization = await this.clockAuthorization(scope);
     const clock = await this.reader.waitedClock(authorization, scope, commandId);
     if (!clock) return;
-    const scoreChanges = await this.reader.waitedPoints(
+    const points = await this.reader.waitedPoints(
       authorization,
       scope,
       commandId,
       clock.simulationAnchor,
     );
+    const scoreChanges = points.flatMap((value) => {
+      const fact = gameFactOf(value);
+      if (fact?.action !== "game-points" || !fact.credit) return [];
+      const { at, act, says } = fact.credit;
+      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
+    });
     return {
       scoreChanges,
       waited: {
