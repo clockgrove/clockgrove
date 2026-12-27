@@ -39,7 +39,7 @@ export function validateGifts(value: NonNullable<WorldState["gifts"]>) {
 }
 // A place can be loaded only in part. Only retire an offer for a row this act actually changed.
 // package-export
-export function remainingGifts(before: WorldState, after: WorldState) {
+export function remainingGifts(before: WorldState, after: WorldState): WorldState {
   if (!after.gifts) return after;
   if (before.entities === after.entities && before.visitors === after.visitors) return after;
   const bodies = new Map(after.visitors?.map((b) => [visitorKey(b), b]));

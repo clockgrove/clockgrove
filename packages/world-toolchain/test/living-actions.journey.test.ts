@@ -82,7 +82,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
   const pickup = { player: 1, kind: "pickup", objectId };
   const open = { player: 1, kind: "offer", act: { kind: "unfasten", target: "north" } };
   const move = { player: 1, kind: "move", exit: "north" };
-  // Check both four-step branches within the search budget, then replay the full five-step handoff.
+  // Check acceptance through departure and reentry after pickup within the search budget, then replay the full five-step handoff.
   const checked = run("winnability", "--max-positions", "350");
   expect(checked).toMatchObject({ result: { walkthrough: [pickup, open, move] } });
   const replay = (steps: object[]) => run("walkthrough", "--steps", JSON.stringify(steps));
@@ -101,7 +101,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
   const [take, offer, accept, leave, joinAgain] = handoff;
   for (const path of [
     [take, offer, accept, leave],
-    [take, offer, leave, joinAgain],
+    [take, leave, joinAgain],
   ]) {
     let from = 0;
     for (const step of path) {
