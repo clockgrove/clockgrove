@@ -48,6 +48,7 @@ import {
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
+import { recallFactOf } from "@clockgrove/kernel";
 import {
   PostgreSqlBranchTimelines,
   type PostgreSqlClient,
@@ -247,7 +248,8 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_HOLDING ||
   (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
   (type === VISITOR_COMMONS &&
-    (gameEndingOf(payload) !== undefined ||
+    (recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
+      gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
       heldToHeat(payload) !== undefined ||
