@@ -125,6 +125,21 @@ function onDoer(act: SettledAct, { holdings }: Held, id: string, asked: Asked): 
   return next !== undefined && held.has(next);
 }
 
+/** Resolve a broken latch by its installed identity, even when forced from the far side. */
+export function forcedEntry(act: SettledAct, latchId: string) {
+  if (!act.perception?.policy.deeds) return;
+  const on = act.policy.fastenings?.find(item => item.id === latchId)?.on;
+  if (!on) return;
+  const targetId = "entityId" in on ? on.entityId : on.spaceId;
+  const {ownerId, ...leave} = ownerIn(act, targetId);
+  if (ownerId === undefined || ownerId === act.personaId) return;
+  return {
+    spaceId: act.spaceId,
+    targetId,
+    deed: recorded(act, {kind:"forced", ownerId, ...leave, ...("entityId" in on && {thingId: targetId})}),
+  };
+}
+
 /** What a use did: broke, forced open or used up another's thing, or struck a person. */
 export function deedOfUse(
   act: SettledAct,
@@ -322,7 +337,7 @@ export function perceiveDeeds(
   }: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "attribution" | "payload">,
   { deeds = [], did }: RecordedActs,
   where: {
-    readonly type?: typeof VISITOR_MOBILITY | typeof VISITOR_COMMONS;
+    readonly type?: "visitor.fastening" | typeof VISITOR_MOBILITY | typeof VISITOR_COMMONS;
     readonly targetId: string;
     readonly spaceId: string;
   },
@@ -342,7 +357,7 @@ export function perceiveDeeds(
         // One act is done in one light.
         clash,
         lit: clash || did?.lit === true || deeds.some(({ lit }) => lit),
-        audible: clash || where.type === undefined,
+        audible: clash || where.type === undefined || where.type === "visitor.fastening",
       },
       policy,
       options,

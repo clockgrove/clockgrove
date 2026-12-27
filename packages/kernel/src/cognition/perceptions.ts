@@ -386,7 +386,7 @@ export interface UseSource {
   /** A recorded clash is memorable by either sense. */
   readonly clash?: boolean;
   /** Defaults to "visitor.use". */
-  readonly type?: "visitor.use" | "visitor.media" | "visitor.mobility" | "visitor.commons";
+  readonly type?: "visitor.fastening" | "visitor.use" | "visitor.media" | "visitor.mobility" | "visitor.commons";
   /** Defaults to "sound". */
   readonly modality?: "sound" | "sight";
 }
