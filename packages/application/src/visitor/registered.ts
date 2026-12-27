@@ -1,4 +1,4 @@
-import {remainingGifts} from "./gifts.js";
+import {remainingGifts,createWorldState} from "@clockgrove/domain";
 import type { WorldState } from "@clockgrove/domain";
 import type { StoredEvent } from "../journal-reader.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -74,9 +74,10 @@ export const recordsFacts = (event: string) => byFacts.has(event);
 /** Folds what an event says of its visitor and the thing they changed: the one writer of those rows. */
 export function recordVisitorFacts(state: WorldState, event: VisitorFactEvent): WorldState {
   const { type } = event;
-  return byFacts.has(type)
-    ? remainingGifts(state,answered(byFacts.get(type)!, (family) => family.facts![type]!(state, event)))
-    : state;
+  if(!byFacts.has(type))return state;
+  const next=answered(byFacts.get(type)!,family=>family.facts![type]!(state,event));
+  const kept=remainingGifts(state,next);
+  return kept===next?next:createWorldState(kept);
 }
 
 /** Folds one recorded visitor event into the state it left. */

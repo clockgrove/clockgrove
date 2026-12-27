@@ -1,9 +1,9 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import { z } from "zod";
+import {validateGifts} from "../gifts.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
-import { type VisitorIdentity, visitorKey } from "../visitor-body.js";
-import type { WorldState } from "../world.js";
+import { type VisitorIdentity } from "../visitor-body.js";
+
 
 declare module "../section.js" {
   interface WorldSections {
@@ -21,15 +21,7 @@ declare module "../world.js" {
     }[];
   }
 }
-const id = z.string().min(1);
-const player = z.strictObject({ principalId:id, personaId:id, worldMembershipId:id });
-const schema = z.array(z.strictObject({ id, from:player, to:player, objectId:id, spaceId:id })).min(1);
-function validate(value:NonNullable<WorldState["gifts"]>) {
-  schema.parse(value);
-  const pairs = new Set(value.map(g=>JSON.stringify([visitorKey(g.from),visitorKey(g.to)])));
-  if(pairs.size!==value.length || new Set(value.map(g=>g.id)).size!==value.length || value.some(g=>g.from.personaId===g.to.personaId)) throw new TypeError("Invalid gift offers");
-}
 export const giftsSection:WorldSection<"gifts"> = {
  id:"gifts",
- state:{gifts:{ends:true,check:state=>validateOwnedPart(state.gifts!,validate)}}
+ state:{gifts:{ends:true,check:state=>validateOwnedPart(state.gifts!,validateGifts)}}
 };

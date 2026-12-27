@@ -1,7 +1,7 @@
 import {
   createWorldState,
   DomainValidationError,
-  parseStallFact,
+  giftFact,parseStallFact,
   parseVisitorElementFact,
   parseWayFact,
   undoneFactOf,
@@ -106,6 +106,11 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     fact?: unknown;
     miss?: unknown;
   };
+  const gift=giftFact(payload.fact);
+  if(gift){
+    const shown={...payload,fact:{kind:"gift",action:gift.action}};
+    return {...event,payload:shown,payloadHash:computePayloadHash(shown)};
+  }
   // The caller need not know a seed container's private id.
   if (recallFactOf(payload.fact)) {
     const shown = { ...payload, fact: { kind: "recalled" } };

@@ -1,4 +1,4 @@
-import { createWorldState, findEntity, visitorKey, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
+import { createWorldState,  visitorKey, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
 import { type MobilityAction, sensesOf, visitorsOf, visitorItem, visitorItemById, visitorDark } from "@clockgrove/kernel";
 import {computePayloadHash} from "../journal-verification.js";
 import {refused,type VisitorAct,type Held} from "./act.js";
@@ -14,10 +14,6 @@ type GiftFact={kind:"gift";action:"offer"|"decline"|"withdraw";gift:Gift};
 
 const identity=({principalId,worldMembershipId,personaId}:VisitorIdentity)=>({principalId,worldMembershipId,personaId});
 const same=(a:VisitorIdentity,b:VisitorIdentity)=>visitorKey(a)===visitorKey(b);
-export function giftFact(value:unknown){
- const fact=value as GiftFact|undefined;
- return fact?.kind==="gift"?fact:undefined;
-}
 function keeping(state:WorldState,gifts:readonly Gift[]){
  if(gifts.length)return createWorldState({...state,gifts});
  const {gifts:_,...rest}=state;
@@ -26,20 +22,6 @@ function keeping(state:WorldState,gifts:readonly Gift[]){
 export function applyGift(state:WorldState,{action,gift}:GiftFact){
  const others=(state.gifts??[]).filter(g=>!same(g.from,gift.from)||!same(g.to,gift.to));
  return keeping(state,action==="offer"?[...others,gift]:others);
-}
-
-// A place can be loaded only in part. Only retire an offer for a row this act actually changed.
-export function remainingGifts(before:WorldState,after:WorldState){
- if(!after.gifts)return after;
- const stays=(who:VisitorIdentity,space:string)=>{
- const body=visitorsOf(after).body(who);
- return body?body.spaceId===space&&!body.steppedOut&&!body.needs?.diedBy:!visitorsOf(before).body(who);
- };
- const gifts=after.gifts.filter(({from,to,spaceId,objectId})=>{
- const thing=findEntity(after.entities,objectId);
- return stays(from,spaceId)&&stays(to,spaceId)&&(thing?thing.heldBy?.kind==="persona"&&thing.heldBy.personaId===from.personaId:!findEntity(before.entities,objectId));
- });
- return gifts.length===after.gifts.length?after:keeping(after,gifts);
 }
 
 export function propose(act:VisitorAct,held:Held,give:Give){
@@ -51,16 +33,17 @@ export function propose(act:VisitorAct,held:Held,give:Give){
  const check=movePossessions(act,held,give);
  // A recipient may free their hands before saying yes.
  if(!check.ok&&check.code!=="too-much")return refusedMovement(check);
- return {from:identity(act),to:identity(to),id:computePayloadHash(act.eventId),objectId,spaceId:act.spaceId};
+ return {evidence:check.evidence,gift:{from:identity(act),to:identity(to),id:computePayloadHash(act.eventId),objectId,spaceId:act.spaceId}};
 }
 
-function tell(act:VisitorAct,gift:Gift,action:GiftFact["action"]){
+function tell(act:VisitorAct,gift:Gift,action:GiftFact["action"],mobility?:ReturnType<typeof movePossessions>["evidence"]){
  const fact:GiftFact={kind:"gift",action,gift};
- return recordFact(act,{ok:true,state:applyGift(act.state,fact),fact},{receipt:{giftId:gift.id,inventory:publicVisitorInventory(act.policy,act.current,act.spaceId,act)}});
+ const answer=recordFact(act,{ok:true,state:applyGift(act.state,fact),fact},{receipt:{giftId:gift.id,inventory:publicVisitorInventory(act.policy,act.current,act.spaceId,act)}});
+ return mobility?{...answer,mobility}:answer;
 }
 export function offerGift(act:VisitorAct,held:Held,give:Give){
- const gift=propose(act,held,give);
- return "outcome" in gift?gift:tell(act,gift,"offer");
+ const proposal=propose(act,held,give);
+ return "outcome" in proposal?proposal:tell(act,proposal.gift,"offer",proposal.evidence);
 }
 
 export function replies({state,act,people,policy,spaceId}:VisitorScene){
@@ -86,6 +69,7 @@ export function answerGift(act:VisitorAct,held:Held,reply:Reply){
  const body=visitors.body(from);
  const roles=act.locked.visitorRoles?.[visitorKey(from)];
  if(act.locked.players&&!act.locked.players.some(p=>same(p,from)))return ended();
+ if(!roles&&act.policy.mobility?.bindings.some(b=>b.scopeType==="role"))return ended();
  if(!body||body.spaceId!==act.spaceId||body.steppedOut||body.needs?.diedBy||(act.locked.visitorRoles&&!roles))return ended();
  const giver={...act,...from,standingRoles:roles??[],senses:sensesOf(visitors,from)};
  const holdings={...held.holdings,presentPersonas:[to.personaId],presentRecipient:{recipientPersonaId:to.personaId,recipientPrincipalId:to.principalId,recipientWorldMembershipId:to.worldMembershipId}};

@@ -88,6 +88,7 @@ import {
   THING_FIELDS,
 } from "./section-list.js";
 import { lifecycleDeath } from "./sections/lifecycle.js";
+import {remainingGifts} from "./gifts.js";
 import { liftsAfter } from "./sections/people.js";
 import { isResidentContact } from "./sections/residentRounds.js";
 import { validateResourcePerception } from "./sections/resources.js";
@@ -899,7 +900,7 @@ function ownChanged(
  * `createWorldState`, so a refusal is the one a whole check gives.
  */
 function nextWorldState(before: WorldState, reduced: WorldState): WorldState {
-  const candidate = bracesAfter(before, reduced);
+  const candidate = remainingGifts(before,bracesAfter(before, reduced));
   if (!validatedOwnedStates.has(before) || !canonicalOwnedStates.has(before))
     return createWorldState(candidate);
   const own = ownChanged(before.entities, candidate.entities);

@@ -253,7 +253,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         const pickup={kind:"pickup" as const,objectId:given.objectId};
         const movement=movePossessions(giving,held,pickup);
         if(!movement.ok)return refusedMovement(movement);
-        return {...movement,next:applyGift(movement.next,{kind:"gift",action:"offer",gift:offered}),payload:{...movement.payload,offered}};
+        return {...movement,next:applyGift(movement.next,{kind:"gift",action:"offer",gift:offered.gift}),payload:{...movement.payload,offered:offered.gift}};
       }
       const movement = movePossessions(giving, giver, given);
       if (!movement.ok) return refusedMovement(movement);
