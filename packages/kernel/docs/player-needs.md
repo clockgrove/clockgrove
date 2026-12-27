@@ -27,6 +27,22 @@ to the journal. Sight in the same lit room reveals signs. Only the declared know
 
 [word-budget]: # (120)
 
+## Timed danger and recovery
+
+Pass the declared dangers to the elapsed fold. Exposure in world milliseconds stops growing at the
+fatal threshold. Moving away or going out of play clears it. For each adjacent pair of placements
+or elapsed states, give only that player the texts from `playerDangerWarnings`, in order. Entry
+includes zero. A single long advance can cross every warning and reduce health to zero, but cannot
+confirm a death.
+
+For a setback supply the resolved wake frame to care and retain it and the rule for replay. Both
+are bound to the warning. Confirmation releases lifts, ends standing orders and removes cover.
+Selected direct possessions stay at the fall. The others travel with their contents. Extinguishing
+affects carried lights on both sides of the split. The same body wakes with full health less the
+cost, keeping other needs and conditions. Without a setback the dead body remains where it fell.
+
+[word-budget]: # (159)
+
 ## Personal readings and relief
 
 The body keeps the latest entry or exit for each line in elapsed vitals. A condition reading

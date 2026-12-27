@@ -20,3 +20,22 @@ A pack may add `shops` to its world behaviour policy. For example, a world that 
   cannot be stock.
 - A seller may list several piles. Each pile appears at most once. The list can be empty and has
   the same limit of 64 as the amounts catalog.
+
+## Terms for players
+
+A listing can name a placed money pile as its `tillId` for player purchases. The resident
+can also post up to 64 `playerOffers` under `shops`, the same bound as listings.
+
+```json
+[
+  { "id": "oak", "purpose": "purchase", "name": "Oak log", "actorId": "yard.cooper", "tillId": "yard.till", "receiveId": "yard.logs", "amount": 2 },
+  { "id": "hoops", "purpose": "wages", "name": "Make a hoop", "actorId": "yard.cooper", "tillId": "yard.till", "receiveId": "yard.hoops", "amount": 4 },
+  { "id": "room", "purpose": "rent", "name": "Loft rent", "actorId": "yard.cooper", "tillId": "yard.till", "amount": 3 }
+]
+```
+
+Each offer has a unique id and a public name. A purchase or piecework offer pays the
+player the positive whole `amount` from the till for delivering one unit of the kind
+held by `receiveId`. That pile can start empty. Rent goes from player to till without
+goods. These declarations schedule no transfers. The resident must have needs or a
+conversation mode. Keep the resident, till and any stock or receiving pile in one place.

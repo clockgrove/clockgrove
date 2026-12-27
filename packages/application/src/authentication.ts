@@ -129,7 +129,12 @@ export interface IdentityLinkPort {
   admitGuest?(
     issuer: string,
     subject: string,
-    scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+    scope: {
+      readonly tenantId: string;
+      readonly worldId: string;
+      readonly timelineId: string;
+      readonly activityOnly?: boolean;
+    },
   ): Promise<
     { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
   >;

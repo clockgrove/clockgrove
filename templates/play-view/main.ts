@@ -1,5 +1,13 @@
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { guestAct, mountPlayView, outcomeText, perceptionText, sceneText } from "./index.js";
+import {
+  guestAct,
+  mountPlayView,
+  openPlayView,
+  outcomeText,
+  perceptionText,
+  rememberGuest,
+  sceneText,
+} from "./index.js";
 
 const scene = document.querySelector<HTMLElement>("#scene")!;
 const choices = document.querySelector<HTMLElement>("#choices")!;
@@ -26,7 +34,7 @@ async function retryAct(token: string, retry: string) {
 
 async function play() {
   await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", location.origin)));
-  let view = read(await client.callTool({ name: "play_start", arguments: {} }));
+  let view = await openPlayView(client, read);
   let token = view.token;
   document.querySelector<HTMLElement>("#opening")!.textContent = view.howTo ?? "";
   scene.textContent = sceneText(view);
@@ -40,7 +48,10 @@ async function play() {
     }
     const news = [outcomeText(answer.outcome), perceptionText(answer)].filter(Boolean).join("\n");
     scene.textContent = news;
-    token = answer.token ?? token;
+    if (answer.token) {
+      token = answer.token;
+      rememberGuest(token);
+    }
     view = read(await client.callTool({ name: "play_look", arguments: { token } }));
     scene.textContent = [news, sceneText(view)].filter(Boolean).join("\n");
   }
@@ -48,6 +59,6 @@ async function play() {
 
 play()
   .catch(() => {
-    scene.append("\nThe world could not answer. Please reload to start a new world.");
+    scene.append("\nThe world could not answer. Please reload to try again.");
   })
   .finally(() => client.close());

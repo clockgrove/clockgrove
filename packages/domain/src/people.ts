@@ -8,7 +8,7 @@ import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import { holderKey } from "./ownership.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
-import { type Holder, holderSchema, type VisitorBody } from "./visitor-body.js";
+import { clearExposure, type Holder, holderSchema, type VisitorBody } from "./visitor-body.js";
 import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
 
 /** What the world holds of one person, a visitor or a character alike ([people](../docs/people.md)). */
@@ -424,7 +424,13 @@ function carried(
     const known = crossings.some(
       (one) => one.fromSpaceId === fromSpaceId && one.spaceId === spaceId && one.exit === exit,
     );
-    return { ...body, spaceId, turn, crossings: known ? crossings : [...crossings, way] };
+    return {
+      ...body,
+      spaceId,
+      turn,
+      crossings: known ? crossings : [...crossings, way],
+      ...(body.needs && fromSpaceId !== spaceId && { needs: clearExposure(body.needs) }),
+    };
   });
   return {
     ...bearers.reduce((next, person) => leavingWay(next, person, fromSpaceId), state),

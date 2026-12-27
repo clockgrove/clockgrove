@@ -1,5 +1,6 @@
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
+  clearExposure,
   createWorldState,
   DomainValidationError,
   findEntity,
@@ -164,7 +165,7 @@ export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
 }
 
 // Inventory travels with a persona, but only the body still with a garment can wear it.
-function withPlacedBody(state: WorldState, body: VisitorBody) {
+export function withPlacedBody(state: WorldState, body: VisitorBody) {
   function dressed(other: VisitorBody) {
     if (other.personaId !== body.personaId || !other.needs?.worn.length) return other;
     const worn = other.needs.worn.filter((id) => heldAtBody(state, other, id));
@@ -245,9 +246,11 @@ export function placeBody(
     ...(playerName && { playerName }),
     ...(needs && {
       needs: stays
-        ? needs
+        ? body?.spaceId === placeAfter(transition)
+          ? needs
+          : clearExposure(needs)
         : {
-            ...needs,
+            ...clearExposure(needs),
             integratedAt: state.simulationTime,
             worn: [],
           },
@@ -326,7 +329,7 @@ export function stepOutBody(
     { ...released, entities },
     {
       ...rest,
-      ...(rest.needs && { needs: { ...rest.needs, worn: [] } }),
+      ...(rest.needs && { needs: { ...clearExposure(rest.needs), worn: [] } }),
       spaceId: null,
       steppedOut: { ...steppedOut, returnTo: body.spaceId },
     },

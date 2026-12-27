@@ -83,6 +83,7 @@ const BIRTH_TABLES = [
 /** Kept worlds and their rule (#2164): only functions read them, never the runtime itself. */
 const KEPT_WORLD_TABLES = [
   "world_start_rules",
+  "guest_limits",
   "kept_worlds",
   "expired_objects",
   "world_invitations",

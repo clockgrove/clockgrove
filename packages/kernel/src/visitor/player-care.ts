@@ -1,6 +1,6 @@
 // package-export: *
 
-import type { EventId } from "@clockgrove/contracts";
+import type { EventId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   sha256Hex,
   type VisitorIdentity,
@@ -15,6 +15,7 @@ import { visitorBodySenses } from "./body-senses.js";
 import { knownTo } from "./know-how.js";
 import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
+import { recoverPlayer } from "./player-setback.js";
 
 export type PlayerCare = "injure" | "lasting" | "fatal" | "treat";
 
@@ -33,6 +34,7 @@ export function applyPlayerCare(
   action: PlayerCare,
   cause: EventId,
   consent?: PlayerConsent,
+  wakeFrameId?: SpatialFrameId,
 ) {
   const visitors = visitorsOf(state);
   const who = visitors.body(actor);
@@ -75,6 +77,8 @@ export function applyPlayerCare(
     return { ok: false, code: "no-consent" } as const;
   if (action === "fatal") {
     if (needs.health !== 0) return { ok: false, code: "not-fatal" } as const;
+    const { setback } = map.playerNeeds;
+    if (setback && !wakeFrameId) return { ok: false, code: "no-wake-frame" } as const;
     const warning = sha256Hex(
       canonicalBytes({
         world: state.worldId,
@@ -85,6 +89,7 @@ export function applyPlayerCare(
         space: body.spaceId,
         needs,
         action,
+        ...(setback && { setback, wakeFrameId }),
       }),
     );
     if (consent.warning !== warning) return { ok: false, code: "confirm-fatal", warning } as const;
@@ -96,6 +101,12 @@ export function applyPlayerCare(
         .using(body.personaId)
         .filter((other) => other !== body && !other.needs?.diedBy),
     });
+    if (setback && wakeFrameId) {
+      const recovered = recoverPlayer(released, body, setback, wakeFrameId);
+      return recovered
+        ? ({ ok: true, state: recovered } as const)
+        : ({ ok: false, code: "cannot-relocate" } as const);
+    }
     return {
       ok: true,
       state: withBody(released, { ...rest, needs: { ...needs, diedBy: cause } }),

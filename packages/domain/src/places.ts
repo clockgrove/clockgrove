@@ -263,8 +263,15 @@ export function splitIntoPlaces(
     if (parentFrameId !== undefined && frame(frameId) !== frame(parentFrameId))
       fail(`state.spatialFrames[${frameId}].parentFrameId`, "spans two places");
   // A seller, the stock and what its price goes by are read together, in one place.
-  for (const [index, { actorId, stockId, pricing }] of policy.shops?.listings.entries() ?? [])
-    placeNamedBy(`policy.shops.listings[${index}]`, [actorId, stockId, pricing?.inputId]);
+  for (const [index, { actorId, stockId, pricing, tillId }] of policy.shops?.listings.entries() ??
+    [])
+    placeNamedBy(`policy.shops.listings[${index}]`, [actorId, stockId, pricing?.inputId, tillId]);
+  for (const [index, offer] of policy.shops?.playerOffers?.entries() ?? [])
+    placeNamedBy(`policy.shops.playerOffers[${index}]`, [
+      offer.actorId,
+      offer.tillId,
+      offer.purpose === "rent" ? undefined : offer.receiveId,
+    ]);
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
   if (

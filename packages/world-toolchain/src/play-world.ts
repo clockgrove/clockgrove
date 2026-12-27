@@ -11,9 +11,11 @@ import {
   LivePartition,
   type LockedPartitionState,
   type PartitionStateDocument,
+  RefereePrepared,
   sensesOf,
   type TimelineClockPolicy,
   VISITOR_COMMONS,
+  type VisitorOffer,
   visitorsOf,
 } from "../../application/src/index.js";
 import {
@@ -142,12 +144,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     visitorFactsFor: async () => pack.facts,
   };
 
-  async function act(
+  async function submit(
     before: Position,
     player: number,
     type: string,
     payload: object,
     role?: string,
+    warningActHash?: string,
   ) {
     const identity = person(player);
     const sequence = before.sequence + 1;
@@ -191,7 +194,29 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     const live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
+    const visitors = visitorsOf(before.document.state);
+    const here = visitors.body(identity)?.spaceId;
     const runtime: DueWorkPorts = {
+      ...(type === "visitor.referee" && {
+        referee: {
+          alias: "local",
+          words: {
+            alias: "local",
+            around: {
+              people: visitors
+                .all()
+                .filter(isPlaced)
+                .filter((body) => body.spaceId === here && body.personaId !== identity.personaId)
+                .map(({ personaId: id }) => ({ id, name: id })),
+              residents: [],
+              passed: [],
+            },
+          },
+          async dispatch(): Promise<never> {
+            throw new Error("Local menu cannot dispatch");
+          },
+        },
+      }),
       behavior: sources,
       perception: { policyFor: async () => perception },
       visitors: installed,
@@ -224,6 +249,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             coveredHeadSequence: 0n,
             packContentHash: installed.contentHash,
             ...(continuation && { continuation }),
+            ...(warningActHash && { warningActHash }),
             visitorAnchor: anchor,
             visitorListeners: bodies,
             visitorSenses: sensesOf(visitors, identity),
@@ -280,6 +306,15 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     );
     // A queued act can still change the world. Pruning it as refused could hide a win.
     if (result.value.status === "waiting") return { stopped: result.value.status } as const;
+    if (
+      result.value.status === "refused" &&
+      result.value.refusal.code === "confirmation-required"
+    ) {
+      const { refusal } = result.value;
+      if (!warningActHash && "actHash" in refusal && typeof refusal.actHash === "string")
+        return { warning: refusal.actHash, id } as const;
+      return { stopped: "confirmation unavailable" } as const;
+    }
     if (result.value.status !== "committed")
       return {
         refusal:
@@ -293,5 +328,47 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       return { stopped: due.status } as const;
     return { position: { document: live.document, clock, sequence, awards } } as const;
   }
-  return { ok: true, initial, act, policy, behavior: behavior.policy } as const;
+  // A warning records no play. Confirm the same choice once on the same
+  // revision, with the receipt and hash the world just returned.
+  async function act(
+    before: Position,
+    player: number,
+    type: string,
+    payload: object,
+    role?: string,
+  ) {
+    const first = await submit(before, player, type, payload, role);
+    if (first.warning === undefined) return first;
+    const confirmed = await submit(
+      { ...before, sequence: before.sequence + 1 },
+      player,
+      type,
+      { ...payload, confirmCommandId: first.id },
+      role,
+      first.warning,
+    );
+    if (confirmed.warning !== undefined) return { stopped: "confirmation unavailable" } as const;
+    return confirmed;
+  }
+
+  // Stop at the same preparation boundary as the words client. There is no
+  // referee journal or provider here. Keep only this expansion's menus.
+  const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
+  async function menu(position: Position, player: number, role?: string) {
+    const cache = menus.get(position) ?? new Map<number, readonly VisitorOffer[]>();
+    if (cache.has(player)) return cache.get(player);
+    try {
+      await act(position, player, "visitor.referee", { action: "What now?" }, role);
+    } catch (error) {
+      if (!(error instanceof RefereePrepared)) throw error;
+      const offers = error.prepared.request.menu?.acts;
+      if (offers) {
+        cache.set(player, offers);
+        menus.set(position, cache);
+      }
+      return offers;
+    }
+    return undefined;
+  }
+  return { ok: true, initial, act, menu, policy, behavior: behavior.policy } as const;
 }

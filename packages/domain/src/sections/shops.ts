@@ -32,6 +32,7 @@ const listing = z
     stockId: id,
     unitPrice: positive,
     pricing: pricing.optional(),
+    tillId: id.optional(),
   })
   .readonly();
 // The same bound on player and resident listings keeps both lookups small.
@@ -84,11 +85,26 @@ export function parseStallFact(value: unknown): StallFact | undefined {
   return stallFact.safeParse(value).data;
 }
 
+const paymentTerms = {
+  id,
+  name: id,
+  actorId: id,
+  tillId: id,
+  amount: positive,
+};
+const playerOffer = z
+  .discriminatedUnion("purpose", [
+    z.strictObject({ ...paymentTerms, purpose: z.literal("rent") }),
+    z.strictObject({ ...paymentTerms, purpose: z.enum(["purchase", "wages"]), receiveId: id }),
+  ])
+  .readonly();
+
 const shops = z
   .strictObject({
     schemaVersion: z.literal(1),
     money: resourceKindSchema,
     listings: z.array(listing).max(MAX_STALLS).readonly(),
+    playerOffers: z.array(playerOffer).max(MAX_STALLS).readonly().optional(),
   })
   .readonly();
 
@@ -171,6 +187,15 @@ export const shopsSection: WorldSection<"shops"> = {
             "policy.shops.money",
             "expected a declared amount that splits",
           );
+        const offerIds = new Set<string>();
+        for (const [index, offer] of result.data.playerOffers?.entries() ?? []) {
+          if (offerIds.has(offer.id))
+            throw new EnvironmentValidationError(
+              `policy.shops.playerOffers.${index}.id`,
+              "expected a unique player offer",
+            );
+          offerIds.add(offer.id);
+        }
         const stock = new Set<string>();
         const sellers = new Set(result.data.listings.map((entry) => entry.actorId));
         for (const [index, entry] of result.data.listings.entries()) {

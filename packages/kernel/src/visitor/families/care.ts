@@ -1,4 +1,4 @@
-import type { EventId, ObjectId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SpatialFrameId } from "@clockgrove/contracts";
 import { findEntity, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
 import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
@@ -45,7 +45,7 @@ export function decideBodyAction(
   action: BodyAction,
   cause: EventId,
   warning?: string,
-  serving?: Serving,
+  servingOrWakeFrame?: Serving | SpatialFrameId,
 ) {
   const body = visitorsOf(state).body(actor);
   const denied = { ok: false, code: "unreachable" } as const;
@@ -54,6 +54,7 @@ export function decideBodyAction(
   switch (action.kind) {
     case "eat":
     case "drink": {
+      const serving = typeof servingOrWakeFrame === "object" ? servingOrWakeFrame : undefined;
       const thing = findEntity(state.entities, action.objectId);
       const eating = action.kind === "eat";
       const key = eating ? "hunger" : "thirst";
@@ -106,10 +107,19 @@ export function decideBodyAction(
     case "injure":
     case "lasting":
     case "fatal":
-      return applyPlayerCare(state, policy, actor, actor, action.kind, cause, {
-        player: actor,
-        agreed: action.agree,
-        ...(warning && { warning }),
-      });
+      return applyPlayerCare(
+        state,
+        policy,
+        actor,
+        actor,
+        action.kind,
+        cause,
+        {
+          player: actor,
+          agreed: action.agree,
+          ...(warning && { warning }),
+        },
+        typeof servingOrWakeFrame === "string" ? servingOrWakeFrame : undefined,
+      );
   }
 }

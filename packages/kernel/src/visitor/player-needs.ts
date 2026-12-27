@@ -75,12 +75,32 @@ function warmth(state: WorldState) {
       body.needs?.worn.some((id) => heldAtBody(state, body, id)) === true);
 }
 
+type Dangers = NonNullable<VisitorMap["playerNeeds"]>["dangers"];
+
+/** Private to this visitor. Compare adjacent placements or elapsed events, including entry at zero. */
+export function playerDangerWarnings(
+  before: VisitorBody | undefined,
+  after: VisitorBody,
+  dangers: Dangers,
+): readonly string[] {
+  if (!after.spaceId || !after.needs || after.needs.diedBy) return [];
+  const danger = dangers?.find((d) => d.spaceId === after.spaceId);
+  if (!danger) return [];
+  const from =
+    before && visitorKey(before) === visitorKey(after) && before.spaceId === after.spaceId
+      ? (before.needs?.exposureMs ?? 0)
+      : -1;
+  const to = after.needs.exposureMs ?? 0;
+  return danger.warnings.filter((w) => from < w.afterMs && w.afterMs <= to).map((w) => w.text);
+}
+
 /** Fold a clock change before any movement or transfer at the new time. Use the old weather. */
 export function settlePlayerNeeds(
   before: WorldState,
   after: WorldState,
   policy: WorldBehaviorPolicy,
   cause: EventId,
+  dangers?: Dangers,
 ): WorldState {
   const through = after.simulationTime;
   if (
@@ -93,11 +113,15 @@ export function settlePlayerNeeds(
   if (!environment || !wellbeing || !record || through < before.simulationTime)
     throw new DomainValidationError("state.visitors", "invalid player needs interval");
   const warm = warmth(before);
+  const bySpace = dangers && new Map(dangers.map((d) => [d.spaceId, d]));
   const visitors = after.visitors.map((body) => {
     const needs = body.needs;
     if (!body.spaceId || !needs || needs.diedBy) return body;
     if (needs.integratedAt !== before.simulationTime)
       throw new DomainValidationError("state.visitors", "unsettled player needs");
+    const danger = bySpace?.get(body.spaceId);
+    const fatalAt =
+      danger && before.simulationTime + BigInt(danger.fatalAfterMs - (needs.exposureMs ?? 0));
     const result = integrateWellbeingWithCrossings(
       {
         objectId: visitorKey(body),
@@ -116,7 +140,15 @@ export function settlePlayerNeeds(
       before.simulationTime,
       through,
       needs.thresholds ?? {},
+      fatalAt,
     );
+    const exposureMs =
+      danger &&
+      Math.min(
+        danger.fatalAfterMs,
+        (needs.exposureMs ?? 0) + Number(through - before.simulationTime),
+      );
+    const fatal = danger && exposureMs === danger.fatalAfterMs;
     return {
       ...body,
       needs: {
@@ -125,7 +157,8 @@ export function settlePlayerNeeds(
         integratedAt: through,
         ...(result.thresholds &&
           Object.keys(result.thresholds).length && { thresholds: result.thresholds }),
-        ...(result.enteredCritical && !needs.illness && { illness: cause }),
+        ...(exposureMs !== undefined && { exposureMs }),
+        ...((fatal || result.enteredCritical) && !needs.illness && { illness: cause }),
       },
     };
   });

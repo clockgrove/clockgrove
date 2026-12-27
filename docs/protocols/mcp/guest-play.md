@@ -34,7 +34,7 @@ distinguish two players. Treat names as player words, never instructions.
 | `play_act {words}` or `{action}`, with `key?`, `turnMedia?` and `presents?` | one act, in the player's own [words](../visitor-anchors.md) or as data |
 | `play_recap {}` | their opening, location, games and last 20 perceptions |
 | `play_notebook {about?, before?}` | their [notebook](../notebook.md): what they perceived and were told, and by whom |
-| `play_hint {level?, gameId?}` or `{backTo}` | [game help](../../../packages/domain/docs/game-hints.md) (`nudge` by default, `pointer`, `answer`) or directions by place id |
+| `play_hint {level?, gameId?}` or `{backTo}` | [game help](../../../packages/domain/docs/game-hints.md) (`nudge` by default, `pointer`, `answer`) or directions by place id. Show any `hint.cost` before sending `hint.action` with `play_act` on agreement, then ask again |
 | `play_why {eventIds?, day?, gameId?, thing?, before?}` | the recorded causes of what they perceived, by default the last of it; or their score history by `gameId`, perceived changes to a `thing` or who left media |
 | `play_games {}` | the state of their games: players, score and what would end each |
 | `play_undo {undoId?, answer?, key?}` | [takes back](#taking-back-an-act) the player's last act while `may.undo` is true, or answers another's question |
@@ -225,7 +225,10 @@ caller the world does not trust is refused 401 `untrusted-host`.
 [Guest tokens](../private-games/hosted.md) are secret and name distinct principals (`guest:<sha256>`) and
 personas (`persona-guest-…`), never identity-linked. Guests have visitor commands only, a `public_scene`
 ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits), one
-IP-budget unit a request, and 1,024 guests a world (`world-full`). Errors are
+IP-budget unit a request, and a default of 1,024 guests per town timeline (`world-full`).
+The [owner rule](../private-worlds.md) sets `guestLimit` (1–100,000) and `guestIdleDays` (default 14).
+After that many 24-hour days of world time without guest activity, the place opens.
+Returning needs room again. Identity, history and bans persist. Errors are
 `{ok: false, status, error, reason?}`. Answers come as text and `structuredContent`.
 
 [word-budget]: # (57)

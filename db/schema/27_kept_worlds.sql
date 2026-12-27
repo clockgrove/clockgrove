@@ -39,6 +39,13 @@ CREATE TABLE clockgrove_birth.world_start_rules (
 ALTER TABLE clockgrove_birth.world_start_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_birth.world_start_rules FORCE ROW LEVEL SECURITY;
 
+CREATE TABLE clockgrove_birth.guest_limits (
+  tenant_id text PRIMARY KEY REFERENCES clockgrove_birth.world_start_rules ON DELETE CASCADE,
+  guest_limit integer NOT NULL CHECK (guest_limit BETWEEN 1 AND 100000)
+);
+ALTER TABLE clockgrove_birth.guest_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove_birth.guest_limits FORCE ROW LEVEL SECURITY;
+
 -- One row per kept world. `played_at` is the last play known; expiry looks for later acts itself.
 -- `expiring` is only ever true inside the transaction that deletes the world.
 CREATE TABLE clockgrove_birth.kept_worlds (
@@ -87,7 +94,7 @@ CREATE INDEX decision_cognition_reads_decision_idx ON clockgrove.decision_cognit
 CREATE INDEX decision_utility_inputs_decision_idx ON clockgrove.decision_utility_inputs (tenant_id, authority_decision_id);
 
 -- The rule is set by an owner of a town world, never by the owner of a kept one.
-CREATE FUNCTION clockgrove.configure_world_starts(t text, w text, worlds integer, guest_days integer, person_days integer)
+CREATE FUNCTION clockgrove.configure_world_starts(t text, w text, worlds integer, guest_days integer, person_days integer, places integer DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   IF clockgrove.has_runtime_context(t) IS NOT TRUE OR NOT clockgrove.world_is_ready(t, w)
@@ -106,9 +113,11 @@ BEGIN
     VALUES (t, worlds, coalesce(guest_days, 14), coalesce(person_days, 365))
     ON CONFLICT (tenant_id) DO UPDATE SET worlds_per_person = excluded.worlds_per_person,
       guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days;
+  INSERT INTO clockgrove_birth.guest_limits (tenant_id, guest_limit) VALUES (t, coalesce(places, 1024))
+    ON CONFLICT (tenant_id) DO UPDATE SET guest_limit = excluded.guest_limit;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.configure_world_starts(text,text,integer,integer,integer,integer) TO clockgrove_runtime;
 
 -- Admits one start and makes its world and timeline, which the caller's transaction then fills.
 -- The lock makes a person's starts take turns, so two at once cannot both take the last place.
@@ -370,6 +379,7 @@ BEGIN
   d144 AS (DELETE FROM clockgrove_birth.pack_installations WHERE tenant_id = t AND world_id = ANY (doomed)),
   d145 AS (DELETE FROM clockgrove_birth.provisioning_cases WHERE tenant_id = t AND world_id = ANY (doomed)),
   d146 AS (DELETE FROM clockgrove_birth.world_birth_states WHERE tenant_id = t AND world_id = ANY (doomed)),
+  guest_places AS (DELETE FROM clockgrove_management.guest_places WHERE tenant_id = t AND world_id = ANY (doomed)),
   d147 AS (DELETE FROM clockgrove_mcp.credentials WHERE tenant_id = t AND world_id = ANY (doomed)),
   d148 AS (DELETE FROM clockgrove_birth.world_invitations WHERE tenant_id = t AND world_id = ANY (doomed))
   DELETE FROM clockgrove.worlds WHERE tenant_id = t AND world_id = ANY (doomed);
