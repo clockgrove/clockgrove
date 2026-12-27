@@ -50,11 +50,13 @@ it("Identifies recipients, divided gifts and things taken from containers", {
     ]),
   );
 
-  const accepted = (await call("shared_carry", {
-    token: b.token,
-    act: "accept",
-    thingId: pending.gifts[0].id,
-  })).value;
+  const accepted = (
+    await call("shared_carry", {
+      token: b.token,
+      act: "accept",
+      thingId: pending.gifts[0].id,
+    })
+  ).value;
   expect(accepted.outcome.status).toBe("committed");
   expect(accepted.perceived).toContain(
     `${name(b)} accepts a few logs from ${who}. ${who} gives a few logs to ${name(b)}.`,
