@@ -152,8 +152,7 @@ function* handling(
   };
   const view = visitorInView(policy, current, identity, space);
   const things = policy.entities.flatMap((item) => {
-    const seen = view?.get(item.id);
-    if (!seen || (!lit && !seen.held && !item.discoverBy)) return [];
+    if (!view?.has(item.id)) return [];
     const name = visitorItem(policy, { ...identity, senses }, item, lit);
     return name?.id === visitorHandle(policy, item) ? [{ item, id: name.id }] : [];
   });
