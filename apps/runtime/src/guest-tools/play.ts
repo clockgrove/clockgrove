@@ -9,7 +9,7 @@ import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { citations, paperDay } from "./paper.js";
 import { definePlayedAct, playedActs, sharedRun } from "./played-acts.js";
-import {playerWorlds,visibleCompany} from "./private-world.js";
+import { playerWorlds, visibleCompany } from "./private-world.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
 import { PLAY_FILE, SEND_PLAY } from "./send-file.js";
@@ -202,23 +202,29 @@ definePlayTool<
 });
 
 defineSharedTool<Entering>({
-  name:"play_worlds",
-  description:"List this player’s private worlds, most recent first. Show only this player the names, lastVisit and other players they can see (null if unavailable). Pass their choice as worldName to play_join, or use the matching worldId for duplicate names.",
-  properties:{token:text},optional:["token"],programProperties,readOnly:true,
-  run:async(shared,args,context)=>{
-    const token=await tokenOf(args,context);
-    if(!token) throw refuse("Use the player's token or program guest name.");
-    const worlds=[];
-    for(const world of await playerWorlds(shared,token)){
-      const {name,worldId,keeper,lastVisit}=world;
-      const people=await visibleCompany(shared,token,world);
-      worlds.push({name,worldId,keeper,lastVisit,people});
+  name: "play_worlds",
+  description:
+    "List this player’s private worlds, most recent first. Show only this player the names, lastVisit and other players they can see (null if unavailable). Pass their choice as worldName to play_join, or use the matching worldId for duplicate names.",
+  properties: { token: text },
+  optional: ["token"],
+  programProperties,
+  readOnly: true,
+  run: async (shared, args, context) => {
+    const token = await tokenOf(args, context);
+    if (!token) throw refuse("Use the player's token or program guest name.");
+    const worlds = [];
+    for (const world of await playerWorlds(shared, token)) {
+      const { name, worldId, keeper, lastVisit } = world;
+      const people = await visibleCompany(shared, token, world);
+      worlds.push({ name, worldId, keeper, lastVisit, people });
     }
-    return {private:true,worlds};
-  }
+    return { private: true, worlds };
+  },
 });
 
-definePlayTool<Entering & { invitation?: string; worldId?: string; worldName?:string; allowSkip?: boolean }>({
+definePlayTool<
+  Entering & { invitation?: string; worldId?: string; worldName?: string; allowSkip?: boolean }
+>({
   name: "play_join",
   commands: ["visitor.join"],
   description:
@@ -228,20 +234,26 @@ definePlayTool<Entering & { invitation?: string; worldId?: string; worldName?:st
     token: text,
     invitation: text,
     worldId: text,
-    worldName:text,
+    worldName: text,
     allowSkip: { type: "boolean" },
   },
-  optional: ["name", "token", "invitation", "worldId", "worldName","allowSkip"],
+  optional: ["name", "token", "invitation", "worldId", "worldName", "allowSkip"],
   programProperties,
-  run: async (shared, { guest, token, worldName,...way }, context) => {
+  run: async (shared, { guest, token, worldName, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)
       throw refuse("Pass an invitation or a worldId, not both.");
     const resumed = await tokenOf({ guest, token } as Entering, context);
-    if(worldName!==undefined){
-      if(!resumed || way.invitation!==undefined || way.worldId!==undefined) throw refuse("Use worldName with the same guest or token and no other destination.");
-      const choices=(await playerWorlds(shared,resumed)).filter(world=>world.name===worldName.trim().toLowerCase());
-      if(choices.length!==1) throw refuse("Choose one world from play_worlds. For duplicate names use the listed worldId.");
-      way.worldId=String(choices[0]!.worldId);
+    if (worldName !== undefined) {
+      if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
+        throw refuse("Use worldName with the same guest or token and no other destination.");
+      const choices = (await playerWorlds(shared, resumed)).filter(
+        (world) => world.name === worldName.trim().toLowerCase(),
+      );
+      if (choices.length !== 1)
+        throw refuse(
+          "Choose one world from play_worlds. For duplicate names use the listed worldId.",
+        );
+      way.worldId = String(choices[0]!.worldId);
     }
     if (way.invitation === undefined && way.worldId === undefined)
       return join(shared, resumed, way.allowSkip, chosenName(way.name).name);

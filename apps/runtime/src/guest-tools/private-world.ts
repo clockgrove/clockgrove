@@ -26,22 +26,25 @@ async function inWorld({ required }: SharedPlay, token: string, answer: Fields) 
   return String((await required("games", GUEST_PATH, token, { world })).token);
 }
 
-export async function playerWorlds(shared:SharedPlay, token:string) {
-  const identity = await shared.required("games",GUEST_PATH,token);
+export async function playerWorlds(shared: SharedPlay, token: string) {
+  const identity = await shared.required("games", GUEST_PATH, token);
   const town = sharedScope(identity.town ?? identity.scope);
   await shared.charge(token);
-  const answer=await shared.required("runtime","/v1/runtime/private-worlds/list",token,{version:1,...town});
+  const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
+    version: 1,
+    ...town,
+  });
   return list(answer.worlds);
 }
 
 /** Use the ordinary look so that cover, light and the player's senses still apply. */
-export async function visibleCompany(shared:SharedPlay,token:string,world:Fields){
-  const bound=await inWorld(shared,token,{world});
+export async function visibleCompany(shared: SharedPlay, token: string, world: Fields) {
+  const bound = await inWorld(shared, token, { world });
   try {
-    const look=await shared.lookAt(bound,await shared.authorizedScope(bound));
-    return look.people.filter(person=>person.kind==="visitor").map(({name})=>name);
-  }catch(error){
-    if(!(error instanceof SharedRefusal)) throw error;
+    const look = await shared.lookAt(bound, await shared.authorizedScope(bound));
+    return look.people.filter((person) => person.kind === "visitor").map(({ name }) => name);
+  } catch (error) {
+    if (!(error instanceof SharedRefusal)) throw error;
     return null;
   }
 }

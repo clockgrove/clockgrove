@@ -1127,10 +1127,10 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     if (gameId === null && options.definition.policy.sharedGuests !== true) return notShared();
     const { subject, expiresAt } = verified;
-    const bound=gameId===null && guestWorld(verified.claims.world);
+    const bound = gameId === null && guestWorld(verified.claims.world);
     const issued = await store.issuePass(
       { viewer: await viewerId(verified), subject, id: gameId },
-      { credential, expiresAt,...(bound && {destination:JSON.stringify(bound)}) },
+      { credential, expiresAt, ...(bound && { destination: JSON.stringify(bound) }) },
     );
     if (!issued)
       return gameId === null
@@ -1169,10 +1169,10 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     const holder = await store.passHolder(pass);
     if (!holder) return refusedPass();
-    const destination=holder.destination ? guestWorld(JSON.parse(holder.destination)) : undefined;
-    const token = await mintGuest(holder.subject,destination);
-    const verified=await verifier.verifyToken(token);
-    const {issuer,subject}=verified;
+    const destination = holder.destination ? guestWorld(JSON.parse(holder.destination)) : undefined;
+    const token = await mintGuest(holder.subject, destination);
+    const verified = await verifier.verifyToken(token);
+    const { issuer, subject } = verified;
     const answered = await store.usePass(pass, endOld, (saved) => {
       const done = callRecord(call, "carried-on");
       if (!saved)

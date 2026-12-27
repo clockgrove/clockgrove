@@ -26,17 +26,21 @@ import {
   PostgreSqlWorldOwnerReader,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
 
 // Three spoken words from the stable world identity. Names are labels, never credentials.
-function namedWorld(worldId:string) {
- const digest=sha256Hex(canonicalBytes(worldId));
- const name=[0,4,8].map(offset=>wordlist[Number.parseInt(digest.slice(offset,offset+4),16)%wordlist.length]).join(" ");
- return {worldId,name};
+function namedWorld(worldId: string) {
+  const digest = sha256Hex(canonicalBytes(worldId));
+  const name = [0, 4, 8]
+    .map(
+      (offset) => wordlist[Number.parseInt(digest.slice(offset, offset + 4), 16) % wordlist.length],
+    )
+    .join(" ");
+  return { worldId, name };
 }
 
 export const PRIVATE_WORLD_ROUTES = {
@@ -62,7 +66,19 @@ type ChangeAnswer =
   | { status: "waiting" | "agreed" | "given-up" | "refused" };
 
 export interface PrivateWorldsPort {
- list(town:RuntimeScope,context:TrustedExecutionContext):Promise<readonly {worldId:string;name:string;timelineId:string;spaceId:string;keeper:boolean;lastVisit:string}[]>;
+  list(
+    town: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<
+    readonly {
+      worldId: string;
+      name: string;
+      timelineId: string;
+      spaceId: string;
+      keeper: boolean;
+      lastVisit: string;
+    }[]
+  >;
   /** Starts the caller's own world from the town's pack; the same `key` again answers the same world. */
   start(
     town: RuntimeScope,
@@ -142,13 +158,31 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
-    list: (town,context)=>withClient(client=>withClientTransaction(client,{authorization:worldAuthorization(context)},async()=>{
-      const {rows}=await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)",[town.tenantId,town.worldId]);
-      return rows.map(row=>{
-        const {world_id,timeline_id,space_id,keeper,last_visit}=row as {world_id:string;timeline_id:string;space_id:string;keeper:boolean;last_visit:string|Date};
-        return {...namedWorld(world_id),timelineId:timeline_id,spaceId:space_id,keeper,lastVisit:new Date(last_visit).toISOString()};
-      });
-    })),
+    list: (town, context) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          const { rows } = await client.query("SELECT * FROM clockgrove.player_worlds($1,$2)", [
+            town.tenantId,
+            town.worldId,
+          ]);
+          return rows.map((row) => {
+            const { world_id, timeline_id, space_id, keeper, last_visit } = row as {
+              world_id: string;
+              timeline_id: string;
+              space_id: string;
+              keeper: boolean;
+              last_visit: string | Date;
+            };
+            return {
+              ...namedWorld(world_id),
+              timelineId: timeline_id,
+              spaceId: space_id,
+              keeper,
+              lastVisit: new Date(last_visit).toISOString(),
+            };
+          });
+        }),
+      ),
     remove: (scope, context, personId) =>
       withClient((client) =>
         new PostgreSqlCommandOwner(client).removePlayer(scope, context, personId),
@@ -305,7 +339,7 @@ export async function privateWorldAnswer(
     as: entered.as,
     entry: entered.entry,
   });
-  if(action==="list")return answer(200,{worlds:await port.list(scope,context)});
+  if (action === "list") return answer(200, { worlds: await port.list(scope, context) });
   if (action === "remove") {
     return (await port.remove(scope, context, words(fields.personId, "personId")))
       ? answer(200, { removed: true })
@@ -367,9 +401,17 @@ export async function privateWorldAnswer(
           ? refuse(409, "pack-changed", "The original pack is no longer available here.")
           : refuse(409, "key-used", "That key already started a world, and not one like this.");
       if (!(error instanceof WorldStartRefusedError)) throw error;
-      if(error.code==="WORLD_LIMIT_REACHED" && error.worlds.length){
-        const worlds=error.worlds.map(namedWorld);
-        return answer(409,{error:"world-limit-reached",private:true,worlds,reason:error.message+" "+worlds.map(({name,worldId})=>`${name} (${worldId})`).join(", ")});
+      if (error.code === "WORLD_LIMIT_REACHED" && error.worlds.length) {
+        const worlds = error.worlds.map(namedWorld);
+        return answer(409, {
+          error: "world-limit-reached",
+          private: true,
+          worlds,
+          reason:
+            error.message +
+            " " +
+            worlds.map(({ name, worldId }) => `${name} (${worldId})`).join(", "),
+        });
       }
       return refuse(409, error.code.toLowerCase().replaceAll("_", "-"), error.message);
     }
