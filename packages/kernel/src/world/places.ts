@@ -134,7 +134,7 @@ export function departTo(
   const goer = objectId === undefined ? [] : [objectId];
   const moving = withContents(state.entities, [...goer, ...along]);
   if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
-  const party = new Set(
+  const party = new Set<string>(
     player
       ? [player.body.personaId, ...(player.companions ?? []).map((one) => one.body.personaId)]
       : [],

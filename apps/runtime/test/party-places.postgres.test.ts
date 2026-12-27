@@ -52,7 +52,7 @@ it("returns or admits a party with its load and private instructions", async () 
     const stand = (key: string, by: typeof ada, instruction: object) =>
       act(key, by, { instruction }, "visitor.stand");
     await sql(`INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
- SELECT tenant_id,world_id,timeline_id,'beacon.tower',principal_id,membership_id||'-above',persona_id||'-above',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id IN ('reader','bo','cal')`);
+ SELECT tenant_id,world_id,timeline_id,'beacon.store',principal_id,membership_id||'-above',persona_id||'-above',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id IN ('reader','bo','cal')`);
     for (const by of [ada, bo, cal, dee]) await act(`${by.principalId}-here`, by);
     const follow = { kind: "follow", personaId: bo.personaId };
     await stand("walk", ada, follow);
@@ -105,7 +105,7 @@ it("returns or admits a party with its load and private instructions", async () 
       const [out] = await messages("try-up");
       const revoke = (value: string) =>
         sql(
-          `UPDATE clockgrove.world_memberships SET revoked_at=${value} WHERE space_id='beacon.tower' AND principal_id='bo'`,
+          `UPDATE clockgrove.world_memberships SET revoked_at=${value} WHERE space_id='beacon.store' AND principal_id='bo'`,
         );
       await revoke("now()");
       await answer(out!.scope, out!.message);
