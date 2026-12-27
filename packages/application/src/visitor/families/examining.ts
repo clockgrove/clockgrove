@@ -119,7 +119,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
             },
           },
         ),
-        hint: "to examine this place, a person or a thing, or read it",
+        hint: "to inspect or read something nearby",
         everywhere: true,
       },
     ];
