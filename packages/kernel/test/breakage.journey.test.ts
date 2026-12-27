@@ -544,7 +544,7 @@ it("keeps a personal claim tendable and side title effective on broken pieces", 
   }
 });
 
-const title = { owner, by: "claim", since: 0n } as const;
+const title = { owner, by: "claim", since: 0n as WorldState["simulationTime"] } as const;
 const players = ["ann", "bo"].map((id) => ({
   principalId: id,
   worldMembershipId: id,

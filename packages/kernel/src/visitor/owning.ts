@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type EffectiveOwner,
+  guestLabel,
   type Holder,
   type OwnershipPolicy,
   ownerOf,
@@ -103,7 +104,7 @@ export function ownerInWords(
           !v.steppedOut &&
           !screenedByCover(state, taker.spaceId, v.coverId),
       );
-      if (body?.playerName) return body.playerName;
+      if (body) return body.playerName ?? guestLabel(body.personaId) ?? "another player";
     }
     return "another player";
   }

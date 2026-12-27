@@ -773,14 +773,17 @@ function additionalLosses(
   after: MobilityState,
   cause: EventId,
 ): string[] {
-  const absent = new Set(
-    before.state.structure
-      ?.filter(({ id }) => {
-        const fuel = before.state.elements?.things[id];
-        return fuel?.heat === "burning" && !fuel.ash;
+  const { elements, structure } = before.state;
+  if (!elements || !structure?.length) return [];
+  const burning = new Set(
+    elements.fuels
+      .filter(({ id, sealed, unburnable }) => {
+        const fuel = elements.things[id];
+        return fuel?.heat === "burning" && !fuel.ash && !unburnable && !sealed.includes("heat");
       })
       .map(({ id }) => id),
   );
+  const absent = new Set(structure.map((part) => part.id).filter((id) => burning.has(id)));
   const first = absent.values().next().value;
   const root = first && findEntity(before.state.entities, first);
   if (!root) return [];
