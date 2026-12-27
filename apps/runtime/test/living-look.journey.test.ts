@@ -97,6 +97,7 @@ async function around({
     sight,
     visitor,
     resources,
+    person: (await import("../src/world-commands.js")).publicVisitor,
     authorization: { principalId: "owner" },
   } as unknown as SightedRead;
   const scene = livingLook(read.state, read.sight);

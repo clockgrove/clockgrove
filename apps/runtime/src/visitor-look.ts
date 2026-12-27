@@ -14,8 +14,23 @@ import {
 } from "@clockgrove/kernel";
 import type { Sight } from "./visitor-looks/family.js";
 
+type Base = ReturnType<typeof lookAsVisitor>;
+type Room = Extract<Base, { ok: true }>;
+type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
+export type LivingScene = {
+  ok: true;
+  view: Omit<Room, "entities"> & { entities: Thing[] };
+  light: "dark" | "lantern" | "daylight";
+  carried: Thing[];
+  residents: ReadonlySet<string>;
+  shown: ReadonlyMap<string, Thing>;
+};
+
 /** Public placements and lights for both the visitor and the media desk. */
-export function livingLook(state: WorldState, { policy, anchor, possessions, observer }: Sight) {
+export function livingLook(
+  state: WorldState,
+  { policy, anchor, possessions, observer }: Sight,
+): LivingScene | Exclude<Base, { ok: true }> {
   const base = lookAsVisitor(policy, anchor, state, possessions, observer);
   if (!base.ok) return base;
   const dark = visitorDark(policy, base.spaceId, state, observer.senses);
@@ -25,10 +40,6 @@ export function livingLook(state: WorldState, { policy, anchor, possessions, obs
   const visible = light !== "dark";
   const burning = new Set<string>(observer.senses.burning);
   const inView = visitorInView(policy, { state, possessions }, observer, base.spaceId)!;
-  type Thing = (typeof base.entities)[number] & {
-    lit?: boolean;
-    container?: { id: string; name: string };
-  };
   const loose = new Map(base.entities.map((item) => [item.id, item]));
   const residents = new Set<string>();
   const shown = new Map<string, Thing>();
