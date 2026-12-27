@@ -20,6 +20,7 @@ export function canMergePlayState(state: Partial<WorldState>, reasons: Set<strin
     "spatialRegions",
     "entities",
     "visitors",
+    "gifts",
     "games",
   ]);
   for (const region of state.spatialRegions ?? [])

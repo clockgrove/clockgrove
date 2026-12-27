@@ -30,6 +30,12 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 Replay to an earlier sequence gives the visitors of that moment. It checks payload hashes and
 continuity without consulting today's exit map.
 
+A declared resident remembers a witnessed arrival or departure in the room where
+they perceived it. Sight gives the visitor's public name or guest label at that
+moment, hearing alone gives only footsteps. A departure uses the exit taken.
+An arrival uses the paired local way when known, recorded with the transition
+so later changes to the map or the visitor's presence cannot change the memory.
+
 ## Elapsed needs
 
 A [player needs declaration](../../packages/world-pack-sdk/docs/player-needs.md) marks the join
@@ -347,6 +353,14 @@ the visitor policy for `visitor.mobility`. Its payload has `schemaVersion: 1` an
 an `action` with `kind` and `objectId`. Use `pickup` or `drop`, add `containerId`
 for `placeInContainer` or `removeFromContainer`, or add a `recipient` for `give`
 (`kind: persona` with `personaId` or `kind: character` with `objectId`).
+A gift to a visitor opens an offer. The giver keeps the thing. The two visitors'
+looks list `gifts` with an opaque `id`, `incoming`, the other person's `personId` and
+`personName`, and the thing's `name` when known. Send `visitor.mobility` with action
+`{kind, giftId}` using that id. The recipient can `accept-gift` or `decline-gift`
+and the giver can `withdraw-gift`. Replacement, departure or loss of the thing
+ends the offer. Acceptance rechecks the giver's permissions and the recipient's
+load. A character still answers immediately.
+
 Only `visitor.move` can initiate a crossing. It checks all carried objects
 before appending the anchor change and physical effects together.
 Supply `expected.partitionRevision` for every `visitor.mobility` and for

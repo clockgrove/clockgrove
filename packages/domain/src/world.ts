@@ -71,6 +71,7 @@ import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
 import { bracesAfter } from "./fastenings.js";
 import { footprintsAfter } from "./footprints.js";
+import { remainingGifts } from "./gifts.js";
 import { type HarmChange, replayHarm } from "./harm.js";
 import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
@@ -902,7 +903,7 @@ function ownChanged(
  * `createWorldState`, so a refusal is the one a whole check gives.
  */
 function nextWorldState(before: WorldState, reduced: WorldState): WorldState {
-  const candidate = bracesAfter(before, reduced);
+  const candidate = remainingGifts(before, bracesAfter(before, reduced));
   if (!validatedOwnedStates.has(before) || !canonicalOwnedStates.has(before))
     return createWorldState(candidate);
   const own = ownChanged(before.entities, candidate.entities);

@@ -4,6 +4,8 @@ import {
   decideReading,
   decideTeaching,
   hasLessons,
+  hasReadingLessons,
+  isSightless,
   knownTo,
   personName,
   resolveVisitorTarget,
@@ -56,6 +58,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
     const self = personaHolder(act.personaId);
     const teacher = { person: self, spaceId: act.spaceId, canShow: () => lit };
     const lit = !visitorDark(policy, act.spaceId, state, act.senses);
+    const reading = lit && !isSightless(policy) && hasReadingLessons(policy);
     return [
       ...knownTo(policy, state, self).flatMap(({ id: knowHow, name }) =>
         othersIn(scene).flatMap((other) =>
@@ -71,8 +74,8 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
             : [],
         ),
       ),
-      ...things.flatMap(({ id, name, objectId }) =>
-        lit && decideReading(policy, state, self, objectId).ok
+      ...things.flatMap(({ id, name }) =>
+        reading
           ? [
               offer({ kind: "read", objectId: id }, `read ${name}`, VISITOR_COMMONS, {
                 action: { kind: "read", objectId: id },

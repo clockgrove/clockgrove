@@ -28,6 +28,7 @@ with `state-condition` and the authored sentence.
 
 Record the returned facts and successful crossings with their persona. Fold them with
 `replayVisitorSense` from `emptyVisitorSenses`. Keep these canonical facts private.
+An undiscovered container hides its contents at every depth, even when open.
 Use `resolveVisitorTarget` for public names and handles before mobility or use decisions.
 Pass the same senses to those decisions. Protected handles use the entity's position
 in the installed policy. While lit, members of a `group` show as one entity with the

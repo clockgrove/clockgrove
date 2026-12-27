@@ -97,8 +97,10 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
 
 /** A player's coming in without how they were when they left the world from another of its places. */
 function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
-  const { from, waterHarm, ...payload } = event.payload as Readonly<Record<string, unknown>>;
-  return from === undefined && waterHarm === undefined
+  const { from, arrivalWay, waterHarm, ...payload } = event.payload as Readonly<
+    Record<string, unknown>
+  >;
+  return from === undefined && arrivalWay === undefined && waterHarm === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }

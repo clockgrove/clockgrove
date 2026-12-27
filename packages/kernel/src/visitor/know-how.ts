@@ -113,6 +113,12 @@ export function hasLessons(policy: PeopleMap) {
   return skillsOf(policy).length > 0;
 }
 
+export function hasReadingLessons(policy: PeopleMap) {
+  return skillsOf(policy).some(
+    ({ readIn, writingIn }) => readIn?.length || writingIn !== undefined,
+  );
+}
+
 /** What someone knows, by name, in the pack's order. */
 export function knownTo(policy: PeopleMap, state: People, person: Holder) {
   const known = knowledge(policy, state, person);

@@ -85,7 +85,8 @@ export async function* sceneHistory(
   authorization: RuntimeAuthorizationContext,
   scope: WorldPartitionScope & { readonly spaceId: SpaceId },
   pack: string | undefined,
-  after: bigint,
+  /** The origin is birth or the preview fork, independent of when the reader joined. */
+  startAfter: bigint | "origin",
   head: bigint,
   request: SceneFeedRequest & {
     readonly firstEventIsVisitor?: boolean;
@@ -96,6 +97,7 @@ export async function* sceneHistory(
   },
   onComplete?: (state: WorldState) => void,
 ) {
+  const after = startAfter === "origin" ? 0n : startAfter;
   const source = new PostgreSqlJournalRangeSource(client, authorization);
   const cached = request.start;
   let state: WorldState;
@@ -140,7 +142,7 @@ export async function* sceneHistory(
       if (
         !fork ||
         (fork.coveredPartitionSequence < since && !unbounded) ||
-        fork.coveredPartitionSequence > after
+        (startAfter !== "origin" && fork.coveredPartitionSequence > after)
       ) {
         yield null;
         return;
@@ -265,7 +267,8 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === CLOCK_POLICY_CHANGED &&
     [SET_PLACE_SPEED, VISITOR_WAIT].includes((payload as { reason: string }).reason)) ||
   (type === VISITOR_COMMONS &&
-    (recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
+    ((payload as { fact?: { kind?: string } }).fact?.kind === "gift" ||
+      recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
