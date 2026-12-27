@@ -43,9 +43,9 @@ export async function takeBack(
   { closures = [], ...before }: Pick<Undone, "revision" | "clock" | "places" | "closures">,
   memberRoom?: string,
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
-  const closedElsewhere = async (beforeUndo: boolean) =>
-    before.places.length > 0 ? await subjectsClosedElsewhere(client, scope, beforeUndo) : [];
-  const closed = [...closures, ...(await closedElsewhere(true))];
+  const closedElsewhere = async () =>
+    before.places.length > 0 ? await subjectsClosedElsewhere(client, scope) : [];
+  const closed = [...closures, ...(await closedElsewhere()).flatMap(({ effective }) => effective)];
   const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
     JSON.stringify({ ...action, memberRoom }),
     clockRunsOnItsOwn(before.clock),
@@ -91,9 +91,17 @@ export async function takeBack(
     reached = BigInt(text(row, "reached"));
     line = BigInt(text(row, "line"));
   }
-  // One that the world went back to with its character, in another place or on the way, is there already.
-  const there = new Set((await closedElsewhere(false)).map(({ id }) => id));
-  const lost = closed.filter(({ id }) => !there.has(id));
+  // Delivery reads only the latest undo. Carry forward the restored departure's earlier
+  // closures even if the discarded arrival reopened them. A newer closing takes precedence.
+  const restored = await closedElsewhere();
+  const there = new Set(restored.flatMap(({ original }) => original.map(({ id }) => id)));
+  const key = ({ actorId, subjectId }: StancesState["closed"][number]) =>
+    JSON.stringify([actorId, subjectId]);
+  const current = new Set(closed.map(key));
+  const carried = restored.flatMap(({ effective }) =>
+    effective.filter((one) => !there.has(one.id) && !current.has(key(one))),
+  );
+  const lost = [...closed.filter(({ id }) => !there.has(id)), ...carried];
   const taken = {
     acts,
     players,
@@ -116,8 +124,7 @@ export async function takeBack(
 async function subjectsClosedElsewhere(
   client: PostgreSqlClient,
   { tenantId, worldId, timelineId, partitionId }: Parameters<typeof takeBack>[1],
-  beforeUndo: boolean,
-): Promise<StancesState["closed"]> {
+) {
   const { rows } = await client.query(
     `SELECT jsonb_path_query(state.document,
          'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances")[1]') AS node, false AS travelling, NULL::jsonb AS undo
@@ -125,7 +132,7 @@ async function subjectsClosedElsewhere(
       WHERE (state.tenant_id, state.timeline_id) = ($1, $2) AND state.partition_id <> $3
      UNION ALL
      SELECT jsonb_path_query(event.payload -> 'kernelEvent',
-         'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1]'), true, ${beforeUndo ? KEPT_ON_WAY : "NULL::jsonb"}
+         'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1]'), true, ${KEPT_ON_WAY}
        FROM clockgrove.event_dispatches AS message
        JOIN clockgrove.events AS told USING (tenant_id, event_id)
        JOIN clockgrove.events AS sent ON (sent.tenant_id, sent.command_id) = (told.tenant_id, told.command_id)
@@ -139,11 +146,18 @@ async function subjectsClosedElsewhere(
                AND answer.event_type IN ('place.arrived', 'place.refused', 'place.returned'))`,
     [tenantId, timelineId, partitionId, worldId],
   );
-  return (rows as { node: CanonicalNode; travelling: boolean; undo: unknown }[]).flatMap(
+  return (rows as { node: CanonicalNode; travelling: boolean; undo: unknown }[]).map(
     ({ node, travelling, undo }) => {
       const value = decodeCanonicalNode(node);
-      if (!travelling) return (value as StancesState).closed;
-      return cargoAfterUndo(value as PlaceCargo, undo).stances?.closed ?? [];
+      if (!travelling) {
+        const original = (value as StancesState).closed;
+        return { original, effective: original };
+      }
+      const cargo = value as PlaceCargo;
+      return {
+        original: cargo.stances?.closed ?? [],
+        effective: cargoAfterUndo(cargo, undo).stances?.closed ?? [],
+      };
     },
   );
 }
