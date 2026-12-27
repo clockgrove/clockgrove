@@ -9,6 +9,7 @@ point. It reads and changes nothing. Refusals: `not-playing`, `no-hint`.
 
 For directions, send `{backTo}` instead, with the id of a place the visitor has been.
 No game is needed. The reply is `{hint: {backTo, exits, text}}`. Follow the exit names
-in order. The fewest exits on the visitor's map win, in pack order for ties, skipping
-passages held shut. At the destination the list is empty. An unknown or unreachable
+in order. The fewest exits through visited places win, in pack order for ties, skipping
+passages held shut. In darkness only lit or remembered passages count.
+At the destination the list is empty. An unknown or unreachable
 destination gives the same `no-route` refusal. Asking takes no time and moves nobody.

@@ -24,7 +24,7 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
           return {
             ...room,
             dark: true,
-            exits: room.exits.map((exit) => exit.name === "up" ? { ...exit, lit: true } : exit),
+            exits: room.exits.map((exit) => (exit.name === "up" ? { ...exit, lit: true } : exit)),
           };
         if (room.id === "beacon.tower")
           return { ...room, exits: [...room.exits, { name: "slide", to: "beacon.hall" }] };
@@ -46,7 +46,7 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
   await go("east", other);
   await go("north");
   // In darkness the reverse of the passage just taken is remembered.
-  expect((await ask("beacon.hall")).hint.exits).toEqual(["south"]);
+  expect((await ask("beacon.hall")).hint).toMatchObject({ exits: ["south"] });
   await go("up");
   // The first exit leads down and then south. The slide takes just one move.
   expect((await ask("beacon.hall")).hint).toEqual({
