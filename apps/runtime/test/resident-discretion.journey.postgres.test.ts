@@ -28,7 +28,7 @@ async function configure({ manifest, resources }: FixtureSource) {
   manifest.policies.push({ id: "beacon.deeds", path: deeds, version: 1 });
   for (const [file, value] of [
     [path, behavior],
-    [deeds, { type: "clockgrove.deed-policy", schemaVersion: 1, encounters: ["warn"] }],
+    [deeds, { type: "clockgrove.deed-policy", schemaVersion: 1, encounters: ["warn", "forgive"] }],
   ] as const) {
     const bytes = encodeResource(value);
     resources[file] = bytes;
@@ -87,13 +87,26 @@ it.each([true, false])(
               refusal: { code: "declined", reason: "They will not agree to keep quiet about you." },
             },
       );
-      if (!first) expect(after.events).toEqual([]);
-      else
-        await expectHistoryReplayInert({
-          sql,
-          scope: { ...target, ...route },
-          withSqlClient: (read) => withClient(fixture.environment, read),
-        });
+      if (!first) {
+        expect(after.events).toEqual([]);
+        const returned = await submit(
+          "return",
+          {
+            kind: "give",
+            objectId,
+            recipient: { kind: "character", objectId: characterId },
+          },
+          1n,
+        );
+        expect(returned.value).toMatchObject({ status: "committed" });
+        expect((await ask("forgiven", 2n)).value).toMatchObject(yes);
+      }
+
+      await expectHistoryReplayInert({
+        sql,
+        scope: { ...target, ...route },
+        withSqlClient: (read) => withClient(fixture.environment, read),
+      });
     });
   },
 );

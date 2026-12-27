@@ -189,8 +189,9 @@ persona. Use `visitor.ask` with `characterId` and `action: {kind: "quiet"}`, or
 `shared_ask` with `act: "quiet"`. The resident must learn and use relationships
 in a world with tell or warn enabled.
 
-The resident agrees on a welcome and declines otherwise. The answer reveals no
+The decision uses the most recent deeds attributed to that persona, up to the
+ordinary learned decision limit per resident. The resident agrees on a welcome and declines otherwise. The answer reveals no
 evidence. A `visitor.quiet` fact records agreement for the attributed persona
 on the resident. An agreement stands even if regard later changes.
 
-[word-budget]: # (85)
+[word-budget]: # (108)

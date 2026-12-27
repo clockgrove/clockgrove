@@ -245,6 +245,7 @@ export interface LockedPartitionState {
   readonly learned?: StoredLearnedCognition;
   /** Private evidence for an answer about the requesting persona. */
   readonly discretion?: {
+    readonly personaId: string;
     readonly beliefs: readonly BeliefRevisedPayload[];
     readonly relationships: readonly RelationshipRevisedPayload[];
   };

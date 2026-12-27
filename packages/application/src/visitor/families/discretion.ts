@@ -34,7 +34,7 @@ function askDiscretion(act: VisitorAct, holderId: ObjectId, named: string) {
   if (!here.ok) return refused(here);
   const deeds = act.perception?.policy.deeds;
   const evidence = act.locked.discretion;
-  if (!deeds || !evidence || !canAskDiscretion(act, holderId))
+  if (!deeds || evidence?.personaId !== act.personaId || !canAskDiscretion(act, holderId))
     return refused({ code: "policy-denied", reason: "You cannot ask that here." });
   const personId = act.personaId;
   const agreed = here.character.quietFor?.includes(personId);
@@ -109,7 +109,7 @@ export const discretionFamily: VisitorFamily<"discretion"> = {
     return joined({ askedResident: decodeOpaqueId(payload.characterId, "ObjectId") });
   },
   reads({ payload }, { world }) {
-    if (!world.structure) return { named: textsIn(payload) };
+    return world.structure ? undefined : { named: textsIn(payload) };
   },
   offers({ act, things }) {
     if (!act.installed.spaceDefinitions) return [];

@@ -1576,29 +1576,34 @@ async function readDiscretion(
   { actors, personaId }: NonNullable<WorldLearningRead["discretion"]>,
   branch: boolean,
 ) {
+  const edges = branch
+    ? `SELECT DISTINCT ON (actor_id,payload->>'relationshipId') payload,event_id AS revision_event_id
+         FROM cognitive_overlay
+        WHERE actor_id=ANY($4::text[]) AND event_type='RelationshipRevised'
+          AND payload->>'toActorId'=$5
+        ORDER BY actor_id,payload->>'relationshipId',read_sequence DESC`
+    : `SELECT payload,revision_event_id FROM clockgrove.actor_relationships
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
+          AND actor_id=ANY($4::text[]) AND to_actor_id=$5`;
+  // Keep the ordinary decision bound per resident, applied after filtering to the asker.
   const result = await client.query(
     `${branch ? inheritedBeliefs : ""}
- SELECT 'belief' AS kind, belief.payload
- FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
- WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
- belief.actor_id=ANY($4::text[]) AND belief.status IN ('active','weakened','consolidated')
- AND belief.payload->'deed'->'doer'->>'personId'=$5
- ${stillRemembered("belief.revision_event_id")}
- UNION ALL
- SELECT 'edge' AS kind, edge.payload FROM ${
-   branch
-     ? `(
-   SELECT DISTINCT ON (actor_id,payload->>'relationshipId') payload,event_id AS revision_event_id
-   FROM cognitive_overlay WHERE actor_id=ANY($4::text[]) AND event_type='RelationshipRevised'
-     AND payload->>'toActorId'=$5
-   ORDER BY actor_id,payload->>'relationshipId',read_sequence DESC
- ) AS edge WHERE true`
-     : `clockgrove.actor_relationships AS edge
- WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
- AND edge.actor_id=ANY($4::text[]) AND edge.to_actor_id=$5`
- }
- ${stillRemembered("edge.revision_event_id")}`,
-    [key.tenantId, key.worldId, key.timelineId, actors, personaId],
+     SELECT 'belief' AS kind, held.payload FROM unnest($4::text[]) AS actor(actor_id)
+     CROSS JOIN LATERAL (
+       SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
+        WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
+          belief.actor_id=actor.actor_id AND belief.status IN ('active','weakened','consolidated')
+          AND belief.confidence > 0 AND coalesce(belief.payload->>'evidenceStatus','') <> 'contradicted'
+          AND belief.payload->'deed'->'doer'->>'personId'=$5
+          ${stillRemembered("belief.revision_event_id")}
+        ORDER BY (belief.payload->'deed'->>'at')::bigint DESC,
+                 (belief.payload->'deed'->>'atRevision')::numeric DESC NULLS LAST, belief.belief_id
+        LIMIT $6
+     ) AS held
+     UNION ALL
+     SELECT 'edge' AS kind, edge.payload FROM (${edges}) AS edge
+      WHERE true ${stillRemembered("edge.revision_event_id")}`,
+    [key.tenantId, key.worldId, key.timelineId, actors, personaId, LEARNED_READ_LIMIT],
   );
   try {
     const beliefs = [];
@@ -1608,7 +1613,7 @@ async function readDiscretion(
       if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
       else relationships.push(decodeRelationshipRevised(row.payload));
     }
-    return { beliefs, relationships };
+    return { personaId, beliefs, relationships };
   } catch (error) {
     if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;
