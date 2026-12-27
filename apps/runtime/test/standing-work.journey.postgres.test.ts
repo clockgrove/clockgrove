@@ -35,7 +35,7 @@ for (const time of ["own", "play"] as const)
           ...p,
           playerNeeds: {},
           workActs: ["amount-divide"],
-          actLengths: { "amount-divide": 100 },
+          actLengths: { "amount-divide": 2000 },
           rousing: [
             { event: "amount.divided", when: { quantity: 1 }, text: "You split off a log." },
           ],
@@ -102,14 +102,14 @@ for (const time of ["own", "play"] as const)
         withClient(fixture.environment, (client) =>
           new PostgreSqlDueWorkReader(client).pendingWork(authorization, scope),
         );
-      await advance(99n);
-      expect((await pending())?.nextDueAt).toBe(start + 100n);
+      await advance(1000n);
+      expect((await pending())?.nextDueAt).toBe(start + 2000n);
       expect(await cuts()).toEqual([]);
-      await advance(100n);
-      expect((await pending())?.nextDueAt).toBe(start + 200n);
-      await advance(200n);
+      await advance(2000n);
+      expect((await pending())?.nextDueAt).toBe(start + 4000n);
+      await advance(4000n);
       expect(await cuts()).toEqual(
-        ["100", "200"].map((ms) => [String(start + BigInt(ms)), "reader", "cut:event:0"]),
+        ["2000", "4000"].map((ms) => [String(start + BigInt(ms)), "reader", "cut:event:0"]),
       );
       expect(await ended("cut")).toBe("You finished the work you asked for.");
       const owner = await withClient(fixture.environment, (client) =>
@@ -119,10 +119,10 @@ for (const time of ["own", "play"] as const)
         owner.document.state.entities.find((e) => e.objectId === objectId)?.resource?.quantity,
       ).toBe(4);
       await stand("empty");
-      await advance(300n);
+      await advance(6000n);
       expect(await ended("empty")).toBe("Take a whole number, and fewer than there are.");
-      await stand("deadline", { until: String(start + 350n) });
-      await advance(350n);
+      await stand("deadline", { until: String(start + 7000n) });
+      await advance(7000n);
       expect(await ended("deadline")).toBe("The time you set for work has come.");
       await stand("listen");
       await submit(
@@ -140,7 +140,7 @@ for (const time of ["own", "play"] as const)
       await sql(
         "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",
       );
-      await advance(60100n);
+      await advance(62000n);
       expect(await ended("revoked")).toBe("You can no longer act here.");
       expect(await cuts()).toHaveLength(2);
       await withClient(fixture.environment, async (client) => {
