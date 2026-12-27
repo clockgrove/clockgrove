@@ -1,5 +1,11 @@
 import { personaHolder } from "@clockgrove/domain";
-import { decideVisitorWait, MAXIMUM_WAIT_MS, rested, type VisitorWait } from "@clockgrove/kernel";
+import {
+  decideVisitorWait,
+  MAXIMUM_WAIT_MS,
+  rested,
+  type VisitorWait,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
@@ -23,7 +29,7 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
   visitorDenial: "policy-denied",
 });
 
-/** The wait's clock change is its whole record: only players whose word is needed perceive a request. */
+/** Only players whose word is needed perceive a wait request. */
 export const waitingFamily: VisitorFamily<"waiting"> = {
   id: "waiting",
   commands: [VISITOR_WAIT],
@@ -115,10 +121,16 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       act,
       "wait",
     );
-    const relief =
-      ready && typeof wait !== "boolean" && policy.tiredness?.warm?.includes(spaceId)
-        ? rested(policy, state, personaHolder(act.personaId), "warm")
-        : [];
+    // A later vote can release several requests. Only the people actually waiting rest.
+    const warm = policy.tiredness?.warm;
+    const resting = new Set(
+      (ready && warm ? (pending.skip ?? []) : []).flatMap((choice) => {
+        if (choice.until === undefined) return [];
+        const room = visitorsOf(state).body(choice)?.spaceId;
+        return room && warm?.includes(room) ? [choice.personaId] : [];
+      }),
+    );
+    const relief = [...resting].flatMap((id) => rested(policy, state, personaHolder(id), "warm"));
     const lifecycle = causedEvents(act, state, relief);
     return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
       ...(lifecycle.length && { lifecycle, changed: followed(state, lifecycle) }),

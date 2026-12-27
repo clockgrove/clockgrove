@@ -254,6 +254,9 @@ export const visitorKey = (visitor: VisitorIdentity): string =>
 export function validateVisitorBody(body: VisitorBody): void {
   if (
     !visitorBodySchema.safeParse(body).success ||
+    (body.lessons !== undefined &&
+      (new Set(body.lessons.map(({ id }) => id)).size !== body.lessons.length ||
+        body.lessons.some(({ id }) => !body.knowHow?.includes(id)))) ||
     (body.coverId !== undefined && body.spaceId === null) ||
     (body.steppedOut &&
       (body.steppedOut.mode === "out"

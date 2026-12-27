@@ -302,7 +302,7 @@ its first source in the learner’s `look.knowHow`. The act form also keeps
 sources and defaults to `told`. Reading gives `read` and practice gives
 `worked-out`. Starting knowledge has no inferred source.
 
- Optional `knownBy` lists the characters who
+Optional `knownBy` lists the characters who
 know it when a living world begins. [People](../../../domain/docs/people.md) says how it is taught there.
 
 ```json

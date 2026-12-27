@@ -678,9 +678,20 @@ it("clears outstanding work only on warm rest in a declared room", async () => {
   expect(world.body("ada")?.tiredUntil).toBe(until);
   await world.act("ada", "visitor.move", { exit: "north" });
   expect(world.body("ada")?.tiredUntil).toBe(until);
-  expect((await wait()).types).toEqual(["person.worked"]);
+  expect((await wait()).types).toEqual(["ClockPolicyChanged", "person.worked"]);
   expect(world.body("ada")?.tiredUntil).toBe(world.now());
-  expect((await wait()).types).toEqual([]);
+  expect((await wait()).types).toEqual(["ClockPolicyChanged"]);
+  await world.act("ada", "visitor.mobility", {
+    action: { kind: "drop", objectId: "beacon.hammer" },
+  });
+  await world.act("ada", "visitor.mobility", {
+    action: { kind: "pickup", objectId: "beacon.hammer" },
+  });
+  await world.join("bo");
+  const pending = await wait();
+  expect(world.body("ada")?.tiredUntil).toBe(world.now() + 600000n);
+  await world.act("bo", "visitor.wait", { allowSkip: true }, pending.clock);
+  expect(world.body("ada")?.tiredUntil).toBe(world.now());
 });
 
 it("reports the learner's own learning sources without naming teachers or objects", async () => {
@@ -695,7 +706,8 @@ it("reports the learner's own learning sources without naming teachers or object
   const play = KNOW_HOW_PLAYTEST;
   await world.join("ana");
   await world.join("bo");
-  const known = (who: Player) => knownTo(world.policy, world.state(), personaHolder(PLAYERS[who]));
+  const known = (who: Player) =>
+    knownTo(world.policy, world.state(), personaHolder(world.body(who)!.personaId));
   await world.play(play.read);
   await world.play(play.hammer);
   await world.play(play.strike);
