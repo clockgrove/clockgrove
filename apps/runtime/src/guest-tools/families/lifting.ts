@@ -11,6 +11,7 @@ declare module "../family.js" {
       readonly help: unknown;
       readonly state: unknown;
       readonly personId: unknown;
+      readonly personName: unknown;
     }[];
     /** What people here lift together, or ask this visitor to. */
     readonly lifts?: readonly {
@@ -31,11 +32,12 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
         order: 39,
         value: ({ wayHelp }) =>
           Array.isArray(wayHelp)
-            ? list(wayHelp).map(({ exit, help, state, personId }) => ({
+            ? list(wayHelp).map(({ exit, help, state, personId, personName }) => ({
                 exit,
                 help,
                 state,
                 personId,
+                personName,
               }))
             : undefined,
       },

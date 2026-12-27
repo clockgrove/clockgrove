@@ -38,6 +38,8 @@ export type VisitorActFields = {
 };
 
 export interface InstalledVisitorPolicy {
+  /** UTS #39 comparison supplied by the host for first guest admission. */
+  readonly playerNameSkeleton?: (name: string) => string;
   readonly shopQuoteSalt?: string;
   readonly contentHash: string;
   readonly policy: VisitorMap;
