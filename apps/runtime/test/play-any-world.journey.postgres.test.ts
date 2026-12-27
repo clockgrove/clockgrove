@@ -160,6 +160,7 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(elsewhere).toMatchObject({ error: true, value: { error: "not-yours" } });
   const heard = await play("play_look", {}, ben);
   expect(heard.speech).toMatchObject([{ text: "Up we go." }]);
+  expect(sceneText(heard).match(/“Up we go\.”/g)).toEqual(["“Up we go.”"]);
   const { eventIds } = heard.items.at(-1);
   const why = await play("play_why", { eventIds }, ben);
   expect(why.events).toMatchObject([{ eventId: eventIds[0] }]);

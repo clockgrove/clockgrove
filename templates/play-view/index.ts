@@ -1,5 +1,25 @@
 type Action = { kind: string; exit?: string; target?: string };
-type View = {
+type Speech = { speaker: { name: string }; kind: string; text: string };
+type Perceptions = {
+  items?: readonly ({ text: string } | { speech: Speech })[];
+  perceived?: readonly string[];
+  speech?: readonly Speech[];
+};
+
+function quote({ speaker, kind, text }: Speech) {
+  if (kind === "emote") return `${speaker.name} ${text}`;
+  return `${speaker.name} ${kind === "whisper" ? "whispers" : "says"}, “${text}”`;
+}
+
+export function perceptionText({ items, perceived, speech }: Perceptions) {
+  // Ordered items already include the descriptions and dialogue, including private news.
+  const lines = items?.length
+    ? items.map((item) => ("speech" in item ? quote(item.speech) : item.text))
+    : [...(perceived ?? []), ...(speech ?? []).map(quote)];
+  return lines.join("\n");
+}
+
+type View = Perceptions & {
   look: {
     place: { name: string; description: string };
     things: readonly { id: string; name: string }[];
@@ -7,23 +27,18 @@ type View = {
   may: { act: readonly Action[] };
 };
 
-export function sceneText(
-  view: View,
-  outcome?: {
-    status: string;
-    examined?: { text: string };
-    reason?: string;
-    text?: string;
-  },
-) {
+export function outcomeText(outcome?: {
+  status: string;
+  examined?: { text: string };
+  reason?: string;
+  text?: string;
+}) {
+  return outcome?.examined?.text ?? outcome?.reason ?? outcome?.text ?? outcome?.status;
+}
+
+export function sceneText(view: View, outcome?: Parameters<typeof outcomeText>[0]) {
   const { name, description } = view.look.place;
-  return [
-    outcome?.examined?.text ?? outcome?.reason ?? outcome?.text ?? outcome?.status,
-    name,
-    description,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  return [outcomeText(outcome), perceptionText(view), name, description].filter(Boolean).join("\n");
 }
 
 type Button = EventTarget & { type: string; textContent: string | null };

@@ -9,7 +9,9 @@ allow [guest play](../../docs/protocols/mcp/guest-play.md). Each reload calls
 [The page](index.html) loads [the entry point](main.ts), which uses the MCP client
 SDK. It offers exits and things to examine from the current look, plus listening,
 feeling around and waiting when available. A tap sends one typed `play_act`.
-The next choices come from a fresh `play_look`. The token stays in page memory.
+While an action is pending, the only choice retries that same command.
+The page shows news from the act and the following `play_look` together.
+That look supplies the next choices. The token stays in page memory.
 
 A host can import `mountPlayView` from [index.ts](index.ts) and pass a dedicated
 container, a `play_join`, `play_start` or `play_look` response and its act function.
