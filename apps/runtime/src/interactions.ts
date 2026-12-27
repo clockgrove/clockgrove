@@ -17,7 +17,7 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { placeOf, type WorldState } from "@clockgrove/domain";
+import { findEntity, observerCandidates, placeOf, type WorldState } from "@clockgrove/domain";
 import {
   type AudienceReason,
   CANDIDATE_SOURCES,
@@ -215,11 +215,8 @@ export function sayAudience(
   speakerId: string,
   messageId: string,
 ): NonNullable<SayReceipt["audience"]> {
-  const speaker = state.entities.find((entity) => entity.objectId === speakerId);
+  const speaker = findEntity(state.entities, speakerId);
   const spaceId = speaker?.spaceId === scopeSpaceId ? scopeSpaceId : undefined;
-  const inScope = new Set<string>(
-    state.entities.flatMap((entity) => (entity.spaceId === scopeSpaceId ? [entity.objectId] : [])),
-  );
   const place =
     speaker === undefined
       ? undefined
@@ -244,7 +241,13 @@ export function sayAudience(
             targetId: null,
             regionIds: place === undefined ? [] : [place],
           },
-          state,
+          {
+            revision: state.revision,
+            spatialRegions: state.spatialRegions,
+            entities: observerCandidates(state.entities, { room: spaceId }).map((id) =>
+              findEntity(state.entities, id),
+            ),
+          },
           {
             version: 2,
             modalities: [{ modality: "sound", range: SAY_SOUND_RANGE }],
@@ -259,7 +262,6 @@ export function sayAudience(
         resolverVersion: outcome.value.resolverVersion,
         observers: outcome.value.reasons
           .filter(isInclusion)
-          .filter((reason) => inScope.has(reason.observerId))
           .map((reason) => ({
             observerId: reason.observerId,
             reason: reason.code,

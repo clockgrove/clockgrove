@@ -1,0 +1,59 @@
+// test-tier: 2
+// test-seconds: 120
+// test-claim: Place owners commit quiet live and sleeping days through 12,800 residents within the inline budget.
+// test-reason: Building and journaling a town at all three scales needs the nightly runner.
+
+import {seedProjectionHash} from "@clockgrove/application";
+import {expect,it} from "vitest";
+import {applyMigrations,withDisposableDatabase,
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+} from "../../../scripts/database/lib.mjs";
+import {CATCH_UP_BUDGET_MS,PostgreSqlCommandOwner} from "../src/world-commands.js";
+import {placesWorld,room,placeOwners} from "./places-fixture.js";
+import {type DatabaseFixture,provisionTestWorld,truthOf,withClient} from "./world-fixture.js";
+
+const day = 86_400_000n;
+it.each([128,1280,12800])("advances %i residents by place",async size=>{
+  const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
+  const world = await placesWorld({places,residentsPerPlace:size/places});
+  const start = world.birth.state.simulationTime;
+  // Sample between decision rounds, as in the kernel's quiet month.
+  const dueAt=start+3n*day;
+  const schedules=world.birth.schedules.map(item=>{
+    const decision=item as {id:string};
+    return {...decision,dueAt,idempotencyKey:decision.id+":"+dueAt};
+  });
+  expect(schedules).toHaveLength(size);
+  const birth={...world.birth,schedules,expectedSeedProjectionHash:seedProjectionHash({...world.birth,schedules})};
+  await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
+    await applyMigrations(fixture.tools,fixture.environment);
+    const played=await provisionTestWorld(fixture,{...world,birth,genesis:{seed:async()=>({ok:true,birth})}},"principal-places");
+    const sql=truthOf(fixture);
+    await withClient(fixture.environment,async client=>{
+      const {scopeOf}=placeOwners(client,played,sql);
+      const scopes=Array.from({length:places},(_,i)=>scopeOf(room(i)));
+      for(const mode of ["live","sleep"] as const){
+        const owner=new PostgreSqlCommandOwner(client);
+        const chunks:number[]=[];
+        const first= performance.now();
+        for(const offset of mode==="live"?[day/2n,day]:[2n*day]){
+          for(const scope of scopes){
+            const throughMs=start+offset;
+            const before=performance.now();
+            const result=await owner.advanceBy(scope,{throughMs});
+            chunks.push(performance.now()-before);
+            expect(result.complete).toBe(true);
+            expect(result.simulationTime).toBe(throughMs);
+          }
+        }
+        const elapsed=performance.now()-first;
+        const end=start+(mode==="live"?day:2n*day);
+        const events:string[]=JSON.parse(await sql(`SELECT json_agg(event_type ORDER BY event_type) FROM clockgrove.events WHERE simulation_time > ${end-day} AND simulation_time <= ${end}`));
+        console.log({size,places,mode,elapsed,max:Math.max(...chunks),events:events.length,perResident:events.length/size,types:[...new Set(events)]});
+        expect(Math.max(...chunks)).toBeLessThan(CATCH_UP_BUDGET_MS);
+        expect(events.length).toBeLessThanOrEqual(size);
+        expect(await sql("SELECT count(*) FROM clockgrove.partition_state_rows WHERE collection='thing'")).toBe(String(size));
+      }
+    });
+  });
+},180_000);

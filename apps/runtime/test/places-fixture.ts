@@ -66,6 +66,7 @@ export async function placesSource({
   ownership,
   escaped = false,
   stocked = false,
+  residentsPerPlace,
 }: {
   readonly places: number;
   readonly declared?: boolean;
@@ -82,6 +83,8 @@ export async function placesSource({
   readonly escaped?: boolean;
   /** Each room has a larder and a basket too, with food in them. */
   readonly stocked?: boolean;
+  /** A town has only residents, with dry weather for measuring quiet days. */
+  readonly residentsPerPlace?: number;
 }): Promise<PackSource> {
   const { source } = await loadPack(`${WORLDS_ROOT}/fixture`);
   const { manifest, resources } = source;
@@ -145,6 +148,10 @@ export async function placesSource({
     placement: { coordinates: [100n, 100n], space: { id: room(index), version: 1 } },
   });
   const behavior = read("policies/behavior.json") as { policy?: object };
+  if (residentsPerPlace) {
+    const { environment } = behavior.policy as { environment: { weatherSegments: object[] } };
+    environment.weatherSegments = [{ durationMs: 86_400_000n, rainIntensity: 0, temperatureBand: "mild" }];
+  }
   const policies: [string, object][] = [
     ["clock", read("policies/clock.json")],
     ["crisis-referral", read("policies/crisis-referral.json")],
@@ -222,7 +229,10 @@ export async function placesSource({
     archetypes: await all(Object.entries(kinds), ([id, kind]) =>
       write(id, `archetypes/${id}.json`, { ...kind, id }),
     ),
-    actors: (
+    actors: residentsPerPlace ? await all(Array.from({length: places * residentsPerPlace}, (_, i) => i), i => {
+      const id = 'resident-' + String(i).padStart(5, '0');
+      return write(id, 'actors/' + id + '.json', actor(id, i % places, 'places.traveller-kind'));
+    }) : (
       await all(indexes, (index) =>
         Promise.all([
           write(
