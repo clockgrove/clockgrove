@@ -243,11 +243,12 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
-  /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
+  /** Private evidence for an answer about the requesting persona. */
   readonly discretion?: {
     readonly beliefs: readonly BeliefRevisedPayload[];
     readonly relationships: readonly RelationshipRevisedPayload[];
   };
+  /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];
 }

@@ -11,7 +11,8 @@ import {
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { visitorFixture } from "./visitor-fixture.js";
-import type { DatabaseFixture } from "./world-fixture.js";
+import { type DatabaseFixture, withClient } from "./world-fixture.js";
+import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 
 const characterId = "beacon.master";
 const objectId = "beacon.hammer";
@@ -40,7 +41,13 @@ it.each([true, false])(
   "answers from personal regard and keeps an earlier agreement (asked first %s)",
   async (first) => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-      const { submit } = await visitorFixture(fixture, "sight", undefined, true, configure);
+      const { submit, sql, target, route } = await visitorFixture(
+        fixture,
+        "sight",
+        undefined,
+        true,
+        configure,
+      );
       await submit("join");
       const ask = (key: string, revision: bigint, id = characterId) =>
         submit(
@@ -81,6 +88,12 @@ it.each([true, false])(
             },
       );
       if (!first) expect(after.events).toEqual([]);
+      else
+        await expectHistoryReplayInert({
+          sql,
+          scope: { ...target, ...route },
+          withSqlClient: (read) => withClient(fixture.environment, read),
+        });
     });
   },
 );

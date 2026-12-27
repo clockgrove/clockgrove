@@ -20,7 +20,6 @@ import {
 import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
-import { askDiscretion, canAskDiscretion, rememberDiscretion } from "../discretion.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
@@ -41,26 +40,23 @@ import { movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { worked } from "../working.js";
 
-type Request = AskedAct | { readonly kind: "quiet" };
 const VISITOR_ASK = "visitor.ask";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    asking: { readonly asked: { readonly characterId: ObjectId; readonly act: Request } };
+    asking: { readonly asked: { readonly characterId: ObjectId; readonly act: AskedAct } };
   }
 }
 
 const USES = ["strike", "pry", "open", "consume"] as const;
 
-function decodeAsked(value: unknown): Request | undefined {
+function decodeAsked(value: unknown): AskedAct | undefined {
   if (!isRecord(value)) return undefined;
   const { kind, exit, objectId, toolId, targetId, recipient } = value;
   const has = (...fields: string[]) =>
     Object.keys(value).length === fields.length + 1 && fields.every((field) => field in value);
   const thing = (id: unknown) => decodeOpaqueId(id, "ObjectId");
   switch (kind) {
-    case "quiet":
-      return has() ? { kind } : undefined;
     case "go":
       return has("exit") && typeof exit === "string" ? { kind, exit } : undefined;
     case "take":
@@ -177,8 +173,7 @@ function judge(
 export const askingFamily: VisitorFamily<"asking"> = {
   id: "asking",
   commands: [VISITOR_ASK],
-  events: [VISITOR_MOBILITY, VISITOR_USE, "visitor.quiet"],
-  facts: { "visitor.quiet": rememberDiscretion },
+  events: [VISITOR_MOBILITY, VISITOR_USE],
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
@@ -205,18 +200,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     // One who heeds no asking of a kind answers all of it alike, so only what they heed is listed.
     return things.flatMap((character) => {
       const heeds = character.item.manner?.heeds;
-      if (!isCharacter(character.entity)) return [];
-      const quiet = canAskDiscretion(act, character.objectId)
-        ? [
-            offer(
-              { kind: "ask", characterId: character.id, act: "quiet" },
-              `ask ${character.name} to keep quiet about you`,
-              VISITOR_ASK,
-              { characterId: character.id, action: { kind: "quiet" } },
-            ),
-          ]
-        : [];
-      if (!heeds?.length) return quiet;
+      if (!heeds?.length || !isCharacter(character.entity)) return [];
       const ask = (asked: AskedAct, told: object, action: object, says: string): VisitorOffer[] => {
         if (!heeds.includes(asked.kind)) return [];
         const { decided } = judge(act, present, character.objectId, asked, map);
@@ -255,7 +239,6 @@ export const askingFamily: VisitorFamily<"asking"> = {
           }),
       ];
       return [
-        ...quiet,
         ...exits.flatMap(({ name: exit }) =>
           ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
         ),
@@ -328,7 +311,6 @@ export const askingFamily: VisitorFamily<"asking"> = {
       if (!found.ok) return refused(found);
       characterId = found.objectId;
     }
-    if (asked.act.kind === "quiet") return askDiscretion(act, characterId, asked.characterId);
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);

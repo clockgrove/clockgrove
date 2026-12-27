@@ -90,7 +90,7 @@ export async function runWorldCommand(
   // perceived as that one is.
   const {
     family,
-    command: { type, payload },
+    command: { type },
   } = visit?.carried ?? { family: visit?.family, command };
   const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
@@ -232,17 +232,10 @@ export async function runWorldCommand(
       : [];
   const personaId = command.attribution.personaId;
   const discretion =
-    family?.id === "asking" &&
+    family?.id === "discretion" &&
     learners.length &&
     personaId &&
-    perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn") &&
-    payload &&
-    typeof payload === "object" &&
-    "action" in payload &&
-    payload.action &&
-    typeof payload.action === "object" &&
-    "kind" in payload.action &&
-    payload.action.kind === "quiet"
+    perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn")
       ? { actors: learners, personaId }
       : undefined;
   const learning =
