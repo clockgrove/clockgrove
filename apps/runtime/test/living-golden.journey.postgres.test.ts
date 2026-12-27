@@ -11,7 +11,7 @@ it("saves and replays a market win and a travelling friend's win",async({onTestF
  const start=await guestWorlds(onTestFinished);
  const pointer="Take a closer look.";
  const {call,client}=await start("wins",true,undefined,{
- time:"play",
+ time:"play", steadyWeather:true,
  behavior:{trading:{schemaVersion:1},places:[{placeId:"beacon.below",spaces:["beacon.gallery","beacon.hall","beacon.store"]},{placeId:"beacon.above",spaces:["beacon.tower"]}]},
  refereeScript:{[pointer]:{kind:"act",act:{},answers:{first:"no"}}},
  policy:({spaces})=>({
