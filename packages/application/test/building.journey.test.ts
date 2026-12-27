@@ -40,19 +40,29 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
   const enter = () => world.act("ada", "visitor.move", { exit: "north" });
   const move = (kind: string, objectId: string) =>
     world.act("ada", "visitor.mobility", { action: { kind, objectId } });
-  const place = async (objectId: string) => {
+  const place = async (objectId: string, unsupported = false) => {
     expect((await move("pickup", objectId)).refusal).toBeUndefined();
-    const drop = await move("drop", objectId);
+    let drop = await move("drop", objectId);
+    if (unsupported) {
+      expect(drop.refusal).toMatchObject({
+        code: "confirmation-required",
+        reason: "This will bring down Glass.",
+      });
+      drop = await world.act("ada", "visitor.mobility", {
+        action: { kind: "drop", objectId },
+        confirmCommandId: drop.commandId,
+      });
+    }
     expect(drop.refusal).toBeUndefined();
     return drop.events[0]!.eventId;
   };
   expect((await enter()).code).toBe("fastened");
-  const cause = await place(board);
+  const cause = await place(board, true);
   expect(world.thing(board)?.damage?.fallen).toBe(cause);
   expect((await move("pickup", beam)).code).toBe("too-much");
   const ask = (personId: string) =>
     world.act("ada", "visitor.commons", { action: { kind: "lift", personId, objectId: beam } });
-  const raise = async () => {
+  const raise = async (unsupported = false) => {
     for (const [who, id] of [
       ["bo", "visitor-person-2"],
       ["cal", "visitor-person-3"],
@@ -69,11 +79,22 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
     expect(world.state().lifts?.[0]?.up).toBe(false);
     expect((await ask("beacon.master")).types).toContain("lift.raised");
     expect(world.state().lifts?.[0]?.bearers).toHaveLength(4);
-    const down = await world.act("ada", "visitor.commons", { action: { kind: "let-go" } });
+    const action = { kind: "let-go" };
+    let down = await world.act("ada", "visitor.commons", { action });
+    if (unsupported) {
+      expect(down.refusal).toMatchObject({
+        code: "confirmation-required",
+        reason: "This will bring down Chair.",
+      });
+      down = await world.act("ada", "visitor.commons", {
+        action,
+        confirmCommandId: down.commandId,
+      });
+    }
     expect(down.types).toContain("lift.set-down");
     return down.events.find((event) => event.type === "lift.set-down")!.eventId;
   };
-  const unsupported = await raise();
+  const unsupported = await raise(true);
   expect(world.thing(beam)?.damage?.fallen).toBe(unsupported);
   for (const kind of ["take", "drop"]) {
     const done = await world.act("ada", "visitor.ask", {

@@ -72,7 +72,7 @@ export function confirming(
       if (confirmed && this.matches()) return;
       const names = foreseeableFalls(act, notices);
       if (names.length) return warn(`This will bring down ${names.join(", ")}.`);
-      if (!this.matches()) return this.mismatch();
+      return this.matches() ? undefined : this.mismatch();
     },
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),

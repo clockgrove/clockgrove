@@ -72,7 +72,7 @@ function recordUse(
       ? ({ ok: true, state: after, notices: [] } as const)
       : afterSupportChange(act, after);
   if (!result.ok) return refused(result);
-  if (confirm) {
+  if (confirm && facts.use) {
     const warning =
       confirm.falls(result.notices) ??
       confirm.warning(facts.targetId, facts.condition, { use: facts.use });
