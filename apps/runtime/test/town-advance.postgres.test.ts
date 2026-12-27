@@ -29,7 +29,6 @@ it.each([128, 1280, 12800])(
     const dueAt = start + day / 4n;
     const entities = Array.from({ length: size }, (_, i) => ({
       ...original.entities[i % places]!,
-      selectedAction: {kind:"stay" as const},
       objectId: decodeOpaqueId(`places.resident-${String(i).padStart(5, "0")}`, "ObjectId"),
     }));
     const entries = entities.map(({ objectId }) => ({
@@ -117,6 +116,9 @@ it.each([128, 1280, 12800])(
               "\n",
           );
           const perPlace = [
+            ...Array(64).fill("needs.changed"),
+            ...Array(64).fill("wellbeing.integrated"),
+            ...(mode==="live" ? Array(64).fill("routine.selected") : []),
             "environment.phase-changed",
             "environment.phase-changed",
             "weather.transitioned",
@@ -127,7 +129,7 @@ it.each([128, 1280, 12800])(
             Object.fromEntries(scopes.map(({ spaceId }) => [spaceId, perPlace.toSorted()])),
           );
           expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
-          expect(events.length).toBeLessThanOrEqual(size);
+          expect(events.length).toBeLessThanOrEqual(size * (mode==="live"? 3.1:2.1));
           const census = await sql(`SELECT json_object_agg(space_id, residents) FROM (
             SELECT space_id, count(*) AS residents FROM clockgrove.partition_state_rows
             JOIN clockgrove.streams USING (tenant_id, timeline_id, partition_id)
