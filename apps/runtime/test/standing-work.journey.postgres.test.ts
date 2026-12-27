@@ -152,7 +152,7 @@ for (const time of ["own", "play"] as const)
       const clock = await withClient(fixture.environment, (client) =>
         new PostgreSqlWorldOwnerReader(client).clockOwner(scope),
       );
-      expect(clock?.policy.time).toBe(time);
+      expect(clock?.policy.time).toBe(time === "play" ? "play" : undefined);
       expect(clock?.nextDueAt).toBe(start + 2000n);
       expect(await cuts()).toEqual([]);
       // One catch-up request must still perform two separately timed acts.

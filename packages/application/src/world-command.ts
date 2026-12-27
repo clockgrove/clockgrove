@@ -262,7 +262,7 @@ export interface WorldPartitionScope {
 export interface PendingWorldWork {
   readonly revision: bigint;
   readonly simulationTime: bigint;
-  /** The next deadline: the earliest pending schedule's due time, or `null` when nothing is queued. */
+  /** The earliest schedule, process or standing work deadline, or `null` when nothing is queued. */
   readonly nextDueAt: bigint | null;
   /** Never batch past a standing completion. Each repetition sees its own instant. */
   readonly standingDueAt?: bigint;
