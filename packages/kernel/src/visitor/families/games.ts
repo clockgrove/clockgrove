@@ -736,10 +736,11 @@ export function gameHint(
     if (hint)
       return {
         ok: true as const,
+        fallback: game.hintFallback ?? "Take another look around.",
         hint: { gameId: open.gameId, game: game.name, level, text: hint[level] },
       };
   }
-  return no("no-hint", "Nobody here has a hint to give.");
+  return no("no-hint", mine[0]!.game.noHints ?? "Nobody here has a hint to give.");
 }
 
 /** A game's condition as its players read it: that a piece decides it, never which one. */

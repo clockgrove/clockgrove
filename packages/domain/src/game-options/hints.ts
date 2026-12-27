@@ -17,15 +17,23 @@ declare module "../games.js" {
   interface GameDeclaration {
     /** In the order they help. */
     readonly hints?: readonly GameHint[];
+    readonly hintFallback?: string;
+    readonly noHints?: string;
   }
 }
 const CODE = "INVALID_POLICY";
 export const option: GameOption = {
-  keys: ["hints"],
+  keys: ["hints", "hintFallback", "noHints"],
   reader:
     ({ record, fail, told, each }) =>
     ({ raw, at }, { score }) => {
-      if (raw.hints === undefined) return {};
+      const replies = {
+        ...(raw.hintFallback !== undefined && {
+          hintFallback: told(raw.hintFallback, at + ".hintFallback"),
+        }),
+        ...(raw.noHints !== undefined && { noHints: told(raw.noHints, at + ".noHints") }),
+      };
+      if (raw.hints === undefined) return replies;
       const hints = each(raw.hints, `${at}.hints`, MAX_GAME_POINTS, (one, inner): GameHint => {
         const input = record(one, inner, [...GAME_HINT_LEVELS], ["point"]);
         const point = score?.points.find(({ id }) => id === input.point)?.id;
@@ -38,6 +46,6 @@ export const option: GameOption = {
           answer: told(input.answer, `${inner}.answer`),
         };
       });
-      return { hints };
+      return { ...replies, hints };
     },
 };

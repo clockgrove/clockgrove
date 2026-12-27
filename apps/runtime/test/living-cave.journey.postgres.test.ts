@@ -104,7 +104,7 @@ it("wins every recorded cave journey and lets either player move time", async ({
         ]);
       }
       const ada = await play("play_start");
-      expect((await play("play_hint", ada.token)).hint.text).toBe("Listen for the stone.");
+      expect((await play("play_hint", ada.token)).hint.text).toBe("Take another look around.");
       const go = (token: string, exit: string) => act(token, { kind: "go", exit });
       await go(ada.token, "mouth");
       expect((await play("play_recap", ada.token)).look.place.id).toBe("cave.mouth");

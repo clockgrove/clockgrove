@@ -488,6 +488,8 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   player; `"undo": "kept"` keeps it with a player who [takes back](../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
   each level saying more. One with a `point` is passed over once the player has earned it.
+  Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
+  for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.

@@ -16,6 +16,8 @@ import {
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { withGameWritings } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
+import { screenedHint } from "../../living-hints.js";
+import type { WordsModel } from "../../visitor-referee.js";
 import type { LookFamily } from "../family.js";
 import { wayBack } from "../way-back.js";
 
@@ -37,7 +39,8 @@ declare module "../family.js" {
       level: GameHintLevel,
       gameId?: string,
       backTo?: string,
-    ): Promise<ReturnType<typeof gameHint | typeof wayBack>>;
+      model?: () => WordsModel | undefined,
+    ): Promise<Awaited<ReturnType<typeof screenedHint>> | ReturnType<typeof wayBack>>;
   }
 }
 
@@ -121,11 +124,15 @@ export const gamesLookFamily: LookFamily<"games"> = {
     },
   ],
   reads: {
-    async visitorHint(read, level, gameId, backTo) {
+    async visitorHint(read, level, gameId, backTo, model) {
       if (backTo !== undefined) return wayBack(read, backTo);
       const { authorization, installed, state, visitor } = read;
       const player = { ...visitor, principalId: authorization.principalId };
-      return gameHint(installed.policy.games, state.games, player, level, gameId);
+      return screenedHint(
+        read,
+        gameHint(installed.policy.games, state.games, player, level, gameId),
+        model,
+      );
     },
     async visitorGames(read) {
       const { client, authorization, installed, state, visitor, person } = read;
