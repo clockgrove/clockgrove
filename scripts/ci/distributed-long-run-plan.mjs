@@ -13,6 +13,7 @@ const journal = "journal-parity.long-run.test.ts";
 const year = "journal-parity-one-year.long-run.test.ts";
 const clientBranch = "scenario-client-branch.long-run.test.ts";
 const wave8Products = "wave8-products.long-run.test.ts";
+const placeCrossings = "place-crossings.long-run.test.ts";
 const clientBranchScenarios = freeze.scenarios.filter(({ scenario }) => scenario);
 const clientBranchOther = [
   ["fixture", "neutral-conformance"],
@@ -83,6 +84,9 @@ export const parents = {
       wave8Products,
       "resumes the preview and records all four Wave 8 probes without awarding local staging credit",
     ],
+  ],
+  "place-crossings": [
+    [placeCrossings, "loses and doubles nobody in 10,000 crossings with owners killed at random"],
   ],
   portable: [],
 };
