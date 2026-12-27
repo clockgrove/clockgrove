@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 12
-// test-claim: A standing sound reaches only the pilot, in order with speech, live and after
-//   recovery, and Talk recalls the change without the cause.
+// test-claim: A standing sound reaches only the pilot, in order with another sound, live and after
+//   recovery, Talk recalls the change without the cause and undo removes it.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -100,9 +100,9 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       await change("light");
       expect(
         await owner.sql(
-          `SELECT string_agg(event_type || payload::text,',') FROM clockgrove.events WHERE command_id='light'`,
+          `SELECT payload->'observers' FROM clockgrove.events WHERE command_id='light' AND event_type='visitor.hearing'`,
         ),
-      ).toContain("beacon.pilot");
+      ).toBe('["beacon.pilot"]');
       expect(await heard()).toEqual(pair(stop));
       await submit("between", "visitor.sound", { action: { kind: "sing" } });
       await scene("perception-fault", { on: "true" });
@@ -154,6 +154,22 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       await scene("perception-passes");
       const again = () =>
         owner.sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id='again'");
+      expect(await again()).toBe("2");
+      const revision = BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
+      const covered = await owner.submit({
+        ...advanceCommand(owner.world, "cover", 0n, revision),
+        type: "containment.put",
+        payload: { schemaVersion: 1, objectId: "beacon.hammer", containerId: "beacon.chest" },
+      });
+      expect(covered.status, JSON.stringify(covered.body)).toBe(200);
+      await scene("perception-passes");
+      const returned = () =>
+        owner.sql(
+          `SELECT payload->'perceived'->>'standingSound' FROM clockgrove.cognitive_events WHERE command_id='cover' AND actor_id='beacon.pilot' AND payload->>'sourceEventType'='visitor.hearing' AND event_type='PerceptionRecorded'`,
+        );
+      expect(await returned()).toBe(start);
+      await submit("uncover", "visitor.commons", { action: { kind: "undo" } });
+      expect(await returned()).toBe("");
       expect(await again()).toBe("2");
       await submit("back", "visitor.commons", { action: { kind: "undo" } });
       expect(await again()).toBe("0");

@@ -306,7 +306,8 @@ export function runVisit(
   const run = () => {
     const judged = () => family.run(sent, decided);
     const append = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
-    return append.outcome === "committed" && (ended || append.events.some(isResidentHearing))
+    return append.outcome === "committed" &&
+      (ended || (installed.policy.standingSounds?.length && append.events.some(isResidentHearing)))
       ? perceived(append)
       : append;
   };

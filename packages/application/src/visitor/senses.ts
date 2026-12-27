@@ -305,8 +305,7 @@ export function isResidentHearing(event: VisitorFactEvent): boolean {
 
 /** Resident evidence never has a visitor identity or the act that caused it. */
 export function residentHearing(event: VisitorFactEvent): ResidentHearing | undefined {
-  if (event.type !== VISITOR_HEARING || !isRecord(event.payload) || !("observers" in event.payload))
-    return;
+  if (!isResidentHearing(event)) return;
   const { observers, spaceId, remote, standingSound } = privatePayload(event, VISITOR_HEARING);
   if (
     !Array.isArray(observers) ||

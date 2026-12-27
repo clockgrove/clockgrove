@@ -485,25 +485,29 @@ export async function runWorldCommand(
           };
         }
         const undone = undoneElsewhere(journalRequest, places, locked, append, installed?.games);
+        // The public receipt may omit every event. Cognition must still advance over
+        // the entire command, including any private hearings after its visible events.
+        const { partitionId, streamId } = journalRequest.route!;
+        const hearing =
+          installed?.standingSounds?.length &&
+          append.perceptions &&
+          append.events.some(isResidentHearing);
+        const from = locked.coveredHeadSequence;
         return {
           ...append,
-          ...(append.perceptions &&
-            append.events.some(isResidentHearing) && {
+          ...(hearing &&
+            append.perceptions && {
               perceptions: {
                 ...append.perceptions,
                 hearingRange: {
                   ...worldScope,
-                  partitionId: journalRequest.route!.partitionId,
-                  streamId: journalRequest.route!.streamId,
+                  partitionId,
+                  streamId,
                   commandId: command.commandId,
-                  from: locked.coveredHeadSequence,
+                  from,
                   to:
-                    locked.coveredHeadSequence +
-                    BigInt(
-                      append.events.filter(
-                        (e) => e.partitionId === journalRequest.route!.partitionId,
-                      ).length,
-                    ),
+                    from +
+                    BigInt(append.events.filter((e) => e.partitionId === partitionId).length),
                 },
               },
             }),
