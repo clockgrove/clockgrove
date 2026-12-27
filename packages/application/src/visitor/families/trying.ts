@@ -1,6 +1,5 @@
 import { gameFactOf, type TestedAct } from "@clockgrove/domain";
 import {
-  canonicalSerialize,
   decideTry,
   examiningWitnesses,
   perceiveVisitorSpeech,
@@ -20,6 +19,7 @@ import {
 import type { JudgedAct, VisitorFamily } from "../family.js";
 import { holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
+import { notYours, takesFromAnother } from "../skill.js";
 
 /** One ordinary act, sent with the client's claim of how its player's test of skill went. */
 export const VISITOR_TRY = "visitor.try";
@@ -55,44 +55,6 @@ function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefined {
   if (moved?.kind === "placeInContainer")
     return { kind: "put", objectId: moved.objectId, containerId: moved.containerId };
   return undefined;
-}
-
-const notYours = () => ({
-  ...refused({
-    code: "skill-not-yours",
-    reason: "A test of skill cannot take or change what another player holds.",
-  }),
-  visitorDenial: "policy-denied",
-});
-
-/** The judged effect can reach beyond the named target, for example through breakage. */
-function takesFromAnother(act: VisitorAct, { record }: JudgedAct) {
-  const after = record.changed ?? record.movement?.next;
-  if (!after) return false;
-  const protectedIds = new Set<string>();
-  const protect = ({ objectId, holder }: VisitorAct["current"]["possessions"][number]) => {
-    if (holder.kind === "persona" && holder.personaId !== act.personaId) protectedIds.add(objectId);
-  };
-  for (const held of act.current.possessions) protect(held);
-  const children = new Map<string, string[]>();
-  for (const { objectId, heldBy, containment } of act.state.entities) {
-    if (heldBy) protect({ objectId, holder: heldBy });
-    if (containment?.containerId) {
-      const list = children.get(containment.containerId) ?? [];
-      list.push(objectId);
-      children.set(containment.containerId, list);
-    }
-  }
-  if (!protectedIds.size) return false;
-  for (const id of protectedIds)
-    for (const child of children.get(id) ?? []) protectedIds.add(child);
-  const held = (state: typeof after) =>
-    state.entities.filter(
-      (e) =>
-        protectedIds.has(e.objectId) ||
-        (e.containment?.containerId && protectedIds.has(e.containment.containerId)),
-    );
-  return canonicalSerialize(held(act.state)) !== canonicalSerialize(held(after));
 }
 
 /** Intercept the resolved act, so words, aliases and direct commands use the same matching rule. */
@@ -214,17 +176,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
       return refused({ code: "policy-denied", reason: "A preview takes no tests of skill." });
     const decision = decideTry(policy.games, state.games, act, claim, () => {
       const judged = carried.judge();
-      if ("refused" in judged) {
-        // Give the rule without revealing whether an unreachable thing is held or where it is.
-        const value = judged.refused.stableResult;
-        if (
-          isRecord(value) &&
-          isRecord(value.refusal) &&
-          ["target-unreachable", "wrong-placement", "not-held"].includes(String(value.refusal.code))
-        )
-          return { refused: notYours() };
-        return judged;
-      }
+      if ("refused" in judged) return judged;
       if (takesFromAnother(act, judged)) return { refused: notYours() };
       return { done: doneBy(judged) };
     });

@@ -19,6 +19,7 @@ import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
+import { heldSkillTarget } from "../skill.js";
 import { tooTired, worked } from "../working.js";
 
 export const VISITOR_SHOVE = "visitor.shove";
@@ -190,6 +191,12 @@ export const usingFamily: VisitorFamily<"using"> = {
     const found = findOperands(act, objectUse.toolId, objectUse.targetId);
     if (!found.ok) return refused(found);
     const action = { ...objectUse, toolId: found.first, targetId: found.other! };
+    const protectedTarget = heldSkillTarget(act, {
+      kind: "use",
+      use: action.use,
+      targetId: action.targetId,
+    });
+    if (protectedTarget) return protectedTarget;
     const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
     if (!confirm.matches()) return confirm.mismatch();
     const settled = decideVisitorUse(policy, current, act, action, act.eventId);

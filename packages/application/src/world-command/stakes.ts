@@ -5,36 +5,31 @@ import type { WorldCommandAppend } from "./types.js";
  * even a clock change. Whitelist the player's own outcome, never the hypothetical events. */
 export function previewStakes(
   games: readonly GameDeclaration[] | undefined,
-  judge: (result: (typeof TRY_RESULTS)[number]) => WorldCommandAppend,
+  judge: (result: (typeof TRY_RESULTS)[number]) => {
+    settled: WorldCommandAppend;
+    tried: WorldCommandAppend["tried"];
+  },
 ): WorldCommandAppend {
   const results: Record<string, unknown> = {};
   let test: string | undefined;
   let does: string | undefined;
   for (const result of TRY_RESULTS) {
-    const branch = judge(result);
+    const { settled: branch, tried } = judge(result);
     if (branch.outcome !== "committed") return branch;
     const state = branch.after?.state.games;
-    const { skill } = branch.stableResult as {
-      skill: { test: string; happens: boolean; words: string };
-    };
-    const fact = branch.events.find(
-      (event) =>
-        (event.payload as { fact?: { action?: string } } | null)?.fact?.action === "game-try",
-    );
-    if (!fact || !state) throw new TypeError("A try must settle its game");
-    const { fact: who } = fact.payload as { fact: import("@clockgrove/kernel").GameTry };
+    if (!tried || !state) throw new TypeError("A try must settle its game");
+    const who = tried.fact;
     const ended = state.ended.find((game) => game.gameId === who.gameId);
     const played = ended ?? state.open.find((game) => game.gameId === who.gameId);
     const player = played?.players.find((one) => samePerson(one, who));
     const declaration = games
       ?.find((game) => game.id === played?.game)
-      ?.tests?.find((one) => one.id === skill.test);
+      ?.tests?.find((one) => one.id === who.test);
     if (!declaration || !player) throw new TypeError("A try must belong to its player");
     test = declaration.id;
     does = declaration.does;
     results[result] = {
-      happens: skill.happens,
-      words: skill.words,
+      ...declaration[result],
       ...(declaration.preview !== "words" && {
         score: player.score,
         ending: ended?.players.find((one) => samePerson(one, who))?.result ?? null,

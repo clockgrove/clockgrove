@@ -60,7 +60,6 @@ async function lighthouse(
   mayStop = false,
   ownership?: OwnershipPolicy,
   clockPolicy?: TimelineClockPolicy,
-  possessions: readonly object[] = [],
 ) {
   const source = await lighthouseSource((policy) => ({ ...policy, games: [declared].flat() }));
   const ports = { sha256: sha256Hex };
@@ -95,6 +94,10 @@ async function lighthouse(
     };
     const state = live.document.state;
     const bodies = visitorsOf(state).all();
+    const possessions = state.entities.flatMap(({ objectId, heldBy }) =>
+      heldBy ? [{ objectId, holder: heldBy }] : [],
+    );
+
     let append!: WorldCommandAppend;
     await executeWorldCommand(
       {
@@ -117,7 +120,11 @@ async function lighthouse(
       {
         behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
         mayStop: async () => mayStop,
-        visitors: { contentHash: behavior.contentHash, spaceDefinitions: [], policy },
+        visitors: {
+          contentHash: behavior.contentHash,
+          spaceDefinitions: policy.spaces.map(({ id }) => ({ id, parent: null, version: 1 })),
+          policy,
+        },
         journal: {
           executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
             append = run({
@@ -335,20 +342,31 @@ it("projects skill outcomes without acting, within the author's disclosure", asy
 });
 
 it("protects skill targets held by another player before preview and every claim", async () => {
-  const held = [{ objectId: "beacon.desk", holder: { kind: "persona", personaId: "bo" } }];
-  const { send, commons, journal } = await lighthouse(game(), false, undefined, undefined, held);
+  const action = { kind: "pickup", objectId: "beacon.hammer" };
+  const attempt = { gameId: "game-1", type: "visitor.mobility", action: { action } };
+  const { send, commons, journal, live } = await lighthouse(
+    game({ tests: [{ ...swingTest, act: action }] }),
+  );
   await send("visitor.join");
   await send("visitor.join", {}, "bo");
+  expect((await send(attempt.type, attempt.action, "bo")).stableResult).toMatchObject({
+    status: "committed",
+  });
   await commons({ kind: "game-start", game: "climb" });
   const count = journal.length;
+  expect(refusal(await send(attempt.type, attempt.action))).toBe("skill-not-yours");
   for (const result of ["preview", "good", "fair", "poor"])
-    expect((await send("visitor.try", { ...swingAct, result })).stableResult).toMatchObject({
+    expect((await send("visitor.try", { ...attempt, result })).stableResult).toMatchObject({
       status: "refused",
       refusal: {
         code: "skill-not-yours",
         reason: "A test of skill cannot take or change what another player holds.",
       },
     });
+  expect(live.document.state.entities.find((e) => e.objectId === action.objectId)?.heldBy).toEqual({
+    kind: "persona",
+    personaId: "bo",
+  });
   expect(journal).toHaveLength(count);
 });
 

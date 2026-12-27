@@ -540,16 +540,18 @@ export async function runWorldCommand(
             const action = { ...command, payload: { ...payload, result } };
             const branch = { ...journalRequest, command: action };
             const admitted = admitVisitorAct({ ...request, command: action }, ports.visitors);
-            return withGames(
+            const step = perform(branch, snapshot, admitted);
+            const settled = withGames(
               branch,
               snapshot,
-              perform(branch, snapshot, admitted),
+              step,
               games,
               mayStop,
               undefined,
               began,
               wallTime,
             );
+            return { settled, tried: step.tried };
           });
         }
         const kernelStep = perform(journalRequest, locked, visit);
