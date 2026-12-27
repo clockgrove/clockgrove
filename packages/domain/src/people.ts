@@ -27,6 +27,8 @@ export interface WaySupport {
   readonly spaceId: SpaceId;
   readonly exit: string;
   readonly by: WorldPersonaId;
+  /** A second leg up requested for a resident bearing the same load. */
+  readonly forCharacterId?: ObjectId;
   readonly helper: Holder;
   readonly help: "leg-up" | "steady" | "hold-open";
   readonly agreed: boolean;
@@ -37,6 +39,7 @@ const supportSchema = z.strictObject({
   spaceId: name,
   exit: name,
   by: name,
+  forCharacterId: name.optional(),
   helper: holderSchema,
   help: z.enum(["leg-up", "steady", "hold-open"]),
   agreed: z.boolean(),
@@ -85,6 +88,7 @@ export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
   const left = open.filter(
     (one) =>
       one.by !== support.by ||
+      (one.agreed && one.forCharacterId !== support.forCharacterId) ||
       one.spaceId !== support.spaceId ||
       one.exit !== support.exit ||
       one.help !== support.help,
@@ -99,12 +103,14 @@ function withSupport(state: WorldState, support: readonly WaySupport[]): WorldSt
 }
 
 /** A steady hand stays at the way after the person who asked has crossed. */
-function leavingWay(state: WorldState, person: Holder, room?: string): WorldState {
+function leavingWay(state: WorldState, person: Holder, room?: string, remains = false): WorldState {
   if (!state.waySupport) return state;
   const left = state.waySupport.filter(
     (one) =>
       (room !== undefined && one.spaceId !== room) ||
+      (remains && sameHolder(one.helper, person)) ||
       (!sameHolder(one.helper, person) &&
+        !(person.kind === "character" && one.forCharacterId === person.objectId) &&
         ((one.agreed && one.help !== "leg-up") ||
           person.kind !== "persona" ||
           one.by !== person.personaId)),
@@ -306,6 +312,22 @@ export function validateLifts(value: unknown): void {
 
 /** The state with these lifts; the field is absent when there are none. */
 function withLifts(state: WorldState, lifts: readonly Lift[]): WorldState {
+  // A request on a resident's behalf lasts only while they bear the load together.
+  if (state.waySupport?.some((one) => one.forCharacterId)) {
+    state = withSupport(
+      state,
+      state.waySupport.filter(
+        ({ by, forCharacterId }) =>
+          !forCharacterId ||
+          lifts.some(
+            ({ up, bearers }) =>
+              up &&
+              includes(bearers, personaHolder(by)) &&
+              includes(bearers, characterHolder(forCharacterId)),
+          ),
+      ),
+    );
+  }
   const { lifts: _old, ...rest } = state;
   if (lifts.length === 0) return rest;
   return { ...rest, lifts: [...lifts].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)) };
@@ -325,7 +347,13 @@ export function withoutLiftsOf(
       }
     | { readonly objectId: string },
 ): WorldState {
-  if ("person" in gone && gone.from !== null) state = leavingWay(state, gone.person, gone.from);
+  if ("person" in gone && gone.from !== null)
+    state = leavingWay(
+      state,
+      gone.person,
+      gone.from,
+      gone.others?.some((body) => body.spaceId === gone.from),
+    );
   if (state.lifts === undefined) return state;
   if ("objectId" in gone)
     return withLifts(

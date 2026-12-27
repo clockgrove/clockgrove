@@ -66,7 +66,12 @@ export function crossingHelpDenial(
     )
       continue;
     if (one.help !== "leg-up") steadied = true;
-    else if (person.kind === "persona" && one.by === person.personaId) legUp = true;
+    else if (
+      person.kind === "character"
+        ? one.forCharacterId === person.objectId
+        : !one.forCharacterId && one.by === person.personaId
+    )
+      legUp = true;
   }
   return wayHelpDenial(exit, { legUp, steadied });
 }

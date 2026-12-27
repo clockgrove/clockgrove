@@ -1,5 +1,6 @@
 import {
   applyWayFact,
+  borneBy,
   parseWayFact,
   personaHolder,
   sameHolder,
@@ -90,21 +91,33 @@ export function helpAtWay(act: VisitorAct, action: WayAction) {
     const denied = visitorTargetDenial(policy, state, spaceId, other.objectId, act);
     if (denied) return refused(denied);
   }
-  const support: WaySupport = pending
-    ? { ...pending, agreed: true }
-    : { by: personaId, helper: other, spaceId, exit, help, agreed: other.kind === "character" };
-  if (
-    !pending &&
-    state.waySupport?.some(
-      (one) =>
-        one.by === personaId &&
-        one.spaceId === spaceId &&
-        one.exit === exit &&
-        one.help === help &&
-        one.agreed,
-    )
-  )
-    return refused({ code: "already-asked", reason: "You have that help already." });
+  const ready = state.waySupport?.filter(
+    (one) => one.spaceId === spaceId && one.exit === exit && one.help === help && one.agreed,
+  );
+  let support: WaySupport;
+  if (pending) support = { ...pending, agreed: true };
+  else {
+    support = {
+      by: personaId,
+      helper: other,
+      spaceId,
+      exit,
+      help,
+      agreed: other.kind === "character",
+    };
+    if (ready?.some((one) => one.by === personaId && !one.forCharacterId)) {
+      const bearer =
+        help === "leg-up" &&
+        borneBy(state, self, spaceId)?.bearers.find(
+          (person) =>
+            person.kind === "character" &&
+            !ready.some((one) => one.forCharacterId === person.objectId),
+        );
+      if (!bearer || bearer.kind !== "character")
+        return refused({ code: "already-asked", reason: "You have that help already." });
+      support = { ...support, forCharacterId: bearer.objectId };
+    }
+  }
   if (support.agreed) {
     const denied = wayHelperDenial(handsMap(act.installed), act.current, support);
     if (denied)

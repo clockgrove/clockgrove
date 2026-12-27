@@ -82,6 +82,23 @@ it("supports crossings only with consent, for one leg up or while a helper stays
   }
   expect((await ask("leg-up", "wall", keeper)).code).toBe("cannot-help");
 });
+it("supports crossings with a separate leg up for a resident bearer", async () => {
+  const { world, go, act, ask, answer } = await yard({ heeds: ["lift"] });
+  await world.join("cal");
+  expect(
+    (await act("ada", { kind: "lift", objectId: "beacon.chest", personId: keeper })).types,
+  ).toContain("lift.raised");
+  await ask("leg-up", "wall");
+  await answer("leg-up", "wall");
+  expect((await go("wall")).code).toBe("out-of-reach");
+  expect((await ask("leg-up", "wall", PLAYERS.cal)).types).toEqual(["visitor.commons"]);
+  expect((await go("wall")).code).toBe("out-of-reach");
+  await act("cal", { kind: "accept", personId: PLAYERS.ada, exit: "wall", help: "leg-up" });
+  expect((await go("wall")).types).toEqual(["lift.carried"]);
+  expect(world.thing(keeper)?.spaceId).toBe("beacon.gallery");
+  expect(world.thing("beacon.chest")?.spaceId).toBe("beacon.gallery");
+  expect(world.state().waySupport).toBeUndefined();
+});
 it("resident answers use the author's line for every declared refusal including lifts", async () => {
   const { ask, act } = await yard({
     declines: { help: ["lift", "steady", "leg-up", "hold"], line },
