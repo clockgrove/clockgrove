@@ -27,26 +27,26 @@ export function bindPhysicalContacts(
 ) {
   let recorded: WorldSemanticEvent[] | undefined;
   for (const [index, event] of batch.entries()) {
-    if (event.waterHarm) {
-      const cause = controlEventId(request, offset + index);
-      const changes = event.waterHarm.changes.map((change) => ({ ...change, cause }));
-      recorded ??= [...batch];
-      recorded[index] = { ...event, waterHarm: { ...event.waterHarm, changes } };
-      continue;
-    }
-    if (!carriesDamage(event)) continue;
-    const damage = event.payload.damage;
-    if (!damage?.harm) continue;
+    const contact =
+      event.waterHarm ?? (carriesDamage(event) ? event.payload.damage?.harm : undefined);
+    if (!contact) continue;
     const cause = controlEventId(request, offset + index);
-    const changes = damage.harm.changes.map((change) => ({ ...change, cause }));
-    const harm = { ...damage.harm, changes };
+    const changes = contact.changes.map((change) => ({ ...change, cause }));
     recorded ??= [...batch];
-    recorded[index] = {
-      ...event,
-      payload: { ...event.payload, damage: { ...damage, harm } },
-    } as WorldSemanticEvent;
+    recorded[index] = withContact(event, { ...contact, changes });
   }
   return recorded;
+}
+
+function withContact(
+  event: WorldSemanticEvent,
+  harm: NonNullable<WorldSemanticEvent["waterHarm"]>,
+): WorldSemanticEvent {
+  if (event.waterHarm) return { ...event, waterHarm: harm };
+  if (!carriesDamage(event) || !event.payload.damage?.harm)
+    throw new Error("Missing physical contact");
+  const damage = { ...event.payload.damage, harm };
+  return { ...event, payload: { ...event.payload, damage } } as WorldSemanticEvent;
 }
 
 /** A command can cross weather and fire changes. Settle each interval under the
@@ -89,17 +89,11 @@ export function settlePlayerClock(
         health.set(key, to);
         return { ...change, from, to };
       });
-      const harm = { ...contact, changes };
-
-      const recorded = {
-        ...event,
-        ...(event.waterHarm
-          ? { waterHarm: harm }
-          : { payload: { ...event.payload, damage: { ...damage, harm } } }),
-        ...(previous.simulationTime !== event.simulationTime && {
-          playerVitals: elapsedVitals(at.visitors!),
-        }),
-      } as WorldSemanticEvent;
+      const impact = withContact(event, { ...contact, changes });
+      const recorded: WorldSemanticEvent =
+        previous.simulationTime === event.simulationTime
+          ? impact
+          : { ...impact, playerVitals: elapsedVitals(at.visitors!) };
       state = reduceWorldEvent(previous, recorded);
       return recorded;
     }
