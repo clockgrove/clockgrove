@@ -54,7 +54,7 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   expect(await send({kind:"wait",minutes:1})).toMatchObject({status:"committed"});
   expect((await call("play_look",{token})).value.look.tiredness).toEqual({level:0,limit:2});
   const worked=await play({...strike,toolId:hammer});
-  expect(worked.look.knowHow).toEqual([glass,lock]);
+  expect(worked.look.knowHow).toEqual([lock,glass]);
   const bo=(await call("play_join",{invitation:ana.invitation})).value;
   await play({kind:"teach",knowHow:lock.id,to:bo.personaId});
   expect((await call("play_look",{token:bo.token})).value.look.knowHow).toEqual([lock]);
