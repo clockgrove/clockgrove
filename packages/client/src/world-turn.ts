@@ -278,6 +278,7 @@ function performedAct(
       )
         return { kind: action.kind, target: action.target };
   }
+  return undefined;
 }
 
 /**
