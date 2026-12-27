@@ -1,5 +1,6 @@
 import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
+import { withResourceQuantity } from "../amounts.js";
 import { decimal, integer, list, object, text, version } from "../decode.js";
 import {
   type EcologyEventData,
@@ -73,7 +74,7 @@ const reduce: SectionReducer<"ecology"> = (state, event, advanced) => {
         entities: withEntities(state.entities, [
           [
             entity.objectId,
-            { ...entity, resource: { ...entity.resource!, quantity: Number(quantity) } },
+            { ...entity, resource: withResourceQuantity(entity.resource!, Number(quantity)) },
           ],
         ]),
         ecology: {
@@ -99,10 +100,10 @@ const reduce: SectionReducer<"ecology"> = (state, event, advanced) => {
           entity.objectId,
           {
             ...entity,
-            resource: {
-              ...entity.resource!,
-              quantity: entity.resource!.quantity + event.payload.quantity,
-            },
+            resource: withResourceQuantity(
+              entity.resource!,
+              entity.resource!.quantity + event.payload.quantity,
+            ),
           },
         ],
       ]);
@@ -182,7 +183,10 @@ const reduce: SectionReducer<"ecology"> = (state, event, advanced) => {
             entity.objectId,
             {
               ...entity,
-              resource: { ...entity.resource!, quantity: entity.resource!.quantity + quantity },
+              resource: withResourceQuantity(
+                entity.resource!,
+                entity.resource!.quantity + quantity,
+              ),
             },
           ],
         ]);

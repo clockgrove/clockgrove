@@ -17,6 +17,7 @@ const acts = [
   { kind: "moved", spaceId: "beacon.gallery" },
   { kind: "sensed", sense: "listen" },
   { kind: "skill", test: "swing", result: "poor" },
+  { kind: "skill", test: "swing", result: "fair" },
 ];
 function declare(policy: Policy, turns: boolean, needs: object[]) {
   return {
@@ -97,7 +98,8 @@ it.each([false, true])("refuses only the player who passed the key (turns %s)", 
     ["pickup", "visitor.mobility", { action: acts[0] }],
     ["drop", "visitor.mobility", { action: acts[1] }],
     ["put", "visitor.mobility", { action: { kind: "placeInContainer", objectId, containerId } }],
-    ["use", "visitor.use", use],
+    // A plain swing defaults to fair, while a good claim reaches the underlying use requirement.
+    ["skill", "visitor.use", use],
     ["moved", "visitor.move", { exit: "north" }],
     ["sensed", "visitor.sense", listen],
     [

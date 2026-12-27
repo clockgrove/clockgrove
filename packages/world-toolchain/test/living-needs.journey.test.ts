@@ -72,9 +72,12 @@ it("requires both keys for the gallery and counts a refused skill outcome as no 
     status: "failed",
     result: { complete: true, forcedWin: false, reached: [] },
   });
-  for (const answer of [await check(2), await check(1, true)])
-    expect(answer).toMatchObject({
-      status: "ok",
-      result: { complete: true, forcedWin: true, reached: ["top"] },
-    });
+  expect(await check(2)).toMatchObject({
+    status: "ok",
+    result: { complete: true, forcedWin: true, reached: ["top"] },
+  });
+  expect(await check(1, true)).toMatchObject({
+    status: "ok",
+    result: { complete: true, forcedWin: false, reached: ["top"] },
+  });
 });

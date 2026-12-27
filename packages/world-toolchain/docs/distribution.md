@@ -84,7 +84,9 @@ choice explores at most the position limit, even when the count is hidden.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
 must match what that player can do there on replay. A step with `result` submits a skill claim. The same act without
-a claim remains a separate choice. `forcedWin` means the players can force some win
+a claim remains a separate choice and takes fair when covered. A default fair win alone cannot prove a forced win.
+When the same final act wins the same ending both ways, the walkthrough prefers an explicit winning claim.
+`forcedWin` means the players can force some win
 in finitely many acts against every skill result, resident reply and draw. It is null when exploration stops before
 settling that question. A winning walkthrough alone shows what is possible.
 

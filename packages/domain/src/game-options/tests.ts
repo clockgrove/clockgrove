@@ -37,6 +37,7 @@ export type GameTest = Readonly<Record<TryResult, TryOutcome>> & {
   readonly id: string;
   readonly act: TestedAct;
   readonly does: string;
+  readonly preview?: "words";
 };
 
 declare module "../games.js" {
@@ -59,7 +60,7 @@ declare module "../games.js" {
       readonly result: TryResult;
       /** Whether the act took place, as the pack has it for this result. */
       readonly happens: boolean;
-      readonly source: "client";
+      readonly source: "client" | "fair-default";
     };
   }
 }
@@ -102,18 +103,21 @@ export const option: GameOption = {
     }
 
     function test(input: unknown, at: string): GameTest {
-      const raw = record(input, at, ["id", "act", "does", ...TRY_RESULTS]);
+      const raw = record(input, at, ["id", "act", "does", ...TRY_RESULTS], ["preview"]);
       const outcome = (result: (typeof TRY_RESULTS)[number]) => {
         const { happens, words } = record(raw[result], `${at}.${result}`, ["happens", "words"]);
         if (typeof happens !== "boolean")
           return fail(CODE, `${at}.${result}.happens`, "expected a boolean");
         return { happens, words: told(words, `${at}.${result}.words`) };
       };
+      if (raw.preview !== undefined && raw.preview !== "words")
+        fail(CODE, `${at}.preview`, "expected words");
       const fair = outcome("fair");
       // A player whose client runs no test sends the act plainly, which is as good as a fair try.
       if (!fair.happens) fail(CODE, `${at}.fair.happens`, "a fair try must let the act happen");
       return {
         id: text(raw.id, `${at}.id`, CODE),
+        ...(raw.preview === "words" && { preview: "words" as const }),
         act: testedAct(raw.act, `${at}.act`),
         does: told(raw.does, `${at}.does`),
         good: outcome("good"),
@@ -169,7 +173,7 @@ export const option: GameOption = {
         test: id,
         result: z.enum(TRY_RESULTS),
         happens: z.boolean(),
-        source: z.literal("client"),
+        source: z.enum(["client", "fair-default"]),
       }),
       // The journal alone keeps the claim. Its consequences are the events beside it.
       apply: ({ games }) => games,
