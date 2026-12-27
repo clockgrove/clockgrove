@@ -2,15 +2,16 @@
 
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
+  replayHarm as applyHarm,
   createWorldState,
   findEntity,
   type GameFact,
+  type HarmChange,
+  type HarmTarget,
   isCharacter,
   samePerson,
   sha256Hex,
-  type VisitorBody,
   type VisitorIdentity,
-  visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
@@ -21,7 +22,15 @@ import type { VisitorMap } from "./map.js";
 type Rules = Pick<VisitorMap, "playerNeeds">;
 type Steps = NonNullable<NonNullable<Rules["playerNeeds"]>["harmSteps"]>;
 export type HarmChoice = "present" | "including-away" | "withdraw";
-export type HarmTarget = VisitorIdentity | { readonly objectId: ObjectId };
+export type { HarmChange, HarmTarget } from "@clockgrove/domain";
+export function replayHarm(
+  state: WorldState,
+  changes: readonly HarmChange[],
+  criticalHealth: number,
+) {
+  return createWorldState(applyHarm(state, changes, criticalHealth));
+}
+
 type Ending = Extract<GameFact, { action: "game-ended" }>;
 
 /** Only verified physical contacts, adjacent water states or newly settled endings enter here. */
@@ -40,19 +49,6 @@ export type HarmIncident =
     }
   | { readonly kind: "deepWater"; readonly before: WorldState }
   | { readonly kind: "battle"; readonly ending: Ending };
-
-/** Private journal evidence. Never send actor identity to a witness without recognition. */
-export interface HarmChange {
-  readonly cause: EventId;
-  readonly kind: HarmIncident["kind"];
-  readonly target: HarmTarget;
-  readonly spaceId: SpaceId;
-  readonly from: number;
-  readonly to: number;
-  readonly actor?: HarmTarget;
-  readonly objectId?: ObjectId;
-  readonly gameId?: string;
-}
 
 const deny = (reason: string) => ({ ok: false, code: "no-harm", reason }) as const;
 
@@ -150,36 +146,6 @@ function affected(state: WorldState, incident: HarmIncident) {
   }
 }
 
-function injured(
-  body: VisitorBody,
-  change: HarmChange,
-  criticalHealth: number,
-  at: WorldState["simulationTime"],
-) {
-  const needs = body.needs!;
-  const { cause, from, to: health } = change;
-  const critical = from >= criticalHealth && health < criticalHealth;
-  const fatal = from > 0 && health === 0;
-  const crossing = { entered: true, at };
-  return {
-    ...body,
-    needs: {
-      ...needs,
-      health,
-      ...(health === 0 && { healthRemainder: 0n }),
-      ...(!needs.injury?.lasting && { injury: { cause, lasting: false } }),
-      ...(critical && !needs.illness && { illness: cause }),
-      ...((critical || fatal) && {
-        thresholds: {
-          ...needs.thresholds,
-          ...(critical && { critical: crossing }),
-          ...(fatal && { fatal: crossing }),
-        },
-      }),
-    },
-  };
-}
-
 /** Fold one incident against the complete locked partition. A refusal returns no partial state. */
 export function settleHarm(
   state: WorldState,
@@ -247,44 +213,9 @@ export function settleHarm(
   };
   for (const body of players) record(identity(body), body.spaceId!, body.needs!.health);
   for (const e of residents) record({ objectId: e.objectId }, location(state, e)!, e.health);
-  return { ok: true, changes, state: replayHarm(state, changes, criticalHealth) } as const;
-}
-
-/** Apply recorded contacts in order, independently of today's rules or agreement. */
-export function replayHarm(
-  state: WorldState,
-  changes: readonly HarmChange[],
-  criticalHealth: number,
-) {
-  const players = new Map<string, HarmChange[]>();
-  const residents = new Map<ObjectId, number>();
-  for (const change of changes) {
-    if ("objectId" in change.target) residents.set(change.target.objectId, change.to);
-    else {
-      const key = visitorKey(change.target);
-      const hits = players.get(key) ?? [];
-      hits.push(change);
-      players.set(key, hits);
-    }
-  }
-  const visitors = state.visitors?.map(
-    (body) =>
-      players
-        .get(visitorKey(body))
-        ?.reduce(
-          (current, change) => injured(current, change, criticalHealth, state.simulationTime),
-          body,
-        ) ?? body,
-  );
-  const entries = state.wellbeing?.entries.map((e) => {
-    const health = residents.get(e.objectId);
-    return health === undefined
-      ? e
-      : { ...e, health, ...(health === 0 && { healthRemainder: 0n }) };
-  });
-  return createWorldState({
-    ...state,
-    ...(visitors && { visitors }),
-    ...(entries && { wellbeing: { entries } }),
-  });
+  return {
+    ok: true,
+    changes,
+    state: replayHarm(state, changes, criticalHealth),
+  } as const;
 }

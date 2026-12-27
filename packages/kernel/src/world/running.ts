@@ -538,17 +538,26 @@ export function runWorld(
   function fireRounds(at: SimTimeMs): boolean {
     const map = input.search?.map;
     for (let due = nextRound(current(), map, at); due; due = nextRound(current(), map, at)) {
-      const { moves, actions } = roundStep(
-        context,
-        { ...current(), simulationTime: at },
-        map,
-        due,
-        schedules,
-        mover,
-      );
-      if (context.eventCount() + moves.length + actions.length > payload.maxEvents) {
+      const step = due;
+      const plan = () =>
+        roundStep(context, { ...current(), simulationTime: at }, map, step, schedules, mover);
+      let { moves, actions } = plan();
+      // Close each victim's elapsed interval before contact. A continuation
+      // must have room for both the integration and the entire round step.
+      const injured = new Set<ObjectId>();
+      for (const action of actions)
+        if ("damage" in action.payload)
+          for (const { target } of action.payload.damage?.harm?.changes ?? [])
+            if ("objectId" in target) injured.add(target.objectId);
+      const victims = injured.size ? current().entities.filter((e) => injured.has(e.objectId)) : [];
+      const integrations = victims.reduce((n, actor) => n + integrationEvents(actor, at), 0);
+      if (context.eventCount() + integrations + moves.length + actions.length > payload.maxEvents) {
         if (!context.eventCount()) invalid("payload.maxEvents");
         return false;
+      }
+      if (integrations) {
+        for (const actor of victims) integrateActor(actor, at);
+        ({ moves, actions } = plan());
       }
       for (const move of moves) emit(move);
       for (const action of actions) {
@@ -558,7 +567,7 @@ export function runWorld(
           attribution: { ...planned.attribution, effectiveActorId: due.actorId },
         });
       }
-      if (moves.length || actions.length > 1) shelterChanged = true;
+      if (injured.size || moves.length || actions.length > 1) shelterChanged = true;
     }
     return true;
   }

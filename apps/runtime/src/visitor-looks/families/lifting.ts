@@ -22,6 +22,7 @@ declare module "../family.js" {
       readonly exit: string;
       readonly state: string;
       readonly personId?: string;
+      readonly personName?: string;
     }[];
     /**
      * What people here lift together: `carrying` once as many hold it as it takes, `asked` when this
@@ -123,8 +124,8 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           ({ spaceId, by, helper, help, exit, agreed }) => {
             if (spaceId !== view.spaceId || !(by === personaId || isSelf(helper))) return [];
             const other = isSelf(helper) ? personaHolder(by) : helper;
-            const personId =
-              other.kind === "persona" ? person(other.personaId).id : seen(other.objectId)?.id;
+            const participant =
+              other.kind === "persona" ? person(other.personaId) : seen(other.objectId);
             return [
               {
                 help,
@@ -136,7 +137,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
                   : agreed
                     ? "ready"
                     : "waiting",
-                ...(personId && { personId }),
+                ...(participant && { personId: participant.id, personName: participant.name }),
               },
             ];
           },

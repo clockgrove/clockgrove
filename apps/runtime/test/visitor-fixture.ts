@@ -94,7 +94,7 @@ const BEARING_FACTS = [{ subject: "beacon.chest", fact: "people", value: 2 }];
 export const PLANTED = { held: "Relic 4f2a", found: "Niche 9c1d" };
 
 /** Puts a resource in the pack, and its hash in the manifest. */
-async function putResource(
+export async function putResource(
   { manifest, resources }: FixtureSource,
   list: "archetypes" | "policies",
   path: string,
@@ -510,6 +510,7 @@ export async function visitorFixture(
   /** Whether residents perceive what visitors do, by the perception policy of the installed pack. */
   perceives = false,
   configure?: (source: FixtureSource) => Promise<void>,
+  characterModel?: WorldCommandPorts["characterModel"],
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
@@ -645,6 +646,7 @@ export async function visitorFixture(
               { ...target, spaceId: route.spaceId },
             ).perception,
           }),
+          ...(characterModel && { characterModel }),
           visitors,
         },
       ),
