@@ -9,6 +9,7 @@ import {
   walkTracks,
 } from "@clockgrove/domain";
 import {
+  commonsVisitorMap,
   type PlaceHalf,
   placeAfter,
   placeBefore,
@@ -82,7 +83,17 @@ export function witnessedVisit(
       (into.seen.length || heardArrivals.length) &&
       (transition.crossing === "returns"
         ? transition.exit
-        : returnExit(act.policy.spaces, transition.fromSpaceId, transition.exit));
+        : returnExit(
+            commonsVisitorMap(
+              act.policy,
+              state.commons,
+              act.personaId,
+              state.simulationTime,
+              transition.fromSpaceId,
+            ).spaces,
+            transition.fromSpaceId,
+            transition.exit,
+          ));
     return {
       ...transition,
       ...(arrivalWay && { arrivalWay }),
