@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: Both Bellwater walks win on the living path through guarded passages and shared deposits.
+// test-claim: Both walks win after a live swap and speakers recall only personal transfers.
 // test-reason: Private guest actions, possessions and game settlement cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -123,6 +123,18 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
             text: expect.stringContaining("I found the tide bell in the Casting gallery."),
           });
           expect(reply.text).toContain("I left the tide bell in the Choir of cups.");
+          expect(reply.sources).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                claim: "I found the tide bell in the Casting gallery.",
+                how: { way: "saw" },
+              }),
+              expect.objectContaining({
+                claim: "I left the tide bell in the Choir of cups.",
+                how: { way: "saw" },
+              }),
+            ]),
+          );
           expect((await ask(tinker, "Where did you leave the pin?")).text).toContain(
             "I left the pin in the Casting gallery.",
           );

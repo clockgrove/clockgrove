@@ -390,12 +390,19 @@ export function transferAnswer(
     if (!transfer || !names) return [];
     const thing = names[transfer.thingId];
     const place = names[transfer.spaceId];
-    if (!thing || !place) return [];
+    if (
+      !thing ||
+      !place ||
+      !Object.hasOwn(names, transfer.thingId) ||
+      !Object.hasOwn(names, transfer.spaceId)
+    )
+      return [];
     const claim = `I ${transfer.action} the ${thing} in the ${place}.`;
     return [sourceOf({ ...memory, words: memoryWords(memory, personaId) }, claim)];
   });
   if (!sources.length) return;
   const first = (count: number) => {
+    if (!count) return { text: "I don't know." };
     const kept = sources.slice(0, count);
     return { text: kept.map((source) => source.claim).join(" "), sources: kept };
   };

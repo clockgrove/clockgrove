@@ -1206,13 +1206,15 @@ export class PostgreSqlActorDocuments {
           !deed.part &&
           deed.ownerId === belief.provenance.ownerActorId &&
           deed.thingId &&
-          deed.placeId;
+          deed.placeId
+            ? { action: "received" as const, thingId: deed.thingId, spaceId: deed.placeId }
+            : undefined;
         known.set(
           `belief:${key}`,
           ground && received
             ? {
                 ...ground,
-                transfer: { action: "received", thingId: deed.thingId!, spaceId: deed.placeId! },
+                transfer: received,
               }
             : ground,
         );
@@ -1260,9 +1262,18 @@ export class PostgreSqlActorDocuments {
     const transfers = [...known.values()].flatMap((item) =>
       item?.transfer ? [item.transfer.thingId, item.transfer.spaceId] : [],
     );
-    const names = await this.packNames(tenantId, sessionId, [
-      ...new Set([...tellers, ...transfers]),
-    ]);
+    const labels = await this.packNames(
+      tenantId,
+      sessionId,
+      [...new Set([...tellers, ...transfers])],
+      tellers,
+    );
+    const names =
+      labels && tellers.length
+        ? Object.fromEntries(
+            tellers.filter((id) => Object.hasOwn(labels, id)).map((id) => [id, labels[id]!]),
+          )
+        : undefined;
     return new Map(
       cited.flatMap((memory) => {
         const { kind, sourceId: id, revision } = memory;
@@ -1270,18 +1281,25 @@ export class PostgreSqlActorDocuments {
           kind === "source"
             ? { how: { way: "told", tellerId: id } }
             : known.get(`${kind}:${id}@${revision}`);
-        return from === undefined
-          ? []
-          : [
-              [
-                memoryKey(memory),
-                {
-                  ...from,
-                  ...(names !== undefined && { names }),
-                  record: { kind, id, revision },
-                },
-              ] as const,
-            ];
+        if (!from) return [];
+        const { transfer } = from;
+        const thing = transfer && labels?.[transfer.thingId];
+        const space = transfer && labels?.[transfer.spaceId];
+        const personal =
+          transfer && thing && space
+            ? { names: { ...names, [transfer.thingId]: thing, [transfer.spaceId]: space } }
+            : {};
+        return [
+          [
+            memoryKey(memory),
+            {
+              ...from,
+              ...(names !== undefined && { names }),
+              ...personal,
+              record: { kind, id, revision },
+            },
+          ] as const,
+        ];
       }),
     );
   }
@@ -1344,6 +1362,7 @@ export class PostgreSqlActorDocuments {
     tenantId: string,
     sessionId: string,
     ids: readonly string[],
+    tellers: readonly string[],
   ): Promise<Readonly<Record<string, string>> | undefined> {
     if (ids.length === 0) return undefined;
     const found = await this.client.query(
@@ -1355,9 +1374,10 @@ export class PostgreSqlActorDocuments {
          CROSS JOIN LATERAL jsonb_array_elements((decoded.policy -> 'entities') || coalesce(decoded.policy -> 'spaces','[]'::jsonb)) AS entity
         WHERE session.tenant_id = $1 AND session.session_id = $2 AND resource.resource_kind = 'policies'
           AND decoded.policy ->> 'type' = 'clockgrove.visitor-policy' AND entity ->> 'id' = ANY($3::text[])
-          AND entity ->> 'name' IS NOT NULL AND NOT (entity ? 'group' OR entity ? 'discoverBy')
+          AND entity ->> 'name' IS NOT NULL
+          AND (entity ->> 'id' = ANY($4::text[]) OR NOT (entity ? 'group' OR entity ? 'discoverBy'))
         ORDER BY 1`,
-      [tenantId, sessionId, ids],
+      [tenantId, sessionId, ids, tellers],
     );
     const rows = found.rows as Row[];
     return rows.length === 0
