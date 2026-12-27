@@ -79,6 +79,8 @@ export function chooseHarm(
   }
   if (!steps) return deny("This world has no external harm rules.");
   if (choice === "withdraw") return { ok: true, state } as const;
+  if (choice !== "present" && choice !== "including-away")
+    return deny("Choose whether to agree to harm.");
   if (!body.spaceId || body.steppedOut) return deny("Return to play before agreeing to harm.");
   return {
     ok: true,
@@ -87,6 +89,12 @@ export function chooseHarm(
       harmAgreement: { terms: terms(map, steps), away: choice === "including-away", cause },
     }),
   } as const;
+}
+
+function identity(who: HarmTarget): HarmTarget {
+  if ("objectId" in who) return { objectId: who.objectId };
+  const { principalId, worldMembershipId, personaId } = who;
+  return { principalId, worldMembershipId, personaId };
 }
 
 function location(state: WorldState, target: HarmTarget) {
@@ -214,7 +222,7 @@ export function settleHarm(
       spaceId,
       from,
       to: Math.max(0, from - loss),
-      ...("actor" in incident && incident.actor && { actor: incident.actor }),
+      ...("actor" in incident && incident.actor && { actor: identity(incident.actor) }),
       ...(incident.kind === "blow" && { objectId: incident.toolId }),
       ...("objectId" in incident && { objectId: incident.objectId }),
       ...(incident.kind === "battle" && { gameId: incident.ending.gameId }),
@@ -225,10 +233,9 @@ export function settleHarm(
   const hit = new Set(players.map(visitorKey));
   const visitors = state.visitors?.map((body) => {
     if (!hit.has(visitorKey(body))) return body;
-    const { principalId, worldMembershipId, personaId } = body;
     return injured(
       body,
-      record({ principalId, worldMembershipId, personaId }, body.spaceId!, body.needs!.health),
+      record(identity(body), body.spaceId!, body.needs!.health),
       criticalHealth,
       state.simulationTime,
     );

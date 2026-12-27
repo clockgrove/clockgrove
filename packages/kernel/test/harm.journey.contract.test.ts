@@ -37,8 +37,8 @@ const map = { game: { harm: true }, playerNeeds: { harmSteps: steps } } as const
 const resident = { objectId: "exposed-weather" as ObjectId };
 const blow = { kind: "blow", actor: a, target: b, toolId } as const;
 const fall = { kind: "fall", spaceId: room, objectId: toolId } as const;
-function success<T extends { ok: true; state: WorldState }>(
-  result: T | { ok: false; code: string },
+function success<T extends { ok: true; state: WorldState } | { ok: false; code: string }>(
+  result: T,
 ) {
   if (!result.ok) throw new Error(result.code);
   return result;
@@ -69,7 +69,7 @@ it("requires every membership, binds the terms and clears agreement on withdrawa
   expect(
     settleHarm(both, { playerNeeds: { harmSteps: { blow: 2000 } } }, blow, cause, 5000).ok,
   ).toBe(false);
-  const hit = success(incident(both));
+  const hit = success(incident(both, { ...blow, actor: visitorsOf(both).body(a)! }));
   expect(hit.changes).toEqual([
     {
       target: b,
@@ -87,6 +87,15 @@ it("requires every membership, binds the terms and clears agreement on withdrawa
   const safe = agree(hit.state, b, "withdraw");
   expect(incident(safe)).toMatchObject({ ok: false, code: "no-harm" });
   expect(needs(safe).health).toBe(8500);
+  const moved = placeBody(
+    both,
+    b,
+    { kind: "moved", fromSpaceId: room, spaceId: "hall" as SpaceId, exit: "north" },
+    cause,
+    map,
+  );
+  expect(visitorsOf(moved).body(b)?.harmAgreement).toEqual(visitorsOf(both).body(b)?.harmAgreement);
+  expect(incident(moved).ok).toBe(false);
   const left = placeBody(both, b, { kind: "left", spaceId: room }, cause, map);
   expect(visitorsOf(left).body(b)?.harmAgreement).toBeUndefined();
   const joined = placeBody(left, b, { kind: "joined", spaceId: room }, cause, map);
