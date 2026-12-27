@@ -799,6 +799,7 @@ export async function readScenePerceptions(
       stoodIn(spaceId: SpaceId): void;
     };
     readonly guestEvidence?: {
+      readonly collectingPage?: boolean;
       joined(sequence: bigint): void;
       perceived(
         frame: ScenePerception,
@@ -1052,7 +1053,7 @@ export async function readScenePerceptions(
     people?: readonly Holder[],
   ) {
     if (frame.modality === "sight" && !(await sees())) return;
-    frames.push(frame);
+    if (!request.guestEvidence?.collectingPage) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
   const finish = () => ({ cursor, start: { cursor, state }, frames });

@@ -10,6 +10,7 @@ import {
   advanceGuestScenePosition,
   claimGuestOpening,
   guestScenePosition,
+  keepsNotebook,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   presentVisitors,
@@ -85,7 +86,7 @@ export type GuestPerceptionQuery =
   | { readonly entering: true }
   | { readonly changedThings: readonly string[] }
   | { readonly eventIds: readonly string[] }
-  | { readonly latest: number };
+  | { readonly latest: number; readonly before?: number };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -115,19 +116,26 @@ export async function readGuestPerceptions(
   }
   // The first join normally precedes the unread range. An immediate warning belongs to
   // that event, so include it until the ordinary feed cursor has consumed it.
+  const page = again && "latest" in again ? again : undefined;
+  let pageable = false;
   let entryPolicy: ReturnType<typeof visitorPolicyOf>;
   if (
-    !again &&
     !isWorldWatcher(context) &&
-    consumed !== null &&
-    ((query && "entering" in query && position.opening === null) ||
-      (position.atJoin && stored.document.state.visitors?.some((body) => body.needs)))
+    (page ||
+      (!again &&
+        consumed !== null &&
+        ((query && "entering" in query && position.opening === null) ||
+          (position.atJoin && stored.document.state.visitors?.some((body) => body.needs)))))
   ) {
     const installed = await reader.installedResources(authorization, scope, "policies");
     entryPolicy = visitorPolicyOf(
       installed.resources.map(({ content, path }) => decodeResource(content, path)),
     );
+    if (page && entryPolicy)
+      pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
     if (
+      !again &&
+      consumed !== null &&
       position.atJoin &&
       entryPolicy?.playerNeeds?.dangers?.some((d) => d.warnings[0]?.afterMs === 0)
     )
@@ -139,6 +147,8 @@ export async function readGuestPerceptions(
   let change: string | undefined;
   const after = again && !changedThings ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
+  // Count only the player's own items from the start. New arrivals cannot shift an older page.
+  let count = 0;
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
@@ -161,6 +171,7 @@ export async function readGuestPerceptions(
         cues: [],
         ...(artifacts && { artifacts }),
         guestEvidence: {
+          collectingPage: !!page,
           joined(sequence) {
             if (sequence <= consumed) admitted = true;
           },
@@ -176,6 +187,7 @@ export async function readGuestPerceptions(
               return;
             }
             if (!admitted || (again && sequence > consumed)) return;
+            if (page && pageable && page.before !== undefined && count >= page.before) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
               ? {
@@ -218,6 +230,11 @@ export async function readGuestPerceptions(
               });
             } else {
               items.push({ ...item, eventIds: [eventId] });
+              if (page) {
+                count++;
+                if (items.length > page.latest) items.shift();
+                return;
+              }
               if ("speech" in item) heard.push(item.speech);
               // Plain text carries no mark, so what is for this guest alone is told by its item only.
               else if (!item.private) perceived.push(item.text);
@@ -232,12 +249,13 @@ export async function readGuestPerceptions(
       await advanceGuestScenePosition(client, authorization, place, head);
     }
   }
-  if (again && "latest" in again)
+  if (page)
     return {
       version: 1 as const,
       perceived: [],
       speech: [],
-      items: items.slice(-again.latest),
+      items,
+      ...(pageable && count > items.length && { earlier: String(count - items.length) }),
       ...(position.opening !== null && !isWorldWatcher(context) && { opening: position.opening }),
     };
   let opening: string | undefined;
