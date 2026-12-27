@@ -44,9 +44,8 @@ defineSharedTool<Args>({
     kind: kind(...actions.keys()),
     ...Object.fromEntries(fields.map((field) => [field, schemas.get(field)!])),
     ticket,
-    confirm: text,
   },
-  optional: [...fields, "ticket", "confirm"],
+  optional: [...fields, "ticket"],
   run: async ({ scopeOf, perform }, args) => {
     const token = args.token!;
     const action: Fields = { kind: args.kind };
@@ -62,14 +61,14 @@ defineSharedTool<Args>({
       action[field] = args[field];
     }
     for (const field of taken?.optional ?? [])
-      if (args[field] !== undefined) action[field] = args[field];
+      if (field !== "confirm" && args[field] !== undefined) action[field] = args[field];
     // A name or description refused for personal details is sent again with its ticket, apart from
     // the action (docs/protocols/personal-details.md).
     const result: Fields = await perform(
       token,
       await scopeOf(token),
       "commons",
-      { action, ...(args.confirm !== undefined && { confirmCommandId: args.confirm }) },
+      { action, ...(args.confirm !== undefined && {confirmCommandId:args.confirm}) },
       undefined,
       args.ticket,
     );
@@ -88,13 +87,8 @@ for (const [act, { fields, optional = [], played: as }] of played.flatMap(({ act
     properties: {
       ...Object.fromEntries([...fields, ...optional].map((field) => [field, schemas.get(field)!])),
       ticket,
-      ...(["accept", "lift", "let-go"].includes(act) && { confirm: text }),
     },
-    optional: [
-      ...optional,
-      "ticket",
-      ...(["accept", "lift", "let-go"].includes(act) ? ["confirm"] : []),
-    ],
+    optional: [...optional, "ticket"],
     run: (shared, args, context) =>
       sharedRun("shared_commons")(shared, { ...args, kind: act }, context),
   });

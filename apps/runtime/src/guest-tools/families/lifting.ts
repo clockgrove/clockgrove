@@ -57,13 +57,13 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
   commons: {
     order: 80,
     actions: {
-      lift: { fields: ["objectId", "personId"] },
+      lift: { fields: ["objectId", "personId"],optional:["confirm"] },
       "leg-up": { fields: ["personId", "exit"] },
       steady: { fields: ["personId", "exit"] },
       "hold-open": { fields: ["personId", "exit"] },
-      accept: { fields: ["personId", "help"], optional: ["objectId", "exit"] },
+      accept: { fields: ["personId", "help"], optional: ["objectId", "exit","confirm"] },
       decline: { fields: ["personId", "help"], optional: ["objectId", "exit"] },
-      "let-go": { fields: [] },
+      "let-go": { fields: [],optional:["confirm"] },
     },
     schemas: { help: kind("lift", "leg-up", "steady", "hold-open") },
     description:

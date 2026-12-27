@@ -51,7 +51,7 @@ export function confirming(
         personaId: act.personaId,
         membership: act.worldMembershipId,
         type: command.type,
-        act: named,
+        act: command.type === "visitor.try" ? withoutConfirmation(command.payload as VisitorPayload) : named,
       }),
     );
   function warn(reason: string): WorldCommandAppend {
@@ -69,10 +69,11 @@ export function confirming(
   return {
     warn,
     falls(notices: readonly DamageNotice[]): WorldCommandAppend | undefined {
-      if (confirmed && this.matches()) return;
+      const matches = this.matches();
+      if (confirmed && matches) return;
       const names = foreseeableFalls(act, notices);
       if (names.length) return warn(`This will bring down ${names.join(", ")}.`);
-      return this.matches() ? undefined : this.mismatch();
+      return matches ? undefined : this.mismatch();
     },
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),
@@ -132,10 +133,9 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
   for (const {
     change: { objectId, by, to },
   } of notices) {
-    if (to !== "fallen") continue;
     const part = name(objectId);
     if (!part || (by && (!name(by) || unforeseen.has(by)))) unforeseen.add(objectId);
-    else names.push(part);
+    else if (to === "fallen") names.push(part);
   }
   return names;
 }
