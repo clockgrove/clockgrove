@@ -1,10 +1,5 @@
-import {
-  handIn,
-  samePerson,
-  sameTestedAct,
-  type TestedAct,
-  type TryResult,
-} from "@clockgrove/domain";
+import { samePerson, sameTestedAct, type TestedAct, type TryResult } from "@clockgrove/domain";
+import { piecesAsked } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "./act.js";
 import { VISITOR_SENSE, VISITOR_SPEECH, VISITOR_TRANSITION, VISITOR_USE } from "./events.js";
 import type { JudgedAct } from "./family.js";
@@ -41,22 +36,20 @@ export function missingPiece(act: VisitorAct, done: TestedAct | Claim | undefine
       !open.players.some((player) => player.status === "playing" && samePerson(player, act))
     )
       continue;
+    let pieces: ReadonlySet<string> | undefined;
     for (const { when, piece, refusal } of needs) {
       const matches =
         when.kind === "skill"
           ? done.kind === "skill" && when.test === done.test && when.result === done.result
           : done.kind !== "skill" && sameTestedAct(when, done);
       if (!matches) continue;
-      const held = act.state.privateHoldings?.some(
-        (deck) =>
-          (deck.gameId === undefined || deck.gameId === open.gameId) &&
-          handIn(deck, act)?.pieces.includes(piece),
-      );
-      if (!held)
+      pieces ??= piecesAsked(act.policy.holdings, act.state.privateHoldings)(act, open);
+      if (!pieces?.has(piece))
         return {
           ...refused({ code: "needs-piece", reason: refusal }),
           visitorDenial: "policy-denied",
         };
     }
   }
+  return undefined;
 }

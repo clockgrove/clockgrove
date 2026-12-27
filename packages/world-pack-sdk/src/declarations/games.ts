@@ -35,6 +35,31 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
     // After games and know-how have both been read.
     order: 166,
     check({ path, policy }) {
+      policy.games?.forEach(({ needs }, i) => {
+        needs?.forEach(({ when }, j) => {
+          const at = `${path}.games[${i}].needs[${j}].when`;
+          if (when.kind === "use") {
+            const target = policy.entities.find((item) => item.id === when.targetId);
+            const tool = policy.entities.some(
+              (item) => item.id !== when.targetId && item.toolUses?.some((use) => use === when.use),
+            );
+            if (!tool || !target?.visitorUses?.some((use) => use === when.use))
+              fail(
+                "INVALID_POLICY",
+                `${at}.use`,
+                "expected a declared visitor use with a tool and target",
+              );
+          }
+          if (
+            when.kind === "put" &&
+            (when.objectId === when.containerId ||
+              !policy.mobility?.archetypes.some((a) => a.container))
+          )
+            fail("INVALID_POLICY", `${at}.containerId`, "expected a separate container");
+          if ((when.kind === "pickup" || when.kind === "drop") && !policy.mobility)
+            fail("INVALID_POLICY", at, "expected visitor mobility");
+        });
+      });
       if (!policy.games?.some(({ starts }) => starts)) return;
       const closed = new Set(
         policy.spaces.filter((room) => room.denyEntry !== undefined).map((room) => room.id),

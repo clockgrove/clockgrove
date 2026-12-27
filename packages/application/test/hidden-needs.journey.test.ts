@@ -3,6 +3,7 @@
 // test-claim: Living games gate resolved acts and claims on the player's current private hand without observable effects.
 import { expect, it } from "vitest";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
+import { createTimelineClockPolicy } from "../src/index.js";
 import { living, PLAYERS, type Policy } from "./living-lighthouse.js";
 
 const objectId = "beacon.hammer";
@@ -81,6 +82,17 @@ it.each([false, true])("refuses only the player who passed the key (turns %s)", 
     expect((await send(type, payload)).code).toBeUndefined();
   const use = { use: "strike", toolId: objectId, targetId };
   const before = world.state();
+  const clock = createTimelineClockPolicy(
+    {
+      epoch: world.now(),
+      wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1,
+      decisionIntervalMs: 100n,
+      time: "play",
+    },
+    world.now(),
+    0n,
+  );
   for (const [kind, type, payload] of [
     ["pickup", "visitor.mobility", { action: acts[0] }],
     ["drop", "visitor.mobility", { action: acts[1] }],
@@ -95,7 +107,7 @@ it.each([false, true])("refuses only the player who passed the key (turns %s)", 
     ],
     ["use", "visitor.try", { gameId: "game-1", type: "visitor.use", action: use, result: "good" }],
   ] as const) {
-    const answer = await send(type, payload);
+    const answer = await world.act("ada", type, payload, clock);
     expect(answer.refusal).toMatchObject({
       code: "needs-piece",
       reason: `Key required for ${kind}.`,
@@ -113,6 +125,7 @@ it("rejects unknown needs at the pack boundary", async () => {
     ["key", { kind: "put", objectId, containerId: "absent" }, "when.containerId"],
     ["key", { kind: "skill", test: "absent", result: "poor" }, "when.test"],
     ["key", { kind: "sensed", sense: "absent" }, "when.sense"],
+    ["key", { kind: "use", use: "open", targetId }, "when.use"],
     ["key", { kind: "absent" }, "when.kind"],
   ] as const)
     await expect(
