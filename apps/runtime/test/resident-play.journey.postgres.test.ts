@@ -122,7 +122,9 @@ for (const name of ["cards", "fight"])
           pieceIds: [(await call("shared_look", { token })).value.holding.pieces[0].id],
         });
     expect(outcome).toMatchObject({ status: "committed" });
-    expect(perceived).toEqual(fight ? ["Hit."] : ["A visitor laid the red.", "Hit."]);
+    expect(perceived).toEqual(
+      fight ? ["A visitor takes Hammer.", "Hit."] : ["A visitor laid the red.", "Hit."],
+    );
     const sql = truthOf(fixture as never);
     expect((await games()).ended[0]).toMatchObject({
       ending: "won",
