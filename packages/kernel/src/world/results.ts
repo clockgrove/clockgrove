@@ -154,11 +154,12 @@ export function physicalEmitter(context: WorldContext) {
         }
         if (water.changes.length) {
           context.emit({ ...event, waterHarm: { changes: water.changes, criticalHealth } });
-          return;
+          return undefined;
         }
       }
     }
     context.emit(event);
+    return undefined;
   };
 }
 

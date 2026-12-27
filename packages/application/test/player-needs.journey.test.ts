@@ -25,7 +25,11 @@ import {
   commandInput,
   wellbeingWorld,
 } from "../../kernel/test/wellbeing.scenario.js";
-import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
+import {
+  type CanonicalNode,
+  decodeCanonicalNode,
+  encodeCanonicalNode,
+} from "../src/canonical-node.js";
 import {
   createTimelineClockPolicy,
   decodePartitionState,
@@ -1128,7 +1132,8 @@ it("compensates denied arrivals and charges imported health only on first entry 
   };
   const depart = (deep: boolean) => {
     const source = place("inside", "zone", deep);
-    const body = agree(join(source, player, "zone"), player).visitors![0]!;
+    const agreed = agree(join(source, player, "zone"), player).visitors![0]!;
+    const body = { ...agreed, needs: { ...agreed.needs!, health: 9100 } };
     const left = run(
       source,
       "place.depart",
@@ -1145,6 +1150,12 @@ it("compensates denied arrivals and charges imported health only on first entry 
     );
     const event = left.events.at(-1)!;
     if (event.type !== "place.departed") throw new Error(event.type);
+    if (deep) {
+      expect(event.payload.fromDeepWater).toBe(true);
+      const payload = { kernelEvent: encodeCanonicalNode(event) };
+      const publicEvent = withoutBeliefs({ type: event.type, payload, payloadHash: "private" });
+      expect(JSON.stringify(publicEvent.payload)).not.toContain("fromDeepWater");
+    }
     return { departureEventId: "left", departedAt: event.simulationTime, departure: event.payload };
   };
   const outside = join(place("outside", "pool", true), local, "pool");
@@ -1159,7 +1170,7 @@ it("compensates denied arrivals and charges imported health only on first entry 
     crossing: { ...crossing, refusal: { eventId: "denied", check: "harm.consent" } },
   });
   expect(back.events).toMatchObject([{ type: "place.returned" }]);
-  expect(back.state.visitors).toMatchObject([{ personaId: "pat", needs: { health: 10000 } }]);
+  expect(back.state.visitors).toMatchObject([{ personaId: "pat", needs: { health: 9100 } }]);
   const ready = agree(outside, local);
   const entered = run(ready, "place.arrive", answer, { crossing });
   const request = fixtureRequest(FIXTURE_SCOPE, "swim", []);
@@ -1173,8 +1184,8 @@ it("compensates denied arrivals and charges imported health only on first entry 
           {
             target: { personaId: "swimmer" },
             spaceId: "pool",
-            from: 10000,
-            to: 7600,
+            from: 9100,
+            to: 6700,
             cause: "swim:event:0",
           },
         ],
@@ -1182,12 +1193,12 @@ it("compensates denied arrivals and charges imported health only on first entry 
     },
   ]);
   expect(settled.visitors.find((b) => b.principalId === player.principalId)?.needs?.health).toBe(
-    7600,
+    6700,
   );
   expect(reduceWorldEvent(ready, settled.events[0]!).visitors).toEqual(settled.visitors);
   const wet = run(place("outside", "pool", true), "place.arrive", answer, {
     crossing: depart(true),
   });
   expect(wet.events[0]?.waterHarm).toBeUndefined();
-  expect(wet.state.visitors).toMatchObject([{ personaId: "swimmer", needs: { health: 10000 } }]);
+  expect(wet.state.visitors).toMatchObject([{ personaId: "swimmer", needs: { health: 9100 } }]);
 });
