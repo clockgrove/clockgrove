@@ -1184,7 +1184,7 @@ export async function readScenePerceptions(
           spaceId,
           at,
           (id) => shownThing(at, visitor, id),
-          publicVisitor,
+          (id) => publicVisitor(at, id),
           !!light,
         ));
       if (!act && !light) continue;
@@ -1272,7 +1272,7 @@ export async function readScenePerceptions(
         const item =
           visitors && speech.recipientActorId && visitorItemById(visitors, speech.recipientActorId);
         const name = recipient
-          ? publicVisitor(recipient).name
+          ? publicVisitor(at, recipient).name
           : item && visitorItem(visitors!, visitor, item, true)?.name;
         if (!name) continue;
         await emit(
@@ -1289,7 +1289,7 @@ export async function readScenePerceptions(
             simulationTime: event.simulationTime,
             spaceId,
             detailLevel: "full",
-            description: `${publicVisitor(speakerPersonaId).name} whispers to ${name}.`,
+            description: `${publicVisitor(at, speakerPersonaId).name} whispers to ${name}.`,
           },
           { personId: speakerPersonaId, placeId: spaceId },
           undefined,
