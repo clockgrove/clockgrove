@@ -49,6 +49,7 @@ const PARTICIPANT_REASONS: ReadonlySet<string> = new Set(["event-actor", "direct
 /** Reading an exact attributed edition is salient testimony, with the same weight as Tell. */
 export function episodeSaliencePolicy(
   sourceEventType: string,
+  resolverVersion?: string,
 ): Omit<typeof SALIENCE_POLICY, "version"> & { readonly version: string } {
   if (
     sourceEventType === "resident.took" ||
@@ -86,7 +87,10 @@ export function episodeSaliencePolicy(
   if (sourceEventType === "visitor.commons")
     return {
       ...SALIENCE_POLICY,
-      version: "clockgrove-game-ending-salience@1",
+      version:
+        resolverVersion === "visitor.failed-try@1"
+          ? "clockgrove-failed-try-salience@1"
+          : "clockgrove-game-ending-salience@1",
       eventWeights: {
         ...SALIENCE_POLICY.eventWeights,
         "visitor.commons": SALIENCE_POLICY.threshold,
@@ -182,7 +186,7 @@ export function perceptionSalience(perception: PerceptionRecordedPayload): {
   readonly score: number;
   readonly reason: "participant" | "witness" | "unperceived";
 } {
-  const policy = episodeSaliencePolicy(perception.sourceEventType);
+  const policy = episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion);
   if (perception.detailLevel === "none") return { score: 0, reason: "unperceived" };
   const participant = PARTICIPANT_REASONS.has(perception.reasonCode);
   const weight =
@@ -254,7 +258,7 @@ export function testimonyFastPath(perception: PerceptionRecordedPayload): boolea
     perception.perceived !== undefined &&
     TESTIMONY_EVENT_TYPES.has(perception.sourceEventType) &&
     perceptionSalience(perception).score <
-      episodeSaliencePolicy(perception.sourceEventType).threshold
+      episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion).threshold
   );
 }
 
@@ -268,7 +272,7 @@ export function salienceScoringCandidate(perception: PerceptionRecordedPayload):
     perception.perceived !== undefined &&
     !TESTIMONY_EVENT_TYPES.has(perception.sourceEventType) &&
     perceptionSalience(perception).score <
-      episodeSaliencePolicy(perception.sourceEventType).threshold
+      episodeSaliencePolicy(perception.sourceEventType, perception.resolverVersion).threshold
   );
 }
 
@@ -324,13 +328,10 @@ export function formEpisode(
       threshold: TESTIMONY_SALIENCE_POLICY.threshold,
       reason,
     });
-  const policy = episodeSaliencePolicy(perceived.sourceEventType);
+  const policy = episodeSaliencePolicy(perceived.sourceEventType, perceived.resolverVersion);
   if (score < policy.threshold || perceived.perceived === undefined) return undefined;
   return episodeDraft(perception, perceived, {
-    policyVersion:
-      perceived.resolverVersion === "visitor.failed-try@1"
-        ? "clockgrove-failed-try-salience@1"
-        : policy.version,
+    policyVersion: policy.version,
     score,
     threshold: policy.threshold,
     reason,
