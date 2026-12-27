@@ -6,7 +6,7 @@
 // so existing histories replay identically even with a larger population limit.
 import { replayWorldEvents, resolveLifecycleLinks } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
-import { canonicalBytes, LiveWorld } from "../src/index.js";
+import { canonicalSerialize, LiveWorld } from "../src/index.js";
 import { executeWorldKernel } from "../src/world.js";
 import { commandInput } from "./environment.scenario.js";
 import {
@@ -24,17 +24,17 @@ import { movementInput } from "./spatial.scenario.js";
 
 const DEAD = Array.from({ length: 127 }, (_, index) => `d-${String(index).padStart(3, "0")}`);
 const deadEntities = (state: LifeWorld["state"]) =>
-  state.entities.filter((entity) => DEAD.includes(entity.objectId)).length;
+  state.entities.filter((entity) => entity.lifecycle?.status === "dead").length;
 
-/** The founder `a-resident`, child of `d-000`, and 127 lifespan-dead adults: 128 entries. */
-async function atCleanup(encounter = false): Promise<LifeWorld> {
+/** The founder `a-resident`, child of `d-000`, and a cohort of lifespan-dead adults. */
+async function atCleanup(encounter = false, cohort = DEAD): Promise<LifeWorld> {
   const sample = lifecycleSample({
     ...SURE_SPEC,
-    actors: [["a-resident", null], ...DEAD.map((id) => [id, null] as const)],
+    actors: [["a-resident", null], ...cohort.map((id) => [id, null] as const)],
   });
   const state = sample.initialState;
   for (const entity of state.entities as Loose[])
-    if (DEAD.includes(entity.objectId)) entity.lifecycle = { status: "dead" };
+    if (entity.objectId !== "a-resident") entity.lifecycle = { status: "dead" };
   const death = { diedAt: "0", cause: "lifespan" };
   for (const entry of state.lifecycle.entries as Loose[])
     Object.assign(
@@ -72,9 +72,16 @@ async function atCleanup(encounter = false): Promise<LifeWorld> {
 }
 
 describe("population over generations", () => {
-  it("moves the dead to the lineage at the cleanup threshold instead of refusing the birth", async () => {
-    const start = await atCleanup();
-    expect(start.state.lifecycle!.entries.length).toBe(128);
+  it("moves the dead to the lineage at town capacity instead of refusing the birth", async () => {
+    const cohort = [
+      ...DEAD,
+      ...Array.from(
+        { length: 12_799 - DEAD.length },
+        (_, i) => `older-${String(i).padStart(5, "0")}`,
+      ),
+    ];
+    const start = await atCleanup(false, cohort);
+    expect(start.state.lifecycle!.entries.length).toBe(12_800);
     const run = lifeChain(start, "generations", 5000n);
     const state = run.world.state;
     const lifecycle = state.lifecycle!;
@@ -82,7 +89,7 @@ describe("population over generations", () => {
     expect(births.map(timeOf)).toEqual([4000n]);
 
     const lineage = lifecycle.lineage ?? [];
-    expect(lineage.map((dead) => dead.objectId)).toEqual(DEAD);
+    expect(lineage.map((dead) => dead.objectId)).toEqual(cohort);
     // The living (founder and child) stay under maxPopulation 6.
     expect(lifecycle.entries.map((entry) => entry.death)).toEqual([null, null]);
     expect(deadEntities(state)).toBe(0);
@@ -99,7 +106,7 @@ describe("population over generations", () => {
     expect(deadLinks?.entry.death).toEqual({ diedAt: 0n, cause: "lifespan" });
 
     const replayed = replayWorldEvents(start.state, run.events as never);
-    expect(canonicalBytes(replayed)).toEqual(canonicalBytes(state));
+    expect(canonicalSerialize(replayed)).toBe(canonicalSerialize(state));
   });
 
   it("commits a movement whose passed time crosses the birth that moves the dead to the lineage", async () => {

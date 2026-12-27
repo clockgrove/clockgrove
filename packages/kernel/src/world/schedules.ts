@@ -114,6 +114,7 @@ export function validateDecisionQueue(
   // On a place, `state` holds every actor and every thing a scheduled item names (`commonSeeds`),
   // so the whole queue is checked against the whole world's actors.
   const decisions = decisionsOf(schedules);
+  const actorIds = new Set(actors.map((actor) => actor.objectId));
   if (
     decisions.length !== actors.length ||
     new Set(decisions.map((item) => item.payload.objectId)).size !== actors.length
@@ -140,7 +141,7 @@ export function validateDecisionQueue(
       item.payload.schemaVersion !== 1 ||
       item.catchUpClass !== "exact" ||
       (!allowHeldDecisions && item.dueAt < state.simulationTime) ||
-      !actors.some((actor) => actor.objectId === item.payload.objectId)
+      !actorIds.has(item.payload.objectId)
     )
       throw new RangeError("unsupported or foreign scheduled input");
   }

@@ -142,7 +142,7 @@ Frozen, returned, never thrown.
 
 The `lifecycle` section of the [evidence reports](evidence.md#evidence-report-files) holds
 summaries and hashes of the `lifecycle-30-day` and `lifecycle-one-year` long runs.
-`test/lifecycle-generations.test.ts` starts with 128 lives and resolves
+`test/lifecycle-generations.test.ts` covers 128 and 12,800 lives and resolves
 the latest child's ancestry through the lineage. Trait inheritance and genetics are not simulated.
 
 [word-budget]: # (343)

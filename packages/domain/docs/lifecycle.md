@@ -25,7 +25,7 @@ keeps an entry frozen at stage 0: it never ages, dies by lifecycle, gestates or 
 `WorldState.lifecycle` is present exactly when the policy has lifecycle. It is `{households,
 entries}`, one entry per needs actor sorted by object id: `{objectId, householdId, parentIds,
 generation, bornAt, stageIndex, conceptions, lastBirthAt, gestation, death}`.
-`decodeWorldScenario` sorts entries and households.
+`decodeWorldScenario` sorts entries and households. Each list holds up to 12,800 records.
 
 The optional `lineage` holds the dead that left the counted state: 1 to `LIFECYCLE_MAX_LINEAGE`
 (102,400) entries sorted by object id, each with its `archetypeId` and `death` and no `gestation`.
