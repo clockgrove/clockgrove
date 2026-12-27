@@ -8,6 +8,7 @@ import {
   JournalRangeReader,
   verifyPartitionReplay,
 } from "@clockgrove/application";
+import { decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   PostgreSqlArtifactStore,
@@ -128,14 +129,24 @@ it("keeps a resident's reason private and replays the escape without inference",
     const corner = (key: string) => submit(key, { action }, null, identity, "visitor.commons");
     const inspect = (result: Awaited<ReturnType<typeof submit>>) =>
       withClient(fixture.environment, async (client) => {
-        const view = await inspectCommand(authorization, result.events[0]!.commandId, {
-          transactions: new PostgreSqlPersistenceTransactionPort(client),
-          events: (reader) =>
-            new JournalRangeReader(
-              new PostgreSqlJournalRangeSource(client, reader),
-              JOURNAL_EVENT_REGISTRY,
-            ),
-        });
+        const view = await inspectCommand(
+          {
+            ...authorization,
+            privacyCeiling: decodePrivacyCeiling({
+              version: 1,
+              allowedCategories: ["public_scene", "operator_evidence"],
+            }),
+          },
+          result.events[0]!.commandId,
+          {
+            transactions: new PostgreSqlPersistenceTransactionPort(client),
+            events: (reader) =>
+              new JournalRangeReader(
+                new PostgreSqlJournalRangeSource(client, reader),
+                JOURNAL_EVENT_REGISTRY,
+              ),
+          },
+        );
         return view.events.find((event) => event.type === "visitor.decision")?.payload;
       });
     expect(await acts()).toEqual([]);

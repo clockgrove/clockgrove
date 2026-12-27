@@ -20,7 +20,6 @@ export const decisionsFamily: VisitorFamily<"decisions"> = {
 };
 
 // The same test governs the menu, an interpretation of the player's words and the locked act.
-// package-export
 export function residentActs(
   policy: VisitorMap,
   state: WorldState,

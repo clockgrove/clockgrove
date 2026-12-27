@@ -29,6 +29,7 @@ export const decisionsFamily: VisitorFamily<"decisions"> = {
       typeof action.label === "string"
     )
       return joined({ encounter: action.label });
+    return undefined;
   },
   offers({ act }) {
     return available(act).map((action) => offer(action, action.label, VISITOR_COMMONS, { action }));
