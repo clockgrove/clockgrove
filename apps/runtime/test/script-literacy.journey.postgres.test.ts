@@ -12,7 +12,6 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const second = "The inlet is safe";
   const cipher = { id: "cipher", name: "harbour hand" };
   const runes = { id: "runes", name: "old runes" };
-  const note = { id: "note", name: "the chair inscription" };
   const { call } = await (await guestWorlds(onTestFinished))("literacy", true, undefined, {
     time: "play",
     facts: [
@@ -36,7 +35,6 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
           readsScript: runes.name,
           workedOutBy: { kind: "act", act: "pickup" },
         },
-        { ...note, opens: [], writingIn: chair },
       ],
     },
   });
@@ -68,7 +66,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
     reason: "There is writing here you cannot read.",
   });
   expect(JSON.stringify(refused)).not.toContain(words);
-  expect(await teach(note.id)).toMatchObject({ status: "refused", code: "not-known" });
+  expect((await look(b.token)).knowHow).toEqual([]);
   expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
   expect(await examine(a.token)).toMatchObject({
     facts: [
@@ -76,14 +74,18 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
       { fact: "writing", value: words, words: `It reads: “${words}”`, senses: ["sight"] },
     ],
   });
-  expect(await read(a.token, chair)).toMatchObject({ learned: [note.id] });
+  const note = { id: expect.stringMatching(/^writing-/), name: "a written message" };
   expect((await look(a.token)).knowHow).toEqual([
     { ...cipher, source: "read" },
     { ...note, source: "read", writing: words },
   ]);
   expect(JSON.stringify(await look(b.token))).not.toContain(words);
-  expect(await teach(note.id)).toMatchObject({ status: "committed" });
-  const told = { ...note, source: "told", writing: words };
+  const id = (await look(a.token)).knowHow[1].id;
+  expect(await act(b.token, { kind: "teach", knowHow: id, to: a.personaId })).toMatchObject({
+    status: "refused", code: "not-known",
+  });
+  expect(await teach(id)).toMatchObject({ status: "committed" });
+  const told = { ...note, id, source: "told", writing: words };
   expect((await look(b.token)).knowHow).toEqual([told]);
   expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
   await teach(cipher.id);
@@ -91,6 +93,12 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(JSON.stringify(await examine(a.token, desk))).not.toContain(second);
   await run(a.token, "shared_carry", { act: "pickup", thingId: "beacon.hammer" });
   expect((await look(a.token)).knowHow).toContainEqual({ ...runes, source: "worked-out" });
+  const { learned } = await read(a.token, desk);
+  expect(learned).toEqual([note.id]);
+  expect(learned[0]).not.toBe(id);
+  expect((await look(a.token)).knowHow).toContainEqual({
+    ...note, id: learned[0], source: "read", writing: second,
+  });
   expect((await examine(a.token, desk)).text).toContain(second);
   expect(JSON.stringify(await look(b.token))).not.toContain(second);
   await teach(runes.id);
