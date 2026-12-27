@@ -65,7 +65,7 @@ export function decideVisitorSense(
         ?.containerId
     )
       return unknown;
-    if (!visitorItemById(policy, objectId)?.light)
+    if (current.state.elements?.things[objectId]?.ash || !visitorItemById(policy, objectId)?.light)
       return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
     const burning = action.kind === "light";
     if (senses.burning.includes(objectId) !== burning)

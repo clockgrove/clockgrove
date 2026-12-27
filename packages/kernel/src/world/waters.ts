@@ -2,6 +2,7 @@ import {
   amountKind,
   hasCharacter,
   isBorne,
+  solidEnd,
   type WorldBehaviorPolicy,
   type WorldElements,
   type WorldState,
@@ -45,7 +46,12 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
   // A tie within the same load moves with it. A tie across loads restrains both ends.
   const tied = new Set<string>();
   for (const tie of elements.ties ?? []) {
-    if (!fastened(state, tie.id, tie.fastened)) continue;
+    if (
+      !solidEnd(state, tie.objectId) ||
+      !solidEnd(state, tie.to) ||
+      !fastened(state, tie.id, tie.fastened)
+    )
+      continue;
     const from = containmentPath(entities, tie.objectId).at(-1)!;
     const to = containmentPath(entities, tie.to).at(-1)!;
     if (from !== to) tied.add(from).add(to);

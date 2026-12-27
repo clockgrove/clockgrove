@@ -123,7 +123,11 @@ export const containerActs: WorldActs = {
           if (command.type === "containment.remove") return undefined;
           const key = command.type === "containment.put" ? "containerId" : "toContainerId";
           const destination = state.entities.find((entity) => entity.objectId === p[key])!;
-          if (destination.containment === undefined) return `payload.${key}`;
+          if (
+            state.elements?.things[destination.objectId]?.ash ||
+            destination.containment === undefined
+          )
+            return `payload.${key}`;
           if (destination.spaceId !== object!.spaceId) return `payload.${key}`;
           if (children(state, destination.objectId).length >= destination.containment.capacity)
             return `payload.${key}`;

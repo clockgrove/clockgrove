@@ -113,7 +113,12 @@ function waterRefusal(
     return { path: "attribution.effectiveActorId", check: "water.actor@1" };
   const vessel = water.vessels.find((entry) => entry.objectId === p.vesselObjectId);
   const holder = heldBy(state, p.vesselObjectId, actor.objectId);
-  if (vessel === undefined || holder === undefined || holder.resource?.kind !== "water")
+  if (
+    state.elements?.things[p.vesselObjectId]?.ash ||
+    vessel === undefined ||
+    holder === undefined ||
+    holder.resource?.kind !== "water"
+  )
     return { path: "payload.vesselObjectId", check: "water.vessel@1" };
   if (
     actor.containment?.containerId !== undefined ||
@@ -713,7 +718,11 @@ function fill(
   const away = misplaced(state, plot, "waterObjectId");
   if (away !== undefined) return away;
   const can = entityOf(state, plot.waterObjectId!);
-  if (!active(can) || !declared.vessels.some((vessel) => vessel.objectId === can.objectId))
+  if (
+    !active(can) ||
+    state.elements?.things[can.objectId]?.ash ||
+    !declared.vessels.some((vessel) => vessel.objectId === can.objectId)
+  )
     return refuse("not-vessel", `The watering can at ${plot.name} cannot be filled.`);
   if (source.containment?.containerId !== undefined || source.spaceId !== can.spaceId)
     return refuse("too-far", "You are too far from that to draw from it.");

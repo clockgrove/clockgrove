@@ -963,6 +963,12 @@ const asksOnly = (type: string): boolean =>
 
 /** What a replayed event reads: its things with their place, and what it only asks about. */
 function replaySeeds(event: WorldEvent): PlaceSeeds {
+  if (event.type === "elements.changed")
+    return {
+      named: event.payload.changes.flatMap((change) =>
+        change.kind === "burned" ? [change.objectId] : [],
+      ),
+    };
   const payload = event.payload as Readonly<Record<string, unknown>>;
   // A routine's choice names its target, which may be anywhere, within the action chosen; and a
   // creation what holds or shelters the thing within the thing made.
@@ -1614,7 +1620,8 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const { objectId } of this.visitors.held()) want(objectId);
         for (const id of this.visitors.burning()) want(id);
       }
-      for (const fuel of elements?.fuels ?? []) want(fuel.id, !!elements?.waters);
+      for (const fuel of elements?.fuels ?? [])
+        want(fuel.id, !!elements?.waters || elements?.things[fuel.id]?.heat === "burning");
       if (elements)
         for (const part of (header.state as Partial<WorldState>).structure ?? [])
           want(part.id, true);

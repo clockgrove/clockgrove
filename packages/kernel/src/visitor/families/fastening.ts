@@ -92,6 +92,7 @@ export function barRoles(
 ) {
   const id = thing.objectId;
   if (
+    state.elements?.things[id]?.ash ||
     thing.useCondition?.broken ||
     thing.useCondition?.consumed ||
     state.fastenings?.braces.some((b) => b.objectId === id) ||
@@ -163,11 +164,12 @@ export function decideFastening(
     if (!way.ok && way.code !== "fastened") return way;
   }
   const carried = new Set<string>(visitorInventory(possessions, personaId));
-  const carries = (id: string) => carried.has(id);
+  const carries = (id: string) => carried.has(id) && !state.elements?.things[id]?.ash;
   if (action.kind === "brace") {
     const found = resolveVisitorTarget(policy, current, visitor, action.objectId);
     if (!found.ok) return found;
     const id = found.objectId;
+    if (state.elements?.things[id]?.ash) return no("unavailable", "Only ash remains.");
     if (policy.carrying && visitorFact(policy, id, "propulsion")) {
       const contents = new Set(withInside(state, id));
       const denied = consentDenial(policy, state, visitor, contents);
@@ -248,7 +250,7 @@ export function decideFastening(
     door ??
     (id === undefined
       ? undefined
-      : thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
+      : thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state));
   if (!hold) return no("not-fastened", "Nothing holds that shut.");
   if (action.kind === "force") {
     if (!holdsFast(hold)) return no("not-fastened", "Nothing holds that shut.");

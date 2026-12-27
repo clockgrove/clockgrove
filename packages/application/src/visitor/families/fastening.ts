@@ -161,7 +161,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       list(
         item.id,
         item.name,
-        thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.objectId),
+        thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.objectId, state),
       );
     return offers;
   },

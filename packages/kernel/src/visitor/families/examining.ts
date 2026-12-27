@@ -76,6 +76,16 @@ function factsOf(
   };
   const sensed = (fact: string) =>
     FACT_SENSES.filter((sense) => (THING_FACTS_SENSED[sense] as readonly string[]).includes(fact));
+  if (state.elements?.things[thing.objectId]?.ash)
+    return [
+      ...tell("mass", sensed("mass"), feltMass(policy, state, thing.objectId)),
+      {
+        fact: "condition",
+        by: ["sight", "touch", "smell"],
+        value: "ash",
+        words: "It has burned to dry ash.",
+      },
+    ];
   // What was divided off an amount is made of what that is made of.
   const source = thing.partOf ?? thing.objectId;
   const material = visitorFactRecord(policy, source, "material")?.secret
@@ -253,6 +263,7 @@ export function feltOnLift(
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const facts: ExaminedFact[] = [];
   for (const fact of hidden) {
+    if (current.state.elements?.things[id]?.ash && fact !== "mass") continue;
     const value = visitorFact(policy, id, fact);
     if (value === undefined) continue;
     if (
@@ -312,13 +323,18 @@ export function examineThing(
       return told.length ? [{ fact, senses: told, value, words }] : [];
     },
   );
-  const seen = senses.includes("sight");
+  const seen = senses.includes("sight") && !current.state.elements?.things[objectId]?.ash;
   // What an act made or divided off already says how many it is in its description.
   const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
   const marks =
     seen &&
     forceMarks(
-      thingFasteningHold(policy.fastenings ?? [], current.state.fastenings ?? {}, objectId),
+      thingFasteningHold(
+        policy.fastenings ?? [],
+        current.state.fastenings ?? {},
+        objectId,
+        current.state,
+      ),
     );
   const text = [
     ...(seen ? [view.description] : []),

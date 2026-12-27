@@ -53,7 +53,8 @@ function available(look: Look) {
   const damaged = new Set<string>();
   for (const [id, thing] of shown) {
     const item = visitorItemById(policy, id);
-    if (!item || thing.id !== visitorHandle(policy, item)) continue;
+    if (state.elements?.things[id]?.ash || !item || thing.id !== visitorHandle(policy, item))
+      continue;
     const { entity, held, loose } = inView.get(id)!;
     if (policy.carrying && visitorFact(map, id, "propulsion")) {
       if (loose || held) {
@@ -79,7 +80,10 @@ function available(look: Look) {
       }
     } else if (held) brace = true;
     if (sensing) {
-      offer(thing.id, thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
+      offer(
+        thing.id,
+        thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id, state),
+      );
       if (
         loose &&
         !policy.secretElements?.has(id) &&

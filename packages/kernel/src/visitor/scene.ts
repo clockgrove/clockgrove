@@ -126,6 +126,8 @@ function look(
       const entity = local.get(item.id)!;
       const view = visitorItem(policy, visitor, item, !sightless);
       if (!view) return [];
+      if (!sightless && state.elements?.things[item.id]?.ash)
+        return [{ ...view, description: "It has burned to dry ash." }];
       if (item.group && !sightless) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
@@ -149,7 +151,7 @@ function look(
             describeAmount(policy, entity) +
             describeUseCondition(entity.useCondition) +
             describeHold(
-              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id),
+              thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
               view.name,
             ),
           ...(entity.useCondition?.damageEventId && {
