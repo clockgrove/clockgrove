@@ -59,8 +59,10 @@ export const holderId = (holder: Holder): string =>
 export const byId = (left: { readonly objectId: string }, right: { readonly objectId: string }) =>
   left.objectId < right.objectId ? -1 : left.objectId > right.objectId ? 1 : 0;
 
-export const possessionOf = ({ objectId, heldBy }: WorldEntity): Possession[] =>
-  heldBy === undefined ? [] : [{ objectId, holder: heldBy }];
+export const possessionOf = ({ objectId, heldBy, carriage }: WorldEntity): Possession[] =>
+  heldBy === undefined
+    ? []
+    : [{ objectId, holder: heldBy, ...(carriage?.gift && { gift: true as const }) }];
 
 const known = new WeakMap<WorldState, WorldVisitors>();
 
@@ -106,7 +108,12 @@ export function sensesOf(
   if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
   // In the light a group looks alike, but its holder can still tell a known gift apart.
   const held = body?.discoveries.length
-    ? new Set(visitors.heldBy?.([body.personaId]).map((p) => p.objectId))
+    ? new Set(
+        visitors
+          .heldBy?.([body.personaId])
+          .filter((p) => p.gift)
+          .map((p) => p.objectId),
+      )
     : undefined;
   const shown = held && body?.discoveries.filter((id) => held.has(id));
   return {
@@ -417,7 +424,7 @@ export function recordHolder(
   state: WorldState,
   objectId: ObjectId,
   holder: Holder | null,
-  fromContainer?: ObjectId,
+  move?: { fromContainer?: ObjectId; put?: boolean; gift?: boolean },
 ): WorldState {
   const facts = state.fastenings;
   if (facts?.braces.some((b) => b.objectId === objectId))
@@ -439,23 +446,30 @@ export function recordHolder(
       ),
     };
   }
-  if (holder) {
-    // Remember the placement before even a character can walk away with the thing.
+  if (holder || move?.put) {
+    // A loose thing can go straight into a container. Its new parent is already in state.
     const carried = withContents(state.entities, [objectId]);
     state = {
       ...state,
       entities: state.entities.map((thing) => {
         if (!carried.has(thing.objectId)) return thing;
         const containerId =
-          thing.objectId === objectId ? fromContainer : thing.containment?.containerId;
-        const home = thing.carriage ?? {
+          thing.objectId === objectId ? move?.fromContainer : thing.containment?.containerId;
+        const { gift: _gift, ...home } = thing.carriage ?? {
           spaceId: thing.spaceId,
           pose: thing.pose,
           ...(containerId && { containerId }),
         };
         return {
           ...thing,
-          carriage: holder.kind === "persona" ? { ...home, last: holder.personaId } : home,
+          carriage:
+            holder?.kind === "persona"
+              ? {
+                  ...home,
+                  last: holder.personaId,
+                  ...(move?.gift && thing.objectId === objectId && { gift: true as const }),
+                }
+              : home,
         };
       }),
     };

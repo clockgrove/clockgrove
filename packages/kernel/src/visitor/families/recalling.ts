@@ -137,15 +137,18 @@ export function decideRecall(
     tiedToAnother(policy, state, objectId)
   )
     return unavailable;
+  const crossing = spaceId !== home.spaceId;
   if (
-    spaceId !== home.spaceId &&
-    (objects.some((t) => ceilingOf(policy, t.archetypeId) !== "world") ||
-      resolve(
-        policy,
-        { ...caller, spaceId, roles },
-        { kind: "crossSpace", spaceId: home.spaceId },
-        objects,
-      ).denial)
+    objects.some((t) => {
+      const ceiling = ceilingOf(policy, t.archetypeId);
+      return ceiling === "anchored" || (crossing && ceiling !== "world");
+    }) ||
+    resolve(
+      policy,
+      { ...caller, spaceId, roles },
+      crossing ? { kind: "crossSpace", spaceId: home.spaceId } : { kind: "moveWithinSpace" },
+      objects,
+    ).denial
   )
     return unavailable;
   const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));

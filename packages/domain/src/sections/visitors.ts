@@ -34,6 +34,7 @@ declare module "../world.js" {
       readonly pose: SemanticPose;
       readonly containerId?: ObjectId;
       readonly last?: WorldPersonaId;
+      readonly gift?: true;
     };
     /** It was lit and not put out since. */
     readonly burning?: true;
@@ -45,6 +46,7 @@ const carriage = z.strictObject({
   spaceId: id,
   containerId: id.optional(),
   last: id.optional(),
+  gift: z.literal(true).optional(),
   pose: z.strictObject({
     frameId: id,
     frameVersion: z.number().int().positive(),

@@ -1411,7 +1411,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${caller ? publicVisitor(caller).name : "Someone"} called back ${item?.name ?? "something you held"}.`,
+          description: `${caller ? publicVisitor(at, caller).name : "Someone"} called back ${item?.name ?? "something you held"}.`,
           ...(item && { targetId: item.id }),
         });
         continue;

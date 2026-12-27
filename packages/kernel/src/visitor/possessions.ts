@@ -11,6 +11,7 @@ import { consentDenial } from "./owning.js";
 export interface Possession {
   readonly objectId: ObjectId;
   readonly holder: Holder;
+  readonly gift?: true;
 }
 
 /** The caller resolves the route, frame and recipient presence in this timeline. */
@@ -187,6 +188,7 @@ export function resolve(
   policy: InstalledMap,
   visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked">,
   action:
+    | { readonly kind: "moveWithinSpace" }
     | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
     | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
   objects: readonly WorldEntity[],
@@ -245,7 +247,8 @@ export function resolve(
   }));
   if (!known) return { versions, denial: "The room hierarchy is unavailable." };
   const rules: Rule[] = [action.kind];
-  if (action.kind !== "crossSpace") rules.push("moveWithinSpace");
+  if (action.kind !== "crossSpace" && action.kind !== "moveWithinSpace")
+    rules.push("moveWithinSpace");
   for (const binding of chain) {
     const denied = rules.find((rule) =>
       binding.scopeType === "world"

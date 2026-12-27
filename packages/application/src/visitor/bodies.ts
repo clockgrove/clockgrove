@@ -111,8 +111,8 @@ export const holderFacts = (
   state: WorldState,
   objectId: ObjectId,
   holder: Holder | null,
-  fromContainer?: ObjectId,
-) => recorded(() => recordHolder(state, objectId, holder, fromContainer));
+  move?: Parameters<typeof recordHolder>[3],
+) => recorded(() => recordHolder(state, objectId, holder, move));
 
 /** What a recorded move says passed from one owner to another with the thing that moved. */
 export const passingFacts = (state: WorldState, payload: unknown) =>

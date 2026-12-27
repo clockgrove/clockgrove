@@ -3,7 +3,8 @@
 // test-claim: Over a long random run of guest acts the live world, its replay from birth, its replay
 //   from a snapshot and a timeline cut from any point hold the visitors, held things, flames and
 //   finds the per-visitor replay gave, and what a visitor changed reads the same to another visitor,
-//   to a character's act and to a rule, a pack's thing is never taken for a brought one, and who has died stays while any visitor knows of them
+//   to a character's act and to a rule, a pack's thing is never taken for a brought one, and who has died stays while any visitor knows of them.
+//   Same-room recalls respect movement bindings and restore the floor after a direct put.
 
 import type { ObjectId, TimelineId } from "@clockgrove/contracts";
 import { createWorldState, type VisitorIdentity, type WorldState } from "@clockgrove/domain";
@@ -152,6 +153,7 @@ class Place {
   constructor(
     readonly name: string,
     private readonly born: WorldState,
+    private readonly visitorPolicy: object = policy,
   ) {
     this.live = new LivePartition({
       state: born,
@@ -208,7 +210,10 @@ class Place {
         },
       } as never,
       {
-        behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
+        behavior: {
+          behaviorFor: async () => behavior,
+          visitorPolicyFor: async () => this.visitorPolicy,
+        },
         ...(by && {
           visitors: {
             contentHash: behavior.contentHash,
@@ -218,7 +223,7 @@ class Place {
               parent: null,
               frame: { frameId: frames[index] },
             })),
-            policy,
+            policy: this.visitorPolicy,
           },
         }),
         journal: {
@@ -582,4 +587,42 @@ it("keeps the dead a visitor elsewhere still knows of among the world's things",
   const { elsewhere } = LiveWorld.from(state).place({ timed: true });
   expect(elsewhere?.names("stone")).toBe(true);
   expect(elsewhere?.names("nobody-knows")).toBe(false);
+});
+
+it("checks same-room recall bindings and remembers the floor before a direct put", async () => {
+  const restricted = visitor("restricted");
+  const place = new Place("recall", birth, {
+    ...policy,
+    carrying: true,
+    mobility: {
+      ...policy.mobility,
+      bindings: [
+        ...policy.mobility.bindings,
+        {
+          policyId: "stay",
+          policyVersion: "1",
+          scopeType: "persona",
+          scopeId: restricted.personaId,
+          rules: { moveWithinSpace: "deny" },
+        },
+      ],
+    },
+  });
+  for (const player of [ada, bob, restricted]) await place.act("visitor.join", {}, player);
+  const move = (by: VisitorIdentity, kind: string, more = {}) =>
+    place.act("visitor.mobility", { action: { kind, objectId: "hammer", ...more } }, by);
+  for (const kind of ["placeInContainer", "removeFromContainer"])
+    expect((await move(ada, kind, { containerId: "bag" })).outcome).toBe("committed");
+  expect(
+    (await move(ada, "give", { recipient: { kind: "persona", personaId: bob.personaId } })).outcome,
+  ).toBe("committed");
+  expect((await move(restricted, "recall")).stableResult).toMatchObject({
+    refusal: { code: "unavailable" },
+  });
+  expect((await move(ada, "recall")).outcome).toBe("committed");
+  for (const state of [place.state, (await place.replay()).state]) {
+    const hammer = state.entities.find((t) => t.objectId === "hammer")!;
+    expect(hammer.heldBy).toBeUndefined();
+    expect(hammer.containment).toEqual({ kind: "object", capacity: 4 });
+  }
 });
