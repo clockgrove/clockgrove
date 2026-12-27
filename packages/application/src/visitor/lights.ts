@@ -43,10 +43,13 @@ export function witnessedLight(
   if (!thing || thing.containment?.containerId) return;
   const { spaceId } = thing;
   const visitor =
-    personaId && worldMembershipId ? { personaId, principalId, worldMembershipId } : undefined;
+    personaId && worldMembershipId && principalId
+      ? { personaId, principalId, worldMembershipId }
+      : undefined;
   const { seen } = handlingAudience(state, spaceId, policy, senses, perceivers, objectId, visitor);
   if (seen.length)
     return { kind: "light-seen", observers: seen, spaceId, targetId: objectId, lightAction };
+  return undefined;
 }
 
 export function isLightSeen(event: VisitorFactEvent) {

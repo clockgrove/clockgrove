@@ -32,7 +32,7 @@ async function litWorld() {
   fixture.resources[path] = updated;
   fixture.manifest.policies.find((entry: Json) => entry.path === path).sha256 =
     await sha256Hex(updated);
-  return editVisitorPolicy(fixture, (policy) => ({
+  return editVisitorPolicy(fixture, ({ bringing: _bringing, ...policy }) => ({
     ...policy,
     spaces: policy.spaces.map((space) =>
       space.id === "beacon.gallery" ? { ...space, dark: true } : space,
