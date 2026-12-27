@@ -7,7 +7,9 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  type PlaceCargo,
   type PlaceDeclaration,
+  type PlaceDeparture,
   type PlaceEventData,
   type PlayerCrossing,
   placeOfSpace,
@@ -109,9 +111,20 @@ export function refusedDeparture(refusal: RecordedPlaceEvent): EventId {
 /** Who the player on the way is where they go, and by which room's membership, by an event of `PLACE_MESSAGE_EVENTS`; nobody mostly. */
 export function crossingPlayer(
   event: Pick<RecordedPlaceEvent, "type" | "payload">,
-): PlayerCrossing | undefined {
+): (PlayerCrossing & Pick<PlaceCargo, "companions">) | undefined {
+  return departingPlayers(event);
+}
+
+export function departingPlayers(
+  event: Pick<RecordedPlaceEvent, "type" | "payload">,
+):
+  | (PlayerCrossing & Pick<PlaceCargo, "companions"> & Pick<PlaceDeparture, "toSpaceId">)
+  | undefined {
   if (event.type !== "place.departed") return undefined;
-  return kernelEventOf<Recorded<"place.departed">>(event).payload.player;
+  const { player, cargo, toSpaceId } = kernelEventOf<Recorded<"place.departed">>(event).payload;
+  return (
+    player && { ...player, toSpaceId, ...(cargo.companions && { companions: cargo.companions }) }
+  );
 }
 
 /** Where a world that can go back stood as an event was read, and the answers to it taken back, by place. */

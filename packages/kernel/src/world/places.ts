@@ -52,6 +52,7 @@ export interface OtherRoom {
 
 /** A player as they leave for another place, by the way they take, and who they are there. */
 export interface LeavingPlayer extends PlayerCrossing {
+  readonly companions?: PlaceDeparture["cargo"]["companions"];
   readonly body: VisitorBody & { readonly spaceId: PlaceDeparture["fromSpaceId"] };
 }
 
@@ -133,7 +134,12 @@ export function departTo(
   const goer = objectId === undefined ? [] : [objectId];
   const moving = withContents(state.entities, [...goer, ...along]);
   if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
-  const held = heldInPlace(policy, state, moving);
+  const party = new Set(
+    player
+      ? [player.body.personaId, ...(player.companions ?? []).map((one) => one.body.personaId)]
+      : [],
+  );
+  const held = heldInPlace(policy, state, moving, party);
   if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
   // What a player brought is shown, found and deleted by the place it was brought into.
   if (
@@ -166,20 +172,20 @@ export function departTo(
   )
     return refuse("payload.objectId", "place.held-by-water");
   const traveller = objectId === undefined ? undefined : findThing(state, objectId)!;
-  const personaId = player?.body.personaId;
+
   const changes = settleLeaving(context, moving, [
     ...openExchanges(state).flatMap((open) =>
-      open.personaId === personaId
+      party.has(open.personaId)
         ? [
             {
               type: "exchange.ended" as const,
-              payload: { actorId: open.actorId, personaId, by: "player" as const },
+              payload: { actorId: open.actorId, personaId: open.personaId, by: "player" as const },
             },
           ]
         : [],
     ),
     ...exchangesBrokenOff(state, moving, objectId && { objectId, reason }).filter(
-      ({ payload }) => payload.personaId !== personaId,
+      ({ payload }) => !party.has(payload.personaId),
     ),
   ]);
   const settle = physicalEmitter(context);
@@ -220,6 +226,7 @@ export function departTo(
         theirs.map(({ payload, dueAt }) => ({ objectId: payload.objectId, dueAt })),
         fastenings.filter(({ on }) => moving.has(on.entityId)).map(({ id }) => id),
         player?.body,
+        player?.companions,
       ),
     },
   });
@@ -266,13 +273,15 @@ function turnedAway(state: WorldState, { departure, refuse: found }: PlaceCrossi
   const { cargo, toFrameId, toPlaceId } = departure;
   if (toPlaceId !== state.place?.placeId) return "place.other";
   if (!state.spatialFrames.some(({ frameId }) => frameId === toFrameId)) return "place.no-room";
-  const { principalId } = departure.player?.as ?? {};
+  const arriving = new Set([
+    departure.player?.as.principalId,
+    ...(cargo.companions ?? []).map((one) => one.as.principalId),
+  ]);
   if (
     cargo.entities.some(({ objectId }) => findThing(state, objectId) !== undefined) ||
     state.visitors?.some(
       (body) =>
-        body.principalId === principalId &&
-        (body.spaceId !== null || body.steppedOut !== undefined),
+        arriving.has(body.principalId) && (body.spaceId !== null || body.steppedOut !== undefined),
     )
   )
     return "place.already-here";

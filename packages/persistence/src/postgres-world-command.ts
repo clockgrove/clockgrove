@@ -90,8 +90,8 @@ import {
 import {
   PlayerElsewhereError,
   readArrivalAdmitted,
-  readMemberships,
   readMembershipsAt,
+  readPartyMemberships,
   readPlayersElsewhere,
   readSharedWorld,
 } from "./postgres-place-elsewhere.js";
@@ -981,11 +981,35 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             }
           }
           const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
-          const elsewhere =
+          const company =
             caller && travels && locked.document.state.place
+              ? await readPartyMemberships(this.client, place, [
+                  caller.principalId,
+                  ...(request.command.type === VISITOR_MOVE
+                    ? (locked.document.state.visitors ?? [])
+                        .filter(
+                          (body) =>
+                            body.spaceId &&
+                            (body.standing ||
+                              locked.document.state.lifts?.some(
+                                (lift) =>
+                                  lift.up &&
+                                  lift.bearers.some(
+                                    (one) =>
+                                      one.kind === "persona" && one.personaId === body.personaId,
+                                  ),
+                              )),
+                        )
+                        .map((body) => body.principalId)
+                    : []),
+                ])
+              : undefined;
+          const elsewhere =
+            caller && company
               ? {
                   ...(await readPlayersElsewhere(this.client, place, caller.principalId)),
-                  memberships: await readMemberships(this.client, place, caller.principalId),
+                  company,
+                  memberships: company.get(caller.principalId) ?? [],
                 }
               : undefined;
           const { place: division } = locked.document.state;
