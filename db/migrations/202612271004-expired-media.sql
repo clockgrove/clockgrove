@@ -56,6 +56,8 @@ GRANT EXECUTE ON FUNCTION clockgrove.queue_orphan_media(jsonb), clockgrove.claim
 CREATE OR REPLACE FUNCTION clockgrove.delete_kept_worlds(t text, doomed text[]) RETURNS void
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
+  -- Wait for in-flight foreign key references before taking the deletion snapshot.
+  PERFORM 1 FROM clockgrove.worlds WHERE tenant_id = t AND world_id = ANY (doomed) FOR UPDATE;
   WITH d1 AS (DELETE FROM clockgrove.actor_activation_policies WHERE tenant_id = t AND world_id = ANY (doomed)),
   d2 AS (DELETE FROM clockgrove.actor_activations WHERE tenant_id = t AND world_id = ANY (doomed)),
   d3 AS (DELETE FROM clockgrove.actor_beliefs WHERE tenant_id = t AND world_id = ANY (doomed)),
@@ -141,19 +143,20 @@ BEGIN
   d77 AS (DELETE FROM clockgrove.media_deletions WHERE tenant_id = t AND world_id = ANY (doomed)),
   d78 AS (DELETE FROM clockgrove.media_desk_consents WHERE tenant_id = t AND world_id = ANY (doomed)),
   d79_gone AS (DELETE FROM clockgrove.media_desk_gone WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d79 AS (DELETE FROM clockgrove.media_desk_items WHERE tenant_id = t AND world_id = ANY (doomed) RETURNING world_id, principal_id, item_id, state),
-  d80 AS (DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id = t AND world_id = ANY (doomed) RETURNING world_id, principal_id, ticket_id, item_id),
+  d79 AS (DELETE FROM clockgrove.media_desk_items WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d80 AS (DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_addresses AS (DELETE FROM clockgrove.member_news_addresses WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_news AS (DELETE FROM clockgrove.member_news WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_places AS (DELETE FROM clockgrove.member_news_places WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_signals AS (DELETE FROM clockgrove.member_news_signals WHERE tenant_id = t AND world_id = ANY (doomed)),
+  -- Sibling deletes share this statement's snapshot, so both source tables are still visible.
   expired_media AS (
     INSERT INTO clockgrove_birth.expired_media (tenant_id,digest,sender,upload,subject)
       SELECT t, clockgrove.media_world_digest(t,world_id), principal_id, false, item_id
-        FROM d79 WHERE state <> 'erased'
+        FROM clockgrove.media_desk_items WHERE tenant_id = t AND world_id = ANY (doomed) AND state <> 'erased'
       UNION ALL
       SELECT t, clockgrove.media_world_digest(t,world_id), principal_id, item_id IS NULL, coalesce(item_id,ticket_id)
-        FROM d80
+        FROM clockgrove.media_desk_tickets WHERE tenant_id = t AND world_id = ANY (doomed)
       ON CONFLICT DO NOTHING
   ),
   d81 AS (DELETE FROM clockgrove.media_forgettings WHERE tenant_id = t AND world_id = ANY (doomed)),
