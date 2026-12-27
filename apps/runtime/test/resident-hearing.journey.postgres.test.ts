@@ -6,7 +6,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TalkReceipt } from "@clockgrove/contracts";
+import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
+import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
@@ -23,7 +25,21 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
   if (!isNativeWorldOwnerChild()) {
     const pack = await mkdtemp(join(tmpdir(), "resident-hearing-"));
     onTestFinished(() => rm(pack, { recursive: true, force: true }));
-    const source = await editVisitorPolicy(await buildVisitorWorldSource(true), (policy) => ({
+    const fixture = await buildVisitorWorldSource(true);
+    const path = "policies/disclosure.json";
+    const bytes = encodeResource({
+      type: "clockgrove.disclosure-policy",
+      schemaVersion: 1,
+      actors: [{ actorId: "beacon.pilot", withhold: [] }],
+    });
+    fixture.resources[path] = bytes;
+    fixture.manifest.policies.push({
+      id: "beacon.disclosure",
+      version: 1,
+      path,
+      sha256: await sha256Hex(bytes),
+    });
+    const source = await editVisitorPolicy(fixture, (policy) => ({
       ...policy,
       entities: policy.entities.map((e) => (e.id === "beacon.hammer" ? { ...e, light: true } : e)),
       standingSounds: [
