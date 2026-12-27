@@ -1,0 +1,280 @@
+import { decodeOpaqueId, type ObjectId, type SimTimeMs, type SpaceId } from "@clockgrove/contracts";
+import {
+  characterHolder,
+  isCharacter,
+  openExchanges,
+  passedAlong,
+  type WorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
+import { withAmounts } from "../visitor/amounts.js";
+import { visitorsOf } from "../visitor/bodies.js";
+import { actingAs, busyWith, promisedDenial } from "../visitor/characters.js";
+import { moveWithDamage } from "../visitor/damage.js";
+import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
+import { tiredDenial, workDone } from "../visitor/know-how.js";
+import { emptyVisitorSenses } from "../visitor/knowledge.js";
+import { bearingDenial } from "../visitor/lifts.js";
+import { visitorDark } from "../visitor/light.js";
+import { bodyKind } from "../visitor/loads.js";
+import { withOwners } from "../visitor/owning.js";
+import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
+import { visitorInventory } from "../visitor/possessions.js";
+import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
+import type { WorldContext, WorldKernelInput } from "./input.js";
+import { MAX_TIME } from "./limits.js";
+import { sharedWorld } from "./ownership.js";
+import { characterWalk } from "./pursuit.js";
+
+interface Due {
+  actorId: ObjectId;
+  round: ResidentRound | undefined;
+  index: number;
+  completedLap: boolean;
+  at: SimTimeMs;
+}
+export function nextRound(state: WorldState, map: InstalledMap | undefined, through: bigint) {
+  let due: Due | undefined;
+  if (!map?.residentRounds && !state.residentRounds?.length) return;
+  const cursors = new Map(state.residentRounds?.map((row) => [row.actorId, row]));
+  const rounds = new Map<ObjectId, ResidentRound | undefined>(
+    map?.residentRounds?.map((round) => [round.actorId as ObjectId, round]),
+  );
+  // Stored deadlines still wake the place after an itinerary is removed.
+  for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
+  for (const [actorId, round] of rounds) {
+    const cursor = cursors.get(actorId);
+    const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
+    if (at == null || at > through) continue;
+    if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
+    const time = (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs;
+    if (!due || time < due.at || (time === due.at && actorId < due.actorId))
+      due = {
+        actorId,
+        round,
+        index: cursor?.index ?? 0,
+        completedLap: !!cursor?.completedLap,
+        at: time,
+      };
+  }
+  return due;
+}
+
+type Effect = Pick<
+  Extract<
+    WorldEvent,
+    {
+      type:
+        | "person.worked"
+        | "resident.stepped"
+        | "resident.took"
+        | "resident.dropped"
+        | "resident.gave";
+    }
+  >,
+  "type" | "payload"
+>;
+function attempt(
+  context: WorldContext,
+  state: WorldState,
+  map: InstalledMap,
+  round: ResidentRound,
+  { index, completedLap }: Due,
+  schedules: WorldKernelInput["schedules"],
+  mover: string | undefined,
+) {
+  const step = round.steps[index];
+  if (!step) return;
+  const actor = state.entities.find((e) => e.objectId === round.actorId);
+  if (
+    !isCharacter(actor) ||
+    actor.objectId === mover ||
+    actor.heldBy ||
+    actor.containment?.containerId ||
+    actor.useCondition?.lead ||
+    busyWith(actor) ||
+    promisedDenial(map, state, actor.objectId) ||
+    bearingDenial(map, state, actor.objectId) ||
+    openExchanges(state).some((e) => e.actorId === actor.objectId)
+  )
+    return;
+  const { objectId: actorId, spaceId } = actor;
+  map = { ...map, ...withAmounts(map, context.input.pack.pack.policy.amounts, state) };
+  const visitors = visitorsOf(state);
+  const senses = { ...emptyVisitorSenses, burning: visitors.burning() };
+  const { self, theirs } = actingAs({ state, possessions: visitors.held() }, actorId);
+  if (visitors.held().some(({ holder }) => holder.kind === "persona" && holder.personaId === self))
+    return;
+  // Only completed crossings can be remembered. A blocked walk never advances the index.
+  let room = round.startSpaceId;
+  const crossings = [];
+  for (const [i, previous] of round.steps.entries()) {
+    if (i === index && spaceId !== room) return;
+    if (i === index && !completedLap) break;
+    if (previous.kind !== "go") continue;
+    const to = map.spaces
+      .find((r) => r.id === room)
+      ?.exits.find((e) => e.name === previous.exit)?.to;
+    if (!to) return;
+    crossings.push({
+      kind: "moved" as const,
+      personaId: self,
+      fromSpaceId: room as SpaceId,
+      spaceId: to as SpaceId,
+      exit: previous.exit,
+    });
+    room = to;
+  }
+  if (step.kind === "go") {
+    const exit = map.spaces
+      .find((room) => room.id === spaceId)
+      ?.exits.find((e) => e.name === step.exit);
+    if (
+      !exit ||
+      !decideVisitorAction(
+        map,
+        spaceId,
+        { kind: "move", exit: step.exit },
+        {
+          personaId: self,
+          senses: { ...senses, crossings },
+          state,
+          possessions: theirs.possessions,
+        },
+      ).ok
+    )
+      return;
+    if (
+      exit.requires &&
+      !meetsExitRequirement(
+        state,
+        visitorInventory(theirs.possessions, self),
+        senses.burning,
+        exit.requires,
+      )
+    )
+      return;
+    const moves = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
+    return moves?.length ? { moves, actions: [] } : undefined;
+  }
+  const person = characterHolder(actorId);
+  const visitor = {
+    personaId: self,
+    asked: { by: self, body: bodyKind(actor) },
+    together: [person],
+    resident: true,
+    roles: [],
+    presentPersonas: [],
+    spaceId: spaceId as SpaceId,
+    senses,
+  };
+  const policy = withOwners(map, context.input.pack.pack.policy.ownership, sharedWorld(state));
+  const actions: Effect[] = [];
+  let current = theirs;
+  function tryAct(action: MobilityAction) {
+    const cause = decodeOpaqueId(
+      "round-" + actorId + "-" + state.simulationTime + "-" + action.kind,
+      "EventId",
+    );
+    const { movement, damage } = moveWithDamage(policy, current, visitor, action, cause);
+    if (!movement.ok || (damage && !damage.ok)) return;
+    current = damage ?? movement;
+    if (!damage || (!damage.changes.length && damage.state.structure === state.structure))
+      return {};
+    const { changes, ...effects } = damage.effects;
+    return {
+      damage: {
+        ...effects,
+        changes: changes.map(({ objectId, made, pieces }) => ({
+          objectId,
+          ...(made && { made }),
+          ...(pieces && { pieces }),
+        })),
+      },
+    };
+  }
+  const objectId = step.objectId as ObjectId;
+  const payload = { actorId, spaceId, objectId };
+  if (step.kind === "drop" || step.kind === "swap") {
+    const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;
+    const dropped = tryAct({ kind: "drop", objectId: leave });
+    if (!dropped) return;
+    actions.push({
+      type: "resident.dropped",
+      payload: { ...payload, objectId: leave, ...dropped },
+    });
+  }
+  if (step.kind === "give") {
+    const recipientId = step.recipientId as ObjectId;
+    if (
+      visitorDark(policy, spaceId, state, senses) ||
+      !tryAct({ kind: "give", objectId, recipient: characterHolder(recipientId) })
+    )
+      return;
+    const passes = passedAlong(
+      state,
+      context.input.pack.pack.policy.ownership,
+      objectId,
+      person,
+      characterHolder(recipientId),
+      "gift",
+    );
+    actions.push({ type: "resident.gave", payload: { ...payload, recipientId, passes } });
+  }
+  if (step.kind === "take" || step.kind === "swap") {
+    if (visitorDark(policy, spaceId, state, senses) || tiredDenial(policy, state, person)) return;
+    const taken = tryAct({ kind: "pickup", objectId });
+    if (!taken) return;
+    actions.push(
+      { type: "resident.took", payload: { ...payload, ...taken } },
+      ...workDone(policy, state, person),
+    );
+  }
+  return { moves: [], actions };
+}
+
+export function roundStep(
+  context: WorldContext,
+  state: WorldState,
+  map: InstalledMap | undefined,
+  due: Due,
+  schedules: WorldKernelInput["schedules"],
+  mover: string | undefined,
+) {
+  const { actorId, round, index, at } = due;
+  const actions: Effect[] = [];
+  if (
+    !map ||
+    !round?.steps[index] ||
+    !isCharacter(state.entities.find((e) => e.objectId === actorId))
+  ) {
+    actions.push({
+      type: "resident.stepped",
+      payload: {
+        actorId,
+        index,
+        ...(due.completedLap && { completedLap: true as const }),
+        nextAt: null,
+      },
+    });
+    return { moves: [], actions };
+  }
+  const result = attempt(context, state, map, round, due, schedules, mover);
+  const next = !result && round.steps[index]?.kind === "go" ? index : index + 1;
+  const when = at + BigInt(round.intervalMs);
+  if (result) actions.push(...result.actions);
+  actions.push({
+    type: "resident.stepped",
+    payload: {
+      actorId,
+      index: next % round.steps.length,
+      ...(round.repeat &&
+        (due.completedLap || next === round.steps.length) && { completedLap: true as const }),
+      nextAt:
+        when > MAX_TIME || (!round.repeat && next === round.steps.length)
+          ? null
+          : (when as SimTimeMs),
+    },
+  });
+  return { moves: result?.moves ?? [], actions };
+}

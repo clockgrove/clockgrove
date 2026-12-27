@@ -1,0 +1,2 @@
+event resident.stepped 1
+reducer resident.stepped 1

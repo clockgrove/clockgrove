@@ -88,6 +88,12 @@ export function goneTogether(
         gone.add(id);
         walkers.add(id);
       }
+    } else if (
+      event.type === "resident.took" ||
+      event.type === "resident.dropped" ||
+      event.type === "resident.gave"
+    ) {
+      gone.add(event.payload.objectId);
     } else if (event.type.startsWith("order.")) {
       const { orderId, moved, fetched } = event.payload as {
         readonly orderId: string;

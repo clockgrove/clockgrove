@@ -283,7 +283,8 @@ export function splitIntoPlaces(
     state.visitors ||
     state.privateHoldings ||
     state.fastenings ||
-    state.pursuits
+    state.pursuits ||
+    state.residentRounds
   )
     fail("state", "a world is divided before anyone has played in it");
 
@@ -915,6 +916,9 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
       state.stances && { stances: stancesWhere(state.stances, (actorId) => !gone.has(actorId)) }),
     // Whoever it was looking for is in this place, so the trail ends here.
     ...(state.pursuits && { pursuits: stay(state.pursuits) }),
+    ...(state.residentRounds && {
+      residentRounds: state.residentRounds.filter(({ actorId }) => !gone.has(actorId)),
+    }),
   };
   for (const { objectId } of cargo.entities) next = withoutExchangesOf(next, objectId);
   return next;
