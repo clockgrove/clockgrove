@@ -95,6 +95,8 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
+  readonly scope: import("../types.js").RuntimeScope;
+  readonly context: import("@clockgrove/contracts/trusted").TrustedExecutionContext;
   readonly installed: InstalledVisitorPolicy;
 }
 
