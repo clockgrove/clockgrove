@@ -49,6 +49,10 @@
                   "type": "string",
                   "const": "shared_carry"
                 },
+                "confirm": {
+                  "type": "string",
+                  "minLength": 1
+                },
                 "act": {
                   "type": "string",
                   "enum": [
@@ -187,6 +191,10 @@
                 "tool": {
                   "type": "string",
                   "const": "shared_use"
+                },
+                "confirm": {
+                  "type": "string",
+                  "minLength": 1
                 },
                 "toolId": {
                   "type": "string",
