@@ -62,13 +62,35 @@ export function visitorAudience(
   perception?: WorldPerceptionPolicy,
   targetId?: string,
 ) {
-  const { policy: map, personaId } = visitor;
+  return handlingAudience(
+    state,
+    spaceId,
+    visitor.policy,
+    visitor.senses ?? sensesOf(visitorsOf(state), visitor),
+    perception,
+    targetId,
+    visitor,
+  );
+}
+
+/** A physical placement can be visible even when no visitor was identified. */
+export function handlingAudience(
+  state: WorldState,
+  spaceId: SpaceId,
+  map: CarryingMap,
+  senses: VisitorSenses,
+  perception: WorldPerceptionPolicy | undefined,
+  targetId: string | undefined,
+  visitor?: VisitorIdentity,
+) {
   const bodies = visitorsOf(state);
   const visible =
-    !visitorDark(map, spaceId, state, visitor.senses ?? sensesOf(bodies, visitor)) &&
-    !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId);
+    !visitorDark(map, spaceId, state, senses) &&
+    (!visitor || !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId));
   const audience = (sense: "sight" | "sound") =>
-    perception && resolveVisitorSpeechAudience(state, spaceId, personaId, sense, perception.policy);
+    visitor &&
+    perception &&
+    resolveVisitorSpeechAudience(state, spaceId, visitor.personaId, sense, perception.policy);
   const eyes = visible && audience("sight");
   const ears = targetId === undefined ? audience("sound") : undefined;
   const declared = perception && new Set(perception.actors);

@@ -777,6 +777,8 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly lightAction?: PerceivedEvent["lightAction"];
+  readonly actorId?: string;
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
   readonly eventId: string;
@@ -828,7 +830,8 @@ export function perceiveRecordedSpeech(
       perceived: {
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
-        actorId: null,
+        actorId: source.actorId ?? null,
+        lightAction: source.lightAction,
         targetId: source.targetId ?? null,
       },
     });
@@ -910,6 +913,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly lightAction?: PerceivedEvent["lightAction"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
@@ -925,6 +929,8 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(reason.detailLevel === "full" &&
+            perceived.lightAction && { lightAction: perceived.lightAction }),
           ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,

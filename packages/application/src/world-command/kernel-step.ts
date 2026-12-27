@@ -709,12 +709,14 @@ export function runKernel(
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
   const sensory =
-    placementPolicy?.standingSounds?.length &&
+    placementPolicy &&
+    (placementPolicy.standingSounds?.length || command.type === "containment.put") &&
     events.length &&
     (locked.visitorListeners?.length || perception?.policy.actors.length)
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
+          beforePlacement: () => basis.state(),
           senses: locked.visitorSenses ?? emptyVisitorSenses,
           listeners: locked.visitorListeners ?? [],
           ...(perception && { perceivers: perception.policy }),

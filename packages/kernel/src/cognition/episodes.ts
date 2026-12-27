@@ -138,6 +138,12 @@ export function episodeSaliencePolicy(
         [sourceEventType]: SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
       },
     };
+  if (sourceEventType === "visitor.sense")
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-witnessed-light-salience@1",
+      eventWeights: { ...SALIENCE_POLICY.eventWeights, "visitor.sense": SALIENCE_POLICY.threshold },
+    };
   if (sourceEventType === "visitor.examined")
     return {
       ...SALIENCE_POLICY,

@@ -11,6 +11,11 @@ set `reverse` on either exit to the corresponding return exit's name. Crossing o
 route never teaches a visitor a different route between the same rooms.
 
 `decideVisitorSense` lights or extinguishes a local loose or personally held `light`.
+A resident with full sight of the visitor and the light remembers lighting it,
+putting it out or covering it in a container. Judge sight on the lit side of the
+change. Private `light-seen` evidence fixes the witnesses for recovery. A physical
+placement without an attributed persona names no doer.
+
 Listening and touching find local things marked with the matching `discoverBy`.
 A found condition can override that sense with explicit actions. Free text
 requires explicit `referee` permission. A conditioned discovery, mark, break (a tear too),
