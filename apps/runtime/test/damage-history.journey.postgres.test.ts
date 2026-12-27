@@ -51,7 +51,8 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
           visitors: { maximum: 4 },
           structure: [
             { id: chair, part: "post", bears: 30000 },
-            { id: desk, part: "panel", restsOn: [chair], bears: 0 },
+            { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
+            { id: chest, part: "panel", restsOn: [desk], bears: 0 },
           ],
         },
       },
@@ -84,6 +85,14 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       expect((await history(town.token, desk)).changes).toMatchObject([
         { how: "try", tool: toolId, from: "whole", to: "marked" },
       ]);
+      await play(town.token, pickup);
+      await play(town.token, { ...pickup, thingId: axe });
+      await play(town.token, { kind: "put", objectId: axe, containerId: chest });
+      await play(town.token, { ...hit, targetId: chest });
+      expect((await history(town.token, chest)).changes.at(-1)).toMatchObject({
+        to: "broken",
+        spilled: [axe],
+      });
       const starter = await ask("play_start", { entry: "invited", time: "play" });
       const invite = () => ask("play_join", { invitation: starter.invitation });
       const actor = await invite(),
@@ -141,6 +150,10 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         by: actor.personaId,
         tool: toolId,
       });
+      expect((await history(starter.token, chest)).changes).toEqual([
+        ...fallen.changes,
+        expect.objectContaining({ thing: chest, after: desk, to: "fallen" }),
+      ]);
       expect((await history(token, board)).changes.at(-1)).toMatchObject({
         pieces: expect.arrayContaining([board]),
         thing: chair,

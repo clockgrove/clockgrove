@@ -9,12 +9,7 @@ import {
   type VisitorRefereePayload,
 } from "@clockgrove/application";
 import { type NotebookChange } from "@clockgrove/contracts";
-import {
-  entitiesInside,
-  type VisitorIdentity,
-  type WorldEvent,
-  type WorldState,
-} from "@clockgrove/domain";
+import { type VisitorIdentity, type WorldEvent, type WorldState } from "@clockgrove/domain";
 import {
   type CarryingMap,
   type DamageEffects,
@@ -23,7 +18,10 @@ import {
   sensesOf,
   substance,
   visitorDark,
+  visitorFactRecord,
+  visitorHandle,
   visitorInView,
+  visitorItemById,
   visitorsOf,
   type WorldPerceptionPolicy,
   withAmounts,
@@ -53,7 +51,11 @@ function condition(state: WorldState, id: string, map: CarryingMap) {
 
 /** The initiating event owns the changes. Subsequent anonymous sight/sound notices
  * are not additional blows. Never copy a whole effect (injuries, holdings or claims). */
-function changes({ event, before, state, kernelEvent }: Step, map: CarryingMap): Change[] {
+function changes(
+  { event, before, state, kernelEvent }: Step,
+  map: CarryingMap,
+  previous: Change | undefined,
+): Change[] {
   const result: Change[] = [];
   const payload = event.payload as {
     damage?: readonly unknown[];
@@ -114,23 +116,24 @@ function changes({ event, before, state, kernelEvent }: Step, map: CarryingMap):
   }
   for (const change of effects?.changes ?? []) {
     const { objectId: thing, how, from, to, pieces, made, by, on, spaceId } = change;
-    const spilled: string[] = [];
-    if (to === "broken" && !state.entities.some((e) => e.objectId === thing)) {
-      const inside = new Set(entitiesInside(before.entities, thing));
-      for (const id of inside) {
-        spilled.push(id);
-        for (const child of entitiesInside(before.entities, id)) inside.add(child);
-      }
-    }
+    const { spilled } = change;
+    // A pack strike (including a tried feat) settles its supports on the first notice.
+    const start =
+      payload.notice?.cascade && previous?.cause === change.cause ? previous : undefined;
     result.push({
       ...root,
+      cause: change.cause,
+      ...(start?.act && { act: start.act }),
+      ...(start?.by && { by: start.by }),
+      ...(start?.target && { target: start.target }),
+      ...(start?.tool && { tool: start.tool }),
       thing,
       how,
       from,
       to,
       ...(pieces?.length && { pieces }),
       ...(made && { made }),
-      ...(spilled.length && { spilled }),
+      ...(spilled?.length && { spilled }),
       ...(how === "mend" && by && { used: by }),
       ...(how === "blow" && by && !tool && { tool: by }),
       ...(by &&
@@ -183,6 +186,7 @@ function changes({ event, before, state, kernelEvent }: Step, map: CarryingMap):
  * for a witness. In particular a guessed piece id cannot find its unseen parent. */
 export class DamageHistory {
   private readonly rows: { full: Change; seen: Change | undefined; gap: boolean }[] = [];
+  private readonly handles = new Map<string, string>();
   private readonly names = new Map<string, string>();
   private readonly last = new Map<string, string>();
   private readonly missed = new Set<string>();
@@ -212,7 +216,8 @@ export class DamageHistory {
   }
   private view(state: WorldState, event: StoredEvent) {
     const people = visitorsOf(state);
-    const spaceId = people.body(this.reader)?.spaceId;
+    const body = people.body(this.reader);
+    const spaceId = !body?.steppedOut && body?.spaceId;
     const map = withAmounts(this.map, this.map.amounts, state);
     const observer = { personaId: this.reader.personaId, senses: sensesOf(people, this.reader) };
     const lit =
@@ -235,6 +240,7 @@ export class DamageHistory {
       if (this.starter || this.claimed.has(id)) this.names.set(id, item.name);
       if (!view || !view.has(id)) return;
       this.names.set(id, item.name);
+      this.handles.set(id, item.id);
       return item.id;
     };
   }
@@ -244,7 +250,7 @@ export class DamageHistory {
       event.principalId === this.reader.principalId &&
       event.attribution.personaId === this.reader.personaId &&
       event.attribution.worldMembershipId === this.reader.worldMembershipId;
-    const rows = changes(step, this.map);
+    const rows = changes(step, this.map, this.rows.at(-1)?.full);
     const arrival = own && event.type === VISITOR_TRANSITION;
     if (!rows.length && !arrival) return;
     const prior = this.view(before, event),
@@ -272,22 +278,29 @@ export class DamageHistory {
         now = next(id);
       const named = (item: string) => prior(item) ?? next(item);
       const acted = own && !step.kernelEvent;
+      const operand = (raw: string) => {
+        const item = visitorItemById(this.map, raw);
+        return item ? visitorHandle(this.map, item) : raw;
+      };
       const direct = acted || (was && (!target || prior(target)));
       const list = (items: readonly string[] | undefined) =>
         items?.flatMap((item) => next(item) ?? []);
       const parts = list(pieces),
         loose = list(spilled);
-      const shownTool = tool && (acted ? tool : named(tool));
-      const material = used && (acted ? used : named(used));
-      const shownTarget = acted ? target : target && prior(target);
+      const shownTool = tool && (acted ? operand(tool) : named(tool));
+      const material = used && (acted ? operand(used) : named(used));
+      const shownTarget = target && (acted ? operand(target) : prior(target));
       const product = made && next(made),
         support = after && named(after),
         landing = on && named(on);
+      const hidden =
+        visitorFactRecord(this.map, id, "condition")?.secret ||
+        (act === "fire" && visitorFactRecord(this.map, id, "heat")?.secret);
       const seen: Change | undefined =
-        acted || was || now
+        !hidden && (acted || was || now)
           ? {
               kind: "change",
-              thing: was || now || id,
+              thing: was || now || operand(id),
               how,
               to,
               ...((acted || was) && from && { from }),
@@ -318,6 +331,11 @@ export class DamageHistory {
       for (const entity of state.entities) {
         const id = entity.objectId;
         if (next(id) && (thing === id || this.names.get(id) === thing)) {
+          if (
+            visitorFactRecord(this.map, id, "condition")?.secret ||
+            visitorFactRecord(this.map, id, "heat")?.secret
+          )
+            continue;
           const value = condition(state, id, this.map);
           if (value) this.last.set(id, value);
           if (this.missed.delete(id)) {
@@ -331,7 +349,9 @@ export class DamageHistory {
   answer(thing?: string) {
     const wanted = new Set<string>();
     if (thing) {
-      wanted.add(thing);
+      if (this.starter || this.claimed.has(thing) || !visitorItemById(this.map, thing)?.discoverBy)
+        wanted.add(thing);
+      for (const [id, handle] of this.handles) if (handle === thing) wanted.add(id);
       for (const [id, name] of this.names) if (name === thing) wanted.add(id);
     }
     const subjects = new Set(wanted);
@@ -349,6 +369,8 @@ export class DamageHistory {
         (change.pieces?.some((id) => wanted.has(id)) || (change.made && wanted.has(change.made)))
       )
         wanted.add(full.thing);
+      if (thing && change?.made && subjects.has(change.made)) shows ??= change.to;
+      if (thing && change?.pieces?.some((part) => subjects.has(part))) shows ??= "whole";
       if (thing && !wanted.has(full.thing)) continue;
       if (change) {
         reversed.push(change);

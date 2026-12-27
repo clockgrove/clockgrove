@@ -41,6 +41,7 @@ import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
+import { afterSupportChange, settlingGone } from "../mobility.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
@@ -782,15 +783,24 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
+    const support = transition?.condition?.broken
+      ? afterSupportChange(act, settled.state)
+      : undefined;
+    if (support && !support.ok) return { ...refused(support), referee: settled.evidence };
     const person = personaHolder(act.personaId);
     if (transition) {
       const tired = tooTired(act, person);
       if (tired) return { ...tired, referee: settled.evidence };
-      const warned = confirm.warning(transition.targetId, transition.condition, {
-        use: "strike",
-        breaking: true,
-        ...(transition.killed && { killed: true }),
-      });
+      const warned = confirm.warning(
+        transition.targetId,
+        transition.condition,
+        {
+          use: "strike",
+          breaking: true,
+          ...(transition.killed && { killed: true }),
+        },
+        support?.notices,
+      );
       if (warned) return { ...warned, referee: settled.evidence };
     }
     const deed =
@@ -808,7 +818,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           ...settled.state,
           revision: settled.state.revision + BigInt(lifecycle.length),
         })
-      : settled.state;
+      : (support?.state ?? settled.state);
     // Death ends both the actor's decisions and any outstanding region dwells.
     const { schedules } = act.locked.document;
     const remaining = transition?.killed
@@ -841,15 +851,17 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
             ...("publicTargetId" in settled && { refereeTargetId: settled.publicTargetId }),
             ...(transition?.lost && { lost: transition.lost }),
           },
-          changed: next,
-          remaining,
+          ...(support?.notices.length
+            ? { ...settlingGone(act, next), notices: support.notices }
+            : { changed: next, remaining }),
         },
       ),
       referee: settled.evidence,
       ...("takesNoTime" in settled && { takesNoTime: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
-    if (lifecycle.length && act.perception) return act.perceiveEvents(append);
+    if ((lifecycle.length || support?.notices.length) && act.perception)
+      return act.perceiveEvents(append);
     const recorded = {
       payload,
       eventId: act.eventId,
