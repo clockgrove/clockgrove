@@ -9,27 +9,44 @@ const UNAVAILABLE: Block = {
   text: "Pictures and sound are unavailable just now.",
 };
 
+// A caption can outlive the corresponding change in the look. Remove the world's
+// trailing citation only on hearings, including the shortened caption without a cause.
+function spoken(text: string, hearing = false) {
+  const words = hearing ? text.replace(/ Why\? [^()]+?(?: \(.*\))?\.$/u, "") : text;
+  return words
+    .replace(/(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*/giu, "")
+    .replace(/\(\s*\)|\s+(?=[.,!?])/gu, "")
+    .replace(/ {2,}/gu, " ")
+    .trim();
+}
+
 /** The desk's shared-space record, projected from the exact answer, including keyed replays. */
 function radioTurn(result: Fields) {
   const look = message(result.look);
   const outcome = message(result.outcome);
   if (!look) return;
   const told = outcome?.text ?? outcome?.reason;
-  const lines: Fields[] = typeof told === "string" ? [{ text: told }] : [];
+  const lines: Fields[] = [];
+  if (typeof told === "string" && spoken(told)) lines.push({ text: spoken(told) });
   for (const item of list(result.items)) {
     const speech = message(item.speech);
     const speaker = message(speech?.speaker);
-    if (speech && speaker) {
-      const { name, kind } = speaker;
-      lines.push(
+    if (typeof speech?.text === "string" && speaker) {
+      const name = spoken(String(speaker.name));
+      const text = spoken(speech.text);
+      if (text) lines.push(
         speech.kind === "emote"
-          ? { text: `${name} ${speech.text}` }
-          : { text: speech.text, speaker: { name, kind } },
+          ? { text: [name, text].filter(Boolean).join(" ") }
+          : { text, speaker: { name: name || "Someone", kind: speaker.kind } },
       );
-    } else if (typeof item.text === "string") lines.push({ text: item.text, change: item.change });
+    } else if (typeof item.text === "string") {
+      const text = spoken(item.text, item.category === "hearing");
+      if (text || item.change) lines.push({ text, change: item.change });
+    }
   }
+  const place = message(look.place);
   const world = {
-    place: look.place,
+    place: place && { ...place, description: spoken(String(place.description)) },
     things: list(look.things).map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],
     heard: look.heard ?? [],
