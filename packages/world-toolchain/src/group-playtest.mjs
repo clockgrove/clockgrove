@@ -115,8 +115,6 @@ async function readGoals(file, policy) {
         const { name } = spaces[index];
         parts.reach = {
           place: reach.place,
-          // A private game shows a place by its position in the pack, never its id.
-          ids: [reach.place, `visitor-place-${index}`],
           name: typeof name === "string" ? name : null,
         };
       }

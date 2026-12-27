@@ -221,7 +221,7 @@ export async function playClaude({
       harnessCompleted: ending.exitCode === 0,
       actions,
       won: last?.outcome === "won",
-      score: Number.isFinite(last?.score) ? last.score : null,
+      score: last && Number.isFinite(last.score) ? last.score : null,
       maximumScore: /** @type {number | null} */ (null),
     };
   } finally {
@@ -278,10 +278,9 @@ function parse(text) {
 
 /** @param {unknown} content */
 function readAnswer(content) {
-  // The guest server appends a second text block on victory. Claude can flatten them.
   const text = Array.isArray(content) ? content[0]?.text : content;
   if (typeof text !== "string") return null;
-  return parse(text.replace(/\s*You have won\.$/u, "")) ?? text;
+  return parse(text) ?? text;
 }
 
 /**

@@ -1,59 +1,12 @@
 /*
- * Whether a player's tool answers meet its goal. reachedIn, notRuled and goalProgress are
+ * Whether a player's tool answers meet its goal. notRuled and goalProgress are
  * self-contained: the group playtest also writes their source into the stop hook Claude Code runs
  * after each world call.
  */
 
 /**
- * @typedef {{place:string, ids:string[], name:string|null}|{won:true}} Reach
- * ids: the place's pack id and its private handle (visitor-place-<index>); name: its name.
+ * @typedef {{place:string, name:string|null}|{won:true}} Reach
  */
-
-/**
- * True when value shows the goal reached: a win (`outcome: "won"`, or the guest server's "You
- * have won." block), or the place, as a `place` object with one of its ids, or as a `look` with
- * its name (a private act answer gives the new look without an id). Strings that hold JSON, as a
- * tool result's text blocks do, are read too.
- * @param {Reach} reach
- * @param {unknown} value an answer, a tool result's content blocks or a hook's tool_response
- * @returns {boolean}
- */
-export function reachedIn(reach, value) {
-  let found = false;
-  /** @param {unknown} item @param {string} key */
-  const visit = (item, key) => {
-    if (found) return;
-    if (typeof item === "string") {
-      const text = item.trim();
-      if ("won" in reach && /^You have won\.$/u.test(text)) found = true;
-      else if (text.startsWith("{") || text.startsWith("[")) {
-        let parsed;
-        try {
-          parsed = JSON.parse(text.replace(/\s*You have won\.$/u, ""));
-        } catch {
-          return;
-        }
-        visit(parsed, key);
-      }
-      return;
-    }
-    if (!item || typeof item !== "object") return;
-    const record = /** @type {Record<string, unknown>} */ (item);
-    if ("won" in reach) {
-      if (record.outcome === "won") found = true;
-    } else if (key === "place" && reach.ids.includes(/** @type {string} */ (record.id))) {
-      found = true;
-    } else if (key === "look" && reach.name !== null && record.name === reach.name) {
-      found = true;
-    }
-    for (const [k, v] of Array.isArray(item)
-      ? item.map((entry, i) => [String(i), entry])
-      : Object.entries(record))
-      visit(v, k);
-  };
-  visit(value, "");
-  return found;
-}
 
 /**
  * True when an odd action's answer is no ruling on its merits: its referee was unavailable, out of
@@ -110,7 +63,7 @@ export function notRuled(said) {
 
 /**
  * How far calls went toward each part of a goal, in the order place or win, talk, stay, odd.
- * Self-contained apart from reachedIn and notRuled, as the stop hook carries their sources.
+ * Self-contained apart from notRuled, as the stop hook carries their sources.
  * @param {Parts} parts
  * @param {Call[]} given
  * @returns {Progress[]}
@@ -201,14 +154,14 @@ export function goalProgress(parts, given) {
   if (reach) {
     const index = calls.findIndex((call) => {
       if (call.error) return false;
-      if ("won" in reach && call.name.startsWith("play_"))
+      if ("won" in reach)
         return (
           call.name === "play_games" &&
           call.answer?.ended?.some((/** @type {any} */ game) =>
             game.players.some((/** @type {any} */ one) => one.you && one.result === "win"),
           )
         );
-      return reachedIn(reach, call.answer);
+      return call.answer?.look?.place?.id === reach.place;
     });
     if ("won" in reach) progress.push({ part: "won", met: index >= 0, call: at(index) });
     else {
@@ -240,7 +193,7 @@ export function goalProgress(parts, given) {
       if (
         reach &&
         !("won" in reach) &&
-        (placeIndex < 0 || i < placeIndex || !reachedIn(reach, call.answer))
+        (placeIndex < 0 || i < placeIndex || call.answer?.look?.place?.id !== reach.place)
       )
         return;
       stayed += 1;
@@ -287,9 +240,7 @@ export function stopHookSource(parts) {
     'import { appendFileSync, readFileSync } from "node:fs";',
     `const parts = ${JSON.stringify(parts)};`,
     // The packed CLI is minified: bind each function to a fixed name, and goalProgress's
-    // references to reachedIn and notRuled to whatever names the minifier gave them.
-    `const reachedIn = ${reachedIn.toString()};`,
-    ...(reachedIn.name === "reachedIn" ? [] : [`const ${reachedIn.name} = reachedIn;`]),
+    // references to notRuled to whatever names the minifier gave them.
     `const notRuled = ${notRuled.toString()};`,
     ...(notRuled.name === "notRuled" ? [] : [`const ${notRuled.name} = notRuled;`]),
     `const goalProgress = ${goalProgress.toString()};`,
@@ -303,7 +254,7 @@ export function stopHookSource(parts) {
     "  const text = Array.isArray(blocks) ? blocks[0]?.text : blocks;",
     "  let answer = null;",
     '  if (typeof text === "string") {',
-    '    try { answer = JSON.parse(text.replace(/\\s*You have won\\.$/u, "")) ?? text; } catch { answer = text; }',
+    "    try { answer = JSON.parse(text) ?? text; } catch { answer = text; }",
     '  } else if (blocks && typeof blocks === "object" && !Array.isArray(blocks)) answer = blocks;',
     "  const call = {",
     '    name: String(event.tool_name ?? "").replace(/^mcp__world__/u, ""),',

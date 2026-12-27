@@ -295,9 +295,8 @@ the world's referee unavailable or off refusals and do not count.
 
 Each part is checked from the player's own calls and the world's answers, with no model:
 
-- `place`: an answer showed a `place` with the goal's id or its private handle
-  `visitor-place-<index in the policy's spaces>`, or a `look` with the place's name, as a
-  move's answer gives it. A win requires a `play_games` ending with `you: true` and `result: win` on the same player.
+- `place` requires the goal's id in `look.place.id`. A win requires a `play_games` ending
+  with `you: true` and `result: win` on the same player.
 - `talk`: met at the first call by which the player has both spoken (a committed `play_act`
   of kind `say`, `whisper` or `talk`) and heard someone
   else (a non-emote `speech` line whose speaker is not the player: not its `personaId` or
