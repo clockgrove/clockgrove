@@ -234,8 +234,8 @@ export function runVisit(
   const leaves = (to: SpaceId) => outOfPlace(behavior.policy, state, to);
   const onlyThemselves = leadsOut("You can only go there by taking it yourself.");
   if (standing && leaves(spaceId)) return onlyThemselves;
-  /** Whether the act undid an offer, which ends with it: both are told of that. */
-  let ended = false;
+  /** Whether the act ended an offer or changed a way agreement. */
+  let agreementChanged = false;
   // Who goes after the visitor, and an offer that ends, are of the act too: the state its events left
   // is the one it appended, not the one its family made.
   const perceived = (append: WorldCommandAppend): WorldCommandAppend =>
@@ -326,7 +326,7 @@ export function runVisit(
             ),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
-              ended ||= lapses.length > 0 || state.waySupport !== after.waySupport;
+              agreementChanged ||= lapses.length > 0 || state.waySupport !== after.waySupport;
               return lapses;
             },
             ...(returning && { returning: true }),
@@ -357,7 +357,7 @@ export function runVisit(
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
     return append.outcome === "committed" &&
-      (ended ||
+      (agreementChanged ||
         append.events.some(
           (event) =>
             isResidentEvidence(event) || (state.waySupport && event.type === VISITOR_TRANSITION),

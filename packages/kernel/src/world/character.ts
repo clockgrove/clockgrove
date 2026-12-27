@@ -21,6 +21,7 @@ import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
 import { gestureScope, goingScope, presentScope, type Scope, togetherScope } from "../scopes.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { passageHeld, spokenFastenings } from "../visitor/fastenings.js";
 import { decideTeaching } from "../visitor/know-how.js";
 import {
@@ -33,6 +34,7 @@ import {
 import { visitorDark } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import { withOwners } from "../visitor/owning.js";
+import { residentUses } from "../visitor/witnesses.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
 import { endDwells, findThing, goesAsOne, refuse, settleLeaving } from "./leaving.js";
@@ -151,9 +153,31 @@ function runTogether(
     | { readonly ok: false; readonly code: string };
   if (type === "character.let-go") {
     const exits = heldWays(state, objectId, spaceId).map((one) => one.exit);
-    decided = exits.length
-      ? { ok: true, events: [{ type: "way.released", payload: { objectId, spaceId, exits } }] }
-      : decideLetGo(state, { person, spaceId });
+    if (exits.length) {
+      const lit = !visitorDark(policy, spaceId, state, sensesOf(visitorsOf(state), undefined));
+      const withoutSight = state.entities
+        .filter(
+          (one) =>
+            one.spaceId === spaceId && isCharacter(one) && !residentUses(policy, one, "sight"),
+        )
+        .map((one) => one.objectId)
+        .sort();
+      decided = {
+        ok: true,
+        events: [
+          {
+            type: "way.released",
+            payload: {
+              objectId,
+              spaceId,
+              exits,
+              lit,
+              ...(withoutSight.length && { withoutSight }),
+            },
+          },
+        ],
+      };
+    } else decided = decideLetGo(state, { person, spaceId });
   } else {
     const path = type === "character.teach" ? "toId" : "personId";
     const other = personNamed(state, payload[path]!);

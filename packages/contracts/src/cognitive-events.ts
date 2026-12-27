@@ -284,6 +284,14 @@ export function decodePerceptionRecorded(
     (!perceived.actorId || !perceived.lightAction || perceived.lightAction === "cover")
   )
     throw new ContractDecodeError(path, "expected a resident switching a light");
+  if (
+    perceived?.releasedWays &&
+    (input.sourceEventType !== "way.released" ||
+      input.modality !== "sight" ||
+      !perceived.actorId ||
+      !perceived.releasedWays.length)
+  )
+    throw new ContractDecodeError(path, "expected a visible way release");
   if (perceived?.sound && input.modality !== "sound")
     throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({

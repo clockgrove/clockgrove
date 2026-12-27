@@ -797,15 +797,16 @@ export function perceivePage(
       flush();
       const before = state;
       if (changes) state = replayVisitorEvent(state, source.visitor);
+      const direct = source.perceive?.(state, policy, options);
       const perceived = withWayNotices(
         before,
         state,
         source.visitor,
         policy,
         options,
-        source.perceive?.(state, policy, options) ?? [],
+        direct ?? [],
       );
-      if (!perceived.length) continue;
+      if (!direct && !perceived.length) continue;
       perceptions.push(...perceived);
       last = source;
     } else {

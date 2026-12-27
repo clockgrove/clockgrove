@@ -167,7 +167,13 @@ export function heldWays(state: WorldState, objectId: ObjectId, spaceId: SpaceId
 export type PersonEventData =
   | Readonly<{
       type: "way.released";
-      payload: Readonly<{ objectId: ObjectId; spaceId: SpaceId; exits: readonly string[] }>;
+      payload: Readonly<{
+        objectId: ObjectId;
+        spaceId: SpaceId;
+        exits: readonly string[];
+        lit: boolean;
+        withoutSight?: readonly string[];
+      }>;
     }>
   | Readonly<{
       type: "person.learned";
