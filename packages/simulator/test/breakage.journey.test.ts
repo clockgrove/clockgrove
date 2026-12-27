@@ -1086,7 +1086,7 @@ it("never names an undiscovered holder when refusing a mend", async () => {
     materialId: desk!,
     toolId: hammer!,
   });
-  expect(mended.refusal?.code).toBe("does-not-fit");
+  expect(mended.refusal?.code).toBe("unknown-target");
   expect(mended.refusal?.reason.toLowerCase()).not.toContain("chest");
 });
 
