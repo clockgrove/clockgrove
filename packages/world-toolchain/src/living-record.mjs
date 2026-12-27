@@ -375,6 +375,7 @@ export function livingSteps(calls, lookAt, observe) {
       const input =
         call.name === "play_act" ? call.input : { action: { kind: call.name, ...args } };
       const kind = input.action?.kind ?? (input.retry ? "retry" : "words");
+      /** @type {number} */
       const index = steps.length + 1;
       let action;
       try {
