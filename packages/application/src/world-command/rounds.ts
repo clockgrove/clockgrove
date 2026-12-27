@@ -197,7 +197,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
     /** Does one order on the state as it now is, or says why it cannot be done. */
     const attempt = (who: SealedGiven, order: ReturnType<typeof orderAct>, kind: string) => {
       const visitors = visitorsOf(after.state);
-      const resident=residentBody(after.state,who,cause);
+      const resident=residentBody(after.state,who);
       const body = resident ?? visitors.body(personOf(who) as VisitorIdentity);
       const roles = resident ? [] : locked.visitorRoles?.[keyOf(who)];
       if (!body?.spaceId || ("steppedOut" in body && body.steppedOut?.mode === "out"))

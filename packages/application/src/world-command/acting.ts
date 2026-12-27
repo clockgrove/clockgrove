@@ -1,4 +1,4 @@
-import type { VisitorBody, WorldBehaviorPack } from "@clockgrove/domain";
+import type { VisitorBody, VisitorIdentity, WorldBehaviorPack } from "@clockgrove/domain";
 import { sensesOf, visitorsOf } from "@clockgrove/kernel";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
@@ -27,7 +27,7 @@ export interface Acting {
 /** The command's request with `body` as whoever does what `cause` made them do. */
 export function attributedTo(
   request: JournalExecuteRequest,
-  { principalId, worldMembershipId, personaId }: VisitorBody,
+  { principalId, worldMembershipId, personaId }: VisitorIdentity,
   cause: string,
 ) {
   const attribution = {
@@ -70,7 +70,7 @@ export function actFor(
     settling,
     inspect,
   }: {
-    readonly body: VisitorBody & { readonly spaceId: NonNullable<VisitorBody["spaceId"]> };
+    readonly body: VisitorIdentity & { readonly spaceId: NonNullable<VisitorBody["spaceId"]> };
     readonly roles: readonly string[];
     readonly act: {
       readonly type: string;
