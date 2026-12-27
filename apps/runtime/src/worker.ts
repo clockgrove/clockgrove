@@ -1413,7 +1413,7 @@ export class RuntimeWorker {
       refuseOnlooker(context);
       const { personaId, worldMembershipId } = context;
       if (
-        !isGuestPrincipal(context.principalId) ||
+        context.callerKind !== "person" ||
         personaId === undefined ||
         worldMembershipId === undefined
       )
