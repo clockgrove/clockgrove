@@ -14,7 +14,8 @@ it("releases known names without a model and keeps discoveries personal", async 
     policy: (policy) => ({
       entities: policy.entities.map((item) => {
         if (item.id === "beacon.axe-01") return { ...item, discoverBy: "touch" };
-        if (item.id === "beacon.master") return { ...item, name: "Bettany Crake", discoverBy: "listen" };
+        if (item.id === "beacon.master")
+          return { ...item, name: "Bettany Crake", discoverBy: "listen" };
         return item;
       }),
       games: [
@@ -36,12 +37,13 @@ it("releases known names without a model and keeps discoveries personal", async 
           ],
           score: {
             name: "Tools",
-            points: [{ id: "hammer", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } }],
+            points: [
+              { id: "hammer", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } },
+            ],
           },
           hints: [
             {
               point: "hammer",
-            {
               nudge: "Look at the Hammer.",
               pointer: "Pick up the AXE!",
               answer: "Use beacon.axe-01.",
