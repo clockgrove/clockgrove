@@ -19,13 +19,16 @@ type Ordinary =
   | { kind: "listen" | "touch" }
   | { kind: "light" | "extinguish"; target: string };
 
-export type Step = { player: number } & (
+export type Step = { player: number; outcomes?: number[] } & (
+  | { kind: "setup" | "fatal" }
   | (Ordinary & { result?: TryResult })
   | { kind: "leave" | "join" | "game-join" | "game-pass" }
   | { kind: "game-invite"; guest: number }
 );
 
 const fields = {
+  setup: [],
+  fatal: [],
   move: ["exit"],
   pickup: ["objectId"],
   drop: ["objectId"],
@@ -71,17 +74,28 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
     if (typeof step.kind !== "string" || !step.kind) return;
     acts.push({ player, action });
     if (!Object.hasOwn(fields, step.kind)) continue;
+    if (
+      "outcomes" in step &&
+      (!Array.isArray(step.outcomes) ||
+        !step.outcomes.every(
+          (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0,
+        ))
+    )
+      return;
     const keys = fields[step.kind as Step["kind"]];
     if (
       "result" in step &&
       (!TRY_RESULTS.includes(step.result) ||
+        step.kind === "setup" ||
+        step.kind === "fatal" ||
         step.kind === "leave" ||
         step.kind === "join" ||
         step.kind.startsWith("game-"))
     )
       return;
     if (
-      Object.keys(step).length !== 2 + keys.length + Number("result" in step) ||
+      Object.keys(step).length !==
+        2 + keys.length + Number("result" in step) + Number("outcomes" in step) ||
       !keys.every((k) =>
         k === "act"
           ? typeof step.act?.kind === "string"
@@ -100,7 +114,10 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
 }
 
 function amountField(offer: VisitorOffer) {
-  if (!offer.act.kind.startsWith("amount-") || !offer.asks) return;
+  if (!offer.asks) return;
+  if (offer.type === "visitor.wait" && offer.asks.minutes?.kind === "amount")
+    return { field: "minutes", most: offer.asks.minutes.most };
+  if (!offer.act.kind.startsWith("amount-")) return;
   for (const field of ["quantity", "times"]) {
     const ask = offer.asks[field];
     if (ask?.kind === "amount") return { field, most: ask.most };
@@ -128,7 +145,10 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
         )
           return {
             type: offer.type,
-            payload: { action: { ...(payload.action as object), [amount.field]: n } },
+            payload:
+              offer.type === "visitor.wait"
+                ? { minutes: n }
+                : { action: { ...(payload.action as object), [amount.field]: n } },
           };
       }
       return;
@@ -155,8 +175,15 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
 }
 
 export function command(step: Step, gameId: string | undefined, offers: readonly VisitorOffer[]) {
-  const { player: _, ...action } = step;
+  const { player: _, outcomes: _outcomes, ...action } = step;
   switch (action.kind) {
+    case "setup":
+      return;
+    case "fatal":
+      return {
+        type: "visitor.care",
+        payload: { action: { kind: "fatal", agree: ["harm", "fatal"] } },
+      };
     case "leave":
       return { type: "visitor.leave", payload: {} };
     case "join":
@@ -283,7 +310,14 @@ export function actionScope(
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure =
     players > 1 && !!(handling || game.turns || event || game.space || game.abandonAfterMs);
-  const needed = handling || event || light || conditions.has("amount") || policy.carrying;
+  const needed =
+    policy.playerNeeds ||
+    policy.holdings ||
+    handling ||
+    event ||
+    light ||
+    conditions.has("amount") ||
+    policy.carrying;
   function relevant({ act: { kind, help }, type, unseen, whole, resident }: VisitorOffer) {
     if (unseen || whole || resident) return false;
     if (
@@ -301,7 +335,8 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
-    if (type === event) return true;
+    if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
+    if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;
     if (kind === "listen" || kind === "touch")
       return (
         policy.entities.some((item) => item.discoverBy === kind || item.group) ||
@@ -340,15 +375,19 @@ export async function* choices(
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
   const open = state.games?.open.find((g) => g.game === game.id);
-  const spaceOf = (player: number) =>
-    state.visitors?.find((v) => v.personaId === person(player).personaId)?.spaceId;
+  const bodyOf = (player: number) =>
+    state.visitors?.find((v) => v.personaId === person(player).personaId);
+  const spaceOf = (player: number) => bodyOf(player)?.spaceId;
   for (let player = 1; player <= players; player++) {
-    if (!spaceOf(player)) yield [{ player, kind: "join" }];
+    if (!spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "join" }];
   }
   for (let player = 1; player <= players; player++) {
     const { personaId } = person(player);
     const space = spaceOf(player);
     if (!space) continue;
+    const needs = bodyOf(player)?.needs;
+    if (needs?.diedBy) continue;
+    if (needs?.health === 0 && policy.game?.harm) yield [{ player, kind: "fatal" }];
     const offers = scope.needed ? await menu(player) : [];
     if (!offers) {
       yield "visitor menu unavailable";
@@ -399,9 +438,26 @@ export async function* choices(
         yield TRY_RESULTS.map((result) => ({ player, ...action, result }));
     }
 
+    const danger = policy.playerNeeds?.dangers?.find((d) => d.spaceId === space);
+    if (danger && needs?.health) {
+      const wait = offers.find((o) => o.act.kind === "wait" && o.asks?.minutes?.kind === "amount");
+      const amount = wait && amountField(wait);
+      if (amount) {
+        // Waits take whole minutes. A longer exposure needs several waits.
+        const minutes = Math.min(
+          amount.most,
+          Math.ceil((danger.fatalAfterMs - (needs.exposureMs ?? 0)) / 60_000),
+        );
+        if (minutes > 0) yield [{ player, kind: "offer", act: { kind: "wait", minutes } }];
+      }
+    }
     if (!open) continue;
     if (game.turns) yield [{ player, kind: "game-pass" }];
-    if (game.start.on !== "players" || open.players.length >= players) continue;
+    if (
+      game.start.on !== "players" ||
+      open.players.length >= players + (game.turns?.characters?.length ?? 0)
+    )
+      continue;
     if (open.invited.some((p) => p.personaId === personaId)) yield [{ player, kind: "game-join" }];
     if (open.players.some((p) => p.personaId === personaId))
       for (let guest = 1; guest <= players; guest++) {
@@ -415,5 +471,5 @@ export async function* choices(
   }
   if (scope.departure)
     for (let player = 1; player <= players; player++)
-      if (spaceOf(player)) yield [{ player, kind: "leave" }];
+      if (spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "leave" }];
 }

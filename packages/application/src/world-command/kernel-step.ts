@@ -315,6 +315,7 @@ export function runKernel(
         pack: behavior,
       },
       randomState: restoreNamedRandomState(randomState),
+      ...(locked.exploreOutcome && { exploreOutcome: locked.exploreOutcome }),
       ids: createDeterministicIdSource({
         commandId: kernelCommand.commandId,
         eventIndex: 0,

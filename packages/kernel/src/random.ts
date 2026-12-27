@@ -162,13 +162,15 @@ export function shuffleNamedRandomStream<Item>(
   state: NamedRandomState,
   name: string,
   items: readonly Item[],
+  explore?: (source: string, size: number, ordinary: number) => number,
 ): { readonly order: readonly Item[]; readonly randomState: NamedRandomState } {
   const order = [...items];
   let now = state;
   for (let top = order.length - 1; top > 0; top--) {
     const drawn = drawIndex(now, name, top + 1);
     now = drawn.state;
-    [order[top], order[drawn.value]] = [order[drawn.value]!, order[top]!];
+    const index = explore?.("shuffle", top + 1, drawn.value) ?? drawn.value;
+    [order[top], order[index]] = [order[index]!, order[top]!];
   }
   return { order, randomState: now };
 }

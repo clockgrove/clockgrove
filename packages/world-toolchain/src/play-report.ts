@@ -7,6 +7,9 @@ interface Edge {
   spaceId: string | null;
   durationMs: string;
   awards: string[];
+  sources?: string[];
+  fatalFor?: number[];
+  death?: "final" | "setback";
 }
 
 interface Visit {
@@ -18,7 +21,7 @@ interface Visit {
   deadEnd?: boolean;
 }
 
-/** Position zero follows seating. First incoming edges form a shortest-path tree. */
+/** Position zero precedes a variable opening, otherwise it follows seating. First incoming edges form a shortest-path tree. */
 export function playReport(points: string[], goals: string[], initialAwards: string[]) {
   const visits: Visit[] = [];
   const edges: Edge[] = [];
@@ -37,7 +40,7 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     return steps.reverse();
   }
 
-  function finish(complete: boolean) {
+  function finish(complete: boolean, forced: (index: number) => boolean | null) {
     const wins = new Set<number>();
     const reached = new Set<string>();
     for (const [index, visit] of visits.entries()) {
@@ -97,8 +100,22 @@ export function playReport(points: string[], goals: string[], initialAwards: str
       ...goals.map((id) => describe("win", id)),
     ];
     const traps = [];
+    backwards(wins);
+    const deaths = edges.flatMap(({ death, to }, edge) =>
+      death
+        ? [
+            {
+              edge,
+              death,
+              ...(death === "setback" && {
+                canWin: wins.has(to) ? true : complete ? false : null,
+                forcedWin: forced(to),
+              }),
+            },
+          ]
+        : [],
+    );
     if (complete) {
-      backwards(wins);
       for (const [index, edge] of edges.entries()) {
         if (!wins.has(edge.from) || wins.has(edge.to)) continue;
         const next = visits[edge.to]!;
@@ -116,6 +133,7 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     );
     return {
       reached: [...reached],
+      deaths,
       walkthrough: first === undefined ? null : route(first),
       elapsedMs: first === undefined ? null : visits[first]!.elapsedMs,
       loss: lost < 0 ? null : route(lost),

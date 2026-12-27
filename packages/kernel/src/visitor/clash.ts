@@ -92,11 +92,12 @@ export function prepareClash(
   return {
     ok: true as const,
     says,
-    commit(streams: string) {
+    commit(streams: string, explore?: (source: string, size: number, ordinary: number) => number) {
       const roll = fight.chance
         ? drawNamedRandomStream(restoreNamedRandomState(streams), "clash")
         : undefined;
-      const first = roll && roll.draw.rawValue < 0n;
+      const seeded = roll && roll.draw.rawValue < 0n;
+      const first = roll && explore ? explore("clash", 2, seeded ? 0 : 1) === 0 : seeded;
       const clash = {
         id,
         spaceId: fight.spaceId,
