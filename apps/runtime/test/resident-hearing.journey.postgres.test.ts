@@ -91,12 +91,27 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       const heard = async () => {
         await scene("perception-passes");
         return JSON.parse(
-          await owner.sql(`SELECT coalesce(json_agg(json_build_array(actor_id, event_type, payload->'perceived') ORDER BY actor_sequence),'[]')
+          await owner.sql(`SELECT coalesce(json_agg(json_build_array(actor_id, event_type, payload->'perceived') ORDER BY actor_id, actor_sequence),'[]')
         FROM clockgrove.cognitive_events WHERE command_id IN ('light','extinguish') AND event_type IN ('PerceptionRecorded','EpisodeRecorded')`),
         );
       };
       const stop = "I heard a sound stop: A low hum from above. It fades.";
       const start = "I heard a sound start again: A low hum from above. It resumes.";
+      const saw = (lightAction: string) => [
+        [
+          "beacon.master",
+          "PerceptionRecorded",
+          {
+            spaceId: "beacon.hall",
+            regionIds: [],
+            simulationTime: 100000,
+            actorId: "persona-runtime",
+            targetId: "beacon.hammer",
+            lightAction,
+          },
+        ],
+        ["beacon.master", "EpisodeRecorded", null],
+      ];
       const pair = (standingSound: string) => [
         [
           "beacon.pilot",
@@ -112,15 +127,20 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
           `SELECT payload->'observers' FROM clockgrove.events WHERE command_id='light' AND event_type='visitor.hearing'`,
         ),
       ).toBe('["beacon.pilot"]');
-      expect(await heard()).toEqual(pair(stop));
+      expect(await heard()).toEqual([...saw("light"), ...pair(stop)]);
       await submit("between", "visitor.sound", { action: { kind: "sing" } });
       await scene("perception-fault", { on: "true" });
       await change("extinguish");
-      expect(await heard()).toEqual(pair(stop));
+      expect(await heard()).toEqual([...saw("light"), ...pair(stop)]);
       await scene("perception-fault", { on: "false" });
       await submit("north", "visitor.move", { exit: "north" });
       await submit("near", "visitor.sound", { action: { kind: "whistle" } });
-      expect(await heard()).toEqual([...pair(stop), ...pair(start)]);
+      expect(await heard()).toEqual([
+        ...saw("light"),
+        ...saw("put out"),
+        ...pair(stop),
+        ...pair(start),
+      ]);
 
       expect(
         await owner.sql(`SELECT string_agg(command_id,',' ORDER BY actor_sequence) FROM clockgrove.cognitive_events
@@ -147,7 +167,7 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
         .filter((e) => e.source === "episode" && e.decision === "included")
         .map((e) => e.sourceId);
       const memories = await owner.sql(
-        `SELECT string_agg(payload->>'episodeId',',') FROM clockgrove.cognitive_events WHERE event_type='EpisodeRecorded' AND command_id IN ('light','extinguish')`,
+        `SELECT string_agg(payload->>'episodeId',',') FROM clockgrove.cognitive_events WHERE actor_id='beacon.pilot' AND event_type='EpisodeRecorded' AND command_id IN ('light','extinguish')`,
       );
       expect(included).toEqual(expect.arrayContaining(memories.split(",")));
 
@@ -163,7 +183,7 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       await scene("perception-passes");
       const again = () =>
         owner.sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id='again'");
-      expect(await again()).toBe("2");
+      expect(await again()).toBe("4");
       const revision = BigInt(await owner.sql("SELECT revision FROM clockgrove.partition_states"));
       const covered = await owner.submit({
         ...advanceCommand(owner.world, "cover", 0n, revision),
@@ -179,10 +199,15 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       expect(await returned()).toBe(start);
       await submit("uncover", "visitor.commons", { action: { kind: "undo" } });
       expect(await returned()).toBe("");
-      expect(await again()).toBe("2");
+      expect(await again()).toBe("4");
       await submit("back", "visitor.commons", { action: { kind: "undo" } });
       expect(await again()).toBe("0");
-      expect(await heard()).toEqual([...pair(stop), ...pair(start)]);
+      expect(await heard()).toEqual([
+        ...saw("light"),
+        ...saw("put out"),
+        ...pair(stop),
+        ...pair(start),
+      ]);
     },
     { referenceModel: true },
   );

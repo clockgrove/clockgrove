@@ -708,16 +708,25 @@ export function runKernel(
     for (const channel of Object.keys(dispatchCounts) as (keyof typeof dispatchCounts)[])
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
+  // Without standing sounds the command has no listener roster or locked sense list.
+  const placed =
+    command.type === "containment.put"
+      ? thingsOf(basis)((command.payload as { objectId: string }).objectId)
+      : undefined;
   const sensory =
     placementPolicy &&
-    (placementPolicy.standingSounds?.length || command.type === "containment.put") &&
+    (placementPolicy.standingSounds?.length || placed?.burning) &&
     events.length &&
     (locked.visitorListeners?.length || perception?.policy.actors.length)
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
           beforePlacement: () => basis.state(),
-          senses: locked.visitorSenses ?? emptyVisitorSenses,
+          senses:
+            locked.visitorSenses ??
+            (placed?.burning
+              ? { ...emptyVisitorSenses, burning: [placed.objectId] }
+              : emptyVisitorSenses),
           listeners: locked.visitorListeners ?? [],
           ...(perception && { perceivers: perception.policy }),
           occupants: (room) =>
