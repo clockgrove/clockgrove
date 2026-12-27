@@ -134,13 +134,34 @@ function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string
   );
 }
 
+interface Losses {
+  readonly affected: readonly string[];
+  readonly falling?: readonly string[];
+}
+
+export function damageDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  taker: Taker,
+  ids: Iterable<string>,
+  falling: readonly string[],
+) {
+  const denied = consentDenial(policy, state, taker, ids, undefined, "damage");
+  if (!denied) return;
+  const names = falling
+    .filter((id) => visible(policy, state, taker, id))
+    .map((id) => thingName(policy, id));
+  if (!names.length) return denied;
+  return { ...denied, reason: `That would bring down ${names.join(", ")}. ${denied.reason}` };
+}
+
 /** Check every fire, but explain only losses predictable from visible flames.
  * An unseen second support must not disclose the fate of a visible load. */
 export function fireDenial(
   policy: VisitorMap,
   state: WorldState,
   taker: Taker,
-  project: (absent: readonly string[]) => readonly string[],
+  project: (absent: readonly string[]) => Losses,
   igniting = false,
 ) {
   if (!policy.consent || !state.structure?.length || !state.elements) return;
@@ -157,21 +178,21 @@ export function fireDenial(
     )
     .map(({ id }) => id);
   if (!igniting && !burning.length) return;
-  const affected = project(burning);
-  const mode = igniting ? true : "damage";
-  const denied = consentDenial(policy, state, taker, affected, undefined, mode);
+  const { affected, falling } = project(burning);
+  const check = (ids: readonly string[], falls: readonly string[] | undefined) =>
+    falls
+      ? damageDenial(policy, state, taker, ids, falls)
+      : consentDenial(policy, state, taker, ids, undefined, true);
+  const denied = check(affected, falling);
   if (!denied) return;
   const seen = burning.filter((id) => visible(policy, state, taker, id));
   if (seen.length === burning.length) return denied;
-  const foreseeable = new Set(project(seen));
+  const foreseeable = project(seen);
+  const known = new Set(foreseeable.affected);
   return (
-    consentDenial(
-      policy,
-      state,
-      taker,
-      affected.filter((id) => foreseeable.has(id)),
-      undefined,
-      mode,
+    check(
+      affected.filter((id) => known.has(id)),
+      falling?.filter((id) => foreseeable.falling?.includes(id)),
     ) ?? unseenProperty
   );
 }

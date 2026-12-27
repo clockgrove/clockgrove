@@ -73,7 +73,9 @@ export function decideVisitorElement(
         policy,
         state,
         visitor,
-        (alight) => endangered({ ...policy, spaceDefinitions: [] }, current, id, alight),
+        (alight) => ({
+          affected: endangered({ ...policy, spaceDefinitions: [] }, current, id, alight),
+        }),
         true,
       );
       return !!protectedLoad;

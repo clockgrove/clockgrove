@@ -57,7 +57,7 @@ import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from 
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
-import { consentDenial, fireDenial } from "./owning.js";
+import { damageDenial, fireDenial } from "./owning.js";
 import {
   ceilingOf,
   type InstalledMap,
@@ -712,7 +712,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   }
   if (visitor) {
     const denied =
-      consentDenial(policy, current.state, visitor, affected, undefined, "damage") ??
+      damageDenial(
+        policy,
+        current.state,
+        visitor,
+        affected,
+        changes.filter((change) => change.to === "fallen").map((change) => change.objectId),
+      ) ??
       fireDenial(policy, current.state, visitor, (alight) =>
         additionalLosses(policy, current, { state, possessions }, cause, alight),
       );
@@ -774,15 +780,20 @@ function additionalLosses(
   after: MobilityState,
   cause: EventId,
   alight: readonly string[],
-): string[] {
+): { affected: string[]; falling: string[] } {
+  const none = { affected: [], falling: [] };
   const absent = new Set(alight);
   const first = absent.values().next().value;
   const root = first && findEntity(before.state.entities, first);
-  if (!root) return [];
+  if (!root) return none;
   const future = settleExposure(policy, after, root, cause, "fire", absent);
-  if (!future.ok || !future.affected.size) return [];
+  if (!future.ok || !future.affected.size) return none;
   const prior = settleExposure(policy, before, root, cause, "fire", absent);
-  return [...future.affected].filter((id) => !prior.ok || !prior.affected.has(id));
+  const affected = [...future.affected].filter((id) => !prior.ok || !prior.affected.has(id));
+  const falling = future.changes
+    .filter((c) => c.to === "fallen" && affected.includes(c.objectId))
+    .map((c) => c.objectId);
+  return { affected, falling };
 }
 
 export interface DamageLight extends BodyLimits {
