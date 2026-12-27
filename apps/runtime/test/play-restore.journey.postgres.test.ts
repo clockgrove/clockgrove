@@ -9,6 +9,8 @@ const hammer = "beacon.hammer",
   chair = "beacon.chair",
   desk = "beacon.desk";
 const facts = [
+  { subject: "beacon.axe-01", fact: "heat", value: "burning" },
+  { subject: "beacon.axe-01", fact: "material", value: "paper" },
   { subject: chair, fact: "mass", value: 6000 },
   { subject: chair, fact: "material", value: "oak" },
   { subject: desk, fact: "mass", value: 5000 },
@@ -41,10 +43,14 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   const { call } = await start("restore", true, undefined, {
     time: "play",
     facts,
+    steadyWeather: true,
+    decisionAndTideIntervalMs: 30000n,
+    elementClasses: [{ material: "paper", class: "tinder", status: "confirmed" }],
     policy: {
       livingOnly: true,
       games: [game],
       game: {
+        fire: true,
         visitors: { maximum: 3 },
         structure: [
           { id: chair, part: "post", bears: 30000 },
@@ -105,4 +111,14 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect(stand.reason).toContain("stand again");
   await act({ ...restore(desk), confirm: stand.confirm });
   expect((await play(restore(desk))).outcome.code).toBe("not-lost");
+  const ash = restore("beacon.axe-01");
+  const ashes = (await play(ash)).outcome;
+  expect(ashes).toMatchObject({
+    code: "confirmation-required",
+    reason: expect.stringContaining("whole, cold, dry and empty"),
+  });
+  const whole = await act({ ...ash, confirm: ashes.confirm });
+  expect(whole.elements).toContainEqual(
+    expect.objectContaining({ id: ash.targetId, wetness: "dry", heat: "cold" }),
+  );
 });

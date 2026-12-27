@@ -31,8 +31,10 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
     return refused({ code: "policy-denied", reason: "Restoring is not allowed for you here." });
   const held = heldBy(act);
   if (!held.ok) return held.refusal;
-  const unavailable = () =>
-    refused({ code: "not-lost", reason: "There is nothing here to restore by that name." });
+  const unavailable = () => ({
+    ...refused({ code: "not-lost", reason: "There is nothing here to restore by that name." }),
+    visitorDenial: "policy-denied",
+  });
   if (
     !visitorBodySenses(policy).includes("sight") ||
     visitorDark(policy, spaceId, state, act.senses)
@@ -68,7 +70,10 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
       "supports" in result
         ? result.supports.flatMap((s) => (view?.has(s) ? (shown(s)?.name ?? []) : []))
         : [];
-    return refused({ code: result.code, reason: [result.reason, ...names].join(" ") });
+    return {
+      ...refused({ code: result.code, reason: [result.reason, ...names].join(" ") }),
+      visitorDenial: "policy-denied",
+    };
   }
   const { effect } = result;
   const help = state.games?.open.some(
