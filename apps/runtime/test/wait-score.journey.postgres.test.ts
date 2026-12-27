@@ -54,6 +54,8 @@ it("reports elapsed awards and penalties once even on replay", async ({ onTestFi
     },
   });
   const { token } = (await call("start_world", { entry: "one" })).value;
+  const action = { kind: "stand", instruction: { kind: "task", task: "listen" } };
+  expect((await call("play_act", { token, action })).value.outcome.status).toBe("committed");
   const sleep = async (key: string) =>
     (await call("shared_sleep", { token, minutes: 3, key })).value.outcome;
   const first = await sleep("first");
