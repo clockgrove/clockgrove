@@ -57,7 +57,7 @@ defineGuestTool({
     /** The shared space as the pass's visitor. The pass is used, so any refusal carries the token. */
     async function arrive(token: string) {
       try {
-        return livingAnswers.use_pass(await join(shared, token), "use_pass");
+        return livingAnswers.use_pass(await join(shared, { passToken: token }), "use_pass");
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
         throw error;

@@ -304,6 +304,8 @@ export function perceiveVisitorUse(
 
 /** A visitor's act that did one deed or more. A visitor is a person of the world with no body in it. */
 export interface VisitorDeedSource extends UseSource {
+  readonly withoutSight?: readonly string[] | undefined;
+  readonly withoutHearing?: readonly string[] | undefined;
   readonly deeds: readonly DoneDeed[];
   /** Whether the room was lit enough to see it done. */
   readonly lit: boolean;
@@ -317,13 +319,19 @@ export interface VisitorDeedSource extends UseSource {
  */
 export function perceiveVisitorDeed(
   state: WorldState,
-  { deeds, lit, audible, ...source }: VisitorDeedSource,
+  { deeds, lit, audible, withoutSight, withoutHearing, ...source }: VisitorDeedSource,
   policy: WorldPerceptionPolicy,
   options: PerceiveOptions = {},
 ): PerceivedCognition[] {
   const declared = declaredActors(policy);
-  const by = (modality: "sight" | "sound") =>
-    perceiveWorldEvent(state, { ...source, modality }, policy, declared, deeds);
+  const by = (modality: "sight" | "sound") => {
+    const excluded = modality === "sight" ? withoutSight : withoutHearing;
+    if (!excluded)
+      return perceiveWorldEvent(state, { ...source, modality }, policy, declared, deeds);
+    const able = new Set(declared);
+    for (const id of excluded) able.delete(id);
+    return perceiveWorldEvent(state, { ...source, modality }, policy, able, deeds);
+  };
   const heard = audible ? by("sound") : { perceptions: [], episodes: [] };
   const seen = lit ? by("sight") : { perceptions: [], episodes: [] };
   const eyes = new Set(

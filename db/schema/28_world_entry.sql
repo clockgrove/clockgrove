@@ -1,5 +1,5 @@
 -- Who may enter a private world (issue 2165). A kept world is entered from the town that started it:
--- whoever enters holds there what they hold in the town, so nobody gains a grant and every command,
+-- a private-only guest exchanges entry authority for visitor rights only inside. Other players copy town rights. Every command,
 -- read and refusal is the town's own.
 
 -- The town a private world was started from, and who may enter it: anyone who names it, those invited,
@@ -68,7 +68,8 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
         CASE hold WHEN 'watch' THEN ARRAY['runtime:world-observe'] WHEN 'oversee' THEN ARRAY(
             SELECT held FROM unnest(m.grants) AS held
              WHERE held <> ALL ('{runtime:world-command,runtime:world-move-object,runtime:world-repair,runtime:world-purchase}'))
-          ELSE m.grants END,
+          ELSE CASE WHEN 'runtime:private-world-entry' = ANY (m.grants)
+            THEN ARRAY['runtime:world-observe', 'runtime:world-command'] ELSE m.grants END END,
         CASE hold WHEN 'watch' THEN '{"version":1,"allowedCategories":["public_scene"]}'::jsonb ELSE m.privacy_ceiling END,
         now()
       FROM clockgrove_birth.kept_worlds k
@@ -76,7 +77,7 @@ LANGUAGE sql SET search_path TO pg_catalog AS $$
       JOIN clockgrove.world_memberships m ON m.tenant_id = k.tenant_id AND m.world_id = k.town_world_id AND m.space_id = p.space_id
       JOIN clockgrove.timelines l ON l.tenant_id = m.tenant_id AND l.world_id = m.world_id AND l.timeline_id = m.timeline_id
      WHERE k.tenant_id = t AND k.world_id = w AND m.principal_id = person AND clockgrove.membership_in_force(m)
-       AND l.kind = 'live' AND l.state = 'active' AND 'runtime:world-observe' = ANY (m.grants)
+       AND l.kind = 'live' AND l.state = 'active' AND m.grants && ARRAY['runtime:world-observe', 'runtime:private-world-entry']
        AND NOT ('actor' = ANY (m.roles))
     ON CONFLICT DO NOTHING
 $$;
@@ -98,7 +99,7 @@ BEGIN
       JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
       WHERE m.tenant_id = t AND m.world_id = town AND l.kind = 'live' AND l.state = 'active'
         AND m.principal_id = person AND NOT ('actor' = ANY (m.roles))
-        AND 'runtime:world-command' = ANY (m.grants) AND clockgrove.membership_in_force(m)
+        AND m.grants && ARRAY['runtime:world-command', 'runtime:private-world-entry'] AND clockgrove.membership_in_force(m)
     ) THEN
     RETURN false;
   END IF;

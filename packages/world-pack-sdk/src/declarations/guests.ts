@@ -5,7 +5,7 @@ import { flag } from "../validation/policy-fields.js";
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     guests: {
-      policy: "livingOnly" | "sharedGuests" | "maximumPlayers";
+      policy: "livingOnly" | "sharedGuests" | "privateGuests" | "maximumPlayers";
     };
   }
 }
@@ -13,6 +13,8 @@ declare module "../visitor-policy.js" {
   interface VisitorPolicy {
     /** Lets guests with no account join the shared space through the world's own `/mcp`. */
     readonly sharedGuests?: boolean;
+    /** Guest private worlds. Defaults to sharedGuests. */
+    readonly privateGuests?: boolean;
     readonly livingOnly?: boolean;
     /** How many visitors may have a place in the world at once; absent, any number. */
     readonly maximumPlayers?: number;
@@ -29,6 +31,7 @@ export const guestsDeclaration: VisitorDeclaration<"guests"> = {
   id: "guests",
   policy: {
     sharedGuests: { order: -10, read: flag },
+    privateGuests: { order: -9, read: flag },
     livingOnly: { order: -11, read: flag },
     maximumPlayers: { order: 50, read: maximumPlayers },
   },

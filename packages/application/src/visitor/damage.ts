@@ -1,6 +1,7 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { findEntity, type WorldEntity, type WorldState, withEntities } from "@clockgrove/domain";
 import {
+  bodyLimits,
   type DamageChange,
   type DamageEffects,
   type DamageLight,
@@ -66,6 +67,7 @@ export function damageNotices(
           ...(containment && { containment }),
         }),
         origin,
+        ...bodyLimits(map, before),
         originLit: !visitorDark(map, origin, before, senses),
         lit: !visitorDark(map, change.spaceId, after, senses),
       },

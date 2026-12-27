@@ -134,6 +134,7 @@ export interface IdentityLinkPort {
       readonly worldId: string;
       readonly timelineId: string;
       readonly activityOnly?: boolean;
+      readonly privateEntry?: boolean;
     },
   ): Promise<
     { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
@@ -306,7 +307,13 @@ export async function authorizeRuntimePrincipal(
       },
     });
   const roles = callerRoles(world.roles, identity.facts.role);
-  if (!world.grants.some((grant) => grant === requiredGrant))
+  if (
+    !world.grants.some(
+      (grant) =>
+        grant === requiredGrant ||
+        (requiredGrant === "runtime:private-world-entry" && grant === "runtime:world-command"),
+    )
+  )
     throw new AuthorizationRefusedError("runtime scope or grant refused", {
       reasonCode: "runtime-grant-missing",
       inputs: {

@@ -313,13 +313,15 @@ function namesWholeWord(text: string, word: string): boolean {
 type SceneVisit = {
   readonly kind: "joined" | "moved" | "left";
   readonly spaceId: string;
+  readonly heardArrivals?: readonly string[];
+  readonly heardDepartures?: readonly string[];
   readonly arrivals: readonly string[];
   readonly departures: readonly string[];
   /** The visitor crossed heavily laden, loudly. */
   readonly laden?: true;
   readonly playerName?: string;
   readonly quote?: ActorScene["quote"];
-  readonly witnessed?: "pickup" | "drop" | "give";
+  readonly witnessed?: "felt" | "pickup" | "drop" | "give";
 } | null;
 
 export function describeScene(
@@ -499,30 +501,33 @@ function listScene(
     const actor = state.entities.find((entity) => entity.objectId === focus.actorId);
     if (actor?.conversationMode && (!actor.lifecycle || actor.lifecycle.status === "active")) {
       quote = visit.quote;
-      if (
-        quote ||
-        visit.witnessed ||
-        visit.arrivals.includes(actor.objectId) ||
-        visit.departures.includes(actor.objectId) ||
-        (visit.kind !== "left" && actor.spaceId === visit.spaceId)
-      )
+      const arrived = visit.arrivals.includes(actor.objectId);
+      const departed = visit.departures.includes(actor.objectId);
+      if (quote || (visit.witnessed && visit.witnessed !== "felt") || arrived || departed)
         playerName = visit.playerName;
-      if (visit.departures.includes(actor.objectId))
-        digest += "\nYou saw the visitor speaking to you leave.";
-      if (visit.arrivals.includes(actor.objectId))
-        digest += "\nYou saw the visitor speaking to you arrive.";
+      if (departed) digest += "\nYou saw the visitor speaking to you leave.";
+      else if (visit.heardDepartures?.includes(actor.objectId))
+        digest += "\nYou heard someone leave.";
+      if (arrived) digest += "\nYou saw the visitor speaking to you arrive.";
+      else if (visit.heardArrivals?.includes(actor.objectId))
+        digest += "\nYou heard someone arrive.";
       if (
         visit.laden &&
-        (visit.arrivals.includes(actor.objectId) || visit.departures.includes(actor.objectId))
+        (visit.heardArrivals?.includes(actor.objectId) ||
+          visit.heardDepartures?.includes(actor.objectId))
       )
-        digest += "\nYou heard them move noisily, heavily laden.";
+        digest +=
+          arrived || departed
+            ? "\nYou heard them move noisily, heavily laden."
+            : "\nYou heard heavy footsteps.";
+      if (visit.witnessed === "felt") digest += "\nYou felt someone give you an object.";
       if (visit.witnessed === "pickup")
         digest += "\nYou saw the visitor speaking to you pick up an object.";
       if (visit.witnessed === "drop")
         digest += "\nYou saw the visitor speaking to you drop an object.";
       if (visit.witnessed === "give")
         digest += "\nYou saw the visitor speaking to you give an object.";
-      if (visit.kind !== "left" && actor.spaceId === visit.spaceId)
+      if ((arrived || quote) && visit.kind !== "left" && actor.spaceId === visit.spaceId)
         digest += "\nThe visitor speaking to you is here with you.";
     }
   }
