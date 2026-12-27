@@ -6,13 +6,13 @@ import {
   type RuleFiringValue,
 } from "@clockgrove/contracts";
 import { replayWorldEvents, type WorldEvent, type WorldState } from "@clockgrove/domain";
-import type { RuleCooldownEntry } from "@clockgrove/kernel";
 import {
   evaluateRules,
   kernelEventAbout,
   namesNobody,
   type PerceivedAs,
   perceivedRuleEvents,
+  type RuleCooldownEntry,
   type RuleHeldGroup,
   type RuleSuppression,
   type RuleTraceEntry,
@@ -253,6 +253,8 @@ export function ruleTransition(
   };
 }
 
+export class RulePassLimitError extends Error {}
+
 /** Evaluate one transition without performing I/O. The owner records evidence before dispatch. */
 export function evaluateRuleTransition(
   transition: NonNullable<ReturnType<typeof ruleTransition>>,
@@ -261,13 +263,20 @@ export function evaluateRuleTransition(
     commandId: CommandId;
     cooldowns: readonly RuleCooldownEntry[];
     depth: number;
-    startDepth: number;
+    carried: { readonly at: bigint; readonly depth: number } | undefined;
+    advance: boolean;
+    /** Offline callers can stop before materializing a cascade beyond their remaining budget. */
+    remainingCommands?: number;
     holdEnd: boolean;
     suppression: RuleSuppression | undefined;
   },
 ) {
   const { before, after, from, toTime, evaluated, handled, ruleEvents, held } = transition;
-  const { line, commandId, depth, startDepth, holdEnd, suppression } = input;
+  const { line, commandId, depth, carried, holdEnd, suppression } = input;
+  const carriedDepth =
+    carried?.at === from && (depth > 0 || held !== undefined || input.advance) ? carried.depth : 0;
+  const startDepth = depth === 0 ? carriedDepth : depth;
+  const deepest = Math.max(depth, toTime === from ? carriedDepth : 0);
   const { worldId } = before;
   let cooldowns = input.cooldowns;
   const byKernelId = new Map(
@@ -284,7 +293,7 @@ export function evaluateRuleTransition(
   const firings = [];
   const emitting: RuleFiringCommand[] = [];
   for (let call = 0; ; call += 1) {
-    if (call === RULE_PASS_CALLS) throw new Error("rule evaluation did not converge");
+    if (call === RULE_PASS_CALLS) throw new RulePassLimitError("rule evaluation did not converge");
     const evaluationInput = {
       rules: evaluated,
       catalog,
@@ -309,6 +318,11 @@ export function evaluateRuleTransition(
     if (!outcome.ok)
       throw new Error(`rule evaluation refused at ${outcome.error.path}: ${outcome.error.code}`);
     const result = outcome.result;
+    if (
+      input.remainingCommands !== undefined &&
+      emitting.length + result.intents.length > input.remainingCommands
+    )
+      throw new RulePassLimitError("rule cascade limit: " + result.intents[0]?.ruleId);
     let next = 0;
     for (const entry of result.trace) {
       const rule = declared.get(`${entry.ruleId}@${entry.ruleVersion}`);
@@ -394,7 +408,7 @@ export function evaluateRuleTransition(
     continuation = result.continuation;
   }
 
-  return { firings, emitting, heldGroup, cooldowns };
+  return { firings, emitting, heldGroup, cooldowns, deepest };
 }
 function firingValue(value: RuleValue): RuleFiringValue {
   if (typeof value === "bigint") return { type: "integer", value: value.toString() };

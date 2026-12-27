@@ -21,6 +21,7 @@ import {
 import { type CommandId, decodeOpaqueId, decodeRuleFiringId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
+  type RuleCooldownEntry,
   type RuleHeldGroup,
   type RuleSuppression,
   type WorldPerceptionPolicy,
@@ -370,12 +371,6 @@ export async function recordCommittedRuleFirings(
   const firingDepth =
     cause === undefined ? undefined : await store.depth(authorization, tenantId, cause);
   const depth = held?.depth ?? firingDepth ?? 0;
-  const carriedDepth =
-    atCarriedTime && (depth > 0 || held !== undefined || receipt?.type === "world.advance")
-      ? carried.depth
-      : 0;
-  const startDepth = depth === 0 ? carriedDepth : depth;
-  const deepest = Math.max(depth, toTime === from ? carriedDepth : 0);
   const receiptValue = receipt?.result as { readonly complete?: boolean } | undefined;
   const holdEnd = receiptValue?.complete === false;
   const localControls = hostEnabled
@@ -403,11 +398,12 @@ export async function recordCommittedRuleFirings(
   else if (disabledRuleIds.length > 0)
     suppression = { reason: "disabled", ruleIds: disabledRuleIds };
 
-  const { firings, emitting, heldGroup, cooldowns } = evaluateRuleTransition(transition, {
+  const { firings, emitting, heldGroup, cooldowns, deepest } = evaluateRuleTransition(transition, {
     line,
     commandId,
     depth,
-    startDepth,
+    carried,
+    advance: receipt?.type === "world.advance",
     holdEnd,
     suppression,
     cooldowns:
@@ -415,7 +411,7 @@ export async function recordCommittedRuleFirings(
         ? []
         : (plainValue(
             decodeCanonicalNode(carry.cooldowns as never),
-          ) as readonly import("@clockgrove/kernel").RuleCooldownEntry[]),
+          ) as readonly RuleCooldownEntry[]),
   });
   const recorded = await store.record(
     authorization,

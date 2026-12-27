@@ -5,6 +5,7 @@ import {
   executeRuleCommand,
   type JournalEventDraft,
   type RuleFiringCommand,
+  RulePassLimitError,
   ruleChanges,
   ruleTransition,
   type WorldPartitionRequest,
@@ -63,19 +64,27 @@ export function playRules(
       undefined,
     );
     if (!transition) return;
-    const { from, toTime, acted } = transition;
-    const carried =
-      state.depth?.at === from && (active > 0 || type === "world.advance") ? state.depth.depth : 0;
-    const deepest = Math.max(active, from === toTime ? carried : 0);
-    const { cooldowns, firings, emitting } = evaluateRuleTransition(transition, {
-      commandId,
-      line: before.timelineId,
-      depth: active,
-      startDepth: active || carried,
-      holdEnd: false,
-      cooldowns: state.cooldowns,
-      suppression: undefined,
-    });
+    const { toTime, acted } = transition;
+    let pass;
+    try {
+      pass = evaluateRuleTransition(transition, {
+        commandId,
+        line: before.timelineId,
+        depth: active,
+        carried: state.depth,
+        advance: type === "world.advance",
+        holdEnd: false,
+        cooldowns: state.cooldowns,
+        suppression: undefined,
+        // Spend one kernel page of commands across the entire act, including due work.
+        remainingCommands: RULE_MAX_FIRINGS - queue.length,
+      });
+    } catch (error) {
+      if (!(error instanceof RulePassLimitError)) throw error;
+      stopped = error.message;
+      return;
+    }
+    const { cooldowns, firings, emitting, deepest } = pass;
     state = {
       sequence,
       cooldowns,
@@ -85,11 +94,6 @@ export function playRules(
           ? { depth: state.depth }
           : {}),
     };
-    // Spend at most one kernel page of commands across the entire act, including due work.
-    if (queue.length + emitting.length > RULE_MAX_FIRINGS) {
-      stopped = "rule cascade limit: " + emitting[0]?.commandType;
-      return;
-    }
     const depths = new Map(firings.map((f) => [f.firingId, f.depth]));
     const start = queue.length;
     for (const command of emitting) queue.push({ command, depth: depths.get(command.firingId)! });

@@ -7,7 +7,10 @@ import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
-import { buildHeldWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
+import {
+  buildActsWorldSource,
+  buildHeldWorldSource,
+} from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { livingCommands } from "../src/living-checks.js";
 import { playWorld } from "../src/play-world.js";
@@ -77,4 +80,26 @@ it("fires held thresholds during living play and replays the winning pickup", as
   expect(
     await commands.get("pack walkthrough")!.run({ ...options, "--steps": JSON.stringify(route) }),
   ).toMatchObject({ status: "ok", result: { ending: "rain" } });
+});
+
+it("fires the keeper's sight rule but not the pilot's in the next room", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "living-sight-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const source = await privateLighthouseSource(true);
+  const acts = await buildActsWorldSource();
+  source.manifest.rules = acts.manifest.rules;
+  for (const { path } of acts.manifest.rules) source.resources[path] = acts.resources[path]!;
+  await writePack(
+    cwd,
+    await editVisitorPolicy(source, (policy) => ({ ...policy, livingOnly: true })),
+  );
+  const world = await playWorld(cwd);
+  if (!world.ok) throw Error(world.error.message);
+  const joined = await world.act(world.initial, 1, "visitor.join", {});
+  const taken = await world.act(joined.position!, 1, "visitor.mobility", {
+    action: { kind: "pickup", objectId: "beacon.hammer" },
+  });
+  expect(taken.position?.rules?.cooldowns.map((c) => c.ruleId)).toEqual([
+    "beacon.master-picked-up",
+  ]);
 });
