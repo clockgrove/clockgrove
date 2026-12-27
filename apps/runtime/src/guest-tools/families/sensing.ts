@@ -77,7 +77,7 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
       },
-      withoutHearing: { order: 16, value: (seen) => seen.withoutHearing },
+      withoutHearing: { order: 16, value: (seen) => seen.withoutHearing === true ? true : undefined },
       heard: {
         order: 15,
         value: ({ heard }) => (Array.isArray(heard) && heard.length ? heard : undefined),

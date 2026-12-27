@@ -93,7 +93,7 @@ async function lighthouse(hum: boolean, effects: boolean): Promise<string> {
     }),
     allowedMedia: ["picture", "voice"],
     guestMedia: ["picture", "voice"],
-    mobility: hands,
+    mobility: effects ? {...hands, archetypes: [{id: "beacon.lamp-kind", mobility: "world"}]} : hands,
     bringing: {
       level: "full",
       photograph: { becomes: "a print", needsLight: true, perVisitor: 2, worldTotal: 3 },

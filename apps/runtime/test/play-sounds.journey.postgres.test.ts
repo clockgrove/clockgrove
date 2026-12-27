@@ -86,7 +86,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(door.effects).toMatchObject([{ name: "A door." }]);
       const carry = (act: string) => play({ action: { kind: "carry", act, thingId: target } });
       const picked = await carry("pickup");
-      expect(picked.world.performed).toEqual({ kind: "pickup", target });
+      expect(picked.world.performed, JSON.stringify(picked.result.outcome)).toEqual({ kind: "pickup", target });
       expect(picked.effects).toEqual([]);
       expect((await carry("drop")).effects).toMatchObject([
         { name: "Lamp falls on the stone floor." },
