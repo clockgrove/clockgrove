@@ -67,18 +67,18 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
     }),
   });
   const { call } = routes;
-  async function play(game: string, invoke = call) {
-    const { token } = (await invoke("play_join")).value;
-    const began = await invoke("play_act", { token, action: { kind: "game-start", game } });
+  async function play(game: string, { call } = routes) {
+    const { token } = (await call("play_join")).value;
+    const began = await call("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
     return {
       token,
       async ask(level = "answer") {
-        const result = await invoke("play_hint", { token, level });
+        const result = await call("play_hint", { token, level });
         return result.value.hint?.text ?? result.text;
       },
       async go(exit: string) {
-        const result = await invoke("shared_go", { token, exit });
+        const result = await call("shared_go", { token, exit });
         expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });
       },
     };
@@ -137,16 +137,23 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       ],
     }),
   });
-  const empty = await play("empty", objects.call);
+  const empty = await play("empty", objects);
   expect.soft(await empty.ask()).toBe("Use Desk to consume Hammer.");
-  const stow = await play("stow", objects.call);
-  for (const action of [
-    { kind: "pickup", objectId: "beacon.axe-01" },
-    { kind: "put", objectId: "beacon.axe-01", containerId: "beacon.chair" },
-    { kind: "pickup", objectId: "beacon.hammer" },
-  ]) {
-    const result = await objects.call("play_act", { token: stow.token, action });
-    expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });
+  const stow = await play("stow", objects);
+  for (const thingId of ["beacon.axe-01", "beacon.hammer"]) {
+    const pickup = await objects.call("shared_carry", {
+      token: stow.token,
+      act: "pickup",
+      thingId,
+    });
+    expect(pickup.value.outcome, pickup.text).toMatchObject({ status: "committed" });
+    if (thingId === "beacon.axe-01") {
+      const put = await objects.call("play_act", {
+        token: stow.token,
+        action: { kind: "put", objectId: thingId, containerId: "beacon.chair" },
+      });
+      expect(put.value.outcome, put.text).toMatchObject({ status: "committed" });
+    }
   }
   expect(await stow.ask()).toBe("Take Axe from Chair.");
 });
