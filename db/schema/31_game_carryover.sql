@@ -12,7 +12,7 @@ CREATE TABLE clockgrove.game_writings (
   words text NOT NULL CHECK (char_length(words) BETWEEN 1 AND 280),
   ordinal bigint GENERATED ALWAYS AS IDENTITY,
   recent boolean NOT NULL DEFAULT true,
-  operation_id varchar(64),
+  operation_id text CHECK (char_length(operation_id) = 64),
   PRIMARY KEY (tenant_id, event_id),
   FOREIGN KEY (tenant_id, event_id) REFERENCES clockgrove.journal_events
 );

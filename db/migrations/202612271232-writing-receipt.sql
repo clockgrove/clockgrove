@@ -1,4 +1,4 @@
-ALTER TABLE clockgrove.game_writings ADD COLUMN operation_id varchar(64);
+ALTER TABLE clockgrove.game_writings ADD COLUMN operation_id text CHECK (char_length(operation_id) = 64);
 CREATE UNIQUE INDEX game_writings_operation ON clockgrove.game_writings
   (tenant_id, world_id, principal_id, operation_id) WHERE operation_id IS NOT NULL;
 DROP FUNCTION clockgrove.leave_game_writing(text,text,text,text,text,text);
