@@ -1,4 +1,4 @@
-import type { ObjectId, SpaceId, WorldPersonaId, WorldPersonaId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import type { WorldSection } from "../section.js";
@@ -45,7 +45,10 @@ declare module "../world.js" {
 }
 
 const id = z.string().min(1);
-const quietFor = z.array(id).min(1).refine(ids => new Set(ids).size === ids.length);
+const quietFor = z
+  .array(id)
+  .min(1)
+  .refine((ids) => new Set(ids).size === ids.length);
 const carriage = z.strictObject({
   spaceId: id,
   containerId: id.optional(),
