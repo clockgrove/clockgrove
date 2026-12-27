@@ -4,6 +4,7 @@
 // test-reason: The month at town scale belongs with the nightly long horizons.
 
 import type { SimTimeMs } from "@clockgrove/contracts";
+import { createWorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { LiveWorld } from "../src/live-world/world-rows.js";
 import { createScheduleQueue } from "../src/scheduler.js";
@@ -101,5 +102,48 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
   expect(world.template.learnedCognition?.entries.map((e) => e.actorId)).toEqual(
     start.state.entities.map((e) => e.objectId),
   );
-  expect(events.length).toBeLessThanOrEqual(size * 30);
+  const stages = start.state.lifecycle!.entries.filter(({ bornAt }) => {
+    const adulthood = bornAt + 18n * 365n * day;
+    return adulthood > 0n && adulthood <= 30n * day;
+  });
+  expect(events.filter((e) => e.type === "lifecycle.stage-changed")).toHaveLength(stages.length);
+  // One phase and weather boundary each day, one integrated decision, plus actual birthdays.
+  expect(events.length).toBe(2 * 30 + 3 + stages.length);
+  const rate = events.length / (size * 30);
+  expect(rate).toBeLessThanOrEqual(1);
+  console.log(
+    `${size} residents, 30 days, ${events.length} kernel events, ${rate} per resident-day`,
+  );
+});
+
+it("wakes a hungry resident at the exact threshold before the next queued decision", async () => {
+  const sample = await town(128, "lunch");
+  const resident = sample.state.entities[0]!;
+  const state = createWorldState({
+    ...sample.state,
+    entities: [
+      { ...resident, needs: { ...resident.needs!, hunger: 9999 } },
+      ...sample.state.entities.slice(1),
+    ],
+  });
+  const schedules = createScheduleQueue(
+    sample.schedules.map((item) =>
+      decisionSchedule(state, item.payload.objectId, item.id, day as SimTimeMs),
+    ),
+  );
+  const start = { ...sample, state, schedules };
+  const live = LiveWorld.from(state);
+  // Five hunger points per day. The resident is one point below urgent.
+  const crossing = day / 5n;
+  const first = advance(start, live, hour);
+  const until = advance({ ...start, schedules: first.schedules }, live, crossing - 1n);
+  expect(until.schedules === first.schedules).toBe(true);
+  const due = advance({ ...start, schedules: until.schedules }, live, crossing);
+  expect(
+    due.events
+      .filter((e) => e.type === "needs.threshold-crossed")
+      .map((e) => [e.simulationTime, e.payload]),
+  ).toEqual([[crossing, { objectId: resident.objectId, need: "hunger", value: 10000 }]]);
+  expect(due.schedules.at(-1)?.dueAt).toBe(crossing + day);
+  expect(due.schedules.at(-1)?.payload.objectId).toBe(resident.objectId);
 });
