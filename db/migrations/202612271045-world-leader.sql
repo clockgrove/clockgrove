@@ -9,14 +9,22 @@ CREATE INDEX events_player_join_idx ON clockgrove.journal_events
 CREATE FUNCTION clockgrove.world_leader(t text, w text, tl text)
 RETURNS TABLE(id text, name text, self boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH players AS MATERIALIZED (
+  WITH members AS (
+    SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id,
+           m.principal_id, m.membership_id, m.persona_id
+    FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id,m.world_id,m.timeline_id)=(t,w,tl)
+      AND clockgrove.membership_in_force(m)
+      AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
+      AND m.principal_id NOT LIKE 'system:%'
+  ), players AS MATERIALIZED (
     SELECT m.principal_id, m.persona_id,
       (SELECT field->1->>1 FROM jsonb_array_elements(b.value->1) field WHERE field->>0='playerName') AS player_name,
       m.principal_id=k.person_id AND arrival.first IS NOT DISTINCT FROM arrival.latest AS starter,
       arrival.latest
     FROM clockgrove_birth.kept_worlds k
     JOIN clockgrove.timelines l USING (tenant_id,world_id)
-    JOIN clockgrove.world_memberships m USING (tenant_id,world_id,timeline_id)
+    JOIN members m USING (tenant_id,world_id,timeline_id)
     JOIN clockgrove.timeline_partitions p USING (tenant_id,world_id,timeline_id,space_id)
     LEFT JOIN clockgrove.partition_state_rows b
       ON (b.tenant_id,b.timeline_id,b.partition_id)=(t,l.timeline_id,p.partition_id)
@@ -29,9 +37,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
         AND e.event_type='VisitorTransition' AND e.payload->>'kind'='joined'
     ) arrival
     WHERE clockgrove.has_runtime_context(t) AND k.tenant_id=t AND k.world_id=w AND l.timeline_id=tl AND NOT k.surrendered
-      AND l.kind='live' AND l.state='active' AND clockgrove.membership_in_force(m)
-      AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
-      AND m.principal_id NOT LIKE 'system:%'
+      AND l.kind='live' AND l.state='active'
       AND ((m.principal_id=k.person_id AND arrival.latest IS NULL)
         OR EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
           WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut'))
@@ -82,14 +88,16 @@ BEGIN
   PERFORM FROM clockgrove_birth.kept_worlds k
     WHERE k.tenant_id = t AND k.world_id = w FOR UPDATE;
   is_private := FOUND;
+  IF is_private AND NOT EXISTS (
+    SELECT FROM clockgrove.world_leader(t,w,tl) leader WHERE leader.self
+  ) THEN RETURN NULL; END IF;
   PERFORM FROM clockgrove.world_memberships m
     JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
     WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id) = (t,w,tl,s,caller)
       AND l.kind = 'live' AND l.state = 'active' AND clockgrove.membership_in_force(m)
       AND 'runtime:world-command' = ANY (m.grants) AND NOT ('actor' = ANY (m.roles))
       AND caller NOT LIKE 'system:%'
-      AND CASE WHEN is_private THEN (SELECT self FROM clockgrove.world_leader(t,w,tl))
-        ELSE 'owner' = ANY (m.roles) END
+      AND (is_private OR 'owner' = ANY (m.roles))
     FOR UPDATE OF m;
   IF NOT FOUND THEN RETURN NULL; END IF;
   SELECT min(m.principal_id) INTO player FROM clockgrove.world_memberships m
