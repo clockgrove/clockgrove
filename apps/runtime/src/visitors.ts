@@ -5,6 +5,7 @@ import {
   type CarryingFact,
   FACT_SENSES,
   indexVisitorMap,
+  type VisitorMap,
   visitorBodySenses,
 } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
@@ -122,7 +123,7 @@ export function installedVisitors(
 }
 
 export function visitorPlaces(
-  policy: InstalledVisitorPolicy["policy"],
+  policy: Pick<VisitorMap, "spaces">,
   route: ReadonlyMap<string, ReadonlySet<string>>,
   isDark: (spaceId: string) => boolean,
 ) {
