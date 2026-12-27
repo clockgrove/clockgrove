@@ -980,14 +980,18 @@ export class PostgreSqlCommandOwner {
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
   }
-  private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
+  private async visitorRead(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    resourcesNeeded: "policies" | readonly ["policies", "spaces"] = "policies",
+  ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const resources = await this.reader.visitorResources(authorization, scope, "policies");
+    const resources = await this.reader.visitorResources(authorization, scope, resourcesNeeded);
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
@@ -1121,7 +1125,8 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<SightedRead> {
-    const read = await this.visitorRead(scope, context);
+    // A route with possessions needs the same room hierarchy and frames as a move.
+    const read = await this.visitorRead(scope, context, ["policies", "spaces"]);
     const { authorization, state, installed, resources, visitor } = read;
     return {
       client: this.client,
