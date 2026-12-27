@@ -24,7 +24,9 @@ unsupported conditions gives the plain fallback without charge.
 
 The referee compares the hint with the player's view and discoveries under the usual
 model budget. With models off, the runtime instead checks for
-unseen place, exit, group and thing names, including shortened names and private identifiers.
+unseen place, exit, group and thing names, including private identifiers.
+Players can use public handles shown to them. A single unfamiliar word of an unseen
+name can give it away, even with a common English plural ending.
 This checks declared names only. Authors should avoid indirect spoilers.
 A spoiler, an uncertain answer or a failed referee call gives the game's plain
 `hintFallback` or “Take another look around.” The author must keep both replies

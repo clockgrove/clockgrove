@@ -58,6 +58,12 @@ function words(text: string) {
     .trim();
 }
 
+function wordForms(word: string) {
+  if (!/^[a-z]+$/.test(word)) return [word];
+  if (/[^aeiou]y$/.test(word)) return [word, word.slice(0, -1) + "ies"];
+  return [word, word + (/(s|x|z|ch|sh)$/.test(word) ? "es" : "s")];
+}
+
 export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeof hintKnowledge>>) {
   const { seen, unseen, ids, handles, names } = knowledge;
   const sentence = ` ${words(text)} `;
@@ -65,6 +71,7 @@ export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeo
   const known = new Set(seen.map(words));
   const literal = text.normalize("NFKC").toLowerCase();
   for (const id of ids) {
+    if (handles.has(id)) continue;
     const key = words(id);
     // "Beacon Hall" may be public even though "beacon.hall" is private.
     if (
@@ -77,7 +84,7 @@ export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeo
   }
   for (const match of sentence.matchAll(/ visitor (object|group) ([0-9]+)(?= )/g))
     if (!handles.has(`visitor-${match[1]}-${match[2]}`)) return false;
-  const vocabulary = new Set([...known].flatMap((name) => name.split(" ")));
+  const vocabulary = new Set([...known].flatMap((name) => name.split(" ").flatMap(wordForms)));
   for (const name of unseen) {
     const key = words(name);
     if (known.has(key)) continue;
@@ -85,9 +92,11 @@ export function knownNames(text: string, knowledge: NonNullable<ReturnType<typeo
     if (!names.has(name) && key === "up" && !sentence.replaceAll(" pick up ", " ").includes(" up "))
       continue;
     if (mentions(key)) return false;
-    // A shortened noun ("stone" for "singing stone") can still give it away.
-    const noun = key.split(" ").at(-1)!;
-    if (!vocabulary.has(noun) && mentions(noun)) return false;
+    for (const word of key.split(" ")) {
+      for (const form of wordForms(word)) {
+        if (!vocabulary.has(form) && mentions(form)) return false;
+      }
+    }
   }
   return true;
 }
