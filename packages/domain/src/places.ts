@@ -709,15 +709,13 @@ function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
     ...(cargo.lifts && {
       lifts: cargo.lifts.map((lift) => ({ ...lift, bearers: lift.bearers.map(theirs) })),
     }),
-    ...{
-      entities: cargo.entities.map((entity) => ({
-        ...entity,
-        ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
-        ...(entity.ownership?.owner && {
-          ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
-        }),
-      })),
-    },
+    entities: cargo.entities.map((entity) => ({
+      ...entity,
+      ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
+      ...(entity.ownership?.owner && {
+        ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
+      }),
+    })),
   };
 }
 

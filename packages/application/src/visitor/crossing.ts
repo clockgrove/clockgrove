@@ -157,11 +157,12 @@ export function crossPlaces(
   }
   const { events, state: changed, schedules: remaining } = left.result;
   const transition = { ...moved, crossing: "departs", ...(laden && { laden }) } as const;
-  return act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
+  const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state), {
     ...{ lifecycle: events, changed, remaining },
     // From now on they act by the membership that this room of the other place knows them by.
     receipt: { crossing: { spaceId: member.spaceId } },
   });
+  return party.jointPersonas ? { ...append, jointPersonas: party.jointPersonas } : append;
 }
 
 const identityOf = (

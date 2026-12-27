@@ -902,6 +902,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           );
           const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
+          let companions: string[] = [];
           if (caller !== undefined || asked.everyone || holds) {
             const visitors = new PlaceVisitors(
               { visitors: visitorsOf(locked.document.state) },
@@ -914,6 +915,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               ...roundPlayers(request.command, state),
               ...visitorsJudged(request.command, state.lifts, visitorsOf(state)),
             ];
+            if (state.place && request.command.type === VISITOR_MOVE)
+              companions = led.filter((body) => body.spaceId).map((body) => body.principalId);
             visiting = {
               ...(caller !== undefined
                 ? visitors.visitorFacts({ ...asked, caller }, request.command.payload).locked
@@ -983,26 +986,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
           const company =
             caller && travels && locked.document.state.place
-              ? await readPartyMemberships(this.client, place, [
-                  caller.principalId,
-                  ...(request.command.type === VISITOR_MOVE
-                    ? (locked.document.state.visitors ?? [])
-                        .filter(
-                          (body) =>
-                            body.spaceId &&
-                            (body.standing ||
-                              locked.document.state.lifts?.some(
-                                (lift) =>
-                                  lift.up &&
-                                  lift.bearers.some(
-                                    (one) =>
-                                      one.kind === "persona" && one.personaId === body.personaId,
-                                  ),
-                              )),
-                        )
-                        .map((body) => body.principalId)
-                    : []),
-                ])
+              ? await readPartyMemberships(this.client, place, [caller.principalId, ...companions])
               : undefined;
           const elsewhere =
             caller && company

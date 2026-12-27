@@ -146,5 +146,8 @@ export function travellingParty(
     companions.push(next);
     for (const id of baggage) along.add(id);
   }
-  return { companions, along: [...along], laden } as const;
+  const jointPersonas = lift?.bearers.flatMap((one) =>
+    one.kind === "persona" ? [one.personaId] : [],
+  );
+  return { companions, along: [...along], laden, jointPersonas } as const;
 }

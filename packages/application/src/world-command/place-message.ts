@@ -7,7 +7,6 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
-  type PlaceCargo,
   type PlaceDeclaration,
   type PlaceDeparture,
   type PlaceEventData,
@@ -111,20 +110,27 @@ export function refusedDeparture(refusal: RecordedPlaceEvent): EventId {
 /** Who the player on the way is where they go, and by which room's membership, by an event of `PLACE_MESSAGE_EVENTS`; nobody mostly. */
 export function crossingPlayer(
   event: Pick<RecordedPlaceEvent, "type" | "payload">,
-): (PlayerCrossing & Pick<PlaceCargo, "companions">) | undefined {
-  return departingPlayers(event);
+):
+  | (PlayerCrossing & {
+      readonly companions?: readonly Pick<PlayerCrossing, "as" | "memberSpaceId">[];
+    })
+  | undefined {
+  const departure = departingPlayers(event);
+  if (!departure?.player) return undefined;
+  const { player, cargo } = departure;
+  return cargo.companions
+    ? {
+        ...player,
+        companions: cargo.companions.map(({ as, memberSpaceId }) => ({ as, memberSpaceId })),
+      }
+    : player;
 }
 
 export function departingPlayers(
   event: Pick<RecordedPlaceEvent, "type" | "payload">,
-):
-  | (PlayerCrossing & Pick<PlaceCargo, "companions"> & Pick<PlaceDeparture, "toSpaceId">)
-  | undefined {
-  if (event.type !== "place.departed") return undefined;
-  const { player, cargo, toSpaceId } = kernelEventOf<Recorded<"place.departed">>(event).payload;
-  return (
-    player && { ...player, toSpaceId, ...(cargo.companions && { companions: cargo.companions }) }
-  );
+): PlaceDeparture | undefined {
+  if (event.type === "place.departed")
+    return kernelEventOf<Recorded<"place.departed">>(event).payload;
 }
 
 /** Where a world that can go back stood as an event was read, and the answers to it taken back, by place. */

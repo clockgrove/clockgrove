@@ -47,7 +47,7 @@ it("returns or admits a party with its load and private instructions", async () 
       );
       const answer = await submit(key, input, input === undefined ? null : revision, by, type);
       expect(answer.value, key).not.toHaveProperty("refusal");
-      return answer.events.map(({ type }) => type);
+      return answer.events;
     };
     const stand = (key: string, by: typeof ada, instruction: object) =>
       act(key, by, { instruction }, "visitor.stand");
@@ -97,11 +97,36 @@ it("returns or admits a party with its load and private instructions", async () 
         ),
       );
       expect(decodeCanonicalNode(thing)).toMatchObject({ spaceId: room });
+      const [document] = JSON.parse(
+        await sql(
+          `SELECT json_agg(document) FROM clockgrove.partition_states WHERE document::text LIKE '%beacon.${room === "beacon.tower" ? "above" : "below"}%'`,
+        ),
+      );
+      const suffix = room === "beacon.tower" ? "-above" : "";
+      expect(decodeCanonicalNode(document)).toMatchObject({
+        header: {
+          lifts: [
+            {
+              ...load,
+              up: true,
+              bearers: [
+                { personaId: "bo-persona" + suffix },
+                { personaId: "cal-persona" + suffix },
+              ],
+            },
+          ],
+        },
+      });
       return present;
     };
     await withClient(fixture.environment, async (client) => {
       const { messages, answer, deliver, records, replay } = placeOwners(client, provisioned, sql);
-      await act("try-up", cal, "up");
+      const receipt = await act("try-up", cal, "up");
+      const left = receipt.find((event) => event.type === "place.departed")!;
+      const envelope = decodeCanonicalNode((left.payload as { kernelEvent: never }).kernelEvent);
+      expect(envelope).not.toHaveProperty("payload.cargo.companions");
+      expect(envelope).not.toHaveProperty("payload.cargo.visitor");
+      expect(receipt.filter((event) => event.type === "VisitorTransition")).toHaveLength(1);
       const [out] = await messages("try-up");
       const revoke = (value: string) =>
         sql(

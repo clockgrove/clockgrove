@@ -6,7 +6,7 @@ import {
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import { followBinding, type VisitorTransition } from "@clockgrove/kernel";
+import { followBinding, standingResponse, type VisitorTransition } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
@@ -20,8 +20,8 @@ import { appendControl } from "./record.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 /**
- * `step`, which recorded what another place's event means here, with the player it brought coming in:
- * from the other place, or back from the way there. It is that player's own coming, whoever records it.
+ * Record each crossing under the player's own identity. The move already recorded the
+ * initiator's departure. Arrival and compensation place everyone from the same envelope.
  */
 export function withPlayer(
   request: JournalExecuteRequest,
@@ -35,18 +35,20 @@ export function withPlayer(
   const brought = step.events.find(
     (event) => event.type === "place.arrived" || event.type === "place.returned",
   );
-  const departure =
-    message && "crossing" in message && brought ? message.crossing.departure : undefined;
-  const leaving = departed && departingPlayers(departed);
   const source = departed ?? brought;
-  if (!source || (!leaving?.companions?.length && !departure?.player)) return step;
+  const departure = departed
+    ? departingPlayers(departed)
+    : message && "crossing" in message
+      ? message.crossing.departure
+      : undefined;
+  if (!source || !departure?.player || !departure.cargo.visitor) return step;
+  const { player, cargo, toSpaceId: to } = departure;
   const back = message?.kind === "return";
-  const player = departure?.player ?? leaving!;
-  const companions = departure?.cargo.companions ?? leaving?.companions ?? [];
   const party = [
-    ...(departure?.cargo.visitor ? [{ body: departure.cargo.visitor, as: player.as }] : []),
-    ...companions,
+    ...(!departed ? [{ body: departure.cargo.visitor, as: player.as }] : []),
+    ...(cargo.companions ?? []),
   ];
+  if (!party.length) return step;
   const events = [...step.events];
   const acts: WorldCommandAppend[] = [];
   const privateResponses = [...(step.privateResponses ?? [])];
@@ -61,7 +63,6 @@ export function withPlayer(
     const visitor = back || departed ? body : as;
     const after = current.after!;
     const state = after.state;
-    const to = departure?.toSpaceId ?? leaving!.toSpaceId;
     const from = body.spaceId!;
     const transition: VisitorTransition = {
       kind: "moved",
@@ -101,7 +102,7 @@ export function withPlayer(
       ),
       !!departed,
     );
-    if (departure && !back && body.standing && "instruction" in body.standing) {
+    if (brought && !back && body.standing && "instruction" in body.standing) {
       const standing = continued(
         body.standing,
         party,
@@ -139,8 +140,15 @@ function continued(
   by: string,
 ) {
   const { cause, instruction, leader } = standing;
-  if (instruction.kind === "until" && BigInt(instruction.time) <= time)
-    return { cause, ended: "The time came.", by };
+  if (instruction.kind === "until") {
+    const response = standingResponse(instruction, {
+      time,
+      elapsed: false,
+      arrival: false,
+      sound: false,
+    });
+    if (response?.ended) return { cause, ended: response.ended, by };
+  }
   if (instruction.kind !== "follow" && instruction.kind !== "lift") return standing;
   for (const { body, as } of party) {
     if (instruction.personaId !== body.personaId) continue;
