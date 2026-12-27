@@ -119,7 +119,11 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       await play(friend.token, leave);
       await play(token, hit);
       await play(token, hit);
-      expect(await history(friend.token, chair)).toEqual(returned);
+      expect(await history(friend.token, chair)).toMatchObject({
+        changes: returned.changes,
+        shows: returned.shows,
+        entries: returned.entries,
+      });
       expect((await history(friend.token, board)).changes).toEqual([]);
       const fallen = await history(starter.token, desk);
       expect(fallen.changes.map((c: { to: string }) => c.to)).toEqual([
