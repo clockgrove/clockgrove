@@ -257,40 +257,26 @@ export async function placesSource({
     archetypes: await all(Object.entries(kinds), ([id, kind]) =>
       write(id, `archetypes/${id}.json`, { ...kind, id }),
     ),
-    actors: quietTown
-      ? await all(indexes, (i) =>
+    actors: (
+      await all(indexes, (index) => {
+        const resident = traveller(index);
+        const things = quietTown ? [] : [satchel(index), coin(index)];
+        const food = stocked ? [larder(index), basket(index)] : [];
+        return Promise.all([
           write(
-            traveller(i),
-            "actors/" + traveller(i) + ".json",
-            actor(traveller(i), i, "places.traveller-kind"),
+            resident,
+            `actors/${resident}.json`,
+            actor(resident, index, "places.traveller-kind"),
           ),
-        )
-      : (
-          await all(indexes, (index) =>
-            Promise.all([
-              write(
-                traveller(index),
-                `actors/${traveller(index)}.json`,
-                actor(traveller(index), index, "places.traveller-kind"),
-              ),
-              write(
-                satchel(index),
-                `actors/${satchel(index)}.json`,
-                actor(satchel(index), index, "places.thing-kind"),
-              ),
-              write(
-                coin(index),
-                `actors/${coin(index)}.json`,
-                actor(coin(index), index, "places.thing-kind"),
-              ),
-              ...(stocked
-                ? [larder(index), basket(index)].map((id) =>
-                    write(id, `actors/${id}.json`, actor(id, index, "places.larder-kind")),
-                  )
-                : []),
-            ]),
-          )
-        ).flat(),
+          ...things.map((id) =>
+            write(id, `actors/${id}.json`, actor(id, index, "places.thing-kind")),
+          ),
+          ...food.map((id) =>
+            write(id, `actors/${id}.json`, actor(id, index, "places.larder-kind")),
+          ),
+        ]);
+      })
+    ).flat(),
     policies: await all(policies, ([id, policy]) =>
       write(`places.${id}`, `policies/${id}.json`, policy),
     ),

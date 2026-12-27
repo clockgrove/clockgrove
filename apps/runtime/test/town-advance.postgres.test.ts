@@ -14,8 +14,9 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { CATCH_UP_BUDGET_MS, PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { openTown, packBirth, partitionOf, start as startWorld } from "./kept-world-fixture.js";
 import { placeOwners, placesWorld, room } from "./places-fixture.js";
-import { type DatabaseFixture, provisionTestWorld, truthOf, withClient } from "./world-fixture.js";
+import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 const day = 86_400_000n;
 it.each([128, 1280, 12800])(
@@ -64,13 +65,11 @@ it.each([128, 1280, 12800])(
     };
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       await applyMigrations(fixture.tools, fixture.environment);
-      const played = await provisionTestWorld(
-        fixture,
-        { ...world, birth, genesis: { seed: async () => ({ ok: true, birth }) } },
-        "principal-places",
-      );
+      await openTown(fixture, 1);
       const sql = truthOf(fixture);
       await withClient(fixture.environment, async (client) => {
+        const born = await startWorld(client, packBirth({ ...world, birth }), "town");
+        const played = await partitionOf(fixture, world, born);
         const { scopeOf } = placeOwners(client, played, sql);
         const scopes = Array.from({ length: places }, (_, i) => scopeOf(room(i)));
         for (const mode of ["live", "sleep"] as const) {
