@@ -1,5 +1,6 @@
 import { isCharacter } from "@clockgrove/domain";
 import {
+  remembersVisitorExit,
   UNSEEN,
   visitorBodySenses,
   visitorDark,
@@ -19,6 +20,8 @@ export type LivingScene = {
   view: Omit<Room, "entities"> & { readonly entities: readonly Thing[] };
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
+  made: { id: string; name: string; description: string }[];
+  ways: readonly { name: string }[];
   residents: ReadonlySet<string>;
   inView: NonNullable<ReturnType<typeof visitorInView>>;
   shown: ReadonlyMap<string, Thing>;
@@ -56,7 +59,7 @@ export function livingLook(read: Read): LivingScene {
     if (dark && !seen.held) continue;
     const item = visitorItemById(policy, id);
     if (!item) continue;
-    const view = visitorItem(policy, observer, item, !dark);
+    const view = visitorItem(policy, observer, item, visible);
     if (!view || (seen.loose && !seen.held && !loose.has(view.id))) continue;
     const individual = view.id === visitorHandle(policy, item);
     const thing: Thing = visible ? view : { id: view.id, name: view.name, description: UNSEEN };
@@ -98,7 +101,24 @@ export function livingLook(read: Read): LivingScene {
   // Inventory itself lists handles only. Include visible carried lights alongside room fires.
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
+  const room = visitorSpace(policy, base.spaceId);
+  const ways = visible
+    ? base.exits
+    : (room?.exits ?? []).flatMap((exit) =>
+        (sight && exit.lit) || (room && remembersVisitorExit(policy, observer, room, exit))
+          ? [{ name: exit.name }]
+          : [],
+      );
+  const made =
+    visible && policy.commons
+      ? (state.commons?.objects ?? [])
+          .filter(({ spaceId }) => spaceId === base.spaceId)
+          .map(({ objectId, name, description }) => ({ id: objectId, name, description }))
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      : [];
   const scene: LivingScene = {
+    ways,
+    made,
     view: { ...base, entities: [...placements.values()] },
     lighting: { light, ...(flames.size && { burning: [...flames] }) },
     carried,

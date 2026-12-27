@@ -321,7 +321,7 @@ it.concurrent("tells a body that only hears nothing by sight, in the answer or t
     text: "You notice nothing more about it.",
     facts: [],
   });
-  expect(JSON.stringify(look)).toContain("beacon.desk");
+  expect(JSON.stringify(look)).not.toContain("beacon.desk");
   // Nothing in the whole response is told by sight: not the mark, nor what another did in silence.
   expect(JSON.stringify(answer)).not.toMatch(/deep mark|bolted/u);
   expect(answer.speech).toEqual([line(other.personaId, "Hello.")]);
@@ -376,7 +376,7 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
       ).value;
       const byName = (await call("shared_examine", { token: other.token, target: "log" })).value;
       told.push({
-        look: look.things.find(({ id }: { id: string }) => id === thingId).name,
+        look: look.things.find(({ id }: { id: string }) => id === thingId)?.name,
         examined: near.examined.name,
         log: byName.outcome.code ?? byName.outcome.examined.name,
       });
@@ -392,7 +392,7 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
     [hears, FACTS].map(async (facts) => play(await world(facts))),
   );
   const alike = { look: "logs", examined: "logs", log: "unknown-target" };
-  expect(unseen!.told).toEqual([alike, alike]);
+  expect(unseen!.told).toEqual([1, 2].map(() => ({ ...alike, look: undefined })));
   expect(seen!.told).toEqual([{ look: "log", examined: "log", log: "log" }, alike]);
   expect(seen!.said).toMatch(/17 log/u);
   expect(unseen!.said).toMatch(/divide/u);

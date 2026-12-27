@@ -126,6 +126,7 @@ export function thingLeavings(
   objectId: string,
   through: bigint,
   before?: string,
+  perceived?: readonly string[],
 ): Promise<{
   readonly leavings: readonly ThingLeaving[];
   readonly marks: readonly ThingMark[];
@@ -151,8 +152,9 @@ export function thingLeavings(
        ${lineage} AND partition_sequence<=$8 AND ${heldObject}=$9
          AND (event_type='visitor.brought' OR event_type='visitor.mobility'
            AND payload#>>'{action,kind}' IN ('drop','placeInContainer','give'))
+       AND ($10::text[] IS NULL OR event_id=ANY($10))
        ORDER BY event_type,partition_sequence DESC`,
-      values,
+      [...values, perceived ?? null],
     );
     // A link to a thing that was deleted is told no more.
     const marks = await client.query(
@@ -167,8 +169,9 @@ export function thingLeavings(
          OR event_type='visitor.use' AND payload->>'use'='tear' AND payload->>'targetId'=$9
          OR event_type='visitor.replied' AND $9 IN (payload->>'objectId',payload->>'answers')
            ${notWithdrawn(scope, "events.payload->>'objectId'")}${notWithdrawn(scope, "events.payload->>'answers'")})
+       AND ($11::text[] IS NULL OR event_id=ANY($11))
        ORDER BY partition_sequence DESC LIMIT ${MARKS_TOLD + 1}`,
-      [...values, before ?? null],
+      [...values, before ?? null, perceived ?? null],
     );
     const told = marks.rows.slice(0, MARKS_TOLD) as (Omit<ThingMark, "simulationTime"> & {
       simulationTime: string;

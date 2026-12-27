@@ -96,13 +96,26 @@ it("tells a body without sight nothing by sight, in the look beside the answer t
   const observer = { personaId: me, senses: emptyVisitorSenses };
   const blind = Object.assign(map(false), { bodySenses: ["hearing"] } as const);
   const look = lookAsVisitor(blind, zone, state, [], observer);
-  expect(look).toMatchObject({ name: "Zone", description: "You cannot see." });
-  expect(look.ok && look.entities).toContainEqual({
-    id: "desk",
-    name: "desk",
-    description: "You cannot see it.",
+  expect(look).toMatchObject({
+    name: "Somewhere",
+    description: "You cannot see.",
+    entities: [],
+    exits: [],
   });
   expect(JSON.stringify(look)).not.toMatch(/mark|twenty|several/iu);
+  const known = lookAsVisitor(blind, zone, state, [], {
+    personaId: me,
+    senses: {
+      ...emptyVisitorSenses,
+      discoveries: [
+        { kind: "discovered", personaId: me, objectId: "desk" as ObjectId },
+        { kind: "discovered", personaId: "other" as typeof me, objectId: "chest" as ObjectId },
+      ],
+    },
+  });
+  expect(known.ok && known.entities).toEqual([
+    { id: "desk", name: "desk", description: "You cannot see it." },
+  ]);
 });
 
 it("counts what is held only by a sense that reaches it", () => {

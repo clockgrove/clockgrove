@@ -536,7 +536,8 @@
                 "enum": [
                   "good",
                   "fair",
-                  "poor"
+                  "poor",
+                  "preview"
                 ]
               },
               "act": {
@@ -586,7 +587,7 @@
               "act"
             ],
             "additionalProperties": false,
-            "description": "For an app that runs a test of skill with its player: report how the player's own try at an act went (`result`), in a game (`gameId`) whose `tests` in `play_games` cover that act. Never judge or make up a result; without such an app, send the act itself. The world decides the act first, then `outcome.skill` says what the result caused. `go` takes `exit`; `use` takes `thingId`, `targetId` and `use`; `put` takes `thingId` and the container as `targetId`; `listen` and `touch` take nothing; the rest take `thingId`. `confirm` repeats a warned act."
+            "description": "For an app that runs a test of skill with its player: report how the player's own try at an act went (`result`), in a game (`gameId`) whose `tests` in `play_games` cover that act. Ask first with result preview to see the stakes for each result without acting. Never judge or make up a result; without such an app, send the act itself. The world decides the act first, then `outcome.skill` says what the result caused. `go` takes `exit`; `use` takes `thingId`, `targetId` and `use`; `put` takes `thingId` and the container as `targetId`; `listen` and `touch` take nothing; the rest take `thingId`. `confirm` repeats a warned act."
           },
           {
             "type": "object",
@@ -664,6 +665,37 @@
                     "properties": {
                       "kind": {
                         "type": "string",
+                        "const": "work"
+                      },
+                      "type": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "payload": {
+                        "type": "object",
+                        "additionalProperties": true
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "until": {
+                        "type": "string",
+                        "pattern": "^(0|[1-9][0-9]{0,18})$"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "type",
+                      "payload"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
                         "const": "wait"
                       },
                       "perception": {
@@ -719,7 +751,7 @@
               "instruction"
             ],
             "additionalProperties": false,
-            "description": "Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped."
+            "description": "Replace your standing act or stop it. Follow a player here or agree to lift a two-person load when they ask, even while away. Use their id from people as personaId. For a kind in look.workActs use kind work, type (such as visitor.commons) and its ordinary payload without schemaVersion, including the object. Optionally stop after count completions or at until (absolute simulation milliseconds). Repeat a search task as time passes, wait for an arrival or a sound change, or wait until an absolute simulation time in milliseconds. Tell the player privately when standing.ended says why it stopped."
           },
           {
             "type": "object",

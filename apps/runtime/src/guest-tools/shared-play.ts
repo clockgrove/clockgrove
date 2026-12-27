@@ -379,6 +379,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
+    if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
     if (value?.status === "committed") return committedOutcome(value, list(result?.events));
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);

@@ -27,7 +27,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
-import { moveDenial, withdrawal } from "../visitor/families.list.js";
+import { moveDenial, plainTry, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -348,7 +348,7 @@ export function runVisit(
     : act;
   if (!standing && isHarmChoice(request.command)) return family.run(sent, decided);
   const run = () => {
-    const judged = () => family.run(sent, decided);
+    const judged = () => plainTry(sent, timed.type, (actor) => family.run(actor, decided));
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
