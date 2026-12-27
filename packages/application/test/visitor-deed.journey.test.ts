@@ -715,20 +715,23 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     ["put-down can"],
     ["put-down can"],
     ["returned keeper jar"],
+    [], // The departure itself handles nothing.
   ]);
   // An unclear sight tells what was done, not to what, nor what went along inside.
   expect(told(lit.known.smith!)).toEqual(
-    told(lit.known.keeper!).map(([first]) => [first!.split(" ")[0]]),
+    told(lit.known.keeper!)
+      .slice(0, -1)
+      .map(([first]) => [first!.split(" ")[0]]),
   );
   expect(lit.known.porter).toEqual([]);
-  // Only what is a deed is remembered and believed.
+  // The departure adds an episode, but only deeds change beliefs.
   expect(lit.beliefs.keeper!.map((each) => (each as unknown[])[0])).toEqual([
     "took",
     "gave",
     "took",
     "returned",
   ]);
-  expect(lit.episodes).toEqual({ keeper: 4, porter: 0, smith: 3 });
+  expect(lit.episodes).toEqual({ keeper: 5, porter: 0, smith: 3 });
 
   // A rule about a gift to the keeper answers only that, and one about a theft from it only those.
   const answered = (act: string, aboutId: string | null, by = "keeper") =>

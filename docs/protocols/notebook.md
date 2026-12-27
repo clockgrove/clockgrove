@@ -68,3 +68,25 @@ of their reach or in another's ear. A private Talk session is not part of the wo
 The notebook is read out of the world's journal each time, so there is no second copy. It is the same after a
 restart. It has only events in play: when an act is taken back, its entries go with it.
 A [preview](preview.md)'s notebook starts at its fork, also for a player who was there before.
+
+## Damage and the history of a thing
+
+Even without a general notebook, a visitor can ask the notebook route or SDK
+`readNotebook` for `{thing: idOrName}` or `{damage: true}`. The same options go
+to `play_why` and the living client's `why`. Media in reach keep their media account.
+A thing answer has the usual pages of handling and observations, including the
+player's own acts. The damage option asks for all readable damage without those pages.
+
+Both give `changes` in order, independent of the handling cursor. A `change`
+has `thing`, `how` and `to`. As known, it gives `from`, the initiating event
+`cause`, `act`, `by`, `target` and `tool`, the `pieces` and `spilled` contents,
+the material `used` and any distinct thing `made`. A fall gives the failed
+support in `after`, the landing room in `place` and a remaining support in `on`.
+A thing query follows pieces and failed supports back to their causes.
+
+Players read their own acts and what they could make out. An anonymous sound
+identifies nothing. Where later evidence shows a gap, the thing account gives
+only `{kind: "missed"}`. It ends with `shows`, the last known condition, when known.
+Nothing flags further unseen changes. The private world's starter reads the
+complete damage record. A personal claim includes the thing's material ancestry.
+Neither right opens another player's notebook.

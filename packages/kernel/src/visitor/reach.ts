@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { describeHold, thingFasteningHold, withFastenings } from "./fastenings.js";
@@ -23,6 +23,7 @@ import {
   foundCondition,
   groupDenial,
   HANDLE,
+  hidesVisitorItems,
   type Item,
   indexedItems,
   knownVisitorItem,
@@ -104,6 +105,7 @@ function inView(
   personaId: WorldPersonaId | undefined,
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
+  observer?: VisitorObserver,
 ) {
   policy = withFastenings(policy, current.state);
   const holders = lookup ?? holdersOf(current.possessions);
@@ -147,6 +149,8 @@ function inView(
     }
   }
   const index = indexedItems(policy);
+  const light =
+    observer && contents.size ? lighting(policy, current.state, observer.senses) : undefined;
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
   for (const { entity } of view.values()) {
     visit();
@@ -157,6 +161,11 @@ function inView(
       !(lid === undefined ? op(open.has(kind)) : lid && op(containers.has(kind)))
     )
       continue;
+    // Never expand a container the observer has yet to find, even for an issued child handle.
+    if (light && contents.has(entity.objectId)) {
+      const item = index.itemsOf(entity.objectId)[0];
+      if (item?.discoverBy && !seenHidden(observer, item.id, !light.dark(entity.spaceId))) continue;
+    }
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
       if (child.spaceId === entity.spaceId)
@@ -168,14 +177,14 @@ function inView(
 
 /**
  * The one rule for what a visitor could perceive in a room: active things there not held by
- * someone else, loose or inside open installed containers at any depth. Darkness and discovery
- * are left to the caller. Undefined for an unknown or `denyEntry` room.
+ * someone else, loose or inside open installed containers at any depth. With senses, an undiscovered container hides its entire subtree.
+ * The caller checks visibility of each remaining item. Undefined for an unknown or `denyEntry` room.
  */
 // package-export
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId } | undefined,
+  visitor: { readonly personaId: WorldPersonaId; readonly senses?: VisitorSenses } | undefined,
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -183,7 +192,14 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms, holders);
+  return inView(
+    policy,
+    current,
+    visitor?.personaId,
+    rooms,
+    holders,
+    visitor?.senses && { personaId: visitor.personaId, senses: visitor.senses },
+  );
 }
 
 /** A hold may be felt even when its other end cannot be identified. */
@@ -287,7 +303,7 @@ export function visibleVisitorMedia(
       visit();
       if (space.denyEntry === undefined) op(rooms.add(space.id));
     }
-  const view = inView(policy, current, visitor.personaId, rooms);
+  const view = inView(policy, current, visitor.personaId, rooms, undefined, visitor);
   const light = lighting(policy, current.state, visitor.senses);
   const known = discoveries(visitor);
   const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
@@ -329,6 +345,28 @@ export const unknown = {
   reason: "Try listening or feeling around here.",
 } as const;
 
+/** Canonical operands and distant sources can bypass the local view traversal. */
+function hiddenWithin(
+  policy: VisitorMap,
+  state: WorldState,
+  id: string,
+  visitor: VisitorObserver | undefined,
+  lit: boolean,
+) {
+  if (!hidesVisitorItems(policy)) return false;
+  let parent = findEntity(state.entities, id)?.containment?.containerId;
+  if (!parent) return false;
+  const seen = new Set<string>();
+  while (parent) {
+    if (seen.has(parent)) return true;
+    seen.add(parent);
+    const item = visitorItemById(policy, parent);
+    if (item?.discoverBy && !seenHidden(visitor, parent, lit)) return true;
+    parent = findEntity(state.entities, parent)?.containment?.containerId;
+  }
+  return false;
+}
+
 /** Also enforce sensory restrictions on commands that already carry canonical IDs. */
 // package-export
 export function visitorTargetDenial(
@@ -341,6 +379,7 @@ export function visitorTargetDenial(
   const item = visitorItemById(policy, objectId);
   if (!item) return;
   const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  if (hiddenWithin(policy, state, objectId, visitor, lit)) return unknown;
   if (item.group && lit && !shownLit(visitor, objectId, lit)) return groupDenial(item.group);
   if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
   return;
@@ -421,7 +460,19 @@ export function resolveVisitorSource(
 ): string | undefined {
   const resolved = resolveVisitorTarget(policy, current, visitor, operand);
   if (resolved.ok) return resolved.objectId;
-  return visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group)?.id;
+  const item = visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group);
+  if (
+    !item ||
+    hiddenWithin(
+      policy,
+      current.state,
+      item.id,
+      visitor,
+      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
+    )
+  )
+    return;
+  return item.id;
 }
 
 /**

@@ -97,6 +97,7 @@ export interface DamageChange<P extends WorldPersonaId | undefined = WorldPerson
   readonly by?: string;
   readonly on?: string;
   readonly pieces?: readonly ObjectId[];
+  readonly spilled?: readonly ObjectId[];
   /** The one of a group that was cracked or mended and lies apart, or what mended pieces are again. */
   readonly made?: ObjectId;
 }
@@ -354,14 +355,17 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       ...(bindings && bindings.length && { bindings }),
       ...(links && links.length && { links }),
     });
-    changes.push(broke);
     if (single) {
+      changes.push(broke);
       state = claimsAfter(state, [broke]);
       replace(fewer(thing), ...parts);
       return;
     }
     const spilled = children(state, id);
     if (spilled.some(protectedBody)) return body();
+    changes.push(
+      spilled.length ? { ...broke, spilled: spilled.map((child) => child.objectId) } : broke,
+    );
     for (const child of spilled) affected.add(child.objectId);
     state = claimsAfter(state, [broke]);
     const denied = remove(id);

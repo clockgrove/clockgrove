@@ -11,19 +11,26 @@ import {
   commonsVisitorMap,
   decideVisitorAction,
   moveDenial,
+  perceiveVisitorSpeech,
   type VisitorSenses,
   visitorInventory,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
 import { PlacesUnreadError } from "../../world-command/errors.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { carryTogether } from "../bearing.js";
-import { transitionFacts } from "../bodies.js";
+import { transitionFacts, visitorOf } from "../bodies.js";
 import { crossPlaces, outOfPlace } from "../crossing.js";
 import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
-import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
+import type {
+  InstalledVisitorPolicy,
+  PerceiveRecorded,
+  RecordedVisitorEvent,
+  VisitorFamily,
+} from "../family.js";
 import {
   movePossessions,
   putDownPossessions,
@@ -33,7 +40,7 @@ import {
 } from "../mobility.js";
 import { offer } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
-import { witnessedVisit } from "../transitions.js";
+import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
 
 export const VISITOR_JOIN = "visitor.join";
 export const VISITOR_LEAVE = "visitor.leave";
@@ -115,13 +122,60 @@ function unavailable(act: VisitorAct, chosen?: string) {
   return undefined;
 }
 
+/** Each end knows its own way. A laden visitor may be both seen and heard. */
+function perceivePassage(event: RecordedVisitorEvent): PerceiveRecorded {
+  const visit = decodeVisitorTransition(event);
+  const visitor = visitorOf(event.attribution);
+  return (state, policy, options) => {
+    const name = visitorsOf(state).body(visitor)?.playerName ?? guestLabel(visitor.personaId);
+    const witnessed = new Set<string>();
+    const side = (
+      direction: "arrival" | "departure",
+      modality: "sight" | "sound",
+      ids: readonly string[] = [],
+    ) => {
+      const observers = ids.flatMap((observerId) => {
+        if (witnessed.has(observerId)) return [];
+        witnessed.add(observerId);
+        return [{ observerId, modality, reasonCode: "space-contents" as const }];
+      });
+      if (!observers.length) return [];
+      const away = direction === "departure" && visit.kind === "moved";
+      const way = away ? visit.exit : visit.arrivalWay;
+      return perceiveVisitorSpeech(
+        state,
+        {
+          eventId: event.eventId,
+          commandId: event.commandId,
+          type: event.type,
+          observers,
+          spaceId: away ? visit.fromSpaceId : visit.spaceId,
+          passage: {
+            direction,
+            ...(way && { way }),
+            ...(modality === "sight" && name && { name }),
+          },
+        },
+        policy,
+        options,
+      );
+    };
+    return [
+      ...side("departure", "sight", visit.departures),
+      ...side("arrival", "sight", visit.arrivals),
+      ...side("departure", "sound", visit.heardDepartures),
+      ...side("arrival", "sound", visit.heardArrivals),
+    ];
+  };
+}
+
 export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
-  // What several carry out together is seen from both rooms, and nothing is learned of a walk.
-  perceived: [VISITOR_LEAVE, VISITOR_MOVE],
-  unlearned: [VISITOR_MOVE],
+  perceived: true,
+  unlearned: [VISITOR_JOIN, VISITOR_MOVE],
+  recover: (event) => (event.type === VISITOR_TRANSITION ? perceivePassage(event) : undefined),
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN) {

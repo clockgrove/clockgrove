@@ -75,6 +75,16 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
   const experience = object(object(recall.perception)?.perceived);
+  const passage = object(experience?.passage);
+  if (type === "VisitorTransition" && passage) {
+    const sight = object(recall.perception)?.modality === "sight";
+    const name = sight && text(passage.name);
+    const way = text(passage.way);
+    const act = passage.direction === "arrival" ? "arrive" : "leave";
+    indexed += `. I ${sight ? "saw a visitor" : "heard someone"} ${act}.`;
+    if (name) indexed += ` Player name, ${QUOTED_WORDS_MARKER} ${JSON.stringify(name)}`;
+    if (way) indexed += ` Way, ${QUOTED_WORDS_MARKER} ${JSON.stringify(way)}`;
+  }
   if (Array.isArray(experience?.wayHelp)) {
     return [
       indexed,

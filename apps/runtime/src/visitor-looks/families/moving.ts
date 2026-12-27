@@ -7,7 +7,7 @@ declare module "../family.js" {
     moving: true;
   }
   interface LookFields {
-    /** The exits a move through would be accepted now, in exit order. */
+    /** Ways to try in exit order. Darkness hides whether a way is held. */
     readonly enterable: readonly string[];
   }
 }
@@ -28,9 +28,11 @@ export const movingLookFamily: LookFamily<"moving"> = {
         const walker = { ...observer, state, possessions, policy };
         const inventory = visitorInventory(possessions, observer.personaId);
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
-        const enterable = livingLook(look)
-          .ways.filter(({ name }) => {
+        const { ways, lighting } = livingLook(look);
+        const enterable = ways
+          .filter(({ name }) => {
             if (watching) return false;
+            if (lighting.light === "dark") return true;
             const move = decideVisitorAction(
               policy,
               view.spaceId,
