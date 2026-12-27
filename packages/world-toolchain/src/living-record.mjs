@@ -248,7 +248,7 @@ export function livingSteps(calls, lookAt, observe) {
         if (!labels.size) return steps;
         return JSON.parse(
           JSON.stringify(steps, (key, value) => {
-            if (key === "carried") return value.map(publicName).sort();
+            if (key === "carried" && Array.isArray(value)) return value.map(publicName).sort();
             return ["name", "description", "exit", "place", "thing", "target", "with"].includes(key)
               ? publicName(value)
               : value;
