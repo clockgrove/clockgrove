@@ -20,7 +20,7 @@ import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { forceMarks, thingFasteningHold } from "../fastenings.js";
-import { writingFor } from "../know-how.js";
+import { examinedWriting } from "../know-how.js";
 import { visitorDark } from "../light.js";
 import {
   type CarryingMap,
@@ -290,7 +290,12 @@ export function examineThing(
   visitor: Here,
   target: string,
 ):
-  | { readonly ok: true; readonly objectId: ObjectId; readonly examined: Examined }
+  | {
+      readonly ok: true;
+      readonly objectId: ObjectId;
+      readonly examined: Examined;
+      readonly learned?: ReturnType<typeof examinedWriting>["learned"];
+    }
   | { readonly ok: false; readonly code: string; readonly reason: string } {
   const found = resolveVisitorTarget(policy, current, visitor, target);
   if (!found.ok)
@@ -315,7 +320,7 @@ export function examineThing(
   );
   const seen = senses.includes("sight");
   const writing = seen
-    ? writingFor(policy, current.state, personaHolder(visitor.personaId), objectId)
+    ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
     : undefined;
   if (writing?.words)
     facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });
@@ -336,7 +341,12 @@ export function examineThing(
         : ["You notice nothing more about it."]),
     ...(writing?.notice ? [writing.notice] : []),
   ].join(" ");
-  return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
+  return {
+    ok: true,
+    objectId,
+    examined: { targetId: view.id, name: view.name, text, facts },
+    ...(writing?.learned.length && { learned: writing.learned }),
+  };
 }
 
 /** The characters who see a visitor look closely at something: by sight, as they see a gesture. */

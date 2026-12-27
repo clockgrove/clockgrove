@@ -230,11 +230,13 @@ it.concurrent("is seen by whoever could see the player, characters included, and
     status: "committed",
     text: `You look closely at Desk. ${DESK} It is freshly planed.`,
   });
-  // Neither moved the clock or the world, and who saw is kept from the one who looked.
-  expect(await context()).toMatchObject({ partitionRevision });
+  // Only the first reading changes knowledge. Neither examination moves the clock.
+  const afterReading = { partitionRevision: String(BigInt(String(partitionRevision)) + 1n) };
+  expect(await context()).toMatchObject(afterReading);
   expect(decodeVisitorReceipt(await named("beacon.axe-01")).simulationTime).toBe(
     receipt.simulationTime,
   );
+  expect(await context()).toMatchObject(afterReading);
   expect(JSON.stringify(answer)).not.toContain("beacon.master");
   const seen = (thing: string) =>
     expect.objectContaining({
@@ -253,7 +255,20 @@ it.concurrent("is seen by whoever could see the player, characters included, and
       witnesses: expect.arrayContaining(["beacon.master"]),
     },
   });
-  expect(await looks(before)).toEqual(["beacon.axe-01", "beacon.desk", "beacon.axe-01"].map(look));
+  expect(await looks(before)).toEqual([
+    look("beacon.axe-01"),
+    {
+      type: "person.learned",
+      payload: {
+        person: { kind: "persona", personaId: looker.personaId },
+        knowHow: expect.stringMatching(/^writing-/),
+        by: { kind: "read", objectId: "beacon.axe-01" },
+        source: "read",
+      },
+    },
+    look("beacon.desk"),
+    look("beacon.axe-01"),
+  ]);
 
   // What the player divided off or brought is named to those who can see it, never by its words.
   await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.hammer" });

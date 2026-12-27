@@ -1,7 +1,5 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
-import { personaHolder } from "@clockgrove/domain";
 import {
-  examinedWriting,
   examineThing,
   examiningWitnesses,
   perceiveVisitorSpeech,
@@ -134,8 +132,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   run(act, { examine }) {
     const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;
     const facts = installed.facts && { facts: installed.facts };
-    const map = { ...policy, ...facts };
-    const looked = examineThing(map, current, act, examine.target);
+    const looked = examineThing({ ...policy, ...facts }, current, act, examine.target);
     if (!looked.ok) return refused(looked);
     const recorded: VisitorExamined = {
       objectId: looked.objectId,
@@ -148,10 +145,7 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         act.perception?.policy,
       ),
     };
-    const learned = looked.examined.facts.some(({ fact }) => fact === "writing")
-      ? examinedWriting(map, state, personaHolder(personaId), looked.objectId)
-      : [];
-    const lifecycle = causedEvents(act, state, learned);
+    const lifecycle = causedEvents(act, state, looked.learned ?? []);
     const append = act.append(VISITOR_EXAMINED, recorded, {
       ...(lifecycle.length > 0 && {
         lifecycle,

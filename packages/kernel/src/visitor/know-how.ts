@@ -62,7 +62,7 @@ function message(policy: PeopleMap, objectId: string) {
 }
 
 /** The words and the notice are mutually exclusive, for examination and the read act alike. */
-export function writingFor(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
+function writingFor(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
   const words = message(policy, objectId);
   if (words === undefined) return;
   return readsWriting(policy, state, person, objectId)
@@ -280,8 +280,10 @@ export function examinedWriting(
   person: Holder,
   objectId: ObjectId,
 ) {
+  const writing = writingFor(policy, state, person, objectId);
+  if (!writing?.words) return { ...writing, learned: [] };
   const kinds = skillsOf(policy).filter((skill) => skill.writingIn === objectId);
-  return newlyRead(policy, state, person, objectId, kinds).events;
+  return { ...writing, learned: newlyRead(policy, state, person, objectId, kinds).events };
 }
 
 function newlyRead(
