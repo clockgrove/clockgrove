@@ -22,7 +22,7 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { recordedResponse } from "./referee-scenarios.js";
+
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -50,6 +50,14 @@ async function soundingWorld() {
   manifest.facts = fire.manifest.facts;
   manifest.elementClasses = fire.manifest.elementClasses;
   manifest.randomStreams.push({ ...manifest.randomStreams[0], name: "lifecycle" });
+  const behaviorPath = "policies/behavior.json";
+  const behavior = decodeResource(resources[behaviorPath]!, behaviorPath) as Json;
+  // The keeper's life ends between birth at 100000 and the first exposure at 160000.
+  behavior.policy.lifecycle.kinds[0].lifespanMs = 120000n;
+  resources[behaviorPath] = encodeResource(behavior);
+  manifest.policies.find((entry: Json) => entry.path === behaviorPath).sha256 = await sha256Hex(
+    resources[behaviorPath],
+  );
   const path = "policies/perception.json";
   const template = await buildVisitorWorldSource(true);
   const perception = decodeResource(template.resources[path]!, path) as Json;
@@ -111,17 +119,16 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       const { sql, submit, scope, world } = owner;
       await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||
           ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect'])),
-        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';
-    INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${scope.tenantId}','${scope.worldId}',true,1000000)`);
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';`);
       const revision = async () =>
         BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
-      const act = async (key: string, type: string, fields: object = {}, status = 200) => {
+      const act = async (key: string, type: string, fields: object = {}) => {
         const result = await submit({
           ...advanceCommand(world, key, 0n, await revision()),
           type,
           payload: { schemaVersion: 1, ...fields },
         });
-        expect(result.status, JSON.stringify([key, result.body])).toBe(status);
+        expect(result.status, JSON.stringify([key, result.body])).toBe(200);
       };
       const pick = (objectId: string) =>
         act(`take-${objectId}`, "visitor.mobility", { action: { kind: "pickup", objectId } });
@@ -160,10 +167,8 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await act("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
       for (const key of ["mark", "crack", "shatter"])
         await act(key, "visitor.use", { action: { kind: "hit", toolId: lantern, targetId: desk } });
-      await act("listen", "visitor.sense", { action: { kind: "listen" } });
-      const blow = { toolId: lantern, targetId: "visitor-object-0", action: "Strike the keeper." };
-      await act("warn", "visitor.referee", blow, 409);
-      await act("death", "visitor.referee", { ...blow, confirmCommandId: "warn" });
+      const death = await submit(advanceCommand(world, "death", 120000n, await revision()));
+      expect(death.status, JSON.stringify(death.body)).toBe(200);
       // One decision interval after the fixture's birth. Only the crate catches exposed.
       const spread = await submit(advanceCommand(world, "spread", 160000n, await revision()));
       expect(spread.status, JSON.stringify(spread.body)).toBe(200);
@@ -196,7 +201,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
       const created = await post("conversations/create", { actorId: "beacon.pilot" });
-      expect(created.status,JSON.stringify(created.body)).toBe(200);
+      expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
       const reply = await post("talk", {
         sessionId,
@@ -209,7 +214,6 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
     },
     {
       referenceModel: true,
-      modelTransport: async () => recordedResponse('{"proposal":{"kind":"kill"}}'),
     },
   );
 });
