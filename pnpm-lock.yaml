@@ -378,6 +378,9 @@ importers:
       strtok3:
         specifier: 10.10.1
         version: 10.10.1
+      unicode-spoof-checker:
+        specifier: 1.2.0
+        version: 1.2.0
       unpdf:
         specifier: 3.1.0
         version: 3.1.0
@@ -406,9 +409,6 @@ importers:
       '@clockgrove/kernel':
         specifier: workspace:*
         version: link:../kernel
-      unicode-spoof-checker:
-        specifier: 1.2.0
-        version: 1.2.0
     devDependencies:
       vitest:
         specifier: 5.1.2

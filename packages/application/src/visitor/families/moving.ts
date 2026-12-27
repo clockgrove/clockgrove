@@ -16,7 +16,6 @@ import {
   type VisitorTransition,
   visitorInventory,
 } from "@clockgrove/kernel";
-import { skeleton } from "unicode-spoof-checker";
 import { encodeCanonicalNode } from "../../canonical-node.js";
 import { PlacesUnreadError } from "../../world-command/errors.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
@@ -78,7 +77,7 @@ function worldFull({ policy, locked, principalId, worldMembershipId, personaId }
   return others.length + (locked.elsewhere?.players ?? 0) >= policy.maximumPlayers;
 }
 
-const readsAs = (name: string) => {
+const readsAs = (name: string, skeleton: (text: string) => string) => {
   const normalized = name
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .normalize("NFKC")
@@ -105,12 +104,14 @@ function unavailable(act: VisitorAct, chosen?: string) {
       return refused({ code: "name-fixed", reason: "You already have a name in this world." });
     return;
   }
-  const key = readsAs(chosen ?? fallback);
+  const skeleton = act.installed.playerNameSkeleton;
+  if (!skeleton) throw new TypeError("player name comparison unavailable");
+  const key = readsAs(chosen ?? fallback, skeleton);
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
       if (!label) return false;
-      const other = readsAs(label);
+      const other = readsAs(label, skeleton);
       return other.spelling === key.spelling || other.folded === key.folded;
     })
   )

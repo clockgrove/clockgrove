@@ -15,6 +15,7 @@ import {
   type SpaceEntry,
   VISITOR_POLICY_TYPE,
 } from "@clockgrove/world-pack-sdk";
+import { skeleton } from "unicode-spoof-checker";
 
 export const VISITOR_DENIED = "You do not have permission to visit this world.";
 
@@ -118,6 +119,7 @@ export function installedVisitors(
       indexVisitorMap(policy);
       return {
         contentHash: installed.contentHash,
+        playerNameSkeleton: skeleton,
         ...(installed.shopQuoteSalt && { shopQuoteSalt: installed.shopQuoteSalt }),
         policy,
         ...(facts && { facts }),
