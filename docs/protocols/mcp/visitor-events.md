@@ -1,7 +1,7 @@
 # Visitor Events
 
 `2026-07-28` exposes `io.modelcontextprotocol/events` (SEP-3415 schemas via `events/list`).
-Supply `play_join`’s `{token}` or bearer plus
+Supply the [player](../../world-and-play.md#player)’s `{token}` or bearer plus
 `{tenantId,worldId,timelineId,spaceId}`. Ids are look’s.
 
 - `visitor.speech` — `{speakerId,kind,text}` for audible `say`, visible `emote` or recipient-only `whisper`, which adds [`private: true`](guest-play.md#for-one-player-alone).

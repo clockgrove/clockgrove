@@ -1,6 +1,6 @@
 # Older guest tools
 
-These world tools have [play equivalents](guest-play.md).
+These tools for a [player](../../world-and-play.md#player) have [play equivalents](guest-play.md).
 
 | Older tool | Now |
 | --- | --- |
