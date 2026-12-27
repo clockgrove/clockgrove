@@ -44,7 +44,8 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut",asy
       expect((await call("play_games",{token:bo.token})).value.ended).toEqual([]);
       const lit=await call("play_act",{token:bo.token,action:{kind:"light",target:thing}});
       expect(lit.value.outcome).toMatchObject({status:"committed"});
-      expect((await call("play_look",{token:ada.token})).value.perceived).toEqual(["The hum stops."]);
+      const heard=(await call("play_look",{token:ada.token})).value;
+      expect(heard.perceived).toEqual([expect.stringMatching(/^The hum stops\. Why\? light \([a-f0-9-]{36}\)\.$/u)]);
       for(const token of [ada.token,bo.token]) expect((await call("play_games",{token})).value.ended).toMatchObject(ended);
       return [ada.token,bo.token];
     });
