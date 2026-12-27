@@ -23,10 +23,6 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (world, call) => {
       const { command } = undoing(world, call, truthOf(fixture));
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       const lamp = "cave.lantern";
       const take = (thingId: string) => ({ kind: "carry", act: "pickup", thingId });
       for (const refill of [false, true]) {

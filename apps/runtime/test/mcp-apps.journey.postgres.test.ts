@@ -20,6 +20,7 @@ import * as deploy from "../../../scripts/ci/mcp-apps-deploy.mjs";
 import { hostedPrivateGameDefinition } from "../local/hosted-fixture.js";
 import { bundleLocalWorker } from "../local/world.js";
 import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { guestWorlds } from "./guest-shared-world.js";
 import { guestSurfaceGolden } from "./guest-surface-golden.js";
 
 const require = createRequire(import.meta.url);
@@ -150,7 +151,7 @@ async function serve(config: object) {
   return { apps, client, raw };
 }
 
-/** Runs the served page's own script as a chat app shows it, for a `look` with `player`. */
+/** Runs the served page's own script as a chat app shows it, for a `play_look` with `player`. */
 async function show(client: Client, page: string, player: Record<string, unknown>) {
   const listeners: ((event: object) => void)[] = [];
   const parent = { postMessage: (data: never) => transport.onmessage?.(data) };
@@ -181,7 +182,9 @@ async function show(client: Client, page: string, player: Record<string, unknown
   return shown.title;
 }
 
-it("serves the app a world names, with the access its owner allows, as the player and no more", async () => {
+it("serves the app a world names, with the access its owner allows, as the player and no more", async ({
+  onTestFinished,
+}) => {
   await pack();
   const allow = {
     csp: { connectDomains: ["https://uploads.example.com"] },
@@ -203,23 +206,21 @@ it("serves the app a world names, with the access its owner allows, as the playe
   const { contents } = await client.readResource({ uri: URI });
   expect(contents).toEqual([{ uri: URI, mimeType, text: html, _meta: { ui } }]);
 
-  // Entry 5: but for the link on `look`, the list is what main served, words and order included.
+  // Entry 5: but for the link on `play_look`, the list is what main served, words and order included.
   const golden = (await guestSurfaceGolden()).current["tools/list"];
   const link = { ui: { resourceUri: URI }, "ui/resourceUri": URI };
   expect(raw["tools/list"]!.tools).toEqual(
     (golden.tools as { name: string }[]).map((tool) =>
-      tool.name === "look" ? { ...tool, _meta: link } : tool,
+      tool.name === "play_look" ? { ...tool, _meta: link } : tool,
     ),
   );
 
-  // Entry 3: through the chat app's connection the app sees what its player sees, and nothing
-  // without that player's token.
-  const started = await client.callTool({ name: "start_game", arguments: {} });
-  const { gameId, token } = JSON.parse((started.content[0] as { text: string }).text);
-  const looked = await client.callTool({ name: "look", arguments: { gameId, token } });
-  const { place } = JSON.parse((looked.content[0] as { text: string }).text);
-  expect(await show(client, html, { gameId, token })).toBe(`You are in ${place.name}`);
-  expect(await show(client, html, { gameId, token: "none" })).toMatch(/^Refused: /u);
+  // The hosted fixture serves the app. Run its script against a populated world.
+  const launch = await guestWorlds(onTestFinished);
+  const live = await launch("app", true);
+  const { token, look } = (await live.call("play_join")).value;
+  expect(await show(live.client, html, { token })).toBe(`You are in ${look.place.name}`);
+  expect(await show(live.client, html, { token: "none" })).toMatch(/^Refused: /u);
 
   // Entry 4: an app whose owner allows nothing gets nothing.
   const [quiet] = await deploy.readMcpApps(settings(named), world, wrangler);
@@ -236,12 +237,12 @@ it("serves the app a world names, with the access its owner allows, as the playe
 
 it("refuses at deploy, by name, an app the world cannot serve", async () => {
   const read = (bindings = wrangler) => deploy.readMcpApps(settings(named), world, bindings);
-  await pack({ tools: ["look", "fly"] });
+  await pack({ tools: ["play_look", "fly"] });
   await expect(read()).rejects.toThrow(
     "mcp app @example/where-am-i: it names the tool fly, which this world has not",
   );
   await pack();
-  await expect(read({ durable_objects: { bindings: [] } })).rejects.toThrow("the tool look");
+  await expect(read({ durable_objects: { bindings: [] } })).rejects.toThrow("the tool play_look");
   await pack({ permissions: { geolocation: {} } });
   await expect(read()).rejects.toThrow("mcpApp.permissions: Unrecognized key");
   const absent = settings({ ...named, version: "9.9.9" });

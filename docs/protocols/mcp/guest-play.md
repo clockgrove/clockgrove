@@ -12,7 +12,7 @@ Add the connector `RUNTIME_ORIGIN/mcp` (no OAuth) in the chat app; in Claude, al
 Connectors. No account is needed. [Hosted](../private-games/hosted.md) worlds and `pnpm dev:world` answer
 both protocol versions. The world's visitor policy must set
 [`sharedGuests: true`](../../../packages/world-pack-sdk/docs/visitors.md#guests-in-the-shared-space);
-otherwise every tool here answers `guests-not-shared`, and only the [older tools](older-tools.md) play.
+otherwise play calls answer `guests-not-shared`.
 
 [word-budget]: # (54)
 

@@ -55,8 +55,6 @@ const alone = [
   "test/guest-shared-go.journey.postgres.test.ts",
   "test/guest-shared-open.journey.postgres.test.ts",
   "test/guest-shared-refusals.journey.postgres.test.ts",
-  "test/guest-private-attempt.journey.postgres.test.ts",
-  "test/guest-private-events.journey.postgres.test.ts",
   // The perception journey hit its 30 s tier limit alongside other native tests in the merge queue (#1514).
   "test/perception-feed.journey.postgres.test.ts",
   "test/north-star-learning.journey.postgres.test.ts",

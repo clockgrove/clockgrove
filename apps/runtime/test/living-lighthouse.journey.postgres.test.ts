@@ -22,10 +22,6 @@ it("wins the private Lighthouse walks with the recorded inputs", async ({ onTest
     await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
       const serve = serving(fixture, worker, pack, join(work, route + "-games"));
       await serve("provision", async (_world, call) => {
-        expect(await call("start_game")).toMatchObject({
-          error: true,
-          value: { error: "living-only" },
-        });
         const replay = async (attempts: string[]) => {
           const start = await call("play_start");
           expect(start).toMatchObject({

@@ -49,10 +49,6 @@ it("wins every recorded cave journey and lets either player move time", async ({
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       async function play(name: string, token?: string, args: object = {}) {
         const { error, value } = await call(name, { ...(token && { token }), ...args });
         expect(error, JSON.stringify([name, value.error, value.reason])).toBe(false);

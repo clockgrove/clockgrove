@@ -11,7 +11,7 @@ capacity and dispatches to `RuntimeWorker`. Per-request `createMcpHandler` serve
 (`world-mcp-server.ts`) persist no sessions, credentials, subscriptions or actor memory.
 
 Stateless versions share tools, grants, envelopes. `2026-07-28` returns finite JSON
-except [owner](mcp/owner-events.md), [visitor](mcp/visitor-events.md) and [game](mcp/guest-play.md) push streams.
+except [owner](mcp/owner-events.md) and [visitor](mcp/visitor-events.md) push streams.
 `2025-11-25` returns one JSON message without `mcp-session-id`, refusing server-to-client requests and GET streaming.
 
 [word-budget]: # (83)

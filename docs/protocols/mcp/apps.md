@@ -40,7 +40,7 @@ Write the page with the official SDK, `@modelcontextprotocol/ext-apps`, and bund
 - **Expect to be given less than you ask for.** The owner may allow no address and no camera, and a chat app may refuse them too.
 - **Expect not to be shown.** Many chat apps show no apps. Every tool answers in words by itself, so an app only adds to it.
 
-[`apps/runtime/test/fixtures/mcp-app`](../../../apps/runtime/test/fixtures/mcp-app/app.ts) is a small working app. `apps/runtime/test/mcp-apps.journey.test.ts` bundles it, packs it, deploys it and plays through it.
+[`apps/runtime/test/fixtures/mcp-app`](../../../apps/runtime/test/fixtures/mcp-app/app.ts) is a small working app. `apps/runtime/test/mcp-apps.journey.postgres.test.ts` bundles it, packs it, deploys it and plays through it.
 
 [word-budget]: # (394)
 

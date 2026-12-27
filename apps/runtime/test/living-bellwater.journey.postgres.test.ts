@@ -23,10 +23,6 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (world, call) => {
       const { command } = undoing(world, call, truthOf(fixture));
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       const replay = async (together: boolean) => {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });

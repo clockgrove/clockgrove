@@ -1,22 +1,18 @@
 import type { JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
-import type { PrivateAnswers } from "./private-play.js";
 import type { SharedPlay } from "./shared-play.js";
 
-/** What every guest tool registers with: one exchange's server and the guest's game and shared play. */
-export interface GuestToolContext extends PrivateAnswers {
+/** What every guest tool registers with: one exchange's server and the guest's world. */
+export interface GuestToolContext {
   readonly server: McpServer;
   readonly fail: (text: string) => void;
   /** One `/v1/private-games` request on this world, as the guest `token`. */
   readonly call: (path: string, token: string | undefined, init?: RequestInit) => Promise<Response>;
   /**
-   * The caller as a program that plays for guests; undefined for an ordinary guest. `start` and
-   * `resume` play as that program's guest, or are refused when the world does not trust it.
+   * Only trusted programs may name a returning guest.
    */
   readonly program:
     | {
-        readonly start: (body: string) => Promise<Response>;
-        readonly resume: (gameId: string) => Promise<Response>;
         /** A token of the guest this program calls `name`, the same guest every time. */
         readonly guest: (name: string) => Promise<Response>;
       }

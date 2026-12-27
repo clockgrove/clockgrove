@@ -13,7 +13,7 @@
     "description": "Shows the place the player stands in.",
     "html": "dist/app.html",
     "tools": [
-      "look"
+      "play_look"
     ],
     "csp": {
       "connectDomains": [

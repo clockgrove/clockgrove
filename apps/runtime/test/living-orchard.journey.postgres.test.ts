@@ -19,10 +19,6 @@ it("wins Orchard with the original eight moves in a private world", async ({ onT
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       const start = await call("play_start");
       expect(start).toMatchObject({
         error: false,
