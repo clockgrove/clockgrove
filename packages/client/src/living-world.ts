@@ -133,8 +133,8 @@ export class LivingWorldClient {
     return this.call("play_undo", { ...options, token }, livingAnswers.play_undo);
   }
 
-  recap(token: string) {
-    return this.call("play_recap", { token }, livingAnswers.play_recap);
+  recap(token: string, options: Options<"play_recap"> = {}) {
+    return this.call("play_recap", { ...options, token }, livingAnswers.play_recap);
   }
 
   notebook(token: string, options: Options<"play_notebook"> = {}) {

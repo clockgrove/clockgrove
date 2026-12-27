@@ -203,7 +203,8 @@ else {
 await connection.close();
 ```
 
-Share the invitation with a friend for `play.join({ invitation })`. Use `recap(token)` to catch up and
+Share the invitation with a friend for `play.join({ invitation })`. Use `recap(token)` to catch up.
+If the page includes `earlier`, read the previous page with `recap(token, { before: earlier })`. Use
 `games(token)` for scores. To switch apps, show only the player the single-use words from
 `pass(token)`. The next app calls `carryOn(pass)` and uses the returned token.
 

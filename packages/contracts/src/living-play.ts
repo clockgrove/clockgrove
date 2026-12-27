@@ -58,7 +58,7 @@ export interface LivingInputs {
   play_hint: Player & { level?: "nudge" | "pointer" | "answer"; gameId?: string; backTo?: string };
   play_games: Player;
   play_undo: Player & { undoId?: string; answer?: "agree" | "decline"; key?: string };
-  play_recap: Player;
+  play_recap: Player & { before?: string };
   play_notebook: Player & { about?: string; before?: string };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
@@ -86,12 +86,16 @@ function flag(value: unknown, path: string) {
   return value;
 }
 
+type DecodedFields<T extends Record<string, ReadField<unknown>>> = {
+  [K in keyof T]: ReturnType<T[K]>;
+};
+
 // Validate the common fields without stripping a world's own details or adding absent keys.
 function fields<T extends Record<string, ReadField<unknown>>>(shape: T) {
   return (value: unknown, path: string) => {
     const input = record(value, path);
     for (const [key, read] of Object.entries(shape)) read(input[key], path + "." + key);
-    return input as { [K in keyof T]: ReturnType<T[K]> };
+    return input as DecodedFields<T>;
   };
 }
 
@@ -278,6 +282,7 @@ export const livingAnswers = {
     look,
     games: list(game),
     latest: list(item),
+    earlier: maybe(string),
   }),
   play_notebook(value: unknown, path: string) {
     const { entries, earlier, partial } = record(value, path);
