@@ -216,8 +216,9 @@ CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.pa
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_pass_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
+-- Undo renews pending firings under fresh IDs. Earlier cuts must exclude those IDs.
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_firings
-  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.perception_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
@@ -504,10 +505,18 @@ BEGIN
   IF clockgrove.fork_point_owner(t,w,tl,s,member) IS NOT TRUE THEN
     RAISE EXCEPTION 'owner inspection refused' USING ERRCODE='42501';
   END IF;
-  SELECT clockgrove.fork_cut_at(t,w,tl,p.xid,btrim(p.barrier->>'snapshot')::pg_snapshot)
+  -- Points saved before input tracking already hold the cut except for physical rows.
+  SELECT CASE WHEN p.barrier ? 'cut' THEN
+    jsonb_set(jsonb_set(p.barrier,'{cut,snapshot}',to_jsonb(point.seen::text)),'{states}',(
+      SELECT jsonb_object_agg(place.key, place.value || jsonb_build_object('rows',coalesce(held.items->place.key,'[]')))
+      FROM jsonb_each(p.barrier->'states') place
+      CROSS JOIN (SELECT clockgrove.fork_rows_at(t,tl,p.xid,point.seen) AS items) held
+    ))
+    ELSE clockgrove.fork_cut_at(t,w,tl,p.xid,point.seen) END
     INTO saved FROM clockgrove.events e
     JOIN clockgrove.fork_points p ON (p.tenant_id,p.timeline_id,p.xid)=(e.tenant_id,e.timeline_id,e.transaction_id)
-    WHERE (e.tenant_id,e.world_id,e.timeline_id,e.journal_position)=(t,w,tl,pos)
+    CROSS JOIN LATERAL (SELECT btrim(coalesce(p.barrier->>'snapshot',p.barrier #>> '{cut,snapshot}'))::pg_snapshot AS seen) point
+    WHERE point.seen IS NOT NULL AND (e.tenant_id,e.world_id,e.timeline_id,e.journal_position)=(t,w,tl,pos)
       AND clockgrove.privacy_allows(e.privacy_class);
   IF jsonb_array_length(saved->'cut'->'heads') = 0 THEN saved := NULL; END IF;
   PERFORM clockgrove.record_inspector_access(w,tl,s,NULL,'allow',
