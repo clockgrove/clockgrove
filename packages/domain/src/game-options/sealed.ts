@@ -282,7 +282,7 @@ export const toldText = ({ round, by, outcomes }: RoundTold): string =>
  * its seats, and a closed one those it closed with.
  */
 // package-export
-export function orderers(game: GameDeclaration, open: OpenGame, { from }: SealedRules) {
+export function orderers(_game: GameDeclaration, open: OpenGame, { from }: SealedRules) {
   const playing = open.players.filter((one)=>one.status==="playing");
   return from === "everyone"
     ? playing

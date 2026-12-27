@@ -200,7 +200,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
       const resident=residentBody(after.state,who,cause);
       const body = resident ?? visitors.body(personOf(who) as VisitorIdentity);
       const roles = resident ? [] : locked.visitorRoles?.[keyOf(who)];
-      if (!body?.spaceId || body.steppedOut?.mode === "out")
+      if (!body?.spaceId || ("steppedOut" in body && body.steppedOut?.mode === "out"))
         return { why: "you were not in the world." };
       if (!roles) return { why: "you may no longer act here." };
       const { spaceId } = body;

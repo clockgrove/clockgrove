@@ -541,10 +541,8 @@ export function settleGames(
         open.players.length < players.max &&
         !plays(open, arrived.person)
       )
-        const side=seatFor(current());
         record({
           action: "game-join",
-          ...(side && {sideId:side.id}),
           ...arrived.person,
           gameId: open.gameId,
           begins: beginsWithOneMore(game, open),
