@@ -36,6 +36,7 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
     fixture.resources[path] = resource;
     fixture.manifest.policies.push({
       id: "beacon.disclosure",
+      version: 1,
       path,
       sha256: await sha256Hex(resource),
     });
