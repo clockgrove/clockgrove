@@ -455,7 +455,8 @@ DECLARE
   playing boolean := current_setting('app.guest_activity', true) IS NOT DISTINCT FROM 'on';
   kept boolean;
   played bigint;
-  idle bigint;
+  idle_days bigint;
+  cutoff bigint;
   capacity integer;
 BEGIN
   IF coalesce(guest_issuer, '') = '' OR coalesce(guest_subject, '') = ''
@@ -519,31 +520,26 @@ BEGIN
       'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
     SELECT coalesce(max(p.simulation_time), 0) INTO played FROM clockgrove.partition_states p
       WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id);
-    SELECT r.guest_limit, r.guest_idle_days INTO capacity, idle
+    SELECT r.guest_limit, r.guest_idle_days INTO capacity, idle_days
       FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = guest_tenant_id;
     -- Simulation milliseconds, including time advanced by play. A paused clock costs no days.
-    IF playing AND EXISTS (SELECT FROM clockgrove_management.guest_places p
+    cutoff := played - coalesce(idle_days, 14) * 86400000;
+    IF NOT EXISTS (SELECT FROM clockgrove_management.guest_places p
         WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id) =
               (guest_tenant_id, guest_world_id, guest_timeline_id, guest)
-          AND p.last_seen > played - coalesce(idle, 14) * 86400000) THEN
-      UPDATE clockgrove_management.guest_places p SET last_seen = played
-        WHERE (p.tenant_id, p.world_id, p.timeline_id, p.principal_id) =
-              (guest_tenant_id, guest_world_id, guest_timeline_id, guest)
-          AND p.last_seen <> played;
-      RETURN QUERY SELECT guest, persona;
-      RETURN;
-    END IF;
-    DELETE FROM clockgrove_management.guest_places p
-      WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id)
-        AND (p.last_seen <= played - coalesce(idle, 14) * 86400000
-          OR NOT EXISTS (SELECT FROM clockgrove.world_memberships m
-            WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id) =
-                  (p.tenant_id, p.world_id, p.timeline_id, p.principal_id)
-              AND 'world-guest' = ANY (m.roles) AND clockgrove.membership_in_force(m)));
-    IF (SELECT count(*) >= coalesce(capacity, 1024) AND NOT bool_or(p.principal_id = guest)
-        FROM clockgrove_management.guest_places p
-        WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id)) THEN
-      RAISE EXCEPTION 'world-full' USING ERRCODE = '53400';
+          AND p.last_seen > cutoff) THEN
+      DELETE FROM clockgrove_management.guest_places p
+        WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id)
+          AND (p.last_seen <= cutoff
+            OR NOT EXISTS (SELECT FROM clockgrove.world_memberships m
+              WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id) =
+                    (p.tenant_id, p.world_id, p.timeline_id, p.principal_id)
+                AND 'world-guest' = ANY (m.roles) AND clockgrove.membership_in_force(m)));
+      IF (SELECT count(*) >= coalesce(capacity, 1024)
+          FROM clockgrove_management.guest_places p
+          WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id)) THEN
+        RAISE EXCEPTION 'world-full' USING ERRCODE = '53400';
+      END IF;
     END IF;
     INSERT INTO clockgrove_management.guest_places AS p VALUES
       (guest_tenant_id, guest_world_id, guest_timeline_id, guest, played)
