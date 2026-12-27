@@ -1,6 +1,7 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 
 import { type EnvironmentPolicy, EnvironmentValidationError } from "../environment/environment.js";
+import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
 import type { WorldEntity } from "../world.js";
 
 /** Comfort of one needs actor: derived from hunger, thirst and wetness, never stored independently. */
@@ -78,7 +79,6 @@ export type WellbeingEventData =
 
 export const WELLBEING_POLICY_VERSION = 1;
 const MAX_SIM_TIME = (1n << 63n) - 1n;
-const MAX_ENTRIES = 128;
 
 /** Validation failure whose `path` is the full canonical path (`policy.wellbeing...` or `state.wellbeing...`). */
 export class WellbeingValidationError extends EnvironmentValidationError {
@@ -165,7 +165,7 @@ const COMFORTS: readonly unknown[] = ["comfortable", "uncomfortable"];
 export function validateWellbeingState(
   value: unknown,
   path = "state.wellbeing",
-  limit = MAX_ENTRIES,
+  limit = LIFECYCLE_MAX_ENTRIES,
 ): asserts value is WellbeingState {
   const root = exactObject(value, ["entries"], path);
   const entries = root.entries;

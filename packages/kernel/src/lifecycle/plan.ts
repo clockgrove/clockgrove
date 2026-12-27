@@ -279,7 +279,7 @@ export function planLifecycleAt(
       exclusion = "no-co-parent";
     else if (
       sameKind.length + pending >= reproduction.maxPopulation ||
-      // The 128 bound counts what a birth cannot free: the living, objects and pinned dead (#358).
+      // The population bound counts what a birth cannot free: the living, objects and pinned dead (#358).
       (occupancy.entities + births.length + allPending >= LIFECYCLE_MAX_ENTRIES &&
         occupancy.entities - removable() + births.length + allPending >= LIFECYCLE_MAX_ENTRIES)
     )

@@ -1,10 +1,9 @@
 // test-tier: 0
 // test-seconds: 0.4
-// test-claim: At the population cap the dead move to the lineage instead of the birth being refused
+// test-claim: At the cleanup threshold the dead move to the lineage instead of the birth being refused
 
-// Population over generations (#358): the 128 bound counts what a birth cannot free, not every
-// life so far, and the dead stay explainable from the lineage. The cap is proven from a state
-// built at it (one living founder and 127 dead), not by simulating up to it.
+// Population over generations (#358): births still move the dead at the original cleanup threshold
+// so existing histories replay identically even with a larger population limit.
 import { replayWorldEvents, resolveLifecycleLinks } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalBytes, LiveWorld } from "../src/index.js";
@@ -28,7 +27,7 @@ const deadEntities = (state: LifeWorld["state"]) =>
   state.entities.filter((entity) => DEAD.includes(entity.objectId)).length;
 
 /** The founder `a-resident`, child of `d-000`, and 127 lifespan-dead adults: 128 entries. */
-async function atCap(encounter = false): Promise<LifeWorld> {
+async function atCleanup(encounter = false): Promise<LifeWorld> {
   const sample = lifecycleSample({
     ...SURE_SPEC,
     actors: [["a-resident", null], ...DEAD.map((id) => [id, null] as const)],
@@ -73,8 +72,8 @@ async function atCap(encounter = false): Promise<LifeWorld> {
 }
 
 describe("population over generations", () => {
-  it("moves the dead to the lineage at the cap instead of refusing the birth", async () => {
-    const start = await atCap();
+  it("moves the dead to the lineage at the cleanup threshold instead of refusing the birth", async () => {
+    const start = await atCleanup();
     expect(start.state.lifecycle!.entries.length).toBe(128);
     const run = lifeChain(start, "generations", 5000n);
     const state = run.world.state;
@@ -104,7 +103,7 @@ describe("population over generations", () => {
   });
 
   it("commits a movement whose passed time crosses the birth that moves the dead to the lineage", async () => {
-    const start = await atCap();
+    const start = await atCleanup();
     const crossing = 4000n;
     const before = lifeChain(start, "generations-before", crossing - 1n).world;
     expect(before.state.lifecycle!.entries.length).toBe(128);
@@ -140,7 +139,7 @@ describe("population over generations", () => {
     });
     if (!started.ok) throw new Error(`${started.error.code} ${started.error.path}`);
     const { state: moved, schedules, updatedRandomState: random } = started.result;
-    // The interrupt passes world time up to the birth that finds the record full.
+    // The interrupt passes world time up to the birth that finds the cleanup threshold reached.
     const outcome = command({ state: moved, schedules, random }, "movement.interrupt", {
       at: crossing,
     });
@@ -156,8 +155,8 @@ describe("population over generations", () => {
   });
 });
 
-it("retains unresolved confrontation participants through a birth at the cap and accepts the next advance", async () => {
-  const start = await atCap(true);
+it("retains unresolved confrontation participants through a birth at the cleanup threshold and accepts the next advance", async () => {
+  const start = await atCleanup(true);
   const born = lifeChain(start, "encounter-birth", 5000n);
   expect(eventsOf(born.events, "lifecycle.born").map(timeOf)).toEqual([4000n]);
   expect(
@@ -174,7 +173,7 @@ it("retains unresolved confrontation participants through a birth at the cap and
 });
 
 it("takes the same steps to pass time after a birth moved the dead out, whatever is elsewhere", async () => {
-  const { world } = lifeChain(await atCap(), "generations", 5000n);
+  const { world } = lifeChain(await atCleanup(), "generations", 5000n);
   const { pose } = world.state.entities[0]!;
   const counted = [128, 1_280, 12_800].map((size) => {
     const far = Array.from({ length: size }, (_, index) => ({

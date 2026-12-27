@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 4
-// test-claim: A world refuses the 129th actor, a portal host past the entity bound and a creation
+// test-claim: A world refuses the 12,801st actor, a portal host past the entity bound and a creation
 //   that would strand a pending birth, by name, and checks nested containment in linear time
 
 import {
@@ -92,7 +92,7 @@ const entityCreate = (archetypeId: string) =>
     symbol: null,
     archetypeId,
     spaceId: { id: "weather-space" },
-    locationId: { id: "primary-cover" },
+    locationId: { id: "subject-0" },
   }) as CompiledAuthoringCommand["payload"];
 
 const frameId = initial.spatialFrames[0]!.frameId;
@@ -115,27 +115,36 @@ const portal = {
   toSpaceId: { id: "porch" },
 } as CompiledAuthoringCommand["payload"];
 
-it("a world with 128 actors refuses another actor by name but still takes a new object", async () => {
-  const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
-  const template = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES - actors));
-  expect(template.partition.state.entities.filter((e) => e.needs !== undefined).length).toBe(128);
+// An all-resident world leaves no space for the weather fixture's two covers.
+function residents(count: number) {
+  const initialState = createWorldState({
+    ...initial,
+    entities: copies("subject", count),
+    spatialRegions: [region("weather-space"), region("porch")],
+  } as WorldState);
+  return scenarioInput(null, 0, 32, {}, 32, { ...fixture.scenario, initialState });
+}
 
+it("a full town refuses another actor by name and leaves room for objects only below capacity", async () => {
+  const template = await residents(12_800);
+  expect(template.partition.state.entities.filter((e) => e.needs !== undefined)).toHaveLength(
+    12_800,
+  );
   const actor = executeWorldKernel(authored(template, entityCreate("weather.resident@1")));
   expect(actor.ok ? undefined : actor.error).toMatchObject({
     ...limit,
     check: "world.actor-limit@1",
   });
-  const cover = executeWorldKernel(authored(template, entityCreate("weather.cover@1")));
+  const cover = executeWorldKernel(
+    authored(await residents(12_799), entityCreate("weather.cover@1")),
+  );
   if (!cover.ok) throw new Error(JSON.stringify(cover.error));
-  expect(cover.result.state.entities.length).toBe(template.partition.state.entities.length + 1);
+  expect(cover.result.state.entities.length).toBe(12_800);
 });
 
-it("a portal host that would be the 129th actor is refused by name, and the state is unchanged", async () => {
-  const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
+it("a portal host that would be the 12,801st actor is refused by name, and the state is unchanged", async () => {
   const create = async (count: number) => {
-    const template = await weatherWorld(copies("subject", count - actors), {
-      spatialRegions: [region("weather-space"), region("porch")],
-    } as Partial<WorldState>);
+    const template = await residents(count);
     const before = await stateHash(template.partition.state);
     const result = executeWorldKernel({
       ...authored(template, portal),
@@ -157,16 +166,35 @@ it("a portal host that would be the 129th actor is refused by name, and the stat
   expect(made.find((e) => e.objectId === "door")?.portal).toBeDefined();
 });
 
-it("a pending birth keeps its lifecycle slot, so a world of 127 actors refuses another", async () => {
-  // One adult founder that always conceives, beside 126 newborns: 127 actors, room for one more.
-  const actors = Array.from({ length: LIFECYCLE_MAX_ENTRIES - 2 }, (_, i) => [`b-${i}`, null]);
-  const spec = {
+it("a pending birth keeps its lifecycle slot, so a world of 12,799 actors refuses another", async () => {
+  // Take the real conception before filling the remaining slots. This test exercises
+  // authoring and reservations without dispatching a town of unrelated decisions.
+  const founder = lifeChain(await lifeWorld(SURE_SPEC), "conceive", 1000n).world;
+  const start = await lifeWorld({
     ...SURE_SPEC,
-    actors: [...SURE_SPEC.actors, ...actors],
-    lifecycle: { ...SURE_SPEC.lifecycle, maxPopulation: LIFECYCLE_MAX_ENTRIES },
-  } as typeof SURE_SPEC;
-  const start = await lifeWorld(spec);
-  const conceived = lifeChain(start, "conceive", 1000n).world;
+    actors: [
+      ...SURE_SPEC.actors,
+      ...Array.from({ length: 12_798 }, (_, i) => [`b-${i}`, null] as const),
+    ],
+    lifecycle: { ...SURE_SPEC.lifecycle, maxPopulation: 12_800 },
+  });
+  const lifecycle = start.state.lifecycle!;
+  const conceived = {
+    ...start,
+    state: createWorldState({
+      ...start.state,
+      simulationTime: founder.state.simulationTime,
+      lifecycle: {
+        ...lifecycle,
+        entries: [
+          founder.state.lifecycle!.entries[0]!,
+          ...lifecycle.entries
+            .slice(1)
+            .map((entry) => ({ ...entry, bornAt: founder.state.simulationTime })),
+        ],
+      },
+    }),
+  };
   const create = (world: typeof start) => {
     expect(world.state.entities.filter((e) => e.needs !== undefined)).toHaveLength(
       LIFECYCLE_MAX_ENTRIES - 1,
@@ -205,18 +233,19 @@ it("a pending birth keeps its lifecycle slot, so a world of 127 actors refuses a
   expect(free.ok ? undefined : free.error.check).not.toBe("world.actor-limit@1");
 });
 
-it("no command leaves a world with more than 128 actors, however they were made", async () => {
-  const actors = initial.entities.filter((entity) => entity.needs !== undefined).length;
-  const over = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES + 1 - actors));
+it("rejects an oversized town before authoring and enforces the shared limit at capacity", async () => {
+  const over = await residents(12_801);
   const cover = executeWorldKernel(authored(over, entityCreate("weather.cover@1")));
   expect(cover.ok ? undefined : cover.error).toMatchObject({
-    code: "invariant-violated",
-    path: "state.entities",
-    check: "world.actor-bound@1",
+    ...limit,
+    check: "world.entity-budget-and-pinned-archetypes@1",
   });
-  const within = await weatherWorld(copies("subject", LIFECYCLE_MAX_ENTRIES - actors));
-  const ok = executeWorldKernel(authored(within, entityCreate("weather.cover@1")));
-  if (!ok.ok) throw new Error(JSON.stringify(ok.error));
+  const within = await residents(12_800);
+  const full = executeWorldKernel(authored(within, entityCreate("weather.cover@1")));
+  expect(full.ok ? undefined : full.error).toMatchObject({
+    ...limit,
+    check: "world.entity-limit@1",
+  });
 });
 
 it("a full world refuses a portal that needs a new host by name, and takes it one below", async () => {

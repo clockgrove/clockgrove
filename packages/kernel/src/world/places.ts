@@ -280,10 +280,9 @@ function turnedAway(state: WorldState, { departure, refuse: found }: PlaceCrossi
   const births =
     gestatingCount(state) +
     (cargo.lifecycle ?? []).filter(({ gestation }) => gestation !== null).length;
-  if (thingsInWorld(state) + cargo.entities.length + births > WORLD_MAX_THINGS)
-    return "place.things-full";
+  if (thingsInWorld(state) + cargo.entities.length + births <= WORLD_MAX_THINGS) return undefined;
   const actors = [...state.entities, ...cargo.entities].filter(({ needs }) => needs !== undefined);
-  return actors.length + births > LIFECYCLE_MAX_ENTRIES ? "place.actors-full" : undefined;
+  return actors.length + births > LIFECYCLE_MAX_ENTRIES ? "place.actors-full" : "place.things-full";
 }
 
 function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandlerExtra> {

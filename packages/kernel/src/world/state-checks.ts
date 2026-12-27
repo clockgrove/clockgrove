@@ -323,31 +323,7 @@ export function registerWorldChecks(
         return index < 0 ? undefined : `state.entities[${index}].archetypeId`;
       },
     }),
-    preconditions.register({
-      name: "world.entity-limit",
-      version: 1,
-      commands: [
-        "object.create",
-        "world.entity.create",
-        "world.portal.create",
-        "amount.divide",
-        "amount.single",
-        "amount.make",
-      ],
-      check: ({ state, command, payload }) => {
-        // A portal on an existing host adds no entity.
-        if (
-          command.type === "world.portal.create" &&
-          state.entities.some((entity) => entity.objectId === (payload as { id: unknown }).id)
-        )
-          return undefined;
-        // Pending births keep their room, so no creation strands the world past its bound.
-        return thingsInWorld(state) + gestatingCount(state) >= WORLD_MAX_THINGS
-          ? "state.entities"
-          : undefined;
-      },
-    }),
-    // Objects made in play raise the world bound, never the actor bound advancing relies on.
+    // Report the specific actor refusal when a resident would also fill the last world slot.
     preconditions.register({
       name: "world.actor-limit",
       version: 1,
@@ -369,6 +345,30 @@ export function registerWorldChecks(
         if (created?.needs === undefined) return undefined;
         // A pending birth adds a lifecycle entry, one per actor, so it keeps its slot here too.
         return actorCount(state) + gestatingCount(state) >= LIFECYCLE_MAX_ENTRIES
+          ? "state.entities"
+          : undefined;
+      },
+    }),
+    preconditions.register({
+      name: "world.entity-limit",
+      version: 1,
+      commands: [
+        "object.create",
+        "world.entity.create",
+        "world.portal.create",
+        "amount.divide",
+        "amount.single",
+        "amount.make",
+      ],
+      check: ({ state, command, payload }) => {
+        // A portal on an existing host adds no entity.
+        if (
+          command.type === "world.portal.create" &&
+          state.entities.some((entity) => entity.objectId === (payload as { id: unknown }).id)
+        )
+          return undefined;
+        // Pending births keep their room, so no creation strands the world past its bound.
+        return thingsInWorld(state) + gestatingCount(state) >= WORLD_MAX_THINGS
           ? "state.entities"
           : undefined;
       },

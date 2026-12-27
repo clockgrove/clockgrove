@@ -7,7 +7,6 @@ import { findEntity, withEntities } from "../entity-list.js";
 import { declare } from "../events/declaration.js";
 import {
   findLifecycleLife,
-  LIFECYCLE_MAX_ENTRIES,
   LIFECYCLE_POLICY_VERSION,
   type LifecycleEntry,
   type LifecycleEventData,
@@ -126,11 +125,13 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
       };
     }
     case "lifecycle.born": {
-      // A birth that finds the record or the entity budget full first moves the dead out (#358).
+      // Preserve #358's cleanup cadence on replay. This is a trigger for moving unpinned
+      // dead, independent of the number of living residents admitted (#1965).
+      const compactAt = 128;
       const room =
         state.lifecycle !== undefined &&
-        (state.lifecycle.entries.length >= LIFECYCLE_MAX_ENTRIES ||
-          state.entities.length + elsewhere.things >= LIFECYCLE_MAX_ENTRIES)
+        (state.lifecycle.entries.length >= compactAt ||
+          state.entities.length + elsewhere.things >= compactAt)
           ? moveDeadToLineage(state, elsewhere)
           : state;
       const { lifecycle, entry } = requireLifecycleEntry(room, event.payload.gestatingParentId);
@@ -148,7 +149,7 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
         throw new DomainValidationError("event.childId", "does not match the gestation due now");
       if (findEntity(room.entities, childId) !== undefined || elsewhere.holds(childId))
         throw new DomainValidationError("event.childId", "the child id already names an entity");
-      if (lifecycle.entries.length >= livesKept(room))
+      if (room.place === undefined && lifecycle.entries.length >= livesKept(room))
         throw new DomainValidationError("event.childId", "the lifecycle record is full");
       if (room.wellbeing === undefined)
         throw new DomainValidationError("state.wellbeing", "the state has no wellbeing record");

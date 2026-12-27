@@ -268,7 +268,7 @@ and payload), except `resource.consumed`. `movement.scope@5` refuses:
 - a change to frames, regions or anchor graphs, or to weather without `weather.transitioned`
   (`state.<collection>`);
 - a removed entity, or a new one no `lifecycle.born` names (`state.entities`). A dead actor may
-  leave into `lifecycle.lineage`, or out of state while the lineage is at 1,024;
+  leave into `lifecycle.lineage`, or out of state while the lineage is at 102,400;
 - an entity field changed by no event that owns it (`state.entities[i]`).
 
 | Event | Owns field of its `objectId` |

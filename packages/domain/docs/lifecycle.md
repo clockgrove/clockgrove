@@ -8,7 +8,7 @@ Durations are bigints. An actor follows a `LifecycleKind`:
 | `stages` | 2 to 16 `{name, startsAtAgeMs}`; first start `0n`, strictly increasing, unique names |
 | `lifespanMs` | above the last stage start, at most 2^53 |
 | `deathHealth` | integer 0 to 10000, below `wellbeing.criticalHealth` |
-| `reproduction` | `fertileStages`, `conceptionIntervalMs`, `conceptionChance` (basis points), `coParent` (`"required"` or `"none"`), `gestationMs`, `gestationMilestones` (strictly between 0 and `gestationMs`), `cooldownMs`, `maxPopulation` (1 to 128) |
+| `reproduction` | `fertileStages`, `conceptionIntervalMs`, `conceptionChance` (basis points), `coParent` (`"required"` or `"none"`), `gestationMs`, `gestationMilestones` (strictly between 0 and `gestationMs`), `cooldownMs`, `maxPopulation` (1 to 12,800) |
 | `seasonal` (optional) | `schemaVersion` 1, `yearLengthMs`, `seasons` starting at `0n`, `conceptionSeasons` |
 | `successorRule` | `null` or a name |
 
@@ -28,7 +28,7 @@ generation, bornAt, stageIndex, conceptions, lastBirthAt, gestation, death}`.
 `decodeWorldScenario` sorts entries and households.
 
 The optional `lineage` holds the dead that left the counted state: 1 to `LIFECYCLE_MAX_LINEAGE`
-(1,024) entries sorted by object id, each with its `archetypeId` and `death` and no `gestation`.
+(102,400) entries sorted by object id, each with its `archetypeId` and `death` and no `gestation`.
 Only births create it, so the scenario decoder does not accept it.
 
 [word-budget]: # (80)

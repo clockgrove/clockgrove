@@ -2,7 +2,7 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import type { EcologyState } from "./ecology/ecology.js";
 import { findEntity } from "./entity-list.js";
-import { LIFECYCLE_MAX_ENTRIES, WORLD_MAX_THINGS } from "./lifecycle/lifecycle.js";
+import { LIFECYCLE_MAX_ENTRIES, livesKept } from "./lifecycle/lifecycle.js";
 import { sameCoordinates } from "./spatial/reduce.js";
 import type { WellbeingEntry, WellbeingState } from "./wellbeing/wellbeing.js";
 import type { WorldEntity, WorldState } from "./world.js";
@@ -204,14 +204,18 @@ export function livesPart(
   key: "lifecycle" | "wellbeing",
   validate: (value: unknown, path: undefined, limit?: number) => void,
 ) {
-  const [whole, place] = [undefined, WORLD_MAX_THINGS].map((limit) => {
+  const checks = (limit: number): LivesPart => {
     const checked = (value: unknown) => validate(value, undefined, limit);
     return {
-      check: (state: WorldState) => validateOwnedPart<unknown>(state[key], checked),
-      change: listPart(key, checked, byObjectId, limit ?? LIFECYCLE_MAX_ENTRIES),
+      check: (state) => validateOwnedPart<unknown>(state[key], checked),
+      change: listPart(key, checked, byObjectId, limit),
     };
-  }) as [LivesPart, LivesPart];
-  const of = (state: WorldState) => (state.place === undefined ? whole : place);
+  };
+  const normal = checks(LIFECYCLE_MAX_ENTRIES);
+  const of = (state: WorldState) => {
+    const limit = livesKept(state);
+    return limit === LIFECYCLE_MAX_ENTRIES ? normal : checks(limit);
+  };
   return {
     check: (state: WorldState) => of(state).check(state),
     change: (before: WorldState, next: WorldState) => of(next).change(before, next),
