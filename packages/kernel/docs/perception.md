@@ -116,3 +116,14 @@ A map of rooms to ways out lets a [visitor's sound](../../../docs/protocols/visi
 further. Subscribing brings none.
 
 [word-budget]: # (145)
+
+## Event delivery
+
+Cognition, visitors and elements narrow a canonical world before resolving.
+The entity index tracks rooms and pose bounds by frame, including whole walking
+paths. Range queries include possible region and ancestor witnesses. Participants,
+containers, subscribers and reachable rooms enter separately. Exact event-time
+poses and the same policy decide delivery. The diagnostic `resolveAudience`
+still explains exclusions across the full input.
+
+[word-budget]: # (65)

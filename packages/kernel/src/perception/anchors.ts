@@ -13,12 +13,7 @@ import type { VisitorObserver } from "../visitor/knowledge.js";
 import { visitorDark } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import { visitorItem, visitorItemById } from "../visitor/things.js";
-import {
-  type DetailLevel,
-  perceptionStateAtEvent,
-  type ResolveAudienceOptions,
-  resolveAudience,
-} from "./resolver.js";
+import { type DetailLevel, type ResolveAudienceOptions, resolveDelivery } from "./resolver.js";
 
 export type PerceptionAnchor = NonNullable<ResolveAudienceOptions["anchor"]> & {
   /** The caller combines source visibility and the authenticated scene ceiling. */
@@ -37,7 +32,7 @@ export function resolveAnchoredPerception(
   const input = perceptionInputOf(state, source, policy);
   if (!("event" in input) || input.recipientId !== undefined) return;
   const { event } = input;
-  const outcome = resolveAudience(event, perceptionStateAtEvent(state), policy.policy, {
+  const outcome = resolveDelivery(event, state, policy.policy, {
     ...roomAcoustics(policy, event.spaceId, state),
     anchor,
   });

@@ -20,6 +20,8 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  entitiesInside,
+  findEntity,
   type Holder,
   ownerId as idOfOwner,
   isAllowed,
@@ -89,7 +91,7 @@ export const isSomeone = (entity: WorldEntity | undefined): boolean =>
   entity?.needs !== undefined || entity?.conversationMode !== undefined;
 
 const entityOf = (state: WorldState, id: string | undefined): WorldEntity | undefined =>
-  id === undefined ? undefined : state.entities.find(({ objectId }) => objectId === id);
+  id === undefined ? undefined : findEntity(state.entities, id);
 
 /**
  * Whose a thing is, as a deed names them ([ownership](../../../domain/docs/ownership.md)): who the
@@ -150,8 +152,7 @@ export function thingsInside(
   for (const id of within) {
     const holder = entityOf(state, id);
     if (holder === undefined || !opens(holder)) continue;
-    for (const { objectId, containment } of state.entities)
-      if (containment?.containerId === id) within.add(objectId);
+    for (const objectId of [...entitiesInside(state.entities, id)].sort()) within.add(objectId);
   }
   within.delete(thingId);
   return [...within];
