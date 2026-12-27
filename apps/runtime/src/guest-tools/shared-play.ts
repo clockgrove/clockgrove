@@ -149,7 +149,8 @@ export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 // Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
 const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
 export const encoder = new TextEncoder();
-export const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
+export const retrySubject = (token: string, member?: string) =>
+  sha256Hex(encoder.encode(member ? JSON.stringify([member, token]) : token));
 const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
@@ -374,7 +375,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // Every retry follows an attempt that may have committed; the token says so.
       retry: await new SignJWT({ bytes, listener, uncertain: true })
         .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-        .setSubject(retrySubject(token))
+        .setSubject(retrySubject(token, guest.member?.subject))
         .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
         .sign(encoder.encode(guest.retrySecret!)),
     });
@@ -678,17 +679,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     run: (claim: Claim) => Promise<Fields>,
   ) {
     await charge(token);
+    const scope = guest.member && (await authorizedScope(token));
+    // A destination can outlive membership. Check again even on a cached answer.
+    if (scope) await observe("/v1/runtime/visitors/context", token, scope, { revision: false });
     const step = (fields: Fields) =>
       guest.member
-        ? authorizedScope(token).then((scope) =>
-            required("games", "/internal/member-actions", undefined, {
-              key,
-              request,
-              ...fields,
-              member: guest.member?.subject,
-              scope,
-            }),
-          )
+        ? required("games", "/internal/member-actions", undefined, {
+            key,
+            request,
+            ...fields,
+            member: guest.member.subject,
+            scope,
+          })
         : required("games", GUEST_ACTIONS, token, { key, request, ...fields });
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });

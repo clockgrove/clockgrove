@@ -59,9 +59,18 @@ export function memberPlay(
   );
   return {
     shared,
-    register(server: McpServer, fail: (text: string) => void, sent: Response | undefined) {
+    register(
+      server: McpServer,
+      fail: (text: string) => void,
+      sent: Response | undefined,
+      playOnly = false,
+    ) {
       for (const tool of guestTools) {
-        if (!tool.names.every((name) => name.startsWith("play_") && name !== "play_remove"))
+        if (
+          !tool.names.every(
+            (name) => name.startsWith("play_") && (playOnly || name !== "play_remove"),
+          )
+        )
           continue;
         tool.register({
           server,

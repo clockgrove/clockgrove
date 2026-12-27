@@ -251,7 +251,7 @@ import {
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import { isGuestPrincipal } from "./guest-shared.js";
-import { readPlainLine } from "./guest-talk.js";
+import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
 import {
   INSPECT_GRANT,
   OBSERVE_GRANT,
@@ -5114,12 +5114,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     scope: BrowserScope,
     actorId: string,
     sessionId: string,
+    aloud: boolean,
   ): Promise<CapabilityGrants | undefined> {
     const context = this.#talkContexts.get(participant);
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
-    if (isGuestPrincipal(context.principalId))
+    if (aloud || isGuestPrincipal(context.principalId))
       return withActorCapabilityClient(this.environment, (client) =>
         guestActorCapabilities(
           client,
@@ -5311,7 +5312,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         const activation = await withActivations(this.environment, (store) =>
           store.inspect(address),
         );
-        const grants = await this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId);
+        const grants = await this.grants(
+          participant,
+          fiber.scope,
+          fiber.actorId,
+          fiber.sessionId,
+          spokenTurn(fiber),
+        );
         const available = new Set(grants?.available() ?? []);
         return {
           status: "committed",
@@ -5424,7 +5431,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       modelGateway: worldModelGateway(this.environment).name,
       gateway,
       grants: (participant, session) =>
-        this.grants(participant, session.scope, session.actorId, session.sessionId),
+        this.grants(
+          participant,
+          session.scope,
+          session.actorId,
+          session.sessionId,
+          spokenSession(session),
+        ),
       previewCapturedReads: async (participant, session) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) throw new Error("capability context unavailable");
@@ -5603,7 +5616,10 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input, prompt) => {
       // A guest hears personal memories or the resident’s plain line.
-      if (session.participants.some(({ principalId }) => isGuestPrincipal(principalId)))
+      if (
+        spokenSession(session) ||
+        session.participants.some(({ principalId }) => isGuestPrincipal(principalId))
+      )
         return (
           transferAnswer(prompt, input, String(session.participants[0]?.personaId ?? "")) ?? {
             text: "Model unavailable. I could not finish this turn.",
@@ -6085,13 +6101,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       prepare: this.preparer(),
       research: this.research(),
       grants: (participant, fiber) =>
-        this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId),
+        this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId, spokenTurn(fiber)),
       submitCommand: (participant, fiber, proposal, call) =>
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
       plainLine: async (participant, fiber) =>
-        isGuestPrincipal(participant.principalId)
+        spokenTurn(fiber) || isGuestPrincipal(participant.principalId)
           ? withActorCapabilityClient(this.environment, (client) =>
               readPlainLine(client, participant, fiber.scope, fiber.actorId),
             )
@@ -6204,7 +6220,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
                 ),
                 async () =>
                   (
-                    await this.grants(participant, fiber.scope, fiber.actorId, fiber.sessionId)
+                    await this.grants(
+                      participant,
+                      fiber.scope,
+                      fiber.actorId,
+                      fiber.sessionId,
+                      spokenTurn(fiber),
+                    )
                   )?.available(),
               ),
             );

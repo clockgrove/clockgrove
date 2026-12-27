@@ -32,7 +32,7 @@ export async function sharedRetry(shared: SharedPlay, token: string, retry: stri
     const { payload } = await jwtVerify(retry, encoder.encode(shared.retrySecret), {
       algorithms: ["HS256"],
       typ: RETRY_TYPE,
-      subject: retrySubject(token),
+      subject: retrySubject(token, shared.member?.subject),
       requiredClaims: ["exp"],
       currentDate: nowDate(),
     });
