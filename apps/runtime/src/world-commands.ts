@@ -3212,19 +3212,19 @@ export class PostgreSqlCommandOwner {
 
   /** When a player's wait ended and what roused them, from the clock changes on the record. */
   async waited(scope: RuntimeScope, commandId: CommandId) {
-    const clock = await this.reader.waitedClock(
+    const result = await this.reader.waitedClock(
       await this.clockAuthorization(scope),
       scope,
       commandId,
     );
-    return (
-      clock && {
+    if (!result) return;
+    const {clock, scoreChanges} = result;
+    return {scoreChanges, waited: {
         simulationTime: clock.simulationAnchor.toString(),
         ...(clock.wait?.roused && {
           roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
         }),
-      }
-    );
+      }};
   }
 
   /** The acts waiting in this place, kept as the world's own system principal. */

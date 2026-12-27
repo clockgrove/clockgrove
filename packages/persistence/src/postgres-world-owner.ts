@@ -20,7 +20,7 @@ import {
   type SpaceId,
   type StreamId,
 } from "@clockgrove/contracts";
-import type { GamesState } from "@clockgrove/domain";
+import { gameFactOf, type GamesState } from "@clockgrove/domain";
 import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
@@ -232,7 +232,7 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
-  ): Promise<TimelineClockPolicy | undefined> {
+  ) {
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
         `SELECT change.payload -> 'clockPolicy' AS clock
@@ -250,9 +250,44 @@ export class PostgreSqlWorldOwnerReader {
         [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED],
       ),
     );
-    return rows
+    const clock = rows
       .map((row) => decodeTimelineClockPolicy(decodeCanonicalNode(record(row, "clock").clock)))
       .find(({ wait }) => wait?.commandId === commandId);
+    if (!clock) return;
+    // The next player command may start at the same instant the wait ended.
+    const points = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT e.payload -> 'fact' AS fact
+           FROM clockgrove.journal_events asked
+           JOIN clockgrove.journal_events e
+             ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
+            AND e.partition_id = asked.partition_id AND e.partition_sequence > asked.partition_sequence
+          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
+            AND asked.command_id = $4 AND asked.event_type = $5
+            AND e.command_id <> asked.command_id AND e.simulation_time <= $6
+            AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-points'
+            AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
+            AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
+            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId'
+            AND NOT EXISTS (
+              SELECT 1 FROM clockgrove.journal_events later
+               WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
+                 AND later.partition_id = asked.partition_id
+                 AND later.partition_sequence > asked.partition_sequence
+                 AND later.partition_sequence <= e.partition_sequence
+                 AND later.command_id <> asked.command_id
+                 AND later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId')
+          ORDER BY e.partition_sequence`,
+        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, clock.simulationAnchor.toString()],
+      ),
+    );
+    const scoreChanges = points.rows.flatMap(row => {
+      const fact = gameFactOf(record(row, "points").fact);
+      if (fact?.action !== "game-points" || !fact.credit) return [];
+      const { at, act, says } = fact.credit;
+      return [{gameId:fact.gameId, worth:fact.worth, at, act, says}];
+    });
+    return { clock, scoreChanges };
   }
 
   /** The games open in any place of the world, without the rest of the places' state documents. */
