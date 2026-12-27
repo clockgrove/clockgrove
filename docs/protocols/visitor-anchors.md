@@ -398,6 +398,8 @@ One warning names the foreseeable falls in settling order. Repeat the command
 with `confirmCommandId` only after agreement. A changed scene or different act
 requires a fresh warning if the fall is still foreseeable. Unseen falls proceed
 without warning. Their sights and sounds follow ordinary perception rules.
+The journal keeps the physical damage for replay. Mobility and use receipts omit
+that delta, including on an exact retry.
 
 A successful action advances the partition revision and emits one public
 `visitor.use` event. Its payload records the two object IDs, use, space, resulting
