@@ -23,11 +23,17 @@ export function dealHands(
   before: Dealt,
   visitors: ReturnType<typeof visitorsOf>,
   games: WorldState["games"],
+  explore?: LockedPartitionState["exploreOutcome"],
   crossing?: { locked: LockedPartitionState; events: readonly JournalEventDraft[] },
 ): Dealt {
   let { randomState } = before;
   const shuffle = (stream: string, pieces: readonly string[]) => {
-    const shuffled = shuffleNamedRandomStream(restoreNamedRandomState(randomState), stream, pieces);
+    const shuffled = shuffleNamedRandomStream(
+      restoreNamedRandomState(randomState),
+      stream,
+      pieces,
+      explore,
+    );
     randomState = serializeNamedRandomState(shuffled.randomState);
     return shuffled.order;
   };
@@ -96,6 +102,7 @@ export function withHoldings(
     },
     live ? live.visitors : visitorsOf(left),
     left.games,
+    locked.exploreOutcome,
     dealt ? undefined : { locked, events },
   );
   if (!facts.length) return act;

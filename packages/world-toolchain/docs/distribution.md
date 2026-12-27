@@ -49,7 +49,7 @@ with behavior and a play or either clock, without an opening run. The check seat
 players with the first eligible role and explores optional arrivals, invitations and joins.
 Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
 The world command applies [turn restrictions](../../domain/docs/game-turns.md), including passes, to the acts and pieces the game governs.
-Secret orders, wall deadlines, resident seats, assigned starts, sides and simultaneous instances
+Secret orders, wall deadlines, player-selected starts, sides and simultaneous instances
 stop with a named limitation. Both commands refuse post-commit pack rules (`UNSUPPORTED_RULES`).
 
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
@@ -67,10 +67,25 @@ choice explores at most the position limit, even when the count is hidden.
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
 must match what that player can do there on replay. A step with `result` submits a skill claim. The same act without
 a claim remains a separate choice. `forcedWin` means the players can force some win
-in finitely many acts against every skill result. It is null when exploration stops before
+in finitely many acts against every skill result, resident reply and draw. It is null when exploration stops before
 settling that question. A winning walkthrough alone shows what is possible.
 
-A win means at least one player wins. The result includes the shortest winning `walkthrough`,
+The check counts human seats after reserving the residents' seats. It tries each answer
+on a resident's own menu and the fallback, without calling a model. It explores seeded
+starts, private deals, clashes, routine decisions and timing, and conception draws.
+An edge lists the sources of its step's `outcomes` in order. Zero follows the seed
+or fallback. Other indices replay alternatives in the offline world. Keep these
+numbers with a walkthrough. Players cannot choose them in live play. When seating
+branches, position zero precedes a `setup` step for each opening. The position limit
+also bounds the alternatives tried for any one act or opening.
+
+In a danger area the checker can wait to the fatal threshold, in whole minutes.
+`fatalFor` lists the players an act brought to zero health. The affected player can
+confirm a separate `fatal` step. `deaths` lists its edge and whether death is final.
+For a setback, `canWin` and `forcedWin` give the prospects from the waking position.
+A null answer means the search stopped before settling it.
+
+A win means at least one human player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.
 A trap or missing goal fails the check. The search traces wins backwards to find traps,
 including rooms where play can continue forever. Equivalent positions count once when time

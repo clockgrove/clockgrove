@@ -17,6 +17,7 @@ import {
   replayLiveDecision,
   resolveLiveDecision,
 } from "../../live-decision.js";
+import type { WorldKernelInput } from "../../world/input.js";
 import { type PlanningRequest, planningRequestFor } from "./ambiguity.js";
 import { actionKey, routineJitter, scoreUtility, type UtilityScoring } from "./score.js";
 
@@ -69,8 +70,9 @@ export function selectUtility(
   learned: LearnedCognition | undefined,
   randomState: NamedRandomState,
   answer: UtilityAnswer,
+  explore?: WorldKernelInput["exploreOutcome"],
 ): RoutineSelection {
-  const scored = scoreUtility(state, actor, time, policy, commandId, learned, randomState);
+  const scored = scoreUtility(state, actor, time, policy, commandId, learned, randomState, explore);
   const utility = policy.utility;
   // Work follows the resident's own rules, so no model is asked about it.
   if (!utility?.ambiguity || scored.work !== undefined) return scored;
@@ -97,6 +99,16 @@ export function selectUtility(
     options: Array.from(candidates.keys(), (key) => ({ key, description: key })),
     fallback: actionKey({ action: request.fallbackAction }),
   };
+  if (explore && answer === undefined) {
+    const alternatives = menu.options.filter((option) => option.key !== menu.fallback);
+    const index = explore(
+      "utility",
+      alternatives.length + 1,
+      0,
+      JSON.stringify([actor.objectId, String(time), point.id]),
+    );
+    answer = alternatives[index - 1]?.key;
+  }
   const record =
     typeof answer === "object" && answer !== null
       ? replayLiveDecision(menu, answer)

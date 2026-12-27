@@ -11,6 +11,7 @@ import {
   type RandomDrawMetadata,
 } from "@clockgrove/domain";
 import { drawNamedRandomStream } from "../random.js";
+import type { WorldKernelInput } from "../world/input.js";
 import { lifecycleChildId } from "./ids.js";
 
 export const LIFECYCLE_STREAM = "lifecycle";
@@ -122,6 +123,7 @@ export function planLifecycleAt(
   healthDeaths: ReadonlySet<string>,
   random: NamedRandomState,
   occupancy: LifecycleOccupancy,
+  explore?: WorldKernelInput["exploreOutcome"],
 ): LifecyclePlan {
   const kindOf = (archetypeId: string | undefined): LifecycleKind | undefined =>
     archetypeId === undefined ? undefined : lifecycleForKind(policy, archetypeId);
@@ -308,8 +310,19 @@ export function planLifecycleAt(
     }
     const drawn = drawNamedRandomStream(stream, LIFECYCLE_STREAM);
     stream = drawn.randomState;
-    const value = Number(BigInt.asUintN(32, drawn.draw.rawValue) % 10000n);
-    const conceived = value < reproduction.conceptionChance;
+    let draw = drawn.draw;
+    let value = Number(BigInt.asUintN(32, draw.rawValue) % 10000n);
+    const chance = reproduction.conceptionChance;
+    if (
+      explore &&
+      chance > 0 &&
+      chance < 10000 &&
+      explore("conception", 2, 0, String(draw.drawIndex))
+    ) {
+      value = value < chance ? chance : 0;
+      draw = Object.freeze({ ...draw, rawValue: BigInt(value) });
+    }
+    const conceived = value < chance;
     const coParentId =
       reproduction.coParent === "required" ? (coParent!.objectId as ObjectId) : null;
     const childId = conceived ? lifecycleChildId(actor.objectId, actor.conceptions + 1) : null;
@@ -318,15 +331,15 @@ export function planLifecycleAt(
         ...base,
         exclusion: null,
         draw: Object.freeze({
-          drawIndex: drawn.draw.drawIndex,
-          rawValue: drawn.draw.rawValue,
+          drawIndex: draw.drawIndex,
+          rawValue: draw.rawValue,
           value,
         }),
         outcome: conceived ? ("conceived" as const) : ("not-conceived" as const),
         coParentId: conceived ? coParentId : null,
         childId,
       }),
-      draws: Object.freeze([drawn.draw]),
+      draws: Object.freeze([draw]),
     });
     if (conceived && childId !== null) {
       const dueAt = time + reproduction.gestationMs;
@@ -344,7 +357,7 @@ export function planLifecycleAt(
         coParentId,
         childId,
         dueAt,
-        draw: drawn.draw,
+        draw,
       });
     }
   }

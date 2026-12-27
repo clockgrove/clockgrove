@@ -35,6 +35,9 @@ export function visiblePeople(look: Look, people: readonly string[]) {
   }));
 }
 
+// Sensing and care use the same authorised roster within a single look.
+const rosters = new WeakMap<Look, ReturnType<typeof presentVisitors>>();
+
 /**
  * The personas a look lists as the people here. Only a shared guest's look lists who is here: a
  * signed-in visitor's look keeps its existing shape and never names another visitor's persona. The
@@ -59,5 +62,9 @@ export async function peopleHere(
     )
   )
     return [];
-  return presentVisitors(client, authorization, visitor, sight.beside);
+  const previous = rosters.get(look);
+  if (previous) return previous;
+  const people = presentVisitors(client, authorization, visitor, sight.beside);
+  rosters.set(look, people);
+  return people;
 }
