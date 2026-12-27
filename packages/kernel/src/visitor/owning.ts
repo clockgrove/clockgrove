@@ -10,7 +10,10 @@ import {
   withheldFrom,
   withheldFromDoers,
 } from "@clockgrove/domain";
+import { screenedByCover } from "../world/pursuit.js";
+import { visitorBodySenses } from "./body-senses.js";
 import type { VisitorSenses } from "./knowledge.js";
+import { visitorDark } from "./light.js";
 import { capital, thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { containerOpen } from "./possessions.js";
@@ -84,9 +87,26 @@ export function ownerInWords(
   state: WorldState,
   taker: Taker,
   owner: EffectiveOwner,
+  nameVisiblePlayer = false,
 ): string {
   if (owner.kind === "side") return "a side in a game";
-  if (owner.kind === "persona") return "another player";
+  if (owner.kind === "persona") {
+    if (
+      nameVisiblePlayer &&
+      visitorBodySenses(policy).includes("sight") &&
+      !visitorDark(policy, taker.spaceId, state, taker.senses)
+    ) {
+      const body = state.visitors?.find(
+        (v) =>
+          v.personaId === owner.personaId &&
+          v.spaceId === taker.spaceId &&
+          !v.steppedOut &&
+          !screenedByCover(state, taker.spaceId, v.coverId),
+      );
+      if (body?.playerName) return body.playerName;
+    }
+    return "another player";
+  }
   if (owner.kind === "household") return "a household here";
   return hidden(policy, state, taker, owner.objectId)
     ? "someone else"
@@ -108,6 +128,7 @@ export function consentDenial(
   ids: Iterable<string>,
   /** Whoever it would go to, or the thing it would go into. */
   to?: Holder | string,
+  nameVisiblePlayer = false,
 ) {
   if (policy.consent === undefined) return undefined;
   const { ownership } = policy;
@@ -126,9 +147,16 @@ export function consentDenial(
     return {
       ok: false,
       code: "not-yours",
-      reason: hidden(policy, state, taker, id)
-        ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
-        : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner)}, who has not said you may. You could ask them first.`,
+      reason:
+        hidden(policy, state, taker, id) ||
+        (nameVisiblePlayer &&
+          (!visitorBodySenses(policy).includes("sight") ||
+            visitorDark(policy, taker.spaceId, state, taker.senses) ||
+            !state.entities.some(
+              (thing) => thing.objectId === id && thing.spaceId === taker.spaceId,
+            )))
+          ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
+          : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner, nameVisiblePlayer)}, who has not said you may. You could ask them first.`,
     } as const;
   }
   return undefined;

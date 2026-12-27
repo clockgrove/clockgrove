@@ -2202,15 +2202,23 @@ export async function readScenePerceptions(
       continue;
     }
     if (!policy) continue;
-    if (!kernelEvent) {
-      const act = visitorSoundSource(event);
+    if (!kernelEvent || kernelEvent.type === "structure.damaged") {
+      const damage = kernelEvent?.payload;
+      const act =
+        damage?.notice && damage.change
+          ? {
+              targetId: damage.change.objectId,
+              spaceId: damage.change.spaceId,
+              notice: { ...damage.notice, change: damage.change },
+            }
+          : visitorSoundSource(event);
       // A guest's answer to its own act already tells it what came of it.
       const own =
         request.after !== undefined &&
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      if (!act || own) continue;
+      if (!act || (own && !kernelEvent)) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
       const { notice } = act;
