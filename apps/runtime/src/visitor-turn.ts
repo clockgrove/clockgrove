@@ -21,7 +21,7 @@ export async function readVisitorTurn(
   const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
   if (!base.ok) return base;
   const scene = livingLook({ state, sight, view: base });
-  const { view, lighting, residents, carried } = scene;
+  const { view, lighting, residents, carried, ways, made } = scene;
   const { personaId } = sight.observer;
   const people = await peopleHere({
     ...read,
@@ -41,7 +41,8 @@ export async function readVisitorTurn(
       outcome: "playing",
       look: {
         ...view,
-        entities: view.entities.filter(({ id }) => !residents.has(id)),
+        exits: ways,
+        entities: [...view.entities.filter(({ id }) => !residents.has(id)), ...made],
       },
       light: lighting.light,
       inventory: carried,

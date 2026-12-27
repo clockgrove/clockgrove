@@ -7,7 +7,7 @@ import { describeAmount } from "./amounts.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
-import type { VisitorObserver } from "./knowledge.js";
+import { discovered, type VisitorObserver } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { Description, VisitorMap } from "./map.js";
 import type { Possession } from "./possessions.js";
@@ -92,12 +92,13 @@ function look(
     anchor,
     holders,
   ) ?? [])
-    if (seen.loose && !seen.held) local.set(id, seen.entity);
+    if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
+      local.set(id, seen.entity);
   return {
     ok: true,
     spaceId: anchor,
-    name: current.name,
-    ...nameReading(current),
+    name: sightless ? "Somewhere" : current.name,
+    ...(!sightless && nameReading(current)),
     description: sightless
       ? "You cannot see."
       : current.description +
@@ -107,26 +108,28 @@ function look(
             describeHold(livingDoor(policy, state, anchor, name), "the way " + name),
           )
           .join(""),
-    exits: current.exits.map(({ name, to }) => {
-      const destination = visitorSpace(policy, to)!;
-      const { proper, article } = nameReading(destination);
-      return {
-        name,
-        to: decodeOpaqueId(to, "SpaceId"),
-        destination: destination.name,
-        ...(proper && { destinationProper: proper }),
-        ...(article !== undefined && { destinationArticle: article }),
-      };
-    }),
+    exits: sightless
+      ? []
+      : current.exits.map(({ name, to }) => {
+          const destination = visitorSpace(policy, to)!;
+          const { proper, article } = nameReading(destination);
+          return {
+            name,
+            to: decodeOpaqueId(to, "SpaceId"),
+            destination: destination.name,
+            ...(proper && { destinationProper: proper }),
+            ...(article !== undefined && { destinationArticle: article }),
+          };
+        }),
     // Only the items describing the things here, in pack order.
     entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
       const entity = local.get(item.id)!;
-      const view = visitorItem(policy, visitor, item, true);
+      const view = visitorItem(policy, visitor, item, !sightless);
       if (!view) return [];
-      if (item.group) {
+      if (item.group && !sightless) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        if (!sightless) return [view];
+        return [view];
       }
       // Its article may count an amount, and its condition is told by sight.
       if (sightless)

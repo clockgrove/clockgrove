@@ -96,11 +96,11 @@ it("tells a body without sight nothing by sight, in the look beside the answer t
   const observer = { personaId: me, senses: emptyVisitorSenses };
   const blind = Object.assign(map(false), { bodySenses: ["hearing"] } as const);
   const look = lookAsVisitor(blind, zone, state, [], observer);
-  expect(look).toMatchObject({ name: "Zone", description: "You cannot see." });
-  expect(look.ok && look.entities).toContainEqual({
-    id: "desk",
-    name: "desk",
-    description: "You cannot see it.",
+  expect(look).toMatchObject({
+    name: "Somewhere",
+    description: "You cannot see.",
+    entities: [],
+    exits: [],
   });
   expect(JSON.stringify(look)).not.toMatch(/mark|twenty|several/iu);
 });
