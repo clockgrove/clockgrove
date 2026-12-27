@@ -64,7 +64,7 @@ BEGIN
           'revision',r.revision, 'covered_head_sequence',r.covered_head_sequence,
           'simulation_time',r.simulation_time, 'document_version',r.document_version,
           'document',r.document, 'document_hash',r.document_hash,
-          'state_hash',r.state_hash, 'continuation',r.continuation,
+          'state_hash',r.state_hash, 'continuation',CASE WHEN r.continuation IS NOT NULL THEN true END,
           'clock_policy',r.clock_policy, 'fork_clock_policy',r.fork_clock_policy);
       END IF;
     WHEN 'partition_cognition' THEN
@@ -126,7 +126,7 @@ BEGIN
       IF TG_OP <> 'INSERT' THEN
         prior := jsonb_build_object(
           'document_id',r.document_id, 'current_version',r.current_version,
-          'kind',r.kind, 'session_id',r.session_id);
+          'kind',r.kind, 'session_id',CASE WHEN r.session_id IS NOT NULL THEN 'excluded' END);
       END IF;
     WHEN 'actor_policy_bindings' THEN
       identity_key := jsonb_build_array(r.binding_id)::text;
@@ -395,8 +395,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
       ORDER BY head.ord), '[]')
     AS value
     FROM cut, jsonb_array_elements(cut.value->'heads') WITH ORDINALITY AS head(value, ord)
-  )
-  , held AS (
+  ), held AS MATERIALIZED (
     SELECT clockgrove.fork_rows_at(p_tenant,p_timeline,point,seen) AS items
   )
   SELECT jsonb_build_object('cut',cut.value,'partitions',parts.value,'states',(
