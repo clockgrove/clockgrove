@@ -163,8 +163,9 @@ function residentPayment(
   personaId: WorldPersonaId,
   action: PlayerPayment,
 ): PaymentFact | string {
-  const shops = policy.shops!;
   const missing = "Those terms are no longer available.";
+  const { shops } = policy;
+  if (!shops) return missing;
   const terms =
     action.kind === "shop-buy"
       ? shops.listings.find((row) => row.stockId === action.stockId)
@@ -247,7 +248,6 @@ export function decideStall(
     ({ ok: true, fact, state: applyStallFact(state, fact) }) as const;
   if (!shops) return refuse("There are no shops here.");
   function settle(fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>) {
-    const { state } = current;
     for (const move of legs(fact)) {
       const transfer = { schemaVersion: 1 as const, ...move };
       if (
@@ -262,7 +262,7 @@ export function decideStall(
       )
         return refuse("The goods or payment cannot be transferred.");
     }
-    const decision = { ok: true, fact, state: applyStallFact(state, fact) } as const;
+    const decision = accept(fact);
     return canCarry(map, { ...current, state: decision.state }, personaId)
       ? decision
       : refuse("You cannot carry that much.");

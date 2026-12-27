@@ -29,7 +29,9 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       const { token } = (await call("shared_join")).value;
       const look = async () => (await call("shared_look", { token })).value;
       const quotes = async () => (await look()).quotes;
-      expect(await quotes()).toBeUndefined();
+      const square = await look();
+      expect(square.quotes).toBeUndefined();
+      expect(square.shopOffers).toBeUndefined();
       await call("shared_go", { token, exit: "yard" });
       const stock = { stockId: "tallowmere.barrels", money: "coin", stockTag: expect.any(String) };
       expect(await quotes()).toEqual([
@@ -90,6 +92,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
             expect.objectContaining({ id: hamper, count: barrels }),
           ]),
         );
+        expect(JSON.stringify(value)).not.toMatch(/tallowmere\.(till|store)\b/);
         return value;
       };
       expect((await pay(cheap, 10, 0, "refused")).outcome.reason).toContain("9 coin");
@@ -124,6 +127,12 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
           money: "coin",
         },
       ]);
+      await pay(
+        { kind: "shop-work", offerId: "log", purseId, goodsId, unitPrice: 5 },
+        10,
+        0,
+        "refused",
+      );
       await pay({ kind: "shop-work", offerId: "cut", purseId, goodsId, unitPrice: 6 }, 16, 0);
       await pay({ kind: "shop-sell", offerId: "log", purseId, goodsId, unitPrice: 5 }, 21, 0);
       expect((await look()).saleStories).toEqual([
@@ -148,7 +157,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
         (await sql(`SELECT jsonb_object_agg(row_key,value) FROM clockgrove.partition_state_rows
          WHERE collection='thing' AND row_key IN ('tallowmere.till','tallowmere.store','tallowmere.barrels')`)) as Record<
           string,
-          never
+          unknown
         >;
       expect(
         Object.fromEntries(
