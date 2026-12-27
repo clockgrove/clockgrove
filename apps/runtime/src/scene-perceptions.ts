@@ -470,7 +470,7 @@ function describeHolding(
           text: pieceCaption(
             pieces,
             "You are dealt",
-            state.place ? " " + handCrossing(policy?.holdings, fact.holding).notice : "",
+            state.place ? ` ${handCrossing(policy?.holdings, fact.holding).notice}` : "",
           ),
           people: [],
         } as const)

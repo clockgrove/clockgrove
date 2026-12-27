@@ -33,18 +33,17 @@ export function dealHands(
   };
   // Stepping out of play must never trade in a hand.
   const present = visitors.all().filter((body) => isPlaced(body) || body.steppedOut);
-  const start =
-    crossing && crossing.locked.document.state.place
-      ? crossingHands(
-          declared,
-          before.held,
-          present,
-          games,
-          crossing.locked,
-          crossing.events,
-          shuffle,
-        )
-      : { held: before.held, facts: [] };
+  const start = crossing?.locked.document.state.place
+    ? crossingHands(
+        declared,
+        before.held,
+        present,
+        games,
+        crossing.locked,
+        crossing.events,
+        shuffle,
+      )
+    : { held: before.held, facts: [] };
   const { held, facts } = settleHoldings(
     declared,
     start.held,

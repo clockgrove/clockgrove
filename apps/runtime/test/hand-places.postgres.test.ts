@@ -152,7 +152,7 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       Object.assign(provisioned.partition.route, {
         partitionId,
         spaceId: "beacon.store",
-        streamId: partitionId + ":stream",
+        streamId: `${partitionId}:stream`,
       });
       await move("home", "down");
       await deliver();

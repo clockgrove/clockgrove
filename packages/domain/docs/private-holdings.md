@@ -82,15 +82,13 @@ Returning a hand leaves the table in place until the deck clears.
 
 ## Between places
 
-In a divided world the private deal caption and the holder's look explain what happens on crossing.
-Departure locks each hand with a private `reserved` fact. A refusal restores it unchanged.
-On success, `keep` waits here until the player returns. At the next deal here, `return`
-(the default) goes back under the pile and `carry` leaves this deck. An empty deck clears
-as usual. The facts are `restored` and `released`.
+The private deal caption and look explain each hand's crossing rule.
+A private `reserved` fact locks the hand until refusal restores it or arrival succeeds.
+Then `keep` waits here for the holder. At the next settlement here, `return` (the default)
+goes under the pile and `carry` leaves this deck. Empty decks clear as usual.
 
-Each place deals its own decks. The destination reads carried pieces from the origin's
-reservation and deals those exact pieces under the arriving membership before ordinary
-dealing. A piece already held or laid here turns the party back. Public place events
-carry no hand. A kept or carried hand can outlast its game. It gives no seat at a table.
+Each place deals separately. The destination deals carried pieces from the private reservation
+before ordinary dealing. A piece already held or laid there turns everyone back.
+A hand can outlast its game without granting a seat.
 
 [word-budget]: # (110)
