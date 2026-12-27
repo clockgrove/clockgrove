@@ -137,6 +137,7 @@ export function climbDenial(
 export const LATER_MS = 300_000n;
 
 /** The character or animal `characterId` names, where the visitor stands and can tell them. */
+// package-export
 export function characterHere(
   policy: VisitorMap,
   state: WorldState,

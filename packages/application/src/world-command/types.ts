@@ -9,6 +9,7 @@ import {
   type EventId,
   type ObjectId,
   type PartitionId,
+  type RelationshipRevisedPayload,
   type RuleFiringId,
   type SimTimeMs,
   type SpaceId,
@@ -243,6 +244,10 @@ export interface LockedPartitionState {
    */
   readonly learned?: StoredLearnedCognition;
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
+  readonly discretion?: {
+    readonly beliefs: readonly BeliefRevisedPayload[];
+    readonly relationships: readonly RelationshipRevisedPayload[];
+  };
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];
 }
@@ -253,6 +258,7 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
+  readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
   readonly guards?: readonly string[];
   readonly actorIds: readonly string[];

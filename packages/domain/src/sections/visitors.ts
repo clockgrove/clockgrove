@@ -1,4 +1,4 @@
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId, WorldPersonaId, WorldPersonaId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import type { WorldSection } from "../section.js";
@@ -16,7 +16,7 @@ declare module "../section.js" {
   interface WorldSections {
     visitors: {
       state: "visitors";
-      thing: "carriage" | "heldBy" | "burning";
+      thing: "quietFor" | "carriage" | "heldBy" | "burning";
     };
   }
 }
@@ -26,6 +26,8 @@ declare module "../world.js" {
     readonly visitors?: readonly VisitorBody[];
   }
   interface WorldEntity {
+    /** Personas this resident has agreed not to speak about. */
+    readonly quietFor?: readonly WorldPersonaId[];
     /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
     readonly heldBy?: Holder;
     /** First placement and last visitor to carry this thing, including inside another. */
@@ -43,6 +45,7 @@ declare module "../world.js" {
 }
 
 const id = z.string().min(1);
+const quietFor = z.array(id).min(1).refine(ids => new Set(ids).size === ids.length);
 const carriage = z.strictObject({
   spaceId: id,
   containerId: id.optional(),
@@ -68,6 +71,10 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
   },
   thing: {
+    quietFor: {
+      check: (thing) => validateOwnedPart(thing.quietFor, quietFor.parse),
+      kept: () => true,
+    },
     carriage: {
       check: (thing) => validateOwnedPart(thing.carriage, carriage.parse),
       kept: () => true,

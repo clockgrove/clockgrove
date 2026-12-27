@@ -90,7 +90,7 @@ export async function runWorldCommand(
   // perceived as that one is.
   const {
     family,
-    command: { type },
+    command: { type, payload },
   } = visit?.carried ?? { family: visit?.family, command };
   const seen = family?.perceived === true || family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
@@ -230,10 +230,26 @@ export async function runWorldCommand(
     (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
       : [];
+  const personaId = command.attribution.personaId;
+  const discretion =
+    family?.id === "asking" &&
+    learners.length &&
+    personaId &&
+    perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn") &&
+    payload &&
+    typeof payload === "object" &&
+    "action" in payload &&
+    payload.action &&
+    typeof payload.action === "object" &&
+    "kind" in payload.action &&
+    payload.action.kind === "quiet"
+      ? { actors: learners, personaId }
+      : undefined;
   const learning =
     request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(discretion && { discretion }),
           ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }

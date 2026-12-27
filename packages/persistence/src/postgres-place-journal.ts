@@ -577,6 +577,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     };
     if (
       // A guard may have learned of a wrong since the last act, even without a decision due.
+      learning?.discretion !== undefined ||
       learning?.guards !== undefined ||
       act.alone === true ||
       this.#unbatched ||

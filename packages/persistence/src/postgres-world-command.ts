@@ -73,6 +73,7 @@ import {
   ContractDecodeError,
   decodeBeliefRevised,
   decodeEpisodeRecorded,
+  decodeRelationshipRevised,
   isAuthoringCommandType,
   type SpaceId,
 } from "@clockgrove/contracts";
@@ -804,6 +805,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
+          const discretion =
+            learning?.discretion &&
+            (await readDiscretion(
+              this.client,
+              { ...key, worldId: request.command.target.worldId },
+              learning.discretion,
+              physicalBranch,
+            ));
           const guardEvidence =
             learning?.guards &&
             (await readGuardEvidence(
@@ -823,7 +832,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   physicalBranch,
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
-          if (learned === "malformed-row" || guardEvidence === "malformed-row")
+          if (
+            discretion === "malformed-row" ||
+            learned === "malformed-row" ||
+            guardEvidence === "malformed-row"
+          )
             learnedFailure = "malformed-row";
           const lead = learning?.lead;
           const witnessedLead =
@@ -1083,6 +1096,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
+                ...(discretion && discretion !== "malformed-row" && { discretion }),
                 ...(guardEvidence && guardEvidence !== "malformed-row" && { guardEvidence }),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
                 ...(gameTables.size ? { gameTables } : {}),
@@ -1554,6 +1568,52 @@ const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
           WHERE local.tenant_id = $1 AND local.world_id = $2 AND local.timeline_id = $3
             AND local.actor_id = inherited.actor_id AND local.belief_id = inherited.belief_id)
      )`;
+
+/** Only the requester's deeds and the residents' outgoing ties to that persona. */
+async function readDiscretion(
+  client: PostgreSqlClient,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  { actors, personaId }: NonNullable<WorldLearningRead["discretion"]>,
+  branch: boolean,
+) {
+  const result = await client.query(
+    `${branch ? inheritedBeliefs : ""}
+ SELECT 'belief' AS kind, belief.payload
+ FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
+ WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
+ belief.actor_id=ANY($4::text[]) AND belief.status IN ('active','weakened','consolidated')
+ AND belief.payload->'deed'->'doer'->>'personId'=$5
+ ${stillRemembered("belief.revision_event_id")}
+ UNION ALL
+ SELECT 'edge' AS kind, edge.payload FROM ${
+   branch
+     ? `(
+   SELECT DISTINCT ON (actor_id,payload->>'relationshipId') payload,event_id AS revision_event_id
+   FROM cognitive_overlay WHERE actor_id=ANY($4::text[]) AND event_type='RelationshipRevised'
+     AND payload->>'toActorId'=$5
+   ORDER BY actor_id,payload->>'relationshipId',read_sequence DESC
+ ) AS edge WHERE true`
+     : `clockgrove.actor_relationships AS edge
+ WHERE edge.tenant_id=$1 AND edge.world_id=$2 AND edge.timeline_id=$3
+ AND edge.actor_id=ANY($4::text[]) AND edge.to_actor_id=$5`
+ }
+ ${stillRemembered("edge.revision_event_id")}`,
+    [key.tenantId, key.worldId, key.timelineId, actors, personaId],
+  );
+  try {
+    const beliefs = [];
+    const relationships = [];
+    for (const value of result.rows) {
+      const row = record(value, "discretion");
+      if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
+      else relationships.push(decodeRelationshipRevised(row.payload));
+    }
+    return { beliefs, relationships };
+  } catch (error) {
+    if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
+    throw error;
+  }
+}
 
 /** One surviving witness to the guard condition suffices. Unrelated, higher confidence
  * memories must never displace it from a decision's bounded read. */

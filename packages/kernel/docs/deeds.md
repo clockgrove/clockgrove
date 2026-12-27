@@ -181,3 +181,16 @@ The guard starts once the belief is recorded. It does not prevent the original
 theft that gave rise to it.
 
 [word-budget]: # (85)
+
+## Asking for discretion
+
+A visitor can ask a visible resident here to keep quiet about the visitor's own
+persona. Use `visitor.ask` with `characterId` and `action: {kind: "quiet"}`, or
+`shared_ask` with `act: "quiet"`. The resident must learn and use relationships
+in a world with tell or warn enabled.
+
+The resident agrees on a welcome and declines otherwise. The answer reveals no
+evidence. A `visitor.quiet` fact records agreement for the attributed persona
+on the resident. An agreement stands even if regard later changes.
+
+[word-budget]: # (85)
