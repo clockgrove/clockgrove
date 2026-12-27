@@ -1171,7 +1171,14 @@ export class PostgreSqlActorDocuments {
     const ofKind = (kind: MemoryCandidate["kind"]) =>
       cited.filter((memory) => memory.kind === kind);
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
-    const known = new Map<string, KnownFrom | undefined>();
+    type Ground = KnownFrom & {
+      transfer?: {
+        action: NonNullable<MemorySource["transfer"]>["action"];
+        thingId: string;
+        spaceId: string;
+      };
+    };
+    const known = new Map<string, Ground | undefined>();
     if (beliefs.length > 0) {
       const read = (wanted: readonly { readonly beliefId: string; readonly revision: number }[]) =>
         this.beliefGrounds(tenantId, sessionId, wanted, historical, disclosure);
@@ -1195,7 +1202,28 @@ export class PostgreSqlActorDocuments {
             ? []
             : [guessGround(ground.belief, beliefHow(ground.belief, ground.cause))];
         });
-        known.set(`belief:${key}`, beliefHow(belief, cause, from));
+        const ground = beliefHow(belief, cause, from);
+        const { deed, proposition } = belief;
+        const received =
+          (proposition.relation === "gave" || proposition.relation === "returned") &&
+          belief.status === "active" &&
+          deed?.source === "seen" &&
+          !deed.details &&
+          !deed.part &&
+          deed.ownerId === belief.provenance.ownerActorId &&
+          deed.thingId &&
+          deed.placeId
+            ? { action: "received" as const, thingId: deed.thingId, spaceId: deed.placeId }
+            : undefined;
+        known.set(
+          `belief:${key}`,
+          ground && received
+            ? {
+                ...ground,
+                transfer: received,
+              }
+            : ground,
+        );
       }
     }
     if (episodes.length > 0) {
@@ -1205,11 +1233,29 @@ export class PostgreSqlActorDocuments {
       );
       for (const row of found.rows as RecallRow[]) {
         const how = recalledEpisodeHow(row);
-        const cue = (row.perception as PerceptionRecordedPayload | null)?.perceived?.sound;
+        const perception = row.perception as PerceptionRecordedPayload | null;
+        const seen = perception?.perceived;
+        const cue = seen?.sound;
+        const action =
+          row.source_event_type === "resident.took"
+            ? "found"
+            : row.source_event_type === "resident.dropped"
+              ? "left"
+              : row.source_event_type === "resident.gave"
+                ? "gave away"
+                : undefined;
+        const transfer =
+          action &&
+          perception?.detailLevel === "full" &&
+          seen?.actorId === row.actor_id &&
+          seen?.targetId
+            ? ({ action, thingId: seen.targetId, spaceId: seen.spaceId } as const)
+            : undefined;
         known.set(
           `episode:${row.source_id}@1`,
           how && {
             how,
+            ...(transfer && { transfer }),
             ...(how.way === "heard" &&
               cue && { memory: { witness: String(row.actor_id), ...cue } }),
           },
@@ -1219,26 +1265,47 @@ export class PostgreSqlActorDocuments {
     const tellers = [...known.values()].flatMap((from) =>
       from === undefined ? [] : tellersOf([from.how, ...(from.parts ?? []).map(({ how }) => how)]),
     );
-    const names = await this.packNames(tenantId, sessionId, [...new Set(tellers)]);
+    const transfers = [...known.values()].flatMap((item) =>
+      item?.transfer ? [item.transfer.thingId, item.transfer.spaceId] : [],
+    );
+    const labels = await this.packNames(
+      tenantId,
+      sessionId,
+      [...new Set([...tellers, ...transfers])],
+      tellers,
+    );
+    const names =
+      labels && tellers.length
+        ? Object.fromEntries(
+            tellers.filter((id) => Object.hasOwn(labels, id)).map((id) => [id, labels[id]!]),
+          )
+        : undefined;
     return new Map(
       cited.flatMap((memory) => {
         const { kind, sourceId: id, revision } = memory;
-        const from: KnownFrom | undefined =
+        const from: Ground | undefined =
           kind === "source"
             ? { how: { way: "told", tellerId: id } }
             : known.get(`${kind}:${id}@${revision}`);
-        return from === undefined
-          ? []
-          : [
-              [
-                memoryKey(memory),
-                {
-                  ...from,
-                  ...(names !== undefined && { names }),
-                  record: { kind, id, revision },
-                },
-              ] as const,
-            ];
+        if (!from) return [];
+        const { transfer, ...ground } = from;
+        const thing =
+          transfer && labels && Object.hasOwn(labels, transfer.thingId) && labels[transfer.thingId];
+        const place =
+          transfer && labels && Object.hasOwn(labels, transfer.spaceId) && labels[transfer.spaceId];
+        return [
+          [
+            memoryKey(memory),
+            {
+              ...ground,
+              ...(names !== undefined && { names }),
+              ...(transfer &&
+                thing &&
+                place && { transfer: { action: transfer.action, thing, place } }),
+              record: { kind, id, revision },
+            },
+          ] as const,
+        ];
       }),
     );
   }
@@ -1301,6 +1368,7 @@ export class PostgreSqlActorDocuments {
     tenantId: string,
     sessionId: string,
     ids: readonly string[],
+    tellers: readonly string[],
   ): Promise<Readonly<Record<string, string>> | undefined> {
     if (ids.length === 0) return undefined;
     const found = await this.client.query(
@@ -1309,12 +1377,13 @@ export class PostgreSqlActorDocuments {
          JOIN clockgrove_birth.pack_installations AS installation USING (tenant_id, world_id)
          JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
          CROSS JOIN LATERAL (SELECT convert_from(resource.content, 'UTF8')::jsonb AS policy) AS decoded
-         CROSS JOIN LATERAL jsonb_array_elements(decoded.policy -> 'entities') AS entity
+         CROSS JOIN LATERAL jsonb_array_elements((decoded.policy -> 'entities') || coalesce(decoded.policy -> 'spaces','[]'::jsonb)) AS entity
         WHERE session.tenant_id = $1 AND session.session_id = $2 AND resource.resource_kind = 'policies'
           AND decoded.policy ->> 'type' = 'clockgrove.visitor-policy' AND entity ->> 'id' = ANY($3::text[])
           AND entity ->> 'name' IS NOT NULL
+          AND (entity ->> 'id' = ANY($4::text[]) OR NOT (entity ? 'group' OR entity ? 'discoverBy'))
         ORDER BY 1`,
-      [tenantId, sessionId, ids],
+      [tenantId, sessionId, ids, tellers],
     );
     const rows = found.rows as Row[];
     return rows.length === 0

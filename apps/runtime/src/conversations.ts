@@ -5,6 +5,7 @@ import {
   type ConversationStore,
   type OwnerTalkRequest,
   type PromptDisclosure,
+  promptMemories,
 } from "@clockgrove/application";
 import {
   type BrowserScope,
@@ -376,3 +377,25 @@ export async function lastTalkFrame(
 }
 
 export { ConversationRefusedError };
+
+/** Speak only from personal transfers admitted for this question. */
+export function transferAnswer(
+  prompt: string,
+  input: string,
+  personaId: string,
+): ConversationResponse | undefined {
+  if (!isScriptedQuestion(input)) return;
+  const sources = promptMemories(prompt).flatMap((memory) => {
+    const { transfer } = memory;
+    if (!transfer) return [];
+    const { thing, place } = transfer;
+    const claim = `I ${transfer.action} the ${thing} in the ${place}.`;
+    return [sourceOf({ ...memory, words: memoryWords(memory, personaId) }, claim)];
+  });
+  if (!sources.length) return;
+  const first = (count: number) => {
+    const kept = sources.slice(0, count);
+    return { text: scriptedMemoryAnswer(kept, 0), ...(kept.length > 0 && { sources: kept }) };
+  };
+  return { ...first(sources.length), cut: { sentences: sources.length, first } };
+}

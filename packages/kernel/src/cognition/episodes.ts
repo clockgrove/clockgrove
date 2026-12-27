@@ -50,6 +50,20 @@ const PARTICIPANT_REASONS: ReadonlySet<string> = new Set(["event-actor", "direct
 export function episodeSaliencePolicy(
   sourceEventType: string,
 ): Omit<typeof SALIENCE_POLICY, "version"> & { readonly version: string } {
+  if (
+    sourceEventType === "resident.took" ||
+    sourceEventType === "resident.dropped" ||
+    sourceEventType === "resident.gave"
+  )
+    return {
+      ...SALIENCE_POLICY,
+      version: "clockgrove-resident-handling@1",
+      eventWeights: {
+        ...SALIENCE_POLICY.eventWeights,
+        // A full participant remembers their own handling. Witnesses still use deed salience.
+        [sourceEventType]: SALIENCE_POLICY.threshold - SALIENCE_POLICY.participantBonus,
+      },
+    };
   if (sourceEventType === "visitor.use")
     return {
       ...SALIENCE_POLICY,

@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 60
-// test-claim: Both Bellwater walks win on the living path through guarded passages and shared deposits.
+// test-claim: Both walks win after a live swap and speakers recall only personal transfers.
 // test-reason: Private guest actions, possessions and game settlement cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -92,10 +92,64 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         if (!together)
           expect((await act({ kind: "listen" })).heard).toMatchObject([{ exit: "choir" }]);
         await walk("choir");
+        const transfers = await truthOf(fixture)(
+          `SELECT string_agg(concat_ws(' ', simulation_time, event_type, clockgrove.order_told_field(payload,'objectId'), clockgrove.order_told_field(payload,'spaceId')), ',' ORDER BY simulation_time,event_type) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type IN ('resident.took','resident.dropped')`,
+        );
+        expect(transfers).toEqual(
+          [
+            "10000 resident.took bellwater.key bellwater.base",
+            "70000 resident.took bellwater.pin bellwater.roost",
+            "90000 resident.dropped bellwater.pin bellwater.gallery",
+            "90000 resident.took bellwater.bell bellwater.gallery",
+            "150000 resident.dropped bellwater.bell bellwater.choir",
+            "190000 resident.dropped bellwater.key bellwater.base",
+          ].join(","),
+        );
+        const ask = async (personId: string, text: string) => {
+          const reply = await call("play_act", { token, action: { kind: "talk", personId, text } });
+          expect(reply.value.outcome, JSON.stringify(reply.value.outcome)).toMatchObject({
+            status: "committed",
+            reply: { speaker: { id: personId } },
+          });
+          return reply.value.outcome.reply;
+        };
         await take(fork);
         await take(bell);
         await walk("seep", "mouth", "hut");
+        if (!together) {
+          const tinker = "bellwater.tinker";
+          const reply = await ask(tinker, "Where did you find the tide bell?");
+          expect(reply).toMatchObject({
+            text: expect.stringContaining(
+              "I found the tide bell in the Casting gallery. (I saw it)",
+            ),
+          });
+          expect(reply.text).toContain("I left the tide bell in the Choir of cups. (I saw it)");
+          expect(reply.sources).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                claim: "I found the tide bell in the Casting gallery.",
+                how: { way: "saw" },
+              }),
+              expect.objectContaining({
+                claim: "I left the tide bell in the Choir of cups.",
+                how: { way: "saw" },
+              }),
+            ]),
+          );
+          expect((await ask(tinker, "Where did you leave the pin?")).text).toContain(
+            "I left the pin in the Casting gallery.",
+          );
+        }
         await act({ kind: "carry", act: "give", thingId: fork, toId: hermit });
+        if (!together) {
+          expect((await ask(hermit, "Where did you receive the tuning fork?")).text).toContain(
+            "I received the tuning fork in the Sounding hut.",
+          );
+          expect((await ask(hermit, "Where did you find the tide bell?")).text).not.toContain(
+            "Casting gallery",
+          );
+        }
         if (together) {
           await act({ kind: "carry", act: "drop", thingId: bell });
           await take(bell, friend);
