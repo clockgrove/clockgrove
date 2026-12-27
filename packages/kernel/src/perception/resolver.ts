@@ -3,6 +3,7 @@
 import { AUDIENCE_INCLUSION_REASONS, type AudienceInclusionReason } from "@clockgrove/contracts";
 import {
   findEntity,
+  livesKept,
   observerCandidates,
   PERCEIVABLE_EVENT_TYPES,
   placeOf,
@@ -12,6 +13,7 @@ import {
   type SpatialRegion,
   semanticHierarchyIssues,
   shelterMatches,
+  WORLD_MAX_THINGS,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -258,8 +260,8 @@ function text(value: unknown, path: string): string {
 function nullableText(value: unknown, path: string): string | null {
   return value === null ? null : text(value, path);
 }
-function list(value: unknown, path: string): readonly unknown[] {
-  if (!Array.isArray(value) || value.length > 4096) return stop("invalid-input", path);
+function list(value: unknown, path: string, limit = 4096): readonly unknown[] {
+  if (!Array.isArray(value) || value.length > limit) return stop("invalid-input", path);
   return value;
 }
 function unique(seen: Set<string>, id: string, path: string): void {
@@ -458,12 +460,13 @@ function parsePose(value: unknown, path: string): Pose {
   };
 }
 
-function parseState(value: unknown): StateInput {
+function parseState(value: unknown, entityLimit = WORLD_MAX_THINGS): StateInput {
   if (!isRecord(value)) return stop("invalid-input", "sourceState");
   if (typeof value.revision !== "bigint" || value.revision < 0n)
     return stop("invalid-input", "sourceState.revision");
   const seen = new Set<string>();
-  const observers = list(value.entities, "sourceState.entities").map((item, index): Observer => {
+  const entities = list(value.entities, "sourceState.entities", entityLimit);
+  const observers = entities.map((item, index): Observer => {
     const at = `sourceState.entities[${index}]`;
     if (!isRecord(item)) return stop("invalid-input", at);
     const id = text(item.objectId, `${at}.objectId`);
@@ -709,7 +712,7 @@ function resolve(
   const complete = delivery ? undefined : parseState(stateValue);
   const policy = parsePolicy(policyValue);
   if (delivery) stateValue = deliveryState(delivery, event, policy, options);
-  const state = complete ?? parseState(stateValue);
+  const state = complete ?? parseState(stateValue, delivery && livesKept(delivery));
   if (event.sourceRevision !== state.revision)
     return stop("revision-conflict", "event.sourceRevision", PERCEPTION_CHECKS.sourceRevision);
 
