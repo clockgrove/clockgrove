@@ -22,6 +22,7 @@ import {
   perceptionPolicyOf,
   resolveAnchoredPerception,
   reviseWorldBeliefs,
+  tellOfDeed,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
@@ -315,7 +316,16 @@ async function lived(
       .filter(({ type }) => type === "BeliefRevised")
       .map(({ payload }) => [(payload.proposition as { relation: string }).relation, payload.deed]);
   }
-  return { beliefs, known, episodes, page, state, perception };
+  const tells = (actor: string) =>
+    revised.perceptions.flatMap(({ draft }) =>
+      draft.actorId === actor && draft.type === "BeliefRevised" && draft.payload.deed
+        ? [
+            tellOfDeed(draft.payload as unknown as Parameters<typeof tellOfDeed>[0], "listener")
+              .deed,
+          ]
+        : [],
+    );
+  return { beliefs, known, episodes, page, state, perception, tells };
 }
 
 /** What the journal of a fork of `start` alone gives one resident, through its first `through` events. */
@@ -934,4 +944,74 @@ it("replays a claim as a silent act for residents who saw it", async () => {
   expect(known.porter).toEqual([]);
   const dark = await lived(true, [["visitor.commons", { action }, ["cup"]]], start, map);
   expect(dark.known.keeper).toEqual([]);
+});
+
+it("keeps only sensed visitor acts in the talk record and recovered deeds", async () => {
+  const take = move({ kind: "pickup", ...jar }, []);
+  const give = move(
+    { kind: "give", ...jar, recipient: { kind: "character", objectId: "keeper" } },
+    ["jar"],
+  );
+  const blind = { facts: [{ subject: "thing", fact: "senses", value: ["touch", "hearing"] }] };
+  for (const [dark, map, visible] of [
+    [false, {}, true],
+    [true, {}, false],
+    [false, blind, false],
+  ] as const) {
+    const { page, beliefs, known, tells } = await lived(dark, [take, give], birth, map);
+    const hands = page.filter((one) => one.type === "visitor.mobility").map((one) => one.payload);
+    const witnesses = visible ? ["keeper", "smith"] : [];
+    expect(hands).toMatchObject([
+      { kind: "pickup", witnesses },
+      { kind: "give", witnesses, ...(!visible && { feltBy: "keeper" }) },
+    ]);
+    expect(beliefs.smith).toEqual(visible ? takenAndReturned(what) : []);
+    if (!visible) {
+      expect(known.smith).toEqual([]);
+      expect(tells("smith")).toEqual([]);
+    }
+    const broken = await lived(dark, [strike], birth, map);
+    if (!visible)
+      expect(broken.tells("keeper")).toEqual([{ at: 100, atRevision: 8, placeId: hall }]);
+    expect(broken.beliefs.keeper).toEqual(visible ? [["broke", what]] : noise);
+    const joined = createWorldState({
+      ...birth,
+      visitors: [
+        {
+          ...visitor,
+          worldMembershipId: "member",
+          spaceId: hall,
+          placedBy: "join",
+          turn: 1,
+          discoveries: [],
+          crossings: [],
+        },
+      ],
+    } as never);
+    const left = await lived(dark, [["visitor.leave", {}, []]], joined, map);
+    expect(left.page.find((one) => one.type === "VisitorTransition")?.payload).toMatchObject({
+      departures: witnesses,
+      ...(!visible && { heardDepartures: ["keeper", "smith"] }),
+    });
+  }
+  const reduced = await lived(false, [take], birth, {}, {}, [
+    { observerId: "smith", effect: "reduce" },
+  ]);
+  expect(reduced.page[0]?.payload).toMatchObject({ witnesses: ["keeper"] });
+  expect(reduced.beliefs.smith).toEqual([["took", seen]]);
+  // The smith is beside the jar, beyond sight of the visitor at the room origin.
+  const far = createWorldState({
+    ...birth,
+    entities: birth.entities.map((one) =>
+      one.objectId === "smith" || one.objectId === "jar"
+        ? { ...one, pose: { ...one.pose, coordinates: [2000n, 0n] } }
+        : one,
+    ),
+  } as never);
+  const distant = await lived(false, [take], far);
+  expect(distant.page[0]?.payload).toMatchObject({ witnesses: [] });
+  expect(distant.beliefs.smith).toEqual([["took", { ...seen, thingId: "jar", ownerId: "keeper" }]]);
+  expect(distant.tells("smith")).toEqual([
+    { at: 100, atRevision: 8, placeId: hall, thingId: "jar", ownerId: "keeper" },
+  ]);
 });

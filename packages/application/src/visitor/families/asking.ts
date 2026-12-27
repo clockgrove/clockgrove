@@ -423,7 +423,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         state.structure?.some((p) => p.build && p.id === action.objectId) && { fitPart: true }),
       ...stamp,
       action,
-      witnesses: mobilityWitnesses(state, spaceId),
+      ...mobilityWitnesses(act, next, spaceId, action),
       spaceId,
       personaId,
     };

@@ -16,6 +16,12 @@ the thing takes.
 
 ## Shared loads
 
+A player asked to lift a load they cannot identify gets an invitation for
+“something”. Use its `objectId` and bearer’s `personId` to accept or decline.
+The neutral `pending-lift` operand resolves only for a reply to that bearer’s
+outstanding request. Accepting applies the ordinary pickup and consent checks.
+
+
 `carriedLoad(policy, state, body, held, shared)` counts each thing in `shared` as borne with
 another person. It counts whether this body or the other holds it. Each body takes an equal
 share of its mass and grip units, rounded up: half, unless its `people` fact says more than two lift
