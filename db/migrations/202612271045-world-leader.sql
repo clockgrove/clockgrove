@@ -2,45 +2,45 @@
 -- stepping out and resuming do not start a stay. As in player_worlds, permission
 -- to return alone does not count. The keeper can issue the first invitation
 -- before visitor.join, but never gets this precedence back after leaving.
-CREATE FUNCTION clockgrove.world_players(t text, w text)
-RETURNS TABLE(person text, persona text, player_name text, line text, joined bigint)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT m.principal_id, m.persona_id,
-    (SELECT field->1->>1 FROM jsonb_array_elements(b.value->1) field WHERE field->>0='playerName'),
-    m.timeline_id, arrival.position
-  FROM clockgrove_birth.kept_worlds k
-  JOIN clockgrove.timelines l USING (tenant_id,world_id)
-  JOIN clockgrove.world_memberships m USING (tenant_id,world_id,timeline_id)
-  JOIN clockgrove.timeline_partitions p USING (tenant_id,world_id,timeline_id,space_id)
-  LEFT JOIN clockgrove.partition_state_rows b
-    ON (b.tenant_id,b.timeline_id,b.partition_id)=(t,l.timeline_id,p.partition_id)
-    AND b.collection='visitor'
-    AND CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END
-        =jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
-  CROSS JOIN LATERAL (
-    SELECT max(e.journal_position) AS position FROM clockgrove.journal_events e
-    WHERE (e.tenant_id,e.world_id,e.timeline_id,e.principal_id)=(t,w,l.timeline_id,m.principal_id)
-      AND e.event_type='VisitorTransition' AND e.payload->>'kind'='joined'
-  ) arrival
-  WHERE k.tenant_id=t AND k.world_id=w AND NOT k.surrendered
-    AND l.kind='live' AND l.state='active' AND clockgrove.membership_in_force(m)
-    AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
-    AND m.principal_id NOT LIKE 'system:%'
-    AND ((m.principal_id=k.person_id AND arrival.position IS NULL)
-      OR EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
-        WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut'))
-$$;
-REVOKE ALL ON FUNCTION clockgrove.world_players(text,text) FROM PUBLIC;
+CREATE INDEX events_player_join_idx ON clockgrove.journal_events
+  (tenant_id,timeline_id,principal_id,journal_position)
+  WHERE event_type='VisitorTransition' AND payload->>'kind'='joined';
 
--- Only players learn the public identity of the leader. Never return the roster.
 CREATE FUNCTION clockgrove.world_leader(t text, w text, tl text)
 RETURNS TABLE(id text, name text, self boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  WITH players AS MATERIALIZED (SELECT * FROM clockgrove.world_players(t,w) WHERE line=tl)
-  SELECT persona, coalesce(player_name,persona), person=clockgrove.runtime_principal_id()
-    FROM players WHERE clockgrove.has_runtime_context(t)
-      AND EXISTS (SELECT FROM players WHERE person=clockgrove.runtime_principal_id())
-    ORDER BY joined NULLS FIRST, person COLLATE "C" LIMIT 1
+  WITH players AS MATERIALIZED (
+    SELECT m.principal_id, m.persona_id,
+      (SELECT field->1->>1 FROM jsonb_array_elements(b.value->1) field WHERE field->>0='playerName') AS player_name,
+      m.principal_id=k.person_id AND arrival.first IS NOT DISTINCT FROM arrival.latest AS starter,
+      arrival.latest
+    FROM clockgrove_birth.kept_worlds k
+    JOIN clockgrove.timelines l USING (tenant_id,world_id)
+    JOIN clockgrove.world_memberships m USING (tenant_id,world_id,timeline_id)
+    JOIN clockgrove.timeline_partitions p USING (tenant_id,world_id,timeline_id,space_id)
+    LEFT JOIN clockgrove.partition_state_rows b
+      ON (b.tenant_id,b.timeline_id,b.partition_id)=(t,l.timeline_id,p.partition_id)
+      AND b.collection='visitor'
+      AND CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END
+          =jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
+    CROSS JOIN LATERAL (
+      SELECT min(e.journal_position) AS first, max(e.journal_position) AS latest FROM clockgrove.journal_events e
+      WHERE (e.tenant_id,e.timeline_id,e.principal_id)=(t,tl,m.principal_id)
+        AND e.event_type='VisitorTransition' AND e.payload->>'kind'='joined'
+    ) arrival
+    WHERE clockgrove.has_runtime_context(t) AND k.tenant_id=t AND k.world_id=w AND l.timeline_id=tl AND NOT k.surrendered
+      AND l.kind='live' AND l.state='active' AND clockgrove.membership_in_force(m)
+      AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
+      AND m.principal_id NOT LIKE 'system:%'
+      AND ((m.principal_id=k.person_id AND arrival.latest IS NULL)
+        OR EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
+          WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut'))
+  )
+  -- Only players learn the leader's public identity. Never return the roster.
+  SELECT persona_id, coalesce(player_name,persona_id), principal_id=clockgrove.runtime_principal_id()
+    FROM players
+    WHERE EXISTS (SELECT FROM players WHERE principal_id=clockgrove.runtime_principal_id())
+    ORDER BY starter DESC, latest, principal_id COLLATE "C" LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.world_leader(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.world_leader(text,text,text) TO clockgrove_runtime;

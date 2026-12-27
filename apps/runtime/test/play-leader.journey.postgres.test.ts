@@ -16,7 +16,9 @@ it("passes both group powers in order of uninterrupted stays", async () => {
     expect(error, text).toBe(false);
     return value;
   };
-  const start = await play("play_start", { name: "Ada", time: "play" });
+  const town = await play("play_join", {});
+  const key = { token: town.token, key: "ours", time: "play" };
+  const start = await play("play_start", { ...key, name: "Ada" });
   const join = (name: string) => play("play_join", { name, invitation: start.invitation });
   const removed = await join("Lee");
   const ben = await join("Ben");
@@ -39,9 +41,13 @@ it("passes both group powers in order of uninterrupted stays", async () => {
     notice: "You lead this world. You can invite and remove players.",
   });
   await remove(ben.token, eve.personaId);
+  const watch = await play("play_invite", { token: ben.token, kind: "watch" });
+  const watcher = await play("play_join", { invitation: watch.invitation });
+  expect(watcher.look).not.toHaveProperty("leader");
   const { invitation } = await play("play_invite", { token: ben.token });
   const back = await play("play_join", { token: start.token, invitation });
   expect(back.personaId).toBe(start.personaId);
+  expect(await play("play_start", key)).not.toHaveProperty("invitation");
   const denial = {
     error: true,
     value: { reason: `Only Ben (${ben.personaId}) can invite or remove players.` },
