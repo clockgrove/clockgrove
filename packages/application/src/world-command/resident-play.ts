@@ -1,4 +1,4 @@
-import {type EventId} from "@clockgrove/contracts";
+import {decodeOpaqueId,type EventId} from "@clockgrove/contracts";
 import { findEntity, type GameDeclaration, type GamePerson, gamePhase, type OpenGame, samePerson, turnRefusal,type VisitorBody,type VisitorIdentity,type WorldState } from "@clockgrove/domain";
 import {canonicalBytes, characterSeat, holdingView,sha256Hex} from "@clockgrove/kernel";
 import type {VisitorAct} from "../visitor/act.js";
@@ -66,6 +66,8 @@ function choicesFor(acting:Acting,step:WorldCommandAppend,game:GameDeclaration,o
  }
  if(sealed){
    const ordinary=candidates.splice(0);
+   const onPiece=(move:Move)=>turns.pieces.some(id=>JSON.stringify(move.payload).includes(JSON.stringify(id)));
+   ordinary.sort((a,b)=>Number(onPiece(b.move))-Number(onPiece(a.move)));
    if(phase.choose){
      const options=phase.choose.by==="bid"?[0,phase.choose.most].map(n=>({id:String(n),name:String(n)})):phase.choose.options;
      for(const {id:option,name} of options)candidates.push({move:commons("game-choose",{gameId,round,option}),kind:"game-choose",says:name});
@@ -118,7 +120,7 @@ export function playResidents(acting:Acting, step:WorldCommandAppend, settle:(st
        const label=picked && Object.hasOwn(menu.options,picked)?picked:menu.fallback;
        const {done}=menu.legal.get(label)!;
        used.add(label);
-       current=settle(withActs(acting,current,[done],{after:done.after!,state:done.state!,events:[...current.events,...done.events],privateResponses:[...current.privateResponses??[],...done.privateResponses??[]]}));
+       current=settle(withActs(acting,current,[done],{after:done.after!,state:done.state!,events:[...current.events,...done.events.map(event=>event.type.startsWith("pursuit.")?event:{...event,causationId:decodeOpaqueId(current.events.at(-1)!.eventId,"CausationId")})],privateResponses:[...current.privateResponses??[],...done.events.map(event=>event.eventId)]}));
        if(phase.rule==="sealed"||label==="game-pass")break;
        const next=current.after?.state.games?.open.find(g=>g.gameId===start.gameId);
        if(!next?.turn?.seats.some(s=>samePerson(s,characterSeat(seat.actorId))&&!s.done))break;
