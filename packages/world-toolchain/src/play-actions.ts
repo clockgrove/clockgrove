@@ -282,6 +282,7 @@ export function actionScope(
   game: GameDeclaration,
   players: number,
   objects: string[],
+  rules: boolean,
 ) {
   const conditions = new Set<GameCondition["is"]>();
   function visit(c: GameCondition) {
@@ -309,7 +310,8 @@ export function actionScope(
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure =
-    players > 1 && !!(handling || game.turns || event || game.space || game.abandonAfterMs);
+    players > 1 &&
+    !!(rules || handling || game.turns || event || game.space || game.abandonAfterMs);
   const needed =
     policy.playerNeeds ||
     policy.holdings ||
@@ -335,6 +337,7 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
+    if (rules) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
     if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;
     if (kind === "listen" || kind === "touch")
@@ -354,12 +357,12 @@ export function actionScope(
     return kind === "lift" || kind === "let-go" || help === "lift";
   }
   return {
-    needed: !!needed,
+    needed: rules || !!needed,
     departure,
     relevant,
-    use: use || event === "visitor.use",
-    contents: contents || policy.carrying || event === "visitor.mobility",
-    light: light || tested("sensed") || event === "visitor.sense",
+    use: rules || use || event === "visitor.use",
+    contents: rules || contents || policy.carrying || event === "visitor.mobility",
+    light: rules || light || tested("sensed") || event === "visitor.sense",
   };
 }
 

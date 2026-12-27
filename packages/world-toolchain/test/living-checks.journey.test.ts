@@ -521,8 +521,12 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   await pack(1, "withheld");
   expect(replay(hammer)).toMatchObject({ refusal: { code: "NOT_WON" } });
   await pack(1, "rules");
-  for (const reply of [check(), replay(solo)]) {
-    expect(reply).toMatchObject({ status: "failed", refusal: { code: "UNSUPPORTED_RULES" } });
-    expect(reply.result).toBeNull();
-  }
+  expect(check("--max-positions", "1")).toMatchObject({
+    refusal: { code: "INCOMPLETE" },
+    result: { complete: false, stopped: "max-positions" },
+  });
+  expect(replay(solo)).toMatchObject({
+    status: "ok",
+    result: { ending: "light", elapsedMs: "2468" },
+  });
 });

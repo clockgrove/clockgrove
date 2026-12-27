@@ -45,7 +45,10 @@ import {
 
 import type { PlayBranches } from "./play-branches.js";
 
+import { type PlayRuleState, playRules } from "./play-rules.js";
+
 export interface Position {
+  rules?: PlayRuleState;
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
   sequence: number;
@@ -75,15 +78,6 @@ export async function playWorld(directory: string) {
 
 export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
   const pack = seededPack(seed)!;
-  if (pack.rules.length)
-    return {
-      ok: false,
-      error: {
-        code: "UNSUPPORTED_RULES",
-        path: "manifest.rules",
-        message: "Living checks cannot settle post-commit pack rules.",
-      },
-    } as const;
   const bundle = seed.bundle;
   const behavior = behaviorPackOf(pack, bundle.artifact);
   const policies = pack.policies.map(({ id, version, path }) => ({
@@ -197,7 +191,23 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     const awards: { gameId: string; points: string }[] = [];
     // Resident trials run on the immutable snapshot. Install the resulting
     // document as the next command's basis, just as the stored journal does.
-    const snapshot = policy.games?.some((game) => game.turns?.characters);
+    const rules = pack.rules.length
+      ? playRules(
+          pack.rules,
+          perception,
+          {
+            target,
+            route,
+            authorization: {
+              tenantId,
+              privacyCeiling,
+              principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+            },
+          },
+          before.rules,
+        )
+      : undefined;
+    const snapshot = !!rules || policy.games?.some((game) => game.turns?.characters);
     let live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
@@ -241,7 +251,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             .map((item) => ({ ...item, scheduleId: item.id })),
       },
       journal: {
-        async executeWorldCommand(_request, step) {
+        async executeWorldCommand(request, step) {
           const document = live.document;
           const { state } = document;
           const visitors = visitorsOf(state);
@@ -295,6 +305,15 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
                 record: decodeWorldContinuation(append.continuation),
               }
             : undefined;
+          if (rules && append.outcome === "committed")
+            await rules.committed(
+              state,
+              request.command.commandId,
+              request.command.type,
+              append.events,
+              !!continuation,
+              runtime,
+            );
           return {
             value: append.stableResult,
             events: [],
@@ -315,6 +334,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       },
       runtime,
     );
+    if (rules?.stopped) return { stopped: rules.stopped } as const;
     // A queued act can still change the world. Pruning it as refused could hide a win.
     if (result.value.status === "waiting") return { stopped: result.value.status } as const;
     if (
@@ -335,9 +355,18 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       { authorization, target, route, through: clock.simulationAnchor, settle: true },
       runtime,
     );
+    if (rules?.stopped) return { stopped: rules.stopped } as const;
     if (due.status === "pending" || due.status === "refused")
       return { stopped: due.status } as const;
-    return { position: { document: live.document, clock, sequence, awards } } as const;
+    return {
+      position: {
+        document: live.document,
+        clock,
+        sequence,
+        awards,
+        ...(rules && { rules: rules.state }),
+      },
+    } as const;
   }
   // A warning records no play. Confirm the same choice once on the same
   // revision, with the receipt and hash the world just returned.
@@ -383,5 +412,13 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     }
     return undefined;
   }
-  return { ok: true, initial, act, menu, policy, behavior: behavior.policy } as const;
+  return {
+    ok: true,
+    initial,
+    act,
+    menu,
+    policy,
+    hasRules: pack.rules.length > 0,
+    behavior: behavior.policy,
+  } as const;
 }

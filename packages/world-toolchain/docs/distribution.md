@@ -50,7 +50,11 @@ players with the first eligible role and explores optional arrivals, invitations
 Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
 The world command applies [turn restrictions](../../domain/docs/game-turns.md), including passes, to the acts and pieces the game governs.
 Secret orders, wall deadlines, player-selected starts, sides and simultaneous instances
-stop with a named limitation. Both commands refuse post-commit pack rules (`UNSUPPORTED_RULES`).
+stop with a named limitation. Both commands run installed rules after each commit, including commands triggered by
+character perceptions. The check starts with pack defaults, tries the visitor menu and keeps
+rule histories distinct, so loops may exhaust the position limit. A pending command,
+unfinished transition or more than 4096 rule commands per act (one kernel firing page)
+leaves the check incomplete.
 
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
