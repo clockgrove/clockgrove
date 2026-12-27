@@ -1,7 +1,8 @@
-import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import type { WorldSection } from "../section.js";
+import type { SemanticPose } from "../spatial.js";
 import { validateOwnedPart } from "../state-checks.js";
 import {
   type Holder,
@@ -15,7 +16,7 @@ declare module "../section.js" {
   interface WorldSections {
     visitors: {
       state: "visitors";
-      thing: "recall" | "heldBy" | "burning";
+      thing: "carriage" | "heldBy" | "burning";
     };
   }
 }
@@ -27,20 +28,32 @@ declare module "../world.js" {
   interface WorldEntity {
     /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
     readonly heldBy?: Holder;
-    readonly recall?: {
-      readonly home: SpaceId;
-      readonly seen: readonly string[];
-      readonly carrier?: WorldPersonaId;
+    /** First placement and last visitor to carry this thing, including inside another. */
+    readonly carriage?: {
+      readonly spaceId: SpaceId;
+      readonly pose: SemanticPose;
+      readonly containerId?: ObjectId;
+      readonly last?: WorldPersonaId;
+      readonly witnesses?: readonly string[];
+      readonly gift?: true;
     };
     /** It was lit and not put out since. */
     readonly burning?: true;
   }
 }
 
-const recallSchema = z.strictObject({
-  home: z.string().min(1),
-  seen: z.array(z.string().min(1)),
-  carrier: z.string().min(1).optional(),
+const id = z.string().min(1);
+const carriage = z.strictObject({
+  spaceId: id,
+  containerId: id.optional(),
+  last: id.optional(),
+  witnesses: z.array(id).optional(),
+  gift: z.literal(true).optional(),
+  pose: z.strictObject({
+    frameId: id,
+    frameVersion: z.number().int().positive(),
+    coordinates: z.array(z.bigint()),
+  }),
 });
 
 export const visitorsSection: WorldSection<"visitors"> = {
@@ -55,8 +68,8 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
   },
   thing: {
-    recall: {
-      check: (thing) => validateOwnedPart(thing.recall, recallSchema.parse),
+    carriage: {
+      check: (thing) => validateOwnedPart(thing.carriage, carriage.parse),
       kept: () => true,
     },
     heldBy: {

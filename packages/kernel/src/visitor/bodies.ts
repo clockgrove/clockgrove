@@ -1,5 +1,6 @@
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
+  clearExposure,
   createWorldState,
   DomainValidationError,
   findEntity,
@@ -10,6 +11,7 @@ import {
   visitorKey,
   type WorldEntity,
   type WorldState,
+  withContents,
   withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
@@ -58,8 +60,10 @@ export const holderId = (holder: Holder): string =>
 export const byId = (left: { readonly objectId: string }, right: { readonly objectId: string }) =>
   left.objectId < right.objectId ? -1 : left.objectId > right.objectId ? 1 : 0;
 
-export const possessionOf = ({ objectId, heldBy }: WorldEntity): Possession[] =>
-  heldBy === undefined ? [] : [{ objectId, holder: heldBy }];
+export const possessionOf = ({ objectId, heldBy, carriage }: WorldEntity): Possession[] =>
+  heldBy === undefined
+    ? []
+    : [{ objectId, holder: heldBy, ...(carriage?.gift && { gift: true as const }) }];
 
 const known = new WeakMap<WorldState, WorldVisitors>();
 
@@ -98,12 +102,23 @@ function walk({ visitors: bodies = [], entities }: WorldState): WorldVisitors {
 /** What a visitor's rules know of the world: what burns, and what this visitor alone found and used. */
 // package-export
 export function sensesOf(
-  visitors: Pick<WorldVisitors, "body" | "burning">,
+  visitors: Pick<WorldVisitors, "body" | "burning"> & Partial<Pick<WorldVisitors, "heldBy">>,
   visitor: VisitorIdentity | undefined,
 ): VisitorSenses {
   const body = visitor && visitors.body(visitor);
   if (body?.steppedOut?.mode === "out") return emptyVisitorSenses;
+  // In the light a group looks alike, but its holder can still tell a known gift apart.
+  const held = body?.discoveries.length
+    ? new Set(
+        visitors
+          .heldBy?.([body.personaId])
+          .filter((p) => p.gift)
+          .map((p) => p.objectId),
+      )
+    : undefined;
+  const shown = held && body?.discoveries.filter((id) => held.has(id));
   return {
+    ...(shown?.length && { shown }),
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
       kind: "discovered",
@@ -164,7 +179,7 @@ export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
 }
 
 // Inventory travels with a persona, but only the body still with a garment can wear it.
-function withPlacedBody(state: WorldState, body: VisitorBody) {
+export function withPlacedBody(state: WorldState, body: VisitorBody) {
   function dressed(other: VisitorBody) {
     if (other.personaId !== body.personaId || !other.needs?.worn.length) return other;
     const worn = other.needs.worn.filter((id) => heldAtBody(state, other, id));
@@ -245,9 +260,11 @@ export function placeBody(
     ...(playerName && { playerName }),
     ...(needs && {
       needs: stays
-        ? needs
+        ? body?.spaceId === placeAfter(transition)
+          ? needs
+          : clearExposure(needs)
         : {
-            ...needs,
+            ...clearExposure(needs),
             integratedAt: state.simulationTime,
             worn: [],
           },
@@ -326,7 +343,7 @@ export function stepOutBody(
     { ...released, entities },
     {
       ...rest,
-      ...(rest.needs && { needs: { ...rest.needs, worn: [] } }),
+      ...(rest.needs && { needs: { ...clearExposure(rest.needs), worn: [] } }),
       spaceId: null,
       steppedOut: { ...steppedOut, returnTo: body.spaceId },
     },
@@ -410,6 +427,12 @@ export function recordHolder(
   state: WorldState,
   objectId: ObjectId,
   holder: Holder | null,
+  move?: {
+    fromContainer?: ObjectId;
+    put?: boolean;
+    gift?: boolean;
+    witnesses?: readonly string[] | undefined;
+  },
 ): WorldState {
   const facts = state.fastenings;
   if (facts?.bars?.some((b) => b.objectId === objectId || b.targetId === objectId))
@@ -437,6 +460,36 @@ export function recordHolder(
             }
           : body,
       ),
+    };
+  }
+  if (holder || move?.put) {
+    // A loose thing can go straight into a container. Its new parent is already in state.
+    const carried = withContents(state.entities, [objectId]);
+    state = {
+      ...state,
+      entities: state.entities.map((thing) => {
+        if (!carried.has(thing.objectId)) return thing;
+        const containerId =
+          thing.objectId === objectId ? move?.fromContainer : thing.containment?.containerId;
+        const { gift: _gift, ...home } = thing.carriage ?? {
+          spaceId: thing.spaceId,
+          pose: thing.pose,
+          ...(containerId && { containerId }),
+        };
+        return {
+          ...thing,
+          carriage:
+            holder?.kind === "persona"
+              ? {
+                  ...home,
+                  last: holder.personaId,
+                  ...(move?.witnesses &&
+                    thing.objectId === objectId && { witnesses: move.witnesses }),
+                  ...(move?.gift && thing.objectId === objectId && { gift: true as const }),
+                }
+              : home,
+        };
+      }),
     };
   }
   return withThing(state, objectId, ({ heldBy: _, ...thing }) =>

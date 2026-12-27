@@ -145,6 +145,7 @@ import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { afterSearch, nextPursuit, searchMove } from "./pursuit.js";
+import { nextRound, roundStep } from "./resident-rounds.js";
 import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -515,6 +516,33 @@ export function runWorld(
       );
       emit(event(result.type, at, result.payload));
       if (moves?.length) shelterChanged = true;
+    }
+    return true;
+  }
+  function fireRounds(at: SimTimeMs): boolean {
+    const map = input.search?.map;
+    for (let due = nextRound(current(), map, at); due; due = nextRound(current(), map, at)) {
+      const { moves, actions } = roundStep(
+        context,
+        { ...current(), simulationTime: at },
+        map,
+        due,
+        schedules,
+        mover,
+      );
+      if (context.eventCount() + moves.length + actions.length > payload.maxEvents) {
+        if (!context.eventCount()) invalid("payload.maxEvents");
+        return false;
+      }
+      for (const move of moves) emit(move);
+      for (const action of actions) {
+        const planned = event(action.type, at, action.payload);
+        emit({
+          ...planned,
+          attribution: { ...planned.attribution, effectiveActorId: due.actorId },
+        });
+      }
+      if (moves.length || actions.length > 1) shelterChanged = true;
     }
     return true;
   }
@@ -2278,6 +2306,9 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
+      const roundTime = nextRound(current(), input.search?.map, target)?.at;
+      if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
+        orderTime = roundTime;
       const searchTime = nextPursuit(current(), target)?.nextAt;
       if (searchTime != null && (orderTime === undefined || searchTime < orderTime))
         orderTime = searchTime;
@@ -2451,7 +2482,7 @@ export function runWorld(
           const fired =
             goingTime === deadlineTime
               ? firePromises(goingTime) && fireClaims(goingTime) && fireTrades(goingTime)
-              : fireOrders(goingTime) && fireSearches(goingTime);
+              : fireOrders(goingTime) && fireSearches(goingTime) && fireRounds(goingTime);
           if (current().claims !== held) {
             // A crop may have restarted: its growth, and what others chose of its food, changed.
             redecideImpossible(goingTime);
@@ -3025,6 +3056,8 @@ export function runWorld(
       declared.orders ||
       declared.promises ||
       declared.pursuits ||
+      declared.residentRounds ||
+      input.search?.map.residentRounds ||
       declared.trades ||
       declared.claims ||
       declared.visitors ||

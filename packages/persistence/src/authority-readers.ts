@@ -341,19 +341,25 @@ export class PostgreSqlGuestAdmission {
   async admitGuest(
     issuer: string,
     subject: string,
-    scope: { readonly tenantId: string; readonly worldId: string; readonly timelineId: string },
+    scope: {
+      readonly tenantId: string;
+      readonly worldId: string;
+      readonly timelineId: string;
+      readonly activityOnly?: boolean;
+    },
   ): Promise<
     { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
   > {
     try {
-      const row = await withClientTransaction(this.client, {}, () =>
-        one(
+      const row = await withClientTransaction(this.client, {}, async () => {
+        if (scope.activityOnly) await this.client.query("SET LOCAL app.guest_activity = 'on'");
+        return one(
           this.client,
           `SELECT admitted_principal_id, admitted_persona_id
           FROM clockgrove_management.admit_world_guest($1, $2, $3, $4, $5)`,
           [issuer, subject, scope.tenantId, scope.worldId, scope.timelineId],
-        ),
-      );
+        );
+      });
       if (row === undefined) throw new Error("malformed guest admission");
       return {
         principalId: decodeOpaqueId(row.admitted_principal_id, "PrincipalId"),

@@ -110,6 +110,19 @@ the transcript, with audio for apps presenting sound. A refusal or expired clip 
 
 [word-budget]: # (110)
 
+## Shared things
+
+A visible player's `people[].carrying` lists hidden finds they carry openly by name and public id.
+Hearing a voice in darkness reveals no inventory. Giving a find teaches its recipient the thing.
+
+From the entry after another player joins, send `play_act` with
+`{kind: "carry", act: "recall", thingId}` to return a thing another player holds or that a departed
+player carried last. Its contents go with it. It returns to its original room, inside its original
+container if that still lies there unheld with room. Joint loads and unknown finds cannot be called.
+The usual undo and time rules apply.
+
+[word-budget]: # (100)
+
 ## Acts given ahead
 
 `stand` takes one `instruction`, which [the world follows](../../../packages/kernel/docs/standing.md) while the
@@ -225,7 +238,10 @@ caller the world does not trust is refused 401 `untrusted-host`.
 [Guest tokens](../private-games/hosted.md) are secret and name distinct principals (`guest:<sha256>`) and
 personas (`persona-guest-…`), never identity-linked. Guests have visitor commands only, a `public_scene`
 ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits), one
-IP-budget unit a request, and 1,024 guests a world (`world-full`). Errors are
+IP-budget unit a request, and a default of 1,024 guests per town timeline (`world-full`).
+The [owner rule](../private-worlds.md) sets `guestLimit` (1–100,000) and `guestIdleDays` (default 14).
+After that many 24-hour days of world time without guest activity, the place opens.
+Returning needs room again. Identity, history and bans persist. Errors are
 `{ok: false, status, error, reason?}`. Answers come as text and `structuredContent`.
 
 [word-budget]: # (57)

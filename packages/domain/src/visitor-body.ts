@@ -118,6 +118,7 @@ const vitals = z.strictObject({
   healthRemainder: remainder,
   integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
   illness: id.optional(),
+  exposureMs: z.int().positive().optional(),
 });
 
 const playerNeedsSchema = vitals
@@ -133,6 +134,12 @@ const playerNeedsSchema = vitals
   .refine((n) => !n.diedBy || n.health === 0);
 
 export type PlayerNeeds = Readonly<z.infer<typeof playerNeedsSchema>>;
+
+export function clearExposure(needs: PlayerNeeds): PlayerNeeds {
+  if (needs.exposureMs === undefined) return needs;
+  const { exposureMs, ...rest } = needs;
+  return rest;
+}
 
 /** Only the time-dependent fields, in the order of the participating bodies. */
 export type PlayerVitals = Readonly<z.infer<typeof vitals>>;

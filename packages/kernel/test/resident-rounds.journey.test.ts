@@ -1,0 +1,247 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Play time drives witnessed resident exchanges under visitor load and reach rules, with exact event replay.
+import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
+import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
+import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
+
+async function walk(mass = 1, blocked = false, lit = true) {
+  const character = { conversationMode: "cognitive" } as const;
+  const object = { containment: { kind: "object", capacity: 1 } } as const;
+  const yard = { spaceId: "yard" as SpaceId };
+  const base = await spatialFixture([
+    mover("courier", [0n, 0n], character),
+    mover("keeper", [0n, 0n], character),
+    mover("pin", [0n, 0n], object),
+    mover("bell", [0n, 0n], { ...object, ...yard }),
+    mover("letter", [0n, 0n], object),
+    mover("lamp", [0n, 0n], { spaceId: "loft" as SpaceId, ...(lit && { burning: true as const }) }),
+    mover("witness", [0n, 0n], { ...character, ...yard }),
+  ]);
+  const name = (id: string) => ({ id, name: id, description: id });
+  const spaces = ["zone", "yard", "loft"].map((id) => ({
+    ...name(id),
+    ...(id === "loft" && { lights: ["zone"] }),
+    ...(id === "zone" && { dark: true }),
+    exits: [
+      {
+        name: "across",
+        to: id === "zone" ? "yard" : "zone",
+        ...(blocked && { way: { high: true as const } }),
+      },
+      { name: "other", to: id === "zone" ? "yard" : "zone" },
+    ],
+  }));
+  const map = {
+    entrySpaceId: "zone",
+    spaces,
+    entities: base.partition.state.entities.map((e) => name(e.objectId)),
+    spaceDefinitions: spaces.map(({ id }) => ({
+      id,
+      version: 1,
+      parent: null,
+      frame: { frameId: GROUND },
+    })),
+    carrying: true,
+    facts: [
+      { subject: "bell", fact: "mass", value: mass },
+      { subject: "bell", fact: "material", value: "clay" },
+    ],
+    mobility: {
+      acceptsGifts: ["keeper"],
+      archetypes: [{ id: "fixture.object", mobility: "world" }],
+      bindings: [
+        {
+          policyId: "open",
+          policyVersion: "1",
+          scopeType: "world",
+          scopeId: "world",
+          rules: {
+            pickup: "allow",
+            give: "allow",
+            drop: "allow",
+            crossSpace: "allow",
+            moveWithinSpace: "allow",
+          },
+        },
+      ],
+    },
+    residentRounds: [
+      {
+        actorId: "courier",
+        startSpaceId: "zone",
+        intervalMs: 1000,
+        steps: [
+          { kind: "take", objectId: "bell" },
+          { kind: "take", objectId: "pin" },
+          { kind: "go", exit: "across" },
+          { kind: "swap", objectId: "bell", leaveId: "pin" },
+          { kind: "go", exit: "across" },
+          { kind: "drop", objectId: "bell" },
+          { kind: "take", objectId: "letter" },
+          { kind: "give", objectId: "letter", recipientId: "keeper" },
+        ],
+      },
+    ],
+  } as const;
+  const input = movementInput(base, "world.advance", {
+    schemaVersion: 1,
+    targetTime: 8000n,
+    maxInputs: 1024,
+    maxEvents: 100,
+  });
+  const answer = executeWorldKernel({ ...input, search: { map } } as WorldKernelInput, {
+    mode: "test",
+  });
+  if (!answer.ok) throw new Error(JSON.stringify(answer.error));
+  const live = LiveWorld.from(base.partition.state);
+  const production = executeWorldKernel(
+    {
+      ...input,
+      search: { map },
+      partition: { ...input.partition, state: live.current },
+    } as WorldKernelInput,
+    { mode: "production", live },
+  );
+  if (!production.ok) throw new Error(JSON.stringify(production.error));
+  expect(production.result.events).toEqual(answer.result.events);
+  expect(live.state).toEqual(answer.result.state);
+  const replayed = LiveWorld.from(base.partition.state);
+  for (const event of production.result.events) replayed.replay(event);
+  expect(replayed.state).toEqual(answer.result.state);
+  return { before: base.partition.state, base, map, ...answer.result };
+}
+
+it("walks, swaps, drops and gives in play time with only local witnesses", async () => {
+  const { before, state, events, base, map } = await walk();
+  expect(events.find((event) => event.type === "resident.took")?.attribution.effectiveActorId).toBe(
+    "courier",
+  );
+  // Stop before the swap, then resume with another command from the committed cursor.
+  let current = base;
+  for (const targetTime of [3000n, 8000n]) {
+    const next = movementInput(
+      current,
+      "world.advance",
+      { schemaVersion: 1, targetTime, maxInputs: 1024, maxEvents: 100 },
+      "through-" + targetTime,
+    );
+    const result = executeWorldKernel({ ...next, search: { map } } as WorldKernelInput, {
+      mode: "test",
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const after = result.result.state;
+    if (targetTime === 3000n)
+      expect(after.residentRounds).toEqual([{ actorId: "courier", index: 3, nextAt: 4000n }]);
+    current = {
+      ...current,
+      partition: { ...current.partition, state: after, revision: after.revision },
+      simulationTime: after.simulationTime,
+    };
+  }
+  expect(current.partition.state.entities).toEqual(state.entities);
+  expect(current.partition.state.residentRounds).toEqual(state.residentRounds);
+  expect(
+    events
+      .filter((e) => e.type.startsWith("resident.") && e.type !== "resident.stepped")
+      .map((e) => [e.simulationTime, e.type, e.payload]),
+  ).toMatchObject([
+    [2000n, "resident.took", { objectId: "pin", spaceId: "zone" }],
+    [4000n, "resident.dropped", { objectId: "pin", spaceId: "yard" }],
+    [4000n, "resident.took", { objectId: "bell", spaceId: "yard" }],
+    [6000n, "resident.dropped", { objectId: "bell", spaceId: "zone" }],
+    [7000n, "resident.took", { objectId: "letter", spaceId: "zone" }],
+    [8000n, "resident.gave", { objectId: "letter", recipientId: "keeper" }],
+  ]);
+  const thing = (id: string) => state.entities.find((e) => e.objectId === id);
+  expect(thing("pin")?.spaceId).toBe("yard");
+  expect(thing("pin")?.heldBy).toBeUndefined();
+  expect(thing("bell")?.spaceId).toBe("zone");
+  expect(thing("bell")?.heldBy).toBeUndefined();
+  expect(thing("bell")?.damage?.step).toBe("cracked");
+  expect(thing("letter")?.heldBy).toEqual({ kind: "character", objectId: "keeper" });
+  expect(state.residentRounds).toEqual([{ actorId: "courier", index: 0, nextAt: null }]);
+  const replay = foldWorldPerceptions(
+    before,
+    events.map((kernelEvent, i) => ({ commandId: "walk", eventId: "event-" + i, kernelEvent })),
+    {
+      policyVersion: "eyes@1",
+      actors: ["keeper", "witness"],
+      modality: "sight",
+      modalities: {},
+      policy: {
+        version: 3,
+        modalities: [{ modality: "sight", range: 1000 }],
+        access: [],
+        attention: [],
+        occlusions: [],
+        subscribers: [],
+        viewers: [],
+      },
+    },
+  );
+  expect(replay.state).toEqual(state);
+  expect(
+    replay.perceptions.flatMap(({ draft }) =>
+      draft.payload.sourceEventType === "resident.took" && draft.payload.perceived
+        ? [[draft.actorId, draft.payload.perceived]]
+        : [],
+    ),
+  ).toMatchObject([
+    ["keeper", { actorId: "courier", targetId: "pin", spaceId: "zone" }],
+    ["witness", { actorId: "courier", targetId: "bell", spaceId: "yard" }],
+    ["keeper", { actorId: "courier", targetId: "letter", spaceId: "zone" }],
+  ]);
+  expect((await walk()).events).toEqual(events);
+});
+it("retains the offer when the replacement exceeds ordinary strength", async () => {
+  const { state } = await walk(25001);
+  expect(state.entities.find((e) => e.objectId === "pin")?.heldBy).toEqual({
+    kind: "character",
+    objectId: "courier",
+  });
+  expect(state.entities.find((e) => e.objectId === "bell")?.spaceId).toBe("yard");
+});
+
+it("waits at a blocked named exit even when a parallel way is open", async () => {
+  const { state } = await walk(1, true);
+  expect(state.entities.find((e) => e.objectId === "courier")?.spaceId).toBe("zone");
+  expect(state.residentRounds).toEqual([{ actorId: "courier", index: 2, nextAt: 9000n }]);
+});
+
+it("cannot take or find an unfamiliar way when the adjacent lamp goes out", async () => {
+  const { state } = await walk(1, false, false);
+  expect(state.entities.find((e) => e.objectId === "pin")?.heldBy).toBeUndefined();
+  expect(state.residentRounds).toEqual([{ actorId: "courier", index: 2, nextAt: 9000n }]);
+});
+
+it("retires a due cursor when its actor or installed round is gone", async () => {
+  const { map, base } = await walk();
+  const cursor = { actorId: "courier" as ObjectId, index: 1, nextAt: 2000n as SimTimeMs };
+  for (const missing of ["actor", "map"]) {
+    const fixture = missing === "actor" ? await spatialFixture() : base;
+    const state = { ...fixture.partition.state, residentRounds: [cursor] };
+    const input = movementInput(fixture, "world.advance", {
+      schemaVersion: 1,
+      targetTime: 3000n,
+      maxInputs: 1024,
+      maxEvents: 100,
+    });
+    const result = executeWorldKernel(
+      {
+        ...input,
+        partition: { ...fixture.partition, state },
+        search: missing === "actor" ? { map } : undefined,
+      } as WorldKernelInput,
+      { mode: "test" },
+    );
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    expect(result.result.state.simulationTime).toBe(3000n);
+    expect(result.result.state.residentRounds).toEqual([{ ...cursor, nextAt: null }]);
+    const replay = LiveWorld.from(state);
+    for (const event of result.result.events) replay.replay(event);
+    expect(replay.state).toEqual(result.result.state);
+  }
+});

@@ -44,8 +44,6 @@ export async function describeHandling(
   const what = thing?.name ?? "something";
   const targetId = thing?.id;
   switch (action.kind) {
-    case "recall":
-      return { text: `${who} calls ${what} back.`, targetId };
     case "pickup":
       return { text: `${who} takes ${what}.`, targetId };
     case "drop":

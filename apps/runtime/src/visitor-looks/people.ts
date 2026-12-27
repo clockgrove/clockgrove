@@ -1,7 +1,39 @@
-import { visitorBodySenses, visitorDark } from "@clockgrove/kernel";
+import { visitorBodySenses, visitorDark, visitorHandle, visitorItemById } from "@clockgrove/kernel";
 import { presentVisitors } from "@clockgrove/persistence";
 import { recognisesVisitorsAt } from "../scene-perceptions.js";
 import type { Look } from "./family.js";
+
+function withoutSight({ sight, view, state }: Look) {
+  return (
+    visitorDark(sight.policy, view.spaceId, state, sight.observer.senses) ||
+    !visitorBodySenses(sight.policy).includes("sight")
+  );
+}
+
+/** Only direct holdings of people this look already recognises by sight. */
+export function visiblePeople(look: Look, people: readonly string[]) {
+  const { sight, view, person, state } = look;
+  if (withoutSight(look)) return people.map(person);
+  const carried = new Map<string, { id: string; name: string }[]>();
+  for (const thing of state.entities) {
+    const holder = thing.heldBy;
+    if (
+      holder?.kind !== "persona" ||
+      thing.spaceId !== view.spaceId ||
+      thing.containment?.containerId
+    )
+      continue;
+    const item = visitorItemById(sight.policy, thing.objectId);
+    if (!item?.discoverBy) continue;
+    const items = carried.get(holder.personaId) ?? [];
+    items.push({ id: visitorHandle(sight.policy, item), name: item.name });
+    carried.set(holder.personaId, items);
+  }
+  return people.map((id) => ({
+    ...person(id),
+    ...(carried.has(id) && { carrying: carried.get(id) }),
+  }));
+}
 
 /**
  * The personas a look lists as the people here. Only a shared guest's look lists who is here: a
@@ -9,14 +41,13 @@ import type { Look } from "./family.js";
  * guest can recognise voices in darkness, but that does not let them count cards in other hands.
  */
 export async function peopleHere(
-  { client, authorization, visitor, state, resources, view, guest, sight }: Look,
+  look: Look,
   sightOnly = false,
 ): ReturnType<typeof presentVisitors> {
+  const { client, authorization, visitor, state, resources, view, guest, sight } = look;
   if (!guest) return [];
   const senses = visitorBodySenses(sight.policy);
-  const dark =
-    visitorDark(sight.policy, view.spaceId, state, sight.observer.senses) ||
-    !senses.includes("sight");
+  const dark = withoutSight(look);
   if (
     (dark && (sightOnly || !senses.includes("hearing"))) ||
     !recognisesVisitorsAt(

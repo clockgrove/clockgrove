@@ -30,8 +30,7 @@ import {
   moveWithDamage,
   neededUntilNow,
   type Possession,
-  recalledThing,
-  recallRecord,
+  recallWitnesses,
   settleSupports,
   spentDwells,
   VISITOR_BODY_KIND,
@@ -94,8 +93,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
-  readonly returnFrame?: string;
-  readonly recall?: ReturnType<typeof recallRecord>;
+  readonly recallWitnesses?: readonly string[];
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
@@ -106,6 +104,8 @@ export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
+  /** Only this recipient learns a hidden gift. Kept out of receipts. */
+  readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
   readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
@@ -116,22 +116,6 @@ export interface MobilityPayload extends RecordedActs {
   readonly kind: MobilityAction["kind"];
   readonly objectIds: readonly ObjectId[];
   readonly versions: ReturnType<typeof decideVisitorMobility>["versions"];
-}
-
-/** The hand and the evidence for a later recall change together on live and journal paths. */
-export function mobilityHolder(
-  state: WorldState,
-  objectId: ObjectId,
-  holder: Holder | null,
-  payload: unknown,
-) {
-  const { recall } = payload as MobilityPayload;
-  if (recall)
-    state = {
-      ...state,
-      entities: state.entities.map((e) => (e.objectId === objectId ? { ...e, recall } : e)),
-    };
-  return holderFacts(state, objectId, holder);
 }
 
 /** The frame of a space as the installed pack defines it; a missing or ambiguous one has none. */
@@ -156,6 +140,29 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
   return handsMap(installed);
 }
 
+/** A gift is felt by the one admitted recipient, even when someone else shares their persona. */
+export function giftDiscovery(
+  policy: VisitorMap,
+  { presentRecipient: to }: VisitorHoldings,
+  action: MobilityAction,
+) {
+  if (
+    action.kind !== "give" ||
+    action.recipient.kind !== "persona" ||
+    !to ||
+    to.recipientPersonaId !== action.recipient.personaId ||
+    !visitorItemById(policy, action.objectId)?.discoverBy
+  )
+    return {};
+  return {
+    learnedBy: {
+      personaId: to.recipientPersonaId,
+      principalId: to.recipientPrincipalId,
+      worldMembershipId: to.recipientWorldMembershipId,
+    },
+  };
+}
+
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
   {
@@ -163,8 +170,6 @@ export function movePossessions(
     state,
     senses,
     personaId,
-    principalId,
-    worldMembershipId,
     request,
     behavior,
     standingRoles,
@@ -199,7 +204,6 @@ export function movePossessions(
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
   const visitor = {
-    identity: { principalId, worldMembershipId, personaId },
     spaceId,
     personaId,
     senses,
@@ -240,6 +244,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...giftDiscovery(policy, holdings, resolved),
       ...(resolved.kind !== "crossSpace" &&
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),
@@ -428,20 +433,14 @@ export function moveThing(
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
+  const seenBy = recallWitnesses(act.policy, act.current, act, action);
   const gone = moved.payload.damage && settlingGone(act, moved.next);
-  const recall = recallRecord(act.policy, act.current, act, action);
   const movement = {
     ...moved,
     ...(gone && { next: gone.changed }),
     payload: {
       ...moved.payload,
-      ...(recall && { recall }),
-      ...(action.kind === "recall" && {
-        returnFrame: frameOf(
-          act.installed,
-          findEntity(act.state.entities, action.objectId)!.recall!.home,
-        ),
-      }),
+      ...(seenBy && { recallWitnesses: seenBy }),
       ...acts,
       ...(placed && hold),
     },
@@ -471,11 +470,6 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   const moved = new Set(event.objectIds);
   const entities = state.entities.map((entity) => {
     if (!moved.delete(entity.objectId)) return entity;
-    if (action.kind === "recall") {
-      const home = findEntity(state.entities, action.objectId)?.recall?.home;
-      if (!home || !event.returnFrame) throw new PartitionStateIntegrityError("malformed-document");
-      return recalledThing(state, entity, home, event.returnFrame);
-    }
     if (action.kind === "crossSpace") {
       const frame = state.spatialFrames.find((item) => item.frameId === action.frameId);
       if (!frame) throw new PartitionStateIntegrityError("malformed-document");

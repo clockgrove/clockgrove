@@ -64,6 +64,19 @@ function heldWords(
     : words;
 }
 
+/** A way may need a door opened or a particular thing in the walker's own hands. */
+export function meetsExitRequirement(
+  state: WorldState,
+  inventory: readonly string[],
+  burning: readonly string[],
+  requirement: NonNullable<CarryingMap["spaces"][number]["exits"][number]["requires"]>,
+) {
+  const { entityId, state: needed } = requirement;
+  return needed === "opened"
+    ? !!state.entities.find(({ objectId }) => objectId === entityId)?.useCondition?.opened
+    : inventory.includes(entityId) && (needed === "held" || burning.includes(entityId));
+}
+
 /** Resolve an authorized action against the latest anchor. Resuming emits no transition. */
 export function decideVisitorAction(
   policy: CarryingMap,

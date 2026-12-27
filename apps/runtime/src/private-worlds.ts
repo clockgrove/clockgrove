@@ -233,7 +233,7 @@ const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind"],
-  rule: ["worldsPerPerson", "guestIdleDays", "personIdleDays"],
+  rule: ["worldsPerPerson", "guestLimit", "guestIdleDays", "personIdleDays"],
 };
 
 function choice<T extends string>(value: unknown, choices: readonly T[], field: string): T {
@@ -383,6 +383,7 @@ export async function privateWorldAnswer(
   }
   await port.configure(context, scope.worldId, {
     worldsPerPerson: count(fields.worldsPerPerson, "worldsPerPerson"),
+    ...(fields.guestLimit !== undefined && { guestLimit: count(fields.guestLimit, "guestLimit") }),
     ...(fields.guestIdleDays !== undefined && {
       guestIdleDays: count(fields.guestIdleDays, "guestIdleDays"),
     }),

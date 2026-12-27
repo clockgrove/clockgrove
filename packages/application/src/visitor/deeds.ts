@@ -237,7 +237,6 @@ type LocalMove = Exclude<MobilityAction, { kind: "crossSpace" }>;
 
 /** What moving a thing is when it does no deed. A thing handed to someone is always given. */
 const PLAIN: Readonly<Record<LocalMove["kind"], RecordedAct["act"] | undefined>> = {
-  recall: undefined,
   pickup: "picked-up",
   removeFromContainer: "picked-up",
   drop: "put-down",
@@ -304,8 +303,6 @@ function deedOfMove(
       ? undefined
       : recorded(act, { kind: to === ownerId ? "returned" : "gave", ownerId: to, thingId });
   switch (action.kind) {
-    case "recall":
-      return undefined;
     case "pickup":
     case "removeFromContainer":
       return taken();

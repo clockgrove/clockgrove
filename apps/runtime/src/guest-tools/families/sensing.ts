@@ -1,6 +1,6 @@
 import type { GuestFamily, GuestLook } from "../family.js";
 import { placeActions } from "../place-actions.js";
-import { type Fields, list } from "../schema.js";
+import { type Fields, list, message } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -14,6 +14,7 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly description: unknown;
     };
+    readonly withoutHearing?: true;
     readonly heard?: readonly unknown[];
     readonly things: readonly {
       readonly id: unknown;
@@ -24,6 +25,7 @@ declare module "../family.js" {
       readonly id: unknown;
       readonly name: unknown;
       readonly kind: unknown;
+      readonly carrying?: readonly unknown[];
     }[];
     /** The place's speed in percent, and what anyone there is told, while its time isn't the world's. */
     readonly pace?: unknown;
@@ -36,6 +38,20 @@ declare module "../family.js" {
 const changesByLook = new WeakMap<GuestLook, unknown>();
 export const sensingGuestFamily: GuestFamily<"sensing"> = {
   id: "sensing",
+  commands: {
+    "visitor.sense": {
+      performed({ payload }, receipt) {
+        const action = message(payload?.action);
+        if (
+          (action?.kind === "light" || action?.kind === "extinguish") &&
+          typeof action.target === "string" &&
+          receipt.lightChanged === true
+        )
+          return { kind: action.kind, target: action.target };
+        return undefined;
+      },
+    },
+  },
   answered({ value }) {
     const found = list(value.found).map(({ id, name }) => ({ id, name }));
     return found.length ? { found } : undefined;
@@ -62,6 +78,10 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
       },
+      withoutHearing: {
+        order: 16,
+        value: (seen) => (seen.withoutHearing === true ? true : undefined),
+      },
       heard: {
         order: 15,
         value: ({ heard }) => (Array.isArray(heard) && heard.length ? heard : undefined),
@@ -80,7 +100,13 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
       },
       people: {
         order: 60,
-        value: (seen) => list(seen.people).map(({ id, name, kind }) => ({ id, name, kind })),
+        value: (seen) =>
+          list(seen.people).map(({ id, name, kind, carrying }) => ({
+            id,
+            name,
+            kind,
+            ...(Array.isArray(carrying) && { carrying }),
+          })),
       },
       watching: { order: 65, value: (seen) => (seen.watching === true ? true : undefined) },
     },

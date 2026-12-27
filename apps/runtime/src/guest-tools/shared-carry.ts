@@ -6,8 +6,13 @@ defineSharedTool({
   name: "shared_carry",
   commands: ["visitor.mobility"],
   keyed: true,
-  description: `Pick up a thing, drop one you hold, or give it to the person, character or animal \`toId\`, who may decline. Ids are those a look listed.${after}`,
-  properties: { token: text, act: kind("pickup", "drop", "give"), thingId: text, toId: text },
+  description: `Pick up a thing, drop one you hold, or give it to the person, character or animal \`toId\`, who may decline. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed.${after}`,
+  properties: {
+    token: text,
+    act: kind("pickup", "drop", "give", "recall"),
+    thingId: text,
+    toId: text,
+  },
   optional: ["toId"],
   async run(shared, { token, act, thingId, toId }) {
     const scope = await shared.scopeOf(token!);

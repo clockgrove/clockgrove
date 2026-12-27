@@ -128,17 +128,17 @@ export async function runWorldCommand(
       : undefined);
   const placementPolicy = visit === undefined && behavior !== undefined ? installed : undefined;
   const pursuers = installed && pursuersOf(installed).length > 0;
-  const hunts = placementPolicy && pursuers;
+  const timedMap = placementPolicy && (pursuers || placementPolicy.residentRounds?.length);
   // The world's own command settles a sealed round, whose orders are its players' acts.
   const settles =
     command.type === "world.game-deadline" &&
     installed?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed"));
   const spaces =
-    goes || hunts || leaves || settles
+    goes || timedMap || leaves || settles
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
-    goes || hunts || settles
+    goes || timedMap || settles
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =
@@ -436,7 +436,7 @@ export async function runWorldCommand(
             : undefined,
           placementPolicy,
           pickFor(locked),
-          hunts && spaces
+          timedMap && spaces
             ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
             : undefined,
           { spaces: leaves ? spaces : undefined, message: placeMessage },

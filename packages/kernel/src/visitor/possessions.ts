@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
-import type { Holder, VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
 import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
@@ -11,12 +11,12 @@ import { consentDenial } from "./owning.js";
 export interface Possession {
   readonly objectId: ObjectId;
   readonly holder: Holder;
+  readonly gift?: true;
 }
 
 /** The caller resolves the route, frame and recipient presence in this timeline. */
 // package-export
 export type MobilityAction =
-  | { readonly kind: "recall"; readonly objectId: ObjectId }
   | { readonly kind: "pickup"; readonly objectId: ObjectId }
   | { readonly kind: "drop"; readonly objectId: ObjectId }
   | {
@@ -45,7 +45,7 @@ export type MobilityAction =
       readonly exit?: string;
     };
 
-type Rule = Exclude<MobilityAction["kind"], "recall"> | "moveWithinSpace";
+type Rule = MobilityAction["kind"] | "moveWithinSpace";
 interface Binding {
   readonly policyId: string;
   readonly policyVersion: string;
@@ -102,7 +102,8 @@ export type InstalledMap = CarryingMap & {
 };
 
 export interface Visitor {
-  readonly identity?: VisitorIdentity;
+  /** An independent character has no player permissions. */
+  readonly resident?: boolean;
   readonly senses?: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
@@ -187,8 +188,10 @@ export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility"
 
 export function resolve(
   policy: InstalledMap,
-  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked">,
+  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked" | "resident">,
   action:
+    | { readonly kind: "recall"; readonly from: SpaceId; readonly home: SpaceId }
+    | { readonly kind: "moveWithinSpace" }
     | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
     | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
   objects: readonly WorldEntity[],
@@ -217,12 +220,9 @@ export function resolve(
     for (const visited of path) rooms.add(visited);
     return true;
   }
-  const root =
-    action.kind === "recall" ? objects.find((o) => o.objectId === action.objectId) : undefined;
   const known =
-    (!root ||
-      (includeAncestry(root.spaceId) && !!root.recall && includeAncestry(root.recall.home))) &&
     includeAncestry(visitor.spaceId) &&
+    (action.kind !== "recall" || (includeAncestry(action.from) && includeAncestry(action.home))) &&
     (action.kind !== "crossSpace" || includeAncestry(action.spaceId));
   const matching = (type: Binding["scopeType"], ids: readonly string[]) =>
     [...new Set(ids)]
@@ -236,7 +236,7 @@ export function resolve(
       [...rooms].map((room) => room.id),
     ),
     ...matching("role", visitor.roles),
-    ...matching("persona", [visitor.asked?.by ?? visitor.personaId]),
+    ...matching("persona", visitor.resident ? [] : [visitor.asked?.by ?? visitor.personaId]),
     ...matching("archetype", objects.map(archetype)),
     ...matching(
       "object",
@@ -251,8 +251,9 @@ export function resolve(
   }));
   if (!known) return { versions, denial: "The room hierarchy is unavailable." };
   const rules: Rule[] = action.kind === "recall" ? ["give", "drop"] : [action.kind];
-  if (root && root.spaceId !== root.recall?.home) rules.push("crossSpace");
-  if (action.kind !== "crossSpace") rules.push("moveWithinSpace");
+  if (action.kind === "recall" && action.from !== action.home) rules.push("crossSpace");
+  if (action.kind !== "crossSpace" && action.kind !== "moveWithinSpace")
+    rules.push("moveWithinSpace");
   for (const binding of chain) {
     const denied = rules.find((rule) =>
       binding.scopeType === "world"

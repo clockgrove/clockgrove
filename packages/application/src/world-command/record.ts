@@ -310,6 +310,10 @@ export function appendControl(
       simulationTime: simulationTime.toString(),
       complete: locked.continuation === undefined,
       eventCount,
+      // The sender may sound a changed light. Its private sense event stays off the wire.
+      ...(sensory?.events.some(
+        ({ payload }) => "kind" in payload && payload.kind === "light-changed",
+      ) && { lightChanged: true }),
       ...(sensory?.found.length ? { found: sensory.found } : {}),
       ...(sensory?.changes.length ? { soundChanges: sensory.changes } : {}),
       ...(visitorSpaceId === undefined ? {} : { visitorSpaceId }),

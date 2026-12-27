@@ -38,7 +38,6 @@ import {
   visitorInventory,
 } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
-import { canRecall } from "./recall.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -77,20 +76,6 @@ function begin(
   const { spaceId, personaId, senses } = visitor;
   const shared = visitor.shared ?? sharedBy(state, doerOf(visitor));
   const observer = visitor.asked?.by ?? personaId;
-  if (
-    action.kind === "recall" &&
-    (!visitor.identity ||
-      visitor.asked ||
-      visitor.identity.personaId !== personaId ||
-      !canRecall(policy, state, { ...visitor.identity, spaceId }, action.objectId))
-  )
-    return {
-      ok: false,
-      code: "not-held",
-      reason: "You cannot call that back here.",
-      versions: [],
-      objectIds: [],
-    } as const;
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
@@ -143,9 +128,8 @@ function begin(
   }
   const mobility = policy.mobility;
   const container = "containerId" in action ? entities.get(action.containerId) : undefined;
-  const source = action.kind === "recall" ? entities.get(action.objectId)?.spaceId : spaceId;
   const local = (entity: WorldEntity) =>
-    entity.spaceId === source &&
+    entity.spaceId === spaceId &&
     (!entity.lifecycle || entity.lifecycle.status === "active") &&
     visitorItemById(policy, entity.objectId) !== undefined;
   /** Everything in `ids` moving at once, against the bindings and ceilings on each of it. */
@@ -185,11 +169,7 @@ function begin(
     for (const entity of objects) {
       const ceiling = ceilingOf(policy, entity.archetypeId);
       if (ceiling === "anchored") return ["anchored", "That object is fixed in place."];
-      if (
-        (action.kind === "crossSpace" ||
-          (action.kind === "recall" && source !== entities.get(action.objectId)?.recall?.home)) &&
-        ceiling === "space"
-      )
+      if (action.kind === "crossSpace" && ceiling === "space")
         return ["space-only", "That object must stay in this room."];
     }
     return undefined;
@@ -220,7 +200,6 @@ function begin(
   function harmed(): readonly [ids: readonly ObjectId[], to?: Holder | string] {
     const mine = (id: ObjectId) => carriedBy(id) === personaId;
     switch (action.kind) {
-      case "recall":
       case "pickup":
       case "removeFromContainer":
         return [[...moving].filter((id) => !mine(id))];

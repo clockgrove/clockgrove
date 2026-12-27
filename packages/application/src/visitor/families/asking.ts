@@ -26,6 +26,7 @@ import type { VisitorFamily } from "../family.js";
 import {
   afterSupportChange,
   frameOf,
+  giftDiscovery,
   giftPasses,
   installedMap,
   type MobilityPayload,
@@ -409,6 +410,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const payload: MobilityPayload = {
       ...(done.kind !== "crossSpace" &&
         actsOfMove({ ...act, after: next }, held, done, characterId)),
+      ...giftDiscovery(act.policy, held.holdings, action),
       ...(passes.length > 0 && { passes }),
       ...evidence,
       ...(action.kind !== "crossSpace" &&

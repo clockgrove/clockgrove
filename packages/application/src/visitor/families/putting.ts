@@ -2,11 +2,11 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
-
+import { holderFacts } from "../bodies.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { actorHolding, mobilityHolder, moveThing, replayMobility } from "../mobility.js";
+import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
 import { type Named, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -103,11 +103,16 @@ export const puttingFamily: VisitorFamily<"putting"> = {
       const action = decodePutting(actionOf(payload));
       return (
         action &&
-        mobilityHolder(
+        holderFacts(
           state,
           action.objectId,
           action.kind === "placeInContainer" ? null : actorHolding(payload),
-          payload,
+          action.kind === "placeInContainer"
+            ? { put: true }
+            : {
+                fromContainer: action.containerId,
+                witnesses: (payload as MobilityPayload).recallWitnesses,
+              },
         )
       );
     },

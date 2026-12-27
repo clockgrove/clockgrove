@@ -58,7 +58,7 @@ joint lifts and fastenings. In shared games with handling or seat dependencies i
 leaving and rejoining. At entry a player can try to call back an item they saw picked up
 or carried. The command checks that a fellow player holds it or left it behind
 on departure. The menu alone does not reveal a distant drop or gift.
-The recall offer returns it with its contents to the room of first pickup.
+The recall offer returns it with its contents to its first placement, using the floor if its original container is unavailable.
 Its default play time matches a drop. Ordinary reachable objects keep their command names in darkness.
 Irreversible acts include their matching confirmation. The check stops short of a proof
 if the visitor menu is unavailable or a required operand cannot be settled. A quantity
