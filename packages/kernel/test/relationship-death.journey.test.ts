@@ -159,7 +159,10 @@ it("canonical death revises an observer's existing tie once and freezes the dead
         { ...dead, gestation: null, death: dead.death!, archetypeId },
         ...Array.from({ length: LIFECYCLE_MAX_LINEAGE - 1 }, (_, index) => ({
           ...dead,
-          objectId: decodeOpaqueId(`later-dead:${index.toString().padStart(4, "0")}`, "ObjectId"),
+          objectId: decodeOpaqueId(
+            `later-dead:${index.toString().padStart(String(LIFECYCLE_MAX_LINEAGE).length, "0")}`,
+            "ObjectId",
+          ),
           gestation: null,
           death: { ...dead.death!, diedAt: 10001n as SimTimeMs },
           archetypeId,

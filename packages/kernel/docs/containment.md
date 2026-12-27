@@ -112,7 +112,7 @@ All are `precondition-failed`, version 1.
 | Check | Paths and conditions |
 | --- | --- |
 | `world.entity-limit@1` | `state.entities` (a full world) |
-| `world.actor-limit@1` | `state.entities` (a 129th Needs actor, pending births counted) |
+| `world.actor-limit@1` | `state.entities` (a 12,801st Needs actor, pending births counted) |
 | `containment.fixture-and-references@1` | `continuation` (unsupported); `payload.object.objectId` (duplicate); `payload.object.archetypeId` (unpinned); `payload.object.spatial.locationId`; `payload.object.spatial.pose` (invalid binding); `payload.object.containment.containerId` (absent, inactive, non-container or full parent); `payload.object.spatial.spaceId` (parent-space mismatch); `payload.<reference-field>` (unknown, dead or retired participant) |
 | `containment.operation@1` | `payload.objectId` (retiring a Needs actor or non-empty object, missing Containment, put of a contained object); `payload.containerId` / `payload.fromContainerId` (wrong source); `payload.containerId` / `payload.toContainerId` (incompatible destination, capacity, self or cycle) |
 | `resource.closed-world@1` | `payload.quantity` for every offer; `payload.object.resource.quantity` for positive creation |
@@ -128,8 +128,8 @@ These run after every command, `world.advance` included. Failures are `invariant
 | Invariant | Path |
 | --- | --- |
 | `containment.structure@1` | `state.entities[i].spaceId` (missing or mismatched space); `.containment.capacity` (invalid or exceeded); `.containment.containerId` (unknown, inactive or non-container parent, or cycle) |
-| `object.immutable-scope@1` | `state.tenantId`, `.worldId`, `.timelineId`, `.partitionId` (changed scope); `state.entities` (removed identity; a dead actor may leave only into `lifecycle.lineage`, or out of state while that lineage is at its 1,024 bound); `state.entities[i].<scope-field>` (per-object scope) |
-| `world.actor-bound@1` | `state.entities` (over 128 Needs actors) |
+| `object.immutable-scope@1` | `state.tenantId`, `.worldId`, `.timelineId`, `.partitionId` (changed scope); `state.entities` (removed identity; a dead actor may leave only into `lifecycle.lineage`, or out of state while that lineage is at its 102,400 bound); `state.entities[i].<scope-field>` (per-object scope) |
+| `world.actor-bound@1` | `state.entities` (over 12,800 Needs actors) |
 | `object.lifecycle@1` | `state.entities[i]` (terminal object changed); `.lifecycle.status` (terminal container with active contents); `.resource.quantity` (retirement without disposition) |
 | `resource.closed-world@1` | `events[i].type` for offered, appeared or positive-inventory created events |
 | `resource.quantity-conservation@1` | `state.entities[i].resource.quantity` (invalid kind or quantity); `state.resources.food`, `state.resources.water` (unrecorded total change) |

@@ -5,7 +5,7 @@
 integer basis points per decision interval, 0 to 10000. `urgentHunger`, `urgentThirst` and
 `criticalHealth` are integer basis points, 1 to 10000.
 
-`WorldState.wellbeing` holds one entry per needs actor, in object-id order, at most 128:
+`WorldState.wellbeing` holds one entry per needs actor, in object-id order, at most 12,800:
 `{objectId, thirst, thirstRemainder, health, healthRemainder, comfort, integratedAt}`. It is present
 exactly when the policy has wellbeing.
 

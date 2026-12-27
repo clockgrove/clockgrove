@@ -8,7 +8,7 @@ Durations are bigints. An actor follows a `LifecycleKind`:
 | `stages` | 2 to 16 `{name, startsAtAgeMs}`; first start `0n`, strictly increasing, unique names |
 | `lifespanMs` | above the last stage start, at most 2^53 |
 | `deathHealth` | integer 0 to 10000, below `wellbeing.criticalHealth` |
-| `reproduction` | `fertileStages`, `conceptionIntervalMs`, `conceptionChance` (basis points), `coParent` (`"required"` or `"none"`), `gestationMs`, `gestationMilestones` (strictly between 0 and `gestationMs`), `cooldownMs`, `maxPopulation` (1 to 128) |
+| `reproduction` | `fertileStages`, `conceptionIntervalMs`, `conceptionChance` (basis points), `coParent` (`"required"` or `"none"`), `gestationMs`, `gestationMilestones` (strictly between 0 and `gestationMs`), `cooldownMs`, `maxPopulation` (1 to 12,800) |
 | `seasonal` (optional) | `schemaVersion` 1, `yearLengthMs`, `seasons` starting at `0n`, `conceptionSeasons` |
 | `successorRule` | `null` or a name |
 
@@ -22,14 +22,12 @@ keeps an entry frozen at stage 0: it never ages, dies by lifecycle, gestates or 
 
 ## State
 
-`WorldState.lifecycle` is present exactly when the policy has lifecycle. It is `{households,
-entries}`, one entry per needs actor sorted by object id: `{objectId, householdId, parentIds,
-generation, bornAt, stageIndex, conceptions, lastBirthAt, gestation, death}`.
-`decodeWorldScenario` sorts entries and households.
+`WorldState.lifecycle` exists exactly when policy enables lifecycle. Scenarios admit 12,800
+sorted households and 12,800 entries, one per needs actor in object ID order. Places take
+back refused residents even when full and retain distinct household IDs after departures.
 
-The optional `lineage` holds the dead that left the counted state: 1 to `LIFECYCLE_MAX_LINEAGE`
-(1,024) entries sorted by object id, each with its `archetypeId` and `death` and no `gestation`.
-Only births create it, so the scenario decoder does not accept it.
+Births alone create optional `lineage` (1 to 102,400 dead entries in object ID order,
+each with `archetypeId` and `death`, without `gestation`). Scenarios cannot supply it.
 
 [word-budget]: # (80)
 

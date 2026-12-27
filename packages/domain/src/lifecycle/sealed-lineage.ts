@@ -1,5 +1,5 @@
 // Lineages that already passed `validateLifecycleState` and are deep-frozen (#358). A full lineage
-// holds 1,024 dead; validating and copying it on every reduced event would cost a long-lived world
+// holds eight populations of dead; validating and copying it on every reduced event would cost a long-lived world
 // for the rest of its life. `createWorldState` seals the lineage of each state it returns, and the
 // next state that shares that frozen array skips both. Not exported from the package: only a frozen
 // copy made by `createWorldState` is ever sealed.

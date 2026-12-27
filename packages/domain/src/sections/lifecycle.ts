@@ -126,11 +126,13 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
       };
     }
     case "lifecycle.born": {
-      // A birth that finds the record or the entity budget full first moves the dead out (#358).
+      // Preserve #358's cleanup cadence on replay. This is a trigger for moving unpinned
+      // dead, independent of the number of living residents admitted (#1965).
+      const compactAt = 128;
       const room =
         state.lifecycle !== undefined &&
-        (state.lifecycle.entries.length >= LIFECYCLE_MAX_ENTRIES ||
-          state.entities.length + elsewhere.things >= LIFECYCLE_MAX_ENTRIES)
+        (state.lifecycle.entries.length >= compactAt ||
+          state.entities.length + elsewhere.things >= compactAt)
           ? moveDeadToLineage(state, elsewhere)
           : state;
       const { lifecycle, entry } = requireLifecycleEntry(room, event.payload.gestatingParentId);
@@ -148,7 +150,7 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
         throw new DomainValidationError("event.childId", "does not match the gestation due now");
       if (findEntity(room.entities, childId) !== undefined || elsewhere.holds(childId))
         throw new DomainValidationError("event.childId", "the child id already names an entity");
-      if (lifecycle.entries.length >= livesKept(room))
+      if (room.place === undefined && lifecycle.entries.length >= livesKept(room))
         throw new DomainValidationError("event.childId", "the lifecycle record is full");
       if (room.wellbeing === undefined)
         throw new DomainValidationError("state.wellbeing", "the state has no wellbeing record");
@@ -433,87 +435,95 @@ function lifecycleState(input: unknown, path: string): LifecycleState {
   const byText = (left: string, right: string): number =>
     left === right ? 0 : left < right ? -1 : 1;
   const decoded = {
-    households: list(raw.households, `${path}.households`, text),
-    entries: list(raw.entries, `${path}.entries`, (value, at) => {
-      const entry = object(
-        value,
-        [
-          "objectId",
-          "householdId",
-          "parentIds",
-          "generation",
-          "bornAt",
-          "stageIndex",
-          "conceptions",
-          "lastBirthAt",
-          "gestation",
-          "death",
-        ],
-        at,
-      );
-      const gestation =
-        entry.gestation === null
-          ? null
-          : (() => {
-              const record = object(
-                entry.gestation,
-                ["conceivedAt", "dueAt", "coParentId", "childId", "milestoneIndex"],
-                `${at}.gestation`,
-              );
-              return {
-                conceivedAt: decimal(
-                  record.conceivedAt,
-                  `${at}.gestation.conceivedAt`,
-                ) as SimTimeMs,
-                dueAt: decimal(record.dueAt, `${at}.gestation.dueAt`) as SimTimeMs,
-                coParentId:
-                  record.coParentId === null
-                    ? null
-                    : decodeOpaqueId(record.coParentId, "ObjectId", `${at}.gestation.coParentId`),
-                childId: decodeOpaqueId(record.childId, "ObjectId", `${at}.gestation.childId`),
-                milestoneIndex: integer(record.milestoneIndex, `${at}.gestation.milestoneIndex`),
-              };
-            })();
-      const death =
-        entry.death === null
-          ? null
-          : (() => {
-              const record = object(entry.death, ["diedAt", "cause"], `${at}.death`, [
-                "authoredSuccessorRule",
-              ]);
-              if (record.cause !== "lifespan" && record.cause !== "health")
-                fail(`${at}.death.cause`, "expected lifespan or health");
-              return {
-                diedAt: decimal(record.diedAt, `${at}.death.diedAt`) as SimTimeMs,
-                cause: record.cause as "lifespan" | "health",
-                ...(record.authoredSuccessorRule !== undefined
-                  ? {
-                      authoredSuccessorRule:
-                        record.authoredSuccessorRule === null
-                          ? null
-                          : text(record.authoredSuccessorRule, `${at}.death.authoredSuccessorRule`),
-                    }
-                  : {}),
-              };
-            })();
-      return {
-        objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
-        householdId: text(entry.householdId, `${at}.householdId`),
-        parentIds: list(entry.parentIds, `${at}.parentIds`, (id, idAt) =>
-          decodeOpaqueId(id, "ObjectId", idAt),
-        ),
-        generation: integer(entry.generation, `${at}.generation`),
-        bornAt: decimal(entry.bornAt, `${at}.bornAt`),
-        stageIndex: integer(entry.stageIndex, `${at}.stageIndex`),
-        conceptions: integer(entry.conceptions, `${at}.conceptions`),
-        lastBirthAt:
-          entry.lastBirthAt === null
+    households: list(raw.households, `${path}.households`, text, LIFECYCLE_MAX_ENTRIES),
+    entries: list(
+      raw.entries,
+      `${path}.entries`,
+      (value, at) => {
+        const entry = object(
+          value,
+          [
+            "objectId",
+            "householdId",
+            "parentIds",
+            "generation",
+            "bornAt",
+            "stageIndex",
+            "conceptions",
+            "lastBirthAt",
+            "gestation",
+            "death",
+          ],
+          at,
+        );
+        const gestation =
+          entry.gestation === null
             ? null
-            : (decimal(entry.lastBirthAt, `${at}.lastBirthAt`) as SimTimeMs),
-        gestation,
-        death,
-      };
-    }),
+            : (() => {
+                const record = object(
+                  entry.gestation,
+                  ["conceivedAt", "dueAt", "coParentId", "childId", "milestoneIndex"],
+                  `${at}.gestation`,
+                );
+                return {
+                  conceivedAt: decimal(
+                    record.conceivedAt,
+                    `${at}.gestation.conceivedAt`,
+                  ) as SimTimeMs,
+                  dueAt: decimal(record.dueAt, `${at}.gestation.dueAt`) as SimTimeMs,
+                  coParentId:
+                    record.coParentId === null
+                      ? null
+                      : decodeOpaqueId(record.coParentId, "ObjectId", `${at}.gestation.coParentId`),
+                  childId: decodeOpaqueId(record.childId, "ObjectId", `${at}.gestation.childId`),
+                  milestoneIndex: integer(record.milestoneIndex, `${at}.gestation.milestoneIndex`),
+                };
+              })();
+        const death =
+          entry.death === null
+            ? null
+            : (() => {
+                const record = object(entry.death, ["diedAt", "cause"], `${at}.death`, [
+                  "authoredSuccessorRule",
+                ]);
+                if (record.cause !== "lifespan" && record.cause !== "health")
+                  fail(`${at}.death.cause`, "expected lifespan or health");
+                return {
+                  diedAt: decimal(record.diedAt, `${at}.death.diedAt`) as SimTimeMs,
+                  cause: record.cause as "lifespan" | "health",
+                  ...(record.authoredSuccessorRule !== undefined
+                    ? {
+                        authoredSuccessorRule:
+                          record.authoredSuccessorRule === null
+                            ? null
+                            : text(
+                                record.authoredSuccessorRule,
+                                `${at}.death.authoredSuccessorRule`,
+                              ),
+                      }
+                    : {}),
+                };
+              })();
+        return {
+          objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
+          householdId: text(entry.householdId, `${at}.householdId`),
+          parentIds: list(entry.parentIds, `${at}.parentIds`, (id, idAt) =>
+            decodeOpaqueId(id, "ObjectId", idAt),
+          ),
+          generation: integer(entry.generation, `${at}.generation`),
+          bornAt: decimal(entry.bornAt, `${at}.bornAt`),
+          stageIndex: integer(entry.stageIndex, `${at}.stageIndex`),
+          conceptions: integer(entry.conceptions, `${at}.conceptions`),
+          lastBirthAt:
+            entry.lastBirthAt === null
+              ? null
+              : (decimal(entry.lastBirthAt, `${at}.lastBirthAt`) as SimTimeMs),
+          gestation,
+          death,
+        };
+      },
+      LIFECYCLE_MAX_ENTRIES,
+    ),
   };
   // Input order is not meaningful: the record is canonicalized by id (duplicates stay and are refused).
   return {

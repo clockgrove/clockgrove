@@ -16,7 +16,7 @@ pinned archetype ids `id@version` that follow it. A kind (`LifecycleKind`) holds
 | `stages` | 2 to 16 named stages; `startsAtAgeMs` starts at `0n` and strictly increases |
 | `lifespanMs` | above the last stage start, at most 2^53 |
 | `deathHealth` | 0 to 10000, below `wellbeing.criticalHealth` |
-| `reproduction` | `fertileStages`, `conceptionIntervalMs`, `conceptionChance` (basis points), `coParent` (`required` or `none`), `gestationMs`, `gestationMilestones` (strictly between 0 and `gestationMs`), `cooldownMs`, `maxPopulation` (1 to 128) |
+| `reproduction` | `fertileStages`, `conceptionIntervalMs`, `conceptionChance` (basis points), `coParent` (`required` or `none`), `gestationMs`, `gestationMilestones` (strictly between 0 and `gestationMs`), `cooldownMs`, `maxPopulation` (1 to 12,800) |
 | `seasonal` | optional: `yearLengthMs`, `seasons`, `conceptionSeasons` |
 | `successorRule` | `null` or a name |
 
@@ -56,9 +56,8 @@ living actor, in object-id order. The first exclusion that applies wins: `not-fe
 - A required co-parent is the first other living actor, by object id, of the same household and
   archetype, fertile under its kind, not a parent, child or sibling of the actor.
 - `maxPopulation` counts the living and gestating of the actor's kind.
-- A global bound of 128 counts every entity, objects made in play included, less the dead
-  `removableLifecycleDead` lists, plus this time's births and pending gestations. It is unchanged
-  by the larger world bound (#1928), so existing worlds conceive and draw as before. Cumulative
+- A global bound of 12,800 counts every entity, objects made in play included, less the dead
+  `removableLifecycleDead` lists, plus this time's births and pending gestations. Every slot may hold a resident (#1965). Cumulative
   lives never stop reproduction.
 - An excluded candidate draws nothing. Others draw one value from the `lifecycle` stream and
   conceive when `BigInt.asUintN(32, rawValue) % 10000n < BigInt(conceptionChance)`.
@@ -77,8 +76,8 @@ the input.
   (`movement.interrupted` right before `lifecycle.died`) and removes the actor from later systems.
 - Each birth upserts the child's `world.decision` item, due at `bornAt + decisionIntervalMs`.
 - The dead stay in `state.entities` with their lifecycle entries until a birth finds the lifecycle
-  record or the entities at 128 (objects included). That `lifecycle.born` first moves
-  every dead actor nothing else names to `state.lifecycle.lineage` (at most 1,024; earliest
+  record or the entities at 128 or more (the cleanup threshold, objects included). That `lifecycle.born` first moves
+  every dead actor nothing else names to `state.lifecycle.lineage` (at most 102,400; earliest
   unnamed dead leave first; the journal keeps their events). Why's attribution and family links
   read the lineage.
 - `object.immutable-scope@1` and `movement.scope@5` let an entity leave state only this way.
@@ -130,7 +129,7 @@ Frozen, returned, never thrown.
 
 | Code | Path | Check |
 | --- | --- | --- |
-| `invalid-input` | `pack.pack.policy.lifecycle` or below (wrong shape, a `schemaVersion` other than 2, no `wellbeing`, number where a bigint is required, stage count outside 2 to 16, first stage not `0n`, stages not increasing or duplicated, bad `lifespanMs`, `deathHealth` out of range or not below `criticalHealth`, `conceptionChance` outside 0 to 10000, `maxPopulation` outside 1 to 128, empty or unknown `fertileStages`, milestones at `0n` or `gestationMs`, bad `coParent`, seasonal hook or `successorRule`) | - |
+| `invalid-input` | `pack.pack.policy.lifecycle` or below (wrong shape, a `schemaVersion` other than 2, no `wellbeing`, number where a bigint is required, stage count outside 2 to 16, first stage not `0n`, stages not increasing or duplicated, bad `lifespanMs`, `deathHealth` out of range or not below `criticalHealth`, `conceptionChance` outside 0 to 10000, `maxPopulation` outside 1 to 12,800, empty or unknown `fertileStages`, milestones at `0n` or `gestationMs`, bad `coParent`, seasonal hook or `successorRule`) | - |
 | `invalid-input` | `partition.state.lifecycle` or below (wrong shape, entries out of order or duplicated) | - |
 | `invalid-input` | `randomState.lifecycle` (policy without the stream) | - |
 | `invalid-input` | `continuation` (lifecycle stream position differs) | - |
@@ -143,7 +142,7 @@ Frozen, returned, never thrown.
 
 The `lifecycle` section of the [evidence reports](evidence.md#evidence-report-files) holds
 summaries and hashes of the `lifecycle-30-day` and `lifecycle-one-year` long runs.
-`test/lifecycle-generations.test.ts` runs one line of descent past 128 cumulative births and resolves
+`test/lifecycle-generations.test.ts` covers 128 and 12,800 lives and resolves
 the latest child's ancestry through the lineage. Trait inheritance and genetics are not simulated.
 
 [word-budget]: # (343)

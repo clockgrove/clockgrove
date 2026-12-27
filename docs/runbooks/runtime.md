@@ -1574,14 +1574,14 @@ A world reproduces as long as it runs. Limits are pack behavior-policy settings,
 all fail-closed:
 
 - `policy.lifecycle.reproduction.maxPopulation` (per kind, `schemaVersion: 2`; declared by the pack,
-  1 to 128) limits living and gestating actors of a kind; a conception past it is excluded
+  1 to 12,800) limits living and gestating actors of a kind; a conception past it is excluded
   `population-cap`.
-- The entity budget (fixed engine bound, 128) covers the living, other objects and the dead still
+- The entity budget (fixed engine bound, 12,800) covers the living, other objects and the dead still
   named; a conception needing more is excluded `population-cap`.
-- Lifecycle lineage (fixed engine bound, 1,024 dead) keeps the dead for Why and family links; past
+- Lifecycle lineage (fixed engine bound, 102,400 dead) keeps the dead for Why and family links; past
   it the earliest dead no living actor names leave the state; the journal keeps their events.
 
-A birth that finds the record or entity budget full first moves the dead from `state.entities`,
+A birth that finds 128 or more records or entities first moves the dead from `state.entities`,
 wellbeing and counted lifecycle entries into `state.lifecycle.lineage`
 ([kernel lifecycle](../../packages/kernel/docs/lifecycle.md)), through the journaled `lifecycle.born`
 event.

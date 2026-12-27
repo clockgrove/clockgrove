@@ -32,7 +32,7 @@ export interface ReproductionPolicy {
   readonly gestationMs: bigint;
   readonly gestationMilestones: readonly GestationMilestone[];
   readonly cooldownMs: bigint;
-  /** 1..128 living actors. */
+  /** 1..12,800 living actors. */
   readonly maxPopulation: number;
 }
 
@@ -179,23 +179,31 @@ export type LifecycleEventData =
 export const LIFECYCLE_POLICY_VERSION = 2;
 export const LIFECYCLE_MAX_STAGES = 16;
 export const LIFECYCLE_MAX_KINDS = 16;
-export const LIFECYCLE_MAX_ENTRIES = 128;
+
 /**
  * The most things one running world holds, whatever they are and pending births included (#1964): the
- * one place that says so. Actors have their own, lower bound (`LIFECYCLE_MAX_ENTRIES`).
+ * one place that says so.
  */
 export const WORLD_MAX_THINGS = 12_800;
+/** #1965 permits every slot to hold a resident. */
+export const LIFECYCLE_MAX_ENTRIES = WORLD_MAX_THINGS;
 /**
  * The most lives a state's records may hold. A place takes back whoever another turned away even when
  * it has filled up since, so only what enters or is made there is held to `LIFECYCLE_MAX_ENTRIES`.
  */
-export const livesKept = ({ place }: { readonly place?: unknown }): number =>
-  place === undefined ? LIFECYCLE_MAX_ENTRIES : WORLD_MAX_THINGS;
+export const livesKept = ({
+  place,
+  entities,
+}: {
+  readonly place?: unknown;
+  readonly entities?: readonly unknown[];
+}): number =>
+  place === undefined ? LIFECYCLE_MAX_ENTRIES : Math.max(WORLD_MAX_THINGS, entities?.length ?? 0);
 /**
- * Decision (#358): eight full populations of the 128-actor cap. Past it the earliest dead that no
+ * Decision (#358): eight full populations of the actor cap. Past it the earliest dead that no
  * entry names as a parent or co-parent leave the state; the journal keeps every life's events.
  */
-export const LIFECYCLE_MAX_LINEAGE = 1024;
+export const LIFECYCLE_MAX_LINEAGE = 8 * LIFECYCLE_MAX_ENTRIES;
 const MAX_SIM_TIME = (1n << 63n) - 1n;
 const MIN_SIM_TIME = -(1n << 63n);
 const MAX_DURATION = 1n << 53n;
@@ -444,9 +452,10 @@ export function validateLifecycleState(
   value: unknown,
   path = "state.lifecycle",
   limit = LIFECYCLE_MAX_ENTRIES,
+  householdLimit = limit,
 ): asserts value is LifecycleState {
   const root = exactObject(value, ["households", "entries"], path, ["lineage"]);
-  const households = array(root.households, `${path}.households`, 0, limit);
+  const households = array(root.households, `${path}.households`, 0, householdLimit);
   let previousHousehold: string | undefined;
   for (const [index, household] of households.entries()) {
     const id = name(household, `${path}.households[${index}]`);
@@ -633,11 +642,13 @@ export function lifecycleDisagreement(
       continue;
     }
     if (entry.bornAt + kind.lifespanMs <= now) return `${at}.death`;
+    // Both records are in actor order. Keep matching by identity even for malformed inputs.
+    const needs = policy.wellbeing === undefined ? undefined : state.wellbeing?.entries;
+    const paired = needs?.[index];
     const health =
-      policy.wellbeing === undefined
-        ? undefined
-        : state.wellbeing?.entries.find((candidate) => candidate.objectId === entry.objectId)
-            ?.health;
+      paired?.objectId === entry.objectId
+        ? paired.health
+        : needs?.find((candidate) => candidate.objectId === entry.objectId)?.health;
     if (health !== undefined && health <= kind.deathHealth) return `${at}.death`;
     const gestation = entry.gestation;
     if (gestation !== null) {
