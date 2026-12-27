@@ -3,6 +3,7 @@
 // test-claim: Members and guests play together through the living tools, with the same public names, perceptions and game.
 // test-reason: Exercises issuer verification, the real Worker and PostgreSQL from two independent MCP connections.
 import { expect, it, onTestFinished } from "vitest";
+import { visitorRequest } from "../../../packages/client/src/index.js";
 import { member } from "./account-tools.js";
 import { guestWorlds, poster } from "./guest-shared-world.js";
 import type { Body } from "./lighthouse-world.js";
@@ -96,8 +97,18 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   expect((await play("play_notebook")).entries).toContainEqual(
     expect.objectContaining({ said: "Hello Ada." }),
   );
+  const asOwner = (path: string, body: object) =>
+    post("/v1/runtime/" + path, body, world.owner.credential);
+  const scope = { version: 1, ...world.scope };
+  const context = await (await asOwner("visitors/context", scope)).json();
+  const { body } = visitorRequest(world.scope, context as never, { kind: "join", name: "Ora" });
+  expect((await asOwner("commands", body)).status).toBe(200);
+  const first = (await (await asOwner("visitors/look", scope)).json()) as Body;
+  expect(Object.keys(first)[0]).toBe("opening");
+  expect(first.opening).toBe(opening);
   const observer = await owner("play_join", { name: "Ora" });
-  expect(observer.opening).toBe(opening);
+  expect(observer.opening).toBeUndefined();
+  expect((await owner("play_recap", { token: observer.token })).opening).toBe(opening);
   expect((await owner("play_why", { token: observer.token, eventIds })).events).toEqual([]);
   expect(await act({ kind: "game-start", game: "race" })).toMatchObject({ status: "committed" });
   const gameId = (await play("play_games")).playing[0].id;

@@ -1289,7 +1289,11 @@ export class PostgreSqlCommandOwner {
       watching,
       clockPolicy: state.clockPolicy,
     });
-    return { ...view, ...fields };
+    return {
+      ...view,
+      ...fields,
+      ...(!watching && sight.policy.opening && { premise: sight.policy.opening }),
+    };
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {

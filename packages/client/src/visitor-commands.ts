@@ -420,7 +420,7 @@ export type VisitorAction =
   | { kind: "bar"; objectId: string; targetId: string }
   | { kind: "brace"; objectId: string; exit: string }
   | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
-  | { kind: "join"; allowSkip?: boolean }
+  | { kind: "join"; allowSkip?: boolean; name?: string }
   | { kind: "wait"; allowSkip: boolean }
   | { kind: "wait"; minutes?: number; until?: string }
   | { kind: "move"; exit: string }

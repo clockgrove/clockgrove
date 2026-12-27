@@ -29,7 +29,7 @@ export interface LookReads {}
 
 type View = ReturnType<typeof lookAsVisitor>;
 
-export type VisitorLook = View & {
+export type VisitorLook = View & { readonly premise?: string } & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
 };
 

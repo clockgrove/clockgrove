@@ -61,6 +61,7 @@ const look = lenient(
     ),
   },
   {
+    opening: string,
     light: decodePrivateGameLight,
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),
@@ -75,9 +76,9 @@ const look = lenient(
     ),
     /** The handles of what the visitor carries. */
     inventory: list(string),
-    /** Only a shared guest's look names who is here. */
+    /** The visitors this player recognises. */
     people: list(decodePrivateGamePerson),
-    /** Only a shared guest's look names the characters it can talk with. */
+    /** The characters this player can talk with. */
     residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
     sounds: list(string),

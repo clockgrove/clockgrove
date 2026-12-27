@@ -233,6 +233,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (guest.member && serve === "runtime")
       headers.set("authorization", "Bearer " + guest.member.credential);
     else if (token !== undefined && !guest.member) headers.set("authorization", `Bearer ${token}`);
+    if (path === "/v1/runtime/visitors/look") headers.set("clockgrove-defer-opening", "1");
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
@@ -566,6 +567,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
+    if (type === "visitor.join" && outcome.status === "pending") return { outcome };
     // The old token no longer sees the player. Passage returns a token for the restored room.
     if (message(outcome.undone)?.spaceId !== undefined) return { outcome };
     // On the way to another place of the world there is nothing to see yet.

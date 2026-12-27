@@ -82,6 +82,7 @@ import {
   activationPerceptionSubscribers,
   beginMediaDeletion,
   type CognitiveEmbeddingRoute,
+  claimGuestOpening,
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
@@ -4628,6 +4629,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           operator((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
       worldCommands: {
+        claimOpening: (scope, context, premise) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            claimGuestOpening(client, worldAuthorization(context), scope, premise),
+          ),
         look: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (!scope.timelineId.startsWith("branch:"))
