@@ -382,15 +382,14 @@ export async function readNotebook(
       visitorBodySenses({ facts }).includes("sight"),
       installedPerceptionPolicy(installed),
     );
-    const after = scope.timelineId.startsWith("branch:") ? since - 1n : 0n;
     for await (const step of sceneHistory(
       client,
       { ...authorization, privacyCeiling: { version: 1, allowedCategories: ["public_scene"] } },
       place,
       stored.packContentHash,
-      after,
+      "origin",
       head,
-      { after, describe: false, cues: [], ...(artifacts && { artifacts }) },
+      { describe: false, cues: [], ...(artifacts && { artifacts }) },
     )) {
       if (!step) return { version: 1, entries: [], partial: true };
       history.visit(step, thing);
