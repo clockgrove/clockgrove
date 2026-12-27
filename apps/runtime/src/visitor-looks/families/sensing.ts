@@ -12,6 +12,7 @@ import {
   type VisitorSenses,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
+import { type LivingScene, livingLook } from "../../visitor-look.js";
 import { readVisitorTurn } from "../../visitor-turn.js";
 import { actsOf, type LookFamily } from "../family.js";
 import { peopleHere } from "../people.js";
@@ -25,6 +26,9 @@ declare module "../family.js" {
     visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
+    readonly entities: LivingScene["view"]["entities"];
+    readonly light: LivingScene["lighting"]["light"];
+    readonly burning: readonly string[];
     /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
     readonly people: readonly PublicVisitor[];
     /** The looker was invited only to watch: no act is open to them. */
@@ -90,6 +94,13 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
   glanced: ({ observer }) => observer.senses.burning,
   reads: { visitorTurn: (read) => readVisitorTurn(read) },
   looks: [
+    {
+      order: 5,
+      show(look) {
+        const { view, lighting } = livingLook(look);
+        return { entities: view.entities, ...lighting };
+      },
+    },
     {
       order: 10,
       async show(look) {

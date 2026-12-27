@@ -108,8 +108,10 @@ it("keeps a planted order out of every other guest's answers and tells each of t
   const [adas, bos] = [await heard(ada.token, last.items), await heard(bo.token)];
   const closing = "Round 1 of Valleys closed: everyone's orders were in.";
   const waiting = expect.stringMatching(/^Round 2 of Valleys is open and waits for your orders\./);
+  // The order that worked is an act like any other once it is carried out, so Bo sees the take.
   expect(bos.map(({ category, text, private: own }) => [category, text, own])).toEqual([
     ["round", closing, undefined],
+    ["handling", expect.stringMatching(/^Guest \w+ takes Hammer\.$/), undefined],
     ["round", expect.stringContaining("You gave nothing for it."), true],
     ["turn", waiting, true],
   ]);
@@ -119,6 +121,7 @@ it("keeps a planted order out of every other guest's answers and tells each of t
   );
   expect(adas[1]).toMatchObject({ category: "round", private: true, text: came });
   expect(JSON.stringify(bos)).not.toContain("came to nothing");
+  expect(JSON.stringify(bos)).not.toContain(PLANTED);
   const why = await call("play_why", { token: ada.token, eventIds: adas[1]!.eventIds });
   expect(why.value.events[0].why.causes).toMatchObject([{ category: "round", text: closing }]);
 });

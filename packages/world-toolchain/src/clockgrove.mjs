@@ -66,7 +66,9 @@ async function worldCommands() {
 async function packCommands() {
   const { livingCommands } = await import("./living-checks.ts");
   const { PACK_COMMANDS } = await import("../../simulator/cli/commands/pack.ts");
-  return livingCommands(new Map(PACK_COMMANDS)).set("pack check", {
+  return livingCommands(new Map(PACK_COMMANDS), async (...args) =>
+    (await import("./golden.mjs")).walkthrough(...args),
+  ).set("pack check", {
     options: ["--pack"],
     async run(options) {
       const { checkExternalPack } = await import("../../simulator/test/conformance/external.ts");

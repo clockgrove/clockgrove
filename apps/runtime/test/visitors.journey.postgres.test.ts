@@ -155,6 +155,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       ok: true,
       inventory: [],
       spaceId: "beacon.gallery",
+      light: "daylight",
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",
       exits: [
@@ -307,7 +308,13 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     expect(pickup).toHaveProperty("events.0.payload", { kind: "pickup" });
     await expectStowed([objectId]);
     await transfer("put", 1n, { kind: "placeInContainer", containerId });
-    await expectStowed([]);
+    expect((await look()).body).toMatchObject({
+      ok: true,
+      inventory: [],
+      entities: expect.arrayContaining([
+        expect.objectContaining({ id: objectId, container: { id: containerId, name: "Chest" } }),
+      ]),
+    });
     await transfer("remove", 2n, { kind: "removeFromContainer", containerId });
     await carry("carry-north", "north", 3n);
     const give = (to: string) => ({ kind: "give", recipient: { kind: "character", objectId: to } });
