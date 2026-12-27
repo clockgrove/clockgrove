@@ -41,9 +41,11 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
     "visitor.sense": {
       performed({ payload }, receipt) {
         const action = message(payload?.action);
-        if ((action?.kind === "light" || action?.kind === "extinguish") &&
-            typeof action.target === "string" &&
-            receipt.lightChanged === true)
+        if (
+          (action?.kind === "light" || action?.kind === "extinguish") &&
+          typeof action.target === "string" &&
+          receipt.lightChanged === true
+        )
           return { kind: action.kind, target: action.target };
         return undefined;
       },
@@ -75,7 +77,7 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
       },
-      withoutHearing: {order: 16, value: (seen) => seen.withoutHearing},
+      withoutHearing: { order: 16, value: (seen) => seen.withoutHearing },
       heard: {
         order: 15,
         value: ({ heard }) => (Array.isArray(heard) && heard.length ? heard : undefined),

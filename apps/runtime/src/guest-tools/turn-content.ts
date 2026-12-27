@@ -35,11 +35,12 @@ function radioTurn(result: Fields) {
     if (typeof speech?.text === "string" && speaker) {
       const name = spoken(String(speaker.name));
       const text = spoken(speech.text);
-      if (text) lines.push(
-        speech.kind === "emote"
-          ? { text: [name, text].filter(Boolean).join(" ") }
-          : { text, speaker: { name: name || "Someone", kind: speaker.kind } },
-      );
+      if (text)
+        lines.push(
+          speech.kind === "emote"
+            ? { text: [name, text].filter(Boolean).join(" ") }
+            : { text, speaker: { name: name || "Someone", kind: speaker.kind } },
+        );
     } else if (typeof item.text === "string") {
       const text = spoken(item.text, item.category === "hearing");
       if (text || item.change) lines.push({ text, change: item.change });
@@ -52,7 +53,7 @@ function radioTurn(result: Fields) {
     carried: look.inventory ?? [],
     heard: look.heard ?? [],
     lines,
-    ...(look.withoutHearing ? {withoutHearing: true} : {performed: outcome?.performed}),
+    ...(look.withoutHearing ? { withoutHearing: true } : { performed: outcome?.performed }),
   };
   // A stationary act need not read the place aloud again. Never infer a prior
   // room or inventory from another request.

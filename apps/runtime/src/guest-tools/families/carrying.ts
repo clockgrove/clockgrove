@@ -30,7 +30,8 @@ export const carryingGuestFamily: GuestFamily<"carrying"> = {
       performed({ payload }) {
         const action = message(payload?.action);
         if (typeof action?.objectId !== "string") return undefined;
-        if (action.kind === "pickup" || action.kind === "drop") return { kind: action.kind, target: action.objectId };
+        if (action.kind === "pickup" || action.kind === "drop")
+          return { kind: action.kind, target: action.objectId };
         if (action.kind === "placeInContainer") return { kind: "put", target: action.objectId };
         return undefined;
       },

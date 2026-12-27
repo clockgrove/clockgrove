@@ -207,12 +207,16 @@ function worldTurn(
     performed: turn.performed,
     fromDark:
       before?.place.name === DARK_PLACE.name && before.place.description === DARK_PLACE.description,
-    ...(turn.withoutHearing && {withoutHearing: true}),
-    door: turn.performed?.kind === "fasten" || turn.performed?.kind === "unfasten" || turn.performed?.kind === "force",
-    dropped: turn.performed?.kind === "drop"
-      ? turn.things.filter(({id}) => id === turn.performed?.target)
-      : before === undefined || moved
-        ? []
-        : putDown(turn.things, before.things, turn.carried, before.carried),
+    ...(turn.withoutHearing && { withoutHearing: true }),
+    door:
+      turn.performed?.kind === "fasten" ||
+      turn.performed?.kind === "unfasten" ||
+      turn.performed?.kind === "force",
+    dropped:
+      turn.performed?.kind === "drop"
+        ? turn.things.filter(({ id }) => id === turn.performed?.target)
+        : before === undefined || moved
+          ? []
+          : putDown(turn.things, before.things, turn.carried, before.carried),
   };
 }

@@ -9,8 +9,8 @@ import {
   hidesVisitorItems,
   standingSoundHeard,
   usesVisitorSenses,
-  visitorBodySenses,
   type VisitorSenses,
+  visitorBodySenses,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { type LivingScene, livingLook } from "../../visitor-look.js";

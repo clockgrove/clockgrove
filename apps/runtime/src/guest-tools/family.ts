@@ -54,7 +54,9 @@ export interface GuestCommand {
   readonly performed?: (
     sent: SentCommand,
     receipt: Fields,
-  ) => { kind: "move" | "pickup" | "put" | "drop" | "light" | "extinguish"; target: string } | undefined;
+  ) =>
+    | { kind: "move" | "pickup" | "put" | "drop" | "light" | "extinguish"; target: string }
+    | undefined;
   /** The committed outcome's `text`, told only with the look and perceptions after it. */
   readonly seen?: (sent: SentCommand, outcome: Fields, look: GuestLook) => string;
 }

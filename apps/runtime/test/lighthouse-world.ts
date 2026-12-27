@@ -67,14 +67,23 @@ async function lighthouse(hum: boolean, effects: boolean): Promise<string> {
       space.id === "beacon.upper" ? { ...space, dark: true } : space,
     ),
     livingOnly: true,
-    ...(effects && {fastenings: [{id: "catch", kind: "latch", on: { spaceId: "beacon.hall", exit: "east" }, withstands: 10}]}),
+    ...(effects && {
+      fastenings: [
+        {
+          id: "catch",
+          kind: "latch",
+          on: { spaceId: "beacon.hall", exit: "east" },
+          withstands: 10,
+        },
+      ],
+    }),
     ...(hum && {
       standingSounds: [
         {
           id: "hum",
           spaceId: "beacon.upper",
           radius: 1,
-          ...(effects && {silentWhenBurningIn: ["beacon.hall"]}),
+          ...(effects && { silentWhenBurningIn: ["beacon.hall"] }),
           description: "A low hum",
           fromByExit: { north: "from the north." },
           stopped: "The hum stops.",
@@ -126,7 +135,11 @@ export async function lighthouseWorld(
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
         onRuntimeLog: (line) => logged.push(line),
-        ...(effects && {refereeScript: {"Undo the latch.": {kind: "act" as const, act: {kind: "unfasten", target: "east"}}}}),
+        ...(effects && {
+          refereeScript: {
+            "Undo the latch.": { kind: "act" as const, act: { kind: "unfasten", target: "east" } },
+          },
+        }),
         mediaDesk: {
           desk: settings,
           signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),

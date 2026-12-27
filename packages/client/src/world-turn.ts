@@ -228,10 +228,23 @@ export const decodeWorldTurnRecord = fields(
       ),
     ),
   },
-  { performed: fields({
-    kind: choice("move", "pickup", "put", "light", "extinguish", "drop", "fasten", "unfasten", "force"),
-    target: string,
-  }), withoutHearing: yes },
+  {
+    performed: fields({
+      kind: choice(
+        "move",
+        "pickup",
+        "put",
+        "light",
+        "extinguish",
+        "drop",
+        "fasten",
+        "unfasten",
+        "force",
+      ),
+      target: string,
+    }),
+    withoutHearing: yes,
+  },
 );
 export type WorldTurnRecord = ReturnType<typeof decodeWorldTurnRecord>;
 

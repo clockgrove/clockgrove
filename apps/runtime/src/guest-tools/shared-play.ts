@@ -543,7 +543,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   }
 
   // Words and skill tests wrap an ordinary act. Use the world's choice, never the player's guess.
-  function performedAct(type: unknown, payload: Fields | undefined, outcome: Fields, receipt: Fields) {
+  function performedAct(
+    type: unknown,
+    payload: Fields | undefined,
+    outcome: Fields,
+    receipt: Fields,
+  ) {
     if (type === "visitor.try") {
       if (message(outcome.skill)?.happens !== true) return;
       type = payload?.type;
@@ -560,8 +565,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         case "unfasten":
         case "force": {
           const result = receipt.fastening;
-          if (typeof act.target === "string" && (result === "open" || result === "fastened" || result === "forced"))
-            return {kind: act.kind, target: act.target};
+          if (
+            typeof act.target === "string" &&
+            (result === "open" || result === "fastened" || result === "forced")
+          )
+            return { kind: act.kind, target: act.target };
           return;
         }
         case "light":
@@ -571,10 +579,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           break;
         default:
           type = "visitor.mobility";
-          payload = { action: {...act, kind: act.kind === "put" ? "placeInContainer" : act.kind === "brace" ? "drop" : act.kind} };
+          payload = {
+            action: {
+              ...act,
+              kind:
+                act.kind === "put" ? "placeInContainer" : act.kind === "brace" ? "drop" : act.kind,
+            },
+          };
       }
     }
-    return guestCommands.get(String(type))?.performed?.({payload, listener: undefined}, receipt);
+    return guestCommands.get(String(type))?.performed?.({ payload, listener: undefined }, receipt);
   }
 
   /**
@@ -627,9 +641,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
-      const performed = outcome.status === "committed" && outcome.placeId === look.place.id
-        ? performedAct(type, payload, outcome, receipt)
-        : undefined;
+      const performed =
+        outcome.status === "committed" && outcome.placeId === look.place.id
+          ? performedAct(type, payload, outcome, receipt)
+          : undefined;
       return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
     } catch (error) {
       return {
