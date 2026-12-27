@@ -1,3 +1,4 @@
+import {remainingGifts} from "./gifts.js";
 import type { WorldState } from "@clockgrove/domain";
 import type { StoredEvent } from "../journal-reader.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -74,7 +75,7 @@ export const recordsFacts = (event: string) => byFacts.has(event);
 export function recordVisitorFacts(state: WorldState, event: VisitorFactEvent): WorldState {
   const { type } = event;
   return byFacts.has(type)
-    ? answered(byFacts.get(type)!, (family) => family.facts![type]!(state, event))
+    ? remainingGifts(state,answered(byFacts.get(type)!, (family) => family.facts![type]!(state, event)))
     : state;
 }
 

@@ -1469,6 +1469,24 @@ export async function readScenePerceptions(
       (await sees()) &&
       (!policy ||
         perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
+    if(!media&&visitors&&entry.before.gifts!==at.gifts){
+      const before=entry.before.gifts??[], after=at.gifts??[];
+      const fact=event.type===VISITOR_COMMONS?(event.payload as {fact?:{kind:string;action:string;gift?:{id:string}}}).fact:undefined;
+      const move=event.type===VISITOR_MOBILITY?(event.payload as MobilityPayload).action:undefined;
+      for(const gift of [...before.filter(g=>!after.some(next=>next.id===g.id)),...after.filter(g=>!before.some(old=>old.id===g.id))]){
+        const {from,to,objectId}=gift;
+        const involved=[from,to].some(p=>visitorKey(p)===visitorKey(identity));
+        if(!involved&&(spaceId!==gift.spaceId||!(await seesChange(undefined))))continue;
+        const giver=publicVisitor(entry.before,from.personaId).name;
+        const recipient=publicVisitor(entry.before,to.personaId).name;
+        const shown=await shownThing(entry.before,observerIn(entry.before,heard !== undefined),objectId);
+        const what=shown?.name??"something";
+        const action=fact?.kind==="gift"&&fact.gift?.id===gift.id?fact.action:undefined;
+        const accepted=move?.kind==="give"&&move.objectId===objectId&&move.recipient.kind==="persona"&&move.recipient.personaId===to.personaId;
+        const description=action==="offer"||after.includes(gift)?`${giver} offers ${what} to ${recipient}.`:action==="decline"?`${recipient} declines ${what} from ${giver}.`:action==="withdraw"?`${giver} withdraws the offer of ${what} to ${recipient}.`:accepted?`${recipient} accepts ${what} from ${giver}. ${giver} gives ${what} to ${recipient}.`:`${giver}'s offer of ${what} to ${recipient} ends.`;
+        await emit(event.partitionSequence,event,"handling",{protocolVersion:1,type:"perception",cursor:position(event.partitionSequence),resolverVersion:"visitor-gift@1",reasonCode:involved?"direct-target":"space-contents",modality:"sight",simulationTime:event.simulationTime,spaceId,detailLevel:"full",description:clipped(description)}, {personId:from.personaId,placeId:gift.spaceId});
+      }
+    }
     const tellChange = (description: string, modality: "sight" | "sound", personId?: string) =>
       emit(
         event.partitionSequence,

@@ -671,7 +671,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,
       // which no place keeps in memory: they are read, and their memberships locked, with the lone act.
-      if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors).length > 0)
+      if (visitorsJudged(request.command, memory.live.head.lifts, memory.live.visitors, memory.live.head.gifts).length > 0)
         return alone();
       if (
         memory.takesBack &&

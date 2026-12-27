@@ -113,6 +113,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly offered?:NonNullable<WorldState["gifts"]>[number];
   readonly tracks?: readonly Track[];
   readonly recallWitnesses?: readonly string[];
   readonly prior?: readonly unknown[];
@@ -485,6 +486,7 @@ export function moveThing(
   held: Held,
   action: LocalAction,
   hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
+  accepting?:VisitorAct,
 ): WorldCommandAppend {
   const target =
     action.kind === "pickup" || action.kind === "drop"
@@ -504,6 +506,7 @@ export function moveThing(
       : undefined;
   if (!moved.ok) {
     const felt = moved.code === "anchored" || moved.code === "too-much" ? lifted() : undefined;
+    if(accepting&&moved.code==="too-much")return refusedMovement({...moved,reason:"You cannot carry this gift. Check the weight and your free hands."});
     return refusedMovement(felt ? { ...moved, reason: `${moved.reason} ${felt.text}` } : moved);
   }
   if (
@@ -547,6 +550,7 @@ export function moveThing(
   const gone = moved.payload.damage && settlingGone(act, moved.next);
   const movement = {
     ...moved,
+    ...(accepting&&{inventory:publicVisitorInventory(accepting.policy,{state:moved.next,possessions:[...held.holdings.possessions.filter(p=>p.objectId!==action.objectId),{objectId:action.objectId,holder:{kind:"persona",personaId:accepting.personaId}}]},accepting.spaceId,accepting)}),
     ...(gone && { next: gone.changed }),
     payload: {
       ...payload,
@@ -562,7 +566,7 @@ export function moveThing(
     ...(examined && { receipt: { examined } }),
     ...(fell && { receipt: { fallen: true } }),
     ...(placed && hold.barTarget && { receipt: { fastening: "barred" } }),
-    settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
+    settlement: { ...settling(accepting??act), action: { kind: action.kind, after: movement.next } },
   });
   return moved.notices?.length
     ? act.perceiveEvents(append)

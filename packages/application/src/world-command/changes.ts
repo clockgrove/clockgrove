@@ -321,7 +321,13 @@ export function visitorsJudged(
   command: Pick<JournalExecuteRequest["command"], "type" | "payload" | "attribution">,
   lifts: readonly Lift[] = [],
   { using }: Pick<WorldVisitors, "using">,
+  gifts:WorldState["gifts"]=[],
 ): readonly VisitorBody[] {
+ const action=(command.payload as {action?:{kind?:unknown;giftId?:unknown}}|null)?.action;
+ if(action?.kind==="accept-gift"){
+ const gift=gifts.find(g=>g.id===action.giftId);
+ return gift?using(gift.from.personaId).filter(b=>b.worldMembershipId===gift.from.worldMembershipId):[];
+ }
   const act = liftingAct(command);
   if (act === undefined || lifts.length === 0) return [];
   const { personaId, effectiveActorId } = command.attribution;

@@ -6,7 +6,9 @@ import { holderFacts, passingFacts } from "../bodies.js";
 import { withoutConfirmation } from "../confirming.js";
 import { damageReceipt } from "../damage.js";
 import { recoverActs } from "../deeds.js";
-import { VISITOR_MOBILITY } from "../events.js";
+import {replayFact} from "../facts.js";
+import {applyGift,giftFact,replies,offerGift,answerGift,type Reply} from "../gifts.js";
+import { VISITOR_COMMONS,VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
@@ -18,11 +20,12 @@ type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give"
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    carrying: { readonly action: CarryingAction };
+    carrying: { readonly action: CarryingAction|Reply };
   }
 }
 
-function decodeCarrying(value: unknown): CarryingAction {
+function decodeCarrying(value: unknown): CarryingAction|Reply {
+ if(isRecord(value)&&Object.keys(value).length===2 && typeof value.giftId==="string" && (value.kind==="accept-gift"||value.kind==="decline-gift"||value.kind==="withdraw-gift"))return {kind:value.kind,giftId:value.giftId};
   if (isRecord(value) && "kind" in value && "objectId" in value) {
     const objectId = decodeOpaqueId(value.objectId, "ObjectId");
     const { kind, recipient: r } = value;
@@ -51,7 +54,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   // Last of the families that share its command: an action none of them knows is refused as one of its.
   order: 1,
   commands: [VISITOR_MOBILITY],
-  events: [VISITOR_MOBILITY],
+  events: [VISITOR_MOBILITY,VISITOR_COMMONS],
   perceived: true,
   checksGuards: true,
   decode: ({ payload, installed }) =>
@@ -64,7 +67,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const movable = movableKinds(policy);
     const takers = giftTakers(scene);
-    return things.flatMap(({ id, name, held, loose, entity }) => {
+    return [...replies(scene),...things.flatMap(({ id, name, held, loose, entity }) => {
       const carry = (kind: "pickup" | "drop", says: string) =>
         offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
           action: { kind, objectId: id },
@@ -84,28 +87,31 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       return loose && (entity.damage?.piece || movable.has(entity.archetypeId.split("@")[0]!))
         ? [carry("pickup", "pick up")]
         : [];
-    });
+    })];
   },
 
   // Multiplayer pickups and gifts need the other visitors to record who saw the item.
   // A lost support can affect another room.
   reads({ payload }, { world, policy }) {
     const kind = actionOf(payload)?.kind;
-    return ((kind === "pickup" || kind === "give") &&
+    if(kind==="give"||kind==="accept-gift"||kind==="withdraw-gift"||kind==="decline-gift")return undefined;
+ return (kind === "pickup" &&
       policy.games?.some((game) => game.players.max > 1)) ||
-      (world.structure && kind !== "give")
+      world.structure
       ? undefined
       : { named: textsIn(payload) };
   },
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
+    if("giftId" in action)return answerGift(act,held,action);
     const character =
       action.kind === "give" && action.recipient.kind === "character"
         ? action.recipient.objectId
         : undefined;
     const found = findOperands(act, action.objectId, character);
     if (!found.ok) return refused(found);
+    if(action.kind==="give"&&action.recipient.kind==="persona")return offerGift(act,held,{...action,objectId:found.first});
     const person = personaHolder(act.personaId);
     const lifts = action.kind === "pickup";
     const tired = lifts && tooTired(act, person);
@@ -116,13 +122,14 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       ...(found.other && { recipient: { kind: "character", objectId: found.other } }),
     } as CarryingAction);
   },
-  replay: { [VISITOR_MOBILITY]: replayMobility },
+  replay: { [VISITOR_COMMONS]:(state,payload)=>replayFact(state,payload,giftFact,applyGift),[VISITOR_MOBILITY]: replayMobility },
   // For every family that records a move.
   receipt: damageReceipt,
   recover: recoverActs,
   facts: {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodeCarrying(actionOf(payload));
+      if("giftId" in action)throw new TypeError("Gift answer cannot move a thing");
       if (
         action.kind === "drop" &&
         !findEntity(state.entities, action.objectId) &&
@@ -143,6 +150,8 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         }),
         payload,
       );
+      const {offered}=payload as MobilityPayload;
+      if(offered)return applyGift(passed,{kind:"gift",action:"offer",gift:offered});
       const next = learnedBy ? recordDiscovery(passed, learnedBy, action.objectId) : passed;
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
         return next;
