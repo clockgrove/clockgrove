@@ -85,7 +85,8 @@ const readsAs = (name: string) =>
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
   if (!fallback) return;
-  const visitors = act.state.visitors ?? [];
+  // A live act receives only the bodies it names. Check all joins under the entry lock.
+  const visitors = act.locked.live?.visitors.all() ?? act.state.visitors ?? [];
   const own = visitors.find(({ personaId }) => personaId === act.personaId);
   if (own) {
     if (chosen !== undefined && chosen !== (own.playerName ?? fallback))
