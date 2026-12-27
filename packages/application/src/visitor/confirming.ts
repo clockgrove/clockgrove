@@ -71,12 +71,13 @@ export function confirming(
   }
   return {
     warn,
-    falls(notices: readonly DamageNotice[]): WorldCommandAppend | undefined {
+    falls(notices: readonly DamageNotice[], loss?: string): WorldCommandAppend | undefined {
       const matches = this.matches();
       if (confirmed && matches) return;
       const names = foreseeableFalls(act, notices);
-      if (names.length) return warn(`This will bring down ${names.join(", ")}.`);
-      return matches ? undefined : this.mismatch();
+      if (names.length) return warn(`${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`);
+      if (!matches) return this.mismatch();
+      return loss ? warn(loss) : undefined;
     },
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),
@@ -95,8 +96,8 @@ export function confirming(
         killed,
         torn,
       }: { use: string; breaking?: boolean; killed?: boolean; torn?: "brought" | "authored" },
+      notices: readonly DamageNotice[] = [],
     ): WorldCommandAppend | undefined {
-      if (confirmed) return;
       const target = visitorItemById(act.policy, targetId)!;
       if (
         !killed &&
@@ -105,7 +106,7 @@ export function confirming(
         !target.irreversible &&
         !target.irreversibleUses?.some((declared) => declared === use)
       )
-        return;
+        return this.falls(notices);
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${target.name}’s life.`
@@ -116,7 +117,7 @@ export function confirming(
                 : "nobody in this world can view or play it again"
             }.`
           : `This will permanently ${verb} ${target.name}.`;
-      return warn(reason);
+      return this.falls(notices,reason);
     },
   };
 }
