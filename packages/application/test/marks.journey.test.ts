@@ -21,10 +21,10 @@ it("shows a second visitor the force marks on the lid and both faces of the door
   await world.join("bo");
   const examine = () => world.act("bo", "visitor.examine", { target: "beacon.chest" });
   const marks = "The fastening bears marks of force.";
-  expect(JSON.stringify((await examine()).append.stableResult)).not.toContain(marks);
+  expect(await examine()).toMatchObject({ examined: { text: expect.not.stringContaining(marks) } });
   for (const target of ["beacon.chest", "north"])
     expect((await world.act("ada", "visitor.force", { target })).refusal).toBeUndefined();
-  expect(JSON.stringify((await examine()).append.stableResult)).toContain(marks);
+  expect(await examine()).toMatchObject({ examined: { text: expect.stringContaining(marks) } });
   for (const room of [hall, gallery])
     expect(lookAsVisitor(world.policy, room, world.state())).toMatchObject({
       description: expect.stringContaining(marks),
@@ -69,10 +69,21 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
   };
   await rain(5000);
   expect(world.state().footprints?.map((item) => item.spaceId)).toEqual([gallery]);
+  expect((await world.act("ada", "visitor.move", { exit: "south" })).refusal).toBeUndefined();
+  expect(world.state().footprints).toEqual([
+    {
+      spaceId: gallery,
+      exit: "south",
+      direction: "toward",
+      size: "large",
+      covered: true,
+      at: world.now(),
+    },
+  ]);
   await rain(0);
-  expect(JSON.stringify(look(hall))).not.toContain("footprints");
+  expect(look(hall)).toMatchObject({ description: expect.not.stringContaining("footprints") });
   world.later(86_399_999n);
-  expect(JSON.stringify(look(gallery))).toContain("footprints");
+  expect(look(gallery)).toMatchObject({ description: expect.stringContaining("footprints") });
   world.later(1n);
-  expect(JSON.stringify(look(gallery))).not.toContain("footprints");
+  expect(look(gallery)).toMatchObject({ description: expect.not.stringContaining("footprints") });
 });

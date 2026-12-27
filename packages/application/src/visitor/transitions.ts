@@ -149,7 +149,19 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
     "exit" in payload &&
     typeof payload.exit === "string" &&
     "fromSpaceId" in payload
-  )
+  ) {
+    const fromSpaceId = decodeOpaqueId(payload.fromSpaceId, "SpaceId");
+    const tracks = "tracks" in payload ? walkTracks.safeParse(payload.tracks) : undefined;
+    if (
+      tracks &&
+      (!tracks.success ||
+        tracks.data.some((track) =>
+          track.direction === "toward"
+            ? track.spaceId !== fromSpaceId || track.exit !== payload.exit
+            : track.spaceId !== spaceId,
+        ))
+    )
+      throw new PartitionStateIntegrityError("malformed-document");
     return {
       kind: "moved",
       ...heard,
@@ -157,10 +169,11 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       departures,
       spaceId,
       exit: payload.exit,
-      ...("tracks" in payload && { tracks: walkTracks.parse(payload.tracks) }),
-      fromSpaceId: decodeOpaqueId(payload.fromSpaceId, "SpaceId"),
+      ...(tracks && { tracks: tracks.data }),
+      fromSpaceId,
       ...("laden" in payload && payload.laden === true && { laden: true as const }),
       ...("crossing" in payload && { crossing: placeHalf(payload.crossing) }),
     };
+  }
   throw new PartitionStateIntegrityError("malformed-document");
 }

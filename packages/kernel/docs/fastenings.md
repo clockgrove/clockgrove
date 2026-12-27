@@ -36,7 +36,7 @@ or on the thing itself, including close examination. A failed attempt leaves non
 A visitor walking over soft footing leaves a trail at each soft end of the
 passage. It points toward the exit or in from the return way. Short, ordinary
 and tall bodies leave small, medium and large prints. Unspecified height counts
-as ordinary. Prints name nobody. A local look requires sight and light.
+as ordinary. For a shared lift the leader sets the trail. Prints name nobody. A local look requires sight and light.
 
 The last trail per space lasts one simulation day. A new walk replaces it.
 Rain washes exposed ground. Covered ground stays dry and a rainy sky never

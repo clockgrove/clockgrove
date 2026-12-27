@@ -13,8 +13,8 @@ import {
   createWorldState,
   DomainValidationError,
   decodeHoldingFact,
-  freshPrints,
   type Holder,
+  leaveTracks,
   type OwnershipPass,
   sealedFactOf,
   type VisitorIdentity,
@@ -68,20 +68,8 @@ function recorded(apply: () => WorldState): WorldState {
 export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
   recorded(() => {
     const transition = decodeVisitorTransition(event);
-    const tracks = transition.tracks;
-    const marked = tracks
-      ? {
-          ...state,
-          footprints: [
-            ...freshPrints(state).filter(
-              (print) => !tracks.some((track) => track.spaceId === print.spaceId),
-            ),
-            ...tracks.map((track) => ({ ...track, at: state.simulationTime })),
-          ],
-        }
-      : state;
     return placeBody(
-      marked,
+      leaveTracks(state, transition.tracks),
       visitorOf(event.attribution),
       transition,
       decodeOpaqueId(event.eventId, "EventId") as EventId,

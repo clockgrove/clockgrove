@@ -27,6 +27,20 @@ export function freshPrints(state: WorldState) {
   return state.footprints?.filter((print) => state.simulationTime - print.at < 86_400_000n) ?? [];
 }
 
+/** The latest crossing obscures the previous trail at each end. */
+export function leaveTracks(state: WorldState, tracks: readonly Track[] | undefined): WorldState {
+  if (!tracks) return state;
+  return {
+    ...state,
+    footprints: [
+      ...freshPrints(state).filter(
+        (print) => !tracks.some((track) => track.spaceId === print.spaceId),
+      ),
+      ...tracks.map((track) => ({ ...track, at: state.simulationTime })),
+    ],
+  };
+}
+
 export function footprintsAfter(state: WorldState, event: WorldEvent): WorldState {
   if (
     !state.footprints ||
