@@ -164,6 +164,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'promotions', 'none'),
   ('clockgrove', 'graph_provider_refusals', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
+  ('clockgrove', 'fork_points', 'none'),
+  ('clockgrove', 'fork_row_changes', 'none'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
