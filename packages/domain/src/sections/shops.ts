@@ -59,7 +59,39 @@ const stalls = z
       new Set(rows.map((row) => row.personaId)).size === rows.length &&
       new Set(rows.map((row) => row.stockId)).size === rows.length,
   );
+const payment = {
+  personaId: id,
+  actorId: id,
+  spaceId: id,
+  purseId: id,
+  tillId: id,
+  money: resourceKindSchema,
+  unitPrice: positive,
+};
+const exchange = {
+  ...payment,
+  goodsId: id,
+  residentGoodsId: id,
+  kind: resourceKindSchema,
+};
+const sale = z
+  .strictObject({
+    actorId: id,
+    side: z.enum(["bought", "sold"]),
+    kind: resourceKindSchema,
+    money: resourceKindSchema,
+    unitPrice: positive,
+  })
+  .readonly();
+const sales = z
+  .array(sale)
+  .min(1)
+  .max(2 * MAX_STALLS)
+  .refine((rows) => new Set(rows.map((row) => row.actorId)).size === rows.length);
 const stallFact = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("shop-buy"), ...exchange }),
+  z.strictObject({ action: z.enum(["shop-sell", "shop-work"]), ...exchange, offerId: id }),
+  z.strictObject({ action: z.literal("shop-rent"), ...payment, offerId: id }),
   z.strictObject({ action: z.literal("stall-post"), stall }),
   z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
   z.strictObject({
@@ -79,7 +111,7 @@ export function parseStallFact(value: unknown): StallFact | undefined {
     typeof value !== "object" ||
     !("action" in value) ||
     typeof value.action !== "string" ||
-    !value.action.startsWith("stall-")
+    (!value.action.startsWith("stall-") && !value.action.startsWith("shop-"))
   )
     return undefined;
   return stallFact.safeParse(value).data;
@@ -122,11 +154,12 @@ type Payment = Readonly<{
 
 declare module "../section.js" {
   interface WorldSections {
-    shops: { state: "stalls"; policy: "shops"; events: Payment };
+    shops: { state: "stalls" | "saleStories"; policy: "shops"; events: Payment };
   }
 }
 declare module "../world.js" {
   interface WorldState {
+    readonly saleStories?: readonly z.infer<typeof sale>[];
     readonly stalls?: readonly z.infer<typeof stall>[];
   }
   interface WorldBehaviorPolicy {
@@ -138,6 +171,13 @@ declare module "../world.js" {
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
   state: {
+    saleStories: {
+      order: 91,
+      check({ saleStories }) {
+        if (saleStories !== undefined && !sales.safeParse(saleStories).success)
+          throw new DomainValidationError("state.saleStories", "invalid resident sale");
+      },
+    },
     stalls: {
       order: 90,
       ends: true,

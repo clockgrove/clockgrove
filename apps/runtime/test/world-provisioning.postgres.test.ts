@@ -770,7 +770,20 @@ describe("world provisioning into PostgreSQL", () => {
     const request = requestOf(lamp, "case-lamp", tenantId);
     const reference = await freshDatabase([tenantId]);
     await reference.withClient((client) => provisionWorld(request, portsOver(client)));
-    const uninterrupted = await snapshot(reference.truth, tenantId, "across-runs");
+    // Retries keep the installation salt. Independent installations must each mint their own.
+    const salts = new Set<string>();
+    const independentInstallation = async (truth: Truth) => {
+      const rows = await snapshot(truth, tenantId, "across-runs");
+      const table = "clockgrove_birth.pack_installations";
+      const installations = rows[table] as { shop_quote_salt: string }[];
+      expect(installations).toHaveLength(1);
+      const { shop_quote_salt: salt, ...installation } = installations[0]!;
+      expect(salt).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(salts.has(salt)).toBe(false);
+      salts.add(salt);
+      return { ...rows, [table]: [installation] };
+    };
+    const uninterrupted = await independentInstallation(reference.truth);
     const before = "11111111111111111111111111111111";
     const after = "22222222222222222222222222222222";
     const resumed = "33333333333333333333333333333333";
@@ -810,7 +823,7 @@ describe("world provisioning into PostgreSQL", () => {
           ),
         ),
       ).toEqual(Object.fromEntries(writers));
-      expect(await snapshot(truth, tenantId, "across-runs")).toEqual(uninterrupted);
+      expect(await independentInstallation(truth)).toEqual(uninterrupted);
     }
   }, 240_000);
 });

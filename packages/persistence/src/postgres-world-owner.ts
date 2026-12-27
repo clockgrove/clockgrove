@@ -101,6 +101,7 @@ async function resolveAutonomousAuthorization(
 }
 
 export interface InstalledWorldResources {
+  readonly shopQuoteSalt?: string;
   readonly packId: string;
   readonly packVersion: string;
   readonly contentHash: string;
@@ -680,15 +681,26 @@ export class PostgreSqlWorldOwnerReader {
     return this.resources(authorization, scope, kind);
   }
 
+  /** Keep the private quote salt out of authoring and general resource reads. */
+  visitorResources(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeAuthorizationScope,
+    kind: "policies" | readonly ["policies", "spaces"],
+  ): Promise<InstalledWorldResources> {
+    return this.resources(authorization, scope, kind, undefined, true);
+  }
+
   private resources(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     kind?: string | readonly string[],
     forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
+    visitor = false,
   ): Promise<InstalledWorldResources> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT installation.pack_id, installation.pack_version, installation.content_hash,
+                ${visitor ? "installation.shop_quote_salt," : ""}
                 resource.resource_kind, resource.resource_id, resource.resource_version,
                 resource.path, resource.sha256, resource.content
            FROM ${forkPack ? "clockgrove_birth.pack_artifacts" : "clockgrove_birth.pack_installations"} AS installation
@@ -710,6 +722,8 @@ export class PostgreSqlWorldOwnerReader {
         packId: text(first, "pack_id"),
         packVersion: text(first, "pack_version"),
         contentHash: text(first, "content_hash"),
+        ...(visitor &&
+          first.shop_quote_salt != null && { shopQuoteSalt: text(first, "shop_quote_salt") }),
         resources: result.rows.map((value) => {
           const stored = record(value, "installed resource");
           const content = stored.content;

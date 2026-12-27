@@ -1,0 +1,1 @@
+{"archetype":{"id":"tallowmere.oak-kind","version":1},"capabilities":[],"id":"tallowmere.store","overrides":[{"state":{"kind":"oak","quantity":0},"type":"clockgrove.resource","version":1}],"placement":{"coordinates":[{"$bigint":"200"},{"$bigint":"100"}],"space":{"id":"tallowmere.yard","version":1}},"traits":[]}
