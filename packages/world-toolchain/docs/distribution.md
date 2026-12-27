@@ -40,16 +40,19 @@ The conformance journey compares Node and workerd reports and verifies rejection
 
 ## Checking a living game
 
-Run `clockgrove pack winnability --pack . --game race` for a world- or player-start game in a pack with
-behavior and a play or either clock, without an opening run. The command seats ordinary players
-up to the game and world limits. It tries every player's exits and pickup and drop of listed
-movable objects, in breadth-first order. Time, joint play, points and endings follow world
-commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
-Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
-post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
-both commands stop before play, even if you selected a different game. World commands do
-not yet enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
-`{ "complete": false, "stopped": "unsupported-turns" }`.
+Run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
+with behavior and a play or either clock, without an opening run. The check seats the required
+players with the first eligible role and explores optional arrivals, invitations and joins.
+Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
+The world command applies turn restrictions, including passes, to the acts and pieces the game governs.
+Secret orders, wall deadlines, resident seats, assigned starts, sides and simultaneous instances
+stop with a named limitation. Both commands refuse post-commit pack rules (`UNSUPPORTED_RULES`).
+
+The breadth-first search tries moves, pickups, drops and acts covered by declared skill tests
+within the listed scope. A step with `result` submits a skill claim. The same act without
+a claim remains a separate choice. `forcedWin` means the players can force some win
+in finitely many acts against every skill result. It is null when exploration stops before
+settling that question. A winning walkthrough alone shows what is possible.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
 a losing or stranded route in `loss` (with `lostEnding` when terminal), and winning endings never reached in `unreachable`.

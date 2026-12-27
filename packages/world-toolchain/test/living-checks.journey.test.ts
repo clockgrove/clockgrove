@@ -495,18 +495,22 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     result: { ending: "light", elapsedMs: "2468" },
   });
   await pack(2, "turns");
-  for (const reply of [check(), replay(together)]) {
-    expect(reply).toMatchObject({
-      status: "failed",
-      exitCode: 1,
-      refusal: {
-        code: "INCOMPLETE",
-        path: "game",
-        message: "Turns were not enforced for game race.",
-      },
-    });
-    expect(reply.result).toEqual({ complete: false, stopped: "unsupported-turns" });
-  }
+  // Moving without touching the hammer is free. Passing advances the ordered seat.
+  const ordered = check();
+  expect(ordered.result.walkthrough).toEqual(solo);
+  expect(ordered.result.routes.edges).toContainEqual(
+    expect.objectContaining({
+      from: 0,
+      step: { kind: "game-pass", player: 1 },
+    }),
+  );
+  expect(replay(together)).toMatchObject({
+    status: "ok",
+    result: { ending: "light", elapsedMs: "2468" },
+  });
+  expect(replay([{ player: 2, kind: "game-pass" }])).toMatchObject({
+    refusal: { code: "STEP_FAILED", message: "out-of-turn" },
+  });
   await pack(1, "visible");
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
   await pack(1, "withheld");
