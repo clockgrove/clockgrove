@@ -1127,10 +1127,15 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     if (gameId === null && options.definition.policy.sharedGuests !== true) return notShared();
     const { subject, expiresAt } = verified;
-    const bound = gameId === null && guestWorld(verified.claims.world);
+    // For living play the pass subject is the guest in the world of the verified
+    // token. Keep that identity together for the lifetime of the one-use pass.
+    const passSubject =
+      gameId === null
+        ? JSON.stringify({ subject, world: guestWorld(verified.claims.world) })
+        : subject;
     const issued = await store.issuePass(
-      { viewer: await viewerId(verified), subject, id: gameId },
-      { credential, expiresAt, ...(bound && { destination: JSON.stringify(bound) }) },
+      { viewer: await viewerId(verified), subject: passSubject, id: gameId },
+      { credential, expiresAt },
     );
     if (!issued)
       return gameId === null
@@ -1169,8 +1174,9 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     const holder = await store.passHolder(pass);
     if (!holder) return refusedPass();
-    const destination = holder.destination ? guestWorld(JSON.parse(holder.destination)) : undefined;
-    const token = await mintGuest(holder.subject, destination);
+    const identity: { subject: string; world?: unknown } =
+      holder.id === null ? JSON.parse(holder.subject) : holder;
+    const token = await mintGuest(identity.subject, guestWorld(identity.world));
     const verified = await verifier.verifyToken(token);
     const { issuer, subject } = verified;
     const answered = await store.usePass(pass, endOld, (saved) => {
