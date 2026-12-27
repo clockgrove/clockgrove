@@ -1,7 +1,7 @@
 // package-export: *
 
 import { z } from "zod";
-import type { WorldState } from "./world.js";
+import type { WorldEvent, WorldState } from "./world.js";
 
 const name = z.string().min(1);
 const track = z.strictObject({
@@ -27,8 +27,13 @@ export function freshPrints(state: WorldState) {
   return state.footprints?.filter((print) => state.simulationTime - print.at < 86_400_000n) ?? [];
 }
 
-export function afterRain(state: WorldState): WorldState {
-  if (!state.footprints) return state;
+export function footprintsAfter(state: WorldState, event: WorldEvent): WorldState {
+  if (
+    !state.footprints ||
+    (event.type !== "weather.changed" && event.type !== "weather.transitioned") ||
+    event.payload.rainIntensity === 0
+  )
+    return state;
   const { footprints: _, ...rest } = state;
   const sheltered = freshPrints(state).filter((print) => print.covered);
   return sheltered.length ? { ...rest, footprints: sheltered } : rest;

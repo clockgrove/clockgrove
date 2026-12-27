@@ -56,9 +56,20 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
   expect(look(gallery)).toMatchObject({
     description: expect.stringContaining("large footprints leads from south."),
   });
-  await world.act("ada", "world.weather.set", { rainIntensity: 5000 });
+  expect(
+    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state()),
+  ).toMatchObject({ description: "You cannot see." });
+  const rain = async (rainIntensity: number) => {
+    const changed = await world.act("ada", "world.weather.set", {
+      schemaVersion: 2,
+      rainIntensity,
+    });
+    expect(changed.refusal).toBeUndefined();
+    expect(world.state().weather.rainIntensity).toBe(rainIntensity);
+  };
+  await rain(5000);
   expect(world.state().footprints?.map((item) => item.spaceId)).toEqual([gallery]);
-  await world.act("ada", "world.weather.set", { rainIntensity: 0 });
+  await rain(0);
   expect(JSON.stringify(look(hall))).not.toContain("footprints");
   world.later(86_399_999n);
   expect(JSON.stringify(look(gallery))).toContain("footprints");
