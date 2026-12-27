@@ -108,15 +108,15 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         expect(result.status, JSON.stringify([key, result.body])).toBe(status);
       };
       const pick = (objectId: string) =>
-        act("take-" + objectId, "visitor.mobility", { action: { kind: "pickup", objectId } });
+        act(`take-${objectId}`, "visitor.mobility", { action: { kind: "pickup", objectId } });
       const lamp = (key: string, kind: string) =>
         act(key, "visitor.sense", { action: { kind, target: lantern } });
       const heat = (targetId: string) =>
-        act("heat-" + targetId, "visitor.commons", {
+        act(`heat-${targetId}`, "visitor.commons", {
           action: { kind: "hold", objectId: lantern, targetId },
         });
       const pour = (into: string) =>
-        act("pour-" + into, "visitor.commons", { action: { kind: "pour", objectId: jug, into } });
+        act(`pour-${into}`, "visitor.commons", { action: { kind: "pour", objectId: jug, into } });
       await act("join", "visitor.join");
       await pick(lantern);
       await act("north", "visitor.move", { exit: "north" });
@@ -133,15 +133,15 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await lamp("relight", "light");
       await heat(stool);
       await lamp("out", "extinguish");
-      // One decision interval after the fixture's birth. Only the crate catches exposed.
-      const spread = await submit(advanceCommand(world, "spread", 160000n, await revision()));
-      expect(spread.status, JSON.stringify(spread.body)).toBe(200);
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
       await act("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
       await act("listen", "visitor.sense", { action: { kind: "listen" } });
       const blow = { toolId: lantern, targetId: "visitor-object-0", action: "Strike the keeper." };
       await act("warn", "visitor.referee", blow, 409);
       await act("death", "visitor.referee", { ...blow, confirmCommandId: "warn" });
+      // One decision interval after the fixture's birth. Only the crate catches exposed.
+      const spread = await submit(advanceCommand(world, "spread", 160000n, await revision()));
+      expect(spread.status, JSON.stringify(spread.body)).toBe(200);
       const passes = await owner.request(
         `/scene/perception-passes?${new URLSearchParams(scope)}`,
         null,
@@ -163,9 +163,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         ...pair("pour-beacon.desk", start),
         ...pair("relight", stop),
         ...pair("out", start),
-        ...pair("spread", stop),
         ...pair("break", "I heard a sound stop: ring below. Gone."),
         ...pair("death", "I heard a sound stop: breath below. Gone."),
+        ...pair("spread", stop),
       ]);
       await expectHistoryReplayInert(owner);
     },
