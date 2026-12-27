@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createPartitionSnapshot, SnapshotConflictError } from "@clockgrove/application";
 import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
+import { CONSOLIDATION_PAGE } from "@clockgrove/kernel";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlSnapshotStore,
@@ -236,7 +237,18 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
       const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
-      const [mine, fresh, ours, busy] = await Promise.all([start(), start(), start(), start()]);
+      // Four simultaneous arrivals can fill the local bridge with consolidation workflows.
+      // Freeze the first page on arrival alone, before a greeting can enter its manifests.
+      const arrived = async () => {
+        const guest = await start();
+        const page = `SELECT count(*) FROM clockgrove.consolidation_jobs
+          WHERE timeline_id = '${guest.scope.timelineId}' AND slot = 0 AND state = 'committed'`;
+        while (Number(await sql(page)) < CONSOLIDATION_PAGE)
+          await new Promise((done) => setTimeout(done, 500));
+        return guest;
+      };
+      const [mine, fresh] = await Promise.all([arrived(), arrived()]);
+      const [ours, busy] = await Promise.all([arrived(), arrived()]);
       const water = (of: Mine) => act(of, "plot-water", { plotId: STILE, quantity: 1 });
 
       const lastAct = async () => {
@@ -344,8 +356,8 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
 
       const friends = async () => {
         const friend = (await call("enter_world", { invitation: ours.invitation })).value;
-        await say(ours, "Shall we?");
-        await say(friend, "Let us.");
+        expect(await say(ours, "Shall we?")).toMatchObject({ status: "committed" });
+        expect(await say(friend, "Let us.")).toMatchObject({ status: "committed" });
         const asked = await undo(ours);
         expect(asked).toMatchObject({
           status: "refused",
@@ -399,7 +411,9 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             ?.text;
         await act(busy, "plot-claim", { plotId: STILE });
         await water(busy);
-        await act(busy, "game-start", { game: "visits" });
+        expect(await act(busy, "game-start", { game: "visits" })).toMatchObject({
+          status: "committed",
+        });
         // A conversation an undo reaches into stays, closed, so what it holds is no measure here.
         const world = async () =>
           (await held(busy)).filter((row) => !row.startsWith("conversation_sessions "));
