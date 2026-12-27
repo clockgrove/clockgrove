@@ -45,6 +45,7 @@ export function canMergePlayState(state: Partial<WorldState>, reasons: Set<strin
       "conversationMode",
       "scriptedConversationLines",
       "heldBy",
+      "recall",
     ]);
   for (const visitor of state.visitors ?? [])
     check(visitor, [

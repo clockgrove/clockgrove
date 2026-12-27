@@ -186,7 +186,7 @@ export function moveWithDamage(
 ) {
   const movement = decideVisitorMobility(policy, current, visitor, act);
   const damage =
-    movement.ok && act.kind !== "crossSpace" && act.kind !== "give"
+    movement.ok && act.kind !== "crossSpace" && act.kind !== "give" && act.kind !== "recall"
       ? settleDamage(policy, current, visitor, act, cause, movement, whole)
       : undefined;
   return { movement, damage };

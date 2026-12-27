@@ -16,6 +16,7 @@ export interface Possession {
 /** The caller resolves the route, frame and recipient presence in this timeline. */
 // package-export
 export type MobilityAction =
+  | { readonly kind: "recall"; readonly objectId: ObjectId }
   | { readonly kind: "pickup"; readonly objectId: ObjectId }
   | { readonly kind: "drop"; readonly objectId: ObjectId }
   | {
@@ -44,7 +45,7 @@ export type MobilityAction =
       readonly exit?: string;
     };
 
-type Rule = MobilityAction["kind"] | "moveWithinSpace";
+type Rule = Exclude<MobilityAction["kind"], "recall"> | "moveWithinSpace";
 interface Binding {
   readonly policyId: string;
   readonly policyVersion: string;
@@ -215,7 +216,11 @@ export function resolve(
     for (const visited of path) rooms.add(visited);
     return true;
   }
+  const root =
+    action.kind === "recall" ? objects.find((o) => o.objectId === action.objectId) : undefined;
   const known =
+    (!root ||
+      (includeAncestry(root.spaceId) && !!root.recall && includeAncestry(root.recall.home))) &&
     includeAncestry(visitor.spaceId) &&
     (action.kind !== "crossSpace" || includeAncestry(action.spaceId));
   const matching = (type: Binding["scopeType"], ids: readonly string[]) =>
@@ -244,7 +249,8 @@ export function resolve(
     scopeId,
   }));
   if (!known) return { versions, denial: "The room hierarchy is unavailable." };
-  const rules: Rule[] = [action.kind];
+  const rules: Rule[] = action.kind === "recall" ? ["give", "drop"] : [action.kind];
+  if (root && root.spaceId !== root.recall?.home) rules.push("crossSpace");
   if (action.kind !== "crossSpace") rules.push("moveWithinSpace");
   for (const binding of chain) {
     const denied = rules.find((rule) =>

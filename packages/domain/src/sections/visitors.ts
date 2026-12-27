@@ -1,3 +1,5 @@
+import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
@@ -13,7 +15,7 @@ declare module "../section.js" {
   interface WorldSections {
     visitors: {
       state: "visitors";
-      thing: "heldBy" | "burning";
+      thing: "recall" | "heldBy" | "burning";
     };
   }
 }
@@ -25,10 +27,21 @@ declare module "../world.js" {
   interface WorldEntity {
     /** Who holds it. Only the outermost of what is carried has a holder; what is inside has none. */
     readonly heldBy?: Holder;
+    readonly recall?: {
+      readonly home: SpaceId;
+      readonly seen: readonly string[];
+      readonly carrier?: WorldPersonaId;
+    };
     /** It was lit and not put out since. */
     readonly burning?: true;
   }
 }
+
+const recallSchema = z.strictObject({
+  home: z.string().min(1),
+  seen: z.array(z.string().min(1)),
+  carrier: z.string().min(1).optional(),
+});
 
 export const visitorsSection: WorldSection<"visitors"> = {
   id: "visitors",
@@ -42,6 +55,10 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
   },
   thing: {
+    recall: {
+      check: (thing) => validateOwnedPart(thing.recall, recallSchema.parse),
+      kept: () => true,
+    },
     heldBy: {
       check: (thing) => validateOwnedPart(thing.heldBy, holderSchema.parse),
       kept: () => true,

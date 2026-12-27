@@ -30,6 +30,8 @@ import {
   moveWithDamage,
   neededUntilNow,
   type Possession,
+  recalledThing,
+  recallRecord,
   settleSupports,
   spentDwells,
   VISITOR_BODY_KIND,
@@ -92,6 +94,8 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly returnFrame?: string;
+  readonly recall?: ReturnType<typeof recallRecord>;
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
@@ -406,11 +410,22 @@ export function moveThing(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
   const gone = moved.payload.damage && settlingGone(act, moved.next);
+  const recall =
+    action.kind === "pickup"
+      ? recallRecord(act.policy, act.current, act, action.objectId)
+      : undefined;
   const movement = {
     ...moved,
     ...(gone && { next: gone.changed }),
     payload: {
       ...moved.payload,
+      ...(recall && { recall }),
+      ...(action.kind === "recall" && {
+        returnFrame: frameOf(
+          act.installed,
+          findEntity(act.state.entities, action.objectId)!.recall!.home,
+        ),
+      }),
       ...acts,
       ...(placed && hold),
     },
@@ -440,6 +455,11 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   const moved = new Set(event.objectIds);
   const entities = state.entities.map((entity) => {
     if (!moved.delete(entity.objectId)) return entity;
+    if (action.kind === "recall") {
+      const home = findEntity(state.entities, action.objectId)?.recall?.home;
+      if (!home || !event.returnFrame) throw new PartitionStateIntegrityError("malformed-document");
+      return recalledThing(state, entity, home, event.returnFrame);
+    }
     if (action.kind === "crossSpace") {
       const frame = state.spatialFrames.find((item) => item.frameId === action.frameId);
       if (!frame) throw new PartitionStateIntegrityError("malformed-document");

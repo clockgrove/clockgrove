@@ -13,6 +13,7 @@ import {
 import { type PossessionAct, sharedBy } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
 import { visitorConditionDenial } from "../reach.js";
+import { recalledThing } from "../recall.js";
 import { visitorConditionsOf } from "../things.js";
 
 function pickUp(act: PossessionAct, action: { readonly objectId: ObjectId }) {
@@ -120,6 +121,24 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
   ]);
 }
 
+function recall(act: PossessionAct, { objectId }: { objectId: ObjectId }) {
+  const { state, policy, entities, objects, accept, moving, possessions, refuse } = act;
+  const home = entities.get(objectId)?.recall?.home;
+  const room = policy.spaceDefinitions.find((r) => r.id === home);
+  const frame = room?.frame?.frameId ?? home;
+  if (
+    !home ||
+    !frame ||
+    !state.spatialFrames.some((f) => f.frameId === frame) ||
+    objects.some((o) => o.movement?.status === "active")
+  )
+    return refuse("unavailable", "That cannot return now.");
+  return accept(
+    state.entities.map((e) => (moving.has(e.objectId) ? recalledThing(state, e, home, frame) : e)),
+    possessions.filter((p) => p.objectId !== objectId),
+  );
+}
+
 declare module "../family.js" {
   interface VisitorFamilies {
     carrying: true;
@@ -128,6 +147,6 @@ declare module "../family.js" {
 
 export const carryingFamily: VisitorFamily<"carrying"> = {
   id: "carrying",
-  lengths: { pickup: 10_000, drop: 10_000, give: 10_000 },
-  possessions: { pickup: pickUp, drop, give },
+  lengths: { recall: 10_000, pickup: 10_000, drop: 10_000, give: 10_000 },
+  possessions: { recall, pickup: pickUp, drop, give },
 };

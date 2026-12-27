@@ -1,6 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
-import { afterBar, type MobilityAction } from "@clockgrove/kernel";
+import { afterBar, type MobilityAction, recallChoices } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
 import { damageReceipt } from "../damage.js";
@@ -13,7 +13,7 @@ import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
-type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" }>;
+type CarryingAction = Extract<MobilityAction, { kind: "pickup" | "drop" | "give" | "recall" }>;
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -26,7 +26,8 @@ function decodeCarrying(value: unknown): CarryingAction {
     const objectId = decodeOpaqueId(value.objectId, "ObjectId");
     const { kind, recipient: r } = value;
     const length = Object.keys(value).length;
-    if ((kind === "pickup" || kind === "drop") && length === 2) return { kind, objectId };
+    if ((kind === "pickup" || kind === "drop" || kind === "recall") && length === 2)
+      return { kind, objectId };
     if (kind === "give" && length === 3 && isRecord(r) && Object.keys(r).length === 2) {
       if (r.kind === "persona" && "personaId" in r)
         return {
@@ -62,7 +63,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     if (!mobility || !act.installed.spaceDefinitions) return [];
     const movable = movableKinds(policy);
     const takers = giftTakers(scene);
-    return things.flatMap(({ id, name, held, loose, entity }) => {
+    const local = things.flatMap(({ id, name, held, loose, entity }) => {
       const carry = (kind: "pickup" | "drop", says: string) =>
         offer({ kind, objectId: id }, `${says} ${name}`, VISITOR_MOBILITY, {
           action: { kind, objectId: id },
@@ -83,16 +84,32 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
         ? [carry("pickup", "pick up")]
         : [];
     });
+    return local.concat(
+      recallChoices(policy, act.state, act).map(({ id, name }) => {
+        const action = { kind: "recall", objectId: id };
+        return offer(action, `call ${name} back`, VISITOR_MOBILITY, { action });
+      }),
+    );
   },
 
   // A lost support can affect another room.
   reads({ payload }, { world }) {
     const kind = actionOf(payload)?.kind;
-    return world.structure && kind !== "give" ? undefined : { named: textsIn(payload) };
+    return kind === "recall" || (world.structure && kind !== "give")
+      ? undefined
+      : { named: textsIn(payload) };
   },
   run(act, { action }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
+    if (action.kind === "recall") {
+      const thing = recallChoices(act.policy, act.state, act).find(
+        (item) => item.id === action.objectId,
+      );
+      return thing
+        ? moveThing(act, held, { kind: "recall", objectId: thing.objectId })
+        : refused({ code: "not-held", reason: "You cannot call that back here." });
+    }
     const character =
       action.kind === "give" && action.recipient.kind === "character"
         ? action.recipient.objectId
@@ -123,11 +140,28 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       )
         return state;
       const holder =
-        action.kind === "drop"
+        action.kind === "drop" || action.kind === "recall"
           ? null
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
+      const record = (payload as { recall?: import("../mobility.js").MobilityPayload["recall"] })
+        .recall;
+      const thing = findEntity(state.entities, action.objectId);
+      if (thing && (record || thing.recall)) {
+        const prior = record ?? thing.recall!;
+        const { carrier: _, ...base } = prior;
+        const recall =
+          action.kind === "recall"
+            ? base
+            : action.kind === "give" && action.recipient.kind === "persona"
+              ? { ...base, carrier: action.recipient.personaId }
+              : prior;
+        state = {
+          ...state,
+          entities: state.entities.map((e) => (e === thing ? { ...e, recall } : e)),
+        };
+      }
       const next = passingFacts(holderFacts(state, action.objectId, holder), payload);
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
         return next;
