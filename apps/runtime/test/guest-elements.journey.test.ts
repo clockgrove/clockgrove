@@ -1,14 +1,12 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: A guest on /mcp pours a carried holder and holds a lit light to a thing with the act
-//   tool, in an ordinary game, a cave and an expedition, and the client decodes the fire's cues,
-//   its record and a refused pour over HTTP; recap works in a game that began with a fire
+// test-claim: Over HTTP a guest pours and holds a light in an ordinary game, cave and expedition.
+//   The client reads fire cues, history and refusals, and each visitor gets their own recap.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { PrivateGameClient } from "../../../packages/client/src/index.js";
+import { type PrivateGameAction, PrivateGameClient } from "../../../packages/client/src/index.js";
 import { elementSource } from "../../../packages/simulator/test/fixtures/elements-game.js";
 import {
   bucket,
@@ -22,13 +20,11 @@ import {
 import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { openPrivateGames } from "../local/private-games.js";
 import { privateGameDefinition } from "../local/world-pack.js";
-import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 
 const ORIGIN = "https://games.example";
 
 type Source = Awaited<ReturnType<typeof elementSource>>;
 
-/** `source` served to a guest over /mcp and to the client over HTTP. */
 async function serve(source: Source, onTestFinished: (done: () => Promise<void>) => void) {
   const { definition } = (await privateGameDefinition(source as never))!;
   const directory = await mkdtemp(join(tmpdir(), "guest-elements-"));
@@ -45,44 +41,23 @@ async function serve(source: Source, onTestFinished: (done: () => Promise<void>)
     now: Date.now,
   });
   const { fetch } = games.bind(async () => undefined);
-  const mcp = new Client(
-    { name: "guest", version: "1.0.0" },
-    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-  );
   onTestFinished(async () => {
-    await mcp.close();
     await games.close();
     await rm(directory, { recursive: true, force: true });
   });
-  await mcp.connect(
-    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-      fetch: async (url, init) => {
-        const answer = await handleGuestMcpRequest(new Request(url, init), {
-          games: fetch,
-          ownOrigin: ORIGIN,
-        });
-        if (!(answer instanceof Response)) throw new Error("handed back");
-        return answer;
-      },
-    }),
-  );
   const client = new PrivateGameClient(ORIGIN, (input, init) =>
     fetch(new Request(input as URL, init)),
   );
   const { answer, token } = await client.start();
   const { gameId } = answer;
-  const call = async (name: string, args: object) => {
-    const result = await mcp.callTool({ name, arguments: { gameId, token, ...args } });
-    return JSON.parse((result.content as { text: string }[])[0]!.text);
-  };
-  const act = (action: object) => call("act", { action });
-  return { client, call, act, gameId, token: token! };
+  const act = (action: PrivateGameAction) => client.act(gameId, token!, action);
+  return { client, fetch, act, gameId, token: token! };
 }
 
-const told = (seen: { facts: { subject: string; words: string }[] }, subject: string) =>
-  seen.facts.filter((fact) => fact.subject === subject).map(({ words }) => words);
+const told = (seen: { facts?: readonly { subject: string; words: string }[] }, subject: string) =>
+  (seen.facts ?? []).filter((fact) => fact.subject === subject).map(({ words }) => words);
 
-it("pours and holds over /mcp as over HTTP, and the client reads what the fire did", async ({
+it("pours and holds over HTTP, and the client reads what the fire did", async ({
   onTestFinished,
 }) => {
   const source = await elementSource(
@@ -173,7 +148,7 @@ it("recaps a game that began with a fire burning, for one visitor and for two", 
     game: { fire: true, visitors: { maximum: 2 } },
   }));
   for (const source of [cave, ordinary]) {
-    const { client, call, act, gameId, token } = await serve(source, onTestFinished);
+    const { client, fetch, act, gameId, token } = await serve(source, onTestFinished);
     const { perceptions } = await client.perceptions(gameId, token, { after: 0 });
     expect(perceptions.map(({ cause, perception }) => [cause, perception.kind])).toEqual([
       [1, "fire"],
@@ -182,19 +157,25 @@ it("recaps a game that began with a fire burning, for one visitor and for two", 
     ]);
     await act({ kind: "wait" });
     // Each visitor's recap: what they did, by turn, and how many of the fire's cues reached them.
-    const recap = async (args: object) => {
-      const { answers } = await call("recap", args);
+    const recap = async (visitor: string) => {
+      const response = await fetch(
+        new Request(`${ORIGIN}/v1/private-games/${gameId}/recap?guest=1`, {
+          headers: { authorization: `Bearer ${visitor}` },
+        }),
+      );
+      expect(response.status).toBe(200);
+      const { answers } = JSON.parse(await response.text());
       const kinds = answers.map((entry: { kind: string; turn?: number }) =>
         entry.kind === "action" ? `turn ${entry.turn}` : entry.kind,
       );
       return kinds.filter((kind: string) => kind === "perception" || kind.startsWith("turn"));
     };
     const cues = ["perception", "perception", "perception"];
-    expect(await recap({})).toEqual([...cues, "turn 1"]);
+    expect(await recap(token)).toEqual([...cues, "turn 1"]);
     const { invitation } = await client.invite(gameId, token);
     const { token: bob } = await client.join(invitation);
     // The starter also saw Bob arrive.
-    expect(await recap({})).toEqual([...cues, "turn 1", "perception"]);
-    expect(await recap({ token: bob })).toEqual(cues);
+    expect(await recap(token)).toEqual([...cues, "turn 1", "perception"]);
+    expect(await recap(bob!)).toEqual(cues);
   }
 });

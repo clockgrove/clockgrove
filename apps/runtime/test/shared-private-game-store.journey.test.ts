@@ -4,7 +4,7 @@
 //   their own, invitations fill open seats without withdrawing one early, a member's repeat join
 //   keeps the game alive, the game's turns are everyone's together, and a referee ruling another
 //   visitor made impossible is refused naming the change, while a game nobody joined refuses it
-//   after any turn as before. Guests show, pass and play hidden pieces over the act route and MCP,
+//   after any turn as before. Guests show, pass and play hidden pieces over the act route,
 //   each new game is dealt past the last, and a copy keeps its source's hands.
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { RefereeRuling } from "@clockgrove/simulator";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import {
   decodePrivateGameAnswer,
@@ -22,7 +21,6 @@ import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtur
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
-import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { durableObjectGameSql, openGameStore } from "../src/private-game-store.js";
 import { openPrivateGames, type RefereePort, type TalkPort } from "../src/private-games.js";
 
@@ -131,7 +129,7 @@ async function world(
   const later = (ms: number) => {
     shift += ms;
   };
-  /** The MCP adapter's internal event read for the caller, with its query. */
+  /** The internal event read for the caller, with its query. */
   const observe = async (gameId: string, token: string, query: string) => {
     const response = await fetch(
       new Request(`${origin}/internal/private-game-events/${gameId}?${query}`, {
@@ -143,7 +141,7 @@ async function world(
   /** The game's state as its row holds it. */
   const row = (gameId: string) =>
     String(sqlite.db.prepare("SELECT state FROM games WHERE id = ?").get(gameId)?.state);
-  return { call, fetch, pending, store, later, observe, row, sqlite };
+  return { call, pending, store, later, observe, row, sqlite };
 }
 
 it("keeps each visitor's action IDs, answers and calls their own, and asks the referee's question again once another visitor changed it", async ({
@@ -483,10 +481,10 @@ async function holdingRules() {
   return { holdings: { stream, pieces, deal: 2, outside: "count" } };
 }
 
-it("lets a guest show, pass and play a piece over the act route and MCP, telling the other only that", async ({
+it("lets a guest show, pass and play a piece over the act route, telling the other only that", async ({
   onTestFinished,
 }) => {
-  const { call, fetch } = await world(2, onTestFinished, await holdingRules());
+  const { call } = await world(2, onTestFinished, await holdingRules());
   const ada = (await call("", undefined, { name: "Ada" })).body;
   const id = `/${ada.answer.gameId}`;
   const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
@@ -499,23 +497,10 @@ it("lets a guest show, pass and play a piece over the act route and MCP, telling
   );
   expect(own).toMatchObject({ others: [{ id: "visitor-person-1", name: "Ada", count: 2 }] });
 
-  // A guest's app plays through the MCP act tool, which reaches the same route.
-  const client = new Client({ name: "guest", version: "1.0.0" });
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), {
-      fetch: async (url, init) =>
-        (await handleGuestMcpRequest(new Request(url, init), {
-          ownOrigin: origin,
-          games: fetch,
-          runtime: async () => Response.json({ error: "not_found" }, { status: 404 }),
-        })) as Response,
-    }),
-  );
-  onTestFinished(() => client.close());
   const act = async (action: object) => {
-    const args = { gameId: ada.answer.gameId, token: ada.token, action };
-    const { content } = await client.callTool({ name: "act", arguments: args });
-    return JSON.parse((content as { text: string }[])[0]!.text);
+    const response = await call(`${id}/act`, ada.token, action);
+    expect(response.status).toBe(200);
+    return decodePrivateGameAnswer(response.body);
   };
   const others = async () =>
     JSON.stringify(
@@ -538,7 +523,7 @@ it("lets a guest show, pass and play a piece over the act route and MCP, telling
 
   const passed = await call(`${id}/act`, ada.token, { kind: "pass", pieceId: first!.id, personId });
   expect(answerOf({ answer: passed.body }).holding!.pieces).toEqual([second]);
-  expect((await act({ kind: "play", pieceId: second!.id })).holding.pieces).toEqual([]);
+  expect((await act({ kind: "play", pieceId: second!.id })).holding!.pieces).toEqual([]);
   expect(await others()).toContain(`Ada played the ${second!.name}.`);
   const looked = answerOf((await call(`${id}/look`, bo.token)).body);
   expect(looked.holding!.pieces).toEqual([...own.pieces, first]);

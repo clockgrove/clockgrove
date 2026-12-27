@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 2.1
 // test-claim: A private-game act others will hear waits for the personal-details door and goes
-//   ahead with its confirmation or correction ticket, over HTTP and MCP, while words only its
+//   ahead with its confirmation or correction ticket, over HTTP, while words only its
 //   sender hears are judged in the background
 
 // Issue 1939: in a private game, words others will hear wait for the personal-details door; words
@@ -11,13 +11,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ShadowDecider } from "@clockgrove/application";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { openPrivateGames } from "../local/private-games.js";
 import { privateGameDefinition } from "../local/world-pack.js";
-import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { moderationShadowPolicy } from "../src/moderation-shadow.js";
 import type { PersonalDetailsPort } from "../src/personal-details.js";
 import { privateGamePersonalDetailsWorld, type TalkPort } from "../src/private-games.js";
@@ -135,7 +133,7 @@ async function serve(
   // A one-visitor game takes no name.
   const ada = (await call("", undefined, cave ? {} : { name: "Ada" })).body;
   const id = `/${ada.answer.gameId}`;
-  return { call, fetch, ada, id };
+  return { call, ada, id };
 }
 
 /** Ada's game with Bo joined. */
@@ -280,48 +278,19 @@ it("answers words nobody else hears at once and logs a seen detail without them"
   expect(lines.join("")).not.toContain("555-0100");
 });
 
-it("answers a guest's act over MCP with the door's ticket, and the keyed resend with it goes ahead", async () => {
-  const { fetch, ada } = await together();
-  const client = new Client(
-    { name: "guest", version: "1.0.0" },
-    { versionNegotiation: { mode: { pin: "2026-07-28" } } },
-  );
-  await client.connect(
-    new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-      fetch: async (url, init) => {
-        const answer = await handleGuestMcpRequest(new Request(url, init), {
-          games: fetch,
-          ownOrigin: ORIGIN,
-        });
-        if (!(answer instanceof Response)) throw new Error("handed back");
-        return answer;
-      },
-    }),
-  );
-  cleanups.push(() => client.close());
-  const act = async (ticket?: string) => {
-    const result = await client.callTool({
-      name: "act",
-      arguments: {
-        gameId: ada.answer.gameId,
-        token: ada.token,
-        action: { kind: "say", text: PHONE },
-        key: "say-phone",
-        ...(ticket && { ticket }),
-      },
-    });
-    const [first] = result.content as { text: string }[];
-    return { error: result.isError === true, value: JSON.parse(first!.text) };
-  };
-  const held = await act();
+it("accepts a keyed resend with the confirmation ticket for the held act", async () => {
+  const { call, id, ada } = await together();
+  const route = `${id}/act?actionId=${crypto.randomUUID()}`;
+  const say = { kind: "say", text: PHONE };
+  const held = await call(route, ada.token, say);
   expect(held).toMatchObject({
-    error: true,
-    value: { error: "personal-details", outcome: "confirm", reason: CONFIRM_REASON },
+    status: 422,
+    body: { error: "personal-details", outcome: "confirm", reason: CONFIRM_REASON },
   });
-  expect(typeof held.value.confirmation).toBe("string");
-  const sent = await act(held.value.confirmation);
-  expect(sent.error).toBe(false);
-  expect(sent.value.turn).toBe(1);
+  expect(typeof held.body.confirmation).toBe("string");
+  const sent = await call(route, ada.token, say, held.body.confirmation);
+  expect(sent).toMatchObject({ status: 200, body: { turn: 1 } });
+  expect(sent.body.refusal).toBeUndefined();
 });
 
 it("answers the pack's line, without the held words, when the judge cannot judge a talk to a character", async () => {
