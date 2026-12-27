@@ -10,6 +10,7 @@ import {
   standingSoundHeard,
   usesVisitorSenses,
   type VisitorSenses,
+  type VisitorMap,
   visitorBodySenses,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
@@ -54,7 +55,7 @@ declare module "../family.js" {
  * change keeps the exit it was heard through then, wherever its source is now.
  */
 function heardIn(
-  policy: Parameters<typeof heardStandingSounds>[0],
+  policy: VisitorMap,
   spaceId: SpaceId,
   state: WorldState,
   senses: VisitorSenses,
