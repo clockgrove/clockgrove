@@ -4,6 +4,9 @@
 // test-reason: Building and journaling a town at all three scales needs the nightly runner.
 
 import {seedProjectionHash} from "@clockgrove/application";
+import {decodeOpaqueId} from "@clockgrove/contracts";
+import {createWorldState} from "@clockgrove/domain";
+import {createWorldSchedules,createDeterministicIdSource} from "@clockgrove/kernel";
 import {expect,it} from "vitest";
 import {applyMigrations,withDisposableDatabase,
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -15,16 +18,16 @@ import {type DatabaseFixture,provisionTestWorld,truthOf,withClient} from "./worl
 const day = 86_400_000n;
 it.each([128,1280,12800])("advances %i residents by place",async size=>{
   const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
-  const world = await placesWorld({places,residentsPerPlace:size/places});
+  const world = await placesWorld({places,quietTown:true});
   const start = world.birth.state.simulationTime;
   // Sample between decision rounds, as in the kernel's quiet month.
   const dueAt=start+3n*day;
-  const schedules=world.birth.schedules.map(item=>{
-    const decision=item as {id:string};
-    return {...decision,dueAt,idempotencyKey:decision.id+":"+dueAt};
-  });
+  const original=world.birth.state;
+  const entities=Array.from({length:size},(_,i)=>({...original.entities[i%places]!,objectId:decodeOpaqueId("places.resident-"+String(i).padStart(5,"0"),"ObjectId")}));
+  const state=createWorldState({...original,entities,wellbeing:{entries:entities.map(({objectId})=>({...original.wellbeing!.entries[0]!,objectId}))}});
+  const schedules=createWorldSchedules(state,world.behavior,createDeterministicIdSource({commandId:decodeOpaqueId(world.birth.genesisCommandId,"CommandId"),eventIndex:0,randomStream:"genesis"})).map(decision=>({...decision,dueAt,idempotencyKey:decision.id+":"+dueAt}));
   expect(schedules).toHaveLength(size);
-  const birth={...world.birth,schedules,expectedSeedProjectionHash:seedProjectionHash({...world.birth,schedules})};
+  const birth={...world.birth,state,schedules,expectedSeedProjectionHash:seedProjectionHash({...world.birth,state,schedules})};
   await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
     await applyMigrations(fixture.tools,fixture.environment);
     const played=await provisionTestWorld(fixture,{...world,birth,genesis:{seed:async()=>({ok:true,birth})}},"principal-places");

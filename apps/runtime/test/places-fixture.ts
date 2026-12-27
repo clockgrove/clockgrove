@@ -66,7 +66,7 @@ export async function placesSource({
   ownership,
   escaped = false,
   stocked = false,
-  residentsPerPlace,
+  quietTown,
 }: {
   readonly places: number;
   readonly declared?: boolean;
@@ -84,7 +84,7 @@ export async function placesSource({
   /** Each room has a larder and a basket too, with food in them. */
   readonly stocked?: boolean;
   /** A town has only residents, with dry weather for measuring quiet days. */
-  readonly residentsPerPlace?: number;
+  readonly quietTown?: boolean;
 }): Promise<PackSource> {
   const { source } = await loadPack(`${WORLDS_ROOT}/fixture`);
   const { manifest, resources } = source;
@@ -148,12 +148,13 @@ export async function placesSource({
     placement: { coordinates: [100n, 100n], space: { id: room(index), version: 1 } },
   });
   const behavior = read("policies/behavior.json") as { policy?: object };
-  if (residentsPerPlace) {
+  if (quietTown) {
     const { environment } = behavior.policy as { environment: { weatherSegments: object[] } };
+    behavior.policy={...behavior.policy,decisionIntervalMs:259_200_000n};
     environment.weatherSegments = [{ durationMs: 86_400_000n, rainIntensity: 0, temperatureBand: "mild" }];
   }
   const policies: [string, object][] = [
-    ["clock", read("policies/clock.json")],
+    ["clock", {...read("policies/clock.json"),...(quietTown && {decisionIntervalMs:259_200_000n})}],
     ["crisis-referral", read("policies/crisis-referral.json")],
     ["ai-disclosure", read("policies/ai-disclosure.json")],
     [
@@ -229,10 +230,7 @@ export async function placesSource({
     archetypes: await all(Object.entries(kinds), ([id, kind]) =>
       write(id, `archetypes/${id}.json`, { ...kind, id }),
     ),
-    actors: residentsPerPlace ? await all(Array.from({length: places * residentsPerPlace}, (_, i) => i), i => {
-      const id = 'resident-' + String(i).padStart(5, '0');
-      return write(id, 'actors/' + id + '.json', actor(id, i % places, 'places.traveller-kind'));
-    }) : (
+    actors: quietTown ? await all(indexes, i => write(traveller(i), 'actors/' + traveller(i) + '.json', actor(traveller(i), i, 'places.traveller-kind'))) : (
       await all(indexes, (index) =>
         Promise.all([
           write(
