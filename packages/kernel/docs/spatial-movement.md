@@ -285,7 +285,7 @@ and payload), except `resource.consumed`. `movement.scope@5` refuses:
 
 - `payload.at` rejects interrupts or replans beyond world time plus `decisionIntervalMs` before execution.
 - `state.simulationTime` limits move duration to `decisionIntervalMs`.
-- `events` enforces `world.advance` limits (4096 events, 1024 decisions).
+- `events` enforces `world.advance` limits (409,600 events, 1024 decisions).
 
 See `worlds/fixture/reference/scenarios/` for `boundary-walk`, `walk-crossings`,
 `walk-out-of-den`, `fence-gap-portal` and `street-dwell`.

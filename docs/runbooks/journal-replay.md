@@ -87,7 +87,7 @@ The kernel call runs while the transaction is idle, so the idle bound (the Worke
 
 **Due work.** `PostgreSqlDueWorkReader` answers `pendingWork` (earliest pending `due_at`, open continuation) and `dueSchedules`. `advanceDueWork` first runs an open continuation's chunks. Then, while a schedule is due by `through`, it issues one trusted `world.advance`:
 
-ID `trusted:advance:<timelineId>:<partitionId>:<revision>:<targetTime>`, expected revision `<revision>`, budget `DUE_WORK_ADVANCE_BUDGET` (16 inputs, 4096 events). A stale revision re-reads and retries; trusted IDs make a retry append nothing twice.
+ID `trusted:advance:<timelineId>:<partitionId>:<revision>:<targetTime>`, expected revision `<revision>`, budget `DUE_WORK_ADVANCE_BUDGET` (16 inputs, 409,600 events). A stale revision re-reads and retries; trusted IDs make a retry append nothing twice.
 
 [word-budget]: # (441)
 

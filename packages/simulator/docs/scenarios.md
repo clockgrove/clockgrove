@@ -30,7 +30,7 @@ Bounds (`SCENARIO_LIMITS`):
 | equivalences | 16 | `SCENARIO_BOUND_EXCEEDED`, while decoding |
 | assertions | 64 | `SCENARIO_BOUND_EXCEEDED`, while decoding |
 | kernel chunks per advance | 4096 | `SCENARIO_BOUND_EXCEEDED`, while running |
-| `maxInputs`/`maxEvents` | 1 to 100000 | `MALFORMED_INPUT` |
+| `maxInputs`/`maxEvents` | 1–100000/1–409600 | `MALFORMED_INPUT` |
 | supplied data nesting depth | 32 | `MALFORMED_INPUT` |
 
 Live advances above 4096 chunks refuse at `scenario.steps[<n>].stepMs`; steps above 4096 continuation

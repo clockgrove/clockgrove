@@ -31,16 +31,17 @@ import {
   type WorldBehaviorPack,
   type WorldEntity,
 } from "@clockgrove/domain";
-import type {
-  BeliefPolicy,
-  GameMove,
-  GameTry,
-  HoldingsRead,
-  RelationshipPolicy,
-  UtilityDecisionResolution,
-  VisitorRoles,
-  WorldKernelInput,
-  WorldKernelOutcome,
+import {
+  type BeliefPolicy,
+  type GameMove,
+  type GameTry,
+  type HoldingsRead,
+  MAX_EVENTS_PER_CALL,
+  type RelationshipPolicy,
+  type UtilityDecisionResolution,
+  type VisitorRoles,
+  type WorldKernelInput,
+  type WorldKernelOutcome,
 } from "@clockgrove/kernel";
 import type {
   EncodedDecisionCognitionReads,
@@ -106,7 +107,10 @@ export const KERNEL_EVENT_PRIVACY_CLASS = decodePrivacyCategory("public_scene");
  * 16 shortens each lock hold at the cost of more continuation chunks
  * (docs/runbooks/runtime.md#runtime-budgets-and-load-curves).
  */
-export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({ maxInputs: 16, maxEvents: 4096 });
+export const DUE_WORK_ADVANCE_BUDGET = Object.freeze({
+  maxInputs: 16,
+  maxEvents: MAX_EVENTS_PER_CALL,
+});
 
 /** Trusted commands derive every byte from their identity, so a retry sends identical bytes. */
 export const TRUSTED_COMMAND_ISSUED_AT = "1970-01-01T00:00:00.000Z";
