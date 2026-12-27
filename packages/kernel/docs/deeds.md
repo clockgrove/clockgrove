@@ -141,3 +141,30 @@ The defaults are the private game's rules for word of deeds (`packages/simulator
   relationship policy decays weekly too.
 
 [word-budget]: # (220)
+
+## Encounter choices
+
+A pack can add `"encounters": ["tell", "forgive", "fetch", "guard", "warn"]` to its
+deed policy. Each choice is independent. An absent or empty list enables none.
+
+`deedChoices` proposes actions for one resident from its latest beliefs and outgoing
+relationships. The caller supplies residents eligible to meet or help. No choice itself
+moves anyone, grants access or records a belief.
+
+- **Tell** proposes the holder's account to a listener it trusts at least 5000.
+- **Forgive** makes `regardFor` set aside wrongs before a known kindness by the same
+  person (positive trust weight without added fear). Compare deed times, then known
+  world revisions on a tie. The kindness's bonus fades normally. Forgiven deeds remain
+  memories and can still be told.
+- **Fetch** at `avoidAtFear` over a wrong selects the most trusted eligible friend
+  elsewhere with a trust edge and current trust at least 5000. Smaller actor ID breaks ties.
+- **Guard** applies to a wrong involving the holder's property taken, forced or broken,
+  even when it cannot name the doer. It lasts while that belief stands, regardless of
+  forgiveness or fading distrust. Permission rules it out.
+- **Warn** at `refuseAtDistrust` proposes telling the listener the wrong even without
+  trusting the listener. It replaces a telling of the same deed.
+
+Both kinds of speech respect promises about the named doer. The trust floor follows
+the reference game's telling and fetching rules. All choices use simulation time.
+
+[word-budget]: # (235)
