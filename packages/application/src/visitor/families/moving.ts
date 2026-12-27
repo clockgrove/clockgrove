@@ -265,12 +265,15 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const movement = settled?.movement;
     const settlement = settling(act);
     const last = transition?.kind === "joined" ? locked.elsewhere?.last : undefined;
+    // A name-only transfer would replace the returning body's knowledge and fatigue.
+    const namingNewVisitor =
+      playerName && !state.visitors?.some((body) => body.personaId === personaId);
     return act.append(
       VISITOR_TRANSITION,
       transition && {
         ...witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
         ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
-        ...((last || playerName) && {
+        ...((last || namingNewVisitor) && {
           from: encodeCanonicalNode({
             ...((playerName ?? last?.playerName) && { playerName: playerName ?? last?.playerName }),
             ...(last?.needs && { needs: last.needs }),
