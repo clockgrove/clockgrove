@@ -1,4 +1,4 @@
-import type { CognitiveEventDraft } from "@clockgrove/contracts";
+import type { CognitiveEventDraft, StreamId } from "@clockgrove/contracts";
 import {
   decodeBeliefRevised,
   decodeEpisodeRecorded,
@@ -104,6 +104,7 @@ export interface PerceptionBatchEnd {
 export interface WorldCommandPerceptions {
   /** The full journal range when a resident heard a change hidden from the receipt. */
   readonly hearingRange?: WorldPartitionScope & {
+    readonly streamId: StreamId;
     readonly from: bigint;
     readonly to: bigint;
     readonly commandId: string;
