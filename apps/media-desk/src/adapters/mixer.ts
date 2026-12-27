@@ -14,7 +14,13 @@ export function assetgroveMixer(): Mixer {
 
   function start() {
     if (count >= MIXES_AT_ONCE) throw new Error("Mixer busy");
-    const worker = new Worker(new URL("./mix-worker.ts", import.meta.url), { execArgv: [] });
+    const hooks = new URL(
+      "../../../../packages/simulator/cli/typescript-hooks.mjs",
+      import.meta.url,
+    );
+    const worker = new Worker(new URL("./mix-worker.ts", import.meta.url), {
+      execArgv: ["--import", hooks.href],
+    });
     count++;
     worker.once("exit", () => {
       idle.delete(worker);
