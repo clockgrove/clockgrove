@@ -198,6 +198,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { storeLivingReport } from "./living-reports.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
@@ -4623,6 +4624,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial, correlationId) =>
           operator((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
+      livingReport: (context,input) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "",client=>storeLivingReport(client,context,input)),
       worldCommands: {
         look: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
