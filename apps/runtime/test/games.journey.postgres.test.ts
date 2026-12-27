@@ -211,6 +211,21 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
   const climbed = async (who: Guest) => {
     expect(await act(who, "game-start", { game: "climb" })).toBe("committed");
     const { id: gameId, tests } = (await games(who)).playing.at(-1);
+    const ask = { token: who.token, gameId, result: "preview", act: "go", exit: "hill" };
+    const preview = (await call("shared_try", ask)).value;
+    expect(preview.look.place.id).toBe(GREEN);
+    expect(preview.outcome).toEqual({
+      status: "preview",
+      stakes: {
+        test: "climb",
+        does: "Climb the hill.",
+        results: {
+          good: { happens: true, words: "Up in one go.", score: 2, ending: "win" },
+          fair: { happens: true, words: "Up at last.", score: 0, ending: "win" },
+          poor: { happens: false, words: "You slip back.", score: 0, ending: null },
+        },
+      },
+    });
     const answers = [];
     for (const result of ["poor", "good"]) {
       const args = { token: who.token, gameId, result, act: "go", exit: "hill" };
