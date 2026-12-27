@@ -8,6 +8,7 @@ import {
 import {
   perceiveVisitorSpeech,
   type Speech,
+  spokenFastenings,
   type VisitorSpeech,
   validSpeechText,
   witnessedSpeech,
@@ -16,6 +17,7 @@ import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refusedAt } from "../act.js";
+import { causedEvents, followed } from "../causing.js";
 import { VISITOR_SPEECH } from "../events.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
@@ -236,10 +238,21 @@ export const speechFamily: VisitorFamily<"speech"> = {
       addressedId && witnessed.witnesses.includes(addressedId) ? addressedId : undefined;
     const kept =
       speech.kind === "say" ? keepExchanges(act, listener ?? speech.speakerActorId) : undefined;
+    const opening = spokenFastenings(act.policy, state, spaceId, speech);
+    let record = kept;
+    if (opening) {
+      const before = kept?.changed ?? state;
+      const events = causedEvents(act, before, [opening]);
+      record = {
+        changed: followed(before, events),
+        lifecycle: [...(kept?.lifecycle ?? []), ...events],
+        remaining: kept?.remaining ?? act.locked.document.schedules,
+      };
+    }
     const append = act.append(
       VISITOR_SPEECH,
       { ...witnessed, ...(recipient !== undefined ? presentRecipient : {}) },
-      kept,
+      record,
     );
     if (kept) return act.perceiveEvents(append);
     if (witnessed.kind === "whisper" && character === undefined) return append;

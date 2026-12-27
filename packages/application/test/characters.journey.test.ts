@@ -287,6 +287,7 @@ async function live(
     refusal: result.refusal && [result.refusal.code, result.refusal.reason],
     answer: result.answer,
     types: append.events.map((event) => event.type),
+    speech: append.events.find((event) => event.type === "VisitorSpeech")?.payload,
     /** Whose talks ended, with whom, by whom, and what they are told. */
     ended: append.events.flatMap(({ type: told, payload: fact }) => {
       if (told !== "exchange.ended") return [];
@@ -958,4 +959,42 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   // A lead is one thing: an amount can go into another, with whoever is on it.
   const lead = await act("visitor.use", { toolId: "rope", targetId: "dog", use: "lead" });
   expect(lead.refusal?.[0]).toBe("tool-unsupported");
+});
+
+it("opens a spoken fastening for visitors and residents while preserving who hears the words", async () => {
+  const lock = { kind: "lock", fastened: true, withstands: 20, word: "Silver morning" };
+  const map = {
+    ...policy,
+    fastenings: [
+      { ...lock, id: "gate", on: { spaceId: "yard", exit: "south" } },
+      { ...lock, id: "lid", on: { entityId: "glass" }, allowWhisper: true },
+    ],
+  };
+  const text = "  SILVER   Morning ";
+  const act = (type: string, body: object, by = "ada") =>
+    live(type, body, world, HELD, { map, by });
+  for (const wrong of ["Silver", "Silver morning!", "a Silver morning", "Silvermorning"])
+    expect((await act("visitor.say", { text: wrong })).state.fastenings).toBeUndefined();
+  expect((await act("visitor.emote", { text })).state.fastenings).toBeUndefined();
+  const said = await act("visitor.say", { text });
+  expect(said.speech).toEqual({ kind: "say", text, spaceId: hall, witnesses: ["keeper"] });
+  const open = { gate: "open", lid: "open" };
+  expect(said.state.fastenings?.latches).toEqual(open);
+  const quiet = await act("visitor.whisper", {
+    text,
+    recipient: { kind: "character", characterId: "keeper" },
+  });
+  expect(quiet.speech).toMatchObject({
+    kind: "whisper",
+    text,
+    witnesses: [],
+    recipientActorId: "keeper",
+  });
+  expect(quiet.state.fastenings?.latches).toEqual({ lid: "open" });
+  const reply = await act("visitor.answer", { text, actorId: "keeper" });
+  expect(reply.speech).toMatchObject({ kind: "say", text, speakerActorId: "keeper" });
+  expect(reply.state.fastenings?.latches).toEqual(open);
+  const call = await act("character.call", { text: "silver morning" }, "keeper");
+  expect(call.types).toEqual(["character.called", "fastenings.opened"]);
+  expect(call.state.fastenings?.latches).toEqual(open);
 });

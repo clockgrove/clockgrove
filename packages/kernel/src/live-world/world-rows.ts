@@ -872,6 +872,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "place.arrived",
   "place.refused",
   "place.returned",
+  "fastenings.opened",
   "exchange.opened",
   "exchange.ended",
   "person.learned",
@@ -941,6 +942,7 @@ const REPLAYED_REFERENCES = [
 const HEADER_ONLY: ReadonlySet<string> = new Set([
   "confrontation.started",
   "confrontation.opened",
+  "fastenings.opened",
   "character.turned",
   "character.called",
   "character.left",
