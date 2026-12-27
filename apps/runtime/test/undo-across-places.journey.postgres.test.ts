@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 45
 // test-claim: A guest's undo agreed elsewhere keeps the character's refusal and is unavailable during passage.
 // test-reason: Needs two live place owners, their PostgreSQL journal and a restarted MCP server.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -30,157 +30,175 @@ const talk = async (call: Call, token: string, text: string) => {
   return outcome.reply.text;
 };
 
-it("keeps a refusal across places, restart and replay and only offers undo after arrival", async ({
-  onTestFinished,
-}) => {
-  const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
-  onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const worker = bundleLocalWorker(directory);
-  const source = path.resolve(import.meta.dirname, "../../../worlds/fixture");
-  const spaces: string[] = [];
-  const pack = await packWith(
-    source,
-    directory,
-    {
-      clock: (policy) => {
-        policy.time = "play";
-      },
-      visitors: (policy) => {
-        policy.sharedGuests = true;
-
-        for (const room of policy.spaces) if (room.id !== upper) spaces.push(room.id);
-      },
-      behavior: ({ policy }) => {
-        policy.places = [
-          { placeId: "town", spaces: spaces.sort() },
-          { placeId: "upper", spaces: [upper] },
-        ];
-        policy.stances = {
-          schemaVersion: 1,
-          subjects: [
-            {
-              id: "bell",
-              undo: "kept",
-              asked: ["the bell"],
-              facts: [
-                {
-                  id: "rang",
-                  claims: [
-                    { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
-                    { id: "no", says: "It was silent.", heard: ["it was silent"] },
-                  ],
-                },
-              ],
-            },
-          ],
-          characters: [
-            {
-              actorId: pilot,
-              believes: ["yes"],
-              subjects: [
-                {
-                  subject: "bell",
-                  stance: "tell",
-                  tell: { says: "It rang.", claims: ["yes"] },
-                  closed: { says: "No more about that.", claims: [] },
-                },
-              ],
-            },
-          ],
-        };
-      },
-    },
-    {
-      archetypes: {
-        pilot: (resource) => {
-          resource.components["clockgrove.conversation-mode"].state.mode = "interpreted";
+it.each(["before undo", "at the restored point"])(
+  "keeps a refusal across places with the pilot travelling %s",
+  async (when, { onTestFinished }) => {
+    const restoredInTransit = when === "at the restored point";
+    const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const worker = bundleLocalWorker(directory);
+    const source = path.resolve(import.meta.dirname, "../../../worlds/fixture");
+    const spaces: string[] = [];
+    const pack = await packWith(
+      source,
+      directory,
+      {
+        clock: (policy) => {
+          policy.time = "play";
+        },
+        visitors: (policy) => {
+          policy.sharedGuests = true;
+          for (const room of policy.spaces) if (room.id !== upper) spaces.push(room.id);
+        },
+        behavior: ({ policy }) => {
+          policy.places = [
+            { placeId: "town", spaces: spaces.sort() },
+            { placeId: "upper", spaces: [upper] },
+          ];
+          policy.stances = {
+            schemaVersion: 1,
+            subjects: [
+              {
+                id: "bell",
+                undo: "kept",
+                asked: ["the bell"],
+                facts: [
+                  {
+                    id: "rang",
+                    claims: [
+                      { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
+                      { id: "no", says: "It was silent.", heard: ["it was silent"] },
+                    ],
+                  },
+                ],
+              },
+            ],
+            characters: [
+              {
+                actorId: pilot,
+                believes: ["yes"],
+                subjects: [
+                  {
+                    subject: "bell",
+                    stance: "tell",
+                    tell: { says: "It rang.", claims: ["yes"] },
+                    closed: { says: "No more about that.", claims: [] },
+                  },
+                ],
+              },
+            ],
+          };
         },
       },
-    },
-  );
-  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const sql = truthOf(fixture);
-    const serve = serving(fixture, worker, pack, path.join(directory, "games"));
-    const player = await serve("provision", async (world, call) => {
-      const { start, command } = undoing(world, call, sql);
-      const mine = await start();
-      const { token, scope } = mine;
-      const operator = { token: world.owner.credential, personaId: "persona-owner" };
-      await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
+      {
+        archetypes: {
+          pilot: (resource) => {
+            resource.components["clockgrove.conversation-mode"].state.mode = "interpreted";
+          },
+        },
+      },
+    );
+    await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+      const sql = truthOf(fixture);
+      const serve = serving(fixture, worker, pack, path.join(directory, "games"));
+      // The local worker leaves world reactions for the test to deliver through the place owner.
+      const deliver = (tenantId: string, dispatch: string) =>
+        withClient(fixture.environment, async (client) => {
+          const owner = new PostgreSqlCommandOwner(client, NO_METRICS);
+          const { messages } = await readPlaceMessages(
+            client,
+            decodeOpaqueId(tenantId, "TenantId"),
+            dispatch + ":dispatch:world-reactions",
+          );
+          const [arrival] = messages;
+          expect(
+            await owner.answerPlace(arrival!.scope, arrival!.message, () => BigInt(Date.now())),
+          ).toMatchObject({ outcome: "committed" });
+        });
+      const player = await serve("provision", async (world, call) => {
+        const { start, command } = undoing(world, call, sql);
+        const mine = await start();
+        const { token, scope } = mine;
+        const operator = { token: world.owner.credential, personaId: "persona-owner" };
+        await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
         WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
-      await command(scope, operator, "visitor.join");
-      const friend = (await call("play_join", { invitation: mine.invitation })).value;
-      expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
-      expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
-      const moved = (
-        await call("play_act", { token: friend.token, action: { kind: "go", exit: "north" } })
-      ).value;
-      expect(moved.outcome).toMatchObject({ crossing: { spaceId: upper } });
-      expect(moved.may?.undo).toBe(false);
-      const away = { token: moved.token };
-      expect((await call("play_undo", away)).value.outcome).toMatchObject({
-        status: "refused",
-        code: "other-place",
-      });
-      const dispatch = await sql(
-        `SELECT command_id FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='place.departed'`,
-      );
-      await withClient(fixture.environment, async (client) => {
-        const owner = new PostgreSqlCommandOwner(client, NO_METRICS);
-        const { messages } = await readPlaceMessages(
-          client,
-          decodeOpaqueId(scope.tenantId, "TenantId"),
-          dispatch + ":dispatch:world-reactions",
+        await command(scope, operator, "visitor.join");
+        const friend = (await call("play_join", { invitation: mine.invitation })).value;
+        if (!restoredInTransit) {
+          expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
+          expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
+        }
+        const moved = (
+          await call("play_act", { token: friend.token, action: { kind: "go", exit: "north" } })
+        ).value;
+        expect(moved.outcome).toMatchObject({ crossing: { spaceId: upper } });
+        expect(moved.may?.undo).toBe(false);
+        const away = { token: moved.token };
+        expect((await call("play_undo", away)).value.outcome).toMatchObject({
+          status: "refused",
+          code: "other-place",
+        });
+        const dispatch = await sql(
+          `SELECT command_id FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='place.departed'`,
         );
-        const [arrival] = messages;
-        expect(
-          await owner.answerPlace(arrival!.scope, arrival!.message, () => BigInt(Date.now())),
-        ).toMatchObject({ outcome: "committed" });
+        await deliver(scope.tenantId!, dispatch);
+        expect((await call("play_look", away)).value.may.undo).toBe(true);
+        const revision = await sql(
+          `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
+        );
+        await command(
+          scope,
+          operator,
+          "place.depart",
+          { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
+          "committed",
+          "pilot-departs",
+          { partitionRevision: BigInt(revision) },
+        );
+        if (restoredInTransit) {
+          // This is the act that will be undone. The pilot has left and hasn't heard the bluff yet.
+          const said = await call("play_act", {
+            token,
+            action: { kind: "say", text: "Is anyone there?" },
+          });
+          expect(said.value.outcome.status).toBe("committed");
+          await deliver(scope.tenantId!, "pilot-departs");
+          expect(await talk(call, moved.token, "It was silent.")).toBe("No more about that.");
+        }
+        const asked = (await call("play_undo", { token })).value.outcome;
+        expect(asked.code).toBe("agreement-needed");
+        if (!restoredInTransit)
+          await command(
+            scope,
+            operator,
+            "visitor.commons",
+            { action: { kind: "undo-agree", undoId: asked.undoId } },
+            "agreement-needed",
+          );
+        const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
+          .value.outcome;
+        expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
+        if (restoredInTransit) return { scope, token: moved.token };
+        expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
+        return { scope, token: friend.token };
       });
-      expect((await call("play_look", away)).value.may.undo).toBe(true);
-      // The pilot leaves after the bluff. The local worker leaves world reactions for us to deliver.
-      const revision = await sql(
-        `SELECT revision FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND space_id='${scope.spaceId}'`,
-      );
-      await command(
-        scope,
-        operator,
-        "place.depart",
-        { objectId: pilot, toSpaceId: upper, reason: "To check the charts." },
-        "committed",
-        "pilot-departs",
-        { partitionRevision: BigInt(revision) },
-      );
-      const asked = (await call("play_undo", { token })).value.outcome;
-      expect(asked.code).toBe("agreement-needed");
-      await command(
-        scope,
-        operator,
-        "visitor.commons",
-        { action: { kind: "undo-agree", undoId: asked.undoId } },
-        "agreement-needed",
-      );
-      const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
-        .value.outcome;
-      expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
-      expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
-      return { scope, token: friend.token };
+      await serve("resume", async (world, call) => {
+        const { owner } = undoing(world, call, sql);
+        const rooms = (
+          await sql(
+            `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${player.scope.worldId}' ORDER BY space_id`,
+          )
+        ).split("\n");
+        expect(rooms).toHaveLength(2);
+        for (const spaceId of rooms) {
+          const request = { schemaVersion: 1, ...player.scope, spaceId };
+          const { journalHead } = await owner("journal", request);
+          const { replay } = await owner("journal", { ...request, replayTo: journalHead });
+          expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+        }
+        if (restoredInTransit) await deliver(player.scope.tenantId!, "pilot-departs");
+        expect(await talk(call, player.token, "What about the bell?")).toBe("No more about that.");
+      });
     });
-    await serve("resume", async (world, call) => {
-      const { owner } = undoing(world, call, sql);
-      const rooms = (
-        await sql(
-          `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${player.scope.worldId}' ORDER BY space_id`,
-        )
-      ).split("\n");
-      expect(rooms).toHaveLength(2);
-      for (const spaceId of rooms) {
-        const request = { schemaVersion: 1, ...player.scope, spaceId };
-        const { journalHead } = await owner("journal", request);
-        const { replay } = await owner("journal", { ...request, replayTo: journalHead });
-        expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
-      }
-      expect(await talk(call, player.token, "What about the bell?")).toBe("No more about that.");
-    });
-  });
-});
+  },
+);
