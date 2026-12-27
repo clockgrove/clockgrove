@@ -31,7 +31,7 @@
               "target"
             ],
             "additionalProperties": false,
-            "description": "Look closely at one thing here or in your hands. `examined` tells what it's made of, how it is and what is written on it, as far as your senses reach and you can read. It takes no time, and whoever sees you sees you look. `target` is its id or name from `play_look`."
+            "description": "Examine this place (target \"here\"), another visible player (their person id), or a thing here or in your hands. `examined` tells plain facts, open belongings or writing, as far as your senses reach and you can read. It takes no time, and whoever sees you sees you look. `target` for a thing is its id or name from `play_look`."
           },
           {
             "type": "object",
@@ -363,7 +363,7 @@
               "target"
             ],
             "additionalProperties": false,
-            "description": "Tear up or break a photo or recording in your hands, for good: nobody here can view or play it again, the file and words of one a player brought are erased, and the world records that you did it. It can't be undone, so the first call only warns, with code `confirmation-required`, the loss in `reason` and a `confirm`: tell your player, and only on their yes call again with the same `target` and that `confirm`. `target` is its id or name from `play_look`."
+            "description": "Tear up or break a photo or recording in your hands, for good: nobody here can view or play it again, the file and words of one a player brought are erased, and the world records that you did it. It can't be undone, so the first call only warns, with code `confirmation-required`, the loss in `reason` and a `confirm`: tell your player, and only on their yes call again with the same `target` and that `confirm`. `target` for a thing is its id or name from `play_look`."
           },
           {
             "type": "object",
