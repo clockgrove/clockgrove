@@ -18,7 +18,7 @@ import type { VisitorSenses } from "./knowledge.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import { consentDenial } from "./owning.js";
 import type { MobilityState } from "./possessions.js";
-import { visitorConditionDenial, visitorTargetDenial } from "./reach.js";
+import { closedAround, holdView, visitorConditionDenial, visitorTargetDenial } from "./reach.js";
 import { visitorConditionsOf, visitorItemById } from "./things.js";
 
 export type VisitorUseTransition = {
@@ -169,6 +169,7 @@ export function visitorUseLimit(
   if (use !== "strike" && use !== "pry" && use !== "open" && use !== "consume")
     return refuse("unknown-use", "That use is not supported.");
   if (toolId === targetId) return refuse("same-object", "Choose a different target.");
+  const here = { personaId: visitor.asked?.by ?? personaId, spaceId, senses };
   const local = (entity: WorldEntity) =>
     entity.spaceId === spaceId &&
     !entity.containment?.containerId &&
@@ -183,7 +184,11 @@ export function visitorUseLimit(
     isBorne(state, toolId) ||
     (held && (held.kind !== "persona" || held.personaId !== personaId))
   )
-    return refuse("tool-unreachable", "You need to carry the tool or have it within reach.");
+    return refuse(
+      "tool-unreachable",
+      closedAround(policy, current, here, toolId) ??
+        "You need to carry the tool or have it within reach.",
+    );
   const target = state.entities.find(({ objectId }) => objectId === targetId);
   const targetPolicy = visitorItemById(policy, targetId);
   if (
@@ -193,7 +198,10 @@ export function visitorUseLimit(
     isBorne(state, targetId) ||
     possessions.some(({ objectId }) => objectId === targetId)
   )
-    return refuse("target-unreachable", "Choose a loose target in this space.");
+    return refuse(
+      "target-unreachable",
+      closedAround(policy, current, here, targetId) ?? "Choose a loose target in this space.",
+    );
   if (!toolPolicy.toolUses?.includes(use))
     return refuse("tool-unsupported", "The tool does not support that use.");
   if (!targetPolicy.targetUses?.includes(use))
@@ -213,8 +221,10 @@ export function visitorUseLimit(
     return refuse("missing-physics", "Both objects need physical properties.");
   if ([tool, target].some(({ useCondition }) => useCondition?.broken || useCondition?.consumed))
     return refuse("unusable", "Broken or consumed objects cannot be used.");
-  if (use === "open" && state.fastenings?.bars?.some((b) => b.targetId === targetId))
-    return refuse("inaccessible", "You cannot open that.");
+  if (use === "open" && (policy.fastenings || state.fastenings?.bars?.length)) {
+    const reason = holdView(policy, current, here).shut(targetId);
+    if (reason) return refuse("inaccessible", reason);
+  }
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
   const lacking = knowHowDenial(
