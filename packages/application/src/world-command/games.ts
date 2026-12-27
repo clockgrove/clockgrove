@@ -53,9 +53,9 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { visitorActKind } from "./play-time.js";
 import { type CharacterModel, characterChoices } from "./game-character.js";
 import { dealHands } from "./holdings.js";
+import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
 
@@ -259,8 +259,11 @@ export function withGames(
     policy.games.some((game) => game.turns?.characters)
       ? characterChoices(request.command.commandId, basis, model, locked.characterAnswers)
       : undefined;
-  const actor = principalId && worldMembershipId && personaId ? personOf({principalId,worldMembershipId,personaId}) : undefined;
-  const {payload,type} = request.command;
+  const actor =
+    principalId && worldMembershipId && personaId
+      ? personOf({ principalId, worldMembershipId, personaId })
+      : undefined;
+  const { payload, type } = request.command;
 
   const settled = settleGames(
     policy.games,
@@ -307,7 +310,10 @@ export function withGames(
     },
     {
       from,
-      ...(actor && {actor, act: isVisitorCommand(type) ? visitorActKind(type,payload) : "world"}),
+      ...(actor && {
+        actor,
+        act: isVisitorCommand(type) ? visitorActKind(type, payload) : "world",
+      }),
       ...(arrived !== undefined && {
         arrived: {
           person: arrived,
@@ -386,11 +392,16 @@ export function withGames(
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
-  const scoreChanges = settled.facts.flatMap(fact=>{
+  const scoreChanges = settled.facts.flatMap((fact) => {
     if (!actor) return [];
-    if(fact.action==="game-points" && fact.credit && samePerson(fact,actor))
-      return [{gameId:fact.gameId,...fact.credit,worth:fact.worth}];
-    if(fact.action==="game-ended") return fact.players.find(player=>samePerson(player,actor))?.changes?.map(change=>({gameId:fact.gameId,...change}))??[];
+    if (fact.action === "game-points" && fact.credit && samePerson(fact, actor))
+      return [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }];
+    if (fact.action === "game-ended")
+      return (
+        fact.players
+          .find((player) => samePerson(player, actor))
+          ?.changes?.map((change) => ({ gameId: fact.gameId, ...change })) ?? []
+      );
     return [];
   });
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
@@ -408,7 +419,7 @@ export function withGames(
     ...(clockPolicy && { clockPolicy }),
     stableResult: {
       ...result,
-      ...(scoreChanges.length && {scoreChanges}),
+      ...(scoreChanges.length && { scoreChanges }),
       revision: next.revision.toString(),
       simulationTime: next.simulationTime.toString(),
       stateHash: next.stateHash,

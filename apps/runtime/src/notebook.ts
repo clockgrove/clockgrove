@@ -566,9 +566,17 @@ export async function readNotebook(
     const written = await placesSeen([...heard, ...answers], after);
     const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === about);
     // A thing history cannot use the broader notebook's text search or secondhand reports.
-    const concerns = thing !== undefined ? (entry: NotebookEntry) =>
-      entry.kind==="perceived" && entry.about.some(subject=>subject.kind==="thing" && (subject.id===thing || subject.name===thing))
-      : about === undefined ? () => true : known.concerns(about, seen);
+    const concerns =
+      thing !== undefined
+        ? (entry: NotebookEntry) =>
+            entry.kind === "perceived" &&
+            entry.about.some(
+              (subject) =>
+                subject.kind === "thing" && (subject.id === thing || subject.name === thing),
+            )
+        : about === undefined
+          ? () => true
+          : known.concerns(about, seen);
     return {
       gap: shown.gap,
       written: [...written]

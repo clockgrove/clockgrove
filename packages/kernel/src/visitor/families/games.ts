@@ -448,8 +448,9 @@ export function settleGames(
   if (games?.over !== undefined) return { games, facts };
   if (world.tried) record(world.tried);
   const credit = (player: GamePerson, says: string) => ({
-    says, at:world.time.toString(),
-    act: actor && samePerson(player,actor) && act ? act : "world",
+    says,
+    at: world.time.toString(),
+    act: actor && samePerson(player, actor) && act ? act : "world",
   });
   const end = (
     game: GameDeclaration,
@@ -470,7 +471,7 @@ export function settleGames(
       ...personOf(player),
       ...(player.sideId && { sideId: player.sideId }),
       score: player.score + (named(player) ? points : 0),
-      ...(points && named(player) && {changes:[{...credit(player,says),worth:points}]}),
+      ...(points && named(player) && { changes: [{ ...credit(player, says), worth: points }] }),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
     // An act can both finish a turn and win, or settle a round and win. Nobody is up in a game that ended.
@@ -653,7 +654,14 @@ export function settleGames(
     for (const { id, worth, when, says } of game.score?.points ?? [])
       for (const player of holding(when))
         if (!player.awarded.includes(id))
-          record({ action: "game-points", ...personOf(player), gameId, points: id, worth, credit:credit(player,says??id) });
+          record({
+            action: "game-points",
+            ...personOf(player),
+            gameId,
+            points: id,
+            worth,
+            credit: credit(player, says ?? id),
+          });
     for (const ending of game.endings) {
       const named = holding(ending.when);
       if (named.length < (ending.who === "all" ? stillPlaying(current()).length : 1)) continue;
@@ -794,12 +802,20 @@ export function gamesView(
     const { personaId: id, principalId: _principal, worldMembershipId: _member, ...rest } = one;
     return { id, name: nameOf(id), you: is(one), ...rest };
   };
-  const progress = (score: NonNullable<GameDeclaration["score"]>, players: readonly (GamePerson & Pick<GamePlayer,"changes"|"score">)[])=>{
+  const progress = (
+    score: NonNullable<GameDeclaration["score"]>,
+    players: readonly (GamePerson & Pick<GamePlayer, "changes" | "score">)[],
+  ) => {
     const mine = players.find(is)!;
-    const rank = score.ranks?.find(row=>row.score<=mine.score)?.title;
-    return {name:score.name, yours:mine.score, changes:mine.changes??[],
-      ...(score.shared && {shared:players.reduce((sum,p)=>sum+p.score,0)}),
-      ...(score.maximum!==undefined && {maximum:score.maximum}), ...(rank && {rank})};
+    const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
+    return {
+      name: score.name,
+      yours: mine.score,
+      changes: mine.changes ?? [],
+      ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
+      ...(score.maximum !== undefined && { maximum: score.maximum }),
+      ...(rank && { rank }),
+    };
   };
   const tabled = ({ games: played, scores, complete }: GameTable) => ({
     games: played,
@@ -846,8 +862,9 @@ export function gamesView(
           game: about(game),
           ...(open.assignments && { start: ownStart(open, person) }),
           status: open.since === undefined ? "gathering" : "playing",
-          players: open.players.map(({ awarded: _awarded, changes:_changes, activeAt: _activeAt, ...player }) =>
-            named(player),
+          players: open.players.map(
+            ({ awarded: _awarded, changes: _changes, activeAt: _activeAt, ...player }) =>
+              named(player),
           ),
           invited: open.invited
             .filter((seat) => !open.sides || (sideId !== undefined && seat.sideId === sideId))
@@ -872,7 +889,7 @@ export function gamesView(
           ...(game.tests && { tests: game.tests }),
           ...(game.score && {
             score: {
-              ...progress(game.score,open.players),
+              ...progress(game.score, open.players),
               ...(game.score.carry && { until: game.score.carry }),
               ...(table && { table: tabled(table) }),
             },
@@ -910,8 +927,8 @@ export function gamesView(
         name,
         says,
         at: at.toString(),
-        players: players.map(({changes:_changes,...player})=>named(player)),
-        ...(known(game)?.score && {score:progress(known(game)!.score!,players)}),
+        players: players.map(({ changes: _changes, ...player }) => named(player)),
+        ...(known(game)?.score && { score: progress(known(game)!.score!, players) }),
         ...rounds(kept),
         ...(table && { table: tabled(table) }),
       })),

@@ -17,7 +17,13 @@ export interface VisitorReceipt {
   readonly status: "committed";
   /** Absent while the other players have yet to agree. */
   readonly accountHeld?: boolean;
-  readonly scoreChanges?: readonly {gameId:string; at:string; act:string; says:string; worth:number}[];
+  readonly scoreChanges?: readonly {
+    gameId: string;
+    at: string;
+    act: string;
+    says: string;
+    worth: number;
+  }[];
   readonly commandId: CommandId;
   readonly visitorSpaceId: SpaceId;
   readonly revision: string;
@@ -265,11 +271,24 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
     throw new ContractDecodeError("allowSkip", "expected a boolean");
   return {
     visitorSpaceId: decodeOpaqueId(value.visitorSpaceId, "SpaceId"),
-    ...(value.scoreChanges!==undefined && {scoreChanges:array(value.scoreChanges,"scoreChanges",item=>{
-      const change=record(item,"scoreChange");
-      if(typeof change.worth!=="number" || !Number.isSafeInteger(change.worth) || !change.worth) throw new ContractDecodeError("worth","expected a signed point value");
-      return {gameId:string(change.gameId,"gameId"), act:string(change.act,"act"), says:string(change.says,"says"), at:decimal(change.at,"at"), worth:change.worth};
-    })}),
+    ...(value.scoreChanges !== undefined && {
+      scoreChanges: array(value.scoreChanges, "scoreChanges", (item) => {
+        const change = record(item, "scoreChange");
+        if (
+          typeof change.worth !== "number" ||
+          !Number.isSafeInteger(change.worth) ||
+          !change.worth
+        )
+          throw new ContractDecodeError("worth", "expected a signed point value");
+        return {
+          gameId: string(change.gameId, "gameId"),
+          act: string(change.act, "act"),
+          says: string(change.says, "says"),
+          at: decimal(change.at, "at"),
+          worth: change.worth,
+        };
+      }),
+    }),
     simulationTime: decimal(value.simulationTime, "simulationTime"),
     ...(value.nextFreeAt !== undefined && {
       nextFreeAt: decimal(value.nextFreeAt, "nextFreeAt"),
