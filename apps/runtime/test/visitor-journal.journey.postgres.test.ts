@@ -1008,16 +1008,22 @@ it("preserves perception citations across a pickup in cognition rebuild and gap 
         through,
         ports,
       );
-      expect(rebuilt.drafts[0]).toMatchObject({
-        type: "PerceptionRecorded",
-        payload: { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
-      });
+      const citations = [
+        { sourceEventId: "join:event:0", sourceRevision: 0 },
+        { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
+      ];
+      expect(rebuilt.drafts.filter((draft) => draft.type === "PerceptionRecorded")).toMatchObject(
+        citations.map((payload) => ({ payload })),
+      );
       await recordWorldPerceptions(authorization, scope, policy, undefined, ports);
       expect(
-        await sql(
-          "SELECT payload->>'sourceRevision' FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' ORDER BY actor_sequence LIMIT 1",
+        JSON.parse(
+          await sql(
+            `SELECT json_agg(payload ORDER BY actor_sequence) FROM clockgrove.cognitive_events
+           WHERE event_type='PerceptionRecorded' AND actor_id='beacon.master'`,
+          ),
         ),
-      ).toBe("2");
+      ).toMatchObject(citations);
     });
   });
 });
