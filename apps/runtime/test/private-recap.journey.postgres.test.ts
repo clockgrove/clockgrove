@@ -27,8 +27,14 @@ it("pages a private story from join until removal and expiry", async () => {
     expect(
       (await play("play_act", { token: host.token, action: { kind: "say", text } })).outcome.status,
     ).toBe("committed");
+  const other = await play("play_join", { invitation: host.invitation });
   await say("Before arrival");
   const { token, personaId } = await play("play_join", { invitation: host.invitation });
+  const whisper = await play("play_act", {
+    token: host.token,
+    action: { kind: "whisper", personId: other.personaId, text: "Only for you" },
+  });
+  expect(whisper.outcome.status).toBe("committed");
   const words = Array.from({ length: 21 }, (_, i) => `Lantern ${i}`);
   for (const word of words) await say(word);
   const heard = await play("play_look", { token });

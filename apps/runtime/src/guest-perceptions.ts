@@ -149,6 +149,7 @@ export async function readGuestPerceptions(
   const items: (Perception & { eventIds: string[] })[] = [];
   // Count only the player's own items from the start. New arrivals cannot shift an older page.
   let count = 0;
+  const complete = () => pageable && page?.before !== undefined && count >= page.before;
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
@@ -171,7 +172,12 @@ export async function readGuestPerceptions(
         cues: [],
         ...(artifacts && { artifacts }),
         guestEvidence: {
-          collectingPage: !!page,
+          ...(page && {
+            page: {
+              through: consumed,
+              complete,
+            },
+          }),
           joined(sequence) {
             if (sequence <= consumed) admitted = true;
           },
@@ -187,7 +193,7 @@ export async function readGuestPerceptions(
               return;
             }
             if (!admitted || (again && sequence > consumed)) return;
-            if (page && pageable && page.before !== undefined && count >= page.before) return;
+            if (complete()) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
               ? {
@@ -249,16 +255,7 @@ export async function readGuestPerceptions(
       await advanceGuestScenePosition(client, authorization, place, head);
     }
   }
-  if (page)
-    return {
-      version: 1 as const,
-      perceived: [],
-      speech: [],
-      items,
-      ...(pageable && count > items.length && { earlier: String(count - items.length) }),
-      ...(position.opening !== null && !isWorldWatcher(context) && { opening: position.opening }),
-    };
-  let opening: string | undefined;
+  let opening = page && !isWorldWatcher(context) ? (position.opening ?? undefined) : undefined;
   const premise = entryPolicy?.opening;
   if (
     query &&
@@ -273,6 +270,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(pageable && count > items.length && { earlier: String(count - items.length) }),
     ...(opening !== undefined && { opening }),
     ...(change && { change }),
     ...(eventIds && { events: openEvents(evidence, eventIds) }),
