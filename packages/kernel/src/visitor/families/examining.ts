@@ -35,6 +35,7 @@ import {
 } from "../plain-facts.js";
 import { ceilingOf, type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
+import { visitorSpace } from "../rooms.js";
 import { visitorItem, visitorItemById } from "../things.js";
 
 /** One fact a player learned by the senses that told it. */
@@ -159,12 +160,14 @@ function declaredFacts(
   subject: string,
   channels: Readonly<Record<string, readonly FactSense[]>>,
   available: readonly FactSense[],
+  water?: string,
 ): ExaminedFact[] {
   return Object.entries(channels).flatMap(([fact, by]) => {
     const record = visitorFactRecord(policy, subject, fact);
     const senses = available.filter((sense) => by.includes(sense));
-    if (!senses.length || record?.secret || record?.value === undefined) return [];
-    return [{ fact, senses, ...factInWords(fact, record.value as FactValue) }];
+    const value = fact === "water" && water !== undefined ? water : record?.value;
+    if (!senses.length || record?.secret || value === undefined) return [];
+    return [{ fact, senses, ...factInWords(fact, value as FactValue) }];
   });
 }
 
@@ -184,10 +187,17 @@ function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here
     },
   });
   if (target === "here" || target === spaceId) {
-    const room = policy.spaces.find(({ id }) => id === spaceId);
-    return room
-      ? answer(spaceId, room.name, declaredFacts(policy, spaceId, PLACE, available))
-      : unknown;
+    const room = visitorSpace(policy, spaceId);
+    if (!room) return unknown;
+    const { elements } = current.state;
+    const water = elements?.waters?.some((body) => body.spaceId === spaceId)
+      ? (elements.water.find(([id]) => id === spaceId)?.[1] ?? "none")
+      : undefined;
+    return answer(
+      spaceId,
+      lit ? room.name : "Darkness",
+      declaredFacts(policy, spaceId, PLACE, available, water),
+    );
   }
   if (target === personaId || !available.includes("sight")) return unknown;
   const body = current.state.visitors?.find(
@@ -205,8 +215,10 @@ function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here
     },
     available,
   );
+  const heldHere = visitorInView(policy, current, body, spaceId);
   const seen = new Set<string>();
   for (const id of visitorInventory(current.possessions, body.personaId)) {
+    if (!heldHere?.get(id)?.held) continue;
     const item = visitorItemById(policy, id);
     const view = item && visitorItem(policy, visitor, item, true);
     if (!view || seen.has(view.id)) continue;

@@ -85,13 +85,18 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
   expect((await run(b, "shared_look")).speech).toMatchObject([
     { private: true, text: "It is hollow beneath the grip." },
   ]);
-  await carry("drop", axe);
-  expect(JSON.stringify(await examine(c, axe))).not.toContain(secret);
+  expect(await carry("drop", axe)).toMatchObject({ status: "committed" });
+  const after = await examine(c, axe);
+  expect(after.status).toBe("committed");
+  expect(JSON.stringify(after)).not.toContain(secret);
   expect(JSON.stringify(await run(c, "shared_look"))).not.toContain(secret);
   expect(JSON.stringify(await run(c, "shared_notebook"))).not.toContain(secret);
   await run(a, "shared_go", { exit: "north" });
+  expect(JSON.stringify(await carry("pickup", "beacon.hammer"))).not.toContain("a strain to lift");
   expect(await examine(b, a.personaId)).toMatchObject({ code: "unknown-target" });
-  expect((await examine(a, "here")).examined.facts).toEqual([
+  const dark = (await examine(a, "here")).examined;
+  expect(dark.name).toBe("Darkness");
+  expect(dark.facts).toEqual([
     {
       fact: "ground",
       value: "polished slate",

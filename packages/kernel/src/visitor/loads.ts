@@ -228,7 +228,7 @@ export function peopleToLift(policy: CarryingMap, id: string): number {
 
 /**
  * What a thing weighs in the hand now, with its units and contents. Undefined when the pack gives
- * no mass for it, or keeps it secret; what a secret thing inside weighs is left out unsaid.
+ * no mass for it. Only lifting reveals its secret mass. Hidden contents never contribute.
  */
 export function feltMass(
   policy: CarryingMap,
