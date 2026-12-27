@@ -2470,7 +2470,10 @@ ALTER TABLE clockgrove.streams ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON clockgrove.command_receipts USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
-CREATE POLICY tenant_isolation ON clockgrove.streams USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
+-- Resolve the authorized tenant once per statement, including reads of a whole batch.
+CREATE POLICY tenant_isolation ON clockgrove.streams
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
 CREATE POLICY tenant_privacy_isolation ON clockgrove.event_dispatches USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())) AND privacy_class = ANY ((SELECT clockgrove.runtime_privacy_classes())::text[]));
 

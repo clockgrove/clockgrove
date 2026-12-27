@@ -455,3 +455,15 @@ GRANT EXECUTE ON FUNCTION clockgrove.inspect_fork_point(text,text,text,text,text
 -- The first place holds visitor records for the whole world (readSharedWorld).
 CREATE INDEX partition_first_space ON clockgrove.partition_states
   (tenant_id,world_id,timeline_id,space_id COLLATE "C") INCLUDE (partition_id);
+
+ALTER POLICY tenant_isolation ON clockgrove.streams
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END));
+
+ALTER POLICY tenant_isolation ON clockgrove.partition_state_rows
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END));
+
+ALTER POLICY tenant_isolation ON clockgrove.partition_schedules
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END));

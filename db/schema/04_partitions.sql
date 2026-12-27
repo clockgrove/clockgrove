@@ -522,11 +522,17 @@ ALTER TABLE clockgrove.snapshots ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON clockgrove.clock_admissions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_schedules USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
+-- Resolve the authorized tenant once per statement, including reads of a whole batch.
+CREATE POLICY tenant_isolation ON clockgrove.partition_schedules
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_isolation ON clockgrove.partition_states USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
-CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
+-- Resolve the authorized tenant once per statement, including reads of a whole batch.
+CREATE POLICY tenant_isolation ON clockgrove.partition_state_rows
+  USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+    THEN clockgrove.runtime_tenant_id() END)) WITH CHECK (tenant_id = clockgrove.runtime_tenant_id() AND (SELECT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())));
 
 CREATE POLICY tenant_privacy_isolation ON clockgrove.snapshots USING (clockgrove.runtime_can_access(tenant_id, privacy_class)) WITH CHECK (clockgrove.runtime_can_access(tenant_id, privacy_class));
 
