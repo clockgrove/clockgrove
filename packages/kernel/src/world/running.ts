@@ -521,7 +521,6 @@ export function runWorld(
   }
   function fireRounds(at: SimTimeMs): boolean {
     const map = input.search?.map;
-    if (!map?.residentRounds) return true;
     for (let due = nextRound(current(), map, at); due; due = nextRound(current(), map, at)) {
       const { moves, actions } = roundStep(
         context,
@@ -540,7 +539,7 @@ export function runWorld(
         const planned = event(action.type, at, action.payload);
         emit({
           ...planned,
-          attribution: { ...planned.attribution, effectiveActorId: due.round.actorId as ObjectId },
+          attribution: { ...planned.attribution, effectiveActorId: due.actorId },
         });
       }
       if (moves.length || actions.length > 1) shelterChanged = true;
@@ -3057,6 +3056,7 @@ export function runWorld(
       declared.orders ||
       declared.promises ||
       declared.pursuits ||
+      declared.residentRounds ||
       input.search?.map.residentRounds ||
       declared.trades ||
       declared.claims ||

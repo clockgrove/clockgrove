@@ -179,7 +179,13 @@ it("sends a character that walks on into another place out of this one", async (
     const crossing = { departureEventId, departedAt: here.simulationTime, departure };
     return done(step(state, "place.arrive", { departureEventId }, { crossing }));
   };
-  const { exchanges: _, stances: _stances, pursuits: _pursuits, residentRounds: _rounds, ...empty } = here;
+  const {
+    exchanges: _,
+    stances: _stances,
+    pursuits: _pursuits,
+    residentRounds: _rounds,
+    ...empty
+  } = here;
   const there = createWorldState({
     ...empty,
     place: { placeId: "outside" },

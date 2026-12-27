@@ -224,12 +224,19 @@ it("retires a due cursor when its actor or installed round is gone", async () =>
     const fixture = missing === "actor" ? await spatialFixture() : base;
     const state = { ...fixture.partition.state, residentRounds: [cursor] };
     const input = movementInput(fixture, "world.advance", {
-      schemaVersion: 1, targetTime: 3000n, maxInputs: 1024, maxEvents: 100,
+      schemaVersion: 1,
+      targetTime: 3000n,
+      maxInputs: 1024,
+      maxEvents: 100,
     });
-    const result = executeWorldKernel({
-      ...input, partition: { ...fixture.partition, state },
-      search: missing === "actor" ? { map } : undefined,
-    } as WorldKernelInput, { mode: "test" });
+    const result = executeWorldKernel(
+      {
+        ...input,
+        partition: { ...fixture.partition, state },
+        search: missing === "actor" ? { map } : undefined,
+      } as WorldKernelInput,
+      { mode: "test" },
+    );
     if (!result.ok) throw new Error(JSON.stringify(result.error));
     expect(result.result.state.simulationTime).toBe(3000n);
     expect(result.result.state.residentRounds).toEqual([{ ...cursor, nextAt: null }]);

@@ -27,27 +27,34 @@ import { sharedWorld } from "./ownership.js";
 import { characterWalk } from "./pursuit.js";
 
 interface Due {
-  round: ResidentRound;
+  actorId: ObjectId;
+  round: ResidentRound | undefined;
   index: number;
   completedLap: boolean;
   at: SimTimeMs;
 }
 export function nextRound(state: WorldState, map: InstalledMap | undefined, through: bigint) {
   let due: Due | undefined;
-  if (!map?.residentRounds) return;
+  if (!map?.residentRounds && !state.residentRounds?.length) return;
   const cursors = new Map(state.residentRounds?.map((row) => [row.actorId, row]));
-  for (const round of map.residentRounds) {
-    const cursor = cursors.get(round.actorId as ObjectId);
-    const interval = BigInt(round.intervalMs);
-    const at = cursor ? cursor.nextAt : interval;
-    if (at === null || at > through || !state.entities.some((e) => e.objectId === round.actorId))
-      continue;
-    if (!due || at < due.at || (at === due.at && round.actorId < due.round.actorId))
+  const rounds = new Map<ObjectId, ResidentRound | undefined>(
+    map?.residentRounds?.map((round) => [round.actorId as ObjectId, round]),
+  );
+  // Stored deadlines still wake the place after an itinerary is removed.
+  for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
+  for (const [actorId, round] of rounds) {
+    const cursor = cursors.get(actorId);
+    const at = cursor ? cursor.nextAt : round && BigInt(round.intervalMs);
+    if (at == null || at > through) continue;
+    if (!cursor && !state.entities.some((e) => e.objectId === actorId)) continue;
+    const time = (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs;
+    if (!due || time < due.at || (time === due.at && actorId < due.actorId))
       due = {
+        actorId,
         round,
         index: cursor?.index ?? 0,
         completedLap: !!cursor?.completedLap,
-        at: (at < state.simulationTime ? state.simulationTime : at) as SimTimeMs,
+        at: time,
       };
   }
   return due;
@@ -71,7 +78,8 @@ function attempt(
   context: WorldContext,
   state: WorldState,
   map: InstalledMap,
-  { round, index, completedLap }: Due,
+  round: ResidentRound,
+  { index, completedLap }: Due,
   schedules: WorldKernelInput["schedules"],
   mover: string | undefined,
 ) {
@@ -228,26 +236,42 @@ function attempt(
 export function roundStep(
   context: WorldContext,
   state: WorldState,
-  map: InstalledMap,
+  map: InstalledMap | undefined,
   due: Due,
   schedules: WorldKernelInput["schedules"],
   mover: string | undefined,
 ) {
-  const result = attempt(context, state, map, due, schedules, mover);
-  const { round, index, at } = due;
+  const { actorId, round, index, at } = due;
+  const actions: Effect[] = [];
+  if (
+    !map ||
+    !round?.steps[index] ||
+    !isCharacter(state.entities.find((e) => e.objectId === actorId))
+  ) {
+    actions.push({
+      type: "resident.stepped",
+      payload: {
+        actorId,
+        index,
+        ...(due.completedLap && { completedLap: true as const }),
+        nextAt: null,
+      },
+    });
+    return { moves: [], actions };
+  }
+  const result = attempt(context, state, map, round, due, schedules, mover);
   const next = !result && round.steps[index]?.kind === "go" ? index : index + 1;
   const when = at + BigInt(round.intervalMs);
-  const actions: Effect[] = result?.actions ?? [];
-  const retired = !isCharacter(state.entities.find((e) => e.objectId === round.actorId));
+  if (result) actions.push(...result.actions);
   actions.push({
     type: "resident.stepped",
     payload: {
-      actorId: round.actorId as ObjectId,
+      actorId,
       index: next % round.steps.length,
       ...(round.repeat &&
         (due.completedLap || next === round.steps.length) && { completedLap: true as const }),
       nextAt:
-        retired || when > MAX_TIME || (!round.repeat && next === round.steps.length)
+        when > MAX_TIME || (!round.repeat && next === round.steps.length)
           ? null
           : (when as SimTimeMs),
     },

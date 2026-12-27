@@ -10,6 +10,8 @@ body, inventory and sight. A swap tests dropping the offer then picking up the
 replacement. Both must pass and fit the same advance budget before either commits.
 
 Only successful transfers produce local perceptions. The private step event
-records the next index and deadline, with no target or outcome.
+records the next index and deadline, with no target or outcome. Departure removes
+the resident’s cursor from that place. If the actor or step is missing when a
+stored deadline falls due, a private step clears the deadline.
 
 [word-budget]: # (109)
