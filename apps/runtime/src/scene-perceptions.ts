@@ -457,7 +457,7 @@ function describeHolding(
   if (assignedStartOf(payload) || sealedFactOf(payload)) return undefined;
   const fact = decodeHoldingFact(payload);
   const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
-  if (fact.action === "returned" || fact.action === "cleared") return undefined;
+  if (fact.action !== "dealt" && !("spaceId" in fact)) return undefined;
   const own = samePerson(fact.by, reader);
   if (fact.action === "dealt") {
     const pieces = fact.pieces.map(the);

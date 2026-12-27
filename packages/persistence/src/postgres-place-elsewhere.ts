@@ -97,7 +97,8 @@ export async function readArrivalAdmitted(
   const held = decodeCanonicalNode(departure.held) as NonNullable<Held>;
   const carriedHands = held.flatMap(({ holding, gameId, hands }) =>
     hands.flatMap((hand) => {
-      if (hand.away?.departure !== departureEventId || hand.away.crossing !== "carry") return [];
+      if (!hand.away || hand.away.departure !== departureEventId || hand.away.crossing !== "carry")
+        return [];
       const member = party.find((one) => one.as.principalId === hand.principalId);
       if (!member) throw new TypeError("a carried hand belongs to a traveller");
       return [{ holding, ...(gameId && { gameId }), by: member.as, pieces: hand.pieces }];

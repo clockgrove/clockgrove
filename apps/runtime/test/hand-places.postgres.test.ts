@@ -72,7 +72,7 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
         undefined,
         undefined,
         undefined,
-        down ? decodeOpaqueId("beacon.store", "SpaceId") : undefined,
+        down ? decodeOpaqueId("beacon.tower", "SpaceId") : undefined,
       );
       expect(result.value, key).not.toHaveProperty("refusal");
       return result.events;
@@ -131,6 +131,14 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
           "SELECT count(*) FROM clockgrove.events WHERE event_type LIKE 'place.%' AND payload::text LIKE '%secret-%'",
         ),
       ).toBe("0");
+      const partitionId = await sql(
+        "SELECT partition_id FROM clockgrove.partition_states WHERE space_id='beacon.store'",
+      );
+      Object.assign(provisioned.partition.route, {
+        partitionId,
+        spaceId: "beacon.store",
+        streamId: partitionId + ":stream",
+      });
       await move("home", "down");
       await deliver();
       const home = (await read()).held!;
