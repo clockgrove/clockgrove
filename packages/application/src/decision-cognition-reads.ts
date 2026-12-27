@@ -1,4 +1,4 @@
-import type { SharedCanonicalNodes } from "@clockgrove/contracts";
+import { encodeSharedCanonicalNode, type SharedCanonicalNodes } from "@clockgrove/contracts";
 import type { DecisionTrace, LearnedCognition, ScriptedCognitionState } from "@clockgrove/domain";
 import {
   type CapturedUtilityDecision,
@@ -125,11 +125,15 @@ export function encodeUtilityInputs(
   // One step's decisions are made on much the same place: what they share is encoded once.
   const shared: SharedCanonicalNodes = new WeakMap();
   return captures.map((capture) => {
-    const { node, bytes } = canonicalDocument(capture, shared);
-    return { document: node, hash: sha256Hex(bytes) };
+    const document = encodeSharedCanonicalNode(capture, shared);
+    return { document, hash: captureHash(document) };
   });
 }
 
+// Hash the tagged node itself so shared place data needs no second canonical traversal.
+const captureHash = (document: CanonicalNode) =>
+  sha256Hex(canonicalTextBytes(JSON.stringify(document)));
+
 /** Whether `document` is the node of the capture recorded under `hash`. */
 export const isCapturedAs = (document: CanonicalNode, hash: string): boolean =>
-  sha256Hex(canonicalTextBytes(JSON.stringify(document))) === hash;
+  captureHash(document) === hash;
