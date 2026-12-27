@@ -439,7 +439,7 @@ export function scoreUtility(
   randomState?: NamedRandomState,
   explore?: WorldKernelInput["exploreOutcome"],
 ): UtilityScoring {
-  return scoreTicket(state,actor,time,policy,commandId,learned,randomState,explore);
+  return scoreTicket(state, actor, time, policy, commandId, learned, randomState, explore);
 }
 
 // An alternative ticket must pass through the same target and movement planning.
@@ -879,7 +879,17 @@ function scoreTicket(
           if (selectedTicket !== ordinary) alternative = BigInt(selectedTicket);
         }
         if (alternative !== undefined)
-          return scoreTicket(state,actor,time,policy,commandId,learned,randomState,explore,alternative);
+          return scoreTicket(
+            state,
+            actor,
+            time,
+            policy,
+            commandId,
+            learned,
+            randomState,
+            explore,
+            alternative,
+          );
       }
       // Keep trace ordering consistent with selection for ambiguity and Why consumers.
       selected = Object.freeze({ ...winner.candidate, score: (selected?.score ?? 0n) + 1n });

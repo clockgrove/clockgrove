@@ -379,11 +379,7 @@ export async function* choices(
     state.visitors?.find((v) => v.personaId === person(player).personaId);
   const spaceOf = (player: number) => bodyOf(player)?.spaceId;
   for (let player = 1; player <= players; player++) {
-    if (
-      !spaceOf(player) &&
-      !bodyOf(player)?.needs?.diedBy
-    )
-      yield [{ player, kind: "join" }];
+    if (!spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "join" }];
   }
   for (let player = 1; player <= players; player++) {
     const { personaId } = person(player);
@@ -475,9 +471,5 @@ export async function* choices(
   }
   if (scope.departure)
     for (let player = 1; player <= players; player++)
-      if (
-        spaceOf(player) &&
-        !bodyOf(player)?.needs?.diedBy
-      )
-        yield [{ player, kind: "leave" }];
+      if (spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "leave" }];
 }

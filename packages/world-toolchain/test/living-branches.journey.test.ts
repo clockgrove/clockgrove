@@ -6,12 +6,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
-import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { ROUTINE_REPERTOIRE_KINDS } from "../../domain/src/index.js";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { livingCommands } from "../src/living-checks.js";
 
 it("checks seeded starts, resident replies and confirmed death through living commands", async () => {
@@ -42,7 +42,9 @@ it("checks seeded starts, resident replies and confirmed death through living co
         maximumPlayers: 2,
         spaces: policy.spaces.map(({ denyEntry: _, ...s }) => ({
           ...s,
-          exits: s.exits.filter((e) => danger && ["north","down"].includes(e.name)).map(e=>e.name==="down"?{...e,to:"beacon.store"}:e),
+          exits: s.exits
+            .filter((e) => danger && ["north", "down"].includes(e.name))
+            .map((e) => (e.name === "down" ? { ...e, to: "beacon.store" } : e)),
         })),
         mobility: {
           ...policy.mobility,
@@ -100,7 +102,12 @@ it("checks seeded starts, resident replies and confirmed death through living co
                     { ...goal, when: at(gallery) },
                     { ...goal, id: "lost", result: "loss", when: at(hall) },
                   ]
-                : [{ ...goal, when: danger ? at("beacon.store") : { is: "player-holds", thing: hammer } }],
+                : [
+                    {
+                      ...goal,
+                      when: danger ? at("beacon.store") : { is: "player-holds", thing: hammer },
+                    },
+                  ],
           },
         ],
       })),
@@ -117,7 +124,9 @@ it("checks seeded starts, resident replies and confirmed death through living co
     status: "ok",
     result: { ending: "home" },
   });
-  expect(await replay([{kind:"setup",player:1,outcomes:[2]}])).toMatchObject({refusal:{code:"INVALID_STEP"}});
+  expect(await replay([{ kind: "setup", player: 1, outcomes: [2] }])).toMatchObject({
+    refusal: { code: "INVALID_STEP" },
+  });
   expect(await replay(draw.result.loss)).toMatchObject({ result: { ending: "lost" } });
   expect(await run("winnability", "--max-positions", "2")).toMatchObject({
     result: { complete: false, forcedWin: null },
@@ -148,7 +157,7 @@ it("checks seeded starts, resident replies and confirmed death through living co
   const route = [
     { player: 1, kind: "move", exit: "north" },
     { player: 1, kind: "fatal" },
-    { player: 1, kind: "move", exit:"down" },
+    { player: 1, kind: "move", exit: "down" },
   ];
   expect(back).toMatchObject({ result: { routes: expect.anything() } });
   expect(back.result.walkthrough).toEqual(route);
@@ -164,8 +173,13 @@ it("checks seeded starts, resident replies and confirmed death through living co
     forcedWin: true,
   });
   expect(await replay(route)).toMatchObject({ status: "ok", result: { ending: "home" } });
-  const cutoff = await run("winnability","--max-positions","4");
-  expect(cutoff.result.deaths).toContainEqual({edge:2,death:"setback",canWin:null,forcedWin:null});
+  const cutoff = await run("winnability", "--max-positions", "4");
+  expect(cutoff.result.deaths).toContainEqual({
+    edge: 2,
+    death: "setback",
+    canWin: null,
+    forcedWin: null,
+  });
   await pack("final");
   const final = await run("winnability", "--max-positions", "20");
   expect(final.result.deaths).toContainEqual({ edge: 2, death: "final" });
@@ -174,23 +188,57 @@ it("checks seeded starts, resident replies and confirmed death through living co
   // The same decision is scored in a trial and again as it commits.
   const source = await privateLighthouseSource();
   const path = "policies/behavior.json";
-  const behavior = decodeResource(source.resources[path]!,path) as Json;
-  const streams=source.manifest.randomStreams;
-  streams.push({...streams[0],name:"delay",seed:"delay-seed"});
-  behavior.policy.utility.repertoire={
-    schemaVersion:1,choiceStream:"weather",timingStream:"delay",timingJitterMs:1n,
-    routines:ROUTINE_REPERTOIRE_KINDS.map(kind=>({kind,weight:1,durationMs:60000n})),
+  const behavior = decodeResource(source.resources[path]!, path) as Json;
+  const streams = source.manifest.randomStreams;
+  streams.push({ ...streams[0], name: "delay", seed: "delay-seed" });
+  behavior.policy.utility.repertoire = {
+    schemaVersion: 1,
+    choiceStream: "weather",
+    timingStream: "delay",
+    timingJitterMs: 1n,
+    routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({ kind, weight: 1, durationMs: 60000n })),
   };
-  source.resources[path]=encodeResource(behavior);
-  source.manifest.policies.find((p:Json)=>p.path===path).sha256=await sha256Hex(source.resources[path]);
-  await writePack(cwd,await editVisitorPolicy(source,policy=>({
-    ...policy,livingOnly:true,maximumPlayers:1,actLengths:{move:60000},
-    games:[{id:"race",name:"Race",about:"Go north.",players:{min:1,max:1},start:{on:"players"},endings:[{...goal,when:at(gallery)}]}]
-  })));
-  const routine=await run("winnability","--max-positions","3");
-  expect(routine).toMatchObject({result:{complete:false,forcedWin:null,routes:{edges:[
-    {sources:["timing","routine"],step:{kind:"setup",player:1,outcomes:[0,0]}},
-    {sources:["timing","routine"],step:{kind:"setup",player:1,outcomes:[0,1]}},
-  ]}}});
-  expect(await replay([routine.result.routes.edges[1].step,{player:1,kind:"move",exit:"north"}])).toEqual({status:"ok",refusal:null,result:{ending:"home",elapsedMs:"60000",steps:2}});
+  source.resources[path] = encodeResource(behavior);
+  source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
+    source.resources[path],
+  );
+  await writePack(
+    cwd,
+    await editVisitorPolicy(source, (policy) => ({
+      ...policy,
+      livingOnly: true,
+      maximumPlayers: 1,
+      actLengths: { move: 60000 },
+      games: [
+        {
+          id: "race",
+          name: "Race",
+          about: "Go north.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          endings: [{ ...goal, when: at(gallery) }],
+        },
+      ],
+    })),
+  );
+  const routine = await run("winnability", "--max-positions", "3");
+  expect(routine).toMatchObject({
+    result: {
+      complete: false,
+      forcedWin: null,
+      routes: {
+        edges: [
+          { sources: ["timing", "routine"], step: { kind: "setup", player: 1, outcomes: [0, 0] } },
+          { sources: ["timing", "routine"], step: { kind: "setup", player: 1, outcomes: [0, 1] } },
+        ],
+      },
+    },
+  });
+  expect(
+    await replay([routine.result.routes.edges[1].step, { player: 1, kind: "move", exit: "north" }]),
+  ).toEqual({
+    status: "ok",
+    refusal: null,
+    result: { ending: "home", elapsedMs: "60000", steps: 2 },
+  });
 });
