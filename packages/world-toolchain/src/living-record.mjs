@@ -2,7 +2,7 @@
 // The nested fields cover standing instructions and sealed visitor commands.
 const fields = new Set(
   `kind exit act use knowHow task word item until minutes allowSkip result
-  instruction perception time game sideId startId round orders type payload action option
+  instruction perception time game sideId startId round orders type payload action option recipient schemaVersion
   quantity times unitPrice uses help give want giveQuantity wantQuantity entry choice
   objectId containerId toolId targetId characterId target thingId toId personId personaId
   placeId place thing with into to withObjectId spaceId recipeId settingId optionId proposalId
@@ -52,7 +52,11 @@ export function remember(visitor, answer, step) {
       else visit(value);
     }
   }
+  for (const game of [...(answer.playing ?? []), ...(answer.invitations ?? [])])
+    if (game.gameId && game.game?.id) visitor.games.set(game.gameId, game.game.id);
   visit(answer.look);
+  visit(answer.items);
+  visit(answer.outcome);
   visit(answer.may);
   visit(answer.playing);
   visit(answer.invitations);
@@ -65,6 +69,7 @@ export function visitorOf(joined) {
     id: joined.personaId ?? joined.guestId ?? joined.look?.selfId,
     token: joined.token,
     known: new Map(),
+    games: new Map(),
     seen: new Set(),
     receipts: new Map(),
   };
@@ -101,7 +106,7 @@ function project(input, visitor, visitors) {
         if (receipt?.[key] === value) return { receipt: step };
       return { receipt: 0 };
     }
-    if (key === "gameId") return { game: true };
+    if (key === "gameId") return { game: visitor.games.get(value) ?? true };
     if (entities.has(key)) {
       if (value === visitor.id) return { self: true };
       const slot = visitors.findIndex((other) => other.id === value);
@@ -136,8 +141,9 @@ export function bind(action, visitor, visitors, games) {
       return handle;
     }
     if (key === "gameId" && value.game) {
-      if (games.length !== 1) throw new Error("expected one visible game");
-      return games[0].gameId;
+      const matches = games.filter((game) => value.game === true || game.game?.id === value.game);
+      if (matches.length !== 1) throw new Error("expected one matching visible game");
+      return matches[0].gameId;
     }
     if (value.player) {
       const id = visitors[value.player - 1]?.id;
@@ -177,6 +183,10 @@ export function livingSteps(calls, lookAt, observe) {
   const visitors = [];
   const slots = new Map();
   const steps = [];
+  // A renamed object can reappear in another player's inventory or room.
+  // Replace the same authored label everywhere it recurs in the public observations.
+  const labels = new Map();
+  const publicName = (/** @type {string} */ value) => labels.get(value) ?? value;
   for (const call of calls) {
     if (!call || call.error) continue;
     const answer = call.answer ?? {};
@@ -188,7 +198,8 @@ export function livingSteps(calls, lookAt, observe) {
       visitors.push(visitorOf(answer));
       slots.set(identity, visitors.length);
     }
-    const player = slots.get(identity) ?? (visitors.length === 1 ? 1 : undefined);
+    const player =
+      slots.get(identity) ?? (call.player === undefined && visitors.length === 1 ? 1 : undefined);
     if (!player) return null;
     const visitor = visitors[player - 1];
     const { look, outcome } = answer;
@@ -199,6 +210,11 @@ export function livingSteps(calls, lookAt, observe) {
         action = project(call.input, visitor, visitors);
       } catch {
         return null;
+      }
+      const original = call.input.action;
+      if (["build", "describe", "name"].includes(original?.kind)) {
+        for (const field of ["name", "description", "exit", "returnExit"])
+          if (original[field]) labels.set(original[field], action[field]);
       }
       const after = look && lookAt(look, visitor.known);
       steps.push({
@@ -229,7 +245,15 @@ export function livingSteps(calls, lookAt, observe) {
       if (call === win) {
         if (step.outcome === "playing") step.outcome = "won";
         step.won = true;
-        return steps;
+        if (!labels.size) return steps;
+        return JSON.parse(
+          JSON.stringify(steps, (key, value) => {
+            if (key === "carried") return value.map(publicName).sort();
+            return ["name", "description", "exit", "place", "thing", "target", "with"].includes(key)
+              ? publicName(value)
+              : value;
+          }),
+        );
       }
     }
   }

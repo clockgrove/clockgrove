@@ -173,18 +173,17 @@ export function goldenSteps(record) {
  * @param {Step[]} steps @param {string[]} wordings @returns {string|undefined} what is wrong
  */
 function word(steps, wordings) {
+  const fieldOf = (/** @type {Step} */ step) =>
+    "player" in step && step.action.kind === "talk" ? "text" : WORDS[step.action.kind];
   for (const wording of wordings) {
     const match = /^([1-9]\d*)=([\s\S]+)$/u.exec(wording);
     const step = match && steps[Number(match[1]) - 1];
-    const field =
-      step && ("player" in step && step.action.kind === "talk" ? "text" : WORDS[step.action.kind]);
-    if (!match || !field) return `--wording ${wording} names no attempt, say or talk step.`;
+    const field = step && fieldOf(step);
+    if (!match || !field) return `--wording ${wording} does not name a step with wording.`;
     step.action[field] = match[2];
   }
   const unworded = steps.flatMap((step, index) =>
-    step.ruled && WORDS[step.action.kind] && step.action[WORDS[step.action.kind]] === undefined
-      ? [index + 1]
-      : [],
+    step.ruled && fieldOf(step) && step.action[fieldOf(step)] === undefined ? [index + 1] : [],
   );
   if (unworded.length > 0)
     return `Step ${unworded.join(", ")} was ruled by the referee; give its wording with --wording STEP=TEXT.`;
@@ -384,6 +383,7 @@ async function play(client, steps, route) {
   let invitation;
   let ending;
   for (const [index, step] of steps.entries()) {
+    if (route && ending) return fail(index, "game already ended");
     while (visitors.length < (step.seated ?? count)) {
       const joined = visitors.length
         ? await tool(client, "play_join", { invitation })
@@ -467,7 +467,7 @@ async function play(client, steps, route) {
       return fail(index, `status expected ${step.status}, got ${outcome.status}`);
     if (route && !step.state && outcome.code) return fail(index, outcome.code);
     let player;
-    if (!step.player || step.observer || route) {
+    if (!step.player || step.observer || (route && !step.state)) {
       const observer = step.observer ? visitors[step.observer - 1] : visitor;
       if (!observer) return fail(index, "observer absent");
       const read = await tool(client, "play_games", { token: observer.token });
@@ -506,9 +506,11 @@ export async function walkthrough(pack, steps, route) {
   try {
     const client = new Client({ name: "clockgrove-walkthrough", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
-    const result = await play(client, steps, route);
-    await client.close();
-    return result;
+    try {
+      return await play(client, steps, route);
+    } finally {
+      await client.close();
+    }
   } finally {
     await world.close();
   }
@@ -563,7 +565,19 @@ export async function replayGoldens(args) {
     try {
       ({ steps } = JSON.parse(await readFile(path, "utf8")));
     } catch {}
-    if (!Array.isArray(steps)) {
+    if (
+      !Array.isArray(steps) ||
+      steps.some(
+        (step) =>
+          !step?.state ||
+          typeof step.action?.kind !== "string" ||
+          (step.player !== undefined &&
+            (!Number.isSafeInteger(step.player) ||
+              step.player < 1 ||
+              !Number.isSafeInteger(step.seated) ||
+              step.seated < step.player)),
+      )
+    ) {
       console.error(`Could not read the playtest golden ${path}.`);
       return 1;
     }

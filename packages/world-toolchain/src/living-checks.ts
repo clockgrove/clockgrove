@@ -176,7 +176,10 @@ async function check(
       complete: false,
       stopped: "unsupported-turns",
     });
-  const game = policy.games?.find(({ id }) => id === options["--game"]);
+  const game =
+    replay && !options["--game"] && policy.games?.length === 1
+      ? policy.games[0]
+      : policy.games?.find(({ id }) => id === options["--game"]);
   if (!game || game.start.on === "event" || game.players.roles)
     return failure(
       "UNSUPPORTED_GAME",

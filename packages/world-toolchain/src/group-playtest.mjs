@@ -657,6 +657,7 @@ function spokenVerb(kind) {
 
 /** @param {string} directory @param {any} report */
 export async function sharedCalls(directory, report) {
+  /** @type {any[][]} */
   const players = [];
   for (const { player } of report.players) {
     if (!Number.isSafeInteger(player) || player !== players.length + 1)
