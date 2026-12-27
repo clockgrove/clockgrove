@@ -142,7 +142,7 @@ export interface EnvironmentDrain {
 
 export interface EnvironmentRun {
   /** First resident threshold up to the next decision, lifecycle event or change of rain. */
-  readonly residentDeadline: (until: SimTimeMs, steadyRain: boolean) => SimTimeMs;
+  readonly residentDeadline?: (until: SimTimeMs, steadyRain: boolean) => SimTimeMs;
   /** Thresholds in `(position, upTo]`, grouped by time; advances the run to `upTo`. */
   readonly step: (upTo: SimTimeMs) => readonly EnvironmentGroup[];
   /**

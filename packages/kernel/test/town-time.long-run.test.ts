@@ -60,25 +60,25 @@ it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (siz
     const step = advance(world, live, d * day);
     events.push(...step.events);
     world = { ...world, schedules: step.schedules, random: step.updatedRandomState };
-    if (d === 1n) {
-      const trial = live.hold();
-      void live.fingerprint;
-      const before = live.steps();
-      const quiet = advance(world, live, day + hour);
-      void live.fingerprint;
-      const after = live.steps();
-      expect(quiet.events.map((event) => event.type)).toEqual(["time.advanced"]);
-      expect(quiet.schedules === world.schedules).toBe(true);
-      expect(quiet.access).toEqual({ reads: [["world", "header"]], writes: [["world", "header"]] });
-      expect([
-        after.reads - before.reads,
-        after.writes - before.writes,
-        after.hashed - before.hashed,
-        after.materialized - before.materialized,
-      ]).toEqual([1, 1, 1, 0]);
-      trial.undo();
-    }
   }
+  // Take the look on the same owner, then undo it before comparing the two versions.
+  const trial = live.hold();
+  void live.fingerprint;
+  const before = live.steps();
+  const quiet = advance(world, live, 30n * day + hour);
+  void live.fingerprint;
+  const after = live.steps();
+  expect(quiet.events.map((event) => event.type)).toEqual(["time.advanced"]);
+  expect(quiet.schedules === world.schedules).toBe(true);
+  expect(quiet.access).toEqual({ reads: [["world", "header"]], writes: [["world", "header"]] });
+  expect([
+    after.reads - before.reads,
+    after.writes - before.writes,
+    after.hashed - before.hashed,
+    after.materialized - before.materialized,
+    after.sorted - before.sorted,
+  ]).toEqual([1, 1, 1, 0, 0]);
+  trial.undo();
   const asleep = LiveWorld.from(start.state);
   const once = advance(start, asleep, 30n * day);
   expect(live.current.simulationTime).toBe(30n * day);

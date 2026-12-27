@@ -1606,14 +1606,16 @@ export function runWorld(
   }
   let lifecycleChanged = false;
   /** Emits one environment time group; returns false, emitting nothing, when it does not fit. */
-  function emitGroup(group: EnvironmentGroup): boolean {
+  function emitGroup(group: EnvironmentGroup, lifeTime: bigint | undefined): boolean {
     if (environment === undefined) return true;
     const at = group.time;
     const derived = deriveEnvironmentState(environment, at);
     // Lifecycle (RW-0109): everything due at exactly this time, planned before anything is emitted.
     const lifecycleNow = current().lifecycle;
     const plan: LifecyclePlan | undefined =
-      lifecyclePolicy === undefined || lifecycleNow === undefined
+      lifecyclePolicy === undefined ||
+      lifecycleNow === undefined ||
+      (lifeTime !== at && group.deaths.length === 0)
         ? undefined
         : planLifecycleAt(
             lifecyclePolicy,
@@ -1638,9 +1640,12 @@ export function runWorld(
     const segment = environment.weatherSegments[derived.segmentIndex]!;
     const settleActors =
       group.weather && (!payload.lazy || current().weather.rainIntensity !== segment.rainIntensity);
-    const pending = livingActorsOf(current())
-      .filter((actor) => settleActors || involved.has(actor.objectId))
-      .reduce((total, actor) => total + integrationEvents(actor, at), 0);
+    const pending =
+      !settleActors && involved.size === 0
+        ? 0
+        : livingActorsOf(current())
+            .filter((actor) => settleActors || involved.has(actor.objectId))
+            .reduce((total, actor) => total + integrationEvents(actor, at), 0);
     // Plants integrated at the weather boundary, or just before their stage change, add one event each.
     const plantsToIntegrate = new Set(group.weather ? pendingPlants(at) : []);
     for (const change of group.stages)
@@ -2380,7 +2385,7 @@ export function runWorld(
         arrivedActors = [];
         cropSpoiled = false;
         unserved.clear();
-        if (!emitGroup(group)) {
+        if (!emitGroup(group, lifeTime)) {
           fits = false;
           break;
         }
@@ -3008,7 +3013,7 @@ export function runWorld(
     if (
       !complete ||
       !executing.place ||
-      !run ||
+      !run?.residentDeadline ||
       !payload.lazy ||
       spec.type !== "world.advance" ||
       !schedules.length ||

@@ -68,8 +68,7 @@ Version 1, one reducer each, owner `clockgrove.world`:
 - Wetness is monotonic under constant rain and protection, so the system bisects for the smallest
   millisecond that holds.
 - The `wetness` payload is the integrator's value at the crossing.
-- Before a weather boundary changes rain, every needs actor is integrated to it (`needs.changed`).
-  A lazy advance across unchanged rain leaves that integration until the actor needs it.
+- Weather boundaries integrate needs (`needs.changed`) except on lazy advances with unchanged rain.
 
 [word-budget]: # (93)
 
