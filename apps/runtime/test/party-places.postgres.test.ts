@@ -105,16 +105,18 @@ it("returns or admits a party with its load and private instructions", async () 
       const suffix = room === "beacon.tower" ? "-above" : "";
       expect(decodeCanonicalNode(document)).toMatchObject({
         header: {
-          lifts: [
-            {
-              ...load,
-              up: true,
-              bearers: [
-                { personaId: "bo-persona" + suffix },
-                { personaId: "cal-persona" + suffix },
-              ],
-            },
-          ],
+          state: {
+            lifts: [
+              {
+                ...load,
+                up: true,
+                bearers: [
+                  { personaId: "bo-persona" + suffix },
+                  { personaId: "cal-persona" + suffix },
+                ],
+              },
+            ],
+          },
         },
       });
       return present;
