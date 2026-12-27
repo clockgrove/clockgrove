@@ -91,6 +91,12 @@ it("reopens a recorded choice without changing or notifying live play", async ()
         `SELECT journal_position FROM clockgrove.events WHERE command_id='kept-choice' AND event_type='lifecycle.conceived'`,
       );
       expect(
+        await owner.sql(`SELECT (p.barrier #> '{cut,ruleBaseline,incomplete}') ? e.partition_id
+        FROM clockgrove.events e JOIN clockgrove.fork_points p
+          ON (p.tenant_id,p.timeline_id,p.xid)=(e.tenant_id,e.timeline_id,e.transaction_id)
+        WHERE e.journal_position='${pending}' AND e.timeline_id='${live}'`),
+      ).toBe("t");
+      expect(
         (await owner.request(`/scene/rule-passes?${new URLSearchParams(owner.scope)}`, null)).body,
       ).toEqual({ settled: true });
       await owner.sql(
@@ -141,10 +147,16 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           reason: "fork_point_unavailable",
         });
         const copy = await fork("copy");
+        const digest = () =>
+          owner.sql(
+            `SELECT manifest_hash FROM clockgrove.fork_manifests WHERE branch_timeline_id='${copy.timelineId}'`,
+          );
+        const firstHash = await digest();
         await role("member");
         await expect(fork("copy")).rejects.toMatchObject({ status: 403 });
         await role("owner");
         expect(await fork("copy")).toEqual(copy);
+        expect(await digest()).toBe(firstHash);
         await expect(fork("copy", "1")).rejects.toMatchObject({ reason: "fork_request_conflict" });
         const manifest: ForkManifest = JSON.parse(
           await owner.sql(
@@ -166,6 +178,7 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           status: 409,
           reason: "fork_point_unavailable",
         });
+        expect(JSON.stringify(manifest)).not.toContain(text);
         expect(JSON.stringify(copy)).not.toContain(text);
         const hidden = await post("conversations/read", copy.timelineId, { sessionId });
         expect(hidden.status).toBe(403);
