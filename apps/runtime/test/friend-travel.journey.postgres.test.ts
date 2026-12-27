@@ -17,16 +17,16 @@ it("Identifies both bearers and hears the load as the light moves",{timeout:6000
  const who=name(a);
  const act=async(action:object,p=a)=>{
  const out=(await call("play_act",{token:p.token,action})).value.outcome;
- expect(out,JSON.stringify(action)).toMatchObject({status:"committed"});
+ expect(out,JSON.stringify([action,out?.reason])).toMatchObject({status:"committed"});
  };
  const seen=async()=>(await call("shared_look",{token:b.token})).value.perceived;
  const c=await join(),d=await join();
  await act({kind:"light",target:chest});
- await act({kind:"move",exit:"north"},d);
+ await act({kind:"go",exit:"north"},d);
  await act({kind:"lift",objectId:chest,personId:c.personaId});
  await act({kind:"accept",personId:a.personaId,help:"lift",objectId:chest},c);
  await seen();
- await act({kind:"move",exit:"north"});
+ await act({kind:"go",exit:"north"});
  const both=who+" and "+name(c);
  expect(await seen()).toEqual(["You hear heavy footsteps.",`${both} carry Chest out together, by the way north. It is dark here now.`]);
  expect((await call("shared_look",{token:d.token})).value.perceived).toEqual(["You hear heavy footsteps.",`${both} carry Chest in together. Light reaches you now.`]);

@@ -17,28 +17,27 @@ it("Explains refusals with witnessed changes to things, containers and exits",{t
  const who=name(a);
  const act=async(action:object,p=a)=>{
  const out=(await call("play_act",{token:p.token,action})).value.outcome;
- expect(out,JSON.stringify(action)).toMatchObject({status:"committed"});
+ expect(out,JSON.stringify([action,out?.reason])).toMatchObject({status:"committed"});
  };
- const seen=async()=>(await call("shared_look",{token:b.token})).value.perceived;
  const refused=async(action:object,text:string)=>{
  const out=(await call("play_act",{token:b.token,action})).value.outcome;
  expect(out).toMatchObject({status:"refused",reason:expect.stringContaining(who+" "+text)});
  };
  const objectId="beacon.chair",axe="beacon.axe-01";
- const take={kind:"pickup",objectId:hammer};
+ const take={kind:"carry",act:"pickup",thingId:hammer};
  await act(take);
  await refused(take,"takes Hammer.");
  await act({kind:"put",objectId:hammer,containerId:chest});
  await refused(take,"puts Hammer in Chest.");
- await act({kind:"pickup",objectId:axe},b);
+ await act({kind:"carry",act:"pickup",thingId:axe},b);
  const put={kind:"put",objectId:axe,containerId:chest};
  await act({kind:"fasten",target:chest});
  await refused(put,"fastens Chest.");
  await act({kind:"unfasten",target:chest});
  await act({kind:"bar",objectId,targetId:chest});
  await refused(put,"bars Chest with Chair.");
- await act({kind:"pickup",objectId});
+ await act({kind:"carry",act:"pickup",thingId:objectId});
  await act({kind:"brace",objectId,exit:"north"});
- await refused({kind:"move",exit:"north"},"braces the way north with Chair.");
+ await refused({kind:"go",exit:"north"},"braces the way north with Chair.");
 
 });

@@ -17,19 +17,19 @@ it("Names the visitor or keeper who lights or puts out a flame",{timeout:60000},
  const who=name(a);
  const act=async(action:object,p=a)=>{
  const out=(await call("play_act",{token:p.token,action})).value.outcome;
- expect(out,JSON.stringify(action)).toMatchObject({status:"committed"});
+ expect(out,JSON.stringify([action,out?.reason])).toMatchObject({status:"committed"});
  };
  const seen=async()=>(await call("shared_look",{token:b.token})).value.perceived;
  for(const verb of ["light","extinguish"]){
  const asked=await call("shared_ask",{token:a.token,characterId:"beacon.master",act:verb,thingId:hammer});
- expect(asked.value.outcome).toMatchObject({status:"committed"});
+ expect(asked.value.outcome,asked.value.outcome?.reason).toMatchObject({status:"committed"});
  }
  expect(await seen()).toEqual(["Keeper lights Hammer.","Keeper puts out Hammer."]);
- await act({kind:"pickup",objectId:hammer});
+ await act({kind:"carry",act:"pickup",thingId:hammer});
  await act({kind:"light",target:hammer});
  const targetId="beacon.desk",objectId="beacon.axe-01";
  await act({kind:"hold",objectId:hammer,targetId});
- await act({kind:"pickup",objectId});
+ await act({kind:"carry",act:"pickup",thingId:objectId});
  await act({kind:"pour",objectId,into:targetId});
  await act({kind:"extinguish",target:hammer});
  expect(await seen()).toEqual(expect.arrayContaining([`${who} lights Hammer.`,`${who} lights Desk.`,`${who} puts out Desk.`,`${who} puts out Hammer.`]));

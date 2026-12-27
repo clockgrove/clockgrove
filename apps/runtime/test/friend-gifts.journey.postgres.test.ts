@@ -16,15 +16,15 @@ it("Identifies recipients, divided gifts and things taken from containers",{time
  const who=name(a);
  const act=async(action:object,p=a)=>{
  const out=(await call("play_act",{token:p.token,action})).value.outcome;
- expect(out,JSON.stringify(action)).toMatchObject({status:"committed"});
+ expect(out,JSON.stringify([action,out?.reason])).toMatchObject({status:"committed"});
  };
  const seen=async()=>(await call("shared_look",{token:b.token})).value.perceived;
  const objectId="beacon.axe-01";
- await act({kind:"pickup",objectId:hammer});
+ await act({kind:"carry",act:"pickup",thingId:hammer});
  await act({kind:"put",objectId:hammer,containerId:chest});
  await act({kind:"take-out",objectId:hammer,containerId:chest});
  expect((await call("shared_carry",{token:a.token,act:"give",thingId:hammer,toId:"beacon.master"})).value.outcome.status).toBe("committed");
- await act({kind:"pickup",objectId});
+ await act({kind:"carry",act:"pickup",thingId:objectId});
  await act({kind:"amount-give",objectId,quantity:3,to:b.personaId});
  expect(await seen()).toEqual(expect.arrayContaining([`${who} takes Hammer from Chest.`,`${who} gives Hammer to Keeper.`,`${who} gives three logs to ${name(b)}.`]));
 
