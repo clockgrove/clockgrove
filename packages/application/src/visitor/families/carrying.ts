@@ -8,7 +8,7 @@ import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { actorHolding, moveThing, replayMobility } from "../mobility.js";
+import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -92,10 +92,14 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     );
   },
 
-  // A lost support can affect another room.
-  reads({ payload }, { world }) {
+  // Pickup witnesses and the other end of a recall can be outside the
+  // narrow inventory read. A lost support can also affect another room.
+  reads({ payload }, { world, policy }) {
     const kind = actionOf(payload)?.kind;
-    return kind === "recall" || (world.structure && kind !== "give")
+    return kind === "recall" ||
+      ((kind === "pickup" || kind === "give") &&
+        policy.games?.some((game) => game.players.max > 1)) ||
+      (world.structure && kind !== "give")
       ? undefined
       : { named: textsIn(payload) };
   },
@@ -145,8 +149,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      const record = (payload as { recall?: import("../mobility.js").MobilityPayload["recall"] })
-        .recall;
+      const record = (payload as MobilityPayload).recall;
       const thing = findEntity(state.entities, action.objectId);
       if (thing && (record || thing.recall)) {
         const prior = record ?? thing.recall!;

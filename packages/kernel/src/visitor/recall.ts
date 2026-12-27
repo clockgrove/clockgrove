@@ -1,4 +1,4 @@
-import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import type { SpaceId } from "@clockgrove/contracts";
 import {
   findEntity,
   goneTo,
@@ -11,18 +11,16 @@ import {
 import { sensesOf, visitorsOf } from "./bodies.js";
 import { visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityState } from "./possessions.js";
+import type { MobilityAction, MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorHandle, visitorItem } from "./things.js";
 
 type Observer = VisitorIdentity & { readonly spaceId: SpaceId };
 
-function sharedGames(state: WorldState, who: Observer) {
+function gamesOf(state: WorldState, who: Observer) {
   return (
-    state.games?.open.filter(
-      (game) =>
-        game.players.length > 1 &&
-        game.players.some((player) => player.status === "playing" && samePerson(player, who)),
+    state.games?.open.filter((game) =>
+      game.players.some((player) => player.status === "playing" && samePerson(player, who)),
     ) ?? []
   );
 }
@@ -34,20 +32,32 @@ export function recallRecord(
   policy: VisitorMap,
   current: MobilityState,
   who: Observer,
-  objectId: ObjectId,
+  action: MobilityAction & { kind: "pickup" | "give" | "removeFromContainer" },
 ) {
+  const { objectId } = action;
   const { state } = current;
-  const games = sharedGames(state, who);
+  const games = gamesOf(state, who).filter((g) =>
+    policy.games?.some((d) => d.id === g.game && d.players.max > 1),
+  );
   if (!games.length) return;
   const thing = findEntity(state.entities, objectId);
   const item = policy.entities.find((item) => item.id === objectId);
   if (!thing || !item) return;
   const visitors = visitorsOf(state);
+  const recipient =
+    action.kind === "give" && action.recipient.kind === "persona"
+      ? action.recipient.personaId
+      : undefined;
   const seen = new Set<string>();
   for (const body of visitors.all()) {
     if (!games.some((g) => g.players.some((p) => samePerson(body, p)))) continue;
     const key = visitorKey(body);
-    if (thing.recall?.seen.includes(key) || samePerson(who, body)) seen.add(key);
+    if (
+      thing.recall?.seen.includes(key) ||
+      samePerson(who, body) ||
+      (recipient === body.personaId && body.spaceId === who.spaceId)
+    )
+      seen.add(key);
     else if (body.spaceId === who.spaceId) {
       const senses = sensesOf(visitors, body);
       const lit = !visitorDark(policy, body.spaceId, state, senses);
@@ -59,13 +69,17 @@ export function recallRecord(
         seen.add(key);
     }
   }
-  return { home: thing.recall?.home ?? who.spaceId, seen: [...seen], carrier: who.personaId };
+  return {
+    home: thing.recall?.home ?? who.spaceId,
+    seen: [...seen],
+    carrier: recipient ?? who.personaId,
+  };
 }
 
 // package-export
 export function recallChoices(policy: VisitorMap, state: WorldState, who: Observer) {
   if (who.spaceId !== policy.entrySpaceId) return [];
-  const games = sharedGames(state, who);
+  const games = gamesOf(state, who).filter((g) => g.players.length > 1);
   if (!games.length) return [];
   const caller = visitorKey(who);
   const visitors = visitorsOf(state);
@@ -86,7 +100,7 @@ export function recallChoices(policy: VisitorMap, state: WorldState, who: Observ
     )
       return [];
     const present = visitors.using(other).some((body) => body.spaceId !== null);
-    if (present !== !!holder) return [];
+    if (present !== !!holder || (holder && record.carrier !== other)) return [];
     return [{ id: view.id, name: view.name, objectId: thing.objectId }];
   });
 }

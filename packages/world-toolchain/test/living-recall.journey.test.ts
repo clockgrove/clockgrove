@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 18
 // test-claim: A shared player can call a perceived thing back from another room, even after a departure.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -100,6 +100,7 @@ it("searches and replays recall only for a player who knows the thing at entry",
     [pickup, { ...recall, player: 1 }],
     [pickup, { ...move, player: 2 }, recall],
     [pickup, move, take],
+    [{ ...leave, player: 2 }, pickup, { player: 2, kind: "join" }, recall],
   ]) {
     expect(replay(path)).toMatchObject({
       refusal: { code: "STEP_FAILED" },

@@ -147,6 +147,8 @@ export function movePossessions(
     state,
     senses,
     personaId,
+    principalId,
+    worldMembershipId,
     request,
     behavior,
     standingRoles,
@@ -181,6 +183,7 @@ export function movePossessions(
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
   const visitor = {
+    identity: { principalId, worldMembershipId, personaId },
     spaceId,
     personaId,
     senses,
@@ -411,8 +414,8 @@ export function moveThing(
     );
   const gone = moved.payload.damage && settlingGone(act, moved.next);
   const recall =
-    action.kind === "pickup"
-      ? recallRecord(act.policy, act.current, act, action.objectId)
+    action.kind === "pickup" || action.kind === "removeFromContainer" || action.kind === "give"
+      ? recallRecord(act.policy, act.current, act, action)
       : undefined;
   const movement = {
     ...moved,

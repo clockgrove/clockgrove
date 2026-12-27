@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
-import type { Holder, WorldEntity, WorldState } from "@clockgrove/domain";
+import type { Holder, VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
 import { PIECE_ARCHETYPE } from "../breakage.js";
 import { isBroughtArchetype } from "../brought.js";
 import type { VisitorSenses } from "./knowledge.js";
@@ -102,6 +102,7 @@ export type InstalledMap = CarryingMap & {
 };
 
 export interface Visitor {
+  readonly identity?: VisitorIdentity;
   readonly senses?: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;

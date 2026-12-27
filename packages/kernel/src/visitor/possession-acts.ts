@@ -38,6 +38,7 @@ import {
   visitorInventory,
 } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
+import { recallChoices } from "./recall.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -76,6 +77,22 @@ function begin(
   const { spaceId, personaId, senses } = visitor;
   const shared = visitor.shared ?? sharedBy(state, doerOf(visitor));
   const observer = visitor.asked?.by ?? personaId;
+  if (
+    action.kind === "recall" &&
+    (!visitor.identity ||
+      visitor.asked ||
+      visitor.identity.personaId !== personaId ||
+      !recallChoices(policy, state, { ...visitor.identity, spaceId }).some(
+        (item) => item.objectId === action.objectId,
+      ))
+  )
+    return {
+      ok: false,
+      code: "not-held",
+      reason: "You cannot call that back here.",
+      versions: [],
+      objectIds: [],
+    } as const;
   if (action.kind !== "crossSpace") {
     const operands = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
