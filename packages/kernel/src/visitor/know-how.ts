@@ -211,7 +211,7 @@ export function decideReading(
   if (!visitorBodySenses(policy).includes("sight") || writing?.secret)
     return refuse("nothing-to-learn", "There is nothing to learn from that.");
   if (writing?.value !== undefined && !readsWriting(policy, state, person, objectId))
-    return refuse("unreadable", "There is writing here you cannot read.");
+    return refuse("know-how", "There is writing here you cannot read.");
   const kinds = (policy.knowHow ?? []).filter(
     ({ readIn, writingIn }) =>
       readIn?.includes(objectId) ||

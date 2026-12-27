@@ -61,7 +61,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const unreadable =
     "A high-backed oak chair. It is made of wood. There is writing here you cannot read.";
   expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
-  expect(await read(b.token, chair)).toMatchObject({ status: "refused", code: "unreadable" });
+  expect(await read(b.token, chair)).toMatchObject({ status: "refused", code: "know-how" });
   expect(await teach(note.id)).toMatchObject({ status: "refused", code: "not-known" });
   expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
   expect(await examine(a.token)).toMatchObject({
