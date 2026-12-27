@@ -32,6 +32,10 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 
+export function handlingName(thing: ReturnType<typeof visitorItem>) {
+  return thing && "article" in thing ? `${thing.article} ${thing.name}` : (thing?.name ?? "something");
+}
+
 /** Changes are read at the event cut so a replacement and a later pickup cannot revive an old offer. */
 export function giftChanges(event: StoredEvent, before: WorldState, after: WorldState) {
   const prior = new Map(before.gifts?.map((g) => [g.id, g]));
@@ -47,7 +51,6 @@ export function giftChanges(event: StoredEvent, before: WorldState, after: World
     if (current.has(id)) continue;
     changes.push({
       gift,
-      offered: false,
       describe(giver: string, recipient: string, what: string) {
         if (accepted === id)
           return `${recipient} accepts ${what} from ${giver}. ${giver} gives ${what} to ${recipient}.`;
@@ -64,7 +67,6 @@ export function giftChanges(event: StoredEvent, before: WorldState, after: World
     if (!prior.has(id))
       changes.push({
         gift,
-        offered: true,
         describe: (giver: string, recipient: string, what: string) =>
           `${giver} offers ${what} to ${recipient}.`,
       });
@@ -320,8 +322,7 @@ export async function describeHandling(
   if (barTarget) return bar(barTarget, action.objectId);
   if (bracedAt) return brace(action.objectId, bracedAt);
   const thing = await shown(action.objectId);
-  const what =
-    thing && "article" in thing ? `${thing.article} ${thing.name}` : (thing?.name ?? "something");
+  const what = handlingName(thing);
   const targetId = thing?.id;
   switch (action.kind) {
     case "pickup": {

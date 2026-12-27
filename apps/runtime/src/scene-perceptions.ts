@@ -142,6 +142,7 @@ import {
   contactOf,
   describeHandling,
   giftChanges,
+  handlingName,
   placedThing,
   thingAct,
 } from "./scene-friends.js";
@@ -1469,20 +1470,18 @@ export async function readScenePerceptions(
       (!policy ||
         perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
     if (!media && visitors && entry.before.gifts !== at.gifts) {
-      for (const { gift, offered, describe } of giftChanges(event, entry.before, at)) {
+      for (const { gift, describe } of giftChanges(event, entry.before, at)) {
         const { from, to, objectId } = gift;
         const involved = [from, to].some((p) => visitorKey(p) === visitorKey(identity));
         if (!involved && (spaceId !== gift.spaceId || !(await seesChange(undefined)))) continue;
         const giver = publicVisitor(entry.before, from.personaId).name;
         const recipient = publicVisitor(entry.before, to.personaId).name;
-        // An offer may divide a stack in this event. Use its new quantity with prior knowledge.
         const shown = await shownThing(
-          offered ? at : entry.before,
+          entry.before,
           observerIn(entry.before, heard !== undefined),
           objectId,
         );
-        const what = shown?.name ?? "something";
-        const description = describe(giver, recipient, what);
+        const description = describe(giver, recipient, handlingName(shown));
         await emit(
           event.partitionSequence,
           event,
