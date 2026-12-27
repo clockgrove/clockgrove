@@ -64,7 +64,7 @@ it("each character recalls only the words it perceived, quoted and never followe
         return { reply: receipt.reply.text, prompt, quotes };
       };
       const arrival =
-        "episode VisitorTransition  in beacon.gallery. I saw a visitor arrive by south (I saw it)";
+        `episode VisitorTransition  in beacon.gallery. I saw a visitor arrive. Way, ${MARKER} "south" (I saw it)`;
       const keeper = await ask("beacon.master");
       expect(keeper.reply).toBe(
         `I remember: episode visitor.media beacon.chest in beacon.gallery. I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)} (I heard it); ${arrival}.`,

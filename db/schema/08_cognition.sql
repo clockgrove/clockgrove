@@ -219,7 +219,7 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
        AND i.content LIKE 'episode VisitorTransition %'
      ORDER BY i.actor_sequence DESC LIMIT 512
   ), witnessed AS (
-    SELECT p.event_id, clockgrove.cognitive_search_vector(concat_ws(' ',
+    SELECT p.event_id, clockgrove.cognitive_search_vector(format('%s %s %s',
              CASE r.perception #>> '{perceived,passage,direction}'
                WHEN 'arrival' THEN 'arrival arrive' WHEN 'departure' THEN 'departure leave' END,
              r.perception #>> '{perceived,passage,way}',
