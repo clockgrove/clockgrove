@@ -486,8 +486,7 @@ export function perceiveWorldEvent(
   readonly episodes: PerceivedEpisode[];
   readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
 } {
-  const perceptions: RecordedPerception[] = [];
-  const formed: PerceivedEpisode[] = [];
+  const ordinary = ordinaryObservations(state, source, policy, declared, done, before);
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
   if (
     "kernelEvent" in source &&
@@ -523,23 +522,27 @@ export function perceiveWorldEvent(
     });
     if (personal?.length) {
       // Preserve the ordinary handling observations of everyone else.
-      const ordinary = perceiveWorldEvent(
-        state,
-        {
-          ...source,
-          kernelEvent: {
-            ...lapsed,
-            payload: { ...lapsed.payload, damage: undefined },
-          } as WorldEvent,
-        },
-        policy,
-        declared,
-        done,
-        before,
-      );
       return fullerObservations([...personal, ordinary]);
     }
   }
+  return ordinary;
+}
+
+function ordinaryObservations(
+  state: WorldState,
+  source: PerceptionSourceEvent | UseSource,
+  policy: WorldPerceptionPolicy,
+  declared: ReadonlySet<string>,
+  done: readonly DoneDeed[] = [],
+  before?: WorldState,
+): {
+  readonly perceptions: RecordedPerception[];
+  readonly episodes: PerceivedEpisode[];
+  readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
+} {
+  const perceptions: RecordedPerception[] = [];
+  const formed: PerceivedEpisode[] = [];
+  const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
   if (lapsed?.type === "structure.damaged") {
     const { change, notice } = lapsed.payload;
     if (!change || !notice) return { perceptions, episodes: formed };
