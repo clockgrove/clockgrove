@@ -84,7 +84,7 @@ async function look(policy: VisitorMap, state: WorldState, visitor = ada) {
 it("lists each matching lamp with wear, flame and total grams, and keeps a hand private", async () => {
   const policy = {
     ...map(["one", "two"].map((key) => ({ ...thing(key), group: "lamps", light: true }))),
-    carrying: true,
+    carrying: true as const,
     facts: ["one", "two"].map((subject) => ({ subject, fact: "mass" as const, value: 123 })),
   };
   let state = await join(policy, { one: { useCondition: { mark: 2 }, burning: true } });
@@ -109,7 +109,7 @@ it("lists each matching lamp with wear, flame and total grams, and keeps a hand 
       who,
       [],
     );
-  expect(decodeWorldLook({ ...seen, holding: holding(ada) }).holding?.pieces).toEqual([
+  expect(decodeWorldLook({ ok: true, ...seen, holding: holding(ada) }).holding?.pieces).toEqual([
     { ...pieces[0], private: true },
   ]);
   expect(holding(ben)).toBeUndefined();
@@ -168,7 +168,7 @@ it("remembers a member found by ear alongside the rest of its group", async () =
   const items = ["red", "gold"].map((key) => ({
     ...thing(key),
     group: "bells",
-    discoverBy: "listen" as const,
+    discoverBy: key === "red" ? ("listen" as const) : ("touch" as const),
   }));
   let state = await join(map(items, true));
   const { current, observer } = here(state);
@@ -192,7 +192,19 @@ it("counts by touch without revealing the colour of a pile", async () => {
   const policy: VisitorMap = {
     ...map([{ ...thing("pile"), discoverBy: "touch" }]),
     bodySenses: ["touch"],
-    amounts: { schemaVersion: 1, kinds: [{ kind: "log", one: "log", many: "logs", mass: 1000 }] },
+    amounts: {
+      schemaVersion: 1,
+      kinds: [
+        {
+          kind: "log",
+          one: "log",
+          many: "logs",
+          mass: 1000,
+          splits: true,
+          archetypeId: "fixture.object",
+        },
+      ],
+    },
   };
   const state = await join(policy, { pile: { resource: { kind: "log", quantity: 20 } } });
   const { current, observer } = here(state);

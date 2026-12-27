@@ -278,7 +278,7 @@ export function exposedFind(
 ) {
   return !!(
     lit &&
-    !policy.bodySenses?.every((s) => s !== "sight") &&
+    (policy.bodySenses === undefined || policy.bodySenses.includes("sight")) &&
     item.discoverBy &&
     entity?.carriage?.last &&
     !entity.heldBy &&
@@ -325,9 +325,10 @@ export function identifiableItem(
   objectId: string,
   lit: boolean,
   held = false,
+  entity?: WorldEntity,
 ) {
   const item = visitorItemById(policy, objectId);
-  const view = item && visitorItem(policy, visitor, item, lit);
+  const view = item && visitorItem(policy, visitor, item, lit, entity);
   // In the light a group hides which of its things is which; in the dark only what is carried or
   // found by touch or ear can be named.
   return item && view?.id === visitorHandle(policy, item) && (lit || held || item.discoverBy)

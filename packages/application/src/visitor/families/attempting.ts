@@ -86,12 +86,12 @@ function candidates({ policy, current, visitor }: Context) {
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];
   const visible = new Set(look.entities.map(({ id }) => id));
-  return current.state.entities.flatMap(({ objectId, spaceId }) => {
+  return current.state.entities.flatMap((entity) => {
+    const { objectId, spaceId } = entity;
     if (spaceId !== visitor.spaceId) return [];
     const item = visitorItemById(policy, objectId);
     if (!item) return [];
-    const view = visitorItem(policy, visitor, item, !!lit);
-    // visitorItem only exposes a discoverable individual after this visitor found it.
+    const view = visitorItem(policy, visitor, item, !!lit, entity);
     return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
       ? [{ objectId, item, id: view.id, description: `${view.name}: ${view.description}` }]
       : [];

@@ -7,8 +7,8 @@ declare module "../family.js" {
   }
   interface GuestLook {
     readonly gifts?: unknown;
-    readonly loadGrams?: number;
-    readonly carried?: readonly unknown[];
+    readonly loadGrams?: unknown;
+    readonly carried?: unknown;
     readonly load?: unknown;
     /** What the looker holds, by the ids an act names. */
     readonly inventory?: readonly unknown[];

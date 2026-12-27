@@ -88,7 +88,7 @@ export function livingLook(read: Read): LivingScene {
     const seen = inView.get(item.id)!;
     if (seen.held) continue;
     const parent = seen.entity.containment?.containerId;
-    const holder = visible && parent && shown.get(parent);
+    const holder = visible && parent ? shown.get(parent) : undefined;
     const key = JSON.stringify([thing.id, holder?.id]);
     const existing = placements.get(key);
     if (existing) {
@@ -107,7 +107,7 @@ export function livingLook(read: Read): LivingScene {
   const carried = visitorInventory(possessions, observer.personaId).flatMap(
     (id) => shown.get(id) ?? [],
   );
-  // Inventory itself lists handles only. Include visible carried lights alongside room fires.
+  // Include visible carried lights alongside room fires.
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
   const room = visitorSpace(policy, base.spaceId);
