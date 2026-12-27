@@ -262,6 +262,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'visitor_moderator_actions', 'none'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
+  ('clockgrove_management', 'guest_places', 'none'),
   ('clockgrove_management', 'principals', 'none'),
   ('clockgrove_management', 'identity_links', 'none'),
   ('clockgrove_management', 'workspace_memberships', 'none'),
@@ -278,6 +279,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'birth_cognitive_seed_refs', 'append_only'),
   ('clockgrove_birth', 'pack_births', 'append_only'),
   ('clockgrove_birth', 'world_start_rules', 'none'),
+  ('clockgrove_birth', 'guest_limits', 'none'),
   ('clockgrove_birth', 'kept_worlds', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none');

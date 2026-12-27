@@ -225,7 +225,10 @@ caller the world does not trust is refused 401 `untrusted-host`.
 [Guest tokens](../private-games/hosted.md) are secret and name distinct principals (`guest:<sha256>`) and
 personas (`persona-guest-…`), never identity-linked. Guests have visitor commands only, a `public_scene`
 ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits), one
-IP-budget unit a request, and 1,024 guests a world (`world-full`). Errors are
+IP-budget unit a request, and a default of 1,024 guests per town timeline (`world-full`).
+The [owner rule](../private-worlds.md) sets `guestLimit` (1–100,000) and `guestIdleDays` (default 14).
+After that many 24-hour days of world time without guest activity, the place opens.
+Returning needs room again. Identity, history and bans persist. Errors are
 `{ok: false, status, error, reason?}`. Answers come as text and `structuredContent`.
 
 [word-budget]: # (57)

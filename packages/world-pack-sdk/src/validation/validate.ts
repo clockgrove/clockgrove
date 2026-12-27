@@ -1676,13 +1676,33 @@ export async function validateWorldPackSource(
         "a fastening in another place cannot drive this water",
       );
   });
+  const shopResidents = new Set<string>();
+  const tills = new Set<string>();
+  const receiving = new Set<string>();
   if (structural || behaviorPolicy?.shops) {
     const placed = new Set(
       actorDefinitions
         .filter((actor) => actor.placement !== null)
         .map((actor) => actor.located.entry.id),
     );
+    function playerTerms(path: string, actorId: string, tillId: string, receiveId?: string) {
+      for (const [field, id] of Object.entries({ actorId, tillId, receiveId }))
+        if (id !== undefined && !placed.has(id))
+          fail("INVALID_POLICY", `${path}.${field}`, "expected a placed actor");
+      shopResidents.add(actorId);
+      tills.add(tillId);
+      if (receiveId !== undefined) receiving.add(receiveId);
+    }
+    for (const [index, offer] of behaviorPolicy?.shops?.playerOffers?.entries() ?? [])
+      playerTerms(
+        `policy.shops.playerOffers.${index}`,
+        offer.actorId,
+        offer.tillId,
+        offer.purpose === "rent" ? undefined : offer.receiveId,
+      );
     for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? []) {
+      if (listing.tillId !== undefined)
+        playerTerms(`policy.shops.listings.${index}`, listing.actorId, listing.tillId);
       const dissent = listing.pricing?.dissent;
       if (dissent && (!placed.has(dissent.actorId) || dissent.actorId === listing.actorId))
         fail(
@@ -1863,7 +1883,21 @@ export async function validateWorldPackSource(
       !resourceSchema.safeParse(resolved.state.components["clockgrove.resource"]?.state).success
     )
       fail("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
-    if (behaviorPolicy?.shops && stock.has(item.located.entry.id)) {
+    const actorId = item.located.entry.id;
+    const components = resolved.state.components;
+    if (
+      shopResidents.has(actorId) &&
+      !components["clockgrove.needs"] &&
+      !components["clockgrove.conversation-mode"]
+    )
+      fail("INVALID_POLICY", item.located.loc, "expected a resident for player payments");
+    if (
+      tills.has(actorId) &&
+      resourceSchema.safeParse(components["clockgrove.resource"]?.state).data?.kind !==
+        behaviorPolicy?.shops?.money
+    )
+      fail("INVALID_POLICY", item.located.loc, "shop till must hold the declared money");
+    if (behaviorPolicy?.shops && (stock.has(actorId) || receiving.has(actorId))) {
       const resource = resourceSchema.safeParse(
         resolved.state.components["clockgrove.resource"]?.state,
       );

@@ -368,6 +368,7 @@ export class WorldStartRefusedError extends Error {
 export interface WorldStartRule {
   readonly worldsPerPerson: number;
   readonly guestIdleDays?: number;
+  readonly guestLimit?: number;
   readonly personIdleDays?: number;
 }
 
