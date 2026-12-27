@@ -224,9 +224,20 @@ export const gamesFamily: VisitorFamily<"games"> = {
         : undefined,
     );
     if (!decision.ok) return recordFact(act, decision);
-    const { fact } = decision;
+    const fact =
+      decision.fact.action === "game-points" && decision.fact.hint
+        ? {
+            ...decision.fact,
+            credit: {
+              at: state.simulationTime.toString(),
+              act: commons.kind,
+              commandId: act.commandId,
+              says: decision.fact.points,
+            },
+          }
+        : decision.fact;
     const games = applyGameFact(state.games, fact, state.simulationTime);
-    const accepted = { ...decision, state: { ...state, games } };
+    const accepted = { ...decision, fact, state: { ...state, games } };
     if (commons.kind !== "game-start" && commons.kind !== "game-join") {
       const holding = sealing(act, commons);
       return recordFact(act, accepted, holding && { holding });

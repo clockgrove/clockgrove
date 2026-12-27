@@ -495,6 +495,10 @@ An optional `games` list declares up to 16 [games](../../domain/docs/games.md). 
   Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
   Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
+- Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
+  Each level costs zero to 1,000,000 points (default zero). Only
+  `allowNegativeHintScore: true` lets a hint take the score below zero.
+  [Buying help](../../domain/docs/game-hints.md) survives undo.
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
   each level saying more. One with a `point` is passed over once the player has earned it.
   Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence

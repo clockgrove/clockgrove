@@ -14,6 +14,15 @@ model budget. A spoiler, an uncertain answer or no model gives the game's plain
 `hintFallback` or “Take another look around.” The author must keep both replies
 safe for everyone. They are shown verbatim.
 
+A game can set `hintCosts` by level. Missing prices are zero. Unless
+`allowNegativeHintScore` is true, the price stops at the player's remaining points.
+A cleared hint with a positive price gives `hint.cost` and `hint.action` with a
+question in place of the words. Show the price. If the player agrees, submit that
+action as `visitor.commons` (guest tool `play_act`) and ask again with the returned
+gameId and level. A changed quote is refused. Each player pays once per hint
+position and level in that game. Undo keeps the deduction like a kept point,
+including on restart if the start itself went back. All reads still screen the words.
+
 For directions, send `{backTo}` instead, with the id of a place the visitor has been.
 No game is needed. The reply is `{hint: {backTo, exits, text}}`. Follow the exit names
 in order. The fewest exits through visited places win, in pack order for ties, skipping

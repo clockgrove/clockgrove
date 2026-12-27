@@ -72,10 +72,16 @@ export async function screenedHint(
   model?: () => WordsModel | undefined,
 ) {
   if (!candidate.ok) return candidate;
-  const { hint, fallback } = candidate;
+  const { hint, fallback, payment } = candidate;
   try {
     const words = model?.();
-    if (words && (await safe(read, hint.text, words))) return { ok: true as const, hint };
+    if (words && (await safe(read, hint.text, words))) {
+      if (!payment) return { ok: true as const, hint };
+      return {
+        ok: true as const,
+        hint: { ...hint, ...payment, text: `This hint costs ${payment.cost} point(s). Take it?` },
+      };
+    }
   } catch {
     // Configuration, reservation and provider failures all withhold the candidate.
   }

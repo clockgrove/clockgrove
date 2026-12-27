@@ -2,6 +2,7 @@ import {
   ABANDONED,
   type AccountEvidence,
   applyGameFact,
+  currentHint,
   entityIsActive,
   type GameCondition,
   type GameDeclaration,
@@ -757,14 +758,18 @@ export function gameHint(
   });
   if (!mine.length) return no("not-playing", "You are not playing a game here to be helped with.");
   for (const { open, game, player } of mine) {
-    const hint = game.hints?.find(
-      ({ point }) => point === undefined || !player.awarded.includes(point),
-    );
+    const hint = currentHint(game, player, level);
     if (hint)
       return {
         ok: true as const,
         fallback: game.hintFallback ?? "Take another look around.",
-        hint: { gameId: open.gameId, game: game.name, level, text: hint[level] },
+        hint: { gameId: open.gameId, game: game.name, level, text: hint.text },
+        payment: hint.cost
+          ? {
+              cost: hint.cost,
+              action: { kind: "game-hint" as const, gameId: open.gameId, quote: hint.quote },
+            }
+          : undefined,
       };
   }
   return no("no-hint", mine[0]!.game.noHints ?? "Nobody here has a hint to give.");
@@ -877,8 +882,13 @@ export function gamesView(
           ...(open.assignments && { start: ownStart(open, person) }),
           status: open.since === undefined ? "gathering" : "playing",
           players: open.players.map(
-            ({ awarded: _awarded, changes: _changes, activeAt: _activeAt, ...player }) =>
-              named(player),
+            ({
+              paidHints: _paidHints,
+              awarded: _awarded,
+              changes: _changes,
+              activeAt: _activeAt,
+              ...player
+            }) => named(player),
           ),
           invited: open.invited
             .filter((seat) => !open.sides || (sideId !== undefined && seat.sideId === sideId))

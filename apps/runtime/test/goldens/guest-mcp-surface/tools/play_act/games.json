@@ -136,6 +136,29 @@
       "properties": {
         "kind": {
           "type": "string",
+          "const": "game-hint"
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "gameId",
+        "quote"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
           "const": "game-orders"
         },
         "gameId": {
