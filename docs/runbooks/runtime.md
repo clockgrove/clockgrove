@@ -713,15 +713,15 @@ deployment.
 
 [word-budget]: # (730)
 
-### Quiet town
+### Town advances
 
-Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` for 128, 1,280 and
-12,800 residents across 2, 8 and 64 places. Each row reports total and slowest place advance
-in milliseconds (`elapsed`, `max`) and persisted events per resident. Live calls the local clock
-at half-day intervals. A fresh owner settles the next day in one call per place. Each call must
-finish within the 1,000 ms inline budget. The 250 ms activation gate controls starting another
-command. These are quiet days between decision rounds. The target is at most one event per
-resident per day including shared clock, light and weather events.
+Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` at 128, 1,280 and
+12,800 residents. Live advances twice a day. Sleep settles a whole day. For simultaneous daily
+decisions, each place has 64 residents. Call `advanceBy` with `"single-step"` and repeat the
+same absolute target until complete. Each chunk commits one command (up to 16 inputs) within
+1,000 ms. The 250 ms gate controls starting another command. The first decision day targets
+3.1 events per resident including needs, wellbeing and routine. Between rounds the target is
+one, measured across 2, 8 and 64 places. Rows report total and maximum call times in ms.
 
 [word-budget]: # (110)
 

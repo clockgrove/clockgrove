@@ -1,5 +1,5 @@
 // test-tier: 2
-// test-seconds: 41
+// test-seconds: 332
 // test-claim: Place owners commit quiet and decision-bearing live and sleeping days through 12,800 residents within the inline budget.
 // test-reason: Building and journaling a town at all three scales needs the nightly runner.
 
@@ -83,7 +83,8 @@ it.each(cases)(
             for (const scope of scopes) {
               const throughMs = start + offset;
               for (let step = 0; ; step++) {
-                expect(step).toBeLessThan(16);
+                // Four decision batches and at most one final clock settlement.
+                expect(step).toBeLessThan(5);
                 const before = performance.now();
                 const result = await owner.advanceBy(
                   scope,
@@ -94,6 +95,7 @@ it.each(cases)(
                 );
                 chunks.push(performance.now() - before);
                 if (quiet) expect(result.complete).toBe(true);
+                else expect(result.commands).toHaveLength(1);
                 if (!result.complete) continue;
                 expect(result.simulationTime).toBe(throughMs);
                 break;

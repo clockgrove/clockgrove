@@ -2736,7 +2736,8 @@ export class PostgreSqlCommandOwner {
    * simulation time forward by `spanMs`, or up to the absolute `throughMs`, one transaction per step,
    * at most `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and
    * never changes the policy. Request a single step to yield after each transaction and resume
-   * with the same absolute target. Otherwise the usual local bound applies. In either case, `complete` is false when the step bound stopped it short of the target.
+   * with the same absolute target. Otherwise the usual local bound applies. In either case,
+   * `complete` is false when the step bound stopped it short of the target.
    * It moves this one space's partition only. `onStep` gets each committed step's results as it
    * commits, as the alarm's activation hands each step to the scene fanout.
    */
