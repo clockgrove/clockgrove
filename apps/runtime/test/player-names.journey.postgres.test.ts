@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { guestWorlds } from "./guest-shared-world.js";
 import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
 
 it("keeps screened player names in the world where they were chosen", async ({
@@ -57,6 +58,9 @@ it("keeps screened player names in the world where they were chosen", async ({
       expect(heard.speech).toContainEqual({ speaker, kind: "say", text: "Hello." });
       const recap = await play("play_recap", { token: ada.token });
       expect(recap.look.people).toContainEqual(speaker);
+      expect(recap.latest).toContainEqual(
+        expect.objectContaining({ speech: { speaker, kind: "say", text: "Hello." } }),
+      );
       await play("play_act", {
         token,
         action: { kind: "talk", personId: "wick.bettany", text: "How are you?" },
@@ -84,4 +88,59 @@ it("keeps screened player names in the world where they were chosen", async ({
       });
     });
   });
+});
+
+it("names players in invitations, endings and votes across rooms", async ({ onTestFinished }) => {
+  const launch = await guestWorlds(onTestFinished);
+  const { call } = await launch("names", true, undefined, {
+    time: "either",
+    policy: {
+      games: [
+        {
+          id: "race",
+          name: "Race",
+          about: "Reach the gallery.",
+          players: { min: 2, max: 2 },
+          start: { on: "players" },
+          endings: [
+            {
+              id: "up",
+              name: "Up",
+              how: "Reach the gallery.",
+              says: "At the top.",
+              when: { is: "player-in", space: "beacon.gallery" },
+              result: "win",
+              others: "loss",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const a = (await call("play_start", { time: "play", name: "Ada" })).value;
+  const b = (await call("play_join", { invitation: a.invitation, name: "Ben" })).value;
+  const act = async (token: string, action: object) => {
+    const { value } = await call("play_act", { token, action });
+    expect(value.outcome?.status, value.error ?? value.outcome?.code).toBe("committed");
+  };
+  const games = async (token: string) => (await call("play_games", { token })).value;
+  await act(a.token, { kind: "game-start", game: "race" });
+  const gameId = (await games(a.token)).playing[0].id;
+  await act(a.token, { kind: "game-invite", gameId, personaId: b.personaId });
+  expect((await games(b.token)).invitations).toMatchObject([{ players: [{ name: "Ada" }] }]);
+  await act(b.token, { kind: "game-join", gameId });
+  await act(a.token, { kind: "go", exit: "north" });
+  expect((await games(b.token)).ended).toMatchObject([
+    {
+      players: [
+        { name: "Ada", result: "win" },
+        { name: "Ben", result: "loss" },
+      ],
+    },
+  ]);
+  await act(b.token, { kind: "say", text: "Wait!" });
+  await call("play_undo", { token: a.token });
+  const { look } = (await call("play_look", { token: b.token })).value;
+  expect(look.people ?? []).toEqual([]);
+  expect(look.undo).toMatchObject({ askedBy: "Ada", needsYou: true });
 });
