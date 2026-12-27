@@ -11,16 +11,23 @@ import {
 } from "@clockgrove/domain";
 import {
   crossingHelpDenial,
+  decideLivingSense,
   decideVisitorAction,
   decideVisitorMobility,
+  decideVisitorUse,
+  isPlaced,
   lookAsVisitor,
+  MAXIMUM_WAIT_MS,
   type MobilityAction,
   type MobilityState,
   meetsExitRequirement,
+  recordFlame,
+  replayVisitorSense,
   settleGames,
   type VisitorSenses,
   visitorActLength,
   visitorInventory,
+  visitorItemById,
   visitorSpace,
 } from "@clockgrove/kernel";
 import { livingLook } from "./visitor-look.js";
@@ -36,11 +43,18 @@ interface Position extends MobilityState {
 
 type Act =
   | { kind: "move"; exit: string }
+  | { kind: "wait"; minutes: number }
+  | { kind: "sense"; action: Parameters<typeof decideLivingSense>[3] }
+  | { kind: "use"; action: Parameters<typeof decideVisitorUse>[3] }
   | Exclude<MobilityAction, { kind: "crossSpace" | "give" }>;
 type Step = { act: Act; words: GameHint };
 
 // Only the player's view supplies the words, even when searching toward a hidden goal.
-function* steps(read: SightedRead, at: Position, things: Set<string>): Generator<Step> {
+function* steps(
+  read: SightedRead,
+  at: Position,
+  scope: ReturnType<typeof scopeOf>,
+): Generator<Step> {
   const { policy, observer } = read.sight;
   const { state, here, senses, possessions } = at;
   const room = visitorSpace(policy, here);
@@ -54,7 +68,32 @@ function* steps(read: SightedRead, at: Position, things: Set<string>): Generator
       },
     };
   }
+  const { things, thresholds, start, uses, discover } = scope;
+  for (const ms of thresholds) {
+    const remaining = start + BigInt(ms) - at.time;
+    if (remaining <= 0n) continue;
+    const minutes = Math.ceil(Math.min(Number(remaining), MAXIMUM_WAIT_MS) / 60_000);
+    yield {
+      act: { kind: "wait", minutes },
+      words: {
+        nudge: "There is no need to hurry.",
+        pointer: "Give it some time.",
+        answer: `Wait ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      },
+    };
+  }
   if (!things.size) return;
+  if (discover)
+    for (const kind of ["listen", "touch"] as const) {
+      yield {
+        act: { kind: "sense", action: { kind } },
+        words: {
+          nudge: "Something may escape your eye.",
+          pointer: kind === "listen" ? "Trust your ears." : "Trust your hands.",
+          answer: kind === "listen" ? "Listen here." : "Feel around here.",
+        },
+      };
+    }
   const who = { ...observer, senses };
   const view = lookAsVisitor(policy, here, state, possessions, who);
   if (!view.ok) return;
@@ -70,6 +109,33 @@ function* steps(read: SightedRead, at: Position, things: Set<string>): Generator
     const name = item.name;
     const nudge = seen.held ? "Think about what you carry." : "Look for something you can take.";
     const pointer = `Pay attention to ${name}.`;
+    const declaration = visitorItemById(policy, id);
+    if (declaration?.light) {
+      const lit = senses.burning.includes(objectId);
+      yield {
+        act: { kind: "sense", action: { kind: lit ? "extinguish" : "light", target: item.id } },
+        words: {
+          nudge: "Think about the light here.",
+          pointer,
+          answer: `${lit ? "Extinguish" : "Light"} ${name}.`,
+        },
+      };
+    }
+    if (uses.has(id))
+      for (const use of declaration?.visitorUses ?? []) {
+        for (const [key, tool] of scene.shown) {
+          if (!visitorItemById(policy, key)?.toolUses?.includes(use)) continue;
+          const toolId = scene.inView.get(key)!.entity.objectId;
+          yield {
+            act: { kind: "use", action: { use, toolId, targetId: objectId } },
+            words: {
+              nudge: "Consider what a tool could do.",
+              pointer,
+              answer: `Use ${tool.name} to ${use} ${name}.`,
+            },
+          };
+        }
+      }
     if (seen.held) {
       yield { act: { kind: "drop", objectId }, words: { nudge, pointer, answer: `Drop ${name}.` } };
       for (const [key, container] of scene.shown) {
@@ -107,6 +173,21 @@ function advance(read: SightedRead, at: Position, act: Act) {
   const { state, possessions } = at;
   let { here, senses } = at;
   const visitor = { personaId, senses, spaceId: here, roles: read.roles, presentPersonas: [] };
+  if (act.kind === "wait") return { here, senses, state, possessions };
+  if (act.kind === "sense") {
+    const result = decideLivingSense(policy, at, visitor, act.action);
+    if (!result.ok || !result.facts.length) return;
+    let after = state;
+    for (const fact of result.facts) {
+      senses = replayVisitorSense(senses, fact);
+      if (fact.kind === "light-changed") after = recordFlame(after, fact.objectId, fact.burning);
+    }
+    return { here, senses, state: after, possessions };
+  }
+  if (act.kind === "use") {
+    const result = decideVisitorUse(policy, at, visitor, act.action);
+    return result.ok ? { here, senses, state: result.state, possessions } : undefined;
+  }
   let action: MobilityAction;
   if (act.kind === "move") {
     const move = decideVisitorAction(policy, here, act, { ...visitor, state, possessions });
@@ -119,7 +200,7 @@ function advance(read: SightedRead, at: Position, act: Act) {
     )
       return;
     here = move.spaceId;
-    senses = { ...senses, crossings: [...senses.crossings, { ...move.transition, personaId }] };
+    senses = replayVisitorSense(senses, { ...move.transition, personaId });
     if (!inventory.length) return { here, senses, state, possessions };
     const frame = spaceDefinitions.find((s) => s.id === here)?.frame;
     if (!frame) return;
@@ -136,10 +217,15 @@ function advance(read: SightedRead, at: Position, act: Act) {
     visitor,
     action,
   );
-  if (moved.ok) return { here, senses, state: moved.state, possessions: moved.possessions };
+  return moved.ok
+    ? { here, senses, state: moved.state, possessions: moved.possessions }
+    : undefined;
 }
 
-function scopeOf(game: GameDeclaration) {
+function scopeOf(game: GameDeclaration, read: SightedRead, start: bigint) {
+  const { policy } = read.sight;
+  const uses = new Set<string>();
+  const thresholds = new Set<number>();
   const things = new Set<string>();
   let elapsed = 0;
   let complete = true;
@@ -154,7 +240,13 @@ function scopeOf(game: GameDeclaration) {
       case "score":
         return;
       case "elapsed":
+        thresholds.add(c.ms);
         elapsed = Math.max(elapsed, c.ms);
+        return;
+      case "thing-state":
+        if (c.state === "gone") complete = false;
+        if (c.state !== "burning") uses.add(c.thing);
+        things.add(c.thing);
         return;
       case "thing-inside":
         things.add(c.container);
@@ -169,7 +261,18 @@ function scopeOf(game: GameDeclaration) {
     }
   }
   for (const { when } of [...game.endings, ...(game.score?.points ?? [])]) visit(when);
-  return { things, elapsed, complete };
+  const dark = policy.spaces.some((room) => room.dark);
+  for (const room of policy.spaces)
+    for (const { requires } of room.exits) {
+      if (!requires) continue;
+      things.add(requires.entityId);
+      if (requires.state === "opened") uses.add(requires.entityId);
+    }
+  for (const item of policy.entities) {
+    if ((dark && item.light) || (uses.size && item.toolUses)) things.add(item.id);
+  }
+  const discover = policy.entities.some((item) => things.has(item.id) && item.discoverBy);
+  return { things, elapsed, complete, uses, thresholds, start, dark, discover };
 }
 
 /** A breadth-first search of this player's acts. Undefined means no reliable answer. */
@@ -191,14 +294,10 @@ export function walkthroughHint(
   } = read;
   if (!config || !anchor || !state.games || game.turns || open.since === undefined) return;
   const actor = { ...read.visitor, principalId: read.authorization.principalId };
-  const { things, elapsed, complete } = scopeOf(game);
+  const scope = scopeOf(game, read, open.from ?? open.since);
+  const { things, elapsed, complete, dark } = scope;
   if (!complete) return;
-  let uncertain = open.players.length > 1;
-  for (const room of policy.spaces)
-    for (const { requires } of room.exits) {
-      if (requires?.state === "held") things.add(requires.entityId);
-      else if (requires) uncertain = true;
-    }
+  const others = (state.visitors ?? []).filter(isPlaced).filter((v) => !samePerson(v, actor));
   const queue: Position[] = [
     { here: anchor, state, possessions, senses, time: state.simulationTime, games: state.games },
   ];
@@ -210,27 +309,34 @@ export function walkthroughHint(
     const key = JSON.stringify([
       at.here,
       playing.players.map((p) => [p.awarded, p.score]),
-      Math.min(elapsed, Number(at.time - (open.from ?? open.since))),
+      Math.min(elapsed, Number(at.time - scope.start)),
+      at.senses.burning,
+      at.senses.discoveries.map((d) => d.objectId),
+      dark && at.senses.crossings.map((c) => [c.fromSpaceId, c.exit]).sort(),
       visitorInventory(at.possessions, personaId),
       things.size &&
         at.state.entities
           .filter((e) => things.has(e.objectId))
-          .map((e) => [e.objectId, e.spaceId, e.containment?.containerId]),
+          .map((e) => [e.objectId, e.spaceId, e.containment?.containerId, e.useCondition]),
     ]);
     if (visited.has(key)) continue;
     visited.add(key);
-    for (const { act, words } of steps(read, at, things)) {
+    for (const { act, words } of steps(read, at, scope)) {
       if (remaining-- <= 0) return;
       const next = advance(read, at, act);
       if (!next) continue;
-      const time = at.time + BigInt(visitorActLength(policy, act.kind));
+      const duration =
+        act.kind === "wait"
+          ? act.minutes * 60_000
+          : visitorActLength(policy, act.kind === "sense" ? act.action.kind : act.kind);
+      const time = at.time + BigInt(duration);
       const first = at.first ?? words;
       const { games } = settleGames(
         [game],
         at.games,
         {
           time,
-          visitors: [{ ...actor, spaceId: next.here }],
+          visitors: [...others, { ...actor, spaceId: next.here }],
           thing: (id) => next.state.entities.find((e) => e.objectId === id),
           holds: (who, id) =>
             next.possessions.some(
@@ -248,5 +354,7 @@ export function walkthroughHint(
       } else queue.push({ ...next, time, games, first });
     }
   }
-  if (!uncertain) return config.unwinnable ?? "You can no longer win from here.";
+  // A second player or a fastening can change reachability outside this search.
+  if (open.players.length > 1 || policy.fastenings?.length) return;
+  return config.unwinnable ?? "You can no longer win from here.";
 }

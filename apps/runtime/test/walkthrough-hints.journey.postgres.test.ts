@@ -34,10 +34,12 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
       "Consider the way marked “up”.": { ...cleared, answers: { first: "yes" } },
       "There is no way back.": cleared,
       "Pick up Hammer.": cleared,
+      "Wait 5 minutes.": cleared,
     },
     policy: (policy) => ({
       games: [
         game("race", atTower),
+        game("patience", { is: "elapsed", ms: 300000 }),
         game("limited", atTower, 1),
         game("fetch", { is: "all", of: [atTower, { is: "player-holds", thing: "beacon.hammer" }] }),
       ],
@@ -63,6 +65,7 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
     const began = await call("play_act", { token, action: { kind: "game-start", game } });
     expect(began.value.outcome, began.text).toMatchObject({ status: "committed" });
     return {
+      token,
       async ask(level = "answer") {
         const result = await call("play_hint", { token, level });
         return result.value.hint?.text ?? result.text;
@@ -83,5 +86,14 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   await race.go("slide");
   expect(await race.ask()).toBe("There is no way back.");
   expect(await (await play("limited")).ask()).toBe("Think again.");
-  expect(await (await play("fetch")).ask()).toBe("Pick up Hammer.");
+  const fetch = await play("fetch");
+  expect(await fetch.ask()).toBe("Pick up Hammer.");
+  const took = await call("shared_carry", {
+    token: fetch.token,
+    act: "pickup",
+    thingId: "beacon.hammer",
+  });
+  expect(took.value.outcome, took.text).toMatchObject({ status: "committed" });
+  expect(await fetch.ask()).toBe("Go through the “stairs” exit.");
+  expect(await (await play("patience")).ask()).toBe("Wait 5 minutes.");
 });

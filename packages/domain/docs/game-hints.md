@@ -15,8 +15,10 @@ imagined act. A nudge suggests a kind of action, a pointer draws attention to a
 visible choice, and the answer gives the act. An exit is named by its local label alone.
 Each level counts as one hint position throughout the game.
 
-Search covers walking, picking up, dropping and moving things into and out of
-containers. Exhausting the possibilities gives the screened `unwinnable` reply
+Search covers walking, taking and dropping things, containers, tools, light,
+listening, touch and waiting for elapsed-time conditions. It projects the player's
+own acts from the current snapshot. It cannot plan another player's moves, secret
+orders or future world events. Exhausting the possibilities gives the screened `unwinnable` reply
 (default “You can no longer win from here.”). Reaching the search limit or needing
 unsupported conditions gives the plain fallback without charge.
 
