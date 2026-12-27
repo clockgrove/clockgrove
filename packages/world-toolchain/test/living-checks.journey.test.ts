@@ -40,6 +40,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       | "withheld"
       | "trap"
       | "retrieval"
+      | "dark-retrieval"
       | "missing"
       | "loop"
       | "guest-loop"
@@ -55,7 +56,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       | "timed",
   ) {
     const trap = scenario === "trap";
-    const retrieval = scenario === "retrieval";
+    const retrieval = scenario === "retrieval" || scenario === "dark-retrieval";
     const pursuit = scenario === "visible" || scenario === "withheld";
     const source = await privateLighthouseSource(pursuit, scenario === "rules");
     if (pursuit) {
@@ -153,6 +154,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
         }),
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
+          ...(scenario === "dark-retrieval" && s.id === "beacon.hall" && { dark: true }),
           ...(pursuit && s.id === "beacon.hall" && { lights: ["beacon.gallery"] }),
           exits: loop
             ? s.exits.map((e) => {
@@ -471,6 +473,9 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const hammer = [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }];
   expect(check()).toMatchObject({ status: "ok", result: { walkthrough: hammer } });
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
+  await pack(1, "dark-retrieval");
+  expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
+  expect(check()).toMatchObject({ status: "ok", result: { walkthrough: hammer } });
   await pack(2);
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
