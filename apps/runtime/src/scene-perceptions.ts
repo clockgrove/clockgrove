@@ -14,7 +14,6 @@ import {
   decodeVisitorTransition,
   gameEndingOf,
   installedWorldBehaviorPack,
-  type MobilityPayload,
   perceivedWords,
   placeSpeedPercent,
   placeSpeedWords,
@@ -140,7 +139,7 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import {
   claimedThing,
   contactOf,
-  describeHandling,
+  describeHandling,giftChanges,
   placedThing,
   thingAct,
 } from "./scene-friends.js";
@@ -1471,19 +1470,7 @@ export async function readScenePerceptions(
       (!policy ||
         perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
     if (!media && visitors && entry.before.gifts !== at.gifts) {
-      const before = entry.before.gifts ?? [],
-        after = at.gifts ?? [];
-      const fact =
-        event.type === VISITOR_COMMONS
-          ? (event.payload as { fact?: { kind: string; action: string; gift?: { id: string } } })
-              .fact
-          : undefined;
-      const move =
-        event.type === VISITOR_MOBILITY ? (event.payload as MobilityPayload).action : undefined;
-      for (const gift of [
-        ...before.filter((g) => !after.some((next) => next.id === g.id)),
-        ...after.filter((g) => !before.some((old) => old.id === g.id)),
-      ]) {
+      for(const {gift,describe} of giftChanges(event,entry.before,at)){
         const { from, to, objectId } = gift;
         const involved = [from, to].some((p) => visitorKey(p) === visitorKey(identity));
         if (!involved && (spaceId !== gift.spaceId || !(await seesChange(undefined)))) continue;
@@ -1495,22 +1482,7 @@ export async function readScenePerceptions(
           objectId,
         );
         const what = shown?.name ?? "something";
-        const action = fact?.kind === "gift" && fact.gift?.id === gift.id ? fact.action : undefined;
-        const accepted =
-          move?.kind === "give" &&
-          move.objectId === objectId &&
-          move.recipient.kind === "persona" &&
-          move.recipient.personaId === to.personaId;
-        const description =
-          action === "offer" || after.includes(gift)
-            ? `${giver} offers ${what} to ${recipient}.`
-            : action === "decline"
-              ? `${recipient} declines ${what} from ${giver}.`
-              : action === "withdraw"
-                ? `${giver} withdraws the offer of ${what} to ${recipient}.`
-                : accepted
-                  ? `${recipient} accepts ${what} from ${giver}. ${giver} gives ${what} to ${recipient}.`
-                  : `${giver}'s offer of ${what} to ${recipient} ends.`;
+        const description=describe(giver,recipient,what);
         await emit(
           event.partitionSequence,
           event,

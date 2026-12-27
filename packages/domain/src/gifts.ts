@@ -15,7 +15,8 @@ const giftSchema = z.strictObject({
 });
 const schema = z.array(giftSchema).min(1);
 type Gift = NonNullable<WorldState["gifts"]>[number];
-type GiftFact = { kind: "gift"; action: "offer" | "decline" | "withdraw"; gift: Gift };
+// package-export
+export type GiftFact = { kind: "gift"; action: "offer" | "decline" | "withdraw"; gift: Gift };
 const factSchema = z.strictObject({
   kind: z.literal("gift"),
   action: z.enum(["offer", "decline", "withdraw"]),
@@ -23,6 +24,7 @@ const factSchema = z.strictObject({
 });
 // package-export
 export function giftFact(value: unknown): GiftFact | undefined {
+  if(!value||typeof value!=="object"||!("kind" in value)||value.kind!=="gift")return;
   const result = factSchema.safeParse(value);
   return result.success ? (result.data as GiftFact) : undefined;
 }

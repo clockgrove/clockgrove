@@ -101,7 +101,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     ];
   },
 
-  // Multiplayer pickups and gifts need the other visitors to record who saw the item.
+  // A gift reads both visitors and the full load, including contents.
   // A lost support can affect another room.
   reads({ payload }, { world, policy }) {
     const kind = actionOf(payload)?.kind;

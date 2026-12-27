@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 50
 // test-claim: Only a current gift accepted by the named visitor transfers. Both checks use live rules and loads, and each witness knows only their own discoveries.
 // test-reason: Exercises guest tools, membership, projections and replay against the served PostgreSQL journal.
 import { expect, it } from "vitest";
@@ -57,12 +57,13 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
     expect(await carry(a, "give", id, b.personaId)).toMatchObject(ok);
     return (await look(b)).gifts[0].id as string;
   };
-  const ended = { status: "refused", code: "gift-refused" };
+  const ended = { status: "refused", code: "gift-refused",reason:"That offer is no longer open." };
   const name = (p: Player) => "Guest " + p.personaId.slice(14, 20);
   const giver = name(a),
     receiver = name(b);
   expect(await carry(a, "pickup", chest)).toMatchObject(ok);
   const first = await offer(chest);
+  expect((await look(b)).gifts).toEqual([{id:first,incoming:true,personId:a.personaId,personName:giver,name:"Chest"}]);
   expect((await look(a)).inventory).toEqual([chest]);
   expect(await carry(c, "accept", first)).toMatchObject(ended);
   const second = await offer(chest);
