@@ -56,6 +56,20 @@ rule histories distinct, so loops may exhaust the position limit. A pending comm
 unfinished transition or more than 4096 rule commands per act (one kernel firing page)
 leaves the check incomplete.
 
+For a shortest win alone, add `--search shortest`, for example
+`clockgrove pack winnability --pack examples/world-packs/bellwater --game bellwater --search shortest`.
+This checks retrievals along one branch of a tree of two-way passages. The prize must return to
+the entrance, in hand or inside a fixed container. The checker counts unavoidable crossings,
+acquisitions, placements, openings, discoveries and light changes in `lowerBound`. It tries to
+meet that bound through the visitor's own acts. Humming Cave needs 10 acts, Expedition 13
+and Bellwater 24. Replay `walkthrough` with `pack walkthrough --pack . --game ID --steps JSON`.
+
+In this mode `complete` means the minimum was attained and `shortest` gives the act count.
+Only the witness is explored, so `routes.complete` stays false and there are no trap or
+closure claims. A different map, uncertain outcome, unavailable act or position limit can
+leave the minimum unsettled. This also applies when a material fire already burns at the start,
+since it can light a passage without the lamp. Omit `--search shortest` for full analysis.
+
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
 joint lifts and fastenings. In shared games with handling or seat dependencies it also tries
