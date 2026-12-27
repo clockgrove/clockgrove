@@ -25,6 +25,7 @@ import { withGameKnowledge } from "../../game-knowledge.js";
 import { screenedHint } from "../../living-hints.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
+import { walkthroughHint } from "../../walkthrough-hints.js";
 import type { LookFamily, SightedRead } from "../family.js";
 import { wayBack } from "../way-back.js";
 
@@ -225,7 +226,9 @@ export const gamesLookFamily: LookFamily<"games"> = {
       const player = { ...visitor, principalId: authorization.principalId };
       return screenedHint(
         read,
-        gameHint(installed.policy.games, state.games, player, level, gameId),
+        gameHint(installed.policy.games, state.games, player, level, gameId, (game, open) =>
+          walkthroughHint(read, game, open, level),
+        ),
         model,
       );
     },
