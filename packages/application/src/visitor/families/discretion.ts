@@ -1,13 +1,9 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { findEntity, isCharacter, type WorldState } from "@clockgrove/domain";
 import {
-  characterHere,
-  DEFAULT_RELATIONSHIP_POLICY,
+  canAskDiscretion,
+  decideDiscretion,
   hidesVisitorItems,
-  holdsDeed,
-  learningOn,
-  regardFor,
-  relationshipsOn,
   resolveVisitorTarget,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -17,43 +13,17 @@ import type { VisitorFactEvent, VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
-function canAskDiscretion({ perception }: VisitorAct, id: ObjectId) {
-  return (
-    perception?.policy.deeds?.encounters?.some(
-      (choice) => choice === "tell" || choice === "warn",
-    ) &&
-    perception.policy.actors.includes(id) &&
-    perception.beliefs &&
-    learningOn(perception.beliefs, id) &&
-    relationshipsOn(perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY, id)
-  );
-}
-
 function askDiscretion(act: VisitorAct, holderId: ObjectId, named: string) {
-  const here = characterHere(act.policy, act.state, act, holderId);
-  if (!here.ok) return refused(here);
-  const deeds = act.perception?.policy.deeds;
-  const evidence = act.locked.discretion;
-  if (!deeds || evidence?.personaId !== act.personaId || !canAskDiscretion(act, holderId))
-    return refused({ code: "policy-denied", reason: "You cannot ask that here." });
-  const personId = act.personaId;
-  const agreed = here.character.quietFor?.includes(personId);
-  if (!agreed) {
-    const regard = regardFor({
-      holderId,
-      personId,
-      deeds,
-      at: Number(act.state.simulationTime),
-      policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
-      beliefs: evidence.beliefs.filter((b) => holdsDeed(b, holderId)),
-      relationships: evidence.relationships,
-    });
-    if (regard.response !== "welcome")
-      return answeredNo(act, named, {
-        code: "declined",
-        reason: "They will not agree to keep quiet about you.",
-      });
-  }
+  const decision = decideDiscretion(
+    act.policy,
+    act.state,
+    act,
+    holderId,
+    act.perception,
+    act.locked.discretion,
+  );
+  if (!decision.ok)
+    return decision.code === "declined" ? answeredNo(act, named, decision) : refused(decision);
   return act.append(
     "visitor.quiet",
     { characterId: holderId },
@@ -62,7 +32,7 @@ function askDiscretion(act: VisitorAct, holderId: ObjectId, named: string) {
         answer: {
           characterId: named,
           outcome: "done",
-          reason: "They agree to keep quiet about you.",
+          reason: decision.reason,
         },
       },
     },
@@ -114,7 +84,7 @@ export const discretionFamily: VisitorFamily<"discretion"> = {
   offers({ act, things }) {
     if (!act.installed.spaceDefinitions) return [];
     return things.flatMap((character) =>
-      isCharacter(character.entity) && canAskDiscretion(act, character.objectId)
+      isCharacter(character.entity) && canAskDiscretion(act.perception, character.objectId)
         ? [
             offer(
               { kind: "ask", characterId: character.id, act: "quiet" },
