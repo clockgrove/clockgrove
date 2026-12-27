@@ -67,6 +67,10 @@ cognition is never broadcast.
 | `resolverVersion` | E.g. `clockgrove-audience-resolver@3` |
 | `perceived` | Unless `none`, includes `simulationTime`, `spaceId` and `regionIds`. Full adds `actorId` and `targetId` where known. Bystanders omit distant participants. Reduced may identify familiar sounds by `recognizedId`. |
 
+A standing sound stopping or returning carries `perceived.standingSound` on a
+`visitor.hearing` perception. The episode recalls those words alone, without the
+source room, maker or cause. Hearing it at a distance still forms an episode.
+
 Full [material perceptions](../../packages/kernel/docs/elements.md#what-reaches-a-witness) may include `perceived.elementCues` listing firelight, smoke, crackling, floodwater or splashing.
 Only a fully sensed moving water source contributes its current ordinal and public words
 to `perceived.waterLevels` and the visitor look's `waterLevels`. Sight can report a dry mark.

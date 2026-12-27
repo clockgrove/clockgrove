@@ -3,6 +3,7 @@ import {
   audibleStandingSounds,
   burningSpaces,
   type decideLivingSense,
+  perceiveVisitorSpeech,
   witnessedSpeech,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
@@ -11,6 +12,8 @@ import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
+import { atRecordedTime } from "../recorded.js";
+import { residentHearing } from "../senses.js";
 import { perceivedSpeech } from "../speaking.js";
 
 type SenseAction = Parameters<typeof decideLivingSense>[3];
@@ -78,6 +81,31 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     // Rule replay is given the position alone of what a visitor found: no rule may know it.
     [VISITOR_SENSE]: (state, event) =>
       event.payload === undefined ? state : senseFacts(state, event),
+  },
+  recover(event) {
+    const hearing = residentHearing(event);
+    if (!hearing) return;
+    const { observers, spaceId, remote, standingSound } = hearing;
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorSpeech(
+        state,
+        {
+          eventId: event.eventId,
+          commandId: event.commandId,
+          type: event.type,
+          spaceId,
+          observers: observers.map((observerId) => ({
+            observerId,
+            modality: "sound",
+            standingSound,
+            reasonCode: remote ? "nearby-peer" : "space-contents",
+            ...(remote && { faintlyIn: spaceId }),
+          })),
+        },
+        policy,
+        options,
+      ),
+    );
   },
   run(act, { sense }) {
     const { policy, spaceId, state, senses, personaId } = act;

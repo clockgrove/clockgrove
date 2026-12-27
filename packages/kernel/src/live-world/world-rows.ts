@@ -1289,6 +1289,11 @@ export class LiveWorld implements LiveRows<WorldState> {
     return this.#rows.value("thing", objectId) as WorldState["entities"][number] | undefined;
   }
 
+  /** Occupants of one room, without assembling the partition. */
+  occupants(room: string): readonly string[] {
+    return this.#indexes.keys("space", room);
+  }
+
   /** The visitors, what they hold and what burns, as they stand, read through the place indexes. */
   readonly visitors: WorldVisitors = {
     body: (visitor) => this.#body(visitorKey(visitor)),

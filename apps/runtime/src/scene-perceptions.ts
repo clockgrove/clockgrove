@@ -23,6 +23,7 @@ import {
   VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
+  VISITOR_SENSE,
   VISITOR_SOUND,
   VISITOR_TRANSITION,
   VISITOR_USE,
@@ -125,6 +126,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
+import { describeHandling } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -320,6 +322,28 @@ export function perceivesVisitor(
   );
 }
 
+/** Use the same paths and sound policy as a resident listening beyond the room. */
+function hearsBeyond(
+  state: WorldState,
+  map: VisitorMap,
+  policy: WorldPerceptionPolicy | undefined,
+  anchor: PerceptionAnchor,
+  origin: SpaceId,
+  maker: WorldPersonaId,
+  carries: number,
+) {
+  const reach = visitorSoundReach(map, state.commons, origin, carries, state);
+  const { observerId, spaceId } = anchor;
+  return (
+    reach.has(spaceId) &&
+    (!policy ||
+      resolveVisitorSoundAudience(state, origin, maker, reach, policy.policy, {
+        observerId,
+        spaceId,
+      }).some((item) => item.observerId === observerId))
+  );
+}
+
 /**
  * A visitor's sound as a listener at `anchor` hears it: in the room, with who made it and at what
  * when they can see; from another room, only its kind and the way it came by. Undefined unheard.
@@ -349,17 +373,9 @@ function describeSound(
   const doing = sound.forcing ? "forcing something" : VISITOR_SOUNDS[sound.kind].doing;
   const { spaceId } = anchor;
   if (sound.spaceId !== spaceId) {
-    if (!visitors) return undefined;
-    const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries, state);
-    if (!reach.has(spaceId)) return undefined;
-    // Heard by the rules the residents' own hearing was settled by, from the room it was made in.
-    const { observerId } = anchor;
     if (
-      policy &&
-      !resolveVisitorSoundAudience(state, sound.spaceId, makerId, reach, policy.policy, {
-        observerId,
-        spaceId,
-      }).some((item) => item.observerId === observerId)
+      !visitors ||
+      !hearsBeyond(state, visitors, policy, anchor, sound.spaceId, makerId, sound.carries)
     )
       return undefined;
     const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId, state);
@@ -380,13 +396,13 @@ function describeSound(
     at?.kind === "persona"
       ? at.personaId === listenerId
         ? "you"
-        : publicVisitor(at.personaId).name
+        : publicVisitor(state, at.personaId).name
       : at?.kind === "exit"
         ? `the way “${at.exit}”`
         : at && shown(at.kind === "thing" ? at.objectId : at.characterId);
   return {
     maker: makerId,
-    text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+    text: `${publicVisitor(state, makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
   } as const;
 }
 
@@ -424,6 +440,7 @@ function pieceCaption(names: readonly string[], prefix: string): string {
  * where it was dealt, shown or passed to them, or played. `undefined` where it is none of theirs.
  */
 function describeHolding(
+  state: WorldState,
   payload: unknown,
   reader: Parameters<typeof samePerson>[0],
   spaceId: SpaceId,
@@ -451,7 +468,7 @@ function describeHolding(
   const people = ("to" in fact ? [fact.by, fact.to] : [fact.by])
     .filter((one) => !samePerson(one, reader))
     .map((one) => personaHolder(one.personaId as WorldPersonaId));
-  const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  const who = own ? "You" : publicVisitor(state, fact.by.personaId as WorldPersonaId).name;
   if (fact.action === "laid" || fact.action === "drew") {
     const text =
       fact.action === "drew"
@@ -480,7 +497,7 @@ function describeHolding(
       text: `${who} ${did} you ${the(fact.piece)}.`,
       people,
     } as const;
-  const to = publicVisitor(fact.to.personaId as WorldPersonaId).name;
+  const to = publicVisitor(state, fact.to.personaId as WorldPersonaId).name;
   return {
     own,
     alone: own,
@@ -520,7 +537,7 @@ function describeRound(
     const { round, by, chosen } = fact;
     const told = (chosen?.results ?? []).map(({ name, by: who, amount }) => {
       const whose =
-        who && samePerson(who, reader) ? "you" : who && publicVisitor(who.personaId).name;
+        who && samePerson(who, reader) ? "you" : who && publicVisitor(state, who.personaId).name;
       if (amount !== undefined) return `${whose} won with a bid of ${amount}`;
       return whose ? `${name} went to ${whose}` : `${name} was chosen`;
     });
@@ -569,20 +586,18 @@ const perceptionPolicies = new WeakMap<
   { readonly policy: WorldPerceptionPolicy | undefined }
 >();
 
-/**
- * Whether `personaId`, at `spaceId`, sees the other visitors there as a scene observer does: every
- * visitor without a perception policy, else only with its full sight (the roster's rule).
- */
-export function seesVisitorsAt(
+/** Whether the policy allows full detail at the shared visitor origin. */
+export function recognisesVisitorsAt(
   state: WorldState,
   installed: Pick<InstalledWorldResources, "resources">,
   spaceId: SpaceId,
   personaId: string,
+  modality: "sound" | "sight",
 ) {
   const policy = installedPerceptionPolicy(installed);
   if (!policy) return true;
   const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
-  return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, "sight");
+  return perceivesVisitor(state, policy, anchor, `presence:visitor:${state.revision}`, modality);
 }
 
 // Visitors share the reader's room origin. Give the resolver a read-only target
@@ -1107,6 +1122,27 @@ export async function readScenePerceptions(
   };
   let torn: ReadonlySet<string> | undefined;
   let broughtHere: Awaited<ReturnType<typeof visitorBrought>> | undefined;
+  async function shownThing(
+    at: WorldState,
+    visitor: VisitorObserver | undefined,
+    objectId: string,
+  ) {
+    const known = visitors && visitorItemById(visitors, objectId);
+    if (known) return visitorItem(visitors!, visitor, known, true);
+    // The thing is named only as this listener's own senses show it.
+    let map: VisitorMap | undefined = visitors;
+    const thing = at.entities.find((entity) => entity.objectId === objectId);
+    // What an act divided off or made is named by the world's amounts, not by the pack.
+    if (map && thing?.made)
+      map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
+    // What a visitor brought is named by the bringing rules; the words on it are never read here.
+    if (map && thing && isBroughtArchetype(thing.archetypeId)) {
+      broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
+      map = withBrought(map, broughtHere ?? []);
+    }
+    const item = map && visitorItemById(map, objectId);
+    return map && item && visitorItem(map, visitor, item, true);
+  }
   for await (const entry of sceneHistory(
     client,
     authorization,
@@ -1117,10 +1153,7 @@ export async function readScenePerceptions(
     {
       ...request,
       ...(after === previous ? {} : { cursor: position(after) }),
-      ...(request.notebook && {
-        replay: request.notebook.replay,
-        handling: !!request.notebook.handled,
-      }),
+      ...(request.notebook && { replay: request.notebook.replay }),
     },
   )) {
     if (!entry) {
@@ -1181,7 +1214,50 @@ export async function readScenePerceptions(
     if (!dark) request.notebook?.stoodIn(spaceId);
     if (request.notebook?.handled && visitors && !dark)
       noteHandling(event, identity, visitors, visitor, request.notebook.handled);
-    if (event.type === VISITOR_MOBILITY) continue;
+    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
+      const actor = event.attribution.personaId;
+      if (!visitors || !actor || actor === personaId || !(await sees())) continue;
+      const prior = observerIn(entry.before, heard !== undefined);
+      const wasDark = prior && visitorDark(prior.policy, spaceId, entry.before, prior.senses);
+      const light =
+        !!wasDark === !!dark ? undefined : dark ? "It is dark here now." : "Light reaches you now.";
+      const visible =
+        (!wasDark || !dark) &&
+        (!policy ||
+          perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
+      const act =
+        visible &&
+        (await describeHandling(
+          event,
+          actor,
+          spaceId,
+          at,
+          (id) => shownThing(at, visitor, id),
+          (id) => publicVisitor(at, id),
+          !!light,
+        ));
+      if (!act && !light) continue;
+      await emit(
+        event.partitionSequence,
+        event,
+        act ? "handling" : "light",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-handling@1",
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: act ? act.text + (light ? " " + light : "") : light!,
+          ...(act && act.targetId && { targetId: act.targetId }),
+        },
+        act ? { personId: actor, placeId: spaceId } : undefined,
+      );
+      continue;
+    }
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
       const { kind, text, speakerActorId } = speech;
@@ -1231,11 +1307,49 @@ export async function readScenePerceptions(
       ) {
         continue;
       }
-      if (
-        !speakerPersonaId ||
-        !visitorSpeechAt(speech, spaceId, { principalId, personaId, worldMembershipId })
-      )
+      if (!speakerPersonaId) continue;
+      if (!visitorSpeechAt(speech, spaceId, identity)) {
+        if (
+          kind !== "whisper" ||
+          speech.spaceId !== spaceId ||
+          dark ||
+          speakerPersonaId === personaId ||
+          (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight"))
+        )
+          continue;
+        const recipient = speech.recipientPersonaId;
+        const item =
+          visitors && speech.recipientActorId && visitorItemById(visitors, speech.recipientActorId);
+        const name = recipient
+          ? publicVisitor(at, recipient).name
+          : item && visitorItem(visitors!, visitor, item, true)?.name;
+        if (!name) continue;
+        await emit(
+          event.partitionSequence,
+          event,
+          "gesture",
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-speech@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: `${publicVisitor(at, speakerPersonaId).name} whispers to ${name}.`,
+          },
+          { personId: speakerPersonaId, placeId: spaceId },
+          undefined,
+          recipient
+            ? [{ kind: "persona", personaId: recipient }]
+            : speech.recipientActorId
+              ? [{ kind: "character", objectId: speech.recipientActorId }]
+              : undefined,
+        );
         continue;
+      }
       const modality = kind === "emote" ? "sight" : "sound";
       if (dark && modality === "sight") continue;
       if (
@@ -1355,7 +1469,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_HOLDING) {
-      const told = describeHolding(event.payload, identity, spaceId, visitors);
+      const told = describeHolding(at, event.payload, identity, spaceId, visitors);
       // A shared guest is told of their own act by its answer.
       if (!told || (told.own && request.after !== undefined)) continue;
       // Whoever is dealt, shown or passed a piece has it in hand, whatever the light.
@@ -1477,19 +1591,7 @@ export async function readScenePerceptions(
       // Whoever looked is told by the act's own answer, and nobody sees it done in the dark.
       if (!lookerId || lookerId === personaId || lookedAt !== spaceId || dark) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
-      // The thing is named only as this listener's own senses show it.
-      let map: VisitorMap | undefined = visitors;
-      const thing = at.entities.find((entity) => entity.objectId === objectId);
-      // What an act divided off or made is named by the world's amounts, not by the pack.
-      if (map && thing?.made)
-        map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
-      // What a visitor brought is named by the bringing rules; the words on it are never read here.
-      if (map && thing && isBroughtArchetype(thing.archetypeId)) {
-        broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
-        map = withBrought(map, broughtHere ?? []);
-      }
-      const item = map && visitorItemById(map, objectId);
-      const shown = map && item && visitorItem(map, visitor, item, true);
+      const shown = await shownThing(at, visitor, objectId);
       await emit(
         event.partitionSequence,
         event,
@@ -1504,7 +1606,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${publicVisitor(lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
+          description: `${publicVisitor(at, lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
           ...(shown && { targetId: shown.id }),
         },
         { personId: lookerId, placeId: spaceId },
@@ -1531,11 +1633,7 @@ export async function readScenePerceptions(
           );
           if (room) request.notebook.arrived(event, room, await sees());
         }
-      } else if (
-        (request.after !== undefined || request.onVisibleTransition) &&
-        event.attribution.personaId &&
-        !dark
-      ) {
+      } else if (event.attribution.personaId) {
         const visit = decodeVisitorTransition(event);
         const action =
           placeAfter(visit) === spaceId
@@ -1545,7 +1643,43 @@ export async function readScenePerceptions(
             : placeBefore(visit) === spaceId
               ? "left"
               : undefined;
-        if (action && (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"))) {
+        const visible =
+          action &&
+          !dark &&
+          (await sees()) &&
+          (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"));
+        const footsteps =
+          visit.kind === "moved" &&
+          visit.laden &&
+          (await bodySensesOf()).includes("hearing") &&
+          (action
+            ? !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound")
+            : visitors &&
+              placeAfter(visit) &&
+              hearsBeyond(
+                at,
+                visitors,
+                policy,
+                anchor,
+                visit.spaceId,
+                event.attribution.personaId,
+                VISITOR_SOUNDS.noise.carries,
+              ));
+        if (footsteps && (!visible || request.after === undefined)) {
+          await emit(event.partitionSequence, event, "footsteps", {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-transition@1",
+            reasonCode: "space-contents",
+            modality: "sound",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: action ? "You hear heavy footsteps." : "You hear heavy footsteps nearby.",
+          });
+        }
+        if (action && visible && (request.after !== undefined || request.onVisibleTransition)) {
           request.onVisibleTransition?.(
             position(event.partitionSequence),
             event.attribution.personaId,
@@ -1553,7 +1687,7 @@ export async function readScenePerceptions(
           );
           if (request.after === undefined) continue;
           // Named as look names people and places; the ids travel only as the subject.
-          const person = publicVisitor(event.attribution.personaId).name;
+          const person = publicVisitor(at, event.attribution.personaId).name;
           const place = (
             visitors &&
             commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId)
@@ -1574,7 +1708,9 @@ export async function readScenePerceptions(
               simulationTime: event.simulationTime,
               spaceId,
               detailLevel: "full",
-              description: place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`,
+              description:
+                (place ? `${person} ${action} ${place}.` : `${person} ${placeless}.`) +
+                (footsteps ? " You hear heavy footsteps." : ""),
             },
             subject,
           );
@@ -1650,6 +1786,7 @@ export async function readScenePerceptions(
         return item && visitorItem(map!, visitor, item, !dark);
       };
       const line = describeTogether(kernelEvent, {
+        player: (id) => publicVisitor(at, id).name,
         personaId,
         spaceId,
         nameOf(id) {

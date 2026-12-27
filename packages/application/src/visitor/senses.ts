@@ -6,15 +6,24 @@ import {
   type SpaceId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import {
+  entityIsActive,
+  findEntity,
+  observerCandidates,
+  type WorldBehaviorPolicy,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   burningSpaces,
   decideLivingSense,
+  declaredActors,
+  type HeardSound,
   type MobilityState,
   replayVisitorSense,
   type SoundHearing,
   standingSoundChanges,
   standingSoundHeard,
+  standingSoundListener,
   type ThingLookup,
   type VisitorMap,
   type VisitorSenseFact,
@@ -22,6 +31,7 @@ import {
   type VisitorTransition,
   visitorItem,
   visitorItemById,
+  type WorldPerceptionPolicy,
 } from "@clockgrove/kernel";
 import type { JournalEventDraft } from "../journal.js";
 import type { StoredEvent } from "../journal-reader.js";
@@ -59,8 +69,18 @@ type Hearing = SoundHearing &
     /** The exit it was heard through then; absent when it was in the listener's room. */
     readonly exit?: string;
   };
+interface ResidentHearing {
+  readonly observers: readonly string[];
+  readonly spaceId: string;
+  readonly remote: boolean;
+  readonly standingSound: string;
+}
+
 type Draft = Pick<
-  JournalEventDraft<typeof VISITOR_SENSE | typeof VISITOR_HEARING, Sense | Hearing>,
+  JournalEventDraft<
+    typeof VISITOR_SENSE | typeof VISITOR_HEARING,
+    Sense | Hearing | ResidentHearing
+  >,
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
 >;
 
@@ -83,6 +103,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 }
 
 type Settlement = Visitor & {
+  readonly perceivers?: WorldPerceptionPolicy;
   readonly processes?: WorldBehaviorPolicy["processes"];
   readonly policy: VisitorMap;
   readonly current: MobilityState;
@@ -107,9 +128,10 @@ export function settleVisitorSenses(input: Settlement) {
   return settle(input);
 }
 
-/** An act of no visitor: it reads only the things that sound or burn, before it and after. */
+/** A physical act looks up sources and flames by id and listeners by room. */
 type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current" | "action"> &
   Attribution & {
+    readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
   };
@@ -192,13 +214,14 @@ function settle(input: Settlement | PhysicalSettlement) {
       recipients.set(key, { personaId, principalId, worldMembershipId });
       rooms.set(key, spaceId);
     }
+    const resident: ResidentHearing[] = [];
     for (const hearing of standingSoundChanges(
       policy,
       commandId,
       rooms,
       new Set(burningSpaces(before, input.senses)),
       new Set(burningSpaces(after, senses)),
-      { before, after },
+      { before, after, ...residentListeners(input, after, resident) },
     )) {
       const { exit, distanceM } =
         standingSoundHeard(policy, hearing.soundId, hearing.spaceId, after) ?? {};
@@ -210,6 +233,7 @@ function settle(input: Settlement | PhysicalSettlement) {
         ...(distanceM === undefined ? {} : { distanceM }),
       });
     }
+    for (const evidence of resident) append(VISITOR_HEARING, evidence);
   }
   return {
     ok: true,
@@ -218,6 +242,45 @@ function settle(input: Settlement | PhysicalSettlement) {
     found,
     changes: visitorSoundChanges({ hearings }, input),
   } as const;
+}
+
+/** Use the post-act room index. A physical step keeps that index on the live world. */
+function residentListeners(
+  input: Settlement | PhysicalSettlement,
+  after: WorldState | ThingLookup,
+  evidence: ResidentHearing[],
+) {
+  if (!input.policy.standingSounds?.length || !input.perceivers?.actors.length) return {};
+  const declared = declaredActors(input.perceivers);
+  const listens = standingSoundListener(input.perceivers);
+  const occupants =
+    "occupants" in input
+      ? input.occupants
+      : (room: string) =>
+          observerCandidates(
+            ("after" in input.action ? input.action.after : input.current.state).entities,
+            { room },
+          );
+  return {
+    reached(room: string, stopped: boolean, heard: () => HeardSound, words: string) {
+      const observers = occupants(room)
+        .filter((id) => {
+          if (!declared.has(id) || !listens(id)) return false;
+          const entity = typeof after === "function" ? after(id) : findEntity(after.entities, id);
+          return entity && entityIsActive(entity);
+        })
+        .sort();
+      if (!observers.length) return;
+      const { text, sound, exit, distanceM } = heard();
+      const from = exit && text === sound ? ` It came from ${exit}.` : "";
+      evidence.push({
+        observers,
+        spaceId: room,
+        remote: distanceM !== undefined,
+        standingSound: `I heard a sound ${stopped ? "stop" : "start again"}: ${text}${from} ${words}`,
+      });
+    },
+  };
 }
 
 function malformed(): never {
@@ -241,6 +304,25 @@ function privatePayload(event: VisitorFactEvent, type: string) {
   if (event.type !== type || !isRecord(payload) || computePayloadHash(payload) !== payloadHash)
     return malformed();
   return payload;
+}
+
+export function isResidentHearing(event: VisitorFactEvent): boolean {
+  return event.type === VISITOR_HEARING && isRecord(event.payload) && "observers" in event.payload;
+}
+
+/** Resident evidence never has a visitor identity or the act that caused it. */
+export function residentHearing(event: VisitorFactEvent): ResidentHearing | undefined {
+  if (!isResidentHearing(event)) return;
+  const { observers, spaceId, remote, standingSound } = privatePayload(event, VISITOR_HEARING);
+  if (
+    !Array.isArray(observers) ||
+    !observers.every((id) => typeof id === "string") ||
+    typeof spaceId !== "string" ||
+    typeof remote !== "boolean" ||
+    typeof standingSound !== "string"
+  )
+    return malformed();
+  return { observers, spaceId, remote, standingSound };
 }
 
 /** What a `visitor.sense` event says the visitor found, hid by, lit or put out. */

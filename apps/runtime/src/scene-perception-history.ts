@@ -83,7 +83,6 @@ export async function* sceneHistory(
   head: bigint,
   request: SceneFeedRequest & {
     readonly firstEventIsVisitor?: boolean;
-    readonly handling?: boolean;
     /** With it, a range whose nearest start is further back than what is left is a gap. */
     readonly replay?: ReplayBudget;
   },
@@ -184,7 +183,7 @@ export async function* sceneHistory(
       return;
     }
     // What visitors found, lit and hold unseen is private evidence, but the state every reader is shown
-    // a part of holds it: it is folded here. Only what became of a piece is yielded, to a reader who
+    // a part of holds it: it is folded here. Only changes of light and pieces are yielded, to a reader who
     // tells each visitor no more than their part of it.
     const evidence = (await visitorEvidenceEvents(client, authorization, scope, range)).map(decode);
     const events = [...rows.eventBytes.map(decode), ...evidence].sort((a, b) =>
@@ -208,6 +207,7 @@ export async function* sceneHistory(
       if (computePayloadHash(event.payload) !== event.payloadHash)
         throw new JournalReadIntegrityError("payload-hash-mismatch", event.eventId);
       through = event.partitionSequence;
+      const before = state;
       let kernelEvent: WorldEvent | undefined;
       if (physical.has(event.type)) {
         kernelEvent = plainValue(
@@ -216,13 +216,8 @@ export async function* sceneHistory(
         state = reduceWorldEvent(state, kernelEvent);
       } else if (changesWorld(event.type) && through > covered)
         state = replayVisitorEvent(state, event);
-      if (
-        through > after &&
-        (kernelEvent !== undefined ||
-          isShown(event) ||
-          (request.handling && event.type === VISITOR_MOBILITY))
-      )
-        yield { state, event, kernelEvent };
+      if (through > after && (kernelEvent !== undefined || isShown(event)))
+        yield { before, state, event, kernelEvent };
     }
   }
   onComplete?.(state);
@@ -241,6 +236,8 @@ export function turnOpening(payload: unknown) {
  * only change the state.
  */
 const isShown = ({ type, payload }: StoredEvent) =>
+  type === VISITOR_MOBILITY ||
+  (type === VISITOR_SENSE && (payload as { kind: string }).kind === "light-changed") ||
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
   type === VISITOR_SOUND ||

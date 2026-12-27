@@ -40,6 +40,12 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const scope = live.scope;
     expect(await move(ada.token, "drop", thingId)).toBe(200);
 
+    const adaName =
+      "Guest " + ada.personaId.slice("persona-guest-".length, "persona-guest-".length + 6);
+    expect((await tool("shared_wait", { token: bo.token })).perceived).toEqual([
+      `${adaName} drops Print.`,
+    ]);
+
     // An app that shows pictures gets the picture in the answer; one that can't, the words.
     const play = { token: bo.token, target: thingId, key: "open-1" };
     const shown = await tool("shared_play", { ...play, presents: "pictures" });

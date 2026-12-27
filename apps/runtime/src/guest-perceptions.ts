@@ -74,7 +74,10 @@ function openEvents(evidence: Map<string, Evidence>, ids: readonly string[]) {
 }
 
 /** What a guest reads again without consuming anything: the events they cite, or their latest ones. */
-export type GuestReread = { readonly eventIds: readonly string[] } | { readonly latest: number };
+export type GuestReread =
+  | { readonly changedThings: readonly string[] }
+  | { readonly eventIds: readonly string[] }
+  | { readonly latest: number };
 
 /** The world's descriptions and speech, oldest first. */
 export async function readGuestPerceptions(
@@ -101,13 +104,16 @@ export async function readGuestPerceptions(
     watchedFrom = head;
   }
   // What a guest perceived begins at their join, or where they began to watch.
-  const after = again ? (watchedFrom ?? 0n) : consumed;
+  const changedThings =
+    again && "changedThings" in again ? new Set(again.changedThings) : undefined;
+  let change: string | undefined;
+  const after = again && !changedThings ? (watchedFrom ?? 0n) : consumed;
   const items: (Perception & { eventIds: string[] })[] = [];
   const evidence = new Map<string, Evidence>();
   const perceived: string[] = [];
   const heard: GuestSpeech[] = [];
   if (consumed !== null && after !== null && after < head) {
-    let admitted = !again || watchedFrom !== null;
+    let admitted = !!changedThings || !again || watchedFrom !== null;
     const { frames } = await readScenePerceptions(
       client,
       reader,
@@ -129,6 +135,16 @@ export async function readGuestPerceptions(
             if (sequence <= consumed) admitted = true;
           },
           perceived(frame, sequence, source, category, subject, said) {
+            if (changedThings) {
+              if (
+                category === "handling" &&
+                frame.detailLevel === "full" &&
+                frame.targetId &&
+                changedThings.has(frame.targetId)
+              )
+                change = frame.description;
+              return;
+            }
             if (!admitted || (again && sequence > consumed)) return;
             const speech = "speech" in frame ? frame.speech : undefined;
             const item: Perception = said
@@ -145,7 +161,7 @@ export async function readGuestPerceptions(
                     category,
                     ...forOnePlayer(speech.kind),
                     speech: {
-                      speaker: publicVisitor(speech.speakerPersonaId),
+                      speaker: publicVisitor(stored.document.state, speech.speakerPersonaId),
                       kind: speech.kind,
                       text: speech.text,
                       ...forOnePlayer(speech.kind),
@@ -193,6 +209,7 @@ export async function readGuestPerceptions(
     perceived,
     speech: heard,
     items,
+    ...(change && { change }),
     ...(eventIds && { events: openEvents(evidence, eventIds) }),
   };
 }

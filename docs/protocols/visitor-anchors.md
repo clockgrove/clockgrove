@@ -2,6 +2,9 @@
 
 The application accepts `visitor.join` with `{schemaVersion: 1}` and `visitor.move` with
 `{schemaVersion: 1, exit: string}` under the authenticated person's world-command grant.
+For a guest, `visitor.join` may also carry a [public name](mcp/guest-play.md).
+The first join records it on the visitor body. A conflicting name is refused under
+the entry lock as `name-taken`. Rejoining cannot change it (`name-fixed`).
 Trusted composition supplies the installed visitor policy and its pack content hash.
 The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
@@ -104,7 +107,7 @@ With a perception policy, each declared witness of a say or emote gets a
 live with the command and rebuilt from the journal identically, with no model call, each
 perceived at the event's recorded simulation time.
 
-A whisper to a persona has no witnesses. The journal binds `recipientPrincipalId`,
+A whisper to a persona records no resident witnesses. The journal binds `recipientPrincipalId`,
 `recipientWorldMembershipId` and `recipientPersonaId` to the authorized transition.
 The feed checks all three on live delivery and replay. A whisper to a character records
 `recipientActorId` instead, and its `witnesses` are the onlookers an emote there would
@@ -114,7 +117,8 @@ without its words; both get episodes as above. A recipient the installed policy 
 from hearing the whisper in full (sound occluded, access denied or reduced) hears no words:
 the journal records `recipientUnheard: true`, and the recipient among the `witnesses` when it
 can see the whisper, so live and on replay it only sees it, as an onlooker would, or perceives
-nothing. The feed delivers it to no visitor.
+nothing. Visitors who see either kind of whisper see the participants in their
+[feed](perception-feed.md), never the words unless addressed.
 The command response and causal inspector expose only `kind` in the event payload. Public replay bundle v1 requires
 contiguous history, so export refuses any range containing a whisper.
 
@@ -558,11 +562,19 @@ persona and room and, for a sound from another room, the `exit` it was heard thr
 while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
+After the visitor hearings, each changed sound leaves a private `visitor.hearing`
+in each reached room with active declared listeners. Sound occlusion, inattention
+to sound and denied access exclude a listener before recording. The standing
+sound supplies the reach. The record holds the listeners’ ids, their room,
+whether the sound was distant and the words they heard, including the direction
+when known. It has no visitor identity or act. Only the visitor variant goes to
+the player feed. Replay uses the recorded audience and words.
+
 Both private types are `operator_evidence` and unavailable to actor subscriptions.
 The world's state holds what each says was found, lit or put out, and `sensesOf` gives
 one visitor their own crossings and discoveries with the flames everyone shares. A server
 that folds a public record reads the finds beside it and never sends them on. Hearings
-stay journal evidence, which `decodeVisitorHearing` checks by its payload hash.
+stay journal evidence. `decodeVisitorHearing` verifies the visitor variant by payload hash.
 Use `visitorSoundChanges` for the authorized visitor’s feed and Why. It returns
 the recorded text, kind, event ID, causing command ID and act, omitting the
 sound's internal ID, room and identities. The application journey in

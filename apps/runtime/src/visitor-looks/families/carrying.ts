@@ -1,4 +1,13 @@
 import { publicVisitorInventory } from "@clockgrove/application";
+import { borneBy, personaHolder } from "@clockgrove/domain";
+import {
+  bodyOf,
+  carriedLoad,
+  LOAD_WORDS,
+  type LoadBand,
+  VISITOR_BODY_KIND,
+  visitorInventory,
+} from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -6,6 +15,7 @@ declare module "../family.js" {
     carrying: true;
   }
   interface LookFields {
+    readonly load: { band: LoadBand; words: string };
     readonly inventory: readonly string[];
   }
 }
@@ -23,11 +33,34 @@ export const carryingLookFamily: LookFamily<"carrying"> = {
   looks: [
     {
       order: 70,
-      show: ({ view, state, sight: { policy, possessions, observer } }) => ({
-        ...((policy.mobility || policy.games?.some((game) => game.starts)) && {
-          inventory: publicVisitorInventory(policy, { state, possessions }, view.spaceId, observer),
-        }),
-      }),
+      show: ({ view, state, sight: { policy, possessions, observer } }) => {
+        const held = visitorInventory(possessions, observer.personaId);
+        const shared = policy.carrying && borneBy(state, personaHolder(observer.personaId));
+        const load =
+          policy.carrying && (held.length || shared)
+            ? carriedLoad(
+                policy,
+                state,
+                bodyOf(policy, VISITOR_BODY_KIND),
+                held,
+                shared ? [shared.objectId] : [],
+              )
+            : undefined;
+        return {
+          ...(load &&
+            (load.units || load.felt) && {
+              load: { band: load.band, words: LOAD_WORDS[load.band] },
+            }),
+          ...((policy.mobility || policy.games?.some((game) => game.starts)) && {
+            inventory: publicVisitorInventory(
+              policy,
+              { state, possessions },
+              view.spaceId,
+              observer,
+            ),
+          }),
+        };
+      },
     },
   ],
 };

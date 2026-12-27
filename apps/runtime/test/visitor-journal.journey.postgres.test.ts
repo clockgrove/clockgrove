@@ -789,6 +789,10 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         climb.events[0]!.partitionSequence,
         { describe: false, cues: [] },
       );
+      expect((await history.next()).value).toMatchObject({
+        event: { commandId: "reclaim" },
+        state: { revision: revision + 1n },
+      });
       const entry = (await history.next()).value;
       expect(entry).toMatchObject({
         event: { commandId: "climb" },

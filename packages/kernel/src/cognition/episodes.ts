@@ -107,14 +107,14 @@ export function episodeSaliencePolicy(
         "order.told": SALIENCE_POLICY.threshold,
       },
     };
-  if (sourceEventType === "visitor.sound")
+  if (sourceEventType === "visitor.sound" || sourceEventType === "visitor.hearing")
     return {
       ...SALIENCE_POLICY,
       version: "clockgrove-visitor-sound-salience@1",
       eventWeights: {
         ...SALIENCE_POLICY.eventWeights,
         // Even one heard faintly, from another room, is remembered.
-        "visitor.sound": SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
+        [sourceEventType]: SALIENCE_POLICY.threshold + SALIENCE_POLICY.reducedPenalty,
       },
     };
   if (sourceEventType === "visitor.examined")

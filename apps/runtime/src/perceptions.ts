@@ -96,11 +96,12 @@ export async function recordCommittedPerceptions(
   readonly salienceCandidates?: readonly SalienceScoringCandidate[];
 }> {
   const declared = result.perceptions;
-  const first = result.events[0];
+  const range = declared?.hearingRange;
+  const first = range ?? result.events[0];
   const last = result.events.at(-1);
   if (declared === undefined || result.outcome === "rejected" || first === undefined)
     return { continue: false, recorded: false };
-  if (last === undefined) return { continue: false, recorded: false };
+  if (!range && last === undefined) return { continue: false, recorded: false };
   const { tenantId, worldId, timelineId, partitionId } = first;
   const authorization = {
     tenantId,
@@ -112,8 +113,8 @@ export async function recordCommittedPerceptions(
     { tenantId, worldId, timelineId, partitionId },
     declared.policy,
     {
-      from: first.partitionSequence - 1n,
-      to: last.partitionSequence,
+      from: range?.from ?? result.events[0]!.partitionSequence - 1n,
+      to: range?.to ?? last!.partitionSequence,
       ...(declared.perceptions === undefined ? {} : { perceptions: declared.perceptions }),
       ...(declared.end === undefined ? {} : { end: declared.end }),
     },

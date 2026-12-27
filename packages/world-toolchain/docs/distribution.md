@@ -44,11 +44,10 @@ Run `clockgrove pack winnability --pack . --game race` for a world- or player-st
 behavior and a play or either clock, without an opening run. The command seats ordinary players
 up to the game and world limits. It tries every player's exits and pickup and drop of listed
 movable objects, in breadth-first order. Time, joint play, points and endings follow world
-commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
+commands. Other acts are outside the verdict. Search and flat move, pickup and drop routes cannot handle roles or event starts.
 Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
 post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
-both commands stop before play, even if you selected a different game. World commands do
-not yet enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
+the solver stops before play, even if you selected a different game. It cannot enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
 `{ "complete": false, "stopped": "unsupported-turns" }`.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
@@ -58,9 +57,32 @@ including rooms where play can continue forever. Equivalent positions count once
 cannot affect play. Pending decisions must match in queue order with the same time remaining and the same character
 state, including the age of each needs update. With several players, the overlap window and each player’s busy time must also match relative to the play clock. Only known time-independent rules and state can merge. Water, processes,
 environment, elapsed conditions and unfamiliar state or rules keep histories distinct.
-`--max-positions` defaults to 1000 because branches retain full worlds. A bound or unfinished due
+The search keeps full worlds on the pending frontier and compact keys for visited positions.
+`--max-positions` defaults to 1000 to bound that frontier. A bound or unfinished due
 work fails with `complete: false` and a reason in `stopped`, without an unreachable claim.
 At the position limit the refusal lists clock dependencies or identifies characters whose state or pending work differed on otherwise matching visits.
+
+Read `result.routes.goals` for each declared score point and winning ending within the listed acts.
+Each has a shortest `walkthrough` and `attainable` (true, false, or null for an unseen goal at cutoff).
+Start at position zero after seating. Follow `routes.edges` from `from` to `to`, including alternate
+paths and loops, until an edge index appears in the goal's `targets`. A goal with `start` already
+holds at seating. Each edge gives the player's step, starting space, elapsed `durationMs` and
+point awards, including those on the final act. `routes.blocked` records refused exits and why.
+
+On completion, `routes.closed` names goals that an edge puts out of reach without earning them.
+Once any player earns a point, later acts cannot close that point goal.
+`result.traps` identifies every edge from which all wins are lost for the rest of the game,
+with the ending or the reason play is stranded. Both lists use zero-based edge indices.
+A partial search omits both lists because unexplored paths could still recover.
+
+Both `pack winnability --game race --steps JSON` and `pack walkthrough` accept a saved living
+golden's `steps` array. You can also supply flat acts such as
+`[{"player":1,"kind":"examine","target":"lamp"},{"player":2,"kind":"go","exit":"north"}]`.
+Omit `--game` on winnability when only one game is defined. Saved steps and routes beyond the search's three
+verbs run through the local guest tools with the same prerequisites as playtest replay.
+These tools handle turns, roles and event starts at runtime.
+They report the ending and step count. A refused act fails a handwritten route. A saved
+route can include expected refusals.
 
 Save the winning steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
@@ -392,14 +414,18 @@ unchanged.
 `clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
 writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
 `.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
-saved. A solo living run needs a game read after each act through the first win. For other runs the last
+saved. A living run ends at the first observed win. For a shared win, give `--record` the
+set's `report.json` beside its player transcripts. The report keeps `won` and `callOrder`,
+pairs of player number and zero-based call index in answer order. For other runs the last
 `playing` or `won` answer must show a win. An existing golden is never overwritten. The command exits 0 when saved, 1 when the
 record is unreadable, not won, the golden exists or a wording is missing or misplaced, and 2 for a
 usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
 with one step per played `play_act` or `act` call of the game whose answer set the win; the record's other
-games are left out.
+worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
+present), and the receipt's `status`. A score read adds the `observer` slot and game definition
+when available. The last step checks that observer's win.
 `outcome` is the refusal code, or `playing` or `won`.
 `place` is the answer's look name, `carried` the sorted inventory names and `score` the
 score; each is null or empty when the answer lacks it. `ruled: true` marks a step the engine
@@ -410,19 +436,22 @@ before the step, and resolved against a fresh `look` on replay to the entity wit
 description, carrying and kind. A later entry for an id updates only what it states, so a
 name-only entry keeps the last description; `carried` follows the latest answer that lists the
 inventory, and an id seen among people stays a person. A reference that matches more than one
-entity on replay fails that step rather than picking one. The agent's own words, an `attempt` or `say` text and a `talk`
-topic, are never saved: no token, `gameId`, model, agent text or costs are kept.
-`--wording STEP=TEXT`, repeatable, gives the author's own wording for such a step, and a ruled
-step needs one, since the referee rules on the wording. A step without wording replays with
-fixed wording (`Try it.` for an attempt, `Hello.` for a say, no topic for a talk).
+entity on replay fails that step rather than picking one. A player target uses its slot, only when perceived by the actor.
+Tokens, game instance ids, model, costs and the agent's own words stay out of the golden.
+Use repeatable `--wording STEP=TEXT` for attempts, speech, whispers, talk, emotes, writing and
+orders. Ruled attempts require it. Other omitted wording and player-created labels use fixed substitutes.
+A change in effect fails the check. Media still needs to be available.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
 calls `play_look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 
-Replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Attempts send the author’s words to the living referee, which selects the tool and target.
-Light, extinguish, touch, put, listen and wait keep their names. Other verbs fail at their step.
+Replay starts a private play-time world with `play_start`. Friends enter with `play_join`
+at their recorded positions. Each has a fresh token and separate observations. Replay sends
+moves as `go`, pickups, drops and deposits as `carry`, and other acts directly through
+`play_act`. Retries and confirmations use fresh receipts. Only recorded scores are checked
+through `play_games`.
 
 A golden with a ruled step is live. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.

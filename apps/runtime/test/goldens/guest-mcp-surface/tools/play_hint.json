@@ -1,6 +1,6 @@
 {
   "name": "play_hint",
-  "description": "Ask for help with a game the player is in, only when they want it. Start with level nudge (the default), then pointer, and answer only if they ask for more. gameId, from play_games, says which game. Returns hint, or a refused outcome when nobody here has one to give. It takes no time.",
+  "description": "Ask for help with a game the player is in, only when they want it. Start with level nudge (the default), then pointer, and answer only if they ask for more. gameId, from play_games, says which game. For directions instead, pass only backTo with the id of a place you visited, to get the shortest known sequence of exits. Returns hint, or a refused outcome when nobody here has one to give. It takes no time.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -17,6 +17,10 @@
         ]
       },
       "gameId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "backTo": {
         "type": "string",
         "minLength": 1
       }

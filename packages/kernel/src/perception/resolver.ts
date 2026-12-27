@@ -540,6 +540,26 @@ function localRain(
   return Math.floor((rain * (10000 - protection)) / 10000);
 }
 
+function observerExclusion(
+  policy: PolicyInput,
+  id: string,
+  modality: PerceptionModality,
+  participant: boolean,
+): ExclusionCode | undefined {
+  const key = `${id}\u0000${modality}`;
+  if (policy.occluded.has(key)) return "declared-occlusion";
+  // Inattention never hides one's own action or one done to oneself.
+  if (!participant && policy.inattentive.has(key)) return "inattentive";
+  if (policy.access.get(id) === "deny") return "privacy-excluded";
+  return undefined;
+}
+
+/** Standing sounds supply their own reach. Only passive observer exclusions apply here. */
+export function passiveSoundListener(value: unknown) {
+  const policy = parsePolicy(value);
+  return (id: string) => !observerExclusion(policy, id, "sound", false);
+}
+
 /** Prepare one observer's full-detail local senses. Event subscriptions never extend passive range. */
 export function resourceSenses(
   state: WorldState,
@@ -961,20 +981,12 @@ function resolve(
         continue;
       }
     }
-    if (policy.occluded.has(`${id}\u0000${modality}`)) {
-      exclude("declared-occlusion");
-      continue;
-    }
-    // Inattention hides what happens around an observer, never its own action or one done to it.
-    if (!participant && policy.inattentive.has(`${id}\u0000${modality}`)) {
-      exclude("inattentive");
+    const exclusion = observerExclusion(policy, id, modality, participant);
+    if (exclusion) {
+      exclude(exclusion);
       continue;
     }
     const effect = policy.access.get(id);
-    if (effect === "deny") {
-      exclude("privacy-excluded");
-      continue;
-    }
     const detailLevel: DetailLevel = remote || effect === "reduce" ? "reduced" : "full";
     reasons.push({
       observerId: id,

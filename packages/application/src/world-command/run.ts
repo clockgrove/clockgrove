@@ -33,6 +33,7 @@ import {
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
+import { isResidentHearing } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
@@ -484,8 +485,32 @@ export async function runWorldCommand(
           };
         }
         const undone = undoneElsewhere(journalRequest, places, locked, append, installed?.games);
+        // The public receipt may omit every event. Cognition must still advance over
+        // the entire command, including any private hearings after its visible events.
+        let perceptions = append.perceptions;
+        if (
+          installed?.standingSounds?.length &&
+          perceptions &&
+          append.events.some(isResidentHearing)
+        ) {
+          const { partitionId, streamId } = journalRequest.route!;
+          const from = locked.coveredHeadSequence;
+          const own = append.events.filter((event) => event.partitionId === partitionId);
+          perceptions = {
+            ...perceptions,
+            hearingRange: {
+              ...worldScope,
+              partitionId,
+              streamId,
+              commandId: command.commandId,
+              from,
+              to: from + BigInt(own.length),
+            },
+          };
+        }
         return {
           ...append,
+          ...(perceptions && { perceptions }),
           ...(undone && { elsewhere: undone }),
           ...(folded.failure !== undefined && { learnedReadFailure: folded.failure }),
         };
