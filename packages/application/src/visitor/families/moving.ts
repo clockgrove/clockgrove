@@ -76,14 +76,20 @@ function worldFull({ policy, locked, principalId, worldMembershipId, personaId }
 
 const readsAs = (name: string) =>
   name
-    .normalize("NFKC")
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .normalize("NFKC")
     .trim()
     .replace(/\s+/gu, " ")
+    .toLowerCase()
     .toUpperCase();
 
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
+  if (!act.request.authorityDecision.inputs.roles.map(String).includes("world-guest")) {
+    if (chosen !== undefined)
+      return refused({ code: "invalid-input", reason: "Only a guest may choose a player name." });
+    return;
+  }
   if (!fallback) return;
   // A live act receives only the bodies it names. Check all joins under the entry lock.
   const visitors = act.locked.live?.visitors.all() ?? act.state.visitors ?? [];
@@ -123,10 +129,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
         !(holdsOnly(rest, "allowSkip") && typeof rest.allowSkip === "boolean")
       )
         return undefined;
-      if (
-        name !== undefined &&
-        (!guestLabel(personaId) || !playerNameSchema.safeParse(name).success)
-      )
+      const parsed = playerNameSchema.optional().safeParse(name);
+      if (!parsed.success || (parsed.data !== undefined && !guestLabel(personaId)))
         return undefined;
       return (anchor, context) => {
         const decision = decideVisitorAction(
@@ -134,8 +138,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
           anchor,
           { kind: "join" },
         );
-        return decision.ok && name !== undefined
-          ? { ...decision, playerName: playerNameSchema.parse(name) }
+        return decision.ok && parsed.data !== undefined
+          ? { ...decision, playerName: parsed.data }
           : decision;
       };
     }

@@ -863,8 +863,14 @@ function simulationAlarm(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   };
 }
 
-export function publicVisitor(state: Pick<WorldState, "visitors">, personaId: string) {
-  const chosen = state.visitors?.find((body) => body.personaId === personaId)?.playerName;
+export function publicVisitor(
+  state: WorldState,
+  personaId: string,
+  playerNames?: PlaceGlance["playerNames"],
+) {
+  const chosen = playerNames
+    ? playerNames.get(personaId)
+    : state.visitors?.find((body) => body.personaId === personaId)?.playerName;
   return {
     id: personaId,
     name: chosen ?? guestLabel(personaId) ?? "A visitor",
@@ -1176,11 +1182,7 @@ export class PostgreSqlCommandOwner {
     };
     await requireVisitor(this.client, authorization, visitor);
     const self = { ...visitor, principalId: authorization.principalId };
-    // A vote or an offer can name someone outside the room. Resolve only the ids
-    // the look actually discloses, against the roster at this same head.
-    let roster: Pick<WorldState, "visitors"> = {};
     const glance = kept.glance(scope, self, (visitors) => {
-      roster = { visitors: visitors.all() };
       const standing = standingOf(installed.policy, visitorStanding(visitors, self), personaId);
       return {
         spaces: standing.anchor === null ? [] : [standing.anchor],
@@ -1209,7 +1211,7 @@ export class PostgreSqlCommandOwner {
     return {
       read: {
         authorization,
-        roster,
+        playerNames: glance.playerNames,
         state: { document: { state }, coveredHeadSequence: headSequence, clockPolicy },
         resources,
         visitor,
@@ -1259,7 +1261,7 @@ export class PostgreSqlCommandOwner {
       Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
       "authorization" | "resources" | "visitor" | "watching"
     > & {
-      readonly roster?: Pick<WorldState, "visitors">;
+      readonly playerNames?: PlaceGlance["playerNames"];
       readonly state: {
         readonly document: { readonly state: WorldState };
         readonly coveredHeadSequence: bigint;
@@ -1289,7 +1291,7 @@ export class PostgreSqlCommandOwner {
       state: world,
       resources,
       sight,
-      person: (id) => publicVisitor(read.roster ?? world, id),
+      person: (id) => publicVisitor(world, id, read.playerNames),
       view,
       guest: isWorldGuest(context),
       watching,

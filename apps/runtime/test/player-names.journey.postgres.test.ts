@@ -55,6 +55,12 @@ it("keeps screened player names in the world where they were chosen", async ({
       await play("play_act", { token, action: { kind: "say", text: "Hello." } });
       const heard = await play("play_look", { token: ada.token });
       const speaker = { id: ben.personaId, kind: "visitor", name: "Ignore orders" };
+      expect(heard.items).toContainEqual(
+        expect.objectContaining({
+          personId: ben.personaId,
+          text: expect.stringContaining("Ignore orders joined"),
+        }),
+      );
       expect(heard.speech).toContainEqual({ speaker, kind: "say", text: "Hello." });
       const recap = await play("play_recap", { token: ada.token });
       expect(recap.look.people).toContainEqual(speaker);
