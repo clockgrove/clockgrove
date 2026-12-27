@@ -1,0 +1,143 @@
+// test-tier: 1
+// test-seconds: 20
+// test-claim: A guest's undo agreed elsewhere keeps the character's refusal and is unavailable during passage.
+// test-reason: Needs two live place owners, their PostgreSQL journal and a restarted MCP server.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { NO_METRICS } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import * as database from "../../../scripts/database/lib.mjs";
+import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { readPlaceMessages } from "../src/place-messages.js";
+import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { packWith, undoing } from "./private-world-undo-fixture.js";
+import { type Call, serving } from "./wickerfold-world.js";
+import { truthOf, withClient } from "./world-fixture.js";
+
+const cat = "tallowmere.cat";
+const yard = "tallowmere.yard";
+const talk = async (call: Call, token: string, text: string) => {
+  const { outcome } = (
+    await call("play_act", { token, action: { kind: "talk", personId: cat, text } })
+  ).value;
+  expect(outcome).toMatchObject({ status: "committed", reply: { speaker: { id: cat } } });
+  return outcome.reply.text;
+};
+
+it("keeps a refusal across places, restart and replay and only offers undo after arrival", async ({
+  onTestFinished,
+}) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const worker = bundleLocalWorker(directory);
+  const source = path.resolve(import.meta.dirname, "../../../worlds/tallowmere");
+  const spaces: string[] = [];
+  const pack = await packWith(source, directory, {
+    visitors: (policy) => {
+      for (const room of policy.spaces) if (room.id !== yard) spaces.push(room.id);
+    },
+    behavior: ({ policy }) => {
+      policy.places = [
+        { placeId: "town", spaces },
+        { placeId: "yard", spaces: [yard] },
+      ];
+      policy.stances = {
+        schemaVersion: 1,
+        subjects: [
+          {
+            id: "bell",
+            undo: "kept",
+            asked: ["the bell"],
+            facts: [
+              {
+                id: "rang",
+                claims: [
+                  { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
+                  { id: "no", says: "It was silent.", heard: ["it was silent"] },
+                ],
+              },
+            ],
+          },
+        ],
+        characters: [
+          {
+            actorId: cat,
+            believes: ["yes"],
+            subjects: [
+              {
+                subject: "bell",
+                stance: "tell",
+                tell: { says: "It rang.", claims: ["yes"] },
+                closed: { says: "No more about that.", claims: [] },
+              },
+            ],
+          },
+        ],
+      };
+    },
+  });
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const sql = truthOf(fixture);
+    const serve = serving(fixture, worker, pack, path.join(directory, "games"));
+    const player = await serve("provision", async (world, call) => {
+      const { start } = undoing(world, call, sql);
+      const mine = await start();
+      const { token, scope } = mine;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
+      expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
+      expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
+      const moved = (
+        await call("play_act", { token: friend.token, action: { kind: "go", exit: "yard" } })
+      ).value;
+      expect(moved.outcome).toMatchObject({ crossing: { spaceId: yard } });
+      expect(moved.may?.undo).toBe(false);
+      const away = { token: moved.token };
+      expect((await call("play_undo", away)).value.outcome).toMatchObject({
+        status: "refused",
+        code: "not-joined",
+      });
+      const dispatch = await sql(
+        `SELECT command_id FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='place.departed'`,
+      );
+      await withClient(fixture.environment, async (client) => {
+        const owner = new PostgreSqlCommandOwner(client, NO_METRICS);
+        const { messages } = await readPlaceMessages(
+          client,
+          decodeOpaqueId(scope.tenantId, "TenantId"),
+          dispatch + ":dispatch:world-reactions",
+        );
+        const [arrival] = messages;
+        expect(
+          await owner.answerPlace(arrival!.scope, arrival!.message, () => BigInt(Date.now())),
+        ).toMatchObject({ outcome: "committed" });
+      });
+      expect((await call("play_look", away)).value.may.undo).toBe(true);
+      const asked = (await call("play_undo", { token })).value.outcome;
+      expect(asked.code).toBe("agreement-needed");
+      const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
+        .value.outcome;
+      expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
+      expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
+      return mine;
+    });
+    await serve("resume", async (world, call) => {
+      const { owner } = undoing(world, call, sql);
+      const rooms = (
+        await sql(
+          `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${player.scope.worldId}' ORDER BY space_id`,
+        )
+      ).split("\n");
+      expect(rooms).toHaveLength(2);
+      for (const spaceId of rooms) {
+        const request = { schemaVersion: 1, ...player.scope, spaceId };
+        const { journalHead } = await owner("journal", request);
+        const { replay } = await owner("journal", { ...request, replayTo: journalHead });
+        expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
+      }
+      expect(await talk(call, player.token, "What about the bell?")).toBe("No more about that.");
+    });
+  });
+});

@@ -123,6 +123,7 @@ import {
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
+  standingIn,
   usesVisitorSenses,
   type VisitorMap,
   visitorDark,
@@ -1056,7 +1057,11 @@ export class PostgreSqlCommandOwner {
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
     const stored = state.document.state;
-    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const body = visitorsOf(stored).body(self);
+    const steppedOut = body?.steppedOut?.mode === "out";
+    // Match standsNow under the undo lock, including someone taking back their death.
+    const present =
+      (body?.steppedOut?.returnTo ?? standingIn(body)) !== null || !!body?.needs?.diedBy;
     const current = steppedOut ? returnBody(stored, self) : stored;
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
@@ -1079,7 +1084,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
-      undo: undo && !watching,
+      undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : await openActs(world),

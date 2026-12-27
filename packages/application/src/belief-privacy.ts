@@ -1,5 +1,6 @@
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { computePayloadHash } from "./journal-verification.js";
+import { CLOCK_POLICY_CHANGED } from "./timeline-clock.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "./visitor/events.js";
 import { isRecord } from "./visitor/reading.js";
 
@@ -87,7 +88,10 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   }
   // An undo can retain another speaker's claim and identity for replay.
-  if (event.type === VISITOR_COMMONS && isRecord(event.payload)) {
+  if (
+    (event.type === VISITOR_COMMONS || event.type === CLOCK_POLICY_CHANGED) &&
+    isRecord(event.payload)
+  ) {
     const recorded = event.payload.fact;
     if (isRecord(recorded) && recorded.action === "undone" && "closures" in recorded) {
       const { closures: _closures, ...fact } = recorded;
