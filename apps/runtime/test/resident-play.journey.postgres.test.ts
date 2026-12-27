@@ -10,7 +10,7 @@ const cards=["red","blue"];
 const hammer="beacon.hammer";
 const shield="beacon.glass";
 const actorId="beacon.pilot";
-it.each(["cards","fight"])("plays %s to an end against the pilot",async(name,{onTestFinished})=>{
+for(const name of ["cards","fight"])it(`plays ${name} to an end against the pilot`,async({onTestFinished})=>{
  const start=await guestWorlds(onTestFinished);
  const fight=name==="fight";
  const when=fight?{is:"thing-state",thing:shield,state:"broken"}:{is:"any",of:cards.map(piece=>({is:"player-laid",piece,pile:"attack"}))};
