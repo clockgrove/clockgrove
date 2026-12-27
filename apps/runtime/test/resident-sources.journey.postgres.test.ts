@@ -52,7 +52,7 @@ async function soundingWorld() {
   manifest.randomStreams.push({ ...manifest.randomStreams[0], name: "lifecycle" });
   const behaviorPath = "policies/behavior.json";
   const behavior = decodeResource(resources[behaviorPath]!, behaviorPath) as Json;
-  // The keeper's life ends between birth at 100000 and the first exposure at 160000.
+  // The keeper dies before the fixture's first exposure, so the two stops have separate causes.
   behavior.policy.lifecycle.kinds[0].lifespanMs = 120000n;
   resources[behaviorPath] = encodeResource(behavior);
   manifest.policies.find((entry: Json) => entry.path === behaviorPath).sha256 = await sha256Hex(
@@ -138,8 +138,6 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         act(`heat-${targetId}`, "visitor.commons", {
           action: { kind: "hold", objectId: lantern, targetId },
         });
-      const pour = (into: string) =>
-        act(`pour-${into}`, "visitor.commons", { action: { kind: "pour", objectId: jug, into } });
       await act("join", "visitor.join");
       await pick(lantern);
       await act("north", "visitor.move", { exit: "north" });
@@ -151,11 +149,18 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
           `/scene/perception-fault?${new URLSearchParams({ ...scope, on: String(on) })}`,
           null,
         );
-      await fault(true);
+      const settle = async () => {
+        const passes = await owner.request(`/scene/perception-passes?${new URLSearchParams(scope)}`,null);
+        expect(passes.status).toBe(200);
+      };
+      await settle();
+      expect((await fault(true)).status).toBe(200);
       await heat(desk);
       await lamp("dark", "extinguish");
-      await pour(desk);
-      await fault(false);
+      await act("douse", "visitor.commons", {action:{kind:"pour",objectId:jug,into:desk}});
+      await settle();
+      expect(await sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id='douse'")).toBe("0");
+      expect((await fault(false)).status).toBe(200);
       await pick(stool);
       await act("stow", "visitor.mobility", {
         action: { kind: "placeInContainer", objectId: stool, containerId: crate },
@@ -172,11 +177,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       // One decision interval after the fixture's birth. Only the crate catches exposed.
       const spread = await submit(advanceCommand(world, "spread", 160000n, await revision()));
       expect(spread.status, JSON.stringify(spread.body)).toBe(200);
-      const passes = await owner.request(
-        `/scene/perception-passes?${new URLSearchParams(scope)}`,
-        null,
-      );
-      expect(passes.status).toBe(200);
+      await settle();
       const heard =
         await sql(`SELECT json_agg(json_build_array(actor_id,command_id,event_type,payload->'perceived'->>'standingSound') ORDER BY actor_sequence)
       FROM clockgrove.cognitive_events WHERE payload->>'sourceEventType'='visitor.hearing'`);
@@ -190,7 +191,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         ...pair("north", "I heard a sound start again: tick Back."),
         ...pair("south", "I heard a sound stop: tick Gone."),
         ...pair("light", stop),
-        ...pair("pour-beacon.desk", start),
+        ...pair("douse", start),
         ...pair("relight", stop),
         ...pair("out", start),
         ...pair("break", "I heard a sound stop: ring below. Gone."),
@@ -200,6 +201,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       ]);
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
+      const look = await post("visitors/look", {});
+      expect(look.status).toBe(200);
+      expect(look.body).toMatchObject({sounds:["tick"]});
       const created = await post("conversations/create", { actorId: "beacon.pilot" });
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
