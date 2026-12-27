@@ -18,6 +18,8 @@ import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { initialWorldElements } from "../src/world/elements.js";
 import { advanceInput, environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 
+import { movementInput, startPayload } from "./spatial.scenario.js";
+
 const description = (id: string) => ({ id, name: id, description: id });
 const names = ["base", "post", "deck", "prop", "roof", "lamp", "witness", "distant"];
 const facts = names.flatMap((subject) => [
@@ -52,11 +54,11 @@ const structure = [
   part("prop"),
   part("roof", "prop"),
 ];
-async function yard(mode: "fire" | "water" | "hold") {
+async function yard(mode: "fire" | "water" | "storm" | "hold") {
   const base = await environmentWorld({
     ...GOLDEN_SPEC,
     actors: names.map((name) => [name, null]),
-    segments: [[24000, 0, "mild"]],
+    segments: mode === "storm" ? GOLDEN_SPEC.segments : [[24000, 0, "mild"]],
   });
   const elements = initialWorldElements(
     {
@@ -65,7 +67,7 @@ async function yard(mode: "fire" | "water" | "hold") {
       elementClasses: [{ material: "cloth", class: "cloth" }],
       facts: [
         ...facts,
-        ...(mode === "water"
+        ...(mode === "water" || mode === "storm"
           ? [{ subject: "zone", fact: "water", value: "deep", status: "confirmed" }]
           : []),
       ],
@@ -73,8 +75,14 @@ async function yard(mode: "fire" | "water" | "hold") {
     0n,
     1000n,
   )!;
-  const entities = base.state.entities.map(({ needs: _, ...thing }, index) => ({
+  const entities = base.state.entities.map(({ needs, ...thing }, index) => ({
     ...thing,
+    ...(mode === "storm" && thing.objectId === "post" && { shelter: { rainProtection: 10000 } }),
+    ...(mode === "storm" && thing.objectId === "witness" && {
+      needs: needs!,
+      locationId: "post" as ObjectId,
+      selectedAction: { kind: "seek-shelter" as const, targetObjectId: "post" as ObjectId },
+    }),
     pose: { ...thing.pose, coordinates: [fixedPoint(BigInt(index)), fixedPoint(0n)] as const },
     ...(thing.objectId === "distant" && { spaceId: "outside" as SpaceId }),
   }));
@@ -285,4 +293,24 @@ it("deep water wears a soaked support through and drops its load", async () => {
   ]);
   expect(findEntity(run.world.state.entities, "post")).toBeUndefined();
   expect(run.events.reduce(reduceWorldEvent, start.state)).toEqual(run.world.state);
+});
+
+it("keeps residents dry until their shelter breaks in rain", async () => {
+  const run = runChain(await yard("storm"), "storm", 10000n);
+  const resident = findEntity(run.world.state.entities, "witness")!;
+  expect(resident.locationId).toBeUndefined();
+  expect(resident.needs?.wetness).toBe(1500);
+  expect(run.events.filter(e => e.simulationTime === 9000n).map(e => e.type)).toContain("needs.changed");
+});
+
+it("allows shelter and choice cleanup while another object walks", async () => {
+  const start = await yard("storm");
+  const lamp = findEntity(start.state.entities, "lamp")!;
+  const outcome = executeWorldKernel(movementInput(advanceInput(start,"walk",9000n),"movement.start",
+    startPayload("lamp", {kind:"pose", pose:{...lamp.pose,coordinates:[fixedPoint(20000n), fixedPoint(0n)]}}, {observeUntil:9000n})),{mode:"test"});
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  const resident = findEntity(outcome.result.state.entities, "witness")!;
+  expect(resident.locationId).toBeUndefined();
+  expect(resident.selectedAction).toBeUndefined();
+  expect(resident.needs?.wetness).toBe(0);
 });
