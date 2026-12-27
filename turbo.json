@@ -102,13 +102,13 @@
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "@clockgrove/runtime#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -125,13 +125,13 @@
         "transit",
         "@clockgrove/application#transit",
         "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "@clockgrove/runtime#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -227,13 +227,13 @@
         "transit",
         "@clockgrove/application#transit",
         "@clockgrove/model-gateway#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "@clockgrove/runtime#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -251,13 +251,13 @@
         "@clockgrove/application#transit",
         "@clockgrove/client#transit",
         "@clockgrove/contracts#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "@clockgrove/runtime#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -275,13 +275,13 @@
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
+        "@clockgrove/runtime#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -337,16 +337,12 @@
       "outputs": []
     },
     "@clockgrove/application#check": {
-      "dependsOn": [
-        "transit",
-        "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
-      ],
+      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -359,16 +355,12 @@
       "outputs": []
     },
     "@clockgrove/persistence#check": {
-      "dependsOn": [
-        "transit",
-        "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit",
-        "clockgrove#transit"
-      ],
+      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
@@ -546,11 +538,12 @@
       ]
     },
     "@clockgrove/media-desk#check": {
-      "dependsOn": ["transit", "clockgrove#transit"],
+      "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/packages/world-toolchain/src/**",
         "$TURBO_ROOT$/scripts/**",
         "$TURBO_ROOT$/tests/**",
         "$TURBO_ROOT$/worlds/**",
