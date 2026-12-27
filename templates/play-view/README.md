@@ -4,7 +4,7 @@ From the repository root with workspace dependencies installed, run
 `node templates/play-view/build.mjs dist/play`. Serve the generated directory at
 `/play/` on the same origin as the world's guest `/mcp` endpoint. The world must
 allow [guest play](../../docs/protocols/mcp/guest-play.md). Each reload calls
-`play_start` to start a new private world.
+`play_start` to start a new private world for the [player](../../docs/world-and-play.md#player).
 
 [The page](index.html) loads [the entry point](main.ts), which uses the MCP client
 SDK. It offers exits and things to examine from the current look, plus listening,
