@@ -44,6 +44,11 @@ export interface WorldContinuationRecord {
 export interface GamesBefore {
   /** The world time the command began at. */
   readonly from: bigint;
+  /** One fact per listener, transition and sound until the command settles. */
+  readonly hearings: readonly (GamePerson & {
+    is: "sound-stopped" | "sound-returned";
+    sound: string;
+  })[];
   /** The games their events start, and who did each; `null` for the world itself. */
   readonly starts: readonly { readonly game: string; readonly by: GamePerson | null }[];
 }

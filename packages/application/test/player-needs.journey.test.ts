@@ -8,12 +8,14 @@ import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
 import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
 import {
+  createTimelineClockPolicy,
   decodePartitionState,
   executeWorldCommand,
   LivePartition,
   replayPartition,
   type WorldCommandAppend,
   type WorldCommandStep,
+  withoutBeliefs,
 } from "../src/index.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
@@ -37,7 +39,7 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, offer = false, borrowed = false) {
+function session(harm = true, offer = false, borrowed = false, harmSteps?: { blow: number }) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
@@ -110,6 +112,7 @@ function session(harm = true, offer = false, borrowed = false) {
   });
   const installed = {
     ...policy,
+    ...(harmSteps && { playerNeeds: { ...policy.playerNeeds, harmSteps } }),
     ...(offer && {
       mobility: {
         acceptsGifts: [],
@@ -126,6 +129,21 @@ function session(harm = true, offer = false, borrowed = false) {
       },
     }),
     game: harm ? policy.game : {},
+  };
+  // During this journey Pat is still busy with an earlier act.
+  const now = initial.simulationTime;
+  const clockPolicy = harmSteps && {
+    ...createTimelineClockPolicy(
+      {
+        epoch: now,
+        wallEpoch: "1970-01-01T00:00:00.000Z",
+        simulationMillisecondsPerWallMillisecond: 1,
+        decisionIntervalMs: 100n,
+      },
+      now,
+      0n,
+    ),
+    shared: { start: now, busy: [{ personaId: "pat", until: now + 100n }] },
   };
   let document = new LivePartition({
     state: initial,
@@ -217,6 +235,7 @@ function session(harm = true, offer = false, borrowed = false) {
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
+              clockPolicy,
               revision,
               schedules: document.schedules,
               coveredHeadSequence: BigInt(journal.length),
@@ -452,4 +471,32 @@ it("ends the offers of a player who dies", async () => {
   expect(late.refusal?.code).toBe("unknown-offer");
   expect(coatHolder()).toEqual({ kind: "persona", personaId: "pat" });
   expect(offers()).toEqual([]);
+});
+
+it("journals only the caller's current harm choice and replays repeated withdrawal", async () => {
+  const action = { kind: "harm-agreement", choice: "including-away" };
+  expect((await session().run("pat", action)).refusal?.code).toBe("no-harm");
+  const { run, body } = session(true, false, false, { blow: 1500 });
+  const accepted = await run("pat", action);
+  const event = accepted.events[0]!;
+  const terms = "e321dbc7af5cdaaedc714b1975b39fdb68557de51e505e6356810c42fab94e19";
+  expect(accepted.events).toHaveLength(1);
+  expect(event.payload).toEqual({ action, terms });
+  expect(withoutBeliefs(event).payload).toEqual({});
+  expect(body().harmAgreement).toEqual({
+    away: true,
+    terms,
+    cause: "act-1:event:0",
+  });
+  expect(body("sam").harmAgreement).toBeUndefined();
+  await run("pat", { ...action, choice: "present" });
+  expect(body().harmAgreement).toMatchObject({ away: false, cause: "act-2:event:0" });
+  for (const name of ["sam", "pat", "pat"]) {
+    const withdrawn = await run(name, { ...action, choice: "withdraw" });
+    expect(withdrawn.events[0]!.payload).toEqual({
+      action: { kind: "harm-agreement", choice: "withdraw" },
+    });
+    expect(!!body().harmAgreement).toBe(name === "sam");
+  }
+  await expect(run("pat", { kind: "condition" })).rejects.toThrow("visitor is still busy");
 });

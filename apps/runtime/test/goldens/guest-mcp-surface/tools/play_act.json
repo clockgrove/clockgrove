@@ -31,7 +31,7 @@
               "target"
             ],
             "additionalProperties": false,
-            "description": "Look closely at one thing here or in your hands. `examined` tells what it's made of, how it is and what is written on it, as far as your senses reach and you can read. It takes no time, and whoever sees you sees you look. `target` is its id or name from `play_look`."
+            "description": "Examine this place (target \"here\"), another visible player (their person id), or a thing here or in your hands. `examined` tells plain facts, open belongings or writing, as far as your senses reach and you can read. It takes no time, and whoever sees you sees you look. `target` for a thing is its id or name from `play_look`."
           },
           {
             "type": "object",
@@ -1136,6 +1136,261 @@
             ],
             "additionalProperties": false,
             "description": "Ask for the consequence of a fatal step. Only after the player agrees, repeat with the warning's confirm."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "game-account"
+              },
+              "gameId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "answers": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "answer": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "citation": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "answer",
+                    "citation"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "gameId",
+              "answers"
+            ],
+            "additionalProperties": false,
+            "description": "Give the final account in question order, citing a notebook event for each answer."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "game-writing"
+              },
+              "gameId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "gameId",
+              "text"
+            ],
+            "additionalProperties": false,
+            "description": "Leave a line after an ending for later worlds from this pack."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "amount-clash"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ],
+            "additionalProperties": false,
+            "description": "Send the two groups in a listed clash against each other. Repeat with confirm only after agreeing to the warning."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "hide"
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "target"
+            ],
+            "additionalProperties": false,
+            "description": "Hide behind or under the named cover."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "shove"
+              },
+              "characterId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "characterId"
+            ],
+            "additionalProperties": false,
+            "description": "Shove a resident here."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "take-out"
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "containerId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "containerId"
+            ],
+            "additionalProperties": false,
+            "description": "Take a thing out of a container."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "sound"
+              },
+              "sound": {
+                "type": "string",
+                "enum": [
+                  "sing",
+                  "hum",
+                  "whistle",
+                  "call",
+                  "knock",
+                  "clap",
+                  "noise"
+                ]
+              },
+              "at": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "persona"
+                      },
+                      "personaId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "personaId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "character"
+                      },
+                      "characterId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "characterId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "thing"
+                      },
+                      "objectId": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "objectId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "exit"
+                      },
+                      "exit": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "exit"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "sound"
+            ],
+            "additionalProperties": false,
+            "description": "Make a sound, optionally directed at someone, a thing or an exit."
           }
         ]
       },
