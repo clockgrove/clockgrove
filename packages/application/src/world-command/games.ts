@@ -104,6 +104,8 @@ export function withoutGames<
       ? events.find(({ type }) => type === VISITOR_COMMONS)
       : undefined;
   return events.flatMap((event) => {
+    // A resident response has its own operands and audience, even in a visitor command.
+    if ("attribution" in event && isRecord(event.attribution) && event.attribution.principalId === "game-character") return [];
     if (event.type === CLOCK_POLICY_CHANGED) {
       if (visitorCommand === undefined) return [event];
       const change = event.payload;
