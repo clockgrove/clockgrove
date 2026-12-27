@@ -186,6 +186,7 @@ import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
 import { handleEffectEndpoint, isEffectRoute } from "./effect-endpoint.js";
 import { installEngineTelemetry, observeAdapter } from "./engine-telemetry.js";
+import { eraseExpiredMedia } from "./expired-media.js";
 import { capturedObservationPorts } from "./external-observations.js";
 import { PostgreSqlFlashbackReader } from "./flashback.js";
 import { PostgreSqlFlashbackMarksReader } from "./flashback-marks.js";
@@ -598,14 +599,10 @@ function mediaDeskPort(
     // Each world is named apart within its issuer (worldIssuer).
     signer: mediaDeskSigner(config, deskIssuer(env)),
     bringing,
-    mode: async (scope, context) =>
-      (
-        await withCommandOwner(connection, (owner) =>
-          owner.personalDetailsWorld(worldAuthorization(context), scope),
-        )
-      ).open
-        ? "open"
-        : "invited",
+    mode: (scope, context) =>
+      withCommandOwner(connection, (owner) =>
+        owner.mediaIntakeMode(worldAuthorization(context), scope),
+      ),
     items: (operation) =>
       withHyperdrivePostgreSqlClient(connection, (client) =>
         operation(new PostgreSqlMediaItems(client)),
@@ -743,11 +740,17 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
  */
 export async function expireKeptWorlds(env: RuntimeEnvironment) {
   if (!env.HYPERDRIVE?.connectionString) return undefined;
-  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
-    const worlds = await expireIdleWorlds(client, 20);
-    const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
-    return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
-  });
+  const result = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE.connectionString,
+    async (client) => {
+      const worlds = await expireIdleWorlds(client, 20);
+      const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+      return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
+    },
+  );
+  const ports = mediaGonePorts(env);
+  if (ports) await eraseExpiredMedia(ports);
+  return result;
 }
 
 /** A shared world's door: the space and admission are the calling member's. */
@@ -5812,7 +5815,8 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
         const undoLine = await deliverPlaceMessages(read, async (scope, message) => {
           const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
           if (owner.answerPlace === undefined) throw new Error("place owner unavailable");
-          return owner.answerPlace(scope, message);
+          // Workerd RPC needs plain records. Canonical events decode to null-prototype objects.
+          return owner.answerPlace(scope, structuredClone(message));
         });
         const disposition = await withHyperdrivePostgreSqlClient(
           env.HYPERDRIVE?.connectionString ?? "",

@@ -21,6 +21,7 @@ import {
   forceFastening,
   holdsFast,
   passageHeld,
+  spokenFastenings,
   thingFasteningHold,
   type VisitorMap,
 } from "../src/index.js";
@@ -260,4 +261,40 @@ it("feels a weak lock by touch but tells a hearing-only walker nothing about it"
     code: "fastened",
     reason: "That way is held shut.",
   });
+});
+
+it("parses a living spoken fastening and opens the way only within earshot", async () => {
+  const named = (id: string) => ({ id, name: id, description: id });
+  const lock = { id: "gate", kind: "lock", on: { spaceId: "hall", exit: "out" }, withstands: 20 };
+  const parse = (more: object) =>
+    parseVisitorPolicy({
+      type: VISITOR_POLICY_TYPE,
+      schemaVersion: 1,
+      entrySpaceId: "hall",
+      spaces: [
+        { ...named("hall"), exits: [{ name: "out", to: "yard" }] },
+        { ...named("yard"), exits: [{ name: "in", to: "hall" }] },
+        { ...named("loft"), exits: [{ name: "down", to: "hall" }] },
+      ],
+      entities: [],
+      fastenings: [{ ...lock, ...more }],
+    });
+  expect(() => parse({ allowWhisper: true })).toThrow();
+  const policy = parse({ word: "Silver morning", allowWhisper: true });
+  const state = (await containmentFixture()).partition.state;
+  const hall = decodeOpaqueId("hall", "SpaceId");
+  const blocked = decideVisitorAction(
+    policy,
+    hall,
+    { kind: "move", exit: "out" },
+    { state, senses: emptyVisitorSenses, personaId: decodeOpaqueId("ada", "WorldPersonaId") },
+  );
+  expect(blocked).toMatchObject({ ok: false, code: "fastened" });
+  expect(JSON.stringify(blocked).toLowerCase()).not.toContain("silver");
+  const say = (room: string) =>
+    spokenFastenings(policy, state, room, { kind: "say", text: "Silver morning" });
+  expect(say("loft")).toBeUndefined();
+  expect(say("hall")).toEqual({ type: "fastenings.opened", payload: { ids: ["gate"] } });
+  expect(say("yard")).toEqual(say("hall"));
+  expect(policy.fastenings?.[0]?.allowWhisper).toBe(true);
 });

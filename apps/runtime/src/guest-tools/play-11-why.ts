@@ -4,14 +4,7 @@ import { definePlayTool, refuse } from "./play.js";
 import { sharedRun } from "./played-acts.js";
 import { list, text } from "./schema.js";
 
-definePlayTool<{
-  token: string;
-  eventIds?: string[];
-  day?: number;
-  gameId?: string;
-  thing?: string;
-  before?: string;
-}>({
+definePlayTool({
   name: "play_why",
   description:
     "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",

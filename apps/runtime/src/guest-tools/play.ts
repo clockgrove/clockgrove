@@ -1,6 +1,7 @@
 // The tools that play any world (issue 2187): a town, a private world and a game in either. Each does
 // its work with the code of the shared tools before it, and says in every answer how time moves in
 // the world and what the player may do there. The older tools go with the old private-game engine.
+import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
@@ -16,7 +17,7 @@ const CATCHING_UP = "world_catching_up";
 const UNOBSERVED = { ok: false, error: "observation_failed" };
 
 /**
- * What the player may do now: nothing once they left, or once a game's ending stopped the world. One
+ * What the player may do now: only writing for later worlds survives a stopping ending. One
  * whose body only stepped out sees nothing, yet their next act brings them back.
  */
 async function openActs(
@@ -33,7 +34,9 @@ async function openActs(
   ];
   try {
     const { actions, over } = look ?? (await shared.lookAt(token, scope));
-    return over === undefined ? open(actions) : [];
+    return over === undefined
+      ? open(actions)
+      : list(actions).filter((act) => act.kind === "game-writing");
   } catch (error) {
     if (shared.refusalOf(error)?.status !== 409) throw error;
     return steppedOut === true ? open(lookActs({})) : [];
@@ -78,8 +81,12 @@ async function tell(
 }
 
 type Spec<Args> = Parameters<typeof defineSharedTool<Args>>[0];
-export const definePlayTool = <Args = Record<string, string>>(spec: Spec<Args>) =>
-  defineSharedTool<Args>({ ...spec, tell });
+type ArgumentsOf<Name extends string> = Name extends keyof LivingInputs
+  ? LivingInputs[Name] & (Name extends "play_start" | "play_join" ? Entering : unknown)
+  : Record<string, string>;
+export const definePlayTool = <Name extends string>(
+  spec: Spec<ArgumentsOf<Name>> & { name: Name },
+) => defineSharedTool<ArgumentsOf<Name>>({ ...spec, tell });
 
 /** The tool that now does what an older one an act's description names did, unless it is an act. */
 const NOW: Readonly<Record<string, string>> = {
@@ -121,12 +128,12 @@ export function chosenName(name?: string) {
   if (!parsed.success) throw refuse("Choose a short, visible name on one line.");
   return { name: parsed.data };
 }
-export interface Entering {
-  readonly name?: string;
-  readonly token?: string;
-  readonly guest?: string;
-}
-export async function tokenOf({ token, guest }: Entering, { program }: GuestToolContext) {
+export type Entering = LivingInputs["play_worlds"] & { readonly guest?: string };
+export async function tokenOf(
+  token: string | undefined,
+  guest: string | undefined,
+  { program }: GuestToolContext,
+) {
   if (guest === undefined || program === undefined) return token;
   if (token !== undefined) throw refuse("Pass guest or token, not both.");
   return String((await accepted(await program.guest(guest))).token);

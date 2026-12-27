@@ -19,8 +19,8 @@ import {
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
-import { gestureScope, goingScope, type Scope, togetherScope } from "../scopes.js";
-import { passageHeld } from "../visitor/fastenings.js";
+import { gestureScope, goingScope, presentScope, type Scope, togetherScope } from "../scopes.js";
+import { passageHeld, spokenFastenings } from "../visitor/fastenings.js";
 import { decideTeaching } from "../visitor/know-how.js";
 import {
   decideLetGo,
@@ -91,7 +91,7 @@ export const CHARACTER_COMMAND_TYPES = Object.freeze(
 export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, readonly string[]>> =
   Object.freeze({
     "character.turn": ["character.turned"],
-    "character.call": ["character.called"],
+    "character.call": ["character.called", "fastenings.opened"],
     "character.go": [
       "movement.interrupted",
       "needs.changed",
@@ -210,7 +210,12 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     return immediateCommandResult(context);
   }
   if ((command.type as string) === "character.call") {
-    emit({ type: "character.called", payload: { objectId, text: payload.text! } });
+    const text = payload.text!;
+    emit({ type: "character.called", payload: { objectId, text } });
+    const opening =
+      input.passages &&
+      spokenFastenings(input.passages, state, actor.spaceId, { kind: "say", text });
+    if (opening) physicalEmitter(context)(opening);
     return immediateCommandResult(context);
   }
   if ((command.type as string) !== "character.go") return runTogether(context, actor);
@@ -269,6 +274,10 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
 }
 
 const scopes: Readonly<Partial<Record<CharacterCommandType, Scope>>> = {
+  "character.call": (payload, input) =>
+    input.passages?.fastenings?.some((item) => item.word && "entityId" in item.on)
+      ? presentScope(payload, input)
+      : gestureScope(payload, input),
   "character.go": goingScope,
   "character.teach": togetherScope,
   "character.lift": togetherScope,

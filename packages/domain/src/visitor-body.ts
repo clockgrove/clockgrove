@@ -41,6 +41,12 @@ export interface VisitorBody extends VisitorIdentity {
   /** Chosen on first join, local to this world. */
   readonly playerName?: string;
   readonly needs?: PlayerNeeds;
+  /** Private to this membership and placement, never shared through the persona. */
+  readonly harmAgreement?: {
+    readonly terms: string;
+    readonly away: boolean;
+    readonly cause: EventId;
+  };
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
   readonly tiredUntil?: SimTimeMs;
@@ -232,6 +238,9 @@ const visitorBodySchema = z.strictObject({
   knowHow: knowHowSchema.optional(),
   tiredUntil: tiredUntilSchema.optional(),
   needs: playerNeedsSchema.optional(),
+  harmAgreement: z
+    .strictObject({ terms: z.string().regex(/^[a-f0-9]{64}$/u), away: z.boolean(), cause: id })
+    .optional(),
 });
 
 /** The key of a visitor's row, exact for any three ids. */

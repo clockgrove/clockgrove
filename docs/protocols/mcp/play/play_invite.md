@@ -4,4 +4,4 @@
 
 `play_invite {kind?}`
 
-A new invitation, to `play` or to `watch`, in place of the last of its kind.
+The leader issues a new invitation, to `play` or to `watch`, in place of the last of its kind.

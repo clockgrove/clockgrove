@@ -1,5 +1,5 @@
 // The local world behind `pnpm dev:world` (issue 666): one world from a pack, provisioned in a
-// disposable PostgreSQL cluster and served by the production Worker, with the remote MCP installation
+// local PostgreSQL cluster and served by the production Worker, with the remote MCP installation
 // operator and its local MCP server composed (issue 670, ./world-entry.ts), in workerd (Miniflare) on
 // loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
 // the protocol. With a scenario (issue 674, ./scenario.ts) it brings the world into that named
@@ -12,7 +12,7 @@ import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "nod
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { provisionWorld } from "@clockgrove/application";
+import { placesPolicyOf, provisionWorld } from "@clockgrove/application";
 import {
   constructActorAddress,
   decodeActorTargetBinding,
@@ -34,7 +34,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, psqlQuery, sharedServerVariable, withDisposableDatabase, withSavedDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess } from "../../../scripts/lib/subprocess.mjs";
 import {
@@ -52,6 +52,7 @@ import {
   principalRows,
   TEST_OWNER_PRINCIPAL,
 } from "./hosted-fixture.js";
+import { openLocalSave } from "./local-save.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
 import {
@@ -106,6 +107,8 @@ export interface LocalDatabaseFixture {
 }
 
 export interface LocalWorldOptions {
+  /** Only the launcher selects a save. Injected test databases stay caller-owned. */
+  readonly storage?: "saved" | "ephemeral";
   /** Caller-owned disposable database with a schema already installed, for restart journeys. */
   readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
   readonly spendCapMicrousd?: number;
@@ -185,6 +188,7 @@ export interface LocalWorldOptions {
 
 /** What a client needs to connect, printed as the ready line. */
 export interface LocalWorldReady {
+  readonly saveDirectory?: string;
   readonly spendCapMicrousd?: number;
   readonly event: "clockgrove.world.ready";
   readonly version: 1;
@@ -408,6 +412,7 @@ export async function runLocalWorld(
     ),
   );
   const testOwner = options.testOwner;
+  let save: Awaited<ReturnType<typeof openLocalSave>> | undefined;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -421,12 +426,21 @@ export async function runLocalWorld(
     const showcase = await isReferenceShowcase(pack, options.scenario);
     const source = await localWorldSource(pack, options.seed, options.scenario);
     const { artifact, birth } = await localWorldBirth(source);
+    if (options.storage === "saved")
+      save = await openLocalSave(pack, artifact.contentHash, options);
+    // A departure is delivered to the other place by the world-reactions consumer.
+    const divided =
+      placesPolicyOf(
+        birth.resources.filter(({ kind }) => kind === "policies"),
+        decodeResource,
+      ) !== undefined;
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
     if (firstSpace === undefined) throw new Error("the pack declares no space");
     const scenario =
       options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
+    const consumeEffects = scenario?.externalEffects !== "held";
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const issuers: TrustedIssuerSetting[] = [
@@ -456,6 +470,7 @@ export async function runLocalWorld(
       if (!validated.ok) throw new Error(validated.error.code);
       const root =
         options.privateGameDirectory ??
+        (options.storage ? path.join(save?.root ?? owner, "guests") : undefined) ??
         path.join(
           process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
           "clockgrove",
@@ -516,13 +531,16 @@ export async function runLocalWorld(
         : {}),
     };
     const provided = options.database;
+    const saved = save?.database;
     const withDatabase = provided
       ? (run: (fixture: LocalDatabaseFixture) => Promise<void>) => run(provided.fixture)
-      : withDisposableDatabase;
+      : saved
+        ? withSavedDatabase(saved)
+        : withDisposableDatabase;
     await withDatabase(
       async (fixture: LocalDatabaseFixture) => {
         if (!provided) await applyMigrations(fixture.tools, fixture.environment);
-        if (provided?.mode !== "resume") {
+        if (!save?.resume && provided?.mode !== "resume") {
           const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
           await sql(
             `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
@@ -562,16 +580,6 @@ export async function runLocalWorld(
             [
               "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
               localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
-              // A scripted referee gets the same one-dollar allowance as
-              // referee.journey.postgres.test.ts; even a free scripted call reserves the owner's
-              // minimum of one microdollar. A keyed run opens the shared referee within its
-              // spending cap; the spend host still settles each call at the gateway's reported cost.
-              ...(recorded || (key && cap !== undefined)
-                ? [
-                    `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
-                    VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},true,${recorded ? 1000000 : cap});`,
-                  ]
-                : []),
               grant?.sql,
               ...(testOwner === undefined
                 ? []
@@ -594,6 +602,20 @@ export async function runLocalWorld(
               throw new Error("missing local grant receipt");
             process.stderr.write(`${grant.audit}\n`);
           }
+        }
+        // Session spend starts over even when world birth is skipped. An injected
+        // resume keeps its caller's budget. Scripted calls reserve at least one microdollar.
+        if (provided?.mode !== "resume") {
+          const allowance = recorded ? 1_000_000 : key ? cap : undefined;
+          if (allowance !== undefined || save?.resume)
+            await psqlQuery(
+              fixture.tools,
+              fixture.environment,
+              `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
+               VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},${allowance !== undefined},${allowance ?? 0})
+               ON CONFLICT (tenant_id,world_id) DO UPDATE SET
+                 enabled=excluded.enabled,limit_microusd=excluded.limit_microusd,spent_microusd=0`,
+            );
         }
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
@@ -677,7 +699,7 @@ export async function runLocalWorld(
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
-            keys: { "local-kek-1": randomBytes(32).toString("base64url") },
+            keys: { "local-kek-1": save?.artifact ?? randomBytes(32).toString("base64url") },
           });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
@@ -690,7 +712,7 @@ export async function runLocalWorld(
               scriptPath: entry,
               compatibilityDate: COMPATIBILITY_DATE,
               compatibilityFlags: COMPATIBILITY_FLAGS,
-              resourcePersistencePath: path.join(owner, "storage"),
+              resourcePersistencePath: path.join(save?.root ?? owner, "storage"),
               cf: false,
               ...(options.outbound && { outboundService: options.outbound }),
               ...(options.onRuntimeLog === undefined
@@ -780,38 +802,33 @@ export async function runLocalWorld(
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
-                ...(showcase
-                  ? {
-                      COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
-                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
-                      WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
-                    }
-                  : {}),
+                ...(showcase && { COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE }),
+                ...((showcase || divided) && {
+                  WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                  WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
+                }),
                 EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
                 EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
               },
-              queueConsumers:
-                scenario?.externalEffects === "held"
-                  ? {}
-                  : {
-                      ...(showcase
-                        ? {
-                            [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
-                            [REACTIONS_QUEUE]: {
-                              maxBatchTimeout: 0,
-                              // Match the native owner's reaction retry ceiling.
-                              maxRetries: 30,
-                              deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
-                            },
-                            [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
-                          }
-                        : {}),
-                      [EXTERNAL_EFFECTS_QUEUE]: {
-                        maxBatchTimeout: 0,
-                        maxRetries: EXTERNAL_EFFECTS_RETRIES,
-                        deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
-                      },
-                    },
+              queueConsumers: {
+                ...((divided || (showcase && consumeEffects)) && {
+                  [REACTIONS_QUEUE]: {
+                    maxBatchTimeout: 0,
+                    // Match the native owner's reaction retry ceiling.
+                    maxRetries: 30,
+                    deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
+                  },
+                  [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                }),
+                ...(consumeEffects && {
+                  ...(showcase && { [INDEXING_QUEUE]: { maxBatchTimeout: 0 } }),
+                  [EXTERNAL_EFFECTS_QUEUE]: {
+                    maxBatchTimeout: 0,
+                    maxRetries: EXTERNAL_EFFECTS_RETRIES,
+                    deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+                  },
+                }),
+              },
               bindings: {
                 ...bindings,
                 LOCAL_TOWN_WORLD_ID: scope.worldId,
@@ -849,9 +866,9 @@ export async function runLocalWorld(
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.
-                MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
-                USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
+                MCP_CREDENTIAL_KEY: save?.mcp ?? randomBytes(32).toString("base64url"),
+                RUNTIME_SIGNING_SECRET: save?.signing ?? randomBytes(32).toString("hex"),
+                USAGE_WEBHOOK_SECRET: save?.webhook ?? randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
@@ -886,7 +903,7 @@ export async function runLocalWorld(
               timelineId: scope.timelineId,
               spaceId: firstSpace,
             };
-            if (scenario !== undefined) {
+            if (scenario !== undefined && !save?.resume) {
               const stopping = new AbortController();
               void stop.then(
                 () => stopping.abort(),
@@ -900,7 +917,9 @@ export async function runLocalWorld(
               // Stopped before the scenario's state was reached: no ready line.
               if (stopping.signal.aborted) return;
             }
+            await save?.publish();
             ready({
+              ...(save && { saveDirectory: save.directory }),
               event: "clockgrove.world.ready",
               ...(spend && cap !== undefined ? { spendCapMicrousd: cap } : {}),
               version: 1,
@@ -982,7 +1001,11 @@ export async function runLocalWorld(
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
   } finally {
-    await games?.close();
+    try {
+      await games?.close();
+    } finally {
+      await save?.close();
+    }
     // wrangler writes into the directory until it exits.
     await bundling.catch(() => undefined);
     await rm(owner, { recursive: true, force: true });

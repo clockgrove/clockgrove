@@ -49,6 +49,10 @@ Its `kind` selects the following fields. A pack can set `actLengths.care`.
 - `wear` and `remove` take the held garment's `objectId`.
 - `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
   signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.
+- `harm-agreement` sets your own choice for the declared external harm steps. Send
+  `choice: "present"` for active play, `"including-away"` to include time stepped out in
+  the world, or `"withdraw"` to revoke immediately. Send this directly, even between
+  turns. It takes no game time. A change to steps or setback requires fresh agreement.
 - `injure`, `lasting` and `fatal` affect only your body. They require the game's harm rule and
   `agree: ["harm"]`, adding `"lasting"` or `"fatal"` for that consequence. At zero health,
   `fatal` first returns `confirmation-required`. Repeat with a fresh command ID and the warning's
@@ -86,7 +90,7 @@ with a null `spaceId`, so what they discovered and which doors they used stay kn
 
 ## A full world
 
-When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), a
+When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitor-policy/guests.md), a
 `visitor.join` that would place one more visitor is refused with code `world-full` while that many
 other personas have a place. The decision records `policy-denied`. The count is taken under the
 partition lock, of visitors who may still visit. Resuming is never refused for it.
@@ -173,24 +177,28 @@ words. When the resident cannot take a turn, the sound is still made.
 ## Looking closely
 
 After joining, send `visitor.examine` with exactly `{schemaVersion: 1, target: string}` to look
-closely at a thing in the room or in hand. The receipt's `examined` holds `targetId`, `name`, `text`
+closely at a thing in the room or in hand, the current place (`here` or its id), or another visible
+player here (persona id). The receipt's `examined` holds `targetId`, `name`, `text`
 and `facts`, each `{fact, senses, value, words}`: what this visitor's senses and know-how
 [tell them](../../packages/kernel/docs/examining.md). The answer never says that anything was left
 out. A target they can't name there is refused as `unknown-target`, with no event.
 
 An accepted command records one public `visitor.examined` at the locked anchor, without changing the
 physical revision or the time. It holds `objectId`, `spaceId` and `witnesses`, the characters who saw
-it, and never what was learned. The receipt's event payload and causal inspection are empty.
+it, and never what was learned. For place and player targets `objectId` holds the space or persona id. The receipt's event payload and causal inspection are empty.
 
 Each witness gets a `PerceptionRecorded` by sight and an `EpisodeRecorded` under
 `clockgrove-visitor-examined-salience@1`, live and on recovery alike. A guest in the room who can see
 reads who looks closely at what, a divided amount or a brought thing by its public name.
 
+A pickup can return private `examined` facts by touch. For an anchored or too heavy thing the
+refusal reason includes what the attempt revealed. Witnesses learn no such facts.
+
 ## Found media
 
 After joining, send `visitor.play` with exactly `{schemaVersion: 1, target: string}` to
 play a recording, view a photograph or watch a film the pack declares
-([`media`](../../packages/world-pack-sdk/docs/visitors.md#found-media)). The target
+([`media`](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md)). The target
 follows the speech text rules and names an object within reach, like `light`.
 Each refusal is a visitor denial with no event and no state change: `not-joined`,
 `unknown-target` (out of reach or unknown), `not-media`, `unplayable` (broken or

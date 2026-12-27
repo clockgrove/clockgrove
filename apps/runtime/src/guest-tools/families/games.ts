@@ -7,7 +7,7 @@ declare module "../family.js" {
     games: true;
   }
   interface GuestLook {
-    /** The game whose ending stopped this world: no act is open here any more. */
+    /** The game whose ending stopped this world. */
     readonly over?: string;
   }
 }

@@ -452,6 +452,10 @@ INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_i
 INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
   SELECT tenant_id, world_id, timeline_id, 'cognitive_events', '{}', 0 FROM clockgrove.undo_lines;
 
+INSERT INTO clockgrove_birth.expired_media (tenant_id, digest, sender, upload, subject) VALUES
+  ('tenant-a', clockgrove.media_world_digest('tenant-a', 'gone'), 'principal-a', false, 'item-a'),
+  ('tenant-b', clockgrove.media_world_digest('tenant-b', 'gone'), 'principal-b', true, 'ticket-b');
+
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
   ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
 

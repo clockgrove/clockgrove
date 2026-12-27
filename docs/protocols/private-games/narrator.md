@@ -1,6 +1,6 @@
 # Narrator
 
-When the pack declares a [narrator](../../../packages/world-pack-sdk/docs/visitors.md#narrator),
+When the pack declares a [narrator](../../../packages/world-pack-sdk/docs/visitor-policy/narrator.md),
 every answer includes `narrator`. Use the client SDK to list `narrator.voices` and resolve the
 player's preferred ID.
 

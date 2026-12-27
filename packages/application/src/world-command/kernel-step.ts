@@ -77,6 +77,7 @@ import {
   possessionsAndChanges,
   thingPairs,
 } from "./changes.js";
+import { conflictingHands } from "./crossing-hands.js";
 import {
   PlacesUnreadError,
   UtilityPrepared,
@@ -163,6 +164,7 @@ export function runKernel(
   installed: WorldBehaviorPack,
   kernel: WorldKernel,
   locked: LockedPartitionState,
+  resident?: { readonly offset: number; readonly map: InstalledVisitorPolicy | undefined },
   runAt?: bigint,
   perception?: {
     readonly policy: WorldPerceptionPolicy;
@@ -182,7 +184,9 @@ export function runKernel(
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
   visit?: Visit,
-  placementPolicy?: InstalledVisitorPolicy["policy"],
+  placementPolicy:
+    | (InstalledVisitorPolicy["policy"] & Pick<InstalledVisitorPolicy, "facts">)
+    | undefined = resident?.map?.policy,
   pick?: UtilityPick,
   searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
   /** What a place of many needs of the others: their rooms, or the event of one it answers. */
@@ -203,6 +207,8 @@ export function runKernel(
   if (message?.kind === "arrive" && message.crossing.departure.player !== undefined) {
     if (locked.admitsPlayer === undefined) throw new PlacesUnreadError();
     if (!locked.admitsPlayer) crossing = { ...message.crossing, refuse: "place.no-membership" };
+    else if (conflictingHands(locked, placementPolicy?.holdings))
+      crossing = { ...message.crossing, refuse: "place.already-here" };
   }
   if (place && !place.first && !message && request.command.type === "world.weather.set")
     return WORLD_INPUT_ELSEWHERE;
@@ -222,7 +228,9 @@ export function runKernel(
   if (open !== undefined && (visit || open.commandId !== command.commandId)) {
     throw new WorldContinuationPendingError(command.commandId, open.commandId);
   }
-  if (open === undefined && isContinuationCommand(command)) {
+  // Resident acts share the completed chunk’s command ID for journal numbering.
+  // Only the incoming command resumes the locked continuation.
+  if (resident === undefined && open === undefined && isContinuationCommand(command)) {
     throw new WorldContinuationPendingError(command.commandId, undefined);
   }
   // The rule's receipt identifies the firing independently of when it reaches this partition.
@@ -286,6 +294,8 @@ export function runKernel(
   const { schedules, randomState } = locked.document;
   // The live header carries the plan, but passage checks also need the parts' current rows.
   const parts = world?.current.structure?.flatMap(({ id, build }) => (build ? [id] : [])) ?? [];
+  const residentOffset = resident?.offset;
+  const rooms = firing?.spaces ?? resident?.map?.spaceDefinitions;
   const inputOf = (
     kernelCommand: CommandEnvelope<string, unknown>,
     state: WorldState,
@@ -318,7 +328,7 @@ export function runKernel(
       ...(locked.exploreOutcome && { exploreOutcome: locked.exploreOutcome }),
       ids: createDeterministicIdSource({
         commandId: kernelCommand.commandId,
-        eventIndex: 0,
+        eventIndex: residentOffset ?? 0,
         randomStream: WORLD_COMMAND_ID_STREAM,
       }),
       schedules,
@@ -341,15 +351,15 @@ export function runKernel(
       // Fixed for the command, like scripted cognition; the kernel binds neither into a continuation.
       ...(learned === undefined ? {} : { learnedCognition: learned }),
       ...(locked.witnessedLead === undefined ? {} : { witnessedLead: locked.witnessedLead }),
-      ...(firing?.perceivedEventId && { byCharacter: true }),
+      ...((firing?.perceivedEventId || residentOffset !== undefined) && { byCharacter: true }),
       ...(asMember && { asMember: true }),
       ...(otherRooms && { otherRooms }),
       ...(crossing && { crossing }),
       ...(placementPolicy &&
-        firing?.spaces && {
+        rooms && {
           rooms: characterRooms(
             placementPolicy,
-            firing.spaces,
+            rooms,
             parts.length ? (live?.glance({ referenced: parts }) ?? state) : state,
           ),
         }),
@@ -445,10 +455,11 @@ export function runKernel(
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
   const possessions = locked.holdings?.possessions ?? [];
+  const facts = firing?.facts ?? resident?.map?.facts;
   const map = placementPolicy && {
     ...placementPolicy,
-    ...(firing?.facts && { facts: firing.facts }),
-    spaceDefinitions: firing?.spaces ?? places?.spaces ?? [],
+    ...(facts && { facts }),
+    spaceDefinitions: rooms ?? places?.spaces ?? [],
   };
   const actor = attribution.effectiveActorId;
   const among = map && actor !== undefined && actsAmongPeople(command.type);
@@ -668,7 +679,15 @@ export function runKernel(
   if (settledState && world) world.adopt(settledState);
   const recorded = elapsed?.events ?? result.events;
   const events = recorded.map((event, index) =>
-    draftOf(request, attribution, event, index, recorded, firing, message?.eventId),
+    draftOf(
+      request,
+      attribution,
+      event,
+      (residentOffset ?? 0) + index,
+      recorded,
+      firing,
+      message?.eventId,
+    ),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {
@@ -702,7 +721,7 @@ export function runKernel(
           occupants: (room) =>
             world ? world.occupants(room) : observerCandidates(result.state.entities, { room }),
           commandId: command.commandId,
-          firstEventIndex: events.length,
+          firstEventIndex: (residentOffset ?? 0) + events.length,
           principalId: request.authorization.principalId,
           ...(authorityDecision.inputs.personaId && authorityDecision.inputs.worldMembershipId
             ? {

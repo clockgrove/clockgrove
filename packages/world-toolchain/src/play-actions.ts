@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { sensesOf, type VisitorOffer, visitorsOf } from "../../application/src/index.js";
+import {
+  type DeclaredRule,
+  sensesOf,
+  type VisitorOffer,
+  visitorsOf,
+} from "../../application/src/index.js";
 import {
   type GameCondition,
   type GameDeclaration,
@@ -46,7 +51,12 @@ const fields = {
   "game-invite": ["guest"],
 } satisfies Record<Step["kind"], string[]>;
 
-export type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
+export type ToolStep = {
+  player: number;
+  action: Record<string, unknown>;
+  seated?: number;
+  afterJoin?: number;
+};
 
 export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   let value: unknown;
@@ -65,7 +75,9 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
     if (step.action) {
       if (
         typeof step.action.kind !== "string" ||
-        (step.seated !== undefined && (!positive(step.seated) || step.seated < player))
+        (step.seated !== undefined && (!positive(step.seated) || step.seated < player)) ||
+        (step.afterJoin !== undefined &&
+          (!positive(step.afterJoin) || step.afterJoin < (step.seated ?? player)))
       )
         return;
       acts.push(step);
@@ -282,7 +294,13 @@ export function actionScope(
   game: GameDeclaration,
   players: number,
   objects: string[],
+  declarations: readonly DeclaredRule[],
 ) {
+  // A held threshold only reads transfers. Other triggers may observe any act.
+  const rules = declarations.length > 0;
+  const allActs = declarations.some(
+    ({ trigger }) => trigger.kind !== "threshold" || trigger.quantity !== "thing.held",
+  );
   const conditions = new Set<GameCondition["is"]>();
   function visit(c: GameCondition) {
     if (c.is === "not") visit(c.of);
@@ -309,7 +327,8 @@ export function actionScope(
   const handling =
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure =
-    players > 1 && !!(handling || game.turns || event || game.space || game.abandonAfterMs);
+    players > 1 &&
+    !!(rules || handling || game.turns || event || game.space || game.abandonAfterMs);
   const needed =
     policy.playerNeeds ||
     policy.holdings ||
@@ -335,6 +354,7 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
+    if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
     if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;
     if (kind === "listen" || kind === "touch")
@@ -354,12 +374,12 @@ export function actionScope(
     return kind === "lift" || kind === "let-go" || help === "lift";
   }
   return {
-    needed: !!needed,
+    needed: rules || !!needed,
     departure,
     relevant,
-    use: use || event === "visitor.use",
-    contents: contents || policy.carrying || event === "visitor.mobility",
-    light: light || tested("sensed") || event === "visitor.sense",
+    use: allActs || use || event === "visitor.use",
+    contents: rules || contents || policy.carrying || event === "visitor.mobility",
+    light: allActs || light || tested("sensed") || event === "visitor.sense",
   };
 }
 

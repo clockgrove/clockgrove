@@ -97,6 +97,11 @@ export const events = clockgrove.table(
         table.partitionSequence.desc(),
       )
       .where(sql`${table.eventType} = 'visitor.mobility'`),
+    index("events_player_join_idx")
+      .on(table.tenantId, table.timelineId, table.principalId, table.journalPosition)
+      .where(
+        sql`${table.eventType} = 'VisitorTransition' AND ${table.payload}->>'kind' = 'joined'`,
+      ),
     index("events_presence_idx")
       .on(
         table.tenantId,

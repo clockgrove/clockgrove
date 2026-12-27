@@ -7,6 +7,7 @@ declare module "../family.js" {
     sensing: true;
   }
   interface GuestLook {
+    readonly leader?: unknown;
     readonly light?: unknown;
     readonly burning?: unknown;
     readonly place: {
@@ -108,9 +109,14 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
             ...(Array.isArray(carrying) && { carrying }),
           })),
       },
+      leader: { order: 61, value: (seen) => seen.leader },
       watching: { order: 65, value: (seen) => (seen.watching === true ? true : undefined) },
     },
     actions: [
+      {
+        order: 68,
+        actions: (seen) => [...list(seen.playerActs), ...list(seen.writingActs), { kind: "sound" }],
+      },
       {
         order: 70,
         watching: true,

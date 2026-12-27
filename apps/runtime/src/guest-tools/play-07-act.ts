@@ -2,7 +2,8 @@ import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { definePlayTool, inPlay, refuse } from "./play.js";
 import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs } from "./played-acts.js";
-import { type Fields, kind, OPENS, object, text, ticket } from "./schema.js";
+import { registerPlayerActs } from "./player-acts.js";
+import { kind, OPENS, object, text, ticket } from "./schema.js";
 import { COMMONS } from "./shared-commons.js";
 import { sharedRetry } from "./shared-retry.js";
 
@@ -85,6 +86,8 @@ for (const name of ["hit", "mend"]) {
 }
 
 defineCare();
+registerPlayerActs();
+
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ticket: _ticket, ...fields } = properties;
   return {
@@ -93,20 +96,13 @@ const actSchemas = [...playedActs].map(([name, { description, properties, option
   } as JsonSchemaType;
 });
 
-interface Acting {
-  readonly token: string;
-  readonly words?: string;
-  readonly toolId?: string;
-  readonly targetId?: string;
-  readonly action?: Fields & { readonly kind: string };
-  readonly retry?: string;
-  readonly ticket?: string;
-}
-definePlayTool<Acting>({
+definePlayTool({
   name: "play_act",
   commands: [
     "visitor.care",
     "visitor.sense",
+    "visitor.shove",
+    "visitor.sound",
     "visitor.mobility",
     "visitor.fasten",
     "visitor.unfasten",

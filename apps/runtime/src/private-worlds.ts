@@ -65,7 +65,14 @@ type ChangeAnswer =
   | { status: "confirm"; confirmation: string }
   | { status: "waiting" | "agreed" | "given-up" | "refused" };
 
+interface Leader {
+  id: string;
+  name: string;
+  self: boolean;
+}
+
 export interface PrivateWorldsPort {
+  leader(scope: RuntimeScope, context: TrustedExecutionContext): Promise<Leader | undefined>;
   list(
     town: RuntimeScope,
     context: TrustedExecutionContext,
@@ -95,6 +102,7 @@ export interface PrivateWorldsPort {
     context: TrustedExecutionContext,
     gameId: string,
     text: string,
+    operation?: string,
   ): Promise<boolean>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
   /**
@@ -158,6 +166,17 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
+    leader: (scope, context) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          const { rows } = await client.query("SELECT * FROM clockgrove.world_leader($1,$2,$3)", [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+          ]);
+          return rows[0] as Leader | undefined;
+        }),
+      ),
     list: (town, context) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -187,12 +206,20 @@ export function privateWorldsPort(
       withClient((client) =>
         new PostgreSqlCommandOwner(client).removePlayer(scope, context, personId),
       ),
-    carryover: (scope, context, gameId, text) =>
+    carryover: (scope, context, gameId, text, operation) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
           const { rows } = await client.query(
-            "SELECT clockgrove.leave_game_writing($1,$2,$3,$4,$5,$6) AS written",
-            [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, gameId, text],
+            "SELECT clockgrove.leave_game_writing($1,$2,$3,$4,$5,$6,$7) AS written",
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              scope.spaceId,
+              gameId,
+              text,
+              operation ?? null,
+            ],
           );
           return (rows[0] as { written: boolean }).written;
         }),
@@ -280,7 +307,7 @@ function newInvitation(): string {
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   list: [],
-  carryover: ["gameId", "text"],
+  carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
@@ -341,17 +368,34 @@ export async function privateWorldAnswer(
     entry: entered.entry,
   });
   if (action === "list") return answer(200, { worlds: await port.list(scope, context) });
+  const leaderRefusal = async (error: string, fallback: string) => {
+    const leader = await port.leader(scope, context);
+    return refuse(
+      403,
+      error,
+      leader && !leader.self
+        ? `Only ${leader.name} (${leader.id}) can invite or remove players.`
+        : fallback,
+    );
+  };
   if (action === "remove") {
     return (await port.remove(scope, context, words(fields.personId, "personId")))
       ? answer(200, { removed: true })
-      : refuse(403, "removal-refused", "You cannot remove that player.");
+      : leaderRefusal("removal-refused", "You cannot remove that player.");
   }
   if (action === "carryover") {
+    const { operation } = fields;
+    if (
+      operation !== undefined &&
+      (typeof operation !== "string" || !/^[a-f0-9]{64}$/u.test(operation))
+    )
+      throw new ContractDecodeError("operation", "expected a SHA-256 digest");
     const written = await port.carryover(
       scope,
       context,
       words(fields.gameId, "gameId"),
       fields.text as string,
+      operation,
     );
     return written
       ? answer(200, { ok: true })
@@ -394,7 +438,8 @@ export async function privateWorldAnswer(
       }
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
-      await port.invite(context, entered.worldId, "play", invitation);
+      if ((await port.invite(context, entered.worldId, "play", invitation)) !== "invited")
+        return answer(200, inside(entered));
       return answer(200, { ...inside(entered), invitation });
     } catch (error) {
       if (error instanceof ProvisioningCaseConflictError)
@@ -441,8 +486,7 @@ export async function privateWorldAnswer(
     const kind = choice(fields.kind ?? "play", ["play", "watch"] as const, "kind");
     const invitation = newInvitation();
     const invited = await port.invite(context, scope.worldId, kind, invitation);
-    if (invited === "refused")
-      return refuse(403, "not-yours", "Only the person who started this world may invite others.");
+    if (invited === "refused") return leaderRefusal("not-yours", "You cannot invite others here.");
     if (invited === "one")
       return refuse(409, "one-person", "This world was started for one person alone.");
     return answer(200, { kind, invitation });

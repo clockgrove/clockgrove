@@ -1,7 +1,6 @@
 import {
   chosenName,
   definePlayTool,
-  type Entering,
   inPlay,
   playerName,
   programProperties,
@@ -13,9 +12,7 @@ import { playerWorlds } from "./private-world.js";
 import { text } from "./schema.js";
 import { join } from "./shared-join.js";
 
-definePlayTool<
-  Entering & { invitation?: string; worldId?: string; worldName?: string; allowSkip?: boolean }
->({
+definePlayTool({
   name: "play_join",
   commands: ["visitor.join"],
   description:
@@ -33,7 +30,7 @@ definePlayTool<
   run: async (shared, { guest, token, worldName, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)
       throw refuse("Pass an invitation or a worldId, not both.");
-    const resumed = await tokenOf({ guest, token } as Entering, context);
+    const resumed = await tokenOf(token, guest, context);
     if (worldName !== undefined) {
       if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
         throw refuse("Use worldName with the same guest or token and no other destination.");

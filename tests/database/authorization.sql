@@ -282,6 +282,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'guest_limits', 'none'),
   ('clockgrove_birth', 'kept_worlds', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
+  ('clockgrove_birth', 'expired_media', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none');
 
 -- Completeness: every RLS-enabled table of the suite's schemas must be in the exercised set above.
@@ -1418,9 +1419,9 @@ BEGIN
   FOR seen IN SELECT asked, jsonb_strip_nulls(answer) - 'routing_epoch' - 'revision' AS answer
                 FROM act_answers WHERE asked NOT IN ('own', 'other bytes') AND asked NOT LIKE 'pack %' LOOP
     IF seen.answer IS DISTINCT FROM (CASE seen.asked
-         WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active"}'::jsonb
+         WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active","invited_players":false}'::jsonb
          WHEN 'another''s identity' THEN own - 'standing'
-         WHEN 'a judged act' THEN undecided || jsonb_build_object('admission',
+         WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'admission',
            jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a'))
          WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
          ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN
