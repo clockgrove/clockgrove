@@ -118,6 +118,7 @@ const vitals = z.strictObject({
   healthRemainder: remainder,
   integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
   illness: id.optional(),
+  exposureMs: z.int().positive().optional(),
 });
 
 const playerNeedsSchema = vitals

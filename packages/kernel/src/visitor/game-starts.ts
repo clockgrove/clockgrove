@@ -14,6 +14,7 @@ import {
   samePerson,
   type WorldState,
 } from "@clockgrove/domain";
+import { clearExposure } from "./bodies.js";
 import { exposed } from "./light.js";
 
 export function availableStarts(game: GameDeclaration, open?: OpenGame) {
@@ -119,7 +120,9 @@ export function placePlayer(
         moving.add(item.objectId);
     const turn =
       1 + visitors.reduce((n, v) => (v.personaId === by.personaId ? Math.max(n, v.turn) : n), 0);
-    placed = visitors.map((v) => (v === body ? { ...v, spaceId, turn } : v));
+    placed = visitors.map((v) =>
+      v === body ? { ...v, spaceId, turn, ...(v.needs && { needs: clearExposure(v.needs) }) } : v,
+    );
   }
   const entities = moving.size
     ? relocated(state, moving, { spaceId, frameId: placement.frameId as SpatialFrameId })

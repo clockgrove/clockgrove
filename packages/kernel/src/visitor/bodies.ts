@@ -4,6 +4,7 @@ import {
   DomainValidationError,
   findEntity,
   type Holder,
+  type PlayerNeeds,
   sha256Hex,
   type VisitorBody,
   type VisitorIdentity,
@@ -164,7 +165,7 @@ export function heldAtBody(state: WorldState, body: VisitorBody, id: string) {
 }
 
 // Inventory travels with a persona, but only the body still with a garment can wear it.
-function withPlacedBody(state: WorldState, body: VisitorBody) {
+export function withPlacedBody(state: WorldState, body: VisitorBody) {
   function dressed(other: VisitorBody) {
     if (other.personaId !== body.personaId || !other.needs?.worn.length) return other;
     const worn = other.needs.worn.filter((id) => heldAtBody(state, other, id));
@@ -173,6 +174,12 @@ function withPlacedBody(state: WorldState, body: VisitorBody) {
       : { ...other, needs: { ...other.needs, worn } };
   }
   return withBody({ ...state, visitors: state.visitors?.map(dressed) ?? [] }, dressed(body));
+}
+
+export function clearExposure(needs: PlayerNeeds): PlayerNeeds {
+  if (needs.exposureMs === undefined) return needs;
+  const { exposureMs, ...rest } = needs;
+  return rest;
 }
 
 function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
@@ -245,9 +252,11 @@ export function placeBody(
     ...(playerName && { playerName }),
     ...(needs && {
       needs: stays
-        ? needs
+        ? body?.spaceId === placeAfter(transition)
+          ? needs
+          : clearExposure(needs)
         : {
-            ...needs,
+            ...clearExposure(needs),
             integratedAt: state.simulationTime,
             worn: [],
           },
@@ -326,7 +335,7 @@ export function stepOutBody(
     { ...released, entities },
     {
       ...rest,
-      ...(rest.needs && { needs: { ...rest.needs, worn: [] } }),
+      ...(rest.needs && { needs: { ...clearExposure(rest.needs), worn: [] } }),
       spaceId: null,
       steppedOut: { ...steppedOut, returnTo: body.spaceId },
     },
