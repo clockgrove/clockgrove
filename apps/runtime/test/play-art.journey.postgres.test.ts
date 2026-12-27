@@ -63,9 +63,17 @@ it("paints the visitor's look and only their recent perceptions through the budg
         true,
       );
       expect(last.caching).toContain("no-store");
+      const cy = await tool("play_join", { name: "Cy" });
       const bo = await tool("play_join", { name: "Bo" });
       for (const text of captions)
         await tool("play_act", { token: bo.token, action: { kind: "say", text } });
+      // Cy consumed the same six lines. Only Cy gets the subsequent whisper.
+      await tool("play_look", { token: cy.token });
+      const whispered = await tool("play_act", {
+        token: bo.token,
+        action: { kind: "whisper", personId: cy.personaId, text: "Under the stairs." },
+      });
+      expect(whispered.outcome.status).toBe("committed");
       const strip = { ...painting, turnMedia: "strip" };
       await tool("play_look", strip);
       expect(content()[0].text).toEqual(
@@ -85,12 +93,18 @@ it("paints the visitor's look and only their recent perceptions through the budg
         visitor: ada.personaId,
         moments: captions,
       };
-      const direct = async (who: string) =>
-        (await (await post("/v1/runtime/visitors/turn", request, who)).json()) as Body;
+      const direct = async (who: string) => {
+        const response = await post("/v1/runtime/visitors/turn", request, who);
+        expect(response.headers.get("cache-control")).toContain("no-store");
+        return (await response.json()) as Body;
+      };
       const made = art.calls.length;
       expect((await direct(token)).content[1]).toEqual(delivered);
       expect(art.calls.length).toBe(made);
-      const other = await direct(bo.token);
+      // Even with the same history and Ada's id in the request, Cy needs a fresh painting.
+      // No recorded reading remains, so that painting cannot pass the check.
+      const other = await direct(cy.token);
+      expect(art.calls.length).toBeGreaterThan(made);
       expect(other.content).toEqual([
         { type: "text", text: expect.stringContaining("Comic strip unavailable.") },
       ]);
