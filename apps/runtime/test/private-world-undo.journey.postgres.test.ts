@@ -10,9 +10,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createPartitionSnapshot, SnapshotConflictError } from "@clockgrove/application";
+import { SnapshotConflictError } from "@clockgrove/application";
 import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlArtifactStore, PostgreSqlSnapshotStore } from "@clockgrove/persistence";
+import { PostgreSqlSnapshotStore } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
@@ -264,10 +264,10 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
           privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
         };
-        const old = await withClient(fixture.environment, (client) =>
-          new PostgreSqlSnapshotStore(client).readCommitted(system, scope),
-        );
-        if (!old) throw new Error("missing partition");
+        const old = await withClient(fixture.environment, async client =>
+          (await new PostgreSqlSnapshotStore(client).list(system, scope)).at(-1));
+        expect(old?.coveredPartitionSequence).toBe(BigInt(head));
+        if (!old) throw new Error("missing snapshot");
 
         expect(await undo(mine)).toMatchObject({
           status: "committed",
@@ -299,15 +299,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             if (of === mine) {
               await withClient(fixture.environment, async (client) => {
                 try {
-                  await createPartitionSnapshot(
-                    system,
-                    scope,
-                    {
-                      snapshots: new PostgreSqlSnapshotStore(client),
-                      artifacts: new PostgreSqlArtifactStore(client),
-                    },
-                    old,
-                  );
+                  await new PostgreSqlSnapshotStore(client).record(system, old);
                 } catch (error) {
                   if (!(error instanceof SnapshotConflictError)) throw error;
                 }
