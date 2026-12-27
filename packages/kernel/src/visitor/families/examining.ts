@@ -1,14 +1,11 @@
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { ObjectId } from "@clockgrove/contracts";
 import {
   amountInWords,
   amountKind,
   countInWords,
-  isCharacter,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
-import { resolveVisitorSpeechAudience } from "../../perception/resolver.js";
 import { COUNTED_BY, sensesReaching } from "../body-senses.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
@@ -178,26 +175,6 @@ export function examineThing(
     ...(more.length ? more.map(({ words }) => words) : ["You notice nothing more about it."]),
   ].join(" ");
   return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
-}
-
-/** The characters who see a visitor look closely at something: by sight, as they see a gesture. */
-export function examiningWitnesses(
-  state: WorldState,
-  spaceId: SpaceId,
-  personaId: WorldPersonaId,
-  dark: boolean,
-  perceivers: WorldPerceptionPolicy | undefined,
-): readonly string[] {
-  if (dark) return [];
-  // Every living character there, those with needs alone included.
-  const here = state.entities
-    .filter((entity) => entity.spaceId === spaceId && isCharacter(entity))
-    .map(({ objectId }): string => objectId)
-    .sort();
-  if (!perceivers) return here;
-  const declared = new Set(perceivers.actors);
-  const seen = resolveVisitorSpeechAudience(state, spaceId, personaId, "sight", perceivers.policy);
-  return here.filter((id) => declared.has(id) && seen.has(id));
 }
 
 declare module "../family.js" {
