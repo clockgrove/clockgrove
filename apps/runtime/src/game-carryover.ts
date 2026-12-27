@@ -34,3 +34,19 @@ export async function withGameWritings<Map extends VisitorMap>(
     ),
   };
 }
+
+export async function writingOffers(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+) {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT id FROM clockgrove.game_writing_offers($1,$2,$3,$4) AS id", [
+      scope.tenantId,
+      scope.worldId,
+      scope.timelineId,
+      scope.spaceId,
+    ]),
+  );
+  return rows.map((row) => ({ kind: "game-writing", gameId: (row as { id: string }).id }));
+}

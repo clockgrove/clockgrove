@@ -29,6 +29,9 @@ export function standingResponse(
       return trigger.exit
         ? { type: "visitor.move", payload: { schemaVersion: 1, exit: trigger.exit } }
         : undefined;
+    case "work":
+      // The locked application checks the job and its recorded deadline.
+      return undefined;
     case "task":
       return trigger.elapsed
         ? {

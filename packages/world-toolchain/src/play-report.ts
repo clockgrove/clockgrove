@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { Step } from "./play-actions.js";
 
 interface Edge {
@@ -49,7 +50,27 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         reached.add(visit.ending);
       }
     }
+    // A plain act can win by defaulting to fair. Show the first winning claim for
+    // that same act when possible, without changing search depth or route order.
+    function winningEdge(first: Edge) {
+      if ("result" in first.step) return first;
+      return (
+        edges.find(({ from, to, step }) => {
+          if (
+            from !== first.from ||
+            !visits[to]!.won ||
+            visits[to]!.ending !== visits[first.to]!.ending ||
+            !("result" in step)
+          )
+            return false;
+          const { result, ...plain } = step;
+          return isDeepStrictEqual(plain, first.step);
+        }) ?? first
+      );
+    }
     const first = wins.values().next().value;
+    const win =
+      first === undefined || first === 0 ? undefined : winningEdge(visits[first]!.incoming[0]!);
     // Set iteration includes newly discovered predecessors, even around cycles.
     function backwards(destinations: Set<number>) {
       for (const at of destinations)
@@ -85,7 +106,8 @@ export function playReport(points: string[], goals: string[], initialAwards: str
           closed.push({ edge: index, kind, goal });
         }
       }
-      const target = targets.length ? edges[targets[0]!] : undefined;
+      const earliest = targets.length ? edges[targets[0]!] : undefined;
+      const target = earliest && kind === "win" ? winningEdge(earliest) : earliest;
       return {
         kind,
         goal,
@@ -134,8 +156,8 @@ export function playReport(points: string[], goals: string[], initialAwards: str
     return {
       reached: [...reached],
       deaths,
-      walkthrough: first === undefined ? null : route(first),
-      elapsedMs: first === undefined ? null : visits[first]!.elapsedMs,
+      walkthrough: win ? [...route(win.from), win.step] : first === 0 ? [] : null,
+      elapsedMs: first === undefined ? null : visits[win?.to ?? first]!.elapsedMs,
       loss: lost < 0 ? null : route(lost),
       lostEnding: lost < 0 ? null : (visits[lost]!.ending ?? null),
       routes: { complete, goals: destinations, edges, blocked, ...(complete && { closed }) },

@@ -250,7 +250,7 @@ export function memorySearchText(
     | [kind: "episode", payload: EpisodeRecordedPayload]
 ): string {
   if (kind === "episode")
-    return `episode ${payload.sourceEventType} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
+    return `episode ${payload.sourceEventType}${payload.sourceEventType === "visitor.sense" ? " light" : ""} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
   return `belief ${beliefWords(payload)} (${payload.status}, confidence ${payload.confidence})`;
 }
 

@@ -16,10 +16,12 @@ import {
   goneTo,
   type Holder,
   isCharacter,
+  leaveTracks,
   type OwnershipPass,
   ownerOf,
   passedAlong,
   reduceWorldEvent,
+  type Track,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -30,6 +32,7 @@ import {
   DEFAULT_RELATIONSHIP_POLICY,
   decideVisitorMobility,
   deedChoices,
+  feltOnLift,
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
@@ -55,6 +58,7 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import {
   applyDamage,
   beforeDamage,
@@ -65,6 +69,7 @@ import {
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
+import { heldSkillTarget } from "./skill.js";
 
 export interface VisitorHoldings {
   readonly possessions: readonly Possession[];
@@ -108,6 +113,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly tracks?: readonly Track[];
   readonly recallWitnesses?: readonly string[];
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
@@ -179,6 +185,13 @@ export function giftDiscovery(
   };
 }
 
+export function damageContact(act: VisitorAct) {
+  const wellbeing = act.behavior.policy.wellbeing;
+  return act.policy.playerNeeds?.harmSteps && wellbeing
+    ? { contact: { actor: act, criticalHealth: wellbeing.criticalHealth } }
+    : {};
+}
+
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
 export function movePossessions(
   act: VisitorAct,
@@ -212,6 +225,7 @@ export function movePossessions(
       visitorInventory(holdings.possessions, personaId),
     ).band !== "easy";
   const visitor = {
+    ...damageContact(act),
     spaceId,
     personaId,
     senses,
@@ -257,7 +271,9 @@ export function movePossessions(
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),
       ...(effects &&
-        (effects.changes.length || settled?.state.structure !== state.structure) && {
+        (effects.harm ||
+          effects.changes.length ||
+          settled?.state.structure !== state.structure) && {
           damage: recordedDamage(effects),
         }),
       ...(passes.length > 0 && { passes }),
@@ -470,8 +486,26 @@ export function moveThing(
   action: LocalAction,
   hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
 ): WorldCommandAppend {
+  const target =
+    action.kind === "pickup" || action.kind === "drop"
+      ? heldSkillTarget(act, { kind: action.kind, objectId: action.objectId })
+      : action.kind === "placeInContainer"
+        ? heldSkillTarget(act, {
+            kind: "put",
+            objectId: action.objectId,
+            containerId: action.containerId,
+          })
+        : undefined;
+  if (target) return target;
   const moved = movePossessions(act, held, action);
-  if (!moved.ok) return refusedMovement(moved);
+  const lifted = () =>
+    action.kind === "pickup"
+      ? feltOnLift(act.policy, act.current, act, action.objectId)
+      : undefined;
+  if (!moved.ok) {
+    const felt = moved.code === "anchored" || moved.code === "too-much" ? lifted() : undefined;
+    return refusedMovement(felt ? { ...moved, reason: `${moved.reason} ${felt.text}` } : moved);
+  }
   if (
     action.kind === "pickup" ||
     action.kind === "removeFromContainer" ||
@@ -483,6 +517,8 @@ export function moveThing(
     const denial = guardedPickup(act, action.objectId);
     if (denial) return { ...denial, mobility: moved.evidence };
   }
+  const warning = confirmFalls(act, moved.notices);
+  if (warning) return warning;
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.
   const placed =
@@ -518,10 +554,12 @@ export function moveThing(
       ...(placed && hold),
     },
   };
+  const examined = lifted();
   const append = act.append(VISITOR_TRANSITION, null, {
     movement,
     ...(gone?.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
     ...(moved.notices && { notices: moved.notices }),
+    ...(examined && { receipt: { examined } }),
     ...(fell && { receipt: { fallen: true } }),
     ...(placed && hold.barTarget && { receipt: { fastening: "barred" } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
@@ -562,7 +600,10 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
   const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
-  const movedThings = bracesAfter(state, { ...state, entities, simulationTime });
+  const movedThings = leaveTracks(
+    bracesAfter(state, { ...state, entities, simulationTime }),
+    event.tracks,
+  );
   const movedState =
     !event.fitPart || action.kind === "crossSpace"
       ? movedThings
@@ -587,6 +628,7 @@ export function afterSupportChange(
     act.current,
     {
       ...act,
+      ...damageContact(act),
       roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
       presentPersonas: act.locked.holdings?.presentPersonas ?? [],
     },

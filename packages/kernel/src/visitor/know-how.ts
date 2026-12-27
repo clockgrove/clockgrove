@@ -46,9 +46,11 @@ const nameOf = ({ knowHow }: PeopleMap, id: string) =>
 /** What someone knows, by name, in the pack's order. */
 export function knownTo(policy: PeopleMap, state: People, person: Holder) {
   const known = knowledge(policy, state, person);
-  return (policy.knowHow ?? []).flatMap(({ id, name }) =>
-    known.includes(id) ? [{ id, name }] : [],
-  );
+  const lessons = personIn(state, person)?.lessons;
+  return (policy.knowHow ?? []).flatMap(({ id, name }) => {
+    const source = lessons?.find((one) => one.id === id)?.source;
+    return known.includes(id) ? [{ id, name, ...(source && { source }) }] : [];
+  });
 }
 
 /** Why someone may not use a thing so: the pack says it takes know-how, and they lack it. */
@@ -70,6 +72,14 @@ export function knowHowDenial(
 
 type Learned = Extract<PersonEventData, { type: "person.learned" }>;
 
+type Skill = NonNullable<PeopleMap["knowHow"]>[number];
+
+function tracks(skill: Skill) {
+  return (
+    skill.teaching !== undefined || (skill.workedOutBy !== undefined && "act" in skill.workedOutBy)
+  );
+}
+
 /** What a use someone just did taught them, when it is what works something out. */
 export function workedOut(
   policy: PeopleMap,
@@ -82,12 +92,44 @@ export function workedOut(
   return (policy.knowHow ?? [])
     .filter(
       ({ id, workedOutBy }) =>
-        workedOutBy?.use === use && workedOutBy.targetId === targetId && !known.includes(id),
+        workedOutBy &&
+        "use" in workedOutBy &&
+        workedOutBy.use === use &&
+        workedOutBy.targetId === targetId &&
+        !known.includes(id),
     )
-    .map(({ id }) => ({
-      type: "person.learned",
-      payload: { person, knowHow: id, by: { kind: "worked-out" } },
-    }));
+    .map((skill) => discovery(person, skill));
+}
+
+function discovery(person: Holder, skill: Skill): Learned {
+  return {
+    type: "person.learned",
+    payload: {
+      person,
+      knowHow: skill.id,
+      by: { kind: "worked-out" },
+      ...(tracks(skill) && { source: "worked-out" }),
+    },
+  };
+}
+
+/** The accepted act after any direct lesson, so reading wins over practice. */
+export function practised(
+  policy: PeopleMap,
+  state: People,
+  person: Holder,
+  kinds: readonly string[],
+): readonly Learned[] {
+  const known = knowledge(policy, state, person);
+  return (policy.knowHow ?? [])
+    .filter(
+      ({ id, workedOutBy }) =>
+        workedOutBy &&
+        "act" in workedOutBy &&
+        kinds.includes(workedOutBy.act) &&
+        !known.includes(id),
+    )
+    .map((skill) => discovery(person, skill));
 }
 
 /**
@@ -98,7 +140,11 @@ export function decideTeaching(
   policy: PeopleMap,
   state: People,
   /** Who teaches, and the room they do it in: of two visitors with one persona, the one who acts. */
-  { person: teacher, spaceId }: { readonly person: Holder; readonly spaceId: string },
+  {
+    person: teacher,
+    spaceId,
+    canShow,
+  }: { readonly person: Holder; readonly spaceId: string; readonly canShow?: () => boolean },
   knowHow: string,
   learner: Holder,
   /** What the teacher calls the learner, as a sentence begins with it. */
@@ -109,15 +155,20 @@ export function decideTeaching(
   if (from === undefined || to === undefined || !standsIn(state, learner, spaceId))
     return refuse("not-present", `${who} is not here.`);
   if (sameHolder(teacher, learner)) return refuse("same-person", "Choose someone else to teach.");
-  if (
-    !policy.knowHow?.some(({ id }) => id === knowHow) ||
-    !knowledge(policy, state, teacher).includes(knowHow)
-  )
+  const skill = policy.knowHow?.find(({ id }) => id === knowHow);
+  if (!skill || !knowledge(policy, state, teacher).includes(knowHow))
     return refuse("not-known", "You do not know how to do that.");
   if (to.knowHow?.includes(knowHow)) return refuse("already-known", "They already know that.");
+  if (skill.teaching === "shown" && !canShow?.())
+    return refuse("too-dark", "It is too dark to show how.");
   const event: Learned = {
     type: "person.learned",
-    payload: { person: learner, knowHow, by: { kind: "taught", teacher } },
+    payload: {
+      person: learner,
+      knowHow,
+      by: { kind: "taught", teacher },
+      ...(tracks(skill) && { source: skill.teaching ?? "told" }),
+    },
   };
   return { ok: true, name: nameOf(policy, knowHow), events: [event] } as const;
 }
@@ -138,9 +189,14 @@ export function decideReading(
     ok: true,
     learned: learned.map(({ id, name }) => ({ id, name })),
     events: learned.map(
-      ({ id }): Learned => ({
+      (skill): Learned => ({
         type: "person.learned",
-        payload: { person, knowHow: id, by: { kind: "read", objectId } },
+        payload: {
+          person,
+          knowHow: skill.id,
+          by: { kind: "read", objectId },
+          ...(tracks(skill) && { source: "read" }),
+        },
       }),
     ),
   } as const;
@@ -184,6 +240,26 @@ export function workDone(
     {
       type: "person.worked",
       payload: { person, until: (from + BigInt(tiredness.restMs)) as SimTimeMs },
+    },
+  ];
+}
+
+/** Shorten outstanding work without rounding away partial rest or banking credit. */
+export function rested(
+  { tiredness }: PeopleMap,
+  state: People & Pick<WorldState, "simulationTime">,
+  person: Holder,
+  relief: "warm" | "food",
+): readonly Extract<PersonEventData, { type: "person.worked" }>[] {
+  const now = state.simulationTime;
+  const before = personIn(state, person)?.tiredUntil;
+  if (!tiredness || !before || before <= now || (relief === "food" && !tiredness.easeOnEat))
+    return [];
+  const reduced = relief === "warm" ? now : before - BigInt(tiredness.restMs);
+  return [
+    {
+      type: "person.worked",
+      payload: { person, until: (reduced > now ? reduced : now) as SimTimeMs, relief },
     },
   ];
 }

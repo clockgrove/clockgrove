@@ -126,6 +126,7 @@ export const peopleSection: WorldSection<"people"> = {
     "lift.set-down": declare(1, null, ["payload", "objectId"], null),
     "lift.asked": declare(1, ["payload", "by", "objectId"], ["payload", "objectId"], null),
     "lift.answered": declare(1, ["payload", "person", "objectId"], ["payload", "objectId"], null),
+    "way.released": declare(1, ["payload", "objectId"], null, null),
     "person.learned": declare(1, null, ["payload", "person", "objectId"], null),
     "person.worked": declare(1, ["payload", "person", "objectId"], null, null),
   },

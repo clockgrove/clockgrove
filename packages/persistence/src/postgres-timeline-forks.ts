@@ -155,13 +155,32 @@ export class PostgreSqlTimelineForks {
     if ("manifest" in prepared) return prepared;
     let barrier: Barrier;
     try {
-      barrier = await this.barrier(fork, prepared.bound, options.failAt);
+      if (fork.request.journalPosition !== undefined) {
+        const point = await this.historicalBarrier(fork, fork.request.journalPosition);
+        if (!point) return this.refuse(fork, "fork_point_unavailable");
+        barrier = point;
+      } else {
+        barrier = await this.barrier(fork, prepared.bound, options.failAt);
+      }
     } catch (error) {
       if (error instanceof BarrierTimeout || TIMEOUT_CODES.includes(codeOf(error)))
         return this.refuse(fork, "fork_barrier_timeout");
       throw error;
     }
     const manifest = buildForkManifest(await this.manifestInput(fork, barrier));
+    if (
+      fork.request.journalPosition !== undefined &&
+      manifest.partitionHeads.some(
+        (head) =>
+          !manifest.baseSnapshots.some(
+            (snapshot) =>
+              snapshot.partitionId === head.partitionId &&
+              snapshot.coveredPartitionSequence === head.headSequence,
+          ),
+      )
+    ) {
+      return this.refuse(fork, "fork_point_unavailable");
+    }
     if (options.failAt === "snapshot") throw new Error("fork failed after its base snapshots");
     try {
       return await this.transaction(fork, () =>
@@ -514,38 +533,84 @@ export class PostgreSqlTimelineForks {
           [...WORLD_KERNEL_EVENT_TYPES, ...VISITOR_REPLAYED_TYPES],
         ])
       ).rows[0] as { barrier: { cut: Cut; partitions: readonly PartitionRead[] } };
-      const { cut, partitions: reads } = barrier;
       if (failAt === "barrier") throw new Error("fork failed at its barrier");
-      const partitions = [];
-      for (const [index, head] of cut.heads.entries()) {
-        const scope = {
-          tenantId,
-          worldId,
-          timelineId,
-          partitionId: decodeOpaqueId(head.partitionId, "PartitionId"),
-        };
-        const read = reads[index];
-        const rows = await readCommittedPartitionRows(timed, scope);
-        if (read === undefined || rows.length === 0)
-          throw new TypeError("a live partition has no state");
-        if (read.policy.length !== 1) throw new JournalRouteNotFoundError(scope.partitionId);
-        const cognition = read.cognition[0];
-        partitions.push({
-          head,
-          scope,
-          read: committedPartitionOf(
-            rows,
-            cognition === undefined ? undefined : decodePartitionCognitionRow(cognition),
-            read.schedules.map(decodePendingScheduleRow),
-          ),
-          policy: clockPolicyOf(read.policy[0] as Row),
-        });
-      }
-      return { cut, partitions };
+      return this.decodeBarrier(fork, barrier, (scope) => readCommittedPartitionRows(timed, scope));
     });
     const pauseMs = Math.ceil(performance.now() - started);
     if (pauseMs > bound) throw new BarrierTimeout();
     return { ...read, pauseMs };
+  }
+
+  private async historicalBarrier(fork: Fork, position: string): Promise<Barrier | undefined> {
+    const barrier = await this.transaction(fork, async () => {
+      const { rows } = await this.client.query(
+        // Recheck document versions under the caller's current visibility, including erasure.
+        `WITH inspected AS MATERIALIZED (SELECT clockgrove.inspect_fork_point($1,$2,$3,$4,$5,$6) AS point)
+         SELECT jsonb_set(point, '{cut,documentHeads}', (
+           SELECT coalesce(jsonb_agg(head), '[]') FROM jsonb_array_elements(point #> '{cut,documentHeads}') head
+           JOIN clockgrove.actor_document_versions v
+             ON (v.tenant_id,v.document_id,v.version)=($1,head->>'documentId',(head->>'version')::integer)
+         )) AS point FROM inspected`,
+        [...ownerScope(fork), position],
+      );
+      return (
+        rows[0] as {
+          point: {
+            cut: Cut;
+            partitions: readonly PartitionRead[];
+            states: Record<string, unknown>;
+          } | null;
+        }
+      ).point;
+    });
+    if (!barrier?.states || barrier.cut.ruleBaseline.incomplete.length) return;
+    const decoded = await this.decodeBarrier(fork, barrier, async (scope) => [
+      barrier.states[scope.partitionId],
+    ]);
+    if (
+      decoded.partitions.some(
+        ({ read, head }) =>
+          read.continuationOpen || read.coveredPartitionSequence !== BigInt(head.headSequence),
+      )
+    )
+      return;
+    return { ...decoded, pauseMs: 0 };
+  }
+
+  private async decodeBarrier(
+    fork: Fork,
+    barrier: { cut: Cut; partitions: readonly PartitionRead[] },
+    stateRows: (scope: WorldPartitionScope) => Promise<readonly unknown[]>,
+  ) {
+    const { tenantId, worldId, parentTimelineId: timelineId } = fork.request;
+    const { cut, partitions: reads } = barrier;
+
+    const partitions = [];
+    for (const [index, head] of cut.heads.entries()) {
+      const scope = {
+        tenantId,
+        worldId,
+        timelineId,
+        partitionId: decodeOpaqueId(head.partitionId, "PartitionId"),
+      };
+      const read = reads[index];
+      const rows = await stateRows(scope);
+      if (read === undefined || rows.length === 0)
+        throw new TypeError("a live partition has no state");
+      if (read.policy.length !== 1) throw new JournalRouteNotFoundError(scope.partitionId);
+      const cognition = read.cognition[0];
+      partitions.push({
+        head,
+        scope,
+        read: committedPartitionOf(
+          rows,
+          cognition === undefined ? undefined : decodePartitionCognitionRow(cognition),
+          read.schedules.map(decodePendingScheduleRow),
+        ),
+        policy: clockPolicyOf(read.policy[0] as Row),
+      });
+    }
+    return { cut, partitions };
   }
 
   private async manifestInput(
@@ -867,8 +932,28 @@ export class PostgreSqlTimelineForks {
 
   /** Under the forking principal's own ceiling, which holds private_cognition (see `authorize`). */
   private transaction<T>(fork: Fork, operation: () => Promise<T>): Promise<T> {
-    return withClientTransaction(this.client, { authorization: fork.own }, operation);
+    return withClientTransaction(this.client, { authorization: fork.own }, async () => {
+      if (fork.request.journalPosition !== undefined) {
+        const { rows } = await this.client.query(
+          "SELECT 1 WHERE clockgrove.fork_point_owner($1,$2,$3,$4,$5)",
+          ownerScope(fork),
+        );
+        if (!rows.length)
+          throw new AuthorizationRefusedError("historical fork requires a current owner");
+      }
+      return operation();
+    });
   }
+}
+
+function ownerScope({ request, context }: Fork) {
+  return [
+    request.tenantId,
+    request.worldId,
+    request.parentTimelineId,
+    context.spaceId,
+    context.worldMembershipId,
+  ];
 }
 
 function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork {
@@ -884,6 +969,16 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
     throw new AuthorizationRefusedError(
       `forking needs a world membership with ${FORK_AUTHOR_GRANT} and a private_cognition ceiling on the live timeline`,
     );
+  }
+  if (
+    request.journalPosition !== undefined &&
+    (!context.spaceId ||
+      !context.roles.some((role) => role === "owner") ||
+      context.roles.some((role) => role === "actor") ||
+      !context.grants.some((grant) => grant === "runtime:world-inspect") ||
+      !context.privacyCeiling.allowedCategories.includes("public_scene"))
+  ) {
+    throw new AuthorizationRefusedError("historical fork requires owner inspection authority");
   }
   const commandId = forkCommandId(request.forkRequestId);
   const own: RuntimeAuthorizationContext = {

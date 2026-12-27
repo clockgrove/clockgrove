@@ -1,6 +1,7 @@
 import { commonsClaimsOf } from "@clockgrove/domain";
-import { commonsVisitorMap, isSightless, UNSEEN, visitorDark } from "@clockgrove/kernel";
+import { commonsVisitorMap } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
+import { livingLook } from "../../visitor-look.js";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -67,19 +68,8 @@ export const commonsLookFamily: LookFamily<"commons"> = {
     },
     {
       order: 50,
-      show({ view, state, sight: { policy, observer } }) {
-        // Made objects are local things: the dark hides them as it hides the room's entities.
-        const made =
-          policy.commons && !visitorDark(policy, view.spaceId, state, observer.senses)
-            ? (state.commons?.objects ?? [])
-                .filter(({ spaceId }) => spaceId === view.spaceId)
-                .map(({ objectId, name, description }) => ({
-                  id: objectId,
-                  name,
-                  description: isSightless(policy) ? UNSEEN : description,
-                }))
-                .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-            : [];
+      show(look) {
+        const { made } = livingLook(look);
         return made.length > 0 ? { made } : {};
       },
     },

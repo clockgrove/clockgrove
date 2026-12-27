@@ -16,10 +16,12 @@ export interface GameHint extends Readonly<Record<GameHintLevel, string>> {
 
 declare module "../games.js" {
   interface GameDeclaration {
+    readonly hintCostSays?: Partial<Readonly<Record<GameHintLevel, string>>>;
     readonly hintCosts?: Partial<Readonly<Record<GameHintLevel, number>>>;
     readonly allowNegativeHintScore?: boolean;
     /** In the order they help. */
     readonly hints?: readonly GameHint[];
+    readonly walkthroughHints?: { readonly unwinnable?: string; readonly maxAttempts: number };
     readonly hintFallback?: string;
     readonly noHints?: string;
   }
@@ -35,17 +37,24 @@ export function currentHint(game: GameDeclaration, player: GamePlayer, level: Ga
     game.hints?.findIndex(({ point }) => point === undefined || !player.awarded.includes(point)) ??
     -1;
   const hint = game.hints?.[index];
-  if (!hint) return;
-  const points = `hint ${index + 1} ${level}`;
+  if (!hint && !game.walkthroughHints) return;
+  const points = `hint ${game.walkthroughHints ? "walkthrough" : index + 1} ${level}`;
   const price = game.hintCosts?.[level] ?? 0;
   const cost = player.paidHints?.includes(points)
     ? 0
     : game.allowNegativeHintScore
       ? price
       : Math.min(price, Math.max(0, player.score));
-  return { text: hint[level], points, cost, quote: `${points} for ${cost}` };
+  return {
+    text: hint?.[level] ?? game.hintFallback ?? "Take another look around.",
+    points,
+    cost,
+    quote: `${points} for ${cost}`,
+  };
 }
 
+// Cap work on a synchronous hint read below the CLI's 1000-position search, counting refusals too.
+const MAX_ATTEMPTS = 512;
 const CODE = "INVALID_POLICY";
 export const option: GameOption = {
   acts: [
@@ -59,6 +68,7 @@ export const option: GameOption = {
             if (offer?.cost && offer.quote === action.quote)
               return {
                 ok: true,
+                says: game.hintCostSays?.[level] ?? offer.points,
                 fact: {
                   action: "game-points",
                   ...personOf(member),
@@ -74,7 +84,15 @@ export const option: GameOption = {
       },
     },
   ],
-  keys: ["hintCosts", "allowNegativeHintScore", "hints", "hintFallback", "noHints"],
+  keys: [
+    "hintCosts",
+    "hintCostSays",
+    "allowNegativeHintScore",
+    "hints",
+    "walkthroughHints",
+    "hintFallback",
+    "noHints",
+  ],
   reader:
     ({ record, fail, told, each, whole }) =>
     ({ raw, at }, { score }) => {
@@ -86,10 +104,18 @@ export const option: GameOption = {
           if (values[level] !== undefined)
             costs[level] = whole(values[level], path + "." + level, 0, MAX_GAME_WORTH);
       }
+      const lines: Partial<Record<GameHintLevel, string>> = {};
+      if (raw.hintCostSays !== undefined) {
+        const path = at + ".hintCostSays";
+        const values = record(raw.hintCostSays, path, [], [...GAME_HINT_LEVELS]);
+        for (const level of GAME_HINT_LEVELS)
+          if (values[level] !== undefined) lines[level] = told(values[level], path + "." + level);
+      }
       const negative = raw.allowNegativeHintScore;
       if (negative !== undefined && typeof negative !== "boolean")
         fail(CODE, at + ".allowNegativeHintScore", "expected a boolean");
       const replies = {
+        ...(raw.hintCostSays !== undefined && { hintCostSays: lines }),
         ...(raw.hintCosts !== undefined && { hintCosts: costs }),
         ...(typeof negative === "boolean" && { allowNegativeHintScore: negative }),
         ...(raw.hintFallback !== undefined && {
@@ -97,6 +123,23 @@ export const option: GameOption = {
         }),
         ...(raw.noHints !== undefined && { noHints: told(raw.noHints, at + ".noHints") }),
       };
+      if (raw.walkthroughHints !== undefined) {
+        const path = at + ".walkthroughHints";
+        if (raw.hints !== undefined) fail(CODE, path, "choose either written or walkthrough hints");
+        const config = record(raw.walkthroughHints, path, [], ["unwinnable", "maxAttempts"]);
+        return {
+          ...replies,
+          walkthroughHints: {
+            maxAttempts:
+              config.maxAttempts === undefined
+                ? MAX_ATTEMPTS
+                : whole(config.maxAttempts, path + ".maxAttempts", 1, MAX_ATTEMPTS),
+            ...(config.unwinnable !== undefined && {
+              unwinnable: told(config.unwinnable, path + ".unwinnable"),
+            }),
+          },
+        };
+      }
       if (raw.hints === undefined) return replies;
       const hints = each(raw.hints, `${at}.hints`, MAX_GAME_POINTS, (one, inner): GameHint => {
         const input = record(one, inner, [...GAME_HINT_LEVELS], ["point"]);

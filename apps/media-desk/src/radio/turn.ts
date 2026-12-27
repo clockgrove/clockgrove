@@ -182,31 +182,47 @@ function gameTurn(
   };
 }
 
+function arrival({ place, things, people }: WorldTurnRecord) {
+  const here = [
+    ...(people ?? []),
+    ...things.map(({ name, holder }) => (holder ? `${name} in or on ${holder}` : name)),
+  ];
+  return [
+    { text: place.description },
+    ...(here.length ? [{ text: `Here: ${here.join(", ")}.` }] : []),
+  ];
+}
+
+function darkPlace(place: WorldTurnRecord["place"]) {
+  return (
+    (place.name === DARK_PLACE.name && place.description === DARK_PLACE.description) ||
+    (place.name === "Somewhere" && place.description === "You cannot see.")
+  );
+}
+
 /** A turn in the shared space: the place's description when it is new to them, then its own lines. */
 function worldTurn(
   turn: WorldTurnRecord,
   before: WorldTurnRecord | undefined,
 ): HeardTurn | "nothing" {
   const { place } = turn;
+  const loose = turn.things.filter(({ contained }) => !contained);
   if (place.name.trim() === "") return "nothing";
   const moved =
     turn.performed?.kind === "move" || (before !== undefined && before.place.id !== place.id);
   return {
     moment: ["world", turn, before],
     place: place.name,
-    dark: place.name === DARK_PLACE.name && place.description === DARK_PLACE.description,
+    dark: darkPlace(place),
     lines: [
-      ...(before === undefined || moved || before.place.name !== place.name
-        ? [{ text: place.description }]
-        : []),
+      ...(before === undefined || moved || before.place.name !== place.name ? arrival(turn) : []),
       ...turn.lines,
     ],
     heard: turn.heard,
     earlier: before?.heard ?? [],
     moved,
     performed: turn.performed,
-    fromDark:
-      before?.place.name === DARK_PLACE.name && before.place.description === DARK_PLACE.description,
+    fromDark: before !== undefined && darkPlace(before.place),
     ...(turn.withoutHearing && { withoutHearing: true }),
     door:
       turn.performed?.kind === "fasten" ||
@@ -214,9 +230,14 @@ function worldTurn(
       turn.performed?.kind === "force",
     dropped:
       turn.performed?.kind === "drop"
-        ? turn.things.filter(({ id }) => id === turn.performed?.target)
+        ? loose.filter(({ id }) => id === turn.performed?.target)
         : before === undefined || moved
           ? []
-          : putDown(turn.things, before.things, turn.carried, before.carried),
+          : putDown(
+              loose,
+              before.things.filter(({ contained }) => !contained),
+              turn.carried,
+              before.carried,
+            ),
   };
 }

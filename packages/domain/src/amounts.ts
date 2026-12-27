@@ -167,7 +167,7 @@ export type AmountEventData =
     }>
   | Readonly<{
       type: "amount.joined";
-      /** All of `fromObjectId` went into `toObjectId`; `name` is that of an individual who rejoined. */
+      /** As much of `fromObjectId` as fits went into `toObjectId`; `name` is that of an individual who rejoined. */
       payload: Readonly<{
         fromObjectId: ObjectId;
         toObjectId: ObjectId;
@@ -422,14 +422,44 @@ function changed(
   entities: readonly WorldEntity[],
   { objectId, kind }: Omit<Units, "quantity">,
   delta: number,
+  use = false,
 ): readonly WorldEntity[] {
   const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
   const quantity = entity.resource.quantity + delta;
-  if (!Number.isSafeInteger(quantity) || quantity < 0) bad("quantity", "impossible amount");
+  if (
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > (entity.resource.capacity ?? Number.MAX_SAFE_INTEGER)
+  )
+    bad("quantity", "impossible amount");
   return withEntities(entities, [
-    [objectId, { ...entity, resource: { ...entity.resource, quantity } }],
+    [
+      objectId,
+      {
+        ...entity,
+        resource: withResourceQuantity(entity.resource, quantity, use && !!entity.burning),
+      },
+    ],
   ]);
+}
+
+/** A net refill rearms the warning even if the new level is still low. */
+export function withResourceQuantity(
+  current: NonNullable<WorldEntity["resource"]>,
+  quantity: number,
+  burningUse = false,
+): NonNullable<WorldEntity["resource"]> {
+  const { lowReported, ...resource } = current;
+  const warned =
+    quantity <= current.quantity &&
+    quantity > 0 &&
+    (lowReported ||
+      (burningUse &&
+        quantity < current.quantity &&
+        resource.lightNotices &&
+        quantity <= resource.lightNotices.lowAt));
+  return { ...resource, quantity, ...(warned && { lowReported: true as const }) };
 }
 
 /** The damage each unit of a group shows: how often it was used as a tool stays the group's. */
@@ -544,8 +574,16 @@ function changedThings(
     case "amount.joined": {
       const { fromObjectId, toObjectId, kind, quantity } = payload;
       if (quantity < 1 || fromObjectId === toObjectId) bad("quantity", "expected whole units");
-      if (type === "amount.joined" && thing(fromObjectId).resource?.quantity !== quantity)
-        bad("quantity", "an amount joins whole");
+      if (type === "amount.joined") {
+        const source = thing(fromObjectId).resource;
+        const target = thing(toObjectId).resource;
+        const room =
+          target?.capacity === undefined
+            ? Number.MAX_SAFE_INTEGER
+            : target.capacity - target.quantity;
+        if (!source || Math.min(source.quantity, room) !== quantity)
+          bad("quantity", "expected as much as fits");
+      }
       const left = changed(entities, { objectId: fromObjectId, kind }, -quantity);
       return {
         entities: changed(left, { objectId: toObjectId, kind }, quantity),
@@ -572,16 +610,19 @@ function changedThings(
       const { quantity, short, change } = payload;
       if (quantity < 0 || !Number.isSafeInteger(short) || short < 0)
         bad("quantity", "expected whole units");
-      const next = changed(entities, payload, change === "make" ? quantity : -quantity);
+      const next = changed(
+        entities,
+        payload,
+        change === "make" ? quantity : -quantity,
+        change === "use",
+      );
       if (!payload.extinguish) return { entities: next, spent: [payload.objectId] };
-      const { burning, ...empty } = thing(payload.objectId);
-      if (!burning || change !== "use" || empty.resource?.quantity !== quantity)
+      const { burning, ...empty } = findEntity(next, payload.objectId)!;
+      if (!burning || change !== "use" || empty.resource?.quantity !== 0)
         bad("extinguish", "expected the last fuel of a burning thing");
       return {
         spent: [payload.objectId],
-        entities: withEntities(next, [
-          [payload.objectId, { ...empty, resource: { ...empty.resource, quantity: 0 } }],
-        ]),
+        entities: withEntities(next, [[payload.objectId, empty]]),
       };
     }
   }

@@ -69,16 +69,31 @@ export function chooseHarm(
   choice: HarmChoice,
   cause: EventId,
 ) {
+  const steps = map.playerNeeds?.harmSteps;
+  if (!steps && !(choice === "withdraw" && visitorsOf(state).body(actor)?.harmAgreement))
+    return deny("This world has no external harm rules.");
+  const digest = steps && choice !== "withdraw" ? terms(map, steps) : undefined;
+  const result = replayHarmChoice(state, actor, choice, cause, digest);
+  return result.ok ? { ...result, digest } : result;
+}
+
+/** Fold the terms accepted then, even when today's pack declares different steps. */
+export function replayHarmChoice(
+  state: WorldState,
+  actor: VisitorIdentity,
+  choice: HarmChoice,
+  cause: EventId,
+  digest: string | undefined,
+) {
   const body = visitorsOf(state).body(actor);
   if (!body || !body.needs || body.needs.diedBy)
     return deny("There is no living player body here.");
-  const steps = map.playerNeeds?.harmSteps;
   if (choice === "withdraw" && body.harmAgreement) {
     const { harmAgreement: _, ...rest } = body;
     return { ok: true, state: withBody(state, rest) } as const;
   }
-  if (!steps) return deny("This world has no external harm rules.");
   if (choice === "withdraw") return { ok: true, state } as const;
+  if (!digest || !/^[a-f0-9]{64}$/u.test(digest)) return deny("Missing harm terms.");
   if (choice !== "present" && choice !== "including-away")
     return deny("Choose whether to agree to harm.");
   if (!body.spaceId || body.steppedOut) return deny("Return to play before agreeing to harm.");
@@ -86,7 +101,7 @@ export function chooseHarm(
     ok: true,
     state: withBody(state, {
       ...body,
-      harmAgreement: { terms: terms(map, steps), away: choice === "including-away", cause },
+      harmAgreement: { terms: digest, away: choice === "including-away", cause },
     }),
   } as const;
 }
@@ -230,29 +245,46 @@ export function settleHarm(
     changes.push(change);
     return change;
   };
-  const hit = new Set(players.map(visitorKey));
-  const visitors = state.visitors?.map((body) => {
-    if (!hit.has(visitorKey(body))) return body;
-    return injured(
-      body,
-      record(identity(body), body.spaceId!, body.needs!.health),
-      criticalHealth,
-      state.simulationTime,
-    );
-  });
-  const struck = new Set(residents);
+  for (const body of players) record(identity(body), body.spaceId!, body.needs!.health);
+  for (const e of residents) record({ objectId: e.objectId }, location(state, e)!, e.health);
+  return { ok: true, changes, state: replayHarm(state, changes, criticalHealth) } as const;
+}
+
+/** Apply recorded contacts in order, independently of today's rules or agreement. */
+export function replayHarm(
+  state: WorldState,
+  changes: readonly HarmChange[],
+  criticalHealth: number,
+) {
+  const players = new Map<string, HarmChange[]>();
+  const residents = new Map<ObjectId, number>();
+  for (const change of changes) {
+    if ("objectId" in change.target) residents.set(change.target.objectId, change.to);
+    else {
+      const key = visitorKey(change.target);
+      const hits = players.get(key) ?? [];
+      hits.push(change);
+      players.set(key, hits);
+    }
+  }
+  const visitors = state.visitors?.map(
+    (body) =>
+      players
+        .get(visitorKey(body))
+        ?.reduce(
+          (current, change) => injured(current, change, criticalHealth, state.simulationTime),
+          body,
+        ) ?? body,
+  );
   const entries = state.wellbeing?.entries.map((e) => {
-    if (!struck.has(e)) return e;
-    const { to: health } = record({ objectId: e.objectId }, location(state, e)!, e.health);
-    return { ...e, health, ...(health === 0 && { healthRemainder: 0n }) };
+    const health = residents.get(e.objectId);
+    return health === undefined
+      ? e
+      : { ...e, health, ...(health === 0 && { healthRemainder: 0n }) };
   });
-  return {
-    ok: true,
-    changes,
-    state: createWorldState({
-      ...state,
-      ...(visitors && { visitors }),
-      ...(entries && { wellbeing: { entries } }),
-    }),
-  } as const;
+  return createWorldState({
+    ...state,
+    ...(visitors && { visitors }),
+    ...(entries && { wellbeing: { entries } }),
+  });
 }

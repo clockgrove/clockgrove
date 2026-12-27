@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 // Only structured play_act fields can cross from a private transcript to a golden.
 // The nested fields cover standing instructions and sealed visitor commands.
 const fields = new Set(
-  `kind exit act use knowHow task word until minutes allowSkip result
+  `kind exit act use knowHow task word count until minutes allowSkip result
   instruction perception time game sideId startId round orders type payload action option recipient schemaVersion
   quantity times unitPrice uses help give want giveQuantity wantQuantity entry choice
   objectId containerId toolId targetId characterId target thingId toId personId personaId

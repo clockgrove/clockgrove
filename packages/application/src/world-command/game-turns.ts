@@ -114,7 +114,11 @@ export function playingGame(
           (kind === "play-piece" && one === "play"),
       );
       const settles = open.gameId === settling?.gameId;
-      const addressed = settles || action.gameId === open.gameId || claim === open.gameId;
+      const addressed =
+        settles ||
+        action.gameId === open.gameId ||
+        claim === open.gameId ||
+        result?.tried?.fact.gameId === open.gameId;
       // An order of the round, or whatever a player does about the game itself while one is open, is
       // no move of a turn. The game's rules for the act hold all the same.
       if (

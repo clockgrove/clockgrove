@@ -1,11 +1,12 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
+import { LIVING_REPORT_META, type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
@@ -154,6 +155,7 @@ const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
 export interface Claim {
+  readonly operation: string;
   /**
    * Stores the command bytes before they are submitted; answers the bytes to submit. `cleared`
    * keeps them after their text was committed, in place of the marker kept before. `replaces` are
@@ -378,6 +380,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     const result = canonical(body);
     const value = message(result?.value);
+    if (value?.status === "preview") return { status: "preview", stakes: value.stakes };
     if (value?.status === "committed") return committedOutcome(value, list(result?.events));
     if (value?.status === "waiting") return waitingOutcome(result?.commandId, value);
     const declined = commandRefusal(body);
@@ -564,14 +567,40 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const look = await lookAt(token, scope);
       if (outcome.status === "refused" && typeof outcome.reason === "string") {
         const action = message(payload?.action);
-        const changedThings = [
-          action?.objectId,
-          action?.target,
-          action?.containerId,
-          payload?.targetId,
-          payload?.toolId,
-          payload?.objectId,
-        ].filter((id): id is string => typeof id === "string" && !!id);
+        // Match the failed operand. The other thing may have changed in plain sight too.
+        const target = action?.targetId ?? payload?.targetId;
+        const tool = action?.toolId ?? payload?.toolId;
+        const object = action?.objectId ?? payload?.objectId;
+        const way = action?.exit ?? payload?.exit;
+        const container = action?.containerId ?? action?.into;
+        const named = action?.target ?? payload?.target;
+        const operands = () => {
+          switch (outcome.code) {
+            case "full":
+              return [container];
+            case "inaccessible":
+              return [container ?? target ?? object];
+            case "tool-unreachable":
+              return [tool];
+            case "target-unreachable":
+              return [target ?? object];
+            case "not-held":
+            case "wrong-placement":
+              return [object];
+            case "fastened":
+              return [way ?? named ?? container ?? object];
+            case "confirmation-required":
+            case "missing-physics":
+            case "tool-unsupported":
+            case "target-unsupported":
+              return [];
+            default:
+              return [object, target, tool, way, container, named];
+          }
+        };
+        const changedThings = operands().filter(
+          (id): id is string => typeof id === "string" && !!id,
+        );
         if (changedThings.length) {
           // The refusal and the look stand even when its explanation cannot be read.
           const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
@@ -712,6 +741,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         );
       } else
         result = await run({
+          operation: String(claimed.operation),
           async keep(bytes, listener, { cleared = false, replaces } = {}) {
             // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
             // text is never kept, cleared or not.
@@ -753,6 +783,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   // charge (`charge` is once per exchange), never the guest authorization or the world scope.
   return {
     retrySecret: guest.retrySecret,
+    refused,
     required,
     observe,
     perceptions,
@@ -907,7 +938,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               context.shared.perform(token, scope, kind, payload, listener, ticket, claim),
           },
           rest as Args,
-          { ...context, key: chosen },
+          { ...context, key: chosen, claim },
         );
         return made;
       },
@@ -941,7 +972,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           annotations: { readOnlyHint: readOnly },
           ...(spec.appOnly && { _meta: appOnly }),
         },
-        async (args) => {
+        async (args, { mcpReq }) => {
           try {
             // The argument limit a signed-in visitor's command tools hold their input to.
             if (
@@ -951,6 +982,23 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            // Metadata belongs to this request, never to a keyed action or its saved answer.
+            const report = mcpReq._meta?.[LIVING_REPORT_META];
+            if (report !== undefined && (name === "play_act" || name === "play_look")) {
+              const token = String(given.token);
+              const scope = await context.shared.scopeOf(token);
+              const only = name === "play_act" && Object.keys(given).length === 1;
+              const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
+                scope,
+                operation: only ? "not-understood" : name,
+                report,
+              });
+              if (only)
+                return {
+                  content: [{ type: "text" as const, text: JSON.stringify(receipt) }],
+                  structuredContent: receipt,
+                };
+            }
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);

@@ -61,9 +61,9 @@ export const presents: JsonSchemaType = {
 /** What the player asked to see and hear of every turn, for a tool that shows one. */
 export const turnMedia: JsonSchemaType = {
   type: "string",
-  enum: CLIENT_PRESENTS.filter((presented) => presented !== "text"),
+  enum: [...CLIENT_PRESENTS.filter((presented) => presented !== "text"), "painting", "strip"],
   description:
-    "Only when the player asked for pictures or sound clips of their turns: which. Pass it each time until they say stop, with `presents`. The answer then ends with a picture description or clip transcript, the picture or sound itself where this app presents it, or why there is none.",
+    "Only on request, with `presents`. Ask once for a painting of the current scene or a private comic strip of the latest three to six perceptions. For pictures, sound or both, pass it each time until the player says stop. The answer includes the media or explains why it is unavailable.",
 };
 /** What a play's `media` holds, for the descriptions of the tools that answer it. */
 export const OPENS =

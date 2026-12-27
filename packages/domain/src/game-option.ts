@@ -103,6 +103,7 @@ export interface GameReader {
   readonly space: (value: unknown, path: string) => string;
   readonly thing: (value: unknown, path: string) => string;
   readonly spaces: ReadonlySet<string>;
+  readonly sounds?: ReadonlySet<string>;
   readonly things: ReadonlySet<string>;
   /** The private pieces dealt to the players of a game, by the game's id. */
   readonly pieces: (game: string) => ReadonlySet<string>;
@@ -137,7 +138,7 @@ export interface OptionDecision {
     action: GameOptionAction,
     /** What the command owner read of the record for the act, never the client's word. */
     evidence?: AccountEvidence,
-  ): { ok: false; code: string; reason: string } | { ok: true; fact: GameFact };
+  ): { ok: false; code: string; reason: string } | { ok: true; says?: string; fact: GameFact };
 }
 
 export interface OptionFact {

@@ -93,14 +93,18 @@ export function resolveSkip(clock: TimelineClockPolicy, roster: readonly Visitor
   const choices = new Map(clock.skip.map((item) => [visitorKey(item), item]));
   const players = new Map(roster.map((player) => [visitorKey(player), player.personaId]));
   const waitingFor: string[] = [];
+  const resting: SkipChoice[] = [];
   let end: bigint | undefined;
   for (const [key, personaId] of players) {
     const vote = choices.get(key);
     if (!vote) waitingFor.push(personaId);
-    else if (vote.until !== undefined && (end === undefined || vote.until < end)) end = vote.until;
+    else if (vote.until !== undefined) {
+      resting.push(vote);
+      if (end === undefined || vote.until < end) end = vote.until;
+    }
   }
   if (end === undefined || waitingFor.length) return { waitingFor };
   // All requests are spent together, even if a rousing event interrupts the skip.
   const standing = clock.skip.flatMap(({ until: _end, ...vote }) => (vote.allowed ? [vote] : []));
-  return { ready: updated(clock, standing), end };
+  return { ready: updated(clock, standing), end, resting };
 }

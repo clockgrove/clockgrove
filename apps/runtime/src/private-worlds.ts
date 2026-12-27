@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/application";
 import { ContractDecodeError, decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { guestLabel } from "@clockgrove/domain";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,
@@ -102,6 +103,7 @@ export interface PrivateWorldsPort {
     context: TrustedExecutionContext,
     gameId: string,
     text: string,
+    operation?: string,
   ): Promise<boolean>;
   enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | undefined>;
   /**
@@ -173,7 +175,11 @@ export function privateWorldsPort(
             scope.worldId,
             scope.timelineId,
           ]);
-          return rows[0] as Leader | undefined;
+          const leader = rows[0] as Leader | undefined;
+          // Someone who chose no name is stored without one, and answers to their guest name.
+          if (leader && leader.name === leader.id)
+            return { ...leader, name: guestLabel(leader.id) ?? "A visitor" };
+          return leader;
         }),
       ),
     list: (town, context) =>
@@ -205,12 +211,20 @@ export function privateWorldsPort(
       withClient((client) =>
         new PostgreSqlCommandOwner(client).removePlayer(scope, context, personId),
       ),
-    carryover: (scope, context, gameId, text) =>
+    carryover: (scope, context, gameId, text, operation) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
           const { rows } = await client.query(
-            "SELECT clockgrove.leave_game_writing($1,$2,$3,$4,$5,$6) AS written",
-            [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, gameId, text],
+            "SELECT clockgrove.leave_game_writing($1,$2,$3,$4,$5,$6,$7) AS written",
+            [
+              scope.tenantId,
+              scope.worldId,
+              scope.timelineId,
+              scope.spaceId,
+              gameId,
+              text,
+              operation ?? null,
+            ],
           );
           return (rows[0] as { written: boolean }).written;
         }),
@@ -298,7 +312,7 @@ function newInvitation(): string {
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   list: [],
-  carryover: ["gameId", "text"],
+  carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
@@ -375,11 +389,18 @@ export async function privateWorldAnswer(
       : leaderRefusal("removal-refused", "You cannot remove that player.");
   }
   if (action === "carryover") {
+    const { operation } = fields;
+    if (
+      operation !== undefined &&
+      (typeof operation !== "string" || !/^[a-f0-9]{64}$/u.test(operation))
+    )
+      throw new ContractDecodeError("operation", "expected a SHA-256 digest");
     const written = await port.carryover(
       scope,
       context,
       words(fields.gameId, "gameId"),
       fields.text as string,
+      operation,
     );
     return written
       ? answer(200, { ok: true })

@@ -43,6 +43,7 @@ import {
   VISITOR_TRY,
   VISITOR_WITHDRAW,
 } from "../visitor/families.list.js";
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { isRecord } from "../visitor/reading.js";
 import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { isVisitorCommand } from "../visitor-command.js";
@@ -53,7 +54,9 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
+import { listenerEvidence } from "./game-evidence.js";
 import { dealHands } from "./holdings.js";
+import { commandPerceptions } from "./perceive.js";
 import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
@@ -75,6 +78,7 @@ export function refusedAfterTheEnd(
   if (
     headOf(locked).games?.over === undefined ||
     AFTER_THE_END.has(type) ||
+    isHarmChoice({ type, payload }) ||
     // The act that ended it may be taken back, and the ending with it.
     undoActionOf(type, payload) !== undefined ||
     locked.physicalBranch ||
@@ -132,7 +136,8 @@ export function withoutGames<
         : undefined;
     if (!fact) return [event];
     if (event !== own) return [];
-    const payload = { ...(event.payload as object), fact: gameReceipt(fact) };
+    const { miss: _miss, ...publicFields } = event.payload as { miss?: unknown };
+    const payload = { ...publicFields, fact: gameReceipt(fact) };
     return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
   });
 }
@@ -219,10 +224,11 @@ export function withGames(
   response?: GameResponse,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, gameMoves, ...act } = append;
+  const { tried, gameMoves, gameEvidence, ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
+    (!response && isHarmChoice(request.command)) ||
     !policy?.games?.length ||
     act.outcome !== "committed" ||
     state === undefined ||
@@ -231,18 +237,40 @@ export function withGames(
     return act;
   const earlier = response ? undefined : locked.continuation?.record.games;
   const from = earlier?.from ?? began;
-  const starts = startsOf(policy.games, response ? events.slice(response.offset) : events, earlier);
+  const recent = response ? events.slice(response.offset) : events;
+  const starts = startsOf(policy.games, recent, earlier);
+  const hearings = [...(earlier?.hearings ?? []), ...recent.flatMap(listenerEvidence)];
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
-  if (act.continuation)
+  if (act.continuation) {
+    // Sound conditions check presence. Repeated changes need no additional history.
+    const distinct = new Map(
+      hearings.map((fact) => [
+        JSON.stringify([
+          fact.principalId,
+          fact.worldMembershipId,
+          fact.personaId,
+          fact.is,
+          fact.sound,
+        ]),
+        fact,
+      ]),
+    );
     return {
       ...act,
       continuation: encodeWorldContinuation({
         ...decodeWorldContinuation(act.continuation),
-        games: { from, starts },
+        games: { from, starts, hearings: [...distinct.values()] },
       }),
     };
-  if (!events.length && !earlier && !tried && request.command.type !== "world.game-deadline")
+  }
+  if (
+    !events.length &&
+    !gameEvidence?.length &&
+    !earlier &&
+    !tried &&
+    request.command.type !== "world.game-deadline"
+  )
     return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
@@ -271,11 +299,16 @@ export function withGames(
   const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
+  // Resident turns share the sender's command. Bind the credit to the event of this act only.
+  const offset = response?.offset ?? 0;
+  const trigger = events[offset];
+  const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
+      evidence: [...(gameEvidence ?? []), ...hearings],
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(gameMoves && { moves: gameMoves }),
       inOrder: !response && request.command.type === "world.game-deadline",
@@ -321,6 +354,7 @@ export function withGames(
         actor,
         ...((response || isVisitorCommand(type)) && {
           cause: {
+            ...(trigger && { event: { id: trigger.eventId, sequence: sequence.toString() } }),
             act: response?.kind ?? visitorActKind(type, payload),
             commandId: request.command.commandId,
           },
@@ -359,6 +393,7 @@ export function withGames(
       revision: revision.toString(),
       simulationTime: time.toString(),
       fact,
+      ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
     });
   }
   const games: unknown = settled.games;
@@ -406,8 +441,10 @@ export function withGames(
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   const scoreChanges = settled.facts.flatMap((fact) => {
     if (!sender) return [];
-    if (fact.action === "game-points" && fact.credit && samePerson(fact, sender))
-      return [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }];
+    if (fact.action === "game-points" && fact.credit && samePerson(fact, sender)) {
+      const { source: _source, ...credit } = fact.credit;
+      return [{ gameId: fact.gameId, ...credit, worth: fact.worth }];
+    }
     return [];
   });
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.
@@ -443,6 +480,18 @@ export function withGames(
       toRevision: next.revision.toString(),
     },
     // Who perceives an ending is worked out over the whole world, from the journal, after the commit.
-    ...(ended && perception && { perceptions: perception }),
+    ...((ended || tried?.miss) &&
+      perception && {
+        perceptions:
+          live || ended
+            ? perception
+            : commandPerceptions(
+                perception,
+                locked.document.state,
+                next,
+                all,
+                request.command.commandId,
+              ),
+      }),
   };
 }

@@ -53,6 +53,12 @@ the asker's `personId`, the same `exit` and the requested kind as `help`.
 Their own `wayHelp` in a look names the exit and their part. Either participant
 there can `let-go` to end their way commitments there.
 
+Residents feel each agreement start and end, including a leg-up spent crossing.
+Their private `wayHelp` names the exit, kind and beneficiary, which can be another
+bearer. A rule's `character.let-go` releases all ways the resident holds here.
+With no way in hand it acts on a shared load. Full local sight of `way.released`
+gives the helper and exits alone.
+
 ## Who can help
 
 `helperDenial(policy, state, body, held, help, thing?, shared?, steadying?)` says why a helper's

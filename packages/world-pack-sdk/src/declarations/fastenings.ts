@@ -1,6 +1,5 @@
 import type { Fastening } from "@clockgrove/domain";
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
 import { parseFastenings } from "../game/subjects/fastenings.js";
 
 declare module "../declaration.js" {
@@ -18,11 +17,7 @@ export const fasteningsDeclaration: VisitorDeclaration<"fastenings"> = {
   policy: {
     fastenings: {
       read(value, at, { policy }) {
-        const list = parseFastenings(value, at, policy);
-        for (const [i, item] of list.entries())
-          if (item.word !== undefined)
-            fail("INVALID_POLICY", `${at}[${i}].word`, "a living fastening opens by hand or key");
-        return list;
+        return parseFastenings(value, at, policy, "living");
       },
     },
   },

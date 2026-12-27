@@ -339,6 +339,7 @@ async function check(
       }
       if (plan && (group.length !== 1 || !plan.matches(from, group[0]!))) continue;
       const successors: number[] = [];
+      let defaulted = false;
       let refused = false;
       for (const step of group) {
         let count = 0;
@@ -363,11 +364,19 @@ async function check(
             break search;
           }
           if (!next.position) {
-            refused = true;
+            // A missing piece settles this skill outcome without advancing the world.
+            // It cannot guarantee progress and contributes no walkthrough step.
+            if (group.length > 1 && next.refusal === "needs-piece") successors.push(from);
+            else refused = true;
             if (step.kind === "move" && !step.result)
               report.blocked.push({ from, step, reason: next.refusal });
             continue;
           }
+          if (next.defaultedGame && !("result" in step))
+            defaulted ||=
+              position.document.state.games?.open.some(
+                (open) => open.game === game.id && open.gameId === next.defaultedGame,
+              ) ?? false;
           const to = admit(next.position);
           if (to === undefined) {
             stopped = "max-positions";
@@ -411,7 +420,9 @@ async function check(
         stopped = group.length > 1 ? "unsettled-skill" : "unsettled outcome";
         break search;
       }
-      outcomes.choice(from, successors);
+      // A default fair result is replayable, but only the full set of skill
+      // outcomes can prove that this act forces a win.
+      if (!defaulted) outcomes.choice(from, successors);
       if (plan) break;
     }
     if (plan && !advanced) {

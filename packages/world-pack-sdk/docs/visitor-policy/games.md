@@ -19,12 +19,14 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?}` and is earned once per
-  player; `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?, repeat?}` and is earned once per
+  player. On a direct `acted` point, set `repeat: true` to score each matching act instead.
+  The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
   Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
   Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
 - Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
+  Give the score explanation by level in `hintCostSays`, for example `{"answer": "You paid for the solution."}`.
   Each level costs zero to 1,000,000 points (default zero). Only
   `allowNegativeHintScore: true` lets a hint take the score below zero.
   [Buying help](../../../domain/docs/game-hints.md) survives undo.
@@ -32,6 +34,9 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   each level saying more. One with a `point` is passed over once the player has earned it.
   Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
   for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
+- In place of `hints`, set `"walkthroughHints": {}` for [help from the shortest win](../../../domain/docs/game-hints.md).
+  Inside it, set `unwinnable` to word the dead-end reply and `maxAttempts` to limit the search
+  to 1–512 attempted acts (default 512). A search cut short gives `hintFallback`.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
@@ -42,6 +47,12 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
   points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
   The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
+- `needs` lists up to 32 requirements on acts in a begun game. For example,
+  `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`
+  requires the player to hold the key in their own [hand](holdings.md) from this game or the world.
+  Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
+  even one where the act does not happen. A plain act claims no result. The first missing piece
+  refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
@@ -56,6 +67,11 @@ A condition, at most 128 in a game, is one of:
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |
 | `player-holds-piece` | `piece` | the player holds that [piece](holdings.md) unseen |
+| `sensed` | `thing` or `sound` | this player discovered the thing by touch or listening, or heard the standing sound on listen |
+| `sound-stopped`, `sound-returned` | `sound` | the change reached this listener, whoever caused it |
+| `dropped` | `thing`, optional `space` | the player dropped it here, or anywhere if omitted |
+| `acted` | `act`, optional `thing` | the player performed this verb, even without a state change. Use the target for strike or pry, the carried object for drop or pickup |
+| `earned` | `point` | the player earned this earlier point in this game. Combine with `all` or `any` for a subset. Points dependent on skill claims cannot gate a win |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
 | `chosen` | `phase`, `option?`, `who?` | that [sealed round](../../../domain/docs/sealed-rounds.md) last chose this option; with `who: "another"`, that another player won it |
@@ -66,7 +82,7 @@ A condition, at most 128 in a game, is one of:
 ## Tests of skill in a game
 
 Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player game's
-[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`: that is all
+[tests of skill](single-player-game.md#tests-of-skill), and each result is `{happens, words}`. Set optional `preview: "words"` to withhold projected scores and endings. A result is all
 [a claim](../../../domain/docs/game-tests.md) can cause, with the points that name it as `tried`.
 
 - `act` is one of `moved`, `pickup`, `drop`, `put`, `use` and `sensed`, with the fields listed under [tests of skill](single-player-game.md#tests-of-skill), and no two
