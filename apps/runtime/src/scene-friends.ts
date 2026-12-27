@@ -6,10 +6,12 @@ import {
   VISITOR_BROUGHT,
   VISITOR_FASTENING,
   VISITOR_MOBILITY,
+  VISITOR_REFEREE,
   VISITOR_REPLIED,
   VISITOR_SENSE,
   VISITOR_USE,
   VISITOR_WRITTEN,
+  type VisitorRefereePayload,
   type VisitorUsePayload,
 } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
@@ -68,6 +70,12 @@ export function thingAct(event: StoredEvent, before: WorldState, after: WorldSta
       if (answers) return act(answers, spaceId, "answered", "answers", objectId);
       return;
     }
+    case VISITOR_REFEREE: {
+      const { transition } = (event.payload as VisitorRefereePayload).effect;
+      if (transition?.condition?.broken)
+        return act(transition.targetId, transition.spaceId, "broke", "breaks");
+      return;
+    }
     case VISITOR_USE: {
       const { use, asked, condition, targetId, spaceId } = event.payload as
         | VisitorUsePayload
@@ -85,6 +93,18 @@ export function thingAct(event: StoredEvent, before: WorldState, after: WorldSta
     }
   }
   return undefined;
+}
+
+/** Only a placement can supply the answer to who left a thing. */
+export function placedThing(event: StoredEvent) {
+  if (event.type !== VISITOR_MOBILITY) return;
+  const { action, asked } = event.payload as MobilityPayload;
+  if (
+    asked ||
+    (action.kind !== "drop" && action.kind !== "give" && action.kind !== "placeInContainer")
+  )
+    return;
+  return action.objectId;
 }
 
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */

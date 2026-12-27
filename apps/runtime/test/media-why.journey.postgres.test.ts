@@ -34,6 +34,9 @@ it("separates who saw a photo or recording handled from who can open it", async 
         expect((await tool("shared_carry", { token, act, thingId: thing })).outcome.status).toBe(
           "committed",
         );
+      expect(
+        (await tool("shared_play", { token: witness.token, target: thing })).outcome.code,
+      ).toBe("unknown-target");
       const text = "By the pier.";
       expect((await tool("shared_write", { token, target: thing, text })).outcome.status).toBe(
         "committed",
@@ -44,6 +47,12 @@ it("separates who saw a photo or recording handled from who can open it", async 
       expect(
         (await tool("shared_play", { token: finder.token, target: thing })).media.words,
       ).toContain(text);
+      // A witnessed placement remains the last one the finder knows after a later unseen one.
+      await carry("pickup");
+      await carry("drop");
+      const seen = await why(finder);
+      expect(seen.by.id).toBe(actor.personaId);
+      expect(seen.causes.map((c: Body) => c.category)).toEqual(["left"]);
       await go("north");
       await carry("pickup");
       const tear = { token, target: thing };
@@ -51,7 +60,7 @@ it("separates who saw a photo or recording handled from who can open it", async 
       expect((await tool("shared_tear", { ...tear, confirm })).outcome.status).toBe("committed");
       await carry("drop");
       await go("south");
-      expect(await why(finder)).toMatchObject({ by: null, at: null, causes: [] });
+      expect(await why(finder)).toEqual(seen);
       for (const player of [actor, witness])
         expect(await causes(player)).toEqual(
           ["brought", "left", "written", "torn"].map((c) => [c, actor.personaId]),

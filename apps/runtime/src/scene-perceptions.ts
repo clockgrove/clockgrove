@@ -134,7 +134,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { claimedThing, describeHandling, thingAct } from "./scene-friends.js";
+import { claimedThing, describeHandling, placedThing, thingAct } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -1188,6 +1188,17 @@ export async function readScenePerceptions(
     }
     const { event, kernelEvent, state: at } = entry;
     const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
+    const media = request.mediaHistory;
+    const handled = request.notebook?.handled;
+    const change = handled || media ? thingAct(event, entry.before, at) : undefined;
+    // A media read folds the whole scene but needs no descriptions of unrelated events.
+    if (
+      media &&
+      change?.id !== media.objectId &&
+      change?.other !== media.objectId &&
+      placedThing(event) !== media.objectId
+    )
+      continue;
     await hearThrough(event.partitionSequence);
     const ownVisit =
       event.type === VISITOR_TRANSITION &&
@@ -1311,14 +1322,17 @@ export async function readScenePerceptions(
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
-    const media = request.mediaHistory;
-    const handled = request.notebook?.handled;
-    if ((handled || media) && visitors && actingPersona) {
+    const doer = event.attribution.personaId;
+    if ((handled || media) && visitors && doer) {
       const own =
         event.principalId === principalId &&
-        actingPersona === personaId &&
+        doer === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      const change = thingAct(event, entry.before, at);
+
+      if (media && own) {
+        media.perceived(event);
+        continue;
+      }
       if (change && change.spaceId === spaceId) {
         const prior = observerIn(entry.before, heard !== undefined);
         const visible =
@@ -1333,26 +1347,19 @@ export async function readScenePerceptions(
             (await shownThing(entry.before, prior, change.id));
           const other = change.other ? await shownThing(at, visitor, change.other) : undefined;
           if (item && (!change.other || other)) {
-            if (media && (change.id === media.objectId || change.other === media.objectId))
-              media.perceived(event);
+            media?.perceived(event);
             const verb = own
               ? "You " + change.past
-              : publicVisitor(at, actingPersona).name + " " + change.present;
+              : publicVisitor(at, doer).name + " " + change.present;
             handled?.(event, item, verb, other);
           }
         }
-        if (event.type !== VISITOR_USE) continue;
+        if (media || event.type !== VISITOR_USE) continue;
       } else if (own && handled && (!dark || event.type === VISITOR_SENSE)) {
         noteHandling(event, visitors, visitor, handled);
       }
-      if (
-        media &&
-        own &&
-        event.type === VISITOR_MOBILITY &&
-        (event.payload as { action: { objectId?: string } }).action.objectId === media.objectId
-      )
-        media.perceived(event);
     }
+    if (media && event.type !== VISITOR_MOBILITY) continue;
     if (event.type === "visitor.care") {
       // A recovery may move the player and extinguish the only light. Resolve sight at the fall.
       const { before } = entry;
@@ -1428,14 +1435,10 @@ export async function readScenePerceptions(
           claim,
         ));
       if (!act && !light) continue;
-      if (
-        media &&
-        act &&
-        act.targetId &&
-        event.type === VISITOR_MOBILITY &&
-        (event.payload as { action: { objectId?: string } }).action.objectId === media.objectId
-      )
-        media.perceived(event);
+      if (media) {
+        if (act && act.targetId) media.perceived(event);
+        continue;
+      }
       await emit(
         event.partitionSequence,
         event,
