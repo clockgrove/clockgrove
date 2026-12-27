@@ -5,7 +5,7 @@ import {expect,it} from "vitest";
 import {createTimelineClockPolicy} from "../src/index.js";
 import {living} from "./living-lighthouse.js";
 
-const actorId="beacon.pilot";
+const actorId="beacon.master";
 const gameId="game-1";
 const base={id:"contest",name:"Contest",about:"Play.",players:{min:2,max:2},start:{on:"players"},endings:[{id:"late",name:"Late",how:"Wait.",says:"Over.",when:{is:"elapsed",ms:900000},result:"neither"}]};
 const start={action:{kind:"game-start",game:"contest"}};

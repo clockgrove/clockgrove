@@ -9,8 +9,8 @@ import {truthOf} from "./world-fixture.js";
 const cards=["red","blue"];
 const hammer="beacon.hammer";
 const shield="beacon.glass";
-const actorId="beacon.pilot";
-for(const name of ["cards","fight"])it(`plays ${name} to an end against the pilot`,async({onTestFinished})=>{
+const actorId="beacon.master";
+for(const name of ["cards","fight"])it(`plays ${name} to an end against the keeper`,async({onTestFinished})=>{
  const start=await guestWorlds(onTestFinished);
  const fight=name==="fight";
  const when=fight?{is:"thing-state",thing:shield,state:"broken"}:{is:"any",of:cards.map(piece=>({is:"player-laid",piece,pile:"attack"}))};
@@ -35,7 +35,7 @@ for(const name of ["cards","fight"])it(`plays ${name} to an end against the pilo
  }
 
  const sql=truthOf(fixture as never);
- const facts=await sql(`SELECT string_agg(coalesce(payload#>>'{fact,action}',payload->>'use',type),',' ORDER BY partition_sequence) FROM clockgrove.events WHERE world_id='${world.worldId}'`);
+ const facts=await sql(`SELECT string_agg(coalesce(payload#>>'{fact,action}',payload->>'use',event_type),',' ORDER BY partition_sequence) FROM clockgrove.events WHERE world_id='${world.worldId}'`);
  expect((await games()).ended[0],facts).toMatchObject({ending:"won"});
- expect(await sql(`SELECT count(*) FROM clockgrove.events WHERE world_id='${world.worldId}' AND attribution->>'personaId'='beacon.pilot' AND ${fight?"payload->>'use'='strike'":"payload#>>'{fact,action}'='play'"}`)).toBe("1");
+ expect(await sql(`SELECT count(*) FROM clockgrove.events WHERE world_id='${world.worldId}' AND attribution->>'personaId'='beacon.master' AND ${fight?"payload->>'use'='strike'":"payload#>>'{fact,action}'='play'"}`)).toBe("1");
 });
