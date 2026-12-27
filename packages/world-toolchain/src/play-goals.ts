@@ -31,7 +31,7 @@ function only(value: object, fields: string[]) {
   return Object.keys(value).every((key) => fields.includes(key));
 }
 
-// A restricted proof, not an estimate for arbitrary games. Exclude alternate
+// The bound applies only to a restricted set of maps. Exclude alternate
 // transport, mobile containers (recall carries contents), initial fire and
 // mechanisms that could satisfy a dependency without a separate player act.
 function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initial: Position) {
@@ -139,6 +139,7 @@ export function retrieval(
     game.turns ||
     game.starts ||
     game.endings.length !== 1 ||
+    [game.givingUp, game.agreeing].some((o) => o.result === "win" || o.others === "win") ||
     !ordinaryMap(policy, behavior, initial)
   )
     return;
@@ -174,7 +175,7 @@ export function retrieval(
   for (const id of prizes) {
     if (moved.has(id)) continue;
     const chain: Crossing[] = [];
-    let at = entity(id)!.spaceId as string;
+    let at: string = entity(id)!.spaceId;
     while (at !== home) {
       const link = parents.get(at);
       if (!link) return;
@@ -187,24 +188,25 @@ export function retrieval(
   const far = path.at(-1)!.out.to;
   const keys = new Set<string>();
   const doors = new Set<string>();
-  let ignite = path.findIndex(
+  const firstDarkExit = path.findIndex(
     ({ room, out }) => (room.dark && !out.lit) || out.requires?.state === "burning",
   );
+  let ignite = firstDarkExit;
   for (const { out } of path) {
     const gate = out.requires;
     if (!gate) continue;
     if (gate.state === "opened") doors.add(gate.entityId);
     else keys.add(gate.entityId);
   }
-  const discovery = new Map<string, "touch" | "listen">();
+  let discovery: "touch" | "listen" | undefined;
   let darkFind = false;
   for (const id of prizes) {
     const thing = item(id)!;
     const space = entity(id)!.spaceId;
     if (space !== far && !path.some((c) => c.room.id === space)) return;
     if (thing.discoverBy) {
-      if (space !== far || moved.has(id) || discovery.size) return;
-      discovery.set(id, thing.discoverBy);
+      if (space !== far || moved.has(id) || discovery) return;
+      discovery = thing.discoverBy;
       darkFind = !!policy.stateConditions?.some(
         (c) => c.entityId === id && c.state === "found" && c.dark,
       );
@@ -220,16 +222,22 @@ export function retrieval(
     )
       ignite = path.length - 1;
   }
+  // A lamp on the floor could illuminate the starting room for free.
+  if (rooms.get(home)?.dark) return;
   const lights = policy.entities.filter((e) => e.light);
   const lamp = lights[0]?.id;
-  if (ignite < 0 || !lamp || lights.length !== 1 || moved.has(lamp)) return;
-  keys.add(lamp);
+  if (ignite >= 0) {
+    if (!lamp || lights.length !== 1 || moved.has(lamp)) return;
+    keys.add(lamp);
+  }
+  if (doors.size && !lamp) return;
   if ([...keys].some((id) => entity(id)?.spaceId !== home)) return;
-  // Discovery in darkness after a compulsory lit crossing costs one
-  // more act (put the light down or extinguish it). Reject timed flames.
+  // A dark discovery after a compulsory lit crossing costs one extra
+  // act. Fuel exhaustion could do this for free, so exclude timed flames.
+  const extinguish = darkFind && ignite >= 0;
   if (
-    darkFind &&
-    (behavior.processes?.length || ignite !== path.length - 1 || !rooms.get(far)?.dark)
+    extinguish &&
+    (behavior.processes?.length || firstDarkExit !== path.length - 1 || !rooms.get(far)?.dark)
   )
     return;
   const bound = {
@@ -237,16 +245,16 @@ export function retrieval(
     acquisitions: keys.size + prizes.size,
     placements: deposits.size,
     openings: doors.size,
-    discoveries: discovery.size,
-    lighting: darkFind ? 2 : 1,
+    discoveries: Number(!!discovery),
+    lighting: Number(ignite >= 0) + Number(extinguish),
   };
   const minimum = Object.values(bound).reduce((sum, n) => sum + n, 0);
   const steps: Step[] = [];
   const take = (objectId: string) => steps.push({ player: 1, kind: "pickup", objectId });
   for (const key of keys) take(key);
   for (const [i, { out }] of path.entries()) {
-    if (i === ignite) steps.push({ player: 1, kind: "light", target: lamp });
-    if (out.requires?.state === "opened")
+    if (lamp && i === ignite) steps.push({ player: 1, kind: "light", target: lamp });
+    if (lamp && out.requires?.state === "opened")
       steps.push({
         player: 1,
         kind: "use",
@@ -256,8 +264,8 @@ export function retrieval(
       });
     steps.push({ player: 1, kind: "move", exit: out.name });
   }
-  if (darkFind) steps.push({ player: 1, kind: "extinguish", target: lamp });
-  for (const kind of discovery.values()) steps.push({ player: 1, kind });
+  if (lamp && extinguish) steps.push({ player: 1, kind: "extinguish", target: lamp });
+  if (discovery) steps.push({ player: 1, kind: discovery });
   const handle = (id: string) => visitorHandle(policy, item(id)!);
   for (const { out, back } of path.reverse()) {
     for (const id of prizes) if (entity(id)?.spaceId === out.to) take(handle(id));

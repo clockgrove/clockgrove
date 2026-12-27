@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 16
 // test-claim: Shortest retrieval wins replay from genesis in all three living packs and retain earned points at cutoff.
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -7,7 +7,8 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { writeHummingCave } from "../../simulator/test/fixtures/humming-cave.js";
+import { hummingCaveSource, writeHummingCave } from "../../simulator/test/fixtures/humming-cave.js";
+import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
 it("proves and replays the shortest living retrievals within the CLI heap", async () => {
@@ -59,6 +60,30 @@ it("proves and replays the shortest living retrievals within the CLI heap", asyn
       status: "ok",
       result: { ending: "home", steps: count, elapsedMs },
     });
+    if (pack === cave) {
+      // Marking the way down removes the need to take, light and extinguish the lamp.
+      await writePack(
+        cave,
+        await editVisitorPolicy(await hummingCaveSource(), (policy) => ({
+          ...policy,
+          spaces: policy.spaces.map((room) => ({
+            ...room,
+            exits: room.exits.map((exit) => ({ ...exit, lit: true })),
+          })),
+        })),
+      );
+      const marked = search();
+      expect(marked).toMatchObject({
+        status: "ok",
+        result: { shortest: 7, lowerBound: { lighting: 0 } },
+      });
+      expect(
+        run("walkthrough", "--steps", JSON.stringify(marked.result.walkthrough)),
+      ).toMatchObject({
+        status: "ok",
+        result: { ending: "home", steps: 7, elapsedMs: "260000" },
+      });
+    }
     if (pack === bellwater) {
       expect(route[0]).toEqual({ player: 1, kind: "pickup", objectId: "bellwater.key" });
       expect(search("--max-positions", "24")).toMatchObject({
