@@ -404,6 +404,20 @@ export function recordFlame(state: WorldState, objectId: ObjectId, burning: bool
   );
 }
 
+export function carriedTree(state: WorldState, root: ObjectId) {
+  const children = new Map<ObjectId, ObjectId[]>();
+  for (const thing of state.entities) {
+    const parent = thing.containment?.containerId;
+    if (!parent) continue;
+    const list = children.get(parent) ?? [];
+    list.push(thing.objectId);
+    children.set(parent, list);
+  }
+  const ids = new Set([root]);
+  for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
+  return ids;
+}
+
 /** The state once a thing came into someone's hands, or, for `null`, left them. */
 // package-export
 export function recordHolder(
@@ -433,16 +447,7 @@ export function recordHolder(
     };
   }
   if (holder?.kind === "persona") {
-    const inside = new Map<ObjectId, ObjectId[]>();
-    for (const thing of state.entities) {
-      const parent = thing.containment?.containerId;
-      if (!parent) continue;
-      const children = inside.get(parent) ?? [];
-      children.push(thing.objectId);
-      inside.set(parent, children);
-    }
-    const carried = new Set([objectId]);
-    for (const id of carried) for (const child of inside.get(id) ?? []) carried.add(child);
+    const carried = carriedTree(state, objectId);
     state = {
       ...state,
       entities: state.entities.map((thing) => {

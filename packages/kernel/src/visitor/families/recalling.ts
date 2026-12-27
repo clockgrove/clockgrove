@@ -8,7 +8,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { recordHolder } from "../bodies.js";
+import { carriedTree, recordHolder } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { discovered, type VisitorObserver } from "../knowledge.js";
 import { fitDenial } from "../loads.js";
@@ -33,20 +33,6 @@ interface Recall {
   kind: "recalled";
   objectId: ObjectId;
   containerId?: ObjectId;
-}
-
-function tree(state: WorldState, root: ObjectId) {
-  const children = new Map<ObjectId, ObjectId[]>();
-  for (const thing of state.entities) {
-    const parent = thing.containment?.containerId;
-    if (!parent) continue;
-    const list = children.get(parent) ?? [];
-    list.push(thing.objectId);
-    children.set(parent, list);
-  }
-  const ids = new Set([root]);
-  for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
-  return ids;
 }
 
 function loose(entities: Map<string, WorldEntity>, thing: WorldEntity, moving?: Set<ObjectId>) {
@@ -85,7 +71,7 @@ export function applyRecall(state: WorldState, fact: Recall) {
   const { objectId, containerId } = fact;
   const home = state.entities.find((t) => t.objectId === objectId)?.carriage;
   if (!home) throw new DomainValidationError("recall", "missing home");
-  const moving = tree(state, objectId);
+  const moving = carriedTree(state, objectId);
   const released = recordHolder(state, objectId, null);
   const entities = released.entities.map((thing) => {
     if (!moving.has(thing.objectId)) return thing;
@@ -118,7 +104,7 @@ export function decideRecall(
   const { thing } = choice;
   const { objectId, spaceId } = thing;
   const home = thing.carriage!;
-  const moving = tree(state, objectId);
+  const moving = carriedTree(state, objectId);
   const objects = state.entities.filter((t) => moving.has(t.objectId));
   const unavailable = no("unavailable", "That cannot be called back.");
   if (
