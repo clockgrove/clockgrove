@@ -28,6 +28,8 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     policy: {
       playerNeeds: { clothing: [axe] },
       game: { harm: true },
+      // Isolate the relief and treatment from the next interval of exposure.
+      actLengths: { care: 0 },
       carrying: true,
     },
   });
