@@ -442,7 +442,7 @@ async function play(client, steps, route) {
         games = [...read.value.playing, ...read.value.invitations];
       }
       try {
-        action = bind(step.action, visitor, visitors, games);
+        action = bind(step.action, visitor, visitors, games, learn(here));
       } catch (error) {
         return fail(index, error.message);
       }

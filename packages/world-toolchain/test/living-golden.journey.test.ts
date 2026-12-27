@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { caveFixture } from "../../simulator/test/cave-fixture.js";
-import { writePack } from "../../simulator/test/fixtures/winnability.js";
+import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 
 it("replays a shared win with each visitor's own acts and identifies drift", async () => {
@@ -23,9 +23,23 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
       env: { ...options.env, PATH: postgres + ":" + process.env.PATH, XDG_STATE_HOME: cwd },
     });
   const cave = await caveFixture();
-  await writePack(join(cwd, "cave"), cave);
   const stone = { id: "cave.stone", name: "singing stone", description: "stone" };
-  const hut = { place: { name: "hut" }, things: [{ id: "cave.key", name: "key" }] };
+  const twin = { ...stone, id: "cave.lantern" };
+  await editVisitorPolicy(cave, (policy) => ({
+    ...policy,
+    entities: policy.entities.map((entity) => (entity.id === twin.id ? twin : entity)),
+    games: policy.games?.map((game) => ({
+      ...game,
+      turns: {
+        acts: ["take", "drop"],
+        pieces: [stone.id],
+        leaveOnExit: false,
+        phases: [{ id: "return", rule: "free" }],
+      },
+    })),
+  }));
+  await writePack(join(cwd, "cave"), cave);
+  const hut = { place: { name: "hut" }, things: [twin, { id: "cave.key", name: "key" }] };
   const mouth = { place: { name: "mouth" }, things: [stone] };
   const act = (player: number, action: object, look: object) => ({
     name: "play_act",

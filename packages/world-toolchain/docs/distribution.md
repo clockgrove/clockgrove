@@ -44,11 +44,10 @@ Run `clockgrove pack winnability --pack . --game race` for a world- or player-st
 behavior and a play or either clock, without an opening run. The command seats ordinary players
 up to the game and world limits. It tries every player's exits and pickup and drop of listed
 movable objects, in breadth-first order. Time, joint play, points and endings follow world
-commands. Other acts are outside the verdict. Roles and event-start games are unsupported.
+commands. Other acts are outside the verdict. Search and flat move, pickup and drop routes cannot handle roles or event starts.
 Both commands refuse packs with rules (`UNSUPPORTED_RULES`) because they cannot run the
 post-commit rule pass. If any game declares [turns](../../domain/docs/game-turns.md),
-both commands stop before play, even if you selected a different game. World commands do
-not yet enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
+the solver stops before play, even if you selected a different game. It cannot enforce turns. The `INCOMPLETE` refusal names the game and the result contains only
 `{ "complete": false, "stopped": "unsupported-turns" }`.
 
 A win means at least one player wins. The result includes the shortest winning `walkthrough`,
@@ -65,8 +64,9 @@ At the position limit the refusal lists clock dependencies or identifies charact
 Both `pack winnability --game race --steps JSON` and `pack walkthrough` accept a saved living
 golden's `steps` array. You can also supply flat acts such as
 `[{"player":1,"kind":"examine","target":"lamp"},{"player":2,"kind":"go","exit":"north"}]`.
-Omit `--game` on winnability when only one game is defined. Routes beyond the search's three
+Omit `--game` on winnability when only one game is defined. Saved steps and routes beyond the search's three
 verbs run through the local guest tools with the same prerequisites as playtest replay.
+These tools handle turns, roles and event starts at runtime.
 They report the ending and step count. A refused act fails a handwritten route. A saved
 route can include expected refusals.
 

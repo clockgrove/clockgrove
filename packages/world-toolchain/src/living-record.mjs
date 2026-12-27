@@ -129,8 +129,9 @@ function project(input, visitor, visitors) {
   return action;
 }
 
-/** @param {Data} action @param {Data} visitor @param {Data[]} visitors @param {any[]} games */
-export function bind(action, visitor, visitors, games) {
+/** @param {Data} action @param {Data} visitor @param {Data[]} visitors @param {any[]} games
+ * @param {Map<string, unknown>} here */
+export function bind(action, visitor, visitors, games, here) {
   /** @param {string} key @param {any} value @returns {any} */
   function resolve(key, value) {
     if (Array.isArray(value)) return value.map((item) => resolve(key, item));
@@ -152,15 +153,17 @@ export function bind(action, visitor, visitors, games) {
     }
     if (value.self) return visitor.id;
     if (entities.has(key) && value.name) {
-      const found = [...visitor.known].filter(
-        ([, entry]) =>
+      const found = [...here.keys()].filter((id) => {
+        const entry = visitor.known.get(id);
+        return (
           entry.name === value.name &&
           (!value.description || value.description === entry.description) &&
           !!value.person === !!entry.person &&
-          !!value.carried === !!entry.carried,
-      );
+          !!value.carried === !!entry.carried
+        );
+      });
       if (found.length !== 1) throw new Error(`${found.length} matches for "${value.name}"`);
-      return found[0][0];
+      return found[0];
     }
     return Object.fromEntries(
       Object.entries(value).map(([field, item]) => [field, resolve(field, item)]),
