@@ -244,9 +244,11 @@ function attempt(
     return {
       moves: [],
       actions,
-      strike: hit.ok ? recorded(hit.effects) : { refusal: hit.reason },
+      contact: hit.ok ? recorded(hit.effects) : { refusal: hit.reason },
     };
   }
+  let refusal: string | undefined;
+  const missed = () => (refusal ? { moves: [], actions: [], contact: { refusal } } : undefined);
   function tryAct(action: MobilityAction) {
     const cause = visitor.contact
       ? causeId()
@@ -255,7 +257,11 @@ function attempt(
           "EventId",
         );
     const { movement, damage } = moveWithDamage(policy, current, visitor, action, cause);
-    if (!movement.ok || (damage && !damage.ok)) return;
+    if (damage && !damage.ok) {
+      if (visitor.contact && damage.code === "no-harm") refusal = damage.reason;
+      return;
+    }
+    if (!movement.ok) return;
     current = damage ?? movement;
     if (
       !damage ||
@@ -269,7 +275,7 @@ function attempt(
   if (step.kind === "drop" || step.kind === "swap") {
     const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;
     const dropped = tryAct({ kind: "drop", objectId: leave });
-    if (!dropped) return;
+    if (!dropped) return missed();
     actions.push({
       type: "resident.dropped",
       payload: { ...payload, objectId: leave, ...dropped },
@@ -295,7 +301,7 @@ function attempt(
   if (step.kind === "take" || step.kind === "swap") {
     if (visitorDark(policy, spaceId, state, senses) || tiredDenial(policy, state, person)) return;
     const taken = tryAct({ kind: "pickup", objectId });
-    if (!taken) return;
+    if (!taken) return missed();
     actions.push(
       { type: "resident.took", payload: { ...payload, ...taken } },
       ...workDone(policy, state, person),
@@ -338,7 +344,7 @@ export function roundStep(
     type: "resident.stepped",
     payload: {
       actorId,
-      ...(result && "strike" in result && result.strike),
+      ...(result && "contact" in result && result.contact),
       index: next % round.steps.length,
       ...(round.repeat &&
         (due.completedLap || next === round.steps.length) && { completedLap: true as const }),

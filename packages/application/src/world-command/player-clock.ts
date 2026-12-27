@@ -1,7 +1,6 @@
 import {
   elapsedVitals,
   reduceWorldEvent,
-  replayHarm,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -45,8 +44,11 @@ export function settlePlayerClock(
         const changes = damage.harm.changes.map((change) => {
           if ("objectId" in change.target) return { ...change, cause };
           const key = visitorKey(change.target);
-          const from = health.get(key)!;
-          const loss = rules.harmSteps?.[change.kind as "blow" | "fall" | "collapse"];
+          const from = health.get(key);
+          const loss =
+            change.kind === "blow" || change.kind === "fall" || change.kind === "collapse"
+              ? rules.harmSteps?.[change.kind]
+              : undefined;
           if (loss === undefined || from === undefined)
             throw new Error("Missing resident contact terms");
           const to = Math.max(0, from - loss);
@@ -54,12 +56,12 @@ export function settlePlayerClock(
           return { ...change, cause, from, to };
         });
         const harm = { ...damage.harm, changes };
-        const visitors = replayHarm(at, changes, harm.criticalHealth).visitors!;
+
         const recorded = {
           ...event,
           payload: { ...event.payload, damage: { ...damage, harm } },
           ...(previous.simulationTime !== event.simulationTime && {
-            playerVitals: elapsedVitals(visitors),
+            playerVitals: elapsedVitals(at.visitors!),
           }),
         } as WorldSemanticEvent;
         state = reduceWorldEvent(previous, recorded);

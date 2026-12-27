@@ -37,10 +37,13 @@ Name things and recipients by visitor entity id. A swap asks for a loose thing a
 a different thing already in hand. A gift needs a recipient in `mobility.acceptsGifts`.
 The declaration gives no knowledge of where things are and grants no permission to move them.
 
-## Striking a player
+## Striking someone
 
 With `playerNeeds.harmSteps.blow`, a step such as
 `{"kind":"strike","objectId":"port.pin"}` uses a thing the resident already
 holds. It targets the first living, uncovered player in the room in stable
 body order. Darkness, lack of sight and ambiguous personas prevent contact.
 A refusal consumes the step without wearing the tool or trying another player.
+
+To aim at another resident instead, set `harmSteps.residents` and name their
+visitor entity in `targetId`. They need wellbeing and must be within reach.

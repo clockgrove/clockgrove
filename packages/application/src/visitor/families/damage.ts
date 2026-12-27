@@ -21,7 +21,7 @@ import {
   witnessedInjuries,
 } from "../damage.js";
 import { VISITOR_USE } from "../events.js";
-import type { VisitorFamily } from "../family.js";
+import type { PerceiveRecorded, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
@@ -235,8 +235,8 @@ export const damageFamily: VisitorFamily<"damage"> = {
   },
   recover(event) {
     const { damage, notice } = event.payload as Recorded;
-    if (notice)
-      return (state, policy, options) =>
+    if (notice) {
+      const observe: PerceiveRecorded = (state, policy, options) =>
         perceiveDamage(
           beforeDamage(state, notice),
           state,
@@ -250,6 +250,8 @@ export const damageFamily: VisitorFamily<"damage"> = {
           },
           options,
         );
+      return notice.cascade ? witnessedInjuries(event, notice.cascade, observe) : observe;
+    }
     if (damage) return witnessedInjuries(event, damage) ?? (() => []);
     return undefined;
   },

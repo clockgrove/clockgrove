@@ -51,7 +51,7 @@ function session(
     occluded = false,
   }: {
     tired?: boolean;
-    round?: boolean | "resident";
+    round?: boolean | "resident" | "drop";
     occluded?: boolean;
     harmSteps?: { residents?: boolean; blow: number; fall?: number; collapse?: number };
   } = {},
@@ -166,7 +166,7 @@ function session(
           repeat: true,
           steps: [
             {
-              kind: "strike",
+              kind: round === "drop" ? "drop" : "strike",
               objectId: "club",
               ...(round === "resident" && { targetId: "exposed-weather" }),
             },
@@ -816,6 +816,36 @@ it("remembers a visible guard who struck a resident during a round", async () =>
         type: "EpisodeRecorded",
         actorId: "exposed-weather",
         payload: expect.objectContaining({ participants: ["guard", "exposed-weather"] }),
+      }),
+    ]),
+  );
+});
+
+it("refuses a guard's drop atomically and remembers the subsequent agreed landing", async () => {
+  const { run, advance, resident, body } = session(true, false, false, {
+    round: "drop",
+    harmSteps: { blow: 1500, fall: 1200, residents: true },
+  });
+  const missed = await advance(100n);
+  expect(missed.events.some((e) => e.type === "resident.dropped")).toBe(false);
+  expect(resident()).toBe(10000);
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
+  const landed = await advance(200n);
+  expect(landed.refusal).toBeUndefined();
+  expect(resident()).toBe(8800);
+  expect(body().needs).toMatchObject({
+    health: 8800,
+    injury: { cause: landed.events.find((e) => e.type === "resident.dropped")!.eventId },
+  });
+  expect(landed.memories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "PerceptionRecorded",
+        actorId: "exposed-weather",
+        payload: expect.objectContaining({
+          perceived: expect.objectContaining({ actorId: "guard", injury: "fall" }),
+        }),
       }),
     ]),
   );
