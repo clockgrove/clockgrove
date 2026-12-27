@@ -407,7 +407,10 @@ it("remembers forced entry only as witnessed, live and on replay", async () => {
   const visible = [["forced", what]];
   const distant = [["forced", { ...heard, heard: { at: "yard", distance: 1, way: hall } }]];
   const lit = await lived(false, [force], birth, policy, {}, [], [], true);
-  expect(lit.page.find(event => event.type === "visitor.fastening")?.payload).toMatchObject({outcome:"forced",entry:{deed:{ownerId:"keeper",kind:"forced"}}});
+  expect(lit.page.find((event) => event.type === "visitor.fastening")?.payload).toMatchObject({
+    outcome: "forced",
+    entry: { deed: { ownerId: "keeper", kind: "forced" } },
+  });
   expect(lit.beliefs).toEqual({
     keeper: visible,
     smith: visible,

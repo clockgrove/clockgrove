@@ -125,12 +125,12 @@ function onDoer(act: SettledAct, { holdings }: Held, id: string, asked: Asked): 
   return next !== undefined && held.has(next);
 }
 
-/** Resolve a broken latch by its installed identity, even when forced from the far side. */
+/** A lid or tie belongs to the thing it fastens. A room id is not an object id. */
 export function forcedEntry(act: SettledAct, latchId: string) {
   if (!act.perception?.policy.deeds) return;
   const on = act.policy.fastenings?.find((item) => item.id === latchId)?.on;
-  if (!on) return;
-  const targetId = "entityId" in on ? on.entityId : on.spaceId;
+  if (!on || !("entityId" in on)) return;
+  const targetId = on.entityId;
   const { ownerId, ...leave } = ownerIn(act, targetId);
   if (ownerId === undefined || ownerId === act.personaId) return;
   return {
@@ -140,7 +140,7 @@ export function forcedEntry(act: SettledAct, latchId: string) {
       kind: "forced",
       ownerId,
       ...leave,
-      ...("entityId" in on && { thingId: targetId }),
+      thingId: targetId,
     }),
   };
 }
