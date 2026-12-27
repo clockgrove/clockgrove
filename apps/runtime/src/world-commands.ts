@@ -103,7 +103,6 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
-  type GamePerson,
   gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
@@ -925,15 +924,14 @@ function sightOf(
   { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
-  gameActor: GamePerson & { personaId: WorldPersonaId },
+  identity: Parameters<typeof seenMap>[1]["identity"],
   brought: PlaceGlance["brought"],
 ) {
-  const { personaId } = gameActor;
-  const standing = standingOf(view, personaId);
+  const standing = standingOf(view, identity.personaId);
   const { anchor, observer } = standing;
-  const policy = seenMap(state.games ? { ...installed, gameActor } : installed, {
+  const policy = seenMap(installed, {
     state,
-    personaId,
+    identity,
     anchor,
     senses: observer.senses,
     brought,

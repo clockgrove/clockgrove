@@ -46,7 +46,7 @@ export const commonsLookFamily: LookFamily<"commons"> = {
   // Built rooms, their exits and closures, as this persona's moves read them.
   map: {
     order: 20,
-    see: (map, { state: { commons, simulationTime }, personaId, anchor }) =>
+    see: (map, { state: { commons, simulationTime }, identity: { personaId }, anchor }) =>
       commonsVisitorMap(map, commons, personaId, simulationTime, anchor ?? undefined),
   },
   looks: [

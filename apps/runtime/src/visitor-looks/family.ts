@@ -53,7 +53,7 @@ export interface Standing {
 /** What the pack's map becomes this persona's by. */
 export interface MapSight {
   readonly state: WorldState;
-  readonly personaId: WorldPersonaId;
+  readonly identity: VisitorIdentity;
   readonly anchor: SpaceId | null;
   readonly senses: VisitorObserver["senses"];
   readonly brought: PlaceGlance["brought"];

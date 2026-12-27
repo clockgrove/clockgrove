@@ -18,23 +18,20 @@ export const knowingLookFamily: LookFamily<"knowing"> = {
   id: "knowing",
   acts: ({ installed: { policy, facts } }) =>
     hasLessons({ ...policy, ...(facts && { facts }) }) ? actsOf("teach", "read") : [],
+  map: {
+    order: 30,
+    see: (map, { state, identity }) => (state.games ? { ...map, gameActor: identity } : map),
+  },
   looks: [
     {
       order: 72,
-      show({ state, visitor, authorization, sight: { policy, facts } }) {
+      show({ state, visitor, sight: { policy, facts } }) {
         const self = personaHolder(visitor.personaId);
         const { tiredness } = policy;
         const map = { ...policy, ...(facts && { facts }) };
         return {
           ...(hasLessons(map) && {
-            knowHow: knownTo(
-              {
-                ...map,
-                gameActor: { ...visitor, principalId: authorization.principalId },
-              },
-              state,
-              self,
-            ),
+            knowHow: knownTo(map, state, self),
           }),
           ...(tiredness && {
             tiredness: { level: tirednessOf(policy, state, self), limit: tiredness.limit },
