@@ -23,7 +23,10 @@ const talk = async (call: Call, token: string, text: string) => {
   const { outcome } = (
     await call("play_act", { token, action: { kind: "talk", personId: bell, text } })
   ).value;
-  expect(outcome).toMatchObject({ status: "committed", reply: { speaker: { id: bell } } });
+  expect(outcome, JSON.stringify(outcome)).toMatchObject({
+    status: "committed",
+    reply: { speaker: { id: bell } },
+  });
   return outcome.reply.text;
 };
 
