@@ -58,8 +58,13 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   const confirm = (confirmCommandId: string) =>
     command(scope, mine, "visitor.care", { action, confirmCommandId });
   await command(scope, mine, "visitor.care", { action }, "not-fatal");
-  await command(scope, mine, "visitor.mobility", { action: { kind: "pickup", objectId: hammer } });
-  await command(scope, mine, "visitor.sense", { action: { kind: "light", target: hammer } });
+  expect(
+    (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value.outcome.status,
+  ).toBe("committed");
+  expect(
+    (await call("play_act", { token, action: { kind: "light", target: hammer } })).value.outcome
+      .status,
+  ).toBe("committed");
   let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
   const items = [...reply.items];
   while (reply.outcome.status === "pending") {

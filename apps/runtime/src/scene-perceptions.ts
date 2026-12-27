@@ -1166,7 +1166,8 @@ export async function readScenePerceptions(
       await hearThrough(last);
       return finish();
     }
-    const { event, kernelEvent, state: at } = entry;
+    const event: StoredEvent = entry.event;
+    const { kernelEvent, state: at } = entry;
     await hearThrough(event.partitionSequence);
     const ownVisit =
       event.type === VISITOR_TRANSITION &&
