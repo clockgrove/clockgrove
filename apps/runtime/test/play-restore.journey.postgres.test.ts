@@ -213,10 +213,15 @@ it("returns a broken support and then its fallen part, with a witnessed record",
     };
   };
   expect((await owner("visitor.join", {})).value.status).toBe("committed");
-  const allowed = await owner("visitor.use", { action: ash });
+  const carry = await play({ kind: "carry", act: "pickup", thingId: hammer }, town.token);
+  expect(carry.outcome.status).toBe("committed");
+  expect((await play({ ...hit, targetId: chest }, town.token)).outcome.status).toBe("committed");
+  const action = restore(chest);
+  expect((await play(action, town.token)).outcome.code).toBe("policy-denied");
+  const allowed = await owner("visitor.use", { action });
   expect(allowed.value.refusal?.code).toBe("confirmation-required");
   expect(
-    (await owner("visitor.use", { action: ash, confirmCommandId: allowed.commandId })).value.status,
+    (await owner("visitor.use", { action, confirmCommandId: allowed.commandId })).value.status,
   ).toBe("committed");
 });
 
