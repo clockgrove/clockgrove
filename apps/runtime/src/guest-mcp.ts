@@ -5,7 +5,7 @@ import { guestTools } from "./guest-tools/index.js";
 
 import { list, message } from "./guest-tools/schema.js";
 import { guestFileTools } from "./guest-tools/send-file.js";
-import { NOT_SHARED, sharedPlay } from "./guest-tools/shared-play.js";
+import { sharedPlay } from "./guest-tools/shared-play.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { guestEvents } from "./visitor-events.js";
 import type { NewsCall } from "./visitor-news.js";
@@ -86,16 +86,7 @@ export async function handleGuestMcpRequest(
   // No GET stream, and no 401: a challenge would make the client begin OAuth.
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const { origin: world } = new URL(request.url);
-  const base = `${world}/v1/private-games`;
-  const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
-    // A tool's own headers (a personal-details ticket) go with the call.
-    const headers = new Headers(init.headers);
-    if (!(init.body instanceof ReadableStream)) headers.set("content-type", "application/json");
-    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
-    if (guest.games === undefined)
-      return Promise.resolve(Response.json(NOT_SHARED, { status: 403 }));
-    return guest.games(new Request(`${base}${path}`, { ...init, headers }));
-  };
+
   let exchange: McpExchange | Response;
   try {
     exchange = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
@@ -174,7 +165,6 @@ export async function handleGuestMcpRequest(
       const context = {
         server,
         fail,
-        call,
         program,
         shared,
         // Charge each further act an exchange. The first already paid for the whole message.

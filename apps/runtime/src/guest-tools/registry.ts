@@ -6,8 +6,6 @@ import type { SharedPlay } from "./shared-play.js";
 export interface GuestToolContext {
   readonly server: McpServer;
   readonly fail: (text: string) => void;
-  /** One `/v1/private-games` request on this world, as the guest `token`. */
-  readonly call: (path: string, token: string | undefined, init?: RequestInit) => Promise<Response>;
   /**
    * Only trusted programs may name a returning guest.
    */

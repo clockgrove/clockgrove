@@ -23,9 +23,9 @@ Worker tests (`apps/runtime/test/`)
 
 - `world-mcp-public.postgres.test.ts` — attribution, Why channel, private redaction, scope, immediate grant/link revocation.
 - `trusted-issuers.journey.test.ts` — token verification, challenge, metadata.
-- `guest-mcp.journey.test.ts` — hosted bearerless isolation, both versions, cave wins, owner refusals.
+- `guest-mcp.journey.test.ts` — hosted guest listing on both versions, owner refusals.
 - `guest-mcp-surface.journey.test.ts` (golden),
-  `guest-shared-{join,speech,attempt,go,open,refusals}`, `guest-private-{attempt,events}`
+  `guest-shared-{join,speech,attempt,go,open,refusals}`
   `.journey.postgres.test.ts` — local guests and signed visitors,
   poll/stream delivery, citations, limits, impersonation and opt-in refusals.
 
