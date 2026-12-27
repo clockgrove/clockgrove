@@ -34,15 +34,16 @@ async function table(
   phase: object,
   when: object = never,
   players = ["ada", "bo", "cal"],
-  { game = {}, turns = {}, others = [], policy: more = {} } = {} as {
+  { game = {}, turns = {}, others = [], policy: more = {}, source } = {} as {
     game?: object;
     turns?: object;
     others?: object[];
     policy?: object;
+    source?: Awaited<ReturnType<typeof buildVisitorWorldSource>>;
   },
 ) {
   const world = await living(
-    await editVisitorPolicy(await buildVisitorWorldSource(), (policy) => ({
+    await editVisitorPolicy(source ?? await buildVisitorWorldSource(), (policy) => ({
       ...policy,
       ...more,
       games: [
@@ -248,6 +249,36 @@ it("goes from a settled round to an ordered turn with its own holder, and back t
   );
   expect(view("ada").turn).toMatchObject({ id: "night", round: 2, given: 0, of: 2 });
   expect(world.state().games!.open[0]!.turn).not.toHaveProperty("holder");
+});
+
+it("settles competing loose bars by either the board or the target", async () => {
+  const chair = "beacon.chair";
+  const chest = "beacon.chest";
+  const desk = "beacon.desk";
+  const bar = (objectId: string, targetId: string) => ({
+    type: "visitor.bar", payload: {objectId, targetId},
+  });
+  const source = await editVisitorPolicy(await buildVisitorWorldSource(), policy => ({
+    ...policy,
+    entities: policy.entities.map(item => item.id === desk ? {...item, targetUses: ["open"], visitorUses: ["open"]} : item),
+  }));
+  source.manifest.facts = [chair, HAMMER].flatMap(subject => [
+    {subject, fact: "material", status: "confirmed", value: "oak"},
+    {subject, fact: "size", status: "confirmed", value: "armful"},
+  ]);
+  const kinds = ["bar"];
+  for (const [conflicts, other] of [["none", bar(chair, desk)], ["lot", bar(HAMMER, chest)]] as const) {
+    const {world, give, clock, view} = await table(
+      {...night, conflicts, orders: {most: 1, kinds}}, never, ["ada","bo"],
+      {source, turns: {acts: kinds, pieces: [chair, chest, desk, HAMMER]}},
+    );
+    expect((await give("ada", [bar(chair, chest)])).refusal).toBeUndefined();
+    expect((await give("bo", [other])).refusal).toBeUndefined();
+    await world.alarm(clock, NOW);
+    const results = (["ada","bo"] as const).map(who => view(who).lastRound!.outcomes[0]!.result);
+    expect(results.toSorted()).toEqual(conflicts === "none" ? ["clashed","clashed"] : ["clashed","done"]);
+    expect(world.state().fastenings?.bars ?? []).toHaveLength(conflicts === "none" ? 0 : 1);
+  }
 });
 
 it("settles the same orders the same way whoever sent first, by the declared clash rule", async () => {
