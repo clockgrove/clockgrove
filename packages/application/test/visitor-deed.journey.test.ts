@@ -977,7 +977,7 @@ it("keeps only sensed visitor acts in the talk record and recovered deeds", asyn
     const left = await lived(dark, [["visitor.leave", {}, []]], joined, map);
     expect(left.page.find((one) => one.type === "VisitorTransition")?.payload).toMatchObject({
       departures: witnesses,
-      heardDepartures: ["keeper", "smith"],
+      ...(!visible && { heardDepartures: ["keeper", "smith"] }),
     });
   }
   const reduced = await lived(false, [take], birth, {}, {}, [

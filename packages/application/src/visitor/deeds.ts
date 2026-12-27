@@ -8,6 +8,8 @@ import type {
 } from "@clockgrove/domain";
 import {
   type ActDone,
+  type BodyLimits,
+  bodyLimits,
   containerOpen,
   type DoneDeed,
   heldByCharacter,
@@ -17,7 +19,6 @@ import {
   perceiveVisitorDeed,
   perceiveVisitorUse,
   type RecordedUse,
-  residentUses,
   screenedByCover,
   thingsInside,
   visitorDark,
@@ -46,10 +47,6 @@ export interface SettledAct extends VisitorAct {
  * thing is and whether the room was lit are read once, so a replay perceives what was perceived.
  * The doer is the character the event names as `asked`, else its attributed persona.
  */
-interface BodyLimits {
-  readonly withoutSight?: readonly string[];
-  readonly withoutHearing?: readonly string[];
-}
 export interface RecordedDeed extends BodyLimits, Omit<DoneDeed, "doerId"> {
   readonly lit: boolean;
   /** The amount the thing was divided from, when it is part of one. */
@@ -77,17 +74,10 @@ const at = (act: VisitorAct, id: string) =>
 
 /** The light an act on `thingId` left, which it is seen by, and the amount that thing is part of. */
 function circumstances(act: SettledAct, thingId: string | undefined) {
-  const without = (sense: "sight" | "hearing") =>
-    act.state.entities
-      .filter((one) => !residentUses(act.policy, one, sense))
-      .map((one) => one.objectId);
-  const withoutSight = without("sight"),
-    withoutHearing = without("hearing");
   const partOf = thingId === undefined ? undefined : at(act, thingId)?.partOf;
   return {
     ...(partOf !== undefined && { partOf }),
-    ...(withoutSight.length && { withoutSight }),
-    ...(withoutHearing.length && { withoutHearing }),
+    ...bodyLimits(act.policy, act.state),
     lit:
       !screenedByCover(act.state, act.spaceId, visitorsOf(act.state).body(act)?.coverId) &&
       !visitorDark(act.policy, act.spaceId, act.after, act.senses),

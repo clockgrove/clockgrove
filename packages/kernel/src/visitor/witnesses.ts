@@ -27,15 +27,38 @@ export function residentUses(
   actor: WorldEntity,
   sense: "sight" | "hearing" | "touch",
 ) {
-  const senses = visitorFact(map as CarryingMap, bodyKind(actor), "senses");
+  const senses = visitorFact(map, bodyKind(actor), "senses");
   return !Array.isArray(senses) || senses.includes(sense);
 }
+
+export interface BodyLimits {
+  readonly withoutSight?: readonly string[];
+  readonly withoutHearing?: readonly string[];
+}
+
+/** Body facts belong to the installed pack. Keep exceptions with the act for recovery. */
+export function bodyLimits(map: CarryingMap, state: WorldState): BodyLimits {
+  if (!map.facts?.length) return {};
+  const withoutSight: string[] = [],
+    withoutHearing: string[] = [];
+  for (const actor of state.entities) {
+    if (!actor.conversationMode && !actor.needs) continue;
+    if (!residentUses(map, actor, "sight")) withoutSight.push(actor.objectId);
+    if (!residentUses(map, actor, "hearing")) withoutHearing.push(actor.objectId);
+  }
+  return {
+    ...(withoutSight.length && { withoutSight }),
+    ...(withoutHearing.length && { withoutHearing }),
+  };
+}
+
+type ActingVisitor = VisitorIdentity & { policy: CarryingMap; senses?: VisitorSenses };
 
 /** Resolve who recognises the visitor at the room origin, and who hears a local sound. */
 export function visitorAudience(
   state: WorldState,
   spaceId: SpaceId,
-  visitor: VisitorIdentity & { policy: CarryingMap; senses?: VisitorSenses },
+  visitor: ActingVisitor,
   perception?: WorldPerceptionPolicy,
   targetId?: string,
 ) {
@@ -133,10 +156,24 @@ export function witnessedSpeech(
   state: WorldState,
   speaker: WorldPersonaId,
   policy: WorldPerceptionPolicy | undefined,
+  visitor?: ActingVisitor,
 ): VisitorSpeech {
   const { recipientActorId, speakerActorId } = speech;
   if (speech.kind === "whisper" && recipientActorId === undefined)
     return { ...speech, spaceId, witnesses: [] };
+  if (visitor && !speakerActorId) {
+    const { seen, heard } = visitorAudience(state, spaceId, visitor, policy);
+    const witnesses = speech.kind === "say" ? heard : seen;
+    if (!recipientActorId) return { ...speech, spaceId, witnesses };
+    // Direct recipients need hearing even when they do not see the gesture.
+    const hears = heard.includes(recipientActorId);
+    return {
+      ...speech,
+      spaceId,
+      witnesses: hears ? witnesses.filter((id) => id !== recipientActorId) : witnesses,
+      ...(!hears && { recipientUnheard: true }),
+    };
+  }
   // Onlookers of a whisper to a character see it happen, as they would see an emote.
   const local = visitorWitnesses(state, spaceId).arrivals.filter(
     (id) => id !== recipientActorId && id !== speakerActorId,

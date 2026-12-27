@@ -124,7 +124,7 @@ const factIndexes = new WeakMap<
 
 /** The pack's own record of a fact, which says whether it may be told. */
 export function visitorFactRecord(
-  policy: CarryingMap,
+  policy: Pick<CarryingMap, "facts">,
   subject: string,
   fact: string,
 ): CarryingFact | undefined {
@@ -144,7 +144,7 @@ export function visitorFactRecord(
 }
 
 /** What the pack plainly says of a thing or a kind of body, when it says it. */
-export function visitorFact(policy: CarryingMap, subject: string, fact: string) {
+export function visitorFact(policy: Pick<CarryingMap, "facts">, subject: string, fact: string) {
   return visitorFactRecord(policy, subject, fact)?.value;
 }
 

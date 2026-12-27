@@ -44,12 +44,20 @@ export function witnessedVisit(
         : placeBefore(transition),
       state,
     );
+    // Sight already accounts for ordinary footsteps. Keep both senses for a noisy crossing.
+    const footsteps = ({ seen, heard }: ReturnType<typeof visitorAudience>) => {
+      if (transition.kind === "moved" && transition.laden) return heard;
+      const visible = new Set(seen);
+      return heard.filter((id) => !visible.has(id));
+    };
+    const heardArrivals = footsteps(into),
+      heardDepartures = footsteps(from);
     return {
       ...transition,
       arrivals: into.seen,
       departures: from.seen,
-      heardArrivals: into.heard,
-      heardDepartures: from.heard,
+      ...(heardArrivals.length && { heardArrivals }),
+      ...(heardDepartures.length && { heardDepartures }),
     };
   }
   if (transition.kind === "left")
