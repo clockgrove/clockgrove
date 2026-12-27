@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 4
 // test-claim: Living game points follow the listener and the doer, including repeated uses and drops. Packs reject absent subjects.
-import {decodeResource,encodeResource} from "@clockgrove/world-pack-sdk";
+import {decodeResource,encodeResource} from "../../world-pack-sdk/src/index.js";
 import {type Json,sha256Hex} from "../../simulator/test/fixtures/lamp-hall.js";
 import {expect,it} from "vitest";
 import {hummingCaveSource} from "../../simulator/test/fixtures/humming-cave.js";
