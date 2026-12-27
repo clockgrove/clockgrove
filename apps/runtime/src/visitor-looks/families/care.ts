@@ -54,7 +54,7 @@ export const careLookFamily: LookFamily<"care"> = {
           resources,
           view,
         } = look;
-        if (!policy.playerNeeds || look.watching) return {};
+        if (!policy.playerNeeds || (look.guest && !look.playingGuest)) return {};
         const act = {
           ...visitor,
           principalId: authorization.principalId,
