@@ -43,9 +43,9 @@ defineSharedTool<Args>({
     token: text,
     kind: kind(...actions.keys()),
     ...Object.fromEntries(fields.map((field) => [field, schemas.get(field)!])),
-    ticket,
+    ticket, confirm: text,
   },
-  optional: [...fields, "ticket"],
+  optional: [...fields, "ticket", "confirm"],
   run: async ({ scopeOf, perform }, args) => {
     const token = args.token!;
     const action: Fields = { kind: args.kind };
@@ -68,7 +68,7 @@ defineSharedTool<Args>({
       token,
       await scopeOf(token),
       "commons",
-      { action },
+      { action, ...(args.confirm !== undefined && {confirmCommandId: args.confirm}) },
       undefined,
       args.ticket,
     );
@@ -87,8 +87,9 @@ for (const [act, { fields, optional = [], played: as }] of played.flatMap(({ act
     properties: {
       ...Object.fromEntries([...fields, ...optional].map((field) => [field, schemas.get(field)!])),
       ticket,
+      ...(["accept","lift","let-go"].includes(act) && { confirm: text }),
     },
-    optional: [...optional, "ticket"],
+    optional: [...optional, "ticket", ...(["accept","lift","let-go"].includes(act) ? ["confirm"] : [])],
     run: (shared, args, context) =>
       sharedRun("shared_commons")(shared, { ...args, kind: act }, context),
   });

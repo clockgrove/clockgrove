@@ -1,3 +1,4 @@
+import { confirmFalls } from "./confirming.js";
 import type { SpaceId } from "@clockgrove/contracts";
 import {
   carriedAlong,
@@ -35,7 +36,7 @@ export function settleRaised(
       (event.type === "lift.set-down" &&
         after.structure?.some((p) => p.build && p.id === event.payload.objectId)),
   );
-  const told = { lifecycle, changed: after, remaining: act.locked.document.schedules };
+  const told = { lifecycle, notices: [], changed: after, remaining: act.locked.document.schedules };
   if (raised < 0) return { ok: true, record: told } as const;
   const result = afterSupportChange(act, after, act.current.possessions, act.eventAt(raised));
   if (!result.ok) return result;
@@ -53,6 +54,8 @@ export function recordTold(
   const lifecycle = causedEvents(act, act.state, events);
   const result = settleRaised(act, lifecycle, followed(act.state, lifecycle));
   if (!result.ok) return refused(result);
+  const warning = confirmFalls(act, result.record.notices);
+  if (warning) return warning;
   return act.perceiveEvents(act.append(VISITOR_TRANSITION, null, { ...result.record, ...record }));
 }
 

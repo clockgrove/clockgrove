@@ -1,3 +1,4 @@
+import { confirmFalls, withoutConfirmation } from "../confirming.js";
 import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
   characterHolder,
@@ -177,7 +178,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
-    if (!installed.spaceDefinitions || !holdsOnly(payload, "characterId", "action"))
+    if (!installed.spaceDefinitions || !holdsOnly(withoutConfirmation(payload), "characterId", "action"))
       return undefined;
     const act = decodeAsked(payload.action);
     return (
@@ -375,6 +376,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
       decided.outcome === "used" ? act.current.possessions : decided.possessions,
     );
     if (!result.ok) return refused(result);
+  const warning = confirmFalls(act, result.notices);
+  if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: state.revision + 1n });
     const person = characterHolder(characterId);
     const stamp = {

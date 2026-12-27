@@ -205,6 +205,28 @@ async function sceneReader(
     );
 }
 
+it("binds the warning for a visible load to the pickup, player and current scene", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture, "falling-light");
+    const {submit,identity} = world;
+    const alice = await addAlice(world);
+    await submit("join");
+    await submit("alice-join",undefined,null,alice);
+    const action = {kind:"pickup",objectId:"beacon.chair"};
+    const lift = (key:string, confirmCommandId?:string, actor = identity) =>
+      submit(key,{action,...(confirmCommandId && {confirmCommandId})},null,actor,"visitor.mobility");
+    const warning = {events:[],value:{refusal:{code:"confirmation-required",reason:"This will bring down Hammer."}}};
+    expect(await lift("warn")).toMatchObject(warning);
+    expect(await lift("other","warn",alice)).toMatchObject(warning);
+    expect(await submit("different",{action:{...action,objectId:"beacon.axe-01"},confirmCommandId:"warn"},null,identity,"visitor.mobility")).toMatchObject({events:[],value:{refusal:{code:"invalid-input"}}});
+    expect((await submit("change",{kind:"pickup",objectId:"beacon.axe-01"})).value.status).toBe("committed");
+    expect(await lift("again","warn")).toMatchObject(warning);
+    const fall = await lift("yes","again");
+    expect(fall.value.status).toBe("committed");
+    expect(fall.events.at(-1)?.payload).toMatchObject({notice:{change:{objectId:"beacon.hammer",to:"fallen"}}});
+  });
+});
+
 it("sees the last light fall out of the gallery on replay", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const world = await visitorFixture(fixture, "falling-light");
@@ -228,12 +250,15 @@ it("sees the last light fall out of the gallery on replay", async () => {
     const read = await sceneReader(fixture, world);
     const { cursor } = await read();
     const fall = await submit("lift", { kind: "pickup", objectId: "beacon.chair" }, 3n, alice);
+    expect(fall.value.status).toBe("committed");
     expect(fall.events.at(-1)?.payload).toMatchObject({
       notice: { origin: "beacon.gallery", originLit: true },
     });
-    expect((await read(cursor)).frames).toContainEqual(
+    const {frames} = await read(cursor);
+    expect(frames).toContainEqual(
       expect.objectContaining({ modality: "sight", description: "Something falls." }),
     );
+    expect(JSON.stringify(frames)).not.toContain("beacon.chair");
   });
 });
 

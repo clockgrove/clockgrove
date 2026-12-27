@@ -95,9 +95,10 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
   expect(world.thing(board)?.damage?.fallen).toBeUndefined();
   expect((await enter()).refusal).toBeUndefined();
   expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
-  const removed = await world.act("bo", "visitor.mobility", {
-    action: { kind: "pickup", objectId: post },
-  });
+  const action = {kind:"pickup",objectId:post};
+  const warning = await world.act("bo","visitor.mobility",{action});
+  expect(warning.refusal).toMatchObject({code:"confirmation-required",reason:"This will bring down Chair, Glass."});
+  const removed = await world.act("bo", "visitor.mobility", {action,confirmCommandId:warning.commandId});
   expect(removed.refusal).toBeUndefined();
   for (const id of [beam, board])
     expect(world.thing(id)?.damage?.fallen).toBe(removed.events[0]!.eventId);

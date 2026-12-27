@@ -392,6 +392,13 @@ revision, adding `payload.confirmCommandId` equal to the warning command ID.
 A different act cannot use the warning. The confirmed event payload and Why’s
 `visitorUse` carry `confirmed: true`. An exact retry reads its receipt.
 
+A visitor who can see a support and what will fall gets the same confirmation
+before bringing it down, including by pickup, a joint lift or asking a character.
+One warning names the foreseeable falls in settling order. Repeat the command
+with `confirmCommandId` only after agreement. A changed scene or different act
+requires a fresh warning if the fall is still foreseeable. Unseen falls proceed
+without warning. Their sights and sounds follow ordinary perception rules.
+
 A successful action advances the partition revision and emits one public
 `visitor.use` event. Its payload records the two object IDs, use, space, resulting
 condition, revision and simulation time. The envelope identifies the persona.

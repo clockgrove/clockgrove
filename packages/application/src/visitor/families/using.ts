@@ -65,12 +65,17 @@ function recordUse(
   act: VisitorAct,
   after: WorldState,
   facts: Omit<VisitorUsePayload, "deed" | "revision" | "simulationTime">,
+  confirm?: ReturnType<typeof confirming>,
 ): WorldCommandAppend {
   const result =
     facts.use === "shove"
       ? ({ ok: true, state: after, notices: [] } as const)
       : afterSupportChange(act, after);
   if (!result.ok) return refused(result);
+  if (confirm) {
+    const warning = confirm.falls(result.notices) ?? confirm.warning(facts.targetId, facts.condition, {use: facts.use});
+    if (warning) return warning;
+  }
   const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
   const deed = deedOfUse({ ...act, after: next }, facts);
   const payload: VisitorUsePayload = {
@@ -191,19 +196,17 @@ export const usingFamily: VisitorFamily<"using"> = {
     if (!found.ok) return refused(found);
     const action = { ...objectUse, toolId: found.first, targetId: found.other! };
     const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
-    if (!confirm.matches()) return confirm.mismatch();
     const settled = decideVisitorUse(policy, current, act, action, act.eventId);
     if (!settled.ok) return refused(settled);
     const { personaId: _persona, ...facts } = settled.transition;
     const person = personaHolder(act.personaId);
     const tired = facts.use !== "consume" && tooTired(act, person);
     if (tired) return tired;
-    const warned = confirm.warning(facts.targetId, facts.condition, { use: objectUse.use });
-    if (warned) return warned;
+
     return recordUse(worked(act, person, facts), settled.state, {
       ...(confirmCommandId !== undefined && { confirmed: true }),
       ...facts,
-    });
+    },confirm);
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
   // For every family that records a use.

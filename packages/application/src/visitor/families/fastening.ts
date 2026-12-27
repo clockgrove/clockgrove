@@ -1,3 +1,4 @@
+import { withoutConfirmation } from "../confirming.js";
 import type { SpaceId } from "@clockgrove/contracts";
 import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
@@ -65,14 +66,14 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       kind === "bar" &&
       typeof objectId === "string" &&
       typeof targetId === "string" &&
-      holdsOnly(payload, "objectId", "targetId")
+      holdsOnly(withoutConfirmation(payload), "objectId", "targetId")
     )
       return joined({ fastening: { kind, objectId, targetId } });
     if (
       kind === "brace" &&
       typeof objectId === "string" &&
       typeof exit === "string" &&
-      holdsOnly(payload, "objectId", "exit")
+      holdsOnly(withoutConfirmation(payload), "objectId", "exit")
     )
       return joined({ fastening: { kind, objectId, exit } });
     if (typeof target !== "string") return;

@@ -1,3 +1,4 @@
+import { confirmFalls } from "./confirming.js";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type PersonEventData, personOf, visitorKey } from "@clockgrove/domain";
 import {
@@ -95,6 +96,8 @@ export function advanceLift(
     after,
   );
   if (!result.ok) return;
+  const warning = confirmFalls(act, result.record.notices);
+  if (warning) return warning;
   const append = act.append(VISITOR_TRANSITION, null, result.record);
   // The helper's reply is what bears their name, and what falls because the thing went up. The asker's
   // own act may hold more than the ask: its return to play, an offer it ends, or whoever goes after them.

@@ -1,3 +1,4 @@
+import { withoutConfirmation } from "../confirming.js";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
 import { afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
@@ -54,7 +55,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   perceived: true,
   checksGuards: true,
   decode: ({ payload, installed }) =>
-    installed.spaceDefinitions && holdsOnly(payload, "action")
+    installed.spaceDefinitions && holdsOnly(withoutConfirmation(payload), "action")
       ? joined({ action: decodeCarrying(payload.action) })
       : undefined,
   offers(scene) {

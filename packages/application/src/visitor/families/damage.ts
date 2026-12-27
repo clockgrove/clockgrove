@@ -4,7 +4,7 @@ import {
   type DamageAct,
   decideDamage,
   perceiveDamage,
-  visitorDark,
+
   visitorFact,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -124,7 +124,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       action = { kind: "mend", toolId, targetId, materialId: material.first };
     }
     const confirm = confirming(act, damage, confirmCommandId !== undefined);
-    if (!confirm.matches()) return confirm.mismatch();
+
     const person = personaHolder(act.personaId);
     const tired = tooTired(act, person);
     if (tired) return tired;
@@ -141,13 +141,13 @@ export const damageFamily: VisitorFamily<"damage"> = {
       act.eventId,
     );
     if (!result.ok) return refused(result);
-    const falls =
-      result.changes.some((c) => c.how === "collapse" && c.spaceId === act.spaceId) &&
-      !visitorDark(map, act.spaceId, act.state, act.senses);
+    const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
+    const falls = confirm.falls(notices);
+    if (falls) return falls;
     const broken = result.changes.some((c) => c.objectId === targetId && c.to === "broken");
     const warning = confirm.warning(targetId, broken ? { broken: true } : undefined, {
       use: action.kind,
-      breaking: falls,
+
     });
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
@@ -163,7 +163,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     };
     const append = worked(act, person).append(VISITOR_USE, payload, {
       ...settlingGone(act, next),
-      notices: damageNotices(map, act.state, next, result.changes, act.senses),
+      notices,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });
     return act.perceiveEvents(append);

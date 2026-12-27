@@ -1,12 +1,13 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
-  canonicalBytes,
+  canonicalBytes, knownVisitorItem, visitorDark, visitorInView,
   sha256Hex,
   type VisitorUseTransition,
   visitorItemById,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { refused, type VisitorAct } from "./act.js";
+import type { DamageNotice } from "./damage.js";
 import type { VisitorPayload } from "./family.js";
 
 /** The warned command an act confirms, when its payload names one. */
@@ -14,6 +15,13 @@ export function confirmationOf(payload: VisitorPayload) {
   return "confirmCommandId" in payload
     ? { confirmCommandId: decodeOpaqueId(payload.confirmCommandId, "CommandId") }
     : undefined;
+}
+
+/** Keep the receipt outside the family's exact action fields. */
+export function withoutConfirmation(payload: VisitorPayload) {
+  if (!confirmationOf(payload)) return payload;
+  const {confirmCommandId: _, ...fields} = payload;
+  return fields;
 }
 
 /**
@@ -57,6 +65,12 @@ export function confirming(
   }
   return {
     warn,
+    falls(notices: readonly DamageNotice[]): WorldCommandAppend | undefined {
+      if (confirmed && this.matches()) return;
+      const names = foreseeableFalls(act, notices);
+      if (names.length) return warn(`This will bring down ${names.join(", ")}.`);
+      if (!this.matches()) return this.mismatch();
+    },
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),
     mismatch: () =>
@@ -98,4 +112,33 @@ export function confirming(
       return warn(reason);
     },
   };
+}
+
+/** Read the scene before the act. A landing in this room cannot reveal a load upstairs. */
+function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
+  if (!notices.some(({change}) => change.to === "fallen")) return [];
+  const {policy, state, spaceId, senses} = act;
+  if (visitorDark(policy, spaceId, state, senses)) return [];
+  const visible = visitorInView(policy, act.current, act, spaceId);
+  const name = (id: string) => {
+    const item = visible?.has(id) && visitorItemById(policy, id);
+    return item && knownVisitorItem(policy, act, item)?.name;
+  };
+  const names: string[] = [];
+  const unforeseen = new Set<string>();
+  for (const {change: {objectId, by, to}} of notices) {
+    if (to !== "fallen") continue;
+    const part = name(objectId);
+    if (!part || (by && (!name(by) || unforeseen.has(by)))) unforeseen.add(objectId);
+    else names.push(part);
+  }
+  return names;
+}
+
+/** Include the whole request (including a carried act's skill claim), except the receipt itself. */
+export function confirmFalls(act: VisitorAct, notices: readonly DamageNotice[] = []) {
+  const payload = act.request.command.payload as VisitorPayload;
+  const confirmed = "confirmCommandId" in payload;
+  if (!confirmed && !notices.length) return;
+  return confirming(act, withoutConfirmation(payload), confirmed).falls(notices);
 }

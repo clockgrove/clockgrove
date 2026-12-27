@@ -1,3 +1,4 @@
+import { withoutConfirmation } from "../confirming.js";
 import { ContractDecodeError, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import {
@@ -70,7 +71,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   checksGuards: true,
   decode({ payload, installed }) {
     const { action } = payload;
-    if (!holdsOnly(payload, "action") || !isRecord(action)) return undefined;
+    if (!holdsOnly(withoutConfirmation(payload), "action") || !isRecord(action)) return undefined;
     const way = readWayAction(action);
     if (way) return joined({ lifting: way });
     if (!installed.spaceDefinitions && action.kind !== "let-go") return undefined;
