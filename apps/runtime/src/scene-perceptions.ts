@@ -1190,7 +1190,8 @@ export async function readScenePerceptions(
     const actingPersona: WorldPersonaId | undefined = event.attribution.personaId;
     const media = request.mediaHistory;
     const handled = request.notebook?.handled;
-    const change = handled || media ? thingAct(event, entry.before, at) : undefined;
+    const change =
+      (handled || media) && visitors ? thingAct(event, entry.before, at, visitors) : undefined;
     // A media read folds the whole scene but needs no descriptions of unrelated events.
     if (
       media &&

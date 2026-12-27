@@ -15,9 +15,11 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
     time: "play",
     policy: ({ entities }) => ({
       livingOnly: true,
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: true, toolUses: ["pry"] } : item,
+      ),
       fastenings: [
-        { id: "catch", kind: "latch", on: { entityId: chest }, withstands: 10, fastened: false },
+        { id: "catch", kind: "latch", on: { entityId: chest }, withstands: 60, fastened: false },
       ],
     }),
     facts: [
@@ -49,7 +51,8 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
   await play({ kind: "carry", act: "pickup", thingId: hammer });
   for (const kind of ["light", "extinguish"]) await play({ kind, target: hammer });
   await play({ kind: "fasten", target: chest });
-  expect((await play({ kind: "force", target: chest })).fastening).toBe("forced");
+  expect((await play({ kind: "force", target: chest })).fastening).toBe("held");
+  expect((await play({ kind: "force", target: chest, toolId: hammer })).fastening).toBe("forced");
   await play({ kind: "bar", targetId: chest, objectId: "beacon.chair" });
   for (let i = 0; i < 2; i++) await play({ kind: "hit", toolId: hammer, targetId: desk });
   const history = async (token: string, thing: string) =>
@@ -62,8 +65,18 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
     [hammer, ["You lit Hammer.", "You put out Hammer."], ["lights Hammer.", "puts out Hammer."]],
     [
       chest,
-      ["You fastened Chest.", "You forced open Chest.", "You barred Chest with Chair."],
-      ["fastens Chest.", "forces open Chest.", "bars Chest with Chair."],
+      [
+        "You fastened Chest.",
+        "You tried to force open Chest.",
+        "You forced open Chest.",
+        "You barred Chest with Chair.",
+      ],
+      [
+        "fastens Chest.",
+        "tries to force open Chest.",
+        "forces open Chest.",
+        "bars Chest with Chair.",
+      ],
     ],
     [desk, ["You broke Desk."], ["breaks Desk."]],
   ] as const) {

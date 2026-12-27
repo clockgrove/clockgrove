@@ -34,7 +34,6 @@ declare module "../family.js" {
   }
 }
 export interface FasteningPayload extends FasteningChange {
-  readonly spaceId: string;
   readonly targetId?: string;
   readonly entry?: ReturnType<typeof forcedEntry>;
   readonly outcome: string;
@@ -204,7 +203,6 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         },
       );
     const payload: FasteningPayload = {
-      spaceId,
       ...(decision.targetId && { targetId: decision.targetId }),
       ...decision.change,
       outcome: decision.outcome,

@@ -13,10 +13,11 @@ import {
   VISITOR_WRITTEN,
   type VisitorRefereePayload,
   type VisitorUsePayload,
+  visitorOf,
 } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { parseOwningFact, type WorldState } from "@clockgrove/domain";
-import type { visitorItem } from "@clockgrove/kernel";
+import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
 export function claimedThing(payload: unknown) {
   const fact = (payload as { fact?: { action?: unknown } })?.fact;
@@ -26,7 +27,12 @@ export function claimedThing(payload: unknown) {
 }
 
 /** A committed act with a resolved thing, never a command's guessed name or a lock id. */
-export function thingAct(event: StoredEvent, before: WorldState, after: WorldState) {
+export function thingAct(
+  event: StoredEvent,
+  before: WorldState,
+  after: WorldState,
+  policy: VisitorMap,
+) {
   const act = (id: string, spaceId: string, past: string, present: string, other?: string) => ({
     id,
     spaceId,
@@ -36,9 +42,12 @@ export function thingAct(event: StoredEvent, before: WorldState, after: WorldSta
   });
   switch (event.type) {
     case VISITOR_FASTENING: {
-      const { targetId, spaceId, outcome, bar } = event.payload as FasteningPayload;
-      if (bar) return act(bar.targetId, spaceId, "barred", "bars", bar.objectId);
-      if (!targetId) return;
+      const { latch, targetId: forced, outcome, bar } = event.payload as FasteningPayload;
+      if (bar) return act(bar.targetId, bar.spaceId, "barred", "bars", bar.objectId);
+      const on = latch && policy.fastenings?.find((one) => one.id === latch.id)?.on;
+      const targetId = on && "entityId" in on ? on.entityId : forced;
+      const spaceId = visitorsOf(before).body(visitorOf(event.attribution))?.spaceId;
+      if (!targetId || !spaceId) return;
       switch (outcome) {
         case "fastened":
           return act(targetId, spaceId, "fastened", "fastens");
