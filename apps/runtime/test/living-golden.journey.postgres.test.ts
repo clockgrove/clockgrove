@@ -75,7 +75,7 @@ it("saves and replays a market win and a travelling friend's win",async({onTestF
  const before=tokens.get(2);
  await act(2,"go",{exit:"up"});
  expect(tokens.get(2)!==before).toBe(true);
- await act(2,"go",{exit:"down"});
+ await act(2,"say",{text:"Private arrival."});
  expect((await run(2,"play_leave",{stepOut:true})).outcome.status).toBe("committed");
  await pickup(1,"beacon.hammer");
  }
