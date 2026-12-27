@@ -63,7 +63,11 @@ for (const time of ["own", "play"] as const)
             {
               dueWork: new PostgreSqlDueWorkReader(client),
               journal: new PostgreSqlWorldCommandJournal(client),
-              behavior: { ...provisioned.behavior, visitorPolicyFor: async () => visitors.policy },
+              behavior: {
+                ...provisioned.behavior,
+                visitorPolicyFor: async () => visitors.policy,
+                spacesFor: async () => visitors.spaceDefinitions,
+              },
             },
           ),
         );
