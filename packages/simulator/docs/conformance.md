@@ -66,7 +66,7 @@ directory. Committed references are never rewritten. Review mismatches as in
 ```text
 worlds/<dir>/manifest.json                    the SDK source manifest
 worlds/<dir>/resources/<manifest path>        the exact resource bytes
-worlds/<dir>/media/<path>                     the files its [found media](../../world-pack-sdk/docs/visitors.md#found-media) name
+worlds/<dir>/media/<path>                     the files its [found media](../../world-pack-sdk/docs/visitor-policy/found-media.md) name
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
 worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of its bundle
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)

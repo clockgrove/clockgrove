@@ -214,6 +214,41 @@ const UNDO = ["visitor.commons", { action: { kind: "undo" } }] as const;
 /** A yes to the undo that the command `undo` asked for. */
 const AGREE = [UNDO[0], { action: { kind: "undo-agree", undoId: "undo" } }] as const;
 
+it.each(["crossing", "undo"])("keeps the original leader through %s", async (step) => {
+  await playPrivately(async ({ act, sql, provisioned, deliver }) => {
+    const { tenantId, worldId, timelineId } = provisioned.partition.target;
+    const leader = async () =>
+      (
+        await sql(`SET app.tenant_id = '${tenantId}'; SET app.principal_id = 'friend';
+      SELECT id FROM clockgrove.world_leader('${tenantId}', '${worldId}', '${timelineId}')`)
+      )
+        .split("\n")
+        .at(-1);
+    await act("friend", "visitor.join", {}, true);
+    if (step === "crossing") {
+      await sql(`INSERT INTO clockgrove.world_memberships
+        (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,'beacon.store',principal_id,'above','reader-above',roles,grants,privacy_ceiling,now()
+        FROM clockgrove.world_memberships WHERE principal_id='reader' AND persona_id='reader-persona'`);
+      await act("walk", "visitor.move", { exit: "north" });
+      await act("cross", "visitor.move", { exit: "up" });
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.events WHERE payload->>'crossing'='departs'"),
+      ).toBe("1");
+      expect(await leader()).toBe("reader-persona");
+      await deliver();
+      expect(await leader()).toBe("reader-above");
+    } else {
+      await act("say", "visitor.say", { text: "Hello" });
+      await act("out", "visitor.leave", {});
+      await act("back", "visitor.join", {});
+      expect(await leader()).toBe("friend-persona");
+      await act("undo", ...UNDO);
+      expect(await leader()).toBe("reader-persona");
+    }
+  });
+});
+
 it.each<[string, (played: Private) => Promise<void>]>([
   ["a traveller", ({ send }) => send()],
   [

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -16,6 +17,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class DocValidatorTest(unittest.TestCase):
+    def test_repository_links(self) -> None:
+        subprocess.run(
+            [
+                "node",
+                "--input-type=module",
+                "-e",
+                "import { checkDocumentationLinks } from './scripts/check-doc-links.mjs'; "
+                "checkDocumentationLinks(process.cwd());",
+            ],
+            cwd=REPO_ROOT,
+            check=True,
+        )
+
     def test_valid_existing_adr_is_accepted(self) -> None:
         path = REPO_ROOT / "docs/adr/clockgrove-adr-world-personas-and-object-mobility-policy.md"
         parsed = validate_adr_file(path)

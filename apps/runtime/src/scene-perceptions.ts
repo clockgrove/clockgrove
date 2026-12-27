@@ -54,6 +54,7 @@ import {
   fixedPoint,
   gamePhase,
   type Holder,
+  handCrossing,
   heldToHeat,
   personaHolder,
   samePerson,
@@ -435,12 +436,12 @@ const clipped = (text: string): string =>
     : `${text.slice(0, CAPTION_LIMIT - 1).replace(/[\uD800-\uDBFF]$/, "")}…`;
 
 /** What a visitor sees of a deal or face-up lay: each piece by name, or as many as a caption has room for. */
-function pieceCaption(names: readonly string[], prefix: string): string {
+function pieceCaption(names: readonly string[], prefix: string, suffix = ""): string {
   for (let named = names.length; ; named--) {
     const rest = names.length - named;
     const listed = [...names.slice(0, named), ...(rest > 0 ? [`${rest} more`] : [])];
     const all = [listed.slice(0, -1).join(", "), listed.at(-1)].filter(Boolean).join(" and ");
-    const text = `${prefix} ${all}.`;
+    const text = `${prefix} ${all}.${suffix}`;
     if (text.length <= CAPTION_LIMIT || named === 0) return text;
   }
 }
@@ -459,7 +460,7 @@ function describeHolding(
   if (assignedStartOf(payload) || sealedFactOf(payload)) return undefined;
   const fact = decodeHoldingFact(payload);
   const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
-  if (fact.action === "returned" || fact.action === "cleared") return undefined;
+  if (fact.action !== "dealt" && !("spaceId" in fact)) return undefined;
   const own = samePerson(fact.by, reader);
   if (fact.action === "dealt") {
     const pieces = fact.pieces.map(the);
@@ -468,7 +469,11 @@ function describeHolding(
           own: false,
           alone: true,
           modality: "sight",
-          text: pieceCaption(pieces, "You are dealt"),
+          text: pieceCaption(
+            pieces,
+            "You are dealt",
+            state.place ? ` ${handCrossing(policy?.holdings, fact.holding).notice}` : "",
+          ),
           people: [],
         } as const)
       : undefined;

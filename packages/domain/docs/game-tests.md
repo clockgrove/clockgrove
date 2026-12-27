@@ -1,7 +1,7 @@
 # Tests of skill
 
 A client may settle how well its player did something, never what is so. A game can declare
-[tests of skill](../../world-pack-sdk/docs/visitors.md#tests-of-skill-in-a-game), and one that declares none
+[tests of skill](../../world-pack-sdk/docs/visitor-policy/games.md#tests-of-skill-in-a-game), and one that declares none
 takes no claims. Only a game that players start may, so everyone in it began it or was invited.
 
 `visitor.try {gameId, result, type, action, confirmCommandId?}` carries one ordinary command: `type` is

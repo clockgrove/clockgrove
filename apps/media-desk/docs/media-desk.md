@@ -257,7 +257,7 @@ The describer is told: "Describe what the photo shows in one to three plain sent
 
 ## The author's filters
 
-A world's pack may turn on three optional filters in its [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings); the world signs them into each intake request's `filters`. Each is off unless the author turned it on, and the desk has no setting of its own for them.
+A world's pack may turn on three optional filters in its [bringing rules](../../../packages/world-pack-sdk/docs/visitor-policy/bringing.md); the world signs them into each intake request's `filters`. Each is off unless the author turned it on, and the desk has no setting of its own for them.
 
 They run only once every fixed check has passed (`src/filters.ts`), so a file a fixed check refuses is refused with the same category, after the same judge call, whichever filters are on.
 
@@ -312,7 +312,7 @@ Every store call carries its own time limit (`STORE_CALL_MS`, 20 s). The holding
 
 ## The author's files
 
-The photographs, recordings and films a world's author gave its things ([found media](../../../packages/world-pack-sdk/docs/visitors.md#found-media)) are in one directory of the desk's image, `MEDIA_DESK_AUTHORED_DIR`, staged there by the world's deploy (`src/authored.ts`). Its `index.json` maps each asset id to `{ "file", "type" }`: a file beside it and the media type the pack's build read from it. The index is read once, when the desk starts. `POST /asset` sends one file, exactly as the author gave it, to the world's signed request for its asset id, accepted once. Nothing lists the files, and an id the index lacks is `not-found`. They cost no budget and are never erased: a later deploy replaces them.
+The photographs, recordings and films a world's author gave its things ([found media](../../../packages/world-pack-sdk/docs/visitor-policy/found-media.md)) are in one directory of the desk's image, `MEDIA_DESK_AUTHORED_DIR`, staged there by the world's deploy (`src/authored.ts`). Its `index.json` maps each asset id to `{ "file", "type" }`: a file beside it and the media type the pack's build read from it. The index is read once, when the desk starts. `POST /asset` sends one file, exactly as the author gave it, to the world's signed request for its asset id, accepted once. Nothing lists the files, and an id the index lacks is `not-found`. They cost no budget and are never erased: a later deploy replaces them.
 
 ## Running the desk
 
@@ -587,7 +587,7 @@ It works the same for every kind of private game, played alone or with others, b
 
 ### The shared space
 
-A visitor of the world's shared space, a guest or signed in, hears their turns too. The client SDK's `worldTurn({ look, told?, perceived?, command? }, before?)` makes the record of a turn (`worldTurnRecord`) from the world's own reads: `WorldClient.readVisitorLook`, and what they perceived, which is `WorldClient.readGuestPerceptions` for a guest and `worldPerceptions(frames, nameOf)` of the scene feed's perceptions for a signed-in visitor. `told` is why the world refused their command, or a ruling's words. The record is `{ place: { id, name, description }, things: [{ id, name }], carried, heard, lines: [{ text, speaker?, change?: { kind, sound?, exit? } }] }` and nothing else of the reads. A look lists every sound change the visitor ever heard, so the record keeps only this turn's: those its perceptions tell, where they tell them (a guest's by its event, a scene feed's hearing frame by its words), and then those the look before lacked. An emote is told by the narrator with its author's name. `worldPlace(turn)` asks for the place's sound. A guest's token grants no media, so a world's owner grants guests `voice` and `ambient_sound` in the pack's [`guestMedia`](../../../packages/world-pack-sdk/docs/visitors.md#guests-in-the-shared-space); without it the Settings read refuses them and nothing is asked for.
+A visitor of the world's shared space, a guest or signed in, hears their turns too. The client SDK's `worldTurn({ look, told?, perceived?, command? }, before?)` makes the record of a turn (`worldTurnRecord`) from the world's own reads: `WorldClient.readVisitorLook`, and what they perceived, which is `WorldClient.readGuestPerceptions` for a guest and `worldPerceptions(frames, nameOf)` of the scene feed's perceptions for a signed-in visitor. `told` is why the world refused their command, or a ruling's words. The record is `{ place: { id, name, description }, things: [{ id, name }], carried, heard, lines: [{ text, speaker?, change?: { kind, sound?, exit? } }] }` and nothing else of the reads. A look lists every sound change the visitor ever heard, so the record keeps only this turn's: those its perceptions tell, where they tell them (a guest's by its event, a scene feed's hearing frame by its words), and then those the look before lacked. An emote is told by the narrator with its author's name. `worldPlace(turn)` asks for the place's sound. A guest's token grants no media, so a world's owner grants guests `voice` and `ambient_sound` in the pack's [`guestMedia`](../../../packages/world-pack-sdk/docs/visitor-policy/guests.md); without it the Settings read refuses them and nothing is asked for.
 
 ### Sound on, and the budget
 

@@ -4,7 +4,7 @@ A visitor can hand a [character or an animal](../../../docs/world-and-play.md#pl
 A character also acts of its [own accord](#rules), and [stays](#exchanges) while a player talks with it.
 All of it runs in towns and private worlds, with no model. It turns on
 [plain facts](../../world-pack-sdk/docs/facts.md) of a thing or a kind of body, or the character's
-[`manner`](../../world-pack-sdk/docs/visitors.md#manner) in the visitor policy, never on one creature.
+[`manner`](../../world-pack-sdk/docs/visitor-policy/manner.md) in the visitor policy, never on one creature.
 
 [word-budget]: # (77)
 

@@ -31,7 +31,7 @@ their facts:
 
 ## Know-how
 
-The pack's [`knowHow`](../../world-pack-sdk/docs/visitors.md#know-how) says which uses need it. A use
+The pack's [`knowHow`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#know-how) says which uses need it. A use
 is refused `know-how` to whoever lacks any kind that opens it.
 
 `decideTeaching` is the one act of teaching. Whoever teaches must know it (`not-known`), whoever
@@ -43,7 +43,7 @@ pack names, or doing the use that works it out, teaches too.
 
 ## Tiredness
 
-Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitors.md#tiredness), each act of work
+Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#tiredness), each act of work
 moves `tiredUntil` on by `restMs`. `tirednessOf` counts the acts not yet rested from. At the `limit`
 the next is refused `tired`, until enough world time has passed. Nothing else rests anyone.
 

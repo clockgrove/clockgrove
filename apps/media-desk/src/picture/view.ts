@@ -89,7 +89,7 @@ export function decodeAnswer(value: unknown): PrivateGameAnswer {
 
 /**
  * A hidden or grouped thing goes by its own handle once found, and in the light by its group's, two
- * prefixes the pack format reserves (packages/world-pack-sdk/docs/visitors.md). No answer says which
+ * prefixes the pack format reserves (packages/world-pack-sdk/docs/visitor-policy/discovery.md). No answer says which
  * group a thing is of, so a handle of one form may stand for a thing known by the other.
  */
 const FORMS = ["visitor-object-", "visitor-group-"] as const;
