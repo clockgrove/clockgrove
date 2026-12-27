@@ -122,7 +122,7 @@ function unavailable(act: VisitorAct, chosen?: string) {
 }
 
 /** Conditions on a known passage, in the order the walker encounters them. */
-function moveDenial(
+export function moveDenial(
   {
     policy,
     state,
@@ -141,49 +141,6 @@ function moveDenial(
   if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
     return { code: "state-condition", reason: exit.requires.reason };
   return undefined;
-}
-
-/** Try a step without settling it. Only a passage the visitor can find can have a spoken obstacle. */
-export function previewVisitorMove(
-  installed: InstalledVisitorPolicy,
-  visitor: {
-    readonly personaId: WorldPersonaId;
-    readonly senses: VisitorSenses;
-    readonly roles: readonly string[];
-    readonly possessions: readonly Possession[];
-  },
-  state: WorldState,
-  from: SpaceId,
-  exit: string,
-) {
-  const policy = handsMap(installed);
-  const move = decideVisitorAction(policy, from, { kind: "move", exit }, { ...visitor, state });
-  if (!move.ok || move.transition?.kind !== "moved") return;
-  const { spaceId } = move;
-  const inventory = visitorInventory(visitor.possessions, visitor.personaId);
-  const denial = moveDenial({ ...visitor, policy, state }, move.transition, inventory);
-  if (denial) return { spaceId, reason: denial.reason };
-  const person = personaHolder(visitor.personaId);
-  const together = borneBy(state, person, from);
-  if (!together && !inventory.length) return { spaceId, state };
-  const destination = { spaceId, exit, frameId: frameOf(installed, spaceId) };
-  if (together) {
-    const carried = previewLiftCrossing(
-      policy,
-      { state, possessions: visitor.possessions },
-      { person, spaceId: from, roles: visitor.roles, senses: visitor.senses },
-      destination,
-    );
-    return carried.ok ? { spaceId, state: carried.state } : { spaceId, reason: carried.reason };
-  }
-  // Carry the projected possessions forward so later steps judge the same load in their own room.
-  const crossing = decideVisitorMobility(
-    policy,
-    { state, possessions: visitor.possessions },
-    { ...visitor, spaceId: from, presentPersonas: [] },
-    { kind: "crossSpace", ...destination },
-  );
-  return crossing.ok ? { spaceId, state: crossing.state } : { spaceId, reason: crossing.reason };
 }
 
 export const movingFamily: VisitorFamily<"moving"> = {

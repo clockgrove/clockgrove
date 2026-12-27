@@ -29,7 +29,7 @@ For directions, send `{backTo}` instead, with the id of a place the visitor has 
 No game is needed. The reply is `{hint: {backTo, exits, text}}`. Follow the exit names
 in order. Prefer the fewest exits the visitor can take now through visited places,
 in pack order for ties. If all known routes need help, a change of load or
-a condition met, the shortest wins and the text names the first blocked exit
-with the move's refusal. Both searches skip passages held shut. In darkness only lit or remembered passages count.
+a condition met, choose the shortest route, breaking ties by fewer blocked exits
+then pack order. The text gives each known obstacle at its exit in the move's words. Both searches skip passages held shut. In darkness only lit or remembered passages count.
 At the destination the list is empty. An unknown or unreachable
 destination gives the same `no-route` refusal. Asking takes no time and moves nobody.

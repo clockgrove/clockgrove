@@ -95,7 +95,10 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
-  readonly roles: readonly string[];
+  readonly withMoves: <T>(
+    exit: string,
+    search: (judge: ReturnType<typeof import("@clockgrove/application").visitorMoveJudge>) => T,
+  ) => Promise<T | undefined>;
   readonly installed: InstalledVisitorPolicy;
 }
 

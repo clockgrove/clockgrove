@@ -1,4 +1,10 @@
-import type { AttributionEnvelope, ObjectId, SpaceId } from "@clockgrove/contracts";
+import {
+  type AttributionEnvelope,
+  decodeAttributionEnvelope,
+  type ObjectId,
+  type SpaceId,
+} from "@clockgrove/contracts";
+
 import {
   type CommandWorld,
   type VisitorIdentity,
@@ -11,12 +17,13 @@ import {
   returnBody,
   sensesOf,
   type VisitorSenses,
+  visitorInventory,
   visitorsOf,
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
-import { withdrawal } from "../visitor/families.list.js";
+import { moveDenial, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -29,7 +36,7 @@ import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
-import type { AdmittedVisitorAct } from "../visitor-command.js";
+import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
@@ -432,4 +439,68 @@ export function withdrawGone(
     return refusal;
   }
   return appendControl(request, locked, withdrawn.type, withdrawn.payload, withdrawn.record);
+}
+
+/** Judge known exits with the admitted move itself. Each branch gets its own document, never the
+ * mutable live partition. A refused crossing leaves the load beyond it undetermined. */
+export function visitorMoveJudge(
+  request: JournalExecuteRequest & { route: NonNullable<JournalExecuteRequest["route"]> },
+  locked: LockedPartitionState,
+  installed: InstalledVisitorPolicy,
+  behavior: WorldBehaviorPack,
+) {
+  const { live, ...snapshot } = locked;
+  const attribution = decodeAttributionEnvelope({
+    ...request.command.attribution,
+    authorityDecisionId: request.authorityDecision.authorityDecisionId,
+  });
+  const senses = locked.visitorSenses ?? { burning: [], discoveries: [], crossings: [] };
+  const possessions = locked.holdings?.possessions ?? [];
+  const personaId = request.authorityDecision.inputs.personaId!;
+  return (from: SpaceId, exit: string, projected?: WorldState) => {
+    const state = projected ?? locked.document.state;
+    const command = {
+      ...request.command,
+      expected: { partitionRevision: state.revision },
+      payload: { schemaVersion: 1, exit },
+    };
+    const asked = { ...request, command };
+    const admitted = admitVisitorAct(asked, installed);
+    const move = admitted.decide(from, {
+      state,
+      senses,
+      possessions,
+      amounts: behavior.policy.amounts,
+    });
+    if (!move.ok || move.transition?.kind !== "moved") return;
+    const { spaceId } = move;
+    if (!projected) {
+      const denial = moveDenial(
+        { state, policy: installed.policy, personaId, senses },
+        move.transition,
+        visitorInventory(possessions, personaId),
+      );
+      return { spaceId, reason: denial?.reason };
+    }
+    const result = runVisit(
+      { admitted, installed, referee: undefined },
+      asked,
+      {
+        ...snapshot,
+        visitorAnchor: from,
+        revision: state.revision,
+        document: { ...locked.document, state },
+      },
+      attribution,
+      behavior,
+      state,
+      senses,
+      undefined,
+      locked.sharedWorld === true || visitorsOf(state).shared(),
+    );
+    if (result.outcome === "committed") return { spaceId, state: result.after?.state };
+    const answer = result.stableResult as { refusal?: { reason?: string } };
+    if (answer.refusal?.reason) return { spaceId, reason: answer.refusal.reason };
+    return undefined;
+  };
 }

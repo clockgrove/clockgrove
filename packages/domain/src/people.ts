@@ -391,7 +391,7 @@ function withPerson(
 }
 
 /** The world after its bearers took `payload`'s thing through a way. */
-export function afterJointCrossing(
+function carried(
   state: WorldState,
   payload: Extract<PersonEventData, { type: "lift.carried" }>["payload"],
 ): WorldState {
@@ -533,7 +533,7 @@ export function reducePersonEvent(
       )
         return fail("objectId", "is not borne by them");
       if (event.type === "lift.raised") return fitPart(state, objectId, false);
-      if (event.type === "lift.carried") return afterJointCrossing(state, event.payload);
+      if (event.type === "lift.carried") return carried(state, event.payload);
       const released = withLifts(state, others);
       // Only a visitor's placement runs the consent and settlement decision. A resident
       // independently withdrawing from a lift releases the load as loose stock.
