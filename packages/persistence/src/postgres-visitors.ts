@@ -654,7 +654,19 @@ export function requireAbsentVisitor(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: VisitorScope,
-): Promise<void> {
+): Promise<void>;
+export function requireAbsentVisitor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  bodies: readonly VisitorBody[],
+): Promise<readonly VisitorBody[]>;
+export function requireAbsentVisitor(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  bodies?: readonly VisitorBody[],
+): Promise<void | readonly VisitorBody[]> {
   return withClientTransaction(client, { authorization }, async () => {
     if (
       authorization.tenantId !== scope.tenantId ||
@@ -665,7 +677,9 @@ export function requireAbsentVisitor(
       )
     )
       throw new AuthorizationRefusedError("You do not have permission to visit this world.");
-    await authorizeVisitor(client, { ...scope, watching: true });
+    const observer = { ...scope, watching: true };
+    await authorizeVisitor(client, observer);
+    if (bodies) return authorizedBodies(client, observer, bodies);
   });
 }
 
@@ -804,14 +818,22 @@ export function visitorsWhoMay(
   if (bodies.length === 0) return Promise.resolve([]);
   return withClientTransaction(client, { authorization }, async () => {
     await authorizeReader(client, authorization, scope);
-    const { rows } = await client.query(
-      `SELECT placed AS id FROM unnest($8::text[]) AS placed
-        WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,NULL,placed,$9)`,
-      [...visitorValues(scope), bodies.map(({ placedBy }) => placedBy), readGrant(scope)],
-    );
-    const rights = new Set((rows as { id: string }[]).map(({ id }) => id));
-    return bodies.filter(({ placedBy }) => rights.has(placedBy));
+    return authorizedBodies(client, scope, bodies);
   });
+}
+
+async function authorizedBodies(
+  client: PostgreSqlClient,
+  scope: VisitorScope,
+  bodies: readonly VisitorBody[],
+) {
+  const { rows } = await client.query(
+    `SELECT placed AS id FROM unnest($8::text[]) AS placed
+        WHERE clockgrove.visitor_authorized($1,$2,$3,$4,$5,$6,$7,NULL,placed,$9)`,
+    [...visitorValues(scope), bodies.map(({ placedBy }) => placedBy), readGrant(scope)],
+  );
+  const rights = new Set((rows as { id: string }[]).map(({ id }) => id));
+  return bodies.filter(({ placedBy }) => rights.has(placedBy));
 }
 
 /** How the caller came to where `body` stands, and the last gesture and remark `actorId` witnessed. */

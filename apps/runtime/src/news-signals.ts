@@ -26,7 +26,7 @@ import {
   guestScenePosition,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
-  visitorsWhoMay,
+  requireAbsentVisitor,
   type WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -514,7 +514,7 @@ async function currentWaits(
     partitionId,
   } = stored;
   if (clock?.skip?.some((one) => one.until !== undefined)) {
-    const visitors = await visitorsWhoMay(
+    const visitors = await requireAbsentVisitor(
       client,
       authorization,
       { ...scope, partitionId, personaId, worldMembershipId, watching: true },

@@ -9,7 +9,7 @@ export function skipRequests(
   clock: TimelineClockPolicy,
   state: WorldState,
   reader: VisitorIdentity,
-) {
+): { player: VisitorIdentity; wait: string }[] {
   const votes = clock.skip;
   if (
     !votes ||
