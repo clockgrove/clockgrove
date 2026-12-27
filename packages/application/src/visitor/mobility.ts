@@ -240,7 +240,7 @@ export function movePossessions(
     policy,
     current,
     visitor,
-    resolved,
+    receiving && resolved.kind === "give" ? { ...resolved, acceptingGift: true } : resolved,
     eventId,
     () => locked.live?.document.state ?? state,
   );

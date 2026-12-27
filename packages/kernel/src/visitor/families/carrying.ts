@@ -87,11 +87,11 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
       [...theirs, object.objectId],
       action.recipientShared ?? sharedBy(state, recipient),
     );
-    if (load.band === "too-much" && recipient.kind === "persona") {
+    if (load.band === "too-much" && recipient.kind === "persona" && action.acceptingGift) {
       const alone = carriedLoad(policy, state, bodyOf(policy, kind), [object.objectId]);
       return refuse("too-much", `You cannot accept the gift because ${tooMuchWhy(load, alone)}.`);
     }
-    if (character && load.band === "too-much")
+    if ((character || recipient.kind === "persona") && load.band === "too-much")
       return refuse(
         "too-much",
         `They cannot carry ${thingName(policy, object.objectId)} as well. You could keep it instead.`,
