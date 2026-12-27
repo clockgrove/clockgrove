@@ -311,7 +311,10 @@ function* residentTurns(
           if (!now || gamePhase(game, now) !== phase) break;
           const menu = choicesFor(acting, current, game, now, seat);
           if (!menu?.fallback) break;
+          const explore = acting.locked.exploreOutcome;
+          const replies = Object.keys(menu.options).filter(key => key !== menu.fallback);
           const picked =
+            seat.model && explore ? replies[explore("resident", replies.length + 1) - 1] :
             seat.model && Object.keys(menu.options).length
               ? yield {
                   seat,

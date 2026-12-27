@@ -19,13 +19,15 @@ type Ordinary =
   | { kind: "listen" | "touch" }
   | { kind: "light" | "extinguish"; target: string };
 
-export type Step = { player: number } & (
+export type Step = { player: number; outcomes?: number[] } & (
+  | { kind: "setup" | "fatal" }
   | (Ordinary & { result?: TryResult })
   | { kind: "leave" | "join" | "game-join" | "game-pass" }
   | { kind: "game-invite"; guest: number }
 );
 
 const fields = {
+  setup: [], fatal: [],
   move: ["exit"],
   pickup: ["objectId"],
   drop: ["objectId"],
@@ -71,17 +73,18 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
     if (typeof step.kind !== "string" || !step.kind) return;
     acts.push({ player, action });
     if (!Object.hasOwn(fields, step.kind)) continue;
+    if ("outcomes" in step && (!Array.isArray(step.outcomes) || !step.outcomes.every((n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0))) return;
     const keys = fields[step.kind as Step["kind"]];
     if (
       "result" in step &&
       (!TRY_RESULTS.includes(step.result) ||
-        step.kind === "leave" ||
+        step.kind === "setup" || step.kind === "fatal" || step.kind === "leave" ||
         step.kind === "join" ||
         step.kind.startsWith("game-"))
     )
       return;
     if (
-      Object.keys(step).length !== 2 + keys.length + Number("result" in step) ||
+      Object.keys(step).length !== 2 + keys.length + Number("result" in step) + Number("outcomes" in step) ||
       !keys.every((k) =>
         k === "act"
           ? typeof step.act?.kind === "string"
@@ -155,8 +158,10 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
 }
 
 export function command(step: Step, gameId: string | undefined, offers: readonly VisitorOffer[]) {
-  const { player: _, ...action } = step;
+  const { player: _, outcomes: _outcomes, ...action } = step;
   switch (action.kind) {
+    case "setup": return;
+    case "fatal": return { type: "visitor.care", payload: { action: {kind:"fatal", agree:["harm","fatal"]} } };
     case "leave":
       return { type: "visitor.leave", payload: {} };
     case "join":
@@ -283,7 +288,7 @@ export function actionScope(
     objects.length > 0 || policy.fastenings?.length || contents || use || tested("sensed");
   const departure =
     players > 1 && !!(handling || game.turns || event || game.space || game.abandonAfterMs);
-  const needed = handling || event || light || conditions.has("amount") || policy.carrying;
+  const needed = policy.playerNeeds || policy.holdings || handling || event || light || conditions.has("amount") || policy.carrying;
   function relevant({ act: { kind, help }, type, unseen, whole, resident }: VisitorOffer) {
     if (unseen || whole || resident) return false;
     if (
@@ -301,7 +306,8 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
-    if (type === event) return true;
+    if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
+    if (policy.holdings && ["lay","draw-card"].includes(kind)) return true;
     if (kind === "listen" || kind === "touch")
       return (
         policy.entities.some((item) => item.discoverBy === kind || item.group) ||
@@ -349,6 +355,9 @@ export async function* choices(
     const { personaId } = person(player);
     const space = spaceOf(player);
     if (!space) continue;
+    const needs = state.visitors?.find(v => v.personaId === personaId)?.needs;
+    if (needs?.diedBy) continue;
+    if (needs?.health === 0 && policy.game?.harm) yield [{ player, kind: "fatal" }];
     const offers = scope.needed ? await menu(player) : [];
     if (!offers) {
       yield "visitor menu unavailable";
@@ -401,7 +410,7 @@ export async function* choices(
 
     if (!open) continue;
     if (game.turns) yield [{ player, kind: "game-pass" }];
-    if (game.start.on !== "players" || open.players.length >= players) continue;
+    if (game.start.on !== "players" || open.players.length >= players + (game.turns?.characters?.length ?? 0)) continue;
     if (open.invited.some((p) => p.personaId === personaId)) yield [{ player, kind: "game-join" }];
     if (open.players.some((p) => p.personaId === personaId))
       for (let guest = 1; guest <= players; guest++) {

@@ -16,7 +16,7 @@ export function playOutcomes() {
     // Least fixed point: a cycle that can always be prolonged cannot force a win.
     for (const to of won)
       for (const group of incoming.get(to) ?? []) if (--group.remaining === 0) won.add(group.from);
-    return won.has(0) ? true : complete ? false : null;
+    return (index: number) => won.has(index) ? true : complete ? false : null;
   }
   return { choice, forced };
 }

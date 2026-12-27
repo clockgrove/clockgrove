@@ -6,6 +6,7 @@ import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
 import { actionScope, choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
+import { PlayBranches } from "./play-branches.js";
 import { playClocks } from "./play-clocks.js";
 import { playOutcomes } from "./play-outcomes.js";
 import { playPositions } from "./play-positions.js";
@@ -52,10 +53,10 @@ async function check(
       : policy.games?.find(({ id }) => id === options["--game"]);
   if (!game) return failure("UNSUPPORTED_GAME", "Select a declared game.");
   const role = game.players.roles?.[0];
-  const act = (before: Position, player: number, type: string, payload: object) =>
-    world.act(before, player, type, payload, role);
-  const players = Math.min(game.players.max, policy.maximumPlayers ?? game.players.max);
-  if (players < game.players.min)
+  const residents = game.turns?.characters ?? [];
+  const minimum = Math.max(1, game.players.min - residents.length);
+  const players = Math.min(game.players.max - residents.length, policy.maximumPlayers ?? game.players.max);
+  if (players < minimum)
     return failure("TOO_FEW_PLAYERS", "The world cannot seat enough players.");
   const goals = game.endings
     .filter((e) => e.result === "win" || e.others === "win")
@@ -88,9 +89,7 @@ async function check(
     );
     const reason = unsupported
       ? `phase ${unsupported.id} needs ${unsupported.rule === "sealed" ? "secret orders" : "a wall deadline"}`
-      : other.turns?.characters?.length
-        ? "resident seats"
-        : other.starts
+      : other.starts?.allocation.by === "choice"
           ? "assigned starts"
           : other.sides
             ? "sides"
@@ -113,18 +112,25 @@ async function check(
   const initialAwards = new Set<string>();
   // A route that uses an optional player without an arrival starts fully seated.
   const implicitSeats =
-    replay?.some((s) => s.player > game.players.min) && !replay.some((s) => s.kind === "join");
-  const seated = implicitSeats ? players : game.players.min;
+    replay?.some((s) => s.player > minimum) && !replay.some((s) => s.kind === "join");
+  const seated = implicitSeats ? players : minimum;
+  const setup = replay?.[0]?.kind === "setup" ? replay[0] : undefined;
+  let opening = new PlayBranches(setup?.outcomes);
+  const act = (before: Position, player: number, type: string, payload: object, branches: PlayBranches) =>
+    world.act(before, player, type, payload, role, branches);
   async function enter(player: number, action?: object) {
     const joined = action
-      ? await act(initial, player, "visitor.commons", { action })
-      : await act(initial, player, "visitor.join", {});
+      ? await act(initial, player, "visitor.commons", { action }, opening)
+      : await act(initial, player, "visitor.join", {}, opening);
     if (!joined.position)
       return failure("JOIN_FAILED", joined.refusal ?? joined.stopped, { complete: false, player });
     initial = joined.position;
     for (const point of awards(initial)) initialAwards.add(point);
     return undefined;
   }
+  const seat = async () => {
+  initial = world.initial;
+  initialAwards.clear();
   for (let player = 1; player <= seated; player++) {
     const failed = await enter(player);
     if (failed) return failed;
@@ -145,9 +151,13 @@ async function check(
       if (refused) return refused;
     }
   }
+  };
+  const failedSetup = await seat();
+  if (failedSetup) return failedSetup;
+  if (setup && (setup.player !== 1 || !opening.valid())) return failure("INVALID_STEP","Invalid setup outcomes.",{index:0});
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
-  const play = async (position: Position, step: Step) => {
+  const play = async (position: Position, step: Step, branches: PlayBranches) => {
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
     const cmd = command(
       step,
@@ -156,20 +166,23 @@ async function check(
     );
     if (!cmd) return { refusal: "Act not offered here." } as const;
     const { type, payload } = cmd;
-    return act(position, step.player, type, payload);
+    return act(position, step.player, type, payload, branches);
   };
   const won = (p: Position) =>
-    ending(p)?.players.some((player) => player.result === "win") ?? false;
+    ending(p)?.players.some((player) => player.result === "win" && !residents.some(r => r.actorId === player.personaId)) ?? false;
   if (replay) {
     let position = initial;
     for (const [index, step] of replay.entries()) {
+      if (step === setup) continue;
       if (
         ending(position) ||
         step.player > players ||
         (step.kind === "game-invite" && step.guest > players)
       )
         return failure("INVALID_STEP", "Game ended or player absent.", { index });
-      const next = await play(position, step);
+      const branches = new PlayBranches(step.outcomes);
+      const next = await play(position, step, branches);
+      if (step.outcomes && !branches.valid()) return failure("INVALID_STEP","Invalid outcomes.",{index});
       if (!next.position) return failure("STEP_FAILED", next.refusal ?? next.stopped, { index });
       position = next.position;
     }
@@ -193,8 +206,9 @@ async function check(
   const outcomes = playOutcomes();
   const acts = new Set(["move", "pickup", "drop"]);
   const positions = playPositions(clocks);
+  const uncertain = opening.answers.length > 0;
   const report = playReport(game.score?.points.map((point) => point.id) ?? [], goals, [
-    ...initialAwards,
+    ...(uncertain ? [] : initialAwards),
   ]);
   const { visits } = report;
   const pending = new Map<number, Position>();
@@ -217,11 +231,30 @@ async function check(
     if (!end) pending.set(index, position);
     return index;
   }
-  admit(initial);
   let stopped: string | undefined;
+  if (!uncertain) admit(initial);
+  else {
+    // One involuntary choice before the first act. All openings are at the
+    // same breadth-first depth. Never turn a favourable deal into a strategy.
+    visits.push({ awarded: [], elapsedMs: "0", won: false, incoming: [] });
+    const starts: number[] = [];
+    for (;;) {
+      const to = admit(initial);
+      if (to === undefined) { stopped = "max-positions"; break; }
+      report.connect({ from:0, to, step:{kind:"setup",player:1,outcomes:opening.answers},
+        spaceId:null, sources: opening.sources, durationMs:elapsed(initial), awards:[...initialAwards] });
+      starts.push(to);
+      const next = opening.next();
+      if (!next) { outcomes.choice(0, starts); break; }
+      if (starts.length >= limit) { stopped = "opening outcomes"; break; }
+      opening = next;
+      if (await seat()) { stopped = "unsettled opening"; break; }
+    }
+  }
   let attempts = 0;
   // Map iteration picks up newly admitted worlds in breadth-first order.
   search: for (const [from, position] of pending) {
+    if (stopped) break;
     pending.delete(from);
     let advanced = false;
     for await (const group of choices(
@@ -239,15 +272,20 @@ async function check(
         break search;
       }
       const successors: number[] = [];
+      let refused = false;
       for (const step of group) {
+        let count = 0;
+        for (let branches: PlayBranches | undefined = new PlayBranches(); branches; branches = branches.next()) {
+        if (++count > limit) { stopped = "act outcomes"; break search; }
         acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
         attempts++;
-        const next = await play(position, step);
+        const next = await play(position, step, branches);
         if (next.stopped) {
           stopped = next.stopped;
           break search;
         }
         if (!next.position) {
+          refused = true;
           if (step.kind === "move" && !step.result)
             report.blocked.push({ from, step, reason: next.refusal });
           continue;
@@ -261,10 +299,19 @@ async function check(
           position.document.state.visitors?.find(
             (v) => v.personaId === person(step.player).personaId,
           )?.spaceId ?? null;
+        const fatalFor = next.position.document.state.visitors?.flatMap(v => {
+          if (v.needs?.health !== 0 || v.needs.diedBy ||
+              position.document.state.visitors?.find(other => other.personaId === v.personaId)?.needs?.health === 0) return [];
+          for (let n = 1; n <= players; n++) if (v.personaId === person(n).personaId) return [n];
+          return [];
+        });
         report.connect({
           from,
           to,
-          step,
+          step: branches.answers.length ? {...step,outcomes:branches.answers} : step,
+          ...(branches.answers.length && {sources:branches.sources}),
+          ...(fatalFor?.length && {fatalFor}),
+          ...(step.kind === "fatal" && {death:policy.playerNeeds?.setback ? "setback" : "final"}),
           spaceId,
           durationMs: (
             next.position.document.state.simulationTime - position.document.state.simulationTime
@@ -274,7 +321,8 @@ async function check(
         successors.push(to);
         advanced = true;
       }
-      if (successors.length && successors.length !== group.length) {
+      }
+      if (successors.length && refused) {
         stopped = "unsettled-skill";
         break search;
       }
@@ -284,14 +332,15 @@ async function check(
   }
   if (!stopped && game.start.on === "event" && !started)
     stopped = `event not observed: ${game.start.type}`;
+  const forced = outcomes.forced(visits, !stopped);
   const result = {
     scope: { game: game.id, players, seated, ...(role && { role }), acts: [...acts], objects },
-    forcedWin: outcomes.forced(visits, !stopped),
+    forcedWin: forced(0),
     positions: visits.length,
     attempts,
     complete: !stopped,
     stopped: stopped ?? null,
-    ...report.finish(!stopped),
+    ...report.finish(!stopped, forced),
   };
   if (stopped) {
     const detail = clocks.size

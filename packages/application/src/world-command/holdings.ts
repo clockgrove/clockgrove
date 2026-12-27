@@ -22,6 +22,7 @@ export function dealHands(
   before: Dealt,
   visitors: ReturnType<typeof visitorsOf>,
   games: WorldState["games"],
+  explore?: LockedPartitionState["exploreOutcome"],
 ): Dealt {
   let { randomState } = before;
   const { held, facts } = settleHoldings(
@@ -34,6 +35,7 @@ export function dealHands(
         restoreNamedRandomState(randomState),
         stream,
         pieces,
+        explore,
       );
       randomState = serializeNamedRandomState(shuffled.randomState);
       return shuffled.order;
@@ -85,6 +87,7 @@ export function withHoldings(
     },
     live ? live.visitors : visitorsOf(left),
     left.games,
+    locked.exploreOutcome,
   );
   if (!facts.length) return act;
   const time = events.at(-1)!.simulationTime as SimTimeMs;

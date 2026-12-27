@@ -166,6 +166,8 @@ export interface PlaceRecord {
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  /** Offline exploration only. Never decoded from a visitor command. */
+  readonly exploreOutcome?: (source: string, size: number, ordinary?: number) => number;
   readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
   /** Authorized players, including those whose bodies are temporarily out of play. */

@@ -42,6 +42,8 @@ import {
   VISITOR_POLICY_TYPE,
 } from "../../world-pack-sdk/src/index.js";
 
+import type { PlayBranches } from "./play-branches.js";
+
 export interface Position {
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
@@ -150,6 +152,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     type: string,
     payload: object,
     role?: string,
+    branches?: PlayBranches,
     warningActHash?: string,
   ) {
     const identity = person(player);
@@ -196,7 +199,14 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     let continuation: LockedPartitionState["continuation"];
     const visitors = visitorsOf(before.document.state);
     const here = visitors.body(identity)?.spaceId;
+    let utilityAnswer: unknown;
     const runtime: DueWorkPorts = {
+      ...(branches && behavior.policy.utility?.decisionPoints && {
+        lateUtilityRun: () => async ({ record }) => {
+          const options = record.options.filter(o => o.key !== record.fallback);
+          return options[branches.pick("utility", options.length + 1) - 1]?.key;
+        },
+      }),
       ...(type === "visitor.referee" && {
         referee: {
           alias: "local",
@@ -234,13 +244,19 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             .map((item) => ({ ...item, scheduleId: item.id })),
       },
       journal: {
+        async recordedUtilityDecisions() { return undefined; },
+        async recordUtilityAnswer(_request, answer) { utilityAnswer = answer; },
         async executeWorldCommand(_request, step) {
           const document = live.document;
           const { state } = document;
           const visitors = visitorsOf(state);
           const bodies = visitors.all().filter(isPlaced);
           const anchor = visitors.body(identity)?.spaceId ?? null;
-          const append = step({
+          let append;
+          try {
+            append = step({
+            ...(branches && { exploreOutcome: branches.pick }),
+            ...(utilityAnswer !== undefined && { utilityAnswer }),
             document,
             live,
             clockPolicy: clock,
@@ -262,6 +278,11 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
                 .map((body) => body.personaId),
             },
           });
+          } catch (error) {
+            live.settle(false);
+            throw error;
+          }
+          utilityAnswer = undefined;
           live.settle(append.state !== undefined);
           if (append.outcome === "committed") {
             for (const { type, payload } of append.events) {
@@ -336,8 +357,9 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     type: string,
     payload: object,
     role?: string,
+    branches?: PlayBranches,
   ) {
-    const first = await submit(before, player, type, payload, role);
+    const first = await submit(before, player, type, payload, role, branches);
     if (first.warning === undefined) return first;
     const confirmed = await submit(
       { ...before, sequence: before.sequence + 1 },
@@ -345,6 +367,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       type,
       { ...payload, confirmCommandId: first.id },
       role,
+      branches,
       first.warning,
     );
     if (confirmed.warning !== undefined) return { stopped: "confirmation unavailable" } as const;
