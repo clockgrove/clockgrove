@@ -1,5 +1,5 @@
 // test-tier: 2
-// test-seconds: 120
+// test-seconds: 41
 // test-claim: Place owners commit quiet live and sleeping days through 12,800 residents within the inline budget.
 // test-reason: Building and journaling a town at all three scales needs the nightly runner.
 
@@ -26,13 +26,13 @@ it.each([128, 1280, 12800])(
     // single cold place fits the inline deadline, rounding up to an even split.
     const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
     const world = await placesWorld({ places, quietTown: true });
-    const start = world.birth.state.simulationTime;
+    const original = world.birth.state;
+    const start = original.simulationTime;
     // Sample between decision rounds, as in the kernel's quiet month.
     const dueAt = start + 3n * day;
-    const original = world.birth.state;
     const entities = Array.from({ length: size }, (_, i) => ({
       ...original.entities[i % places]!,
-      objectId: decodeOpaqueId("places.resident-" + String(i).padStart(5, "0"), "ObjectId"),
+      objectId: decodeOpaqueId(`places.resident-${String(i).padStart(5, "0")}`, "ObjectId"),
     }));
     const entries = entities.map(({ objectId }) => ({
       ...original.lifecycle!.entries[0]!,
@@ -55,7 +55,7 @@ it.each([128, 1280, 12800])(
         eventIndex: 0,
         randomStream: "genesis",
       }),
-    ).map((decision) => ({ ...decision, dueAt, idempotencyKey: decision.id + ":" + dueAt }));
+    ).map((decision) => ({ ...decision, dueAt, idempotencyKey: `${decision.id}:${dueAt}` }));
     expect(schedules).toHaveLength(size);
     const birth = {
       ...world.birth,
@@ -124,11 +124,14 @@ it.each([128, 1280, 12800])(
           );
           expect(max).toBeLessThan(CATCH_UP_BUDGET_MS);
           expect(events.length).toBeLessThanOrEqual(size);
-          expect(
-            await sql(
-              `SELECT count(*) FROM (SELECT partition_id FROM clockgrove.partition_state_rows WHERE collection='thing' GROUP BY partition_id HAVING count(*) = ${size / places}) AS full_places`,
-            ),
-          ).toBe(String(places));
+          const census = await sql(`SELECT json_object_agg(space_id, residents) FROM (
+            SELECT space_id, count(*) AS residents FROM clockgrove.partition_state_rows
+            JOIN clockgrove.streams USING (tenant_id, timeline_id, partition_id)
+            WHERE collection='thing' GROUP BY space_id
+          ) AS population`);
+          expect(JSON.parse(census)).toEqual(
+            Object.fromEntries(scopes.map(({ spaceId }) => [spaceId, size / places])),
+          );
         }
       });
     });

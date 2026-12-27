@@ -149,9 +149,10 @@ export async function placesSource({
     placement: { coordinates: [100n, 100n], space: { id: room(index), version: 1 } },
   });
   const behavior = read("policies/behavior.json") as { policy?: object };
+  // The first two days fall between decision rounds.
   const interval = quietTown ? { decisionIntervalMs: 259_200_000n } : {};
   if (quietTown) {
-    const { source: reference } = await loadPack(WORLDS_ROOT + "/fixture/reference");
+    const { source: reference } = await loadPack(`${WORLDS_ROOT}/fixture/reference`);
     Object.assign(manifest, { randomStreams: reference.manifest.randomStreams });
     const path = "policies/behavior.json";
     const { policy } = decodeResource(reference.resources[path]!, path) as {
