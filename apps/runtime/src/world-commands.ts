@@ -1131,6 +1131,7 @@ export class PostgreSqlCommandOwner {
       state: state.document.state,
       resources,
       installed,
+      roles: context.roles.map(String),
       sight: await this.visitorSight(read),
       person: (id) => publicVisitor(state.document.state, id),
     };

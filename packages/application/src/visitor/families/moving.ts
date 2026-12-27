@@ -11,8 +11,11 @@ import {
   commonsVisitorMap,
   crossingHelpDenial,
   decideVisitorAction,
+  decideVisitorMobility,
   meetsExitRequirement,
+  type Possession,
   type VisitorSenses,
+  type VisitorTransition,
   visitorInventory,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
@@ -26,6 +29,8 @@ import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
 import {
+  frameOf,
+  handsMap,
   movePossessions,
   putDownPossessions,
   refusedMovement,
@@ -113,6 +118,58 @@ function unavailable(act: VisitorAct, chosen?: string) {
       reason: "Another player in this world already has that name. Choose a different name.",
     });
   return undefined;
+}
+
+/** Conditions on a known passage, in the order the walker encounters them. */
+function moveDenial(
+  {
+    policy,
+    state,
+    personaId,
+    senses,
+  }: Pick<VisitorAct, "policy" | "state" | "personaId" | "senses">,
+  moved: Extract<VisitorTransition, { kind: "moved" }>,
+  inventory: readonly string[],
+) {
+  const exit = policy.spaces
+    .find(({ id }) => id === moved.fromSpaceId)
+    ?.exits.find(({ name }) => name === moved.exit);
+  if (!exit) return;
+  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+  if (denied) return denied;
+  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
+    return { code: "state-condition", reason: exit.requires.reason };
+}
+
+/** Try a step without settling it. Only a passage the visitor can find can have a spoken obstacle. */
+export function previewVisitorMove(
+  installed: InstalledVisitorPolicy,
+  visitor: {
+    readonly personaId: WorldPersonaId;
+    readonly senses: VisitorSenses;
+    readonly roles: readonly string[];
+    readonly possessions: readonly Possession[];
+  },
+  state: WorldState,
+  from: SpaceId,
+  exit: string,
+) {
+  const policy = handsMap(installed);
+  const move = decideVisitorAction(policy, from, { kind: "move", exit }, { ...visitor, state });
+  if (!move.ok || move.transition?.kind !== "moved") return;
+  const { spaceId } = move;
+  const inventory = visitorInventory(visitor.possessions, visitor.personaId);
+  const denial = moveDenial({ ...visitor, policy, state }, move.transition, inventory);
+  if (denial) return { spaceId, reason: denial.reason };
+  if (!inventory.length) return { spaceId, state };
+  // Carry the projected possessions forward so later steps judge the same load in their own room.
+  const crossing = decideVisitorMobility(
+    policy,
+    { state, possessions: visitor.possessions },
+    { ...visitor, spaceId: from, presentPersonas: [] },
+    { kind: "crossSpace", spaceId, exit, frameId: frameOf(installed, spaceId) },
+  );
+  return crossing.ok ? { spaceId, state: crossing.state } : { spaceId, reason: crossing.reason };
 }
 
 export const movingFamily: VisitorFamily<"moving"> = {
@@ -239,21 +296,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const moved = transition?.kind === "moved" ? transition : undefined;
     const inventory = moved ? visitorInventory(locked.holdings?.possessions ?? [], personaId) : [];
     if (moved) {
-      const exit = act.policy.spaces
-        .find(({ id }) => id === moved.fromSpaceId)
-        ?.exits.find(({ name }) => name === moved.exit);
-      const denied =
-        exit && crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+      const denied = moveDenial(act, moved, inventory);
       if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
-      const requirement = exit?.requires;
-      if (requirement) {
-        const { reason } = requirement;
-        if (!meetsExitRequirement(state, inventory, act.senses.burning, requirement))
-          return {
-            ...refused({ code: "state-condition", reason }),
-            visitorDenial: "policy-denied",
-          };
-      }
     }
     if (moved && outOfPlace(act.behavior.policy, state, spaceId)) return crossPlaces(act, moved);
     if (moved && borneBy(state, personaHolder(personaId), moved.fromSpaceId))
