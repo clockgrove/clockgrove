@@ -1214,8 +1214,11 @@ export async function readScenePerceptions(
     if (!dark) request.notebook?.stoodIn(spaceId);
     if (request.notebook?.handled && visitors && !dark)
       noteHandling(event, identity, visitors, visitor, request.notebook.handled);
-    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE ||
-        (event.type === VISITOR_COMMONS && claimedThing(event.payload) !== undefined)) {
+    if (
+      event.type === VISITOR_MOBILITY ||
+      event.type === VISITOR_SENSE ||
+      (event.type === VISITOR_COMMONS && claimedThing(event.payload) !== undefined)
+    ) {
       const actor = event.attribution.personaId;
       if (!visitors || !actor || actor === personaId || !(await sees())) continue;
       const prior = observerIn(entry.before, heard !== undefined);

@@ -16,13 +16,13 @@ import {
 } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
+import { visitorDark } from "../light.js";
 import { capital, thingName } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { ownerInWords } from "../owning.js";
-import { visitorDark } from "../light.js";
 import type { MobilityState } from "../possessions.js";
-import { visitorItemById } from "../things.js";
 import { visitorInView, visitorTargetDenial } from "../reach.js";
+import { visitorItemById } from "../things.js";
 
 /** What a visitor does about whose a thing is ([ownership](../../../../domain/docs/ownership.md)). */
 export type VisitorOwningAction =

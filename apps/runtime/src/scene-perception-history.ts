@@ -1,4 +1,3 @@
-import { claimedThing } from "./scene-friends.js";
 import {
   actorDecodeOptions,
   CLOCK_POLICY_CHANGED,
@@ -59,6 +58,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
+import { claimedThing } from "./scene-friends.js";
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 

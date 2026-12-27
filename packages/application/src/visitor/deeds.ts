@@ -399,7 +399,7 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
       ? change.payload.toObjectId
       : change?.type === "amount.made"
         ? change.payload.made.objectId
-        : action?.objectId ?? acts.did?.thingId;
+        : (action?.objectId ?? acts.did?.thingId);
   return (state, policy, options) => {
     // The owner can see the return even when the thing breaks on impact.
     if (prior) state = beforeDamage(state, { prior });
