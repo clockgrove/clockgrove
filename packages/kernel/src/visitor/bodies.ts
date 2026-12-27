@@ -10,6 +10,7 @@ import {
   visitorKey,
   type WorldEntity,
   type WorldState,
+  withContents,
   withoutLiftsOf,
 } from "@clockgrove/domain";
 import { isBroughtArchetype } from "../brought.js";
@@ -410,20 +411,6 @@ export function recordFlame(state: WorldState, objectId: ObjectId, burning: bool
   );
 }
 
-export function carriedTree(state: WorldState, root: ObjectId) {
-  const children = new Map<ObjectId, ObjectId[]>();
-  for (const thing of state.entities) {
-    const parent = thing.containment?.containerId;
-    if (!parent) continue;
-    const list = children.get(parent) ?? [];
-    list.push(thing.objectId);
-    children.set(parent, list);
-  }
-  const ids = new Set([root]);
-  for (const id of ids) for (const child of children.get(id) ?? []) ids.add(child);
-  return ids;
-}
-
 /** The state once a thing came into someone's hands, or, for `null`, left them. */
 // package-export
 export function recordHolder(
@@ -452,8 +439,9 @@ export function recordHolder(
       ),
     };
   }
-  if (holder?.kind === "persona") {
-    const carried = carriedTree(state, objectId);
+  if (holder) {
+    // Remember the placement before even a character can walk away with the thing.
+    const carried = withContents(state.entities, [objectId]);
     state = {
       ...state,
       entities: state.entities.map((thing) => {
@@ -465,7 +453,10 @@ export function recordHolder(
           pose: thing.pose,
           ...(containerId && { containerId }),
         };
-        return { ...thing, carriage: { ...home, last: holder.personaId } };
+        return {
+          ...thing,
+          carriage: holder.kind === "persona" ? { ...home, last: holder.personaId } : home,
+        };
       }),
     };
   }

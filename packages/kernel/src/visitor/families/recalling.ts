@@ -12,9 +12,11 @@ import {
   isBorne,
   type WorldEntity,
   type WorldState,
+  withContents,
 } from "@clockgrove/domain";
-import { carriedTree, recordHolder } from "../bodies.js";
+import { recordHolder } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
+import { tiedToAnother } from "../fastenings.js";
 import { discovered, type VisitorObserver } from "../knowledge.js";
 import { fitDenial } from "../loads.js";
 import { consentDenial } from "../owning.js";
@@ -51,7 +53,11 @@ export function recallFactOf(value: unknown): Recall | undefined {
   };
 }
 
-function loose(entities: Map<string, WorldEntity>, thing: WorldEntity, moving?: Set<ObjectId>) {
+function loose(
+  entities: Map<string, WorldEntity>,
+  thing: WorldEntity,
+  moving?: ReadonlySet<string>,
+) {
   for (let at: WorldEntity | undefined = thing; at; ) {
     if (at.heldBy || moving?.has(at.objectId)) return false;
     const parent: ObjectId | undefined = at.containment?.containerId;
@@ -87,7 +93,7 @@ export function applyRecall(state: WorldState, fact: Recall) {
   const { objectId, containerId } = fact;
   const home = state.entities.find((t) => t.objectId === objectId)?.carriage;
   if (!home) throw new DomainValidationError("recall", "missing home");
-  const moving = carriedTree(state, objectId);
+  const moving = withContents(state.entities, [objectId]);
   const released = recordHolder(state, objectId, null);
   const entities = released.entities.map((thing) => {
     if (!moving.has(thing.objectId)) return thing;
@@ -121,16 +127,14 @@ export function decideRecall(
   const { thing } = choice;
   const { objectId, spaceId } = thing;
   const home = thing.carriage!;
-  const moving = carriedTree(state, objectId);
+  const moving = withContents(state.entities, [objectId]);
   const objects = state.entities.filter((t) => moving.has(t.objectId));
   const unavailable = no("unavailable", "That cannot be called back.");
   if (
     !thing.containment ||
     objects.some((t) => t.lifecycle && t.lifecycle.status !== "active") ||
     consentDenial(policy, state, caller, moving) ||
-    policy.mobility?.ties?.some(
-      (t) => moving.has(t.objectId as ObjectId) !== moving.has(t.to as ObjectId),
-    )
+    tiedToAnother(policy, state, objectId)
   )
     return unavailable;
   if (
