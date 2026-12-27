@@ -4,28 +4,150 @@
 
 import "@clockgrove/application";
 import { VISITOR_ACT_KINDS } from "@clockgrove/kernel";
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
+import type { VisitorFamilies } from "../../../packages/application/src/visitor/family.js";
 import { visitorFamilies } from "../../../packages/application/src/visitor/registered.js";
 import "../src/guest-tools/index.js";
 import { playedActs } from "../src/guest-tools/played-acts.js";
 import { guestTools } from "../src/guest-tools/registry.js";
 import { retryableCommands } from "../src/guest-tools/shared-play.js";
 
+// A new variant of a shared command must be checked even if it reuses an existing clock length.
+type Kinds<T> = T extends object ? Extract<T[keyof T], { kind: string }>["kind"] : never;
+type Variants = {
+  [F in keyof VisitorFamilies as F extends "care"
+    ? never
+    : Kinds<VisitorFamilies[F]> extends never
+      ? never
+      : F]: Kinds<VisitorFamilies[F]>;
+};
+const variants = {
+  amounts: [
+    "amount-divide",
+    "amount-join",
+    "amount-single",
+    "amount-give",
+    "amount-make",
+    "amount-clash",
+  ],
+  carrying: ["pickup", "drop", "give"],
+  commons: [
+    "claim",
+    "keep",
+    "release",
+    "build",
+    "describe",
+    "share",
+    "access",
+    "make",
+    "name",
+    "propose",
+    "vote",
+  ],
+  damage: ["hit", "mend"],
+  elements: ["pour", "hold"],
+  fastening: ["fasten", "unfasten", "force", "bar", "brace"],
+  games: [
+    "game-account",
+    "game-orders",
+    "game-choose",
+    "game-withdraw",
+    "game-hint",
+    "game-pass",
+    "game-start",
+    "game-invite",
+    "game-join",
+    "game-give-up",
+    "game-agree",
+  ],
+  holding: ["pass", "show", "play", "lay", "draw-card"],
+  knowing: ["teach", "read"],
+  lifting: ["lift", "accept", "decline", "let-go", "leg-up", "steady", "hold-open"],
+  ordering: ["order", "question", "detain", "hear"],
+  owning: ["own-claim", "own-keep", "own-release", "own-allow", "own-disallow"],
+  plots: [
+    "plot-claim",
+    "plot-release",
+    "plot-allow",
+    "plot-water",
+    "plot-harvest",
+    "plot-clear",
+    "plot-plant",
+    "plot-fill",
+  ],
+  putting: ["placeInContainer", "removeFromContainer"],
+  sensing: ["listen", "touch", "light", "extinguish", "hide"],
+  shops: [
+    "shop-buy",
+    "shop-sell",
+    "shop-work",
+    "shop-rent",
+    "stall-post",
+    "stall-withdraw",
+    "stall-buy",
+  ],
+  sounding: ["sing", "hum", "whistle", "call", "knock", "clap", "noise"],
+  speech: ["say", "emote", "whisper"],
+  standing: ["lift", "follow", "task", "until", "wait", "stop"],
+  trades: ["trade-offer", "trade-accept", "trade-decline", "trade-withdraw"],
+  undoing: ["undo", "undo-agree", "undo-decline"],
+} as const;
+type Listed = { [F in keyof typeof variants]: (typeof variants)[F][number] };
+
 const exceptions = new Map([
-  ["answer", "A resident answers in its own voice."],
-  ["care", "Body care is outside the player surface in #2549."],
+  ["answer", "The resident answers in its own voice."],
+  ["care", "Body care has its own issue, explicitly outside #2549."],
 ]);
+
 it("covers every application visitor command and act with a play tool", () => {
+  expectTypeOf<Listed>().toEqualTypeOf<Variants>();
   const tools = new Set(guestTools.flatMap((t) => t.names));
   expect(tools.has("play_act")).toBe(true);
-  const commands = new Set(visitorFamilies.flatMap((f) => f.commands));
-  const missing = [...commands].filter(
-    (type) =>
-      !retryableCommands.has(type) &&
-      !exceptions.has(type.slice(8)) &&
-      !(type === "visitor.withdraw" && tools.has("play_media_delete")),
-  );
-  expect(missing).toEqual([]);
   const acts = new Set(playedActs.keys());
-  expect(VISITOR_ACT_KINDS.filter((k) => !acts.has(k) && !exceptions.has(k))).toEqual([]);
+  const choices = (act: string, field: string) =>
+    (playedActs.get(act)?.properties[field]?.enum ?? []) as string[];
+  const carrying = choices("carry", "act");
+  const order = choices("order", "act");
+  const use = choices("use", "use");
+  const covered = new Set([...acts, ...carrying, ...order, ...use]);
+  for (const [name, alias] of Object.entries({
+    placeInContainer: "put",
+    removeFromContainer: "take-out",
+    move: "go",
+    referee: "attempt",
+  }))
+    if (acts.has(alias)) covered.add(name);
+  for (const [name, tool] of Object.entries({
+    join: "play_join",
+    leave: "play_leave",
+    withdraw: "play_media_delete",
+    undo: "play_undo",
+    "undo-agree": "play_undo",
+    "undo-decline": "play_undo",
+  }))
+    if (tools.has(tool)) covered.add(name);
+  const commands = new Set(visitorFamilies.flatMap((f) => f.commands));
+  for (const type of commands) {
+    const name = type.slice("visitor.".length);
+    if (exceptions.has(name)) continue;
+    if (name !== "withdraw") expect(retryableCommands.has(type), type).toBe(true);
+    if (!["mobility", "commons", "sense"].includes(name))
+      expect(covered.has(name), type).toBe(true);
+  }
+  expect(VISITOR_ACT_KINDS.filter((k) => !covered.has(k) && !exceptions.has(k))).toEqual([]);
+  const { sounding, standing, holding, ordering, ...direct } = variants;
+  for (const kind of Object.values(direct).flat()) expect(covered.has(kind), kind).toBe(true);
+  for (const kind of holding)
+    expect(acts.has(kind === "play" ? "play-piece" : kind), kind).toBe(true);
+  expect([...order].sort()).toEqual(ordering.map((k) => (k === "order" ? "send" : k)).sort());
+  expect([...choices("sound", "sound")].sort()).toEqual([...sounding].sort());
+  const instructions = playedActs.get("stand")?.properties.instruction?.oneOf as {
+    properties: { kind: { const: string } };
+  }[];
+  expect(instructions.map((i) => i.properties.kind.const).sort()).toEqual([...standing].sort());
+  const asking = ["go", "take", "drop", "give", "use", "teach"] as const;
+  expectTypeOf<(typeof asking)[number]>().toEqualTypeOf<
+    VisitorFamilies["asking"]["asked"]["act"]["kind"]
+  >();
+  expect(choices("ask", "act")).toEqual(expect.arrayContaining(["quiet", ...asking]));
 });

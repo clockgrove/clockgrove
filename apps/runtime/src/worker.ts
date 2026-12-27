@@ -43,6 +43,7 @@ import {
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
   VISITOR_SENSE,
+  VISITOR_SHOVE,
   VISITOR_SOUND,
   VISITOR_SPEECH,
   VISITOR_TEAR,
@@ -2190,7 +2191,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
             payloadHash: computePayloadHash(payload),
           };
         }
-        if (command.type === "visitor.shove") {
+        if (command.type === VISITOR_SHOVE) {
           const { characterId } = command.payload as { characterId: string };
           const payload = { use: "shove", targetId: characterId };
           return {

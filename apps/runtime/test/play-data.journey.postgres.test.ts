@@ -125,7 +125,13 @@ it("lists and commits plain acts in an app and a text program with models off", 
     expect(current.look.things).toContainEqual(
       expect.objectContaining({ id: load, container: expect.objectContaining({ id: cart }) }),
     );
-    await play({ kind: "brace", objectId: cart }, { exit: "north" });
+    await play({ kind: "take-out", objectId: load, containerId: cart });
+    await play({ kind: "put", containerId: cart }, { objectId: load });
+    const tip = { kind: "brace", objectId: cart, exit: "north" };
+    await play(tip);
+    expect(current.outcome.fastening).toBe("tipped");
+    expect(current.may.act).not.toContainEqual(tip);
+    await play({ kind: "sound" }, { sound: "hum" });
     await play({ kind: "game-account", gameId }, { answers: [{ answer: personaId, citation }] });
     const writing = { kind: "game-writing", gameId };
     expect(current.may.act).toEqual([writing]);

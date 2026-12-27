@@ -1285,6 +1285,7 @@ export class PostgreSqlCommandOwner {
     if (!view.ok) return view;
     const guest = isWorldGuest(context);
     const fields = await lookFields({
+      roles: context.roles,
       client: this.client,
       authorization,
       visitor,

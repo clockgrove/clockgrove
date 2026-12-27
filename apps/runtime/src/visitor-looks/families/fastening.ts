@@ -1,6 +1,8 @@
 import {
   barRoles,
   consentDenial,
+  containerOpen,
+  decideFastening,
   fasteningSense,
   livingDoor,
   substance,
@@ -10,6 +12,7 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import { livingLook } from "../../visitor-look.js";
+import { installedSpaces } from "../../visitors.js";
 import type { Look, LookFamily, OpenAct } from "../family.js";
 
 declare module "../family.js" {
@@ -53,16 +56,26 @@ function available(look: Look) {
     const item = visitorItemById(policy, id);
     if (!item || thing.id !== visitorHandle(policy, item)) continue;
     const { entity, held, loose } = inView.get(id)!;
-    if (held) brace = true;
-    if (loose && policy.carrying && visitorFact(map, id, "propulsion")) {
-      if (!held && exits.length) actions.push({ kind: "brace", objectId: thing.id });
-      if (
-        policy.mobility?.archetypes.some(
-          (a) => a.id === entity.archetypeId.split("@")[0] && a.container?.open,
-        )
-      )
-        actions.push({ kind: "put", containerId: thing.id });
-    }
+    if (policy.carrying && visitorFact(map, id, "propulsion")) {
+      if (loose || held) {
+        const authority = { roles: look.roles, spaceDefinitions: installedSpaces(look.resources) };
+        for (const { name: exit } of exits) {
+          const action = { kind: "brace", objectId: thing.id, exit } as const;
+          if (
+            decideFastening(
+              map,
+              { state, possessions: look.sight.possessions },
+              { ...observer, spaceId },
+              action,
+              authority,
+            ).ok
+          )
+            actions.push(action);
+        }
+        if (containerOpen(policy.mobility, entity))
+          actions.push({ kind: "put", containerId: thing.id });
+      }
+    } else if (held) brace = true;
     if (sensing) {
       offer(thing.id, thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
       if (

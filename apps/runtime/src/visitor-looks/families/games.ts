@@ -29,7 +29,7 @@ declare module "../family.js" {
   interface LookFields {
     /** The visible room description including any writing received at birth. */
     readonly description: string;
-    /** The game whose ending stopped this world: no act is open here any more. */
+    /** Only an ending player may still write for later worlds. */
     readonly writingActs: Awaited<ReturnType<typeof writingOffers>>;
     readonly over: string;
   }
