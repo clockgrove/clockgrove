@@ -94,8 +94,11 @@ async function tell(
 }
 
 type Spec<Args> = Parameters<typeof defineSharedTool<Args>>[0];
-const definePlayTool = <Args = Record<string, string>>(spec: Spec<Args>) =>
-  defineSharedTool<Args>({ ...spec, tell });
+type ArgumentsOf<Name extends string> = Name extends keyof LivingInputs
+  ? LivingInputs[Name] & (Name extends "play_start" | "play_join" ? Entering : unknown)
+  : Record<string, string>;
+const definePlayTool = <Name extends string>(spec: Spec<ArgumentsOf<Name>> & { name: Name }) =>
+  defineSharedTool<ArgumentsOf<Name>>({ ...spec, tell });
 
 /** The tool that now does what an older one an act's description names did, unless it is an act. */
 const NOW: Readonly<Record<string, string>> = {
@@ -137,18 +140,14 @@ function chosenName(name?: string) {
   if (!parsed.success) throw refuse("Choose a short, visible name on one line.");
   return { name: parsed.data };
 }
-interface Entering {
-  readonly name?: string;
-  readonly token?: string;
-  readonly guest?: string;
-}
+type Entering = LivingInputs["play_worlds"] & { readonly guest?: string };
 async function tokenOf({ token, guest }: Entering, { program }: GuestToolContext) {
   if (guest === undefined || program === undefined) return token;
   if (token !== undefined) throw refuse("Pass guest or token, not both.");
   return String((await accepted(await program.guest(guest))).token);
 }
 
-definePlayTool<LivingInputs["play_start"] & Entering>({
+definePlayTool({
   name: "play_start",
   commands: ["visitor.join"],
   description:
@@ -175,7 +174,7 @@ definePlayTool<LivingInputs["play_start"] & Entering>({
   ],
   programProperties,
   run: async (shared, { guest, token, ...args }, context) => {
-    const player = await tokenOf({ guest, token } as Entering, context);
+    const player = await tokenOf({ guest, token }, context);
     // A key is its player's own. One who has no token yet would be someone new on every repeat, and
     // each would start another world: they get their token first, and nothing is started.
     if (args.key !== undefined && player === undefined)
@@ -194,7 +193,7 @@ definePlayTool<LivingInputs["play_start"] & Entering>({
   },
 });
 
-defineSharedTool<LivingInputs["play_worlds"] & Entering>({
+defineSharedTool<Entering>({
   name: "play_worlds",
   description:
     "List this player’s private worlds, most recent first. Show only this player the names, lastVisit and other players they can see (null if unavailable). Pass their choice as worldName to play_join, or use the matching worldId for duplicate names.",
@@ -215,7 +214,7 @@ defineSharedTool<LivingInputs["play_worlds"] & Entering>({
   },
 });
 
-definePlayTool<LivingInputs["play_join"] & Entering>({
+definePlayTool({
   name: "play_join",
   commands: ["visitor.join"],
   description:
@@ -233,7 +232,7 @@ definePlayTool<LivingInputs["play_join"] & Entering>({
   run: async (shared, { guest, token, worldName, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)
       throw refuse("Pass an invitation or a worldId, not both.");
-    const resumed = await tokenOf({ guest, token } as Entering, context);
+    const resumed = await tokenOf({ guest, token }, context);
     if (worldName !== undefined) {
       if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
         throw refuse("Use worldName with the same guest or token and no other destination.");
@@ -260,7 +259,7 @@ definePlayTool<LivingInputs["play_join"] & Entering>({
   },
 });
 
-definePlayTool<LivingInputs["play_invite"]>({
+definePlayTool({
   name: "play_invite",
   description:
     "Get a new invitation to the world this player started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Whoever has its words may enter, with play_join.",
@@ -269,7 +268,7 @@ definePlayTool<LivingInputs["play_invite"]>({
   run: sharedRun("invite_to_world"),
 });
 
-definePlayTool<LivingInputs["play_remove"]>({
+definePlayTool({
   name: "play_remove",
   description:
     "Remove another player by their id in play_look. Only the person who started the world, or the owner in a town, can do this. They leave what they held behind. Existing invitations stop working. Returns {removed: true}.",
@@ -282,7 +281,7 @@ definePlayTool<LivingInputs["play_remove"]>({
     }),
 });
 
-definePlayTool<LivingInputs["play_look"]>({
+definePlayTool({
   name: "play_look",
   description:
     "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
@@ -400,7 +399,7 @@ const actSchemas = [...playedActs].map(([name, { description, properties, option
   } as JsonSchemaType;
 });
 
-definePlayTool<LivingInputs["play_act"]>({
+definePlayTool({
   name: "play_act",
   commands: [
     "visitor.care",
@@ -460,7 +459,7 @@ definePlayTool<LivingInputs["play_act"]>({
   },
 });
 
-definePlayTool<LivingInputs["play_recap"]>({
+definePlayTool({
   name: "play_recap",
   description: `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. It takes no time, and what is new since your last call still comes with the next look. With a notebook, pass \`earlier\` as \`before\` to read the preceding page.`,
   properties: { token: text, before: text },
@@ -491,7 +490,7 @@ definePlayTool<LivingInputs["play_recap"]>({
   },
 });
 
-definePlayTool<LivingInputs["play_notebook"]>({
+definePlayTool({
   name: "play_notebook",
   description:
     "Read the player's own notebook, where the world keeps one: what they perceived and what they were told, oldest first, the latest page first. Each entry's `text` says it in plain words. One of kind `told` was only said: `by` is who told them, another player (`visitor`) or someone who lives here (`inhabitant`), `said` their words and `sources` how they said they know. The notebook never says whether it is true, and neither can you. `about` is the id or name of a person, place or thing, for the entries about it or naming it. A page that isn't the first gives `earlier`: pass it as `before` for the entries before it, also when the page is empty. `partial` says some entries of the page may be missing. It takes no time.",
@@ -501,7 +500,7 @@ definePlayTool<LivingInputs["play_notebook"]>({
   run: sharedRun("shared_notebook"),
 });
 
-definePlayTool<LivingInputs["play_hint"]>({
+definePlayTool({
   name: "play_hint",
   description:
     "Ask for help with a game the player is in, only when they want it. Start with level nudge (the default), then pointer, and answer only if they ask for more. gameId, from play_games, says which game. For directions instead, pass only backTo with the id of a place you visited, to get the shortest known sequence of exits. If hint.cost is quoted, tell the player the cost. Only if they agree, submit hint.action with play_act and ask again for the same gameId and level. Returns hint, or a refused outcome when nobody here has one to give. It takes no time.",
@@ -527,7 +526,7 @@ definePlayTool<LivingInputs["play_hint"]>({
   },
 });
 
-definePlayTool<LivingInputs["play_why"]>({
+definePlayTool({
   name: "play_why",
   description:
     "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). With none of these, the last thing the player perceived. It takes no time and uses up nothing new.",
@@ -591,7 +590,7 @@ definePlayTool<LivingInputs["play_why"]>({
   },
 });
 
-definePlayTool<LivingInputs["play_games"]>({
+definePlayTool({
   name: "play_games",
   description:
     "The games of this world. `playing`: each game the player is in, with its players, whose go it is (`turn`, null when it has none; for a sealed round its number, when it closes, how many have given theirs and `yours`), what became of your latest orders (`lastRound`), its score, its `tests` of skill (the act `try`) if it has any, and `endsWhen`, everything that would end it and what that is for whoever brings it about (`result`) and the others. `ended`: how their past games ended. `invitations`: the games they may join. `mayStart`: the games players start. `over`: the game whose ending stopped this world, if one did. Start, join or leave a game with play_act.",
@@ -601,7 +600,7 @@ definePlayTool<LivingInputs["play_games"]>({
   run: sharedRun("shared_games"),
 });
 
-definePlayTool<LivingInputs["play_undo"]>({
+definePlayTool({
   name: "play_undo",
   keyed: true,
   commands: ["visitor.commons"],
@@ -619,7 +618,7 @@ definePlayTool<LivingInputs["play_undo"]>({
   },
 });
 
-definePlayTool<LivingInputs["play_leave"]>({
+definePlayTool({
   name: "play_leave",
   commands: ["visitor.leave", "visitor.stand"],
   description:

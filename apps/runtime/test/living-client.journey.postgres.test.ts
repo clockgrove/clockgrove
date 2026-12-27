@@ -60,7 +60,15 @@ it("wins the singing stone together through the living client", async ({ onTestF
       if (!("world" in fresh)) throw new Error("Expected a new world");
       expect(fresh.world.worldId).not.toBe(id);
       const invitation = (await read(one.invite(fresh.token))).invitation;
+      const said = await read(
+        one.act(fresh.token, { action: { kind: "say", text: "Before you arrived." } }),
+      );
+      const privateIds = said.items?.find(
+        (item) => item.speech?.text === "Before you arrived.",
+      )?.eventIds;
+      if (!privateIds?.length) throw new Error("Expected the speaker's perception");
       const guest = await read(two.join({ invitation }));
+      expect((await read(two.why(guest.token, { eventIds: privateIds }))).events).toEqual([]);
       if (!guest.personaId) throw new Error("Expected a player");
       expect((await read(one.remove(fresh.token, guest.personaId))).removed).toBe(true);
       const give = await read(one.giveUp(fresh.token, fresh.world.worldId));

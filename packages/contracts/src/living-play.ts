@@ -100,7 +100,14 @@ function speed(value: unknown, path: string) {
     throw new ContractDecodeError(path, "expected speed");
   return value;
 }
-const action: ReadField<LivingAction> = fields({ kind: string });
+const action: ReadField<LivingAction> = fields({
+  kind: string,
+  exit: maybe(string),
+  text: maybe(string),
+  thingId: maybe(string),
+  target: maybe(string),
+  personId: maybe(string),
+});
 const named = fields({ id: string, name: maybe(string), description: maybe(string) });
 const look = fields({
   place: named,
@@ -178,9 +185,14 @@ const accepted = fields({
   id: maybe(string),
 });
 function outcome(value: unknown, path: string) {
-  return record(value, path).status === "refused" ? refused(value, path) : accepted(value, path);
+  if (record(value, path).status !== "refused") return accepted(value, path);
+  const denial = refused(value, path);
+  return { ...denial, reason: denial.reason ?? denial.code };
 }
-const turn = fields({ ...view, outcome });
+function turn(value: unknown, path: string) {
+  const seen = fields(view)(value, path);
+  return { ...seen, outcome: outcome(record(value, path).outcome, path + ".outcome") };
+}
 const score = fields({
   name: string,
   yours: integer,
@@ -244,18 +256,20 @@ export const livingAnswers = {
     entries: maybe(list(record)),
     score: maybe(nullable(score)),
   }),
-  play_hint: fields({
-    ...state,
-    hint: maybe(
-      fields({
-        text: string,
-        action: maybe(action),
-        cost: maybe(integer),
-        exits: maybe(list(string)),
-      }),
-    ),
-    outcome: maybe(outcome),
-  }),
+  play_hint(value: unknown, path: string) {
+    const answer = fields({
+      ...state,
+      hint: maybe(
+        fields({
+          text: string,
+          action: maybe(action),
+          cost: maybe(integer),
+          exits: maybe(list(string)),
+        }),
+      ),
+    })(value, path);
+    return { ...answer, outcome: maybe(outcome)(record(value, path).outcome, path + ".outcome") };
+  },
   play_games: fields({ ...state, playing: list(game), ended: list(game) }),
   play_undo: turn,
   play_recap: fields({
