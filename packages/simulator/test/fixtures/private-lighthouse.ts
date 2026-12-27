@@ -21,7 +21,9 @@ export async function privateLighthouseSource(perceptions = false, keepRules = f
   return source;
 }
 
-export async function lighthouseGameSource(route: "gallery" | "tower" | "hammer") {
+type Route = "gallery" | "tower" | "hammer";
+
+export async function lighthouseGameSource(route: Route) {
   const gallery = { id: "charts", worth: 1, when: { is: "player-in", space: "beacon.gallery" } };
   const light = { id: "light", worth: 1, when: { is: "player-in", space: "beacon.tower" } };
   const tool = { id: "tool", worth: 1, when: { is: "player-holds", thing: "beacon.hammer" } };
@@ -34,44 +36,45 @@ export async function lighthouseGameSource(route: "gallery" | "tower" | "hammer"
         : "Visit the gallery and lantern room.";
   const source = await privateLighthouseSource();
   return editVisitorPolicy(source, (policy) => ({
-      ...policy,
-      livingOnly: true,
-      sharedGuests: true,
-      maximumPlayers: 1,
-      ...(route === "tower" && {
-        spaces: policy.spaces.map(({ denyEntry: _deny, ...space }) => ({
-          ...space,
-          exits: space.exits.filter(({ name }) => name === "north" || name === "up"),
-        })),
-        mobility: {
-          ...policy.mobility,
-          archetypes: policy.mobility!.archetypes.map((a) => ({ ...a, mobility: "anchored" })),
-        },
-      }),
-      games: [
-        {
-          id: "climb",
-          name: "Lighthouse",
-          about: goal,
-          space: "beacon.hall",
-          players: { min: 1, max: 1 },
-          start: { on: "world" },
-          score: { name: "Points", points },
-          endings: [
-            {
-              id: route,
-              name: "Climb complete",
-              how: goal,
-              says: "You made it.",
-              result: "win",
-              when: { is: "score", atLeast: points.length },
-              world: "stops",
-            },
-          ],
-        },
-      ],
-    }));
+    ...policy,
+    livingOnly: true,
+    sharedGuests: true,
+    maximumPlayers: 1,
+    ...(route === "tower" && {
+      spaces: policy.spaces.map(({ denyEntry: _deny, ...space }) => ({
+        ...space,
+        exits: space.exits.filter(({ name }) => name === "north" || name === "up"),
+      })),
+      mobility: {
+        ...policy.mobility,
+        archetypes: policy.mobility!.archetypes.map((a) => ({ ...a, mobility: "anchored" })),
+      },
+    }),
+    games: [
+      {
+        id: "climb",
+        name: "Lighthouse",
+        about: goal,
+        space: "beacon.hall",
+        players: { min: 1, max: 1 },
+        start: { on: "world" },
+        score: { name: "Points", points },
+        endings: [
+          {
+            id: route,
+            name: "Climb complete",
+            how: goal,
+            says: "You made it.",
+            result: "win",
+            when: { is: "score", atLeast: points.length },
+            world: "stops",
+          },
+        ],
+      },
+    ],
+  }));
 }
-export async function writePrivateLighthouse(path: string, route: Parameters<typeof lighthouseGameSource>[0]) {
+
+export async function writePrivateLighthouse(path: string, route: Route) {
   await writePack(path, await lighthouseGameSource(route));
 }

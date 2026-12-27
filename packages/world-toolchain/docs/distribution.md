@@ -182,7 +182,8 @@ starts one disposable world per attempt. Install Claude Code on PATH and set `CL
 or `ANTHROPIC_API_KEY`. The game text goes to Claude and usage counts against that account.
 Each fresh session on a living-only pack uses `play_start` with entry `one`, `play_look`,
 `play_act` and `play_games`. The last tool shows the player's own win and score. The run
-uses the private world id as its game id. Other packs use `start_game`, `look` and `act`. Attempts run in sequence
+uses the private world id as its game id. Other packs use `start_game`, `look` and `act`.
+Attempts run in sequence
 (default one, positive integer) without retries. `--time-limit` (positive integer, default 600)
 bounds the agent session in seconds; world start-up has ten minutes.
 
@@ -298,12 +299,12 @@ Each part is checked from the player's own calls and the world's answers, with n
   `visitor-place-<index in the policy's spaces>`, or a `look` with the place's name, as a
   private move's answer gives it; `won`: a `won` outcome or a `play_games` ending with `you: true` and `result: win` on the same player.
 - `talk`: met at the first call by which the player has both spoken (a committed `shared_say`
-  or `shared_whisper`, or a private `play_act` or `act` of kind `say` or `talk` not refused) and heard someone
+  or `shared_whisper`, or a committed `play_act` of kind `say`, `whisper` or `talk`, or an accepted `act` of kind `say` or `talk`) and heard someone
   else (a non-emote `speech` line whose speaker is not the player: not its `personaId` or
   `guestId`, not named `you`), another player or a character alike.
 - `stay` N: N waits (`shared_wait` answered `waited`, a private `play_act` or `act` of kind `wait` not
   refused); with a place, only waits at or after arrival whose answer shows the place count.
-- `odd` N: N attempts (`shared_attempt`, a private `play_act` or `act` of kind `attempt`, not tool errors)
+- `odd` N: N attempts (`shared_attempt`, `play_act` with `words`, or `play_act` or `act` of kind `attempt`, excluding tool errors)
   the world ruled on, allowed or refused on their merits. An attempt is not ruled when its final
   answer is a referee failure (code `unavailable`, `referee-off`, `referee-budget`,
   `referee-unavailable`, `spend-cap-reached` or `budget_exceeded`, or "The referee is unavailable
@@ -337,11 +338,11 @@ said, whispered or emoted quoted as `<personaId> said|whispered|emoted: <text>` 
 speech kind. `parts` lists the goal's parts in the order place or won, talk, stay, odd, each
 `{part, met, call}` (`call` 1-based, null when unmet) with `place`, `turns` and `stayed`, or
 `actions`, `tried` (ruled attempts) and `unruled`. `oddActions` is
-`[{call, text, status, code, reply, ruled}]`: in shared play the
+`[{call, text, status, code, reply, ruled}]`: in shared and private living play the
 outcome's status and code and its reason or text, a `pending` one replaced by the answer of the
-`shared_retry` that passes its retry; in private play `refused` with the refusal's code and
+`shared_retry` or `play_act` that passes its retry. For `act` the status is `refused` with the refusal's code and
 reason, else `accepted` with the answer's observation or text. A call whose result never came
-(the session ended first) meets no part and is no odd action. A `shared_retry` stands for the
+(the session ended first) meets no part and is no odd action. A retry stands for the
 pending action whose retry it passes: its committed answer is that speech or wait, and it is not
 another odd action.
 `referee` is null without a key, else `{capMicrousd, spentMicrousd, pricedCalls, unpricedCalls,
@@ -395,8 +396,8 @@ unchanged.
 `clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]`
 writes `<pack>/playtest-goldens/<name>.json`. The name defaults to the record's file name without
 `.json` and may use letters, digits, `.`, `_` and `-`. Only a record with `won: true` can be
-saved. A solo living run needs a game read after each act through the first win. Other runs require that the last `playing` or `won` answer, the one the recorder reads `won` from,
-won. An existing golden is never overwritten. The command exits 0 when saved, 1 when the
+saved. A solo living run needs a game read after each act through the first win. For other runs the last
+`playing` or `won` answer must show a win. An existing golden is never overwritten. The command exits 0 when saved, 1 when the
 record is unreadable, not won, the golden exists or a wording is missing or misplaced, and 2 for a
 usage error.
 
@@ -424,7 +425,8 @@ so its referee is off, and plays every golden in a fresh game through the world'
 calls `play_look` or `look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 
-For a pack with `livingOnly: true`, replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Other verbs fail at their step.
+For a pack with `livingOnly: true`, replay starts a private world with `play_start` and checks one solo game through `play_look`, `play_act` and `play_games`. Recorded moves use `go`. Pickups, drops and deposits use `carry`, with a deposit setting the object down. Attempts send the author’s words to the living referee, which selects the tool and target.
+Light, extinguish, touch, put, listen and wait keep their names. Other verbs fail at their step.
 
 A golden with a ruled step is live. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.
