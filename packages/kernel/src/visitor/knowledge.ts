@@ -81,7 +81,7 @@ export interface VisitorSenses {
   /**
    * Hidden things a visitor carried out of the room they were hidden in and that lie, or are
    * carried, outside it now. In the light each reads as an ordinary thing to everyone; in the dark
-   * it stays hidden from those who have not found it. In living worlds this also distinguishes a received gift in the visitor’s own hands.
+   * it stays hidden from those who have not found it. Living observers include their own discoveries here.
    */
   readonly shown?: readonly ObjectId[];
 }

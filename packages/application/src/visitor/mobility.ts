@@ -175,7 +175,10 @@ export function giftDiscovery(
     action.recipient.kind !== "persona" ||
     !to ||
     to.recipientPersonaId !== action.recipient.personaId ||
-    !visitorItemById(policy, action.objectId)?.discoverBy
+    !(
+      visitorItemById(policy, action.objectId)?.discoverBy ||
+      visitorItemById(policy, action.objectId)?.group
+    )
   )
     return {};
   return {

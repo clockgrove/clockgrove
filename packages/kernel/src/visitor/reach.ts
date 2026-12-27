@@ -20,6 +20,7 @@ import { enterable } from "./rooms.js";
 import { op, visit } from "./steps.js";
 import {
   type Condition,
+  exposedFind,
   foundCondition,
   groupDenial,
   HANDLE,
@@ -164,7 +165,11 @@ function inView(
     // Never expand a container the observer has yet to find, even for an issued child handle.
     if (light && contents.has(entity.objectId)) {
       const item = index.itemsOf(entity.objectId)[0];
-      if (item?.discoverBy && !seenHidden(observer, item.id, !light.dark(entity.spaceId))) continue;
+      if (item?.discoverBy) {
+        const lit = !light.dark(entity.spaceId);
+        if (!seenHidden(observer, item.id, lit) && !exposedFind(policy, item, entity, lit))
+          continue;
+      }
     }
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
@@ -323,7 +328,8 @@ export function visibleVisitorMedia(
     if (mediumNeedsSight(item.media) && dark) continue;
     // In the light a grouped thing is seen only as its group, as looking and reaching have it,
     // unless it was carried out of its hiding room: then it reads as an ordinary thing.
-    const shown = shownLit(visitor, item.id, !dark);
+    const shown =
+      shownLit(visitor, item.id, !dark) || exposedFind(policy, item, seen.entity, !dark);
     if (item.group && !dark && !shown) continue;
     const noticed = !item.discoverBy || op(known.has(item.id)) || shown;
     listed.push({ objectId, spaceId, kind: item.media.kind, noticed });
@@ -366,8 +372,14 @@ function hiddenWithin(
     if (seen.has(parent)) return true;
     seen.add(parent);
     const item = visitorItemById(policy, parent);
-    if (item?.discoverBy && !seenHidden(visitor, parent, lit)) return true;
-    parent = findEntity(state.entities, parent)?.containment?.containerId;
+    const container = findEntity(state.entities, parent);
+    if (
+      item?.discoverBy &&
+      !seenHidden(visitor, parent, lit) &&
+      !exposedFind(policy, item, container, lit)
+    )
+      return true;
+    parent = container?.containment?.containerId;
   }
   return false;
 }
@@ -385,6 +397,8 @@ export function visitorTargetDenial(
   if (!item) return;
   const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
   if (hiddenWithin(policy, state, objectId, visitor, lit)) return unknown;
+  if (item.discoverBy && exposedFind(policy, item, findEntity(state.entities, objectId), lit))
+    return;
   if (item.group && lit && !shownLit(visitor, objectId, lit)) return groupDenial(item.group);
   if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
   return;
@@ -410,9 +424,9 @@ export function resolveVisitorTarget(
   const matches = new Set<ObjectId>();
   for (const item of visitorItemsOf(policy, local.keys())) {
     const entity = local.get(item.id)!;
-    const view = visitorItem(policy, visitor, item, lit);
+    const view = visitorItem(policy, visitor, item, lit, entity);
     if (!view) continue;
-    if (item.group && lit && !shownLit(visitor, item.id, lit)) {
+    if (item.group && view.id !== visitorHandle(policy, item)) {
       const named = !item.discoverBy || seenHidden(visitor, item.id, lit);
       if (
         target === view.name ||
