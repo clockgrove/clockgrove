@@ -16,6 +16,7 @@ function residentDamage(event: WorldSemanticEvent) {
     event.type === "resident.took"
   )
     return event.payload.damage;
+  return undefined;
 }
 
 /** Kernel IDs are local to simulation. Bind every contact before sealing or
