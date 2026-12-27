@@ -319,6 +319,28 @@ export function perceivesVisitor(
   );
 }
 
+/** Use the same paths and sound policy as a resident listening beyond the room. */
+function hearsBeyond(
+  state: WorldState,
+  map: VisitorMap,
+  policy: WorldPerceptionPolicy | undefined,
+  anchor: PerceptionAnchor,
+  origin: SpaceId,
+  maker: WorldPersonaId,
+  carries: number,
+) {
+  const reach = visitorSoundReach(map, state.commons, origin, carries, state);
+  const { observerId, spaceId } = anchor;
+  return (
+    reach.has(spaceId) &&
+    (!policy ||
+      resolveVisitorSoundAudience(state, origin, maker, reach, policy.policy, {
+        observerId,
+        spaceId,
+      }).some((item) => item.observerId === observerId))
+  );
+}
+
 /**
  * A visitor's sound as a listener at `anchor` hears it: in the room, with who made it and at what
  * when they can see; from another room, only its kind and the way it came by. Undefined unheard.
@@ -348,17 +370,9 @@ function describeSound(
   const doing = sound.forcing ? "forcing something" : VISITOR_SOUNDS[sound.kind].doing;
   const { spaceId } = anchor;
   if (sound.spaceId !== spaceId) {
-    if (!visitors) return undefined;
-    const reach = visitorSoundReach(visitors, state.commons, sound.spaceId, sound.carries, state);
-    if (!reach.has(spaceId)) return undefined;
-    // Heard by the rules the residents' own hearing was settled by, from the room it was made in.
-    const { observerId } = anchor;
     if (
-      policy &&
-      !resolveVisitorSoundAudience(state, sound.spaceId, makerId, reach, policy.policy, {
-        observerId,
-        spaceId,
-      }).some((item) => item.observerId === observerId)
+      !visitors ||
+      !hearsBeyond(state, visitors, policy, anchor, sound.spaceId, makerId, sound.carries)
     )
       return undefined;
     const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId, state);
@@ -1252,7 +1266,11 @@ export async function readScenePerceptions(
           },
           { personId: speakerPersonaId, placeId: spaceId },
           undefined,
-          recipient ? [{ kind: "persona", personaId: recipient }] : undefined,
+          recipient
+            ? [{ kind: "persona", personaId: recipient }]
+            : speech.recipientActorId
+              ? [{ kind: "character", objectId: speech.recipientActorId }]
+              : undefined,
         );
         continue;
       }
@@ -1567,11 +1585,22 @@ export async function readScenePerceptions(
           (await sees()) &&
           (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sight"));
         const footsteps =
-          action &&
           visit.kind === "moved" &&
           visit.laden &&
           (await bodySensesOf()).includes("hearing") &&
-          (!policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound"));
+          (action
+            ? !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound")
+            : visitors &&
+              placeAfter(visit) &&
+              hearsBeyond(
+                at,
+                visitors,
+                policy,
+                anchor,
+                visit.spaceId,
+                event.attribution.personaId,
+                VISITOR_SOUNDS.noise.carries,
+              ));
         if (footsteps && (!visible || request.after === undefined)) {
           await emit(event.partitionSequence, event, "footsteps", {
             protocolVersion: 1,
@@ -1583,7 +1612,7 @@ export async function readScenePerceptions(
             simulationTime: event.simulationTime,
             spaceId,
             detailLevel: "full",
-            description: "You hear heavy footsteps.",
+            description: action ? "You hear heavy footsteps." : "You hear heavy footsteps nearby.",
           });
         }
         if (action && visible && (request.after !== undefined || request.onVisibleTransition)) {

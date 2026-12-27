@@ -175,11 +175,20 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
       why: { reasonCode: "direct-target", modality: "sound", causes: [] },
     },
   ]);
-  const [hidden, unread] = await Promise.all([
+  const [glimpse, unread] = await Promise.all([
     openItem(mover.token),
     call("shared_wait", { token: away.token }),
   ]);
-  expect(hidden).toEqual([]);
+  expect(glimpse).toEqual([
+    {
+      category: "gesture",
+      eventId,
+      placeId: "beacon.hall",
+      personId: speaker.personaId,
+      text: `${guest(speaker.personaId)} whispers to ${guest(away.personaId)}.`,
+      why: { reasonCode: "space-contents", modality: "sight", causes: [] },
+    },
+  ]);
   expect(unread.value.speech).toEqual([line(speaker.personaId, "Still unread")]);
   // Check attribution independently of the background traffic.
   const acts = (persona: string) =>

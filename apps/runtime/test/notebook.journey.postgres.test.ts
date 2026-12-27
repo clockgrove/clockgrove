@@ -183,6 +183,11 @@ it("keeps what a player perceived and was told, and by whom", {
         (await call("shared_notebook", { token: by, ...query })).value;
       const mine = visitor(friend.personaId);
       const theirs = visitor(asker.personaId);
+      const glimpse = seen(
+        `${mine.name} whispers to Bettany Crake.`,
+        person(mine),
+        person(bettany),
+      );
       const keys = told(mine, "The miller has two keys.");
       const secret = { ...told(mine, letter, " in a whisper"), private: true };
       const pointing = seen(`${mine.name} gestures: points at the well`, person(mine));
@@ -190,7 +195,17 @@ it("keeps what a player perceived and was told, and by whom", {
         "You look closely at village well. A round stone well with a slate lid and a rope. You notice nothing more about it.",
         well,
       );
-      const all = [arrival, keys, secret, pointing, look, fromBettany, fromCorwin, arrival];
+      const all = [
+        arrival,
+        glimpse,
+        keys,
+        secret,
+        pointing,
+        look,
+        fromBettany,
+        fromCorwin,
+        arrival,
+      ];
       expect(await read()).toEqual({ entries: all });
       // The friend stood by: the same words are in their notebook, and none they said themselves.
       const asked = told(theirs, WELL);
@@ -207,7 +222,9 @@ it("keeps what a player perceived and was told, and by whom", {
       ]);
 
       // By a person, a place and a thing, by id or by name, and by what the words themselves name.
-      expect(await read({ about: mine.id })).toEqual({ entries: [keys, secret, pointing] });
+      expect(await read({ about: mine.id })).toEqual({
+        entries: [glimpse, keys, secret, pointing],
+      });
       const village = await read({ about: "wickerfold" });
       expect(village).toEqual({ entries: all });
       expect(await read({ about: well.id })).toEqual({ entries: [arrival, look, arrival] });
@@ -217,7 +234,7 @@ it("keeps what a player perceived and was told, and by whom", {
       const sequence = (words: string) =>
         sql(`SELECT partition_sequence FROM clockgrove.events WHERE payload->>'text'='${words}'`);
       const before = await sequence(letter);
-      expect(await read({ before })).toEqual({ entries: [arrival, keys] });
+      expect(await read({ before })).toEqual({ entries: [arrival, glimpse, keys] });
       const page = await new WorldClient(world.origin).readNotebook(
         async () => token,
         scope as never,
@@ -266,7 +283,7 @@ it("keeps what a player perceived and was told, and by whom", {
       const last = BigInt(kept.first) + 2n;
       await sql(`CREATE POLICY taken_back ON clockgrove.journal_events AS RESTRICTIVE FOR SELECT
         USING (partition_sequence NOT BETWEEN ${kept.first} AND ${last})`);
-      expect(await read()).toEqual({ entries: kept.page.entries.toSpliced(2, 3) });
+      expect(await read()).toEqual({ entries: kept.page.entries.toSpliced(3, 3) });
     });
   });
 });

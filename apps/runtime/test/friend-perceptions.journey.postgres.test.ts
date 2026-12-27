@@ -17,7 +17,9 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
       spaces: spaces.map((room) =>
         room.id === "beacon.hall"
           ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
-          : room,
+          : room.id === "beacon.gallery"
+            ? { ...room, lights: ["beacon.hall"] }
+            : room,
       ),
       entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
     }),
@@ -51,6 +53,9 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   ]);
   await carry(a, "pickup");
   expect((await look()).perceived).toEqual([]);
+  const unseen = await run(c, "shared_carry", { act: "pickup", thingId: hammer });
+  expect(unseen.outcome.status).toBe("refused");
+  expect(unseen.outcome.reason).not.toContain(name(a));
   await flame("light");
   await whisper("Just us");
   await carry(a, "drop");
@@ -93,4 +98,8 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
     `${name(a)} puts out Hammer. It is dark here now.`,
     "You hear heavy footsteps.",
   ]);
+  await flame("light");
+  expect((await look()).perceived).toEqual(["Light reaches you now."]);
+  await flame("extinguish");
+  expect((await look()).perceived).toEqual(["It is dark here now."]);
 });

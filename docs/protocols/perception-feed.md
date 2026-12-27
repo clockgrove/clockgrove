@@ -17,8 +17,8 @@ For each `VisitorSpeech` event the feed compares the speaker's recorded room wit
 listener's anchor at that sequence. Public speech requires full sound for words or full
 sight for gestures at the room origin. Without a physical perception policy, everyone in
 the room receives public speech, including the speaker. Visitor movement history also works
-without a policy. A whisper reaches only the principal, membership and persona of the authorized
-recipient transition in that room. No words
+without a policy. A whisper’s words reach only the principal, membership and persona of the authorized
+recipient transition in that room. Bystanders with full sight see who whispers to whom as a gesture without speech. No words
 travel through exits or enter shared projection. Live delivery and replay use the same check.
 The speaker comes from event attribution. The feed omits recipient and character witness IDs.
 
@@ -42,6 +42,14 @@ cursor after the client acknowledges the page. Each continuation checks authorit
 and reads the journal without queueing unsent records on the socket. The attachment marks a
 cut page with `morePerceptions`, so after hibernation only that page's acknowledgement resumes
 the feed; acknowledging a complete page starts no delivery.
+
+Other players see handling and changes to a flame by the names their own senses
+allow. Compare light before and after the act, including a carried flame crossing rooms.
+A player who perceives only the change learns no name. A laden crossing sounds at both
+ends and carries from the destination like a noise. In darkness a guest look lists
+companions recognised by full local hearing so the guest can whisper to them.
+A refusal can quote the last unread change the guest saw to the same thing without
+advancing their checkpoint. These descriptions replay from the journal still in play.
 
 A visitor's recorded use of a thing is heard from its event, live or replayed. A shared guest's
 read omits their own.
