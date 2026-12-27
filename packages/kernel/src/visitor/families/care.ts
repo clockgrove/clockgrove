@@ -3,6 +3,7 @@ import { findEntity, type VisitorIdentity, type WorldState } from "@clockgrove/d
 import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
+import { consentDenial } from "../owning.js";
 import { applyPlayerCare } from "../player-care.js";
 import { dressPlayer } from "../player-needs.js";
 
@@ -38,9 +39,11 @@ export interface Serving {
 
 export function decideBodyAction(
   state: WorldState,
-  policy: Pick<VisitorMap, "playerNeeds"> & {
-    readonly game?: { readonly harm?: true };
-  },
+  policy:
+    | VisitorMap
+    | (Pick<VisitorMap, "playerNeeds"> & {
+        readonly game?: { readonly harm?: true };
+      }),
   actor: VisitorIdentity,
   action: BodyAction,
   cause: EventId,
@@ -69,6 +72,13 @@ export function decideBodyAction(
         !heldAtBody(state, body, action.objectId)
       )
         return denied;
+      // Replay has only the recorded serving and body rules. Live maps carry consent.
+      if ("consent" in policy) {
+        const denied = consentDenial(policy, state, { ...actor, spaceId: body.spaceId }, [
+          action.objectId,
+        ]);
+        if (denied) return denied;
+      }
       const value = Math.max(0, needs[key] - serving.relief);
       const left = needs[key] >= serving.urgent && value < serving.urgent;
       const entities = state.entities.map((entity) =>
@@ -77,7 +87,7 @@ export function decideBodyAction(
           : entity,
       );
       const next = withBody(
-        { ...state, entities },
+        { ...state, entities, revision: state.revision + 1n },
         {
           ...body,
           needs: {

@@ -37,13 +37,24 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, offer = false) {
+function session(harm = true, offer = false, borrowed = false) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
   const behavior = offer
     ? { ...pack, policy: { ...pack.policy, trading: { schemaVersion: 1 } } }
-    : pack;
+    : borrowed
+      ? {
+          ...pack,
+          policy: {
+            ...pack.policy,
+            ownership: {
+              schemaVersion: 1,
+              belongings: [{ objectId: "water", owner: { kind: "persona", personaId: "sam" } }],
+            },
+          },
+        }
+      : pack;
   const goods = offer ? [coat, { ...coat, objectId: "hat" }] : [coat];
   const supplies = ["food", "water"].map((kind) => ({
     ...coat,
@@ -241,11 +252,21 @@ function session(harm = true, offer = false) {
       );
       expect(replay.state).toEqual(document.state);
     } else expect(append.events).toEqual([]);
-    return { ...result, id, events: append.events };
+    return { ...result, id, events: append.events, delta: append.projectionDelta };
   }
+  const menu = (name: string) =>
+    run(name, { action: "What now?" }, undefined, "visitor.referee").then(
+      () => expect.unreachable("expected a choice of acts"),
+      ({ prepared }) =>
+        prepared.request.menu.acts
+          .filter(({ type }: { type: string }) => type === "visitor.care")
+          .map(({ says }: { says: string }) => says),
+    );
   return {
+    menu,
     run,
     body,
+    revision: () => document.state.revision,
     stock: (id: string) =>
       document.state.entities.find((e) => e.objectId === id)?.resource?.quantity,
     coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
@@ -270,15 +291,7 @@ it("reports needs at resident boundaries only to the player", async () => {
 });
 
 it("offers only personal care and what the visitor sees of others", async () => {
-  const { advance, run } = session();
-  const menu = (name: string) =>
-    run(name, { action: "What now?" }, undefined, "visitor.referee").then(
-      () => expect.unreachable("expected a choice of acts"),
-      ({ prepared }) =>
-        prepared.request.menu.acts
-          .filter(({ type }: { type: string }) => type === "visitor.care")
-          .map(({ says }: { says: string }) => says),
-    );
+  const { advance, run, menu } = session();
   expect(await menu("pat")).toEqual(["wear coat", "look at sam"]);
   await run("pat", { kind: "wear", objectId: "coat" });
   await run("pat", { kind: "injure", agree: ["harm"] });
@@ -295,8 +308,27 @@ it("offers only personal care and what the visitor sees of others", async () => 
   expect(await menu("sam")).toEqual(["look at pat"]);
 });
 
+it("rechecks permission for held water after its owner withdraws consent", async () => {
+  const { run, advance, menu, stock, revision } = session(true, false, true);
+  await advance(1333n);
+  const consent = (kind: string) =>
+    run("sam", { action: { kind, objectId: "water", to: "pat" } }, undefined, "visitor.commons");
+  expect((await consent("own-allow")).status).toBe("committed");
+  expect(await menu("pat")).toContain("drink from water");
+  expect((await consent("own-disallow")).status).toBe("committed");
+  const before = revision();
+  expect(await menu("pat")).not.toContain("drink from water");
+  const drink = { kind: "drink", objectId: "water" };
+  expect((await run("pat", drink)).refusal?.code).toBe("not-yours");
+  expect(stock("water")).toBe(1);
+  expect(revision()).toBe(before);
+  await consent("own-allow");
+  expect((await run("pat", drink)).status).toBe("committed");
+  expect(stock("water")).toBe(0);
+});
+
 it("records personal crossings and consumes only held matching supplies on replay", async () => {
-  const { run, advance, stock } = session();
+  const { run, advance, stock, revision } = session();
   const drink = { kind: "drink", objectId: "water" };
   expect((await run("pat", drink)).status).toBe("refused");
   await advance(1333n);
@@ -311,8 +343,16 @@ it("records personal crossings and consumes only held matching supplies on repla
   expect((await run("sam", drink)).status).toBe("refused");
   expect((await run("pat", { kind: "eat", objectId: "water" })).status).toBe("refused");
   expect(stock("water")).toBe(1);
-  await run("pat", drink);
-  await run("pat", { kind: "eat", objectId: "food" });
+  const before = revision();
+  expect((await run("pat", drink)).delta).toEqual({
+    fromRevision: String(before),
+    toRevision: String(before + 1n),
+  });
+  expect((await run("pat", { kind: "eat", objectId: "food" })).delta).toEqual({
+    fromRevision: String(before + 1n),
+    toRevision: String(before + 2n),
+  });
+  expect(revision()).toBe(before + 2n);
   expect([stock("food"), stock("water")]).toEqual([0, 0]);
   expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
     hunger: 0,

@@ -2,6 +2,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type BodyAction,
   canDressPlayer,
+  consentDenial,
   decideBodyAction,
   localPlayer,
   observePlayer,
@@ -92,7 +93,7 @@ export const careFamily: VisitorFamily<"care"> = {
           : entity.resource.kind === "water" && needs.thirst
             ? "drink"
             : undefined;
-      if (kind)
+      if (kind && !consentDenial(policy, state, act, [objectId]))
         offers.push(
           offer({ kind, objectId: id }, kind + " from " + name, CARE, {
             action: { kind, objectId },
@@ -157,6 +158,7 @@ export const careFamily: VisitorFamily<"care"> = {
     const result = decideBodyAction(state, policy, act, care, eventId, undefined, serving);
     let warning: string | undefined;
     if (!result.ok) {
+      if (result.code === "not-yours") return refused(result);
       if (result.code !== "confirm-fatal") return unavailable(result.code);
       const confirm = confirming(
         act,
@@ -188,8 +190,8 @@ export const careFamily: VisitorFamily<"care"> = {
     return act.append(
       CARE,
       payload,
-      // A death ends the offers they were party to.
-      care.kind === "fatal" ? { changed: state } : {},
+      // Fold the fact from the locked state so stock changes publish a delta and death ends offers.
+      meal || care.kind === "fatal" ? { changed: state } : {},
     );
   },
   facts: {
