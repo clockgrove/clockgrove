@@ -110,7 +110,10 @@ it("cares for two players without models", async ({ onTestFinished }) => {
       { kind: "fatal" },
     ]),
   );
-  expect((await act("eat Hammer")).look.condition.hunger).toBe(0);
+  const fed = (await act("eat Hammer")).look.condition;
+  expect(fed.hunger).toBe(0);
+  expect(fed.thresholds).toContainEqual({ need: "hungry", entered: false, at: expect.any(String) });
+  expect(fed.text).toContain("stopped being hungry");
   expect((await act({ kind: "drink", objectId: water })).look.condition.thirst).toBe(0);
   const ben = (await call("play_join", { name: "Ben", allowSkip: true })).value;
   expect(ben.may.act).toEqual(
@@ -148,5 +151,10 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     reason: expect.stringContaining("permanently"),
     confirm: expect.any(String),
   });
+  const wrong = await call("play_act", {
+    token: ben.token,
+    action: { kind: "fatal", confirm: warning.outcome.confirm },
+  });
+  expect(wrong.value.outcome.status).toBe("refused");
   await act("confirm fatal " + warning.outcome.confirm);
 });

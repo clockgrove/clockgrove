@@ -22,7 +22,7 @@ function feeling(condition: Condition) {
     condition.thirsty ? "thirsty" : "hydrated",
     condition.wet ? "wet" : "dry",
     condition.cold ? "cold" : condition.warm ? "warm" : "comfortable",
-    condition.ill ? "ill" : "well",
+    condition.ill ? "ill" : "free of illness",
     condition.injured ? "hurt" : "unhurt",
     condition.tired ? "tired" : "rested",
   ];
@@ -31,7 +31,11 @@ function feeling(condition: Condition) {
   );
   return [
     `You feel ${feelings.join(", ")}.`,
-    ...(condition.critical ? ["Your health is critical."] : []),
+    ...(condition.fatal
+      ? ["Your health has fallen to zero."]
+      : condition.critical
+        ? ["Your health is critical."]
+        : []),
     ...changes,
   ].join(" ");
 }
