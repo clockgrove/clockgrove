@@ -120,9 +120,11 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           const tinker = "bellwater.tinker";
           const reply = await ask(tinker, "Where did you find the tide bell?");
           expect(reply).toMatchObject({
-            text: expect.stringContaining("I found the tide bell in the Casting gallery."),
+            text: expect.stringContaining(
+              "I found the tide bell in the Casting gallery. (I saw it)",
+            ),
           });
-          expect(reply.text).toContain("I left the tide bell in the Choir of cups.");
+          expect(reply.text).toContain("I left the tide bell in the Choir of cups. (I saw it)");
           expect(reply.sources).toEqual(
             expect.arrayContaining([
               expect.objectContaining({

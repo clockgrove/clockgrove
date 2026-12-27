@@ -394,9 +394,8 @@ export function transferAnswer(
   });
   if (!sources.length) return;
   const first = (count: number) => {
-    if (!count) return { text: "I don't know." };
     const kept = sources.slice(0, count);
-    return { text: kept.map((source) => source.claim).join(" "), sources: kept };
+    return { text: scriptedMemoryAnswer(kept, 0), ...(kept.length > 0 && { sources: kept }) };
   };
   return { ...first(sources.length), cut: { sentences: sources.length, first } };
 }
