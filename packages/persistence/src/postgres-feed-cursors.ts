@@ -147,6 +147,8 @@ export function guestScenePosition(
     readonly worldMembershipId: string;
   },
 ): Promise<{
+  /** The fallback position is the joining event itself, still unread. */
+  readonly atJoin: boolean;
   readonly consumed: bigint | null;
   readonly watchedFrom: bigint | null;
   readonly opening: string | null;
@@ -154,6 +156,7 @@ export function guestScenePosition(
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
       `SELECT c.guest_opening AS opening,
+       (c.guest_partition_id IS DISTINCT FROM $3 OR c.guest_partition_sequence IS NULL) AS initial,
        CASE WHEN c.guest_partition_id=$3 THEN c.guest_watched_from::text END AS watched,
        coalesce(
         CASE WHEN c.guest_partition_id=$3 THEN c.guest_partition_sequence END,
@@ -179,12 +182,14 @@ export function guestScenePosition(
       ],
     );
     const row = rows[0] as {
+      initial: boolean;
       sequence: string | null;
       watched: string | null;
       opening: string | null;
     };
     const position = (text: string | null) => (text === null ? null : BigInt(text));
     return {
+      atJoin: row.initial && row.sequence !== null,
       consumed: position(row.sequence),
       watchedFrom: position(row.watched),
       opening: row.opening,

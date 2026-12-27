@@ -113,6 +113,26 @@ export async function readGuestPerceptions(
     consumed = head;
     watchedFrom = head;
   }
+  // The first join normally precedes the unread range. An immediate warning belongs to
+  // that event, so include it until the ordinary feed cursor has consumed it.
+  let entryPolicy: ReturnType<typeof visitorPolicyOf>;
+  if (
+    !again &&
+    !isWorldWatcher(context) &&
+    consumed !== null &&
+    ((query && "entering" in query && position.opening === null) ||
+      (position.atJoin && stored.document.state.visitors?.some((body) => body.needs)))
+  ) {
+    const installed = await reader.installedResources(authorization, scope, "policies");
+    entryPolicy = visitorPolicyOf(
+      installed.resources.map(({ content, path }) => decodeResource(content, path)),
+    );
+    if (
+      position.atJoin &&
+      entryPolicy?.playerNeeds?.dangers?.some((d) => d.warnings[0]?.afterMs === 0)
+    )
+      consumed -= 1n;
+  }
   // What a guest perceived begins at their join, or where they began to watch.
   const changedThings =
     again && "changedThings" in again ? new Set(again.changedThings) : undefined;
@@ -221,19 +241,15 @@ export async function readGuestPerceptions(
       ...(position.opening !== null && !isWorldWatcher(context) && { opening: position.opening }),
     };
   let opening: string | undefined;
+  const premise = entryPolicy?.opening;
   if (
     query &&
     "entering" in query &&
-    consumed !== null &&
     position.opening === null &&
-    !isWorldWatcher(context)
-  ) {
-    const installed = await reader.installedResources(authorization, scope, "policies");
-    const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
-    const premise = visitorPolicyOf(policies)?.opening;
-    if (premise !== undefined && (await claimGuestOpening(client, authorization, place, premise)))
-      opening = premise;
-  }
+    premise !== undefined &&
+    (await claimGuestOpening(client, authorization, place, premise))
+  )
+    opening = premise;
   return {
     version: 1 as const,
     perceived,

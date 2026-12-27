@@ -31,7 +31,13 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
         game: { harm: true },
         entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
         playerNeeds: {
-          dangers: [{ spaceId: hall, warnings, fatalAfterMs: 180000 }],
+          dangers: [
+            {
+              spaceId: hall,
+              warnings: [{ afterMs: 0, text: "Smoke drifts in." }, ...warnings],
+              fatalAfterMs: 180000,
+            },
+          ],
           setback: { wakeSpaceId: gallery, healthCost: 1700, drop: [hammer], extinguish: true },
         },
       }),
@@ -87,7 +93,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
       `SELECT result#>>'{value,refusal,reason}' FROM clockgrove.command_receipts WHERE command_id='${stale}'`,
     ),
   ).toBe(
-    "Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will drop the possessions specified by the game. Your lights will go out.",
+    "Smoke drifts in. Your eyes sting. Get out of the smoke! You will die and wake in Chart gallery with 8300 health. You will drop the possessions specified by the game. Your lights will go out.",
   );
   expect(await rows()).toEqual(before);
   await confirm(stale);
@@ -102,6 +108,9 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
   expect(await rows()).toEqual(before);
   const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  expect(friend.items).toContainEqual(
+    expect.objectContaining({ category: "danger", private: true, text: "Smoke drifts in." }),
+  );
   await command(scope, mine, "visitor.care", { action, confirmCommandId: stale }, "invalid-input");
   const personal = await ask();
   await command(scope, friend, "visitor.care", { action, confirmCommandId: personal }, "not-fatal");
@@ -110,7 +119,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(seen.items).toContainEqual(
     expect.objectContaining({ category: "fall", personId: mine.personaId, placeId: hall }),
   );
-  expect(JSON.stringify(seen.items)).not.toMatch(/sting|smoke|8300|beacon\.gallery/);
+  expect(JSON.stringify(seen.items)).not.toMatch(/sting|smoke|8300|beacon\.gallery/i);
   expect((await look(mine)).place.id).toBe(gallery);
   expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
   expect(await rows()).toEqual(before);
