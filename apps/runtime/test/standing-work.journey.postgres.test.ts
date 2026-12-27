@@ -103,8 +103,8 @@ for (const time of ["own", "play"] as const)
         withClient(fixture.environment, (client) =>
           new PostgreSqlDueWorkReader(client).pendingWork(authorization, scope),
         );
-      expect((await pending())?.nextDueAt).toBe(start + 100n);
       await advance(99n);
+      expect((await pending())?.nextDueAt).toBe(start + 100n);
       expect(await cuts()).toEqual([]);
       await advance(100n);
       expect((await pending())?.nextDueAt).toBe(start + 200n);

@@ -96,7 +96,7 @@ export const standingInstruction = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("work"),
     type: z.string().regex(/^visitor\.[a-z-]+$/),
-    payload: z.record(z.string(), z.unknown()),
+    payload: z.record(z.string(), z.json() as z.ZodType<unknown>),
     count: z.number().int().positive().optional(),
     until: standingTime.optional(),
   }),
