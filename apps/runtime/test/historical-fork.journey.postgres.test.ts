@@ -100,6 +100,9 @@ it("reopens a recorded choice without changing or notifying live play", async ()
       const original = await hash();
       await advance(live, "later", boundary + 600000n);
       expect(await hash()).not.toBe(original);
+      await owner.sql(`INSERT INTO clockgrove.pilot_world_budgets (tenant_id,world_id,reserved_microusd)
+        VALUES ('${owner.scope.tenantId}','${owner.scope.worldId}',12345)
+        ON CONFLICT (tenant_id,world_id) DO UPDATE SET reserved_microusd=12345`);
       const unchanged = () =>
         owner.sql(`SELECT jsonb_build_array(
 (SELECT jsonb_agg(state_hash ORDER BY partition_id) FROM clockgrove.partition_states WHERE timeline_id='${live}'),
@@ -120,6 +123,9 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           code: "fork_point_unavailable",
         });
         const copy = await fork("copy");
+        await role("member");
+        await expect(fork("copy")).rejects.toBeInstanceOf(AuthorizationRefusedError);
+        await role("owner");
         expect((await fork("copy")).manifestHash).toBe(copy.manifestHash);
         await expect(fork("copy", "1")).rejects.toMatchObject({ code: "fork_request_conflict" });
         expect(copy.manifest.partitionHeads.find((h) => h.spaceId === spaceId)?.stateHash).toBe(
@@ -139,6 +145,11 @@ it("reopens a recorded choice without changing or notifying live play", async ()
         expect(JSON.stringify(hidden.body)).not.toContain(text);
         await advance(copy.branchTimelineId, "independent", boundary + 300000n);
         expect(await unchanged()).toBe(before);
+        expect(
+          await owner.sql(
+            `SELECT simulation_time FROM clockgrove.partition_states WHERE timeline_id='${copy.branchTimelineId}' AND space_id='${spaceId}'`,
+          ),
+        ).toBe(String(boundary + 300000n));
         expect(
           await owner.sql(
             "SELECT count(*) FROM clockgrove.timelines WHERE kind='branch' AND state='active'",

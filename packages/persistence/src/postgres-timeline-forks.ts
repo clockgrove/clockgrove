@@ -168,6 +168,19 @@ export class PostgreSqlTimelineForks {
       throw error;
     }
     const manifest = buildForkManifest(await this.manifestInput(fork, barrier));
+    if (
+      fork.request.journalPosition !== undefined &&
+      manifest.partitionHeads.some(
+        (head) =>
+          !manifest.baseSnapshots.some(
+            (snapshot) =>
+              snapshot.partitionId === head.partitionId &&
+              snapshot.coveredPartitionSequence === head.headSequence,
+          ),
+      )
+    ) {
+      return this.refuse(fork, "fork_point_unavailable");
+    }
     if (options.failAt === "snapshot") throw new Error("fork failed after its base snapshots");
     try {
       return await this.transaction(fork, () =>
@@ -531,7 +544,13 @@ export class PostgreSqlTimelineForks {
   private async historicalBarrier(fork: Fork, position: string): Promise<Barrier | undefined> {
     const barrier = await this.transaction(fork, async () => {
       const { rows } = await this.client.query(
-        "SELECT clockgrove.inspect_fork_point($1,$2,$3,$4,$5,$6) AS point",
+        // Recheck document versions under the caller's current visibility, including erasure.
+        `WITH inspected AS MATERIALIZED (SELECT clockgrove.inspect_fork_point($1,$2,$3,$4,$5,$6) AS point)
+         SELECT jsonb_set(point, '{cut,documentHeads}', (
+           SELECT coalesce(jsonb_agg(head), '[]') FROM jsonb_array_elements(point #> '{cut,documentHeads}') head
+           JOIN clockgrove.actor_document_versions v
+             ON (v.tenant_id,v.document_id,v.version)=($1,head->>'documentId',(head->>'version')::integer)
+         )) AS point FROM inspected`,
         [...ownerScope(fork), position],
       );
       return (
