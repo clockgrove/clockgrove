@@ -176,7 +176,7 @@ it("ash has its own weight and appearance and cannot serve its former purposes",
   const use = (state: WorldState) =>
     visitorUseLimit(policy, current(state, box), visitor, {
       toolId: box,
-      targetId: hammer,
+      targetId: "jug" as ObjectId,
       use: "open",
     });
   expect(use(before).ok).toBe(true);
