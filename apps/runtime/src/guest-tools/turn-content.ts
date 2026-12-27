@@ -29,6 +29,7 @@ function radioTurn(result: Fields) {
   const lines: Fields[] = [];
   if (typeof told === "string" && spoken(told)) lines.push({ text: spoken(told) });
   for (const item of list(result.items)) {
+    if (look.withoutHearing && item.category === "hearing") continue;
     const speech = message(item.speech);
     const speaker = message(speech?.speaker);
     if (typeof speech?.text === "string" && speaker) {
@@ -51,7 +52,7 @@ function radioTurn(result: Fields) {
     carried: look.inventory ?? [],
     heard: look.heard ?? [],
     lines,
-    performed: outcome?.performed,
+    ...(look.withoutHearing ? {withoutHearing: true} : {performed: outcome?.performed}),
   };
   // A stationary act need not read the place aloud again. Never infer a prior
   // room or inventory from another request.

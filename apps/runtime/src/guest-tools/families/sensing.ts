@@ -1,6 +1,6 @@
 import type { GuestFamily, GuestLook } from "../family.js";
 import { placeActions } from "../place-actions.js";
-import { type Fields, list } from "../schema.js";
+import { type Fields, list, message } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -14,6 +14,7 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly description: unknown;
     };
+    readonly withoutHearing?: true;
     readonly heard?: readonly unknown[];
     readonly things: readonly {
       readonly id: unknown;
@@ -36,6 +37,18 @@ declare module "../family.js" {
 const changesByLook = new WeakMap<GuestLook, unknown>();
 export const sensingGuestFamily: GuestFamily<"sensing"> = {
   id: "sensing",
+  commands: {
+    "visitor.sense": {
+      performed({ payload }, receipt) {
+        const action = message(payload?.action);
+        if ((action?.kind === "light" || action?.kind === "extinguish") &&
+            typeof action.target === "string" &&
+            receipt.lightChanged === true)
+          return { kind: action.kind, target: action.target };
+        return undefined;
+      },
+    },
+  },
   answered({ value }) {
     const found = list(value.found).map(({ id, name }) => ({ id, name }));
     return found.length ? { found } : undefined;
@@ -62,6 +75,7 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
         order: 10,
         value: ({ spaceId, name, description }) => ({ id: spaceId, name, description }),
       },
+      withoutHearing: {order: 16, value: (seen) => seen.withoutHearing},
       heard: {
         order: 15,
         value: ({ heard }) => (Array.isArray(heard) && heard.length ? heard : undefined),

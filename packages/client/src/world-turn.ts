@@ -11,7 +11,6 @@ import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.
 import {
   decodeHeardSound,
   decodeMixDistance,
-  decodePerformed,
   decodePrivateGameLight,
   decodePrivateGamePerson,
 } from "./private-games.js";
@@ -229,7 +228,10 @@ export const decodeWorldTurnRecord = fields(
       ),
     ),
   },
-  { performed: decodePerformed },
+  { performed: fields({
+    kind: choice("move", "pickup", "put", "light", "extinguish", "drop", "fasten", "unfasten", "force"),
+    target: string,
+  }), withoutHearing: yes },
 );
 export type WorldTurnRecord = ReturnType<typeof decodeWorldTurnRecord>;
 
