@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { Desk, PassHolder } from "../desk.js";
 import type { Look, LookRadio } from "../picture/look.js";
+import { MIXES_AT_ONCE } from "../picture/sounds.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";
 import { atOnce } from "./at-once.js";
 import { readMemory } from "./memory.js";
@@ -361,6 +362,38 @@ export function createRadio(deps: RadioDeps): Radio {
     ]),
   );
 
+  // Reserve before buying speech or sounds. Each play uses at most one worker at a time.
+  // Allow one more batch to wait without retaining an unbounded number of turns.
+  let available = MIXES_AT_ONCE;
+  const waiting = new Set<() => void>();
+  function release() {
+    const next = waiting.values().next().value;
+    if (next) next();
+    else available++;
+  }
+
+  async function reserve(signal: AbortSignal) {
+    if (signal.aborted) return;
+    if (available > 0) available--;
+    else {
+      if (waiting.size >= MIXES_AT_ONCE) return;
+      const slot = Promise.withResolvers<boolean>();
+      const cancel = () => {
+        waiting.delete(grant);
+        slot.resolve(false);
+      };
+      const grant = () => {
+        waiting.delete(grant);
+        signal.removeEventListener("abort", cancel);
+        slot.resolve(true);
+      };
+      waiting.add(grant);
+      signal.addEventListener("abort", cancel, { once: true });
+      if (!(await slot.promise)) return;
+    }
+    return { [Symbol.dispose]: release };
+  }
+
   /** Every wanted sound that can be had; `budget` stops the whole play. */
   async function have(wants: readonly Want[], signal: AbortSignal) {
     const had: Had[] = [];
@@ -416,6 +449,8 @@ export function createRadio(deps: RadioDeps): Radio {
               ? "timeout"
               : "failed",
         );
+      using slot = await reserve(deadline);
+      if (!slot || deadline.aborted) return failed("failed");
       // The sounds come first: one a budget can't make stops the play before any speech is paid for,
       // and one it makes is kept in the set.
       let sounds: Awaited<ReturnType<typeof have>>;
@@ -483,6 +518,8 @@ export function createRadio(deps: RadioDeps): Radio {
       if (!account) return "invalid";
       const { wants, end } = account;
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
+      using slot = await reserve(deadline);
+      if (!slot || deadline.aborted) return { silent: true };
       try {
         // Only the fixed set of effects is kept. Witness names and timings are caller supplied.
         const found = await have(wants, deadline);
@@ -520,6 +557,8 @@ export function createRadio(deps: RadioDeps): Radio {
       const turn = readTurn(body);
       if (typeof turn === "string") return turn;
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
+      using slot = await reserve(deadline);
+      if (!slot || deadline.aborted) return { silent: true };
       // The place alone: its own sound and the standing sounds heard there, nothing of the turn.
       const wants = wantsOf(turn, radio, []).filter(({ role }) => role === "bed");
       let sounds: Awaited<ReturnType<typeof have>>;
