@@ -549,14 +549,16 @@ export function readsEveryone(
 /** Whom a visitor act names or is aimed at, if a persona, and whether it gives them something. */
 export function namedPersona(
   payload: unknown,
-): { readonly personaId: string; readonly gift: boolean } | undefined {
+):
+  | { readonly personaId: string; readonly gift: boolean; readonly permission?: boolean }
+  | undefined {
   type Targeted = { recipient?: { kind: string; personaId: string } };
   type Given = Targeted & { kind?: unknown; to?: unknown; at?: Targeted["recipient"] };
   const input = payload as (Targeted & { action?: Given }) | null;
   // Part of an amount is given to whoever is named, a visitor or a character, and so is an owner's yes.
   const { kind } = input?.action ?? {};
   if ((kind === "amount-give" || kind === "own-allow") && typeof input?.action?.to === "string")
-    return { personaId: input.action.to, gift: true };
+    return { personaId: input.action.to, gift: true, permission: kind === "own-allow" };
   const recipient = input?.action?.recipient ?? input?.recipient ?? input?.action?.at;
   return recipient?.kind === "persona"
     ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }

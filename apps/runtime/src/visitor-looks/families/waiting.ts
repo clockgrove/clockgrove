@@ -74,9 +74,10 @@ export const waitingLookFamily: LookFamily<"waiting"> = {
   looks: [
     {
       order: 76,
-      async show({ client, authorization, visitor, state, watching, clockPolicy }) {
+      playerOnly: true,
+      async show({ client, authorization, visitor, state, clockPolicy }) {
         // Where time moves with play nobody is ever still busy.
-        if (watching || clockPolicy?.time === "play") return {};
+        if (clockPolicy?.time === "play") return {};
         const waited = await readWaitedActs(client, authorization, visitor);
         const busy = clockPolicy?.shared?.busy.find(
           ({ personaId }) => personaId === visitor.personaId,

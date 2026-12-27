@@ -329,6 +329,9 @@ export function withGames(
       visitors,
       holds,
       ...(tried && { tried: tried.fact }),
+      restored: events.some(
+        (e) => e.type === "visitor.use" && !!(e.payload as { restoration?: unknown }).restoration,
+      ),
       // The hands of the games just started are part of the state their conditions are asked of.
       ...(holdings && {
         dealt: (games: GamesState | undefined) => {

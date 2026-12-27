@@ -143,12 +143,14 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) and
-their protected text in `living_reports` and `living_report_words`.
+**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) of calls already made,
+including Storyteller receipts, in `living_reports`. Their optional text stays separately protected in
+`living_report_words`.
 Model calls and costs include `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Storyteller reports and their words stay in `living_reports` and `living_report_words`.
+`pilot_world_budgets`.
+
 [News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
@@ -161,8 +163,8 @@ taken-back events: `member_news_signals`, `member_news_places`, `member_news_add
 that moment, so nothing erased comes back.
 
 Player writing for later worlds at a [game's ending](../../packages/domain/docs/game-carryover.md):
-`game_writings`. It left this world when it was written, worlds born since hold their own copies, and its
-town's moderators may be reading it. An ending taken back takes no new writing. When the players reach an
+`game_writings`. Later worlds hold copies and town moderators may already be reading it.
+An ending taken back takes no new writing. When the players reach an
 ending again and write once more, the new writing takes the old one's place among the recent ones, so undoing
 and writing again never crowds out what others left.
 

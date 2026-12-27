@@ -32,7 +32,12 @@ import type {
   RuntimeAuthorizationContext,
 } from "./persistence.js";
 import type { PartitionSnapshotPorts } from "./snapshots.js";
-import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
+import {
+  VISITOR_DECISION,
+  VISITOR_HEARING,
+  VISITOR_HOLDING,
+  VISITOR_SENSE,
+} from "./visitor/events.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import { answersAnotherPlace, rejoinCause, type WorldPartitionScope } from "./world-command.js";
 
@@ -224,7 +229,12 @@ export class InspectionIntegrityError extends Error {
 
 // Receipts omit private evidence (03_journal.sql). Its IDs still occupy the command's indices, so a
 // missing public event cannot pass as private: the receipt lists every public one it has.
-const EVIDENCE: ReadonlySet<unknown> = new Set([VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE]);
+const EVIDENCE: ReadonlySet<unknown> = new Set([
+  VISITOR_DECISION,
+  VISITOR_HEARING,
+  VISITOR_HOLDING,
+  VISITOR_SENSE,
+]);
 
 function matchesVisitorProjection(
   receipt: CommandReceipt,

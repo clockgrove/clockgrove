@@ -9,7 +9,7 @@ export type CharacterModel = (
   ceiling: number,
 ) => ShadowDecider | undefined;
 export interface CharacterAnswers {
-  readonly gameCharacters: readonly { key: string; action?: string }[];
+  readonly gameCharacters: readonly { key: string; action?: string; reason?: string }[];
   readonly revision: string;
 }
 

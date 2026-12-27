@@ -11,6 +11,7 @@ import {
 } from "./world-mcp-reads.js";
 
 export interface WorldMcpApplication extends WorldMcpReadApplication {
+  readonly play?: import("./member-play.js").MemberPlay | undefined;
   readonly owner?: PrincipalId;
   manageWebhook?(request: Request, principalId: PrincipalId): Promise<Response>;
   readonly visitorLeaseOwner?: (id: string) => VisitorLeaseOwner;

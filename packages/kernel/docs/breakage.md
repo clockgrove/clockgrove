@@ -1,11 +1,12 @@
 # Breakage in a living world
 
 `decideDamage` decides one visitor event on a locked world and its possessions. Pass the map and
-initiating event id. The graph keeps each support’s standing position after removal. A hit or mend
+initiating event id. Removed supports retain their standing position. A hit or mend
 needs a held tool and distinct reachable things. Pickup, drop and placement go through the ordinary mobility
 decision. Commit the result only on success. In a shared world supply the map with ownership and
-consent installed. The entire cascade needs permission, including the tool when it wears, the
+consent installed. The entire cascade needs permission, including each counted tool use, the
 material spent and the part a fall strikes. Bodies are protected unless the pack declares harm steps.
+Count extra falls from burning supports before they burn through.
 
 [word-budget]: # (103)
 
@@ -93,9 +94,9 @@ passage. Losing a part closes entry again. People inside can still leave.
 
 Keep `DamageEffects.losses` private in the initiating event. It captures each unit at impact,
 including its former container, ownership and claim deadline. Never take this data from a player.
-For `decideRestore`, supply the latest outstanding loss for an absent thing, or the live id of ash
-or a fallen part. The caller checks authority and confirmation against the locked world and
-supplies all affected places and possessions. A preview commits nothing.
+Give `decideRestore` the outstanding loss or live ash or fallen part id, local possessions,
+and relevant things in other places or in transit. Refuse while the original or a piece
+is elsewhere. Check authority and confirmation under lock. A preview commits nothing.
 
 A break returns the unit where it broke. Surviving fragments go, even in other hands. Material
 already spent stays spent. Use the original container only if still there, loose and able to
@@ -104,3 +105,19 @@ if the resulting structure settles without a fall. Journal the accepted effect a
 `replayRestore` without another decision. No clock or exposure step runs during replay.
 
 [word-budget]: # (159)
+
+## Restoration in play
+
+In a living world the starter, or the owner in a town, can use
+`play_act` with `{kind: "restore", targetId}` in the room of the loss.
+Use the known handle of the original or a visible piece. A visitor who saw the
+break can still name the thing after the pieces are spent. Ash and fallen parts
+must be in view. Repeat with the returned `confirm` only after agreement.
+A changed scene needs a new preview. Witnesses can read the return with
+`play_why` by thing or perceived event.
+
+The visitor policy can set `allowRestore: false`. A game in `games` can set
+`restoreCountsAsHelp: true` to mark the restoring player's seat `assisted`
+in their own game record, without changing the score.
+
+[word-budget]: # (129)

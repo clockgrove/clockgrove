@@ -101,6 +101,7 @@ import {
   readHeldLearnedCognition,
   readTimelineClockPolicy,
   readWitnessedLead,
+  restoring,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
 import { currentTrace, type TraceContext, withTrace } from "./trace-context.js";
@@ -579,6 +580,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // A guard may have learned of a wrong since the last act, even without a decision due.
       learning?.discretion !== undefined ||
       learning?.encounters !== undefined ||
+      // A pending model receipt and a private response must both use the lone journal.
+      (visitorPolicy?.residentDecisions?.length &&
+        ["visitor.commons", "visitor.move", "visitor.join", "visitor.try"].includes(
+          request.command.type,
+        )) ||
       learning?.guards !== undefined ||
       act.alone === true ||
       this.#unbatched ||
@@ -2142,6 +2148,7 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
     request.authorityDecision.inputs.promotion === undefined &&
     // Both read what an earlier act's receipt holds: a referee's answer, or the act warned of.
     type !== "visitor.referee" &&
+    !restoring(request.command) &&
     !(
       isVisitorCommand(type) &&
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==

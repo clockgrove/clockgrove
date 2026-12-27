@@ -38,6 +38,8 @@ export type VisitorActFields = {
 };
 
 export interface InstalledVisitorPolicy {
+  /** UTS #39 comparison supplied by the host for first guest admission. */
+  readonly playerNameSkeleton?: (name: string) => string;
   readonly shopQuoteSalt?: string;
   readonly contentHash: string;
   readonly policy: VisitorMap;
@@ -166,6 +168,8 @@ export interface VisitorFamily<Id extends VisitorFamilyId = VisitorFamilyId> {
         readonly spaces?: readonly SpaceId[];
         /** The visitors it is about, by their personas, wherever they stand. */
         readonly personas?: readonly string[];
+        /** A refusal may name an owner standing in the actor's room. */
+        readonly localOwners?: true;
         /** Whether it may stop someone's walk in the visitor's space (`visitorStops`). */
         readonly stops?: boolean;
       }

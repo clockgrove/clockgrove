@@ -102,6 +102,17 @@ for (const name of ["hit", "mend"]) {
   });
 }
 
+definePlayedAct("restore", {
+  description:
+    "Starter or town owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
+  properties: { targetId: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, targetId, confirm }) =>
+    shared.act(String(token), "use", {
+      action: { kind: "restore", targetId },
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
+});
 defineCare();
 registerPlayerActs();
 
@@ -158,7 +169,7 @@ definePlayTool({
         share,
       );
     }
-    if (retry !== undefined) return sharedRetry(shared, token, retry);
+    if (retry !== undefined) return sharedRetry(shared, token, retry, context.member?.subject);
     const unavailable = action && (await unavailableCare(shared, token, action));
     if (unavailable) return unavailable;
     const choice = action ??

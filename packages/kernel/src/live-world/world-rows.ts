@@ -384,6 +384,7 @@ export interface PlaceSeeds {
   readonly referenced?: readonly string[];
   /** Personas whose visitors an act reads or places. No other visitor is in the place. */
   readonly personas?: readonly string[];
+  readonly allVisitors?: true;
   /**
    * Read what time alone can change, wherever it is: every plant, perishable and water holder, and
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
@@ -1397,6 +1398,13 @@ export class LiveWorld implements LiveRows<WorldState> {
    * only its changed rows. Any other, or one the place cannot take, runs on the whole state.
    */
   replay(event: WorldEvent): RowAccessReport {
+    if (
+      (event.type === "resident.stepped" ||
+        event.type === "resident.took" ||
+        event.type === "resident.dropped") &&
+      event.payload.damage?.harm
+    )
+      return this.adopt(reduceWorldEvent(this.state, event));
     if (event.playerVitals) return this.adopt(reduceWorldEvent(this.state, event));
     if (event.type === "time.advanced")
       return this.#onHeader((state) => advanceWorldClock(state, event));
@@ -1589,6 +1597,11 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
     }
     const pursued = new Set<string>();
+    if (seeds.allVisitors)
+      for (const body of this.visitors.all()) {
+        pursued.add(body.personaId);
+        if (body.coverId) want(body.coverId);
+      }
     if (seeds.timed === true) {
       for (const trail of (header.state as Partial<WorldState>).pursuits ?? []) {
         if (trail.nextAt === null) continue;

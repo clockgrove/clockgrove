@@ -150,7 +150,8 @@ export const RETRY_TYPE = "clockgrove-guest-retry+jwt";
 // Five minutes for the client to recover a timed-out answer, without an indefinite replay window.
 const RETRY_SECONDS = GUEST_RETRY_MS / 1000;
 export const encoder = new TextEncoder();
-export const retrySubject = (token: string) => sha256Hex(encoder.encode(token));
+export const retrySubject = (token: string, member?: string) =>
+  sha256Hex(encoder.encode(member ? JSON.stringify([member, token]) : token));
 const GUEST_ACTIONS = "/internal/guest-actions";
 
 /** A keyed action's claim, held by the one call that runs it. */
@@ -195,6 +196,11 @@ const RUNNING = {
 
 /** The parts of a world's guest MCP that shared play uses. */
 export interface SharedGuest {
+  readonly member?: {
+    credential: string;
+    subject: string;
+    destination(token: string): Promise<Fields>;
+  };
   readonly games?: ((request: Request) => Promise<Response>) | undefined;
   readonly runtime?: ((request: Request) => Promise<Response>) | undefined;
   readonly charge?:
@@ -224,7 +230,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const headers = new Headers({
       "content-type": file ? "application/octet-stream" : "application/json",
     });
-    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
+    if (guest.member && serve === "runtime")
+      headers.set("authorization", "Bearer " + guest.member.credential);
+    else if (token !== undefined && !guest.member) headers.set("authorization", `Bearer ${token}`);
+    if (path === "/v1/runtime/visitors/look") headers.set("clockgrove-defer-opening", "1");
     if (ticket !== undefined) headers.set(PERSONAL_DETAILS_HEADER, ticket);
     const handler = serve === "games" ? guest.games : guest.runtime;
     if (handler === undefined) throw new SharedRefusal(NOT_SHARED);
@@ -367,7 +376,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // Every retry follows an attempt that may have committed; the token says so.
       retry: await new SignJWT({ bytes, listener, uncertain: true })
         .setProtectedHeader({ alg: "HS256", typ: RETRY_TYPE })
-        .setSubject(retrySubject(token))
+        .setSubject(retrySubject(token, guest.member?.subject))
         .setExpirationTime(Math.floor(nowDate().getTime() / 1000) + RETRY_SECONDS)
         .sign(encoder.encode(guest.retrySecret!)),
     });
@@ -521,6 +530,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   /** The guest's shared-space scope: refused, with the world's reason, unless the world lets guests in. */
   async function authorizedScope(token: string) {
+    if (guest.member) return guest.member.destination(token);
     return sharedScope((await required("games", GUEST_PATH, token)).scope);
   }
   async function scopeOf(token: string) {
@@ -551,13 +561,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     payload?: Fields,
     listener?: string,
   ) {
-    const words = outcome.status === "committed" ? guestCommands.get(String(type)) : undefined;
+    const command = guestCommands.get(String(type));
+    const words = outcome.status === "committed" ? command : undefined;
     const sent = { payload, listener };
     const committed = outcome;
     if (words?.told) outcome = { ...outcome, text: words.told(sent) };
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
+    if (command?.entering && outcome.status === "pending") return { outcome };
     // The old token no longer sees the player. Passage returns a token for the restored room.
     if (message(outcome.undone)?.spaceId !== undefined) return { outcome };
     // On the way to another place of the world there is nothing to see yet.
@@ -583,7 +595,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             case "tool-unreachable":
               return [tool];
             case "target-unreachable":
-              return [target];
+              return [target ?? object];
             case "not-held":
             case "wrong-placement":
               return [object];
@@ -609,6 +621,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           if (typeof change === "string")
             outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
         }
+      }
+      if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
+        const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
+        return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
       }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
       const unread = await perceptions(token, scope, look);
@@ -690,8 +706,19 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     run: (claim: Claim) => Promise<Fields>,
   ) {
     await charge(token);
+    const scope = guest.member && (await authorizedScope(token));
+    // A destination can outlive membership. Check again even on a cached answer.
+    if (scope) await observe("/v1/runtime/visitors/context", token, scope, { revision: false });
     const step = (fields: Fields) =>
-      required("games", GUEST_ACTIONS, token, { key, request, ...fields });
+      guest.member
+        ? required("games", "/internal/member-actions", undefined, {
+            key,
+            request,
+            ...fields,
+            member: guest.member.subject,
+            scope,
+          })
+        : required("games", GUEST_ACTIONS, token, { key, request, ...fields });
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
@@ -954,7 +981,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         step: {
           schema: object({ tool: kind(name), ...fields }, optional),
           run: async (context, args) =>
-            withPassage(context.shared, String(args.token), (await invoke(context, args)).answered),
+            withPassage(context, String(args.token), (await invoke(context, args)).answered),
         },
       }),
     register: (context) =>
@@ -982,6 +1009,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            if (context.member && given.token === undefined) given.token = "town";
             // Metadata belongs to this request, never to a keyed action or its saved answer.
             const report = mcpReq._meta?.[LIVING_REPORT_META];
             if (report !== undefined && (name === "play_act" || name === "play_look")) {
@@ -1002,7 +1030,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
-            const passed = await withPassage(context.shared, String(given.token), answered);
+            const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =
               opens && passed === answered

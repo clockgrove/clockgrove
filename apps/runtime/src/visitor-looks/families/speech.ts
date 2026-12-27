@@ -5,7 +5,7 @@ declare module "../family.js" {
     speech: true;
   }
   interface LookFields {
-    /** For a guest looker who can see: the characters here it can talk with (`GUEST_TALK_ROUTE`). */
+    /** The visible characters a visitor can talk with (`GUEST_TALK_ROUTE`). */
     readonly residents: readonly { readonly id: string; readonly name: string }[];
   }
 }
@@ -15,8 +15,8 @@ export const speechLookFamily: LookFamily<"speech"> = {
   looks: [
     {
       order: 20,
-      show({ view, state, guest }) {
-        if (!guest) return {};
+      playOnly: true,
+      show({ view, state }) {
         // The listed characters that converse in their own voice, as `addressed` admits them to a talk.
         const residents = view.entities
           .filter(({ id }) => {

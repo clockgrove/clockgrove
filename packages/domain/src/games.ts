@@ -69,6 +69,9 @@ function fields(area: "start" | "open" | "ended" | "seat" | "player") {
   }
   return shape;
 }
+/** Town admission and private play use the same membership roles (02_authority.sql). */
+export const GUEST_PLAYER_ROLES: readonly string[] = ["world-member", "world-guest"];
+
 export interface GameDeclaration {
   readonly id: string;
   readonly name: string;
@@ -78,6 +81,8 @@ export interface GameDeclaration {
     readonly max: number;
     /** The visitor roles that may play; absent, any visitor. */
     readonly roles?: readonly string[];
+    /** Exclude guest memberships even if they share a listed role. */
+    readonly guests?: boolean;
   };
 }
 
@@ -160,6 +165,7 @@ export interface EndedGame {
   readonly players: readonly (GameScore &
     Scored & {
       readonly sideId?: string;
+      readonly assisted?: true;
       readonly result: GameResult;
     })[];
   readonly table?: GameTable;
@@ -263,7 +269,13 @@ const endedFields = {
   name: id,
   says: id,
   players: distinct(
-    z.strictObject({ ...seatFields, score: points, changes, result: results }),
+    z.strictObject({
+      ...seatFields,
+      score: points,
+      changes,
+      assisted: z.literal(true).optional(),
+      result: results,
+    }),
     MAX_GAME_PLAYERS,
     personKey,
   ),

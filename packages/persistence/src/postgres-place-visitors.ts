@@ -15,6 +15,7 @@ import {
   standingIn,
   usesVisitorSenses,
   VISITOR_BROUGHT,
+  VISITOR_DECISION,
   VISITOR_HEARING,
   VISITOR_HOLDING,
   VISITOR_SENSE,
@@ -180,12 +181,10 @@ export class PlaceVisitors {
     let candidates = named ? visitors.using(named.personaId) : [];
     // A gift goes to whoever used the persona last; words need exactly one visitor using it here.
     if (named?.gift) candidates = [...candidates].sort((a, b) => b.turn - a.turn).slice(0, 1);
-    const local = candidates.filter(
-      (body) =>
-        isPlaced(body) &&
-        body.spaceId === visitorAnchor &&
-        this.#authorized.get(visitorKey(body)) === true,
+    const eligible = candidates.filter(
+      (body) => isPlaced(body) && this.#authorized.get(visitorKey(body)) === true,
     );
+    const local = eligible.filter((body) => body.spaceId === visitorAnchor);
     const recipient = local.length === 1 ? local[0] : undefined;
     const presentRecipient = recipient && {
       recipientPersonaId: recipient.personaId,
@@ -205,7 +204,11 @@ export class PlaceVisitors {
           : {}),
         holdings: {
           possessions: this.possessions,
-          presentPersonas: presentRecipient ? [presentRecipient.recipientPersonaId] : [],
+          presentPersonas: named?.permission
+            ? eligible.map((body) => body.personaId)
+            : presentRecipient
+              ? [presentRecipient.recipientPersonaId]
+              : [],
           ...(presentRecipient ? { presentRecipient } : {}),
         },
       },
@@ -263,7 +266,12 @@ export function writesVisitorEvidence(events: readonly JournalEventDraft[]): boo
 }
 
 export function isVisitorEvidence({ type }: Pick<JournalEventDraft, "type">): boolean {
-  return type === VISITOR_SENSE || type === VISITOR_HEARING || type === VISITOR_HOLDING;
+  return (
+    type === VISITOR_DECISION ||
+    type === VISITOR_SENSE ||
+    type === VISITOR_HEARING ||
+    type === VISITOR_HOLDING
+  );
 }
 
 /** Where the events of `append` end in its partition, when the command's result does not show it. */

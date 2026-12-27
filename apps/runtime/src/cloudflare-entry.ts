@@ -83,6 +83,7 @@ import {
   activationPerceptionSubscribers,
   beginMediaDeletion,
   type CognitiveEmbeddingRoute,
+  claimGuestOpening,
   controlPreviewRun,
   conversationMessageLimit,
   currentTrace,
@@ -249,6 +250,7 @@ import {
   takeGoneMessage,
 } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
+import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
 import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
@@ -4644,6 +4646,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           storeLivingReport(client, context, input),
         ),
       worldCommands: {
+        claimOpening: (scope, context, premise) =>
+          withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+            claimGuestOpening(client, worldAuthorization(context), scope, premise),
+          ),
         look: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (!scope.timelineId.startsWith("branch:"))
@@ -4660,7 +4666,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           await livedThrough(scope, context, true);
           return withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",
-            async (owner) => (await owner.lookWithState(scope, context)).look,
+            async (owner) => (await owner.lookWithState(scope, context, hasMemberPlay(env))).look,
           );
         },
         visitorContext: async (asked, caller, revision) => {
@@ -4879,6 +4885,21 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       return Response.json({ error: "mcp_unavailable" }, { status: 503 });
     const authentication = dependencies.authentication.provider;
     const owners = env.MCP_OPERATOR_DO;
+    const games = env.PRIVATE_GAME_DO;
+    const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
+      .PRIVATE_GAMES;
+    const playGames =
+      local && hasMemberPlay(env)
+        ? (inner: Request) => local.fetch(inner)
+        : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
+          ? (inner: Request) => {
+              const headers = new Headers(inner.headers);
+              headers.set(ADMITTED_HEADER, "1");
+              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+                ownerObject(env, games, digest),
+              );
+            }
+          : undefined;
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,
@@ -4887,6 +4908,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       admission: (verified) =>
         mcpAdmission(env, { provider: verified, mapping: dependencies.authentication.mapping }),
       application: (clientId) => ({
+        play:
+          playGames && env.RUNTIME_SIGNING_SECRET
+            ? {
+                games: playGames,
+                runtime: (inner: Request) => worker.fetch(inner),
+                retrySecret: env.RUNTIME_SIGNING_SECRET,
+                citations: guestCitations(env),
+                apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
+              }
+            : undefined,
         ...(owners &&
           webhookEndpoint(env) && {
             manageWebhook(input: Request, principalId: PrincipalId) {

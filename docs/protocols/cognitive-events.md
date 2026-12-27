@@ -71,6 +71,10 @@ A helper's `perceived.wayHelp` records each exit, kind of help, beneficiary and
 state (`helping` or `ended`). A crossing and the support it uses share one perception.
 Full sight of `way.released` gives witnesses `releasedWays` and the actor.
 
+A resident with full sight of who hurt them can remember a witnessed
+`perceived.injury` of `blow`, `fall` or `collapse` with the actor and target.
+The private health change and agreement stay out of the perception.
+
 A standing sound stopping or returning carries `perceived.standingSound` on a
 `visitor.hearing` perception. The episode recalls those words alone, without the
 source room, maker or cause. Hearing it at a distance still forms an episode.

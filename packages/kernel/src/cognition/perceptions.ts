@@ -514,6 +514,59 @@ function eventObservations(
   readonly episodes: PerceivedEpisode[];
   readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
 } {
+  const ordinary = ordinaryObservations(state, source, policy, declared, done, before);
+  const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (
+    lapsed?.type === "resident.stepped" ||
+    lapsed?.type === "resident.dropped" ||
+    lapsed?.type === "resident.took"
+  ) {
+    const { damage, actorId } = lapsed.payload;
+    const personal = damage?.harm?.changes.flatMap(({ target, recognizedActor, kind, spaceId }) => {
+      if (
+        !recognizedActor ||
+        !("objectId" in target) ||
+        (kind !== "blow" && kind !== "fall" && kind !== "collapse")
+      )
+        return [];
+      const observerId = target.objectId;
+      return [
+        perceiveRecordedSpeech(
+          state,
+          {
+            type: lapsed.type,
+            commandId: source.commandId,
+            eventId: source.eventId,
+            actorId,
+            spaceId,
+            targetId: observerId,
+            injury: kind,
+            observers: [{ observerId, reasonCode: "direct-target", modality: "sight" }],
+          },
+          policy,
+        ),
+      ];
+    });
+    if (personal?.length) {
+      // Preserve the ordinary handling observations of everyone else.
+      return fullerObservations([...personal, ordinary]);
+    }
+  }
+  return ordinary;
+}
+
+function ordinaryObservations(
+  state: WorldState,
+  source: PerceptionSourceEvent | UseSource,
+  policy: WorldPerceptionPolicy,
+  declared: ReadonlySet<string>,
+  done: readonly DoneDeed[] = [],
+  before?: WorldState,
+): {
+  readonly perceptions: RecordedPerception[];
+  readonly episodes: PerceivedEpisode[];
+  readonly shelterVisit?: { readonly actorId: string; readonly shelterId: string };
+} {
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
@@ -839,6 +892,7 @@ export interface SpeechObserver {
 export interface SpeechSource {
   readonly lightActor?: PerceivedEvent["lightActor"];
   readonly lightAction?: PerceivedEvent["lightAction"];
+  readonly injury?: PerceivedEvent["injury"];
   readonly actorId?: string;
   readonly failedTry?: true;
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
@@ -885,11 +939,13 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion: source.failedTry
-        ? "visitor.failed-try@1"
-        : type === VISITOR_SPEECH_EVENT_TYPE
-          ? VISITOR_SPEECH_RESOLVER_VERSION
-          : `${type}@1`,
+      resolverVersion: source.injury
+        ? "visitor.injury@1"
+        : source.failedTry
+          ? "visitor.failed-try@1"
+          : type === VISITOR_SPEECH_EVENT_TYPE
+            ? VISITOR_SPEECH_RESOLVER_VERSION
+            : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {
@@ -897,6 +953,7 @@ export function perceiveRecordedSpeech(
         regionIds: [],
         actorId: source.actorId ?? null,
         lightAction: source.lightAction,
+        injury: source.injury,
         lightActor: source.lightActor,
         targetId: source.targetId ?? null,
       },
@@ -1068,6 +1125,7 @@ function perceptionDraft(input: {
     readonly targetId: string | null;
     readonly lightActor?: PerceivedEvent["lightActor"];
     readonly lightAction?: PerceivedEvent["lightAction"];
+    readonly injury?: PerceivedEvent["injury"];
     readonly releasedWays?: PerceivedEvent["releasedWays"];
     readonly wayHelp?: PerceivedEvent["wayHelp"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
@@ -1085,6 +1143,7 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(reason.detailLevel === "full" && perceived.injury && { injury: perceived.injury }),
           ...(reason.detailLevel === "full" &&
             perceived.lightAction && {
               lightAction: perceived.lightAction,

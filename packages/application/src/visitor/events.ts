@@ -11,3 +11,4 @@ export const VISITOR_USE = "visitor.use";
 export const VISITOR_COMMONS = "visitor.commons";
 export const VISITOR_TRANSITION = "VisitorTransition";
 export const VISITOR_SPEECH = "VisitorSpeech";
+export const VISITOR_DECISION = "visitor.decision";

@@ -33,7 +33,7 @@ export interface LookReads {}
 
 type View = ReturnType<typeof lookAsVisitor>;
 
-export type VisitorLook = View & {
+export type VisitorLook = View & { readonly premise?: string } & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
 };
 
@@ -89,10 +89,7 @@ interface Read {
 export interface Look extends Read {
   readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;
-  /** The looker is a guest of the world's shared space. */
-  readonly guest: boolean;
-  /** Only the acting guest receives choices for play_act. */
-  readonly playingGuest?: true;
+
   /** The looker was invited only to watch. */
   readonly watching: boolean;
   /** The clock policy the place runs by; undefined for one that has none yet. */
@@ -115,6 +112,10 @@ export interface Ordered {
 }
 
 export interface LookPart extends Ordered {
+  /** This part describes the visitor's own body or choices and requires a player. */
+  readonly playerOnly?: true;
+  /** Additional fields of the living play surface. */
+  readonly playOnly?: true;
   /** Its fields of this look, in their order; one that has nothing to show is left out. */
   show(look: Look): Partial<LookFields> | Promise<Partial<LookFields>>;
 }
@@ -126,7 +127,7 @@ export interface MapPart extends Ordered {
 
 /** What tells which acts a world has for one visitor. */
 export interface ActsRead
-  extends Pick<SightedRead, "authorization" | "installed" | "state" | "visitor"> {
+  extends Pick<SightedRead, "authorization" | "installed" | "state" | "visitor" | "resources"> {
   readonly roles: readonly string[];
   /** Whether the world's time moves with play, so that a player may let it pass. */
   readonly timed: boolean;
