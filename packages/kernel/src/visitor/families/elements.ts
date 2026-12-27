@@ -15,7 +15,7 @@ import {
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
-import { consentDenial } from "../owning.js";
+import { consentDenial, fireDenial } from "../owning.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -61,11 +61,10 @@ export function decideVisitorElement(
     !visitorItemById(policy, target.objectId)?.discoverBy
   )
     return unknown;
-  const ids = target ? [objectId, target.objectId] : [objectId];
-  const denial = consentDenial(policy, state, visitor, ids);
+  const denial = consentDenial(policy, state, visitor, [objectId], undefined, "damage");
   if (denial) return denial;
   let protectedLoad:
-    | ReturnType<typeof consentDenial>
+    | ReturnType<typeof fireDenial>
     | { readonly ok: false; readonly code: string; readonly reason: string };
   const scene = elementScene(
     state,
@@ -74,23 +73,30 @@ export function decideVisitorElement(
     (id, _, alight) => {
       const collapse = policy.playerNeeds?.harmSteps?.collapse;
       if (!state.structure || (!policy.consent && !collapse)) return false;
-      const plan = endangered(
-        { ...policy, spaceDefinitions: [] },
-        current,
-        id,
-        alight,
-        collapse ? behavior.wellbeing?.criticalHealth : undefined,
-      );
-      if (!plan) return false;
-      if (!plan.ok) {
-        if (collapse && plan.code === "no-harm") protectedLoad = plan;
-        return !!protectedLoad;
+      const map = { ...policy, spaceDefinitions: [] };
+      const criticalHealth = collapse ? behavior.wellbeing?.criticalHealth : undefined;
+      // Body safety applies even in worlds without property consent.
+      if (collapse) {
+        const plan = endangered(map, current, id, alight, criticalHealth);
+        if (plan && !plan.ok && plan.code === "no-harm") {
+          protectedLoad = plan;
+          return true;
+        }
       }
-      protectedLoad = consentDenial(policy, state, visitor, plan.affected, undefined, true);
+      protectedLoad = fireDenial(
+        policy,
+        state,
+        visitor,
+        (burning) => {
+          const plan = endangered(map, current, id, burning, criticalHealth);
+          return { affected: plan?.ok ? [...plan.affected] : [] };
+        },
+        true,
+      );
       return !!protectedLoad;
     },
   );
-  if (ids.some((id) => scene.spared(id, scene.actor)))
+  if (scene.spared(objectId, scene.actor))
     return { ok: false, code: "not-yours", reason: "You need the owner's permission." } as const;
   const fact: VisitorElementFact = {
     kind: "elements",
@@ -111,6 +117,24 @@ export function decideVisitorElement(
           },
   };
   const step = actOnElements(worldElementRules(elements), elements, scene, fact.act);
+  // Check the actual effect: filling a vessel, spilling another liquid or
+  // pouring on a sealed fire is not an extinguishing act.
+  if (
+    target &&
+    !(
+      action.kind === "pour" &&
+      step.ok &&
+      step.changes.some(
+        (change) =>
+          change.kind === "put-out" && change.objectId === target.objectId && change.by === "water",
+      )
+    )
+  ) {
+    const denied = consentDenial(policy, state, visitor, [target.objectId], undefined, "damage");
+    if (denied) return denied;
+    if (scene.spared(target.objectId, scene.actor))
+      return { ok: false, code: "not-yours", reason: "You need the owner's permission." } as const;
+  }
   if (!step.ok && protectedLoad) return protectedLoad;
   if (!step.ok) return { ok: false, code: step.code, reason: reasons[step.code] } as const;
   return {

@@ -2,9 +2,10 @@
 
 The application accepts `visitor.join` with `{schemaVersion: 1}` and `visitor.move` with
 `{schemaVersion: 1, exit: string}` under the authenticated person's world-command grant.
-For a guest, `visitor.join` may also carry a [public name](mcp/guest-play.md).
+For any player, `visitor.join` may also carry a [public name](mcp/guest-play.md).
 The first join records it on the visitor body. A conflicting name is refused under
 the entry lock as `name-taken`. Rejoining cannot change it (`name-fixed`).
+Over HTTP a member presents the trusted bearer to `/v1/runtime/guests/join` with the scope to check their existing membership. Submit `visitor.join` through the command route. The first successful `/v1/runtime/visitors/look` gives the authored `opening` first. The player’s recap keeps it. The play tools defer this step until they can deliver the combined look and perceptions.
 Trusted composition supplies the installed visitor policy and its pack content hash.
 The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
@@ -340,6 +341,7 @@ An authorization refusal returns 403 as for look.
 
 ## Live object mobility
 
+Over HTTP a member presents the trusted bearer to `/v1/runtime/guests/join` with the scope to check their existing membership. Submit `visitor.join` through the command route. The first successful `/v1/runtime/visitors/look` gives the authored `opening` first. The player’s recap keeps it. The play tools defer this step until they can deliver the combined look and perceptions.
 Trusted composition supplies the matching installed space definitions alongside
 the visitor policy for `visitor.mobility`. Its payload has `schemaVersion: 1` and
 an `action` with `kind` and `objectId`. Use `pickup` or `drop`, add `containerId`

@@ -3,7 +3,7 @@ import { ContractDecodeError, decodeBrowserScope } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
-import { isWorldGuest, worldAuthorization } from "./world-commands.js";
+import { worldAuthorization } from "./world-commands.js";
 
 export const REPORT_ROUTE = "/v1/runtime/guests/model-reports";
 const text = z
@@ -45,8 +45,8 @@ export async function storeLivingReport(
   context: TrustedExecutionContext,
   input: ReturnType<typeof decodeLivingReport>,
 ) {
-  if (!isWorldGuest(context) || !context.personaId || !context.worldMembershipId)
-    throw new AuthorizationRefusedError("guest required");
+  if (context.callerKind !== "person" || !context.personaId || !context.worldMembershipId)
+    throw new AuthorizationRefusedError("visitor required");
   const { tenantId, worldId, timelineId, spaceId } = input.scope;
   const { reportId, words, ...data } = input.report;
   const key = [tenantId, worldId, timelineId, spaceId, context.principalId, reportId];

@@ -47,6 +47,7 @@ export interface VisitorReceipt {
   /** The thing fell as the visitor tried to brace the passage. */
   readonly fallen?: true;
   readonly lightChanged?: true;
+  readonly fasteningReason?: string;
   readonly fastening?: "barred" | "fastened" | "open" | "held" | "forced";
   /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
@@ -315,6 +316,7 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
     }),
     ...(value.lightChanged === true && { lightChanged: true }),
     ...(value.fallen === true && { fallen: true }),
+    ...(typeof value.fasteningReason === "string" && { fasteningReason: value.fasteningReason }),
     ...((value.fastening === "barred" ||
       value.fastening === "fastened" ||
       value.fastening === "open" ||
@@ -425,7 +427,7 @@ export type VisitorAction =
   | { kind: "bar"; confirmCommandId?: string; objectId: string; targetId: string }
   | { kind: "brace"; confirmCommandId?: string; objectId: string; exit: string }
   | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
-  | { kind: "join"; allowSkip?: boolean }
+  | { kind: "join"; allowSkip?: boolean; name?: string }
   | { kind: "wait"; allowSkip: boolean }
   | { kind: "wait"; minutes?: number; until?: string }
   | { kind: "move"; exit: string }
