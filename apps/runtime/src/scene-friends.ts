@@ -33,7 +33,9 @@ import {
 } from "@clockgrove/kernel";
 
 export function handlingName(thing: ReturnType<typeof visitorItem>) {
-  return thing && "article" in thing ? `${thing.article} ${thing.name}` : (thing?.name ?? "something");
+  return thing && "article" in thing
+    ? `${thing.article} ${thing.name}`
+    : (thing?.name ?? "something");
 }
 
 /** Changes are read at the event cut so a replacement and a later pickup cannot revive an old offer. */
