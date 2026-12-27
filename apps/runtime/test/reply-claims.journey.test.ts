@@ -4,7 +4,7 @@
 //  and the judge finds that the record says it; with no judge, the character says its records' own words.
 //  Aloud, it says the first sentences that fit whole, with the sources of those alone.
 import type { SentenceVerdict, ShadowDecider } from "@clockgrove/application";
-import { authoredSources, type Sensed, type Told } from "@clockgrove/contracts";
+import { authoredSources, decodeReplySources, type Sensed, type Told } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { aloud, spokenLines } from "../src/guest-talk.js";
 import { type PhrasedSentence, sayableRecords, sourcedReply } from "../src/reply-claims.js";
@@ -242,7 +242,7 @@ it("offers only the remembered sound identified by each supported sentence", asy
     knownBy: record.words,
     effect: "whistling",
   });
-  expect(reply.sources?.map((s) => [s.claim, s.memory])).toEqual([
+  expect(decodeReplySources(reply.sources).map((s) => [s.claim, s.memory])).toEqual([
     ["I heard a whistle.", cue],
     ["I heard something.", undefined],
     ["It was by the door.", undefined],
