@@ -44,13 +44,16 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
         if (room.id === tower)
           return {
             ...room,
+            dark: true,
             exits: [
+              { name: "unseen", to: gallery },
               {
+                lit: true,
                 name: "path",
                 to: gallery,
                 requires: { entityId: axe, state: "held", reason: "Bring the axe." },
               },
-              { name: "slide", to: hall },
+              { name: "slide", lit: true, to: hall },
             ],
           };
         if (room.id === gallery) return { ...room, exits: [{ name: "south", to: hall }] };
@@ -64,7 +67,9 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
   const ask = async () => (await call("play_hint", { token, backTo: gallery })).value.hint;
   for (const exit of ["plank", "south", "stairs", "slide"])
     expect(await go(exit)).toMatchObject({ status: "committed" });
-  expect(await act({ kind: "pickup", objectId: hammer })).toMatchObject({ status: "committed" });
+  expect(await act({ kind: "carry", act: "pickup", thingId: hammer })).toMatchObject({
+    status: "committed",
+  });
   const plank = "Plank would not bear all you carry. You could put down the hammer first.";
   for (const [exit, reason] of Object.entries({
     plank,
@@ -76,7 +81,13 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
   }))
     expect(await go(exit)).toMatchObject({ status: "refused", reason });
   expect(await ask()).toEqual({ backTo: gallery, exits: ["plank"], text: `plank (${plank})` });
-  expect(await act({ kind: "pickup", objectId: axe })).toMatchObject({ status: "committed" });
+  expect(await go("stairs")).toMatchObject({ status: "committed" });
+  expect(await ask()).toEqual({ backTo: gallery, exits: ["path"], text: "path (Bring the axe.)" });
+  expect(await go("path")).toMatchObject({ status: "refused", reason: "Bring the axe." });
+  expect(await go("slide")).toMatchObject({ status: "committed" });
+  expect(await act({ kind: "carry", act: "pickup", thingId: axe })).toMatchObject({
+    status: "committed",
+  });
   expect(await ask()).toEqual({
     backTo: gallery,
     exits: ["stairs", "path"],

@@ -139,6 +139,7 @@ function moveDenial(
   if (denied) return denied;
   if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
     return { code: "state-condition", reason: exit.requires.reason };
+  return undefined;
 }
 
 /** Try a step without settling it. Only a passage the visitor can find can have a spoken obstacle. */

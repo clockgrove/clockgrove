@@ -74,6 +74,7 @@ export function wayBack(
         queue.push({ from: step.spaceId, projected: step.state });
       }
     }
+    return undefined;
   }
   return search(anchor, false) ?? search(anchor, true) ?? refused;
 }
