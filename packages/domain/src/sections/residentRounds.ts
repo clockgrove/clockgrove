@@ -2,12 +2,13 @@ import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import { declare } from "../events/declaration.js";
+import { bracesAfter } from "../fastenings.js";
 import { characterHolder, fitPart } from "../people.js";
 import type { WorldSection } from "../section.js";
 import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
 import { compareNames, validateOwnedPart } from "../state-checks.js";
 
-interface Cursor {
+export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
   readonly nextAt: SimTimeMs | null;
@@ -18,7 +19,7 @@ interface Transfer {
   readonly spaceId: SpaceId;
 }
 type RoundEvent =
-  | { readonly type: "resident.stepped"; readonly payload: Cursor }
+  | { readonly type: "resident.stepped"; readonly payload: ResidentRoundCursor }
   | { readonly type: "resident.took"; readonly payload: Transfer }
   | { readonly type: "resident.dropped"; readonly payload: Transfer }
   | {
@@ -33,7 +34,7 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldState {
-    readonly residentRounds?: readonly Cursor[];
+    readonly residentRounds?: readonly ResidentRoundCursor[];
   }
 }
 const cursors = z
@@ -105,7 +106,10 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
             ),
           };
     return fitPart(
-      { ...advanced, entities: state.entities.map((e) => (e === thing ? moved : e)) },
+      bracesAfter(state, {
+        ...advanced,
+        entities: state.entities.map((e) => (e === thing ? moved : e)),
+      }),
       objectId,
       event.type === "resident.dropped",
     );

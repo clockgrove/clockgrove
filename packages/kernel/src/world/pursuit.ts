@@ -238,15 +238,7 @@ export function searchMove(
   const actor = state.entities.find((thing) => thing.objectId === last.objectId);
   if (!map || !isCharacter(actor) || actor.objectId === mover) return;
   if (actor.spaceId === last.spaceId) return [];
-  // Whom it looks for is in this place of the world, so no way through another leads to them.
-  const here = ({ frameId }: { readonly frameId: string }) =>
-    !state.place || state.spatialFrames.some((frame) => frame.frameId === frameId);
-  const rooms = characterRooms(
-    map,
-    map.spaceDefinitions.flatMap(({ id, frame }) => (frame && here(frame) ? [{ id, frame }] : [])),
-    state,
-  );
-  return characterWalk(context, state, schedules, actor, map, rooms, last.spaceId);
+  return characterWalk(context, state, schedules, actor, map, last.spaceId);
 }
 
 export function characterWalk(
@@ -255,11 +247,18 @@ export function characterWalk(
   schedules: WorldKernelInput["schedules"],
   actor: WorldEntity,
   map: NonNullable<WorldKernelInput["search"]>["map"],
-  rooms: ReturnType<typeof characterRooms>,
   destination: string,
   exit?: string,
 ) {
   const { input, command } = context;
+  // A walk within one place may take no shortcut through another.
+  const here = ({ frameId }: { readonly frameId: string }) =>
+    !state.place || state.spatialFrames.some((frame) => frame.frameId === frameId);
+  const rooms = characterRooms(
+    map,
+    map.spaceDefinitions.flatMap(({ id, frame }) => (frame && here(frame) ? [{ id, frame }] : [])),
+    state,
+  );
   const ways = new Map(
     rooms.map(({ id, exits }) => [id, { exits: exits.map((to) => ({ name: to, to })) }]),
   );

@@ -4,7 +4,7 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
-import { executeWorldKernel, type WorldKernelInput } from "../src/index.js";
+import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
 import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
 async function walk(mass = 1) {
@@ -83,6 +83,21 @@ async function walk(mass = 1) {
     mode: "test",
   });
   if (!answer.ok) throw new Error(JSON.stringify(answer.error));
+  const live = LiveWorld.from(base.partition.state);
+  const production = executeWorldKernel(
+    {
+      ...input,
+      search: { map },
+      partition: { ...input.partition, state: live.current },
+    } as WorldKernelInput,
+    { mode: "production", live },
+  );
+  if (!production.ok) throw new Error(JSON.stringify(production.error));
+  expect(production.result.events).toEqual(answer.result.events);
+  expect(live.state).toEqual(answer.result.state);
+  const replayed = LiveWorld.from(base.partition.state);
+  for (const event of production.result.events) replayed.replay(event);
+  expect(replayed.state).toEqual(answer.result.state);
   return { before: base.partition.state, ...answer.result };
 }
 

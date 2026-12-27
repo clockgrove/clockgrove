@@ -17,7 +17,6 @@ import { bodyKind } from "../visitor/loads.js";
 import { decideVisitorMobility } from "../visitor/mobility.js";
 import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
-import { characterRooms } from "./character.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { sharedWorld } from "./ownership.js";
@@ -48,7 +47,20 @@ export function nextRound(state: WorldState, map: InstalledMap | undefined, thro
   return due;
 }
 
-type Effect = Pick<WorldEvent, "type" | "payload">;
+type Effect = Pick<
+  Extract<
+    WorldEvent,
+    {
+      type:
+        | "person.worked"
+        | "resident.stepped"
+        | "resident.took"
+        | "resident.dropped"
+        | "resident.gave";
+    }
+  >,
+  "type" | "payload"
+>;
 function attempt(
   context: WorldContext,
   state: WorldState,
@@ -57,7 +69,8 @@ function attempt(
   schedules: WorldKernelInput["schedules"],
   mover: string | undefined,
 ) {
-  const step = round.steps[index]!;
+  const step = round.steps[index];
+  if (!step) return;
   const actor = state.entities.find((e) => e.objectId === round.actorId);
   if (
     !isCharacter(actor) ||
@@ -78,21 +91,22 @@ function attempt(
       .find((room) => room.id === spaceId)
       ?.exits.find((e) => e.name === step.exit);
     if (!exit) return;
-    const rooms = characterRooms(
-      map,
-      map.spaceDefinitions.flatMap(({ id, frame }) =>
-        frame && (!state.place || state.spatialFrames.some((f) => f.frameId === frame.frameId))
-          ? [{ id, frame }]
-          : [],
-      ),
-      state,
-    );
-    const moves = characterWalk(context, state, schedules, actor, map, rooms, exit.to, exit.name);
+    const moves = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
     return moves?.length ? { moves, actions: [] } : undefined;
   }
   const person = characterHolder(actorId);
   const senses = { ...emptyVisitorSenses, burning: visitors.burning() };
   const { self, theirs } = actingAs({ state, possessions: visitors.held() }, actorId);
+  // A persona and a character may share the same opaque id. Never borrow that persona's hands.
+  if (
+    theirs.possessions.some(
+      (p) =>
+        p.holder.kind === "persona" &&
+        p.holder.personaId === self &&
+        state.entities.find((e) => e.objectId === p.objectId)?.heldBy?.kind === "persona",
+    )
+  )
+    return;
   const visitor = {
     personaId: self,
     asked: { by: self, body: bodyKind(actor) },
