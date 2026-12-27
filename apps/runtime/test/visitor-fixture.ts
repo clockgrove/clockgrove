@@ -5,6 +5,7 @@ import {
 } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
+  PostgreSqlArtifactStore,
   type PostgreSqlClient,
   PostgreSqlDispatchStore,
   PostgreSqlWorldCommandJournal,
@@ -23,6 +24,7 @@ import {
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations } from "../../../scripts/database/lib.mjs";
+import { recordCommittedPerceptions } from "../src/perceptions.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { roundsGame } from "./rounds-game.js";
 import {
@@ -504,9 +506,11 @@ export async function visitorFixture(
   referee?: WorldCommandPorts["referee"],
   /** Whether residents perceive what visitors do, by the perception policy of the installed pack. */
   perceives = false,
+  configure?: (source: FixtureSource) => Promise<void>,
 ) {
   await applyMigrations(fixture.tools, fixture.environment);
   const source = await visitorSource(variant);
+  await configure?.(source);
   const packed = await packWorld(source);
   if (!packed.behavior) throw new Error("missing fixture behavior");
   const world = { ...packed, behavior: packed.behavior };
@@ -605,7 +609,22 @@ export async function visitorFixture(
           }),
         },
         {
-          journal: journal ?? new PostgreSqlWorldCommandJournal(client),
+          journal:
+            journal ??
+            new PostgreSqlWorldCommandJournal(
+              client,
+              configure && perceives
+                ? {
+                    async notify(result) {
+                      await recordCommittedPerceptions(
+                        client,
+                        new PostgreSqlArtifactStore(client),
+                        result,
+                      );
+                    },
+                  }
+                : undefined,
+            ),
           behavior: provisioned.behavior,
           ...(variant === "sensory-targets" && {
             referee: {
