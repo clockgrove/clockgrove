@@ -85,7 +85,12 @@ it("releases known names without a model and keeps discoveries personal", async 
   expect(await ada.ask("pointer")).toBe("Pick up the AXE!");
   expect(await ada.ask("answer")).toBe("Look again.");
   expect(await bo.ask("pointer")).toBe("Look again.");
-  await bo.act({ kind: "pickup", objectId: "beacon.hammer" });
+  const pickup = await call("shared_carry", {
+    token: bo.token,
+    act: "pickup",
+    thingId: "beacon.hammer",
+  });
+  expect(pickup.value.outcome, pickup.text).toMatchObject({ status: "committed" });
   const replies = [await bo.ask("nudge"), await bo.ask("pointer"), await bo.ask("answer")];
   expect(replies).toEqual(["Use beacon.hammer.", "Look again.", "Look again."]);
 });
