@@ -219,14 +219,28 @@ it("explains a stopped lift, opening, insertion and withdrawal without exposing 
       objectId: id("key"),
     }),
   ).toMatchObject({ reason });
-  expect(resolveVisitorTarget(policy, shut, visitor, "key")).toMatchObject({ reason });
+  const senses = {
+    ...emptyVisitorSenses,
+    discoveries: [{ kind: "discovered" as const, personaId, objectId: id("key") }],
+  };
+  const ada = { ...visitor, senses };
+  const ben = { ...visitor, personaId: "ben" as WorldPersonaId, senses };
+  for (const target of ["key", "brass key", "missing key"]) {
+    expect(resolveVisitorTarget(policy, shut, ben, target)).toEqual({
+      ok: false,
+      code: "unknown-target",
+      reason: "Try listening or feeling around here.",
+    });
+  }
+  expect(resolveVisitorTarget(policy, shut, ada, "key")).toMatchObject({ ok: false, reason });
+  expect(resolveVisitorTarget(policy, shut, ada, "brass key")).toMatchObject({ ok: false, reason });
   const unseen = {
     ...policy,
     entities: policy.entities.map((item) =>
       item.id === "chest" ? { ...item, discoverBy: "touch" as const } : item,
     ),
   };
-  expect(resolveVisitorTarget(unseen, shut, visitor, "key")).toMatchObject({
+  expect(resolveVisitorTarget(unseen, shut, ada, "key")).toMatchObject({
     reason: "Open something first.",
   });
   expect(
