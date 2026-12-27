@@ -110,6 +110,7 @@ export { commonsReceipt } from "./visitor/facts.js";
 export * from "./visitor/families.list.js";
 export * from "./visitor/media-search.js";
 export {
+  type MobilityPayload,
   publicVisitorInventory,
   type VisitorHoldings,
 } from "./visitor/mobility.js";
