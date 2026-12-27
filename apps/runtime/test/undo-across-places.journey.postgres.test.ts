@@ -42,9 +42,12 @@ it("keeps a refusal across places, restart and replay and only offers undo after
     source,
     directory,
     {
+      clock: (policy) => {
+        policy.time = "play";
+      },
       visitors: (policy) => {
         policy.sharedGuests = true;
-        policy.time = "play";
+
         for (const room of policy.spaces) if (room.id !== upper) spaces.push(room.id);
       },
       behavior: ({ policy }) => {
