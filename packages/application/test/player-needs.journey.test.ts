@@ -45,9 +45,14 @@ function session(harm = true, offer = false) {
     ? { ...pack, policy: { ...pack.policy, trading: { schemaVersion: 1 } } }
     : pack;
   const goods = offer ? [coat, { ...coat, objectId: "hat" }] : [coat];
+  const supplies = ["food", "water"].map((kind) => ({
+    ...coat,
+    objectId: kind,
+    resource: { kind, quantity: 1 },
+  }));
   let start = createWorldState({
     ...state,
-    entities: [...state.entities, ...goods].sort((a, b) =>
+    entities: [...state.entities, ...goods, ...supplies].sort((a, b) =>
       a.objectId < b.objectId ? -1 : 1,
     ) as never,
   });
@@ -60,6 +65,8 @@ function session(harm = true, offer = false) {
       policy,
     );
   start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
+  for (const { objectId } of supplies)
+    start = recordHolder(start, objectId as never, { kind: "persona", personaId: "pat" as never });
   if (offer)
     start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   const initial = createWorldState({
@@ -223,6 +230,8 @@ function session(harm = true, offer = false) {
   return {
     run,
     body,
+    stock: (id: string) =>
+      document.state.entities.find((e) => e.objectId === id)?.resource?.quantity,
     coatHolder: () => document.state.entities.find(({ objectId }) => objectId === "coat")?.heldBy,
     offers: () => document.state.trades?.map(({ tradeId }) => tradeId),
     advance: (targetTime: bigint) =>
@@ -242,6 +251,36 @@ it("reports needs at resident boundaries only to the player", async () => {
     fatal: false,
   });
   expect(check.events[0]!.payload).toEqual({ action: { kind: "condition" } });
+});
+
+it("records personal crossings and consumes only held matching supplies on replay", async () => {
+  const { run, advance, stock } = session();
+  const drink = { kind: "drink", objectId: "water" };
+  expect((await run("pat", drink)).status).toBe("refused");
+  await advance(1333n);
+  expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
+    thirsty: true,
+    hungry: false,
+    critical: false,
+    ill: false,
+    injured: false,
+    thresholds: [{ need: "thirsty", entered: true, at: "1000" }],
+  });
+  expect((await run("sam", drink)).status).toBe("refused");
+  expect((await run("pat", { kind: "eat", objectId: "water" })).status).toBe("refused");
+  expect(stock("water")).toBe(1);
+  await run("pat", drink);
+  await run("pat", { kind: "eat", objectId: "food" });
+  expect([stock("food"), stock("water")]).toEqual([0, 0]);
+  expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
+    hunger: 0,
+    thirst: 0,
+    thirsty: false,
+    tired: false,
+    thresholds: [{ need: "thirsty", entered: false, at: "1333" }],
+  });
+  await advance(2666n);
+  expect((await run("pat", drink)).status).toBe("refused");
 });
 
 it("uses only worn clothing for warmth", async () => {

@@ -3,8 +3,11 @@ import {
   type BodyAction,
   decideBodyAction,
   localPlayer,
+  MAXIMUM_WAIT_MS,
   observePlayer,
+  PLAIN_FEEDS,
   playerCondition,
+  type Serving,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -12,6 +15,7 @@ import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
+import { offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 const CARE = "visitor.care";
@@ -25,6 +29,8 @@ function read(value: unknown) {
   return decodeAction<BodyAction>(
     {
       condition: [],
+      eat: ["objectId"],
+      drink: ["objectId"],
       wear: ["objectId"],
       remove: ["objectId"],
       observe: ["personaId"],
@@ -55,11 +61,83 @@ const unavailable = (code: string) => ({
   visitorDenial: "policy-denied",
 });
 
+function isServing(value: unknown): value is Serving {
+  const points = (n: unknown) =>
+    typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 10000;
+  return isRecord(value) && points(value.relief) && points(value.urgent);
+}
+
 export const careFamily: VisitorFamily<"care"> = {
   id: "care",
   commands: [CARE],
   events: [CARE],
-  offers: () => [],
+  offers({ act, state, policy, things, people, personaId }) {
+    if (!policy.playerNeeds) return [];
+    const body = visitorsOf(state).body(act);
+    const needs = body?.needs;
+    if (!needs || needs.diedBy || !body.spaceId || body.steppedOut) return [];
+    const offers: VisitorOffer[] = [];
+    if (act.locked.clockPolicy?.time === "play")
+      offers.push(
+        offer(
+          { kind: "rest" },
+          "rest for some minutes",
+          "visitor.wait",
+          {},
+          {
+            minutes: {
+              kind: "amount",
+              says: "how long to rest in minutes",
+              most: MAXIMUM_WAIT_MS / 60_000,
+            },
+          },
+        ),
+      );
+    for (const { id, objectId, name, held, entity } of things) {
+      if (!held) continue;
+      if (policy.playerNeeds.clothing?.includes(objectId)) {
+        const kind = needs.worn.includes(objectId) ? "remove" : "wear";
+        const action = { kind, objectId } as const;
+        if (decideBodyAction(state, policy, act, action, act.eventId).ok)
+          offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
+      }
+      if (!entity.resource?.quantity || entity.useCondition?.consumed) continue;
+      const kind =
+        entity.resource.kind === "food" && needs.hunger
+          ? "eat"
+          : entity.resource.kind === "water" && needs.thirst
+            ? "drink"
+            : undefined;
+      if (kind)
+        offers.push(
+          offer({ kind, objectId: id }, kind + " from " + name, CARE, {
+            action: { kind, objectId },
+          }),
+        );
+    }
+    if (
+      (needs.illness || (needs.injury && !needs.injury.lasting)) &&
+      localPlayer(state, act, personaId)
+    )
+      offers.push(
+        offer({ kind: "treat", personaId }, "treat myself", CARE, {
+          action: { kind: "treat", personaId },
+        }),
+      );
+    for (const { id, name } of people) {
+      if (id === personaId) continue;
+      const target = localPlayer(state, act, id);
+      const signs = target && observePlayer(state, policy, act, target);
+      if (!signs) continue;
+      const add = (kind: "observe" | "treat", verb: string) => {
+        const action = { kind, personaId: id };
+        offers.push(offer(action, verb + " " + name, CARE, { action }));
+      };
+      add("observe", "look at");
+      if (!signs.dead && (signs.ill || signs.injured)) add("treat", "treat");
+    }
+    return offers;
+  },
   decode({ payload }) {
     const care = read(payload.action);
     if (
@@ -77,7 +155,22 @@ export const careFamily: VisitorFamily<"care"> = {
   },
   run(act, { care, confirmCommandId }) {
     const { state, policy, eventId } = act;
-    const result = decideBodyAction(state, policy, act, care, eventId);
+    const { utility, wellbeing } = act.behavior.policy;
+    const meal = care.kind === "eat" || care.kind === "drink";
+    const serving =
+      meal && wellbeing
+        ? {
+            relief:
+              (care.kind === "eat" ? utility?.hungerReliefPerUnit : utility?.thirstReliefPerUnit) ??
+              PLAIN_FEEDS,
+            urgent: care.kind === "eat" ? wellbeing.urgentHunger : wellbeing.urgentThirst,
+          }
+        : undefined;
+    if (care.kind === "treat" && care.personaId !== act.personaId) {
+      const target = localPlayer(state, act, care.personaId);
+      if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");
+    }
+    const result = decideBodyAction(state, policy, act, care, eventId, undefined, serving);
     let warning: string | undefined;
     if (!result.ok) {
       if (result.code !== "confirm-fatal") return unavailable(result.code);
@@ -97,26 +190,17 @@ export const careFamily: VisitorFamily<"care"> = {
       return act.append(CARE, { action: care }, { receipt: { signs } });
     }
     if (care.kind === "condition") {
-      const needs = visitorsOf(state).body(act)!.needs!;
-      const { hunger, thirst, health, wetness, worn } = needs;
       return act.append(
         CARE,
         { action: care },
-        {
-          receipt: {
-            condition: {
-              hunger,
-              thirst,
-              health,
-              wetness,
-              worn,
-              ...playerCondition(state, act.behavior.policy, act),
-            },
-          },
-        },
+        { receipt: { condition: playerCondition(state, act.behavior.policy, act) } },
       );
     }
-    const payload = { action: care, ...(warning && { warning, confirmCommandId }) };
+    const payload = {
+      action: care,
+      ...(serving && { serving }),
+      ...(warning && { warning, confirmCommandId }),
+    };
     return act.append(
       CARE,
       payload,
@@ -128,10 +212,11 @@ export const careFamily: VisitorFamily<"care"> = {
     [CARE]: (state, event) => {
       const payload = event.payload;
       if (!isRecord(payload)) throw new PartitionStateIntegrityError("malformed-document");
-      const { warning } = payload;
+      const { warning, serving } = payload;
       const action = read(payload.action);
       if (
         !action ||
+        ((action.kind === "eat" || action.kind === "drink") && !isServing(serving)) ||
         (action.kind === "fatal" &&
           (typeof warning !== "string" || typeof payload.confirmCommandId !== "string"))
       )
@@ -149,6 +234,7 @@ export const careFamily: VisitorFamily<"care"> = {
           action,
           decodeOpaqueId(event.eventId, "EventId"),
           confirmed,
+          isServing(serving) ? serving : undefined,
         );
       // The warning was matched when the player confirmed it, before anything that followed the act.
       const asked = decide();

@@ -44,6 +44,8 @@ With player needs enabled, send `visitor.care` with `schemaVersion: 1` and an `a
 Its `kind` selects the following fields. A pack can set `actLengths.care`.
 
 - `condition` returns your own needs, warmth, fatigue and fatal risk in the receipt.
+- `eat` and `drink` take the `objectId` of held food or water. When hungry or thirsty
+  (even below urgency), you use one unit. The event keeps the relief and urgency values for replay.
 - `wear` and `remove` take the held garment's `objectId`.
 - `observe` and `treat` take a `personaId` identifying one body here. Observation returns visible
   signs in `signs`. Only someone with the declared diagnostic knowledge sees their causes.

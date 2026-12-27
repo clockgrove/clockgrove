@@ -100,6 +100,7 @@ export function settlePlayerNeeds(
       }),
       before.simulationTime,
       through,
+      needs.thresholds ?? {},
     );
     return {
       ...body,
@@ -107,6 +108,8 @@ export function settlePlayerNeeds(
         ...needs,
         ...wellbeingSnapshotOf(result.state),
         integratedAt: through,
+        ...(result.thresholds &&
+          Object.keys(result.thresholds).length && { thresholds: result.thresholds }),
         ...(result.enteredCritical && !needs.illness && { illness: cause }),
       },
     };
@@ -124,6 +127,20 @@ export function playerCondition(
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
   const warm = warmth(state)(body);
   return {
+    hunger: needs.hunger,
+    thirst: needs.thirst,
+    health: needs.health,
+    wetness: needs.wetness,
+    worn: needs.worn,
+    hungry: needs.hunger >= policy.wellbeing.urgentHunger,
+    thirsty: needs.thirst >= policy.wellbeing.urgentThirst,
+    wet: needs.wetness >= policy.environment.wetThreshold,
+    critical: needs.health < policy.wellbeing.criticalHealth,
+    ill: !!needs.illness,
+    injured: !!needs.injury,
+    thresholds: Object.entries(needs.thresholds ?? {}).flatMap(([need, crossing]) =>
+      crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
+    ),
     warm,
     cold: !warm && needs.wetness >= policy.environment.discomfortThreshold,
     tired:

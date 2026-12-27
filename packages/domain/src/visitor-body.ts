@@ -107,6 +107,12 @@ export const tiredUntilSchema = z.bigint().min(0n);
 
 const points = z.int().min(0).max(10000);
 const remainder = z.bigint().nonnegative();
+const crossing = z
+  .strictObject({
+    entered: z.boolean(),
+    at: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
+  })
+  .optional();
 const vitals = z.strictObject({
   hunger: points,
   hungerRemainder: remainder,
@@ -118,6 +124,16 @@ const vitals = z.strictObject({
   healthRemainder: remainder,
   integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
   illness: id.optional(),
+  thresholds: z
+    .strictObject({
+      hungry: crossing,
+      thirsty: crossing,
+      wet: crossing,
+      uncomfortable: crossing,
+      critical: crossing,
+      fatal: crossing,
+    })
+    .optional(),
 });
 
 const playerNeedsSchema = vitals
