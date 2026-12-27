@@ -11,13 +11,13 @@ defineSharedTool<Entering>({
   optional: ["token"],
   programProperties,
   readOnly: true,
-  run: async (shared, args, context) => {
+  run: async (_shared, args, context) => {
     const token = await tokenOf(args.token, args.guest, context);
     if (!token) throw refuse("Use the player's token or program guest name.");
     const worlds = [];
-    for (const world of await playerWorlds(shared, token)) {
+    for (const world of await playerWorlds(context, token)) {
       const { name, worldId, keeper, lastVisit } = world;
-      const people = await visibleCompany(shared, token, world);
+      const people = await visibleCompany(context, token, world);
       worlds.push({ name, worldId, keeper, lastVisit, people });
     }
     return { private: true, worlds };

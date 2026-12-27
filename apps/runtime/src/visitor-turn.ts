@@ -2,7 +2,7 @@
 // clip from (issue 2187). It holds what their own look tells and nothing more.
 
 import { lookAsVisitor } from "@clockgrove/kernel";
-import { isGuestPrincipal } from "./guest-shared.js";
+
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { peopleHere } from "./visitor-looks/people.js";
@@ -17,7 +17,7 @@ export async function readVisitorTurn(
   | { readonly ok: true; readonly answer: object }
   | { readonly ok: false; readonly code: string; readonly reason: string }
 > {
-  const { authorization, visitor, state, sight } = read;
+  const { visitor, state, sight } = read;
   const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
   if (!base.ok) return base;
   const scene = livingLook({ state, sight, view: base });
@@ -26,8 +26,7 @@ export async function readVisitorTurn(
   const people = await peopleHere({
     ...read,
     view,
-    // A signed-in visitor's look never names another visitor.
-    guest: isGuestPrincipal(authorization.principalId),
+
     watching: false,
     clockPolicy: undefined,
   });

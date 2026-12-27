@@ -1,6 +1,7 @@
 import type { JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import type { PrivateAnswers } from "./private-play.js";
+import type { Fields } from "./schema.js";
 import type { Claim, SharedPlay } from "./shared-play.js";
 
 /** What every guest tool registers with: one exchange's server and the guest's game and shared play. */
@@ -21,6 +22,12 @@ export interface GuestToolContext extends PrivateAnswers {
         readonly guest: (name: string) => Promise<Response>;
       }
     | undefined;
+  /** Only member play can select another destination without exchanging a guest credential. */
+  readonly member?: {
+    readonly subject: string;
+    home(): Promise<Fields>;
+    bind(world: Fields): Promise<string>;
+  };
   readonly shared: SharedPlay;
   /** The caller's key for a keyed action. */
   readonly key?: string;

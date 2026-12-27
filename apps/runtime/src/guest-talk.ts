@@ -88,6 +88,12 @@ export const guestSaidId = (talkId: string) => `${talkId}:said`;
 /** The guest's one session with a resident, so the resident remembers what they said before. */
 export const guestThread = (actorId: string) => `${ALOUD_THREAD}${actorId}`;
 
+/** The runtime reserves this message namespace for visitor talk, including resumed turns. */
+export const spokenTurn = (turn: { messageId: string }) =>
+  turn.messageId.startsWith(GUEST_TALK_ID_PREFIX);
+export const spokenSession = (session: { threadId?: string; actorId: string }) =>
+  session.threadId === guestThread(session.actorId);
+
 /**
  * The guest's context for this one turn. Its stored membership holds no `conversation`, so no other
  * conversation route opens to a guest.

@@ -38,7 +38,7 @@ import {
 } from "./conversations.js";
 import type { TurnCrisisReferral } from "./crisis-referral.js";
 import { isGuestPrincipal } from "./guest-shared.js";
-import { aloud } from "./guest-talk.js";
+import { aloud, spokenTurn } from "./guest-talk.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import {
   type AdmissionAnswer,
@@ -591,7 +591,9 @@ export class TurnFibers {
             );
             // A guest's talk is aloud, so the reply that is checked and kept is what is said.
             const sayable = (response: ConversationResponse) =>
-              isGuestPrincipal(participant.principalId) ? aloud(response) : response;
+              spokenTurn(current) || isGuestPrincipal(participant.principalId)
+                ? aloud(response)
+                : response;
             if (current.previewFixtureRunKey !== undefined) {
               // A recovered declared input must select the same local responder even if this owner now has production routes.
               const grant = await this.store(

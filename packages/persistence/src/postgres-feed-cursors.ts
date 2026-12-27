@@ -201,7 +201,7 @@ export function guestScenePosition(
 export function claimGuestOpening(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  scope: GuestSceneScope,
+  scope: Pick<GuestSceneScope, "worldId" | "timelineId">,
   opening: string,
 ): Promise<boolean> {
   return withClientTransaction(client, { authorization }, async () => {
