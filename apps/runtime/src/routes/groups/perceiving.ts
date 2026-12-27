@@ -1,7 +1,7 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import type {
-  GuestReread,
+  GuestPerceptionQuery,
   readGuestPerceptions,
   readVisitorPage,
   VisitorEventQuery,
@@ -28,7 +28,7 @@ declare module "../visitor-read.js" {
     guestPerceptions?(
       scope: RuntimeScope,
       context: TrustedContext,
-      again?: GuestReread,
+      again?: GuestPerceptionQuery,
     ): ReturnType<typeof readGuestPerceptions>;
   }
 }
@@ -58,7 +58,7 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
       handle: (server, request, note, right) =>
         visitorRead(server, request, note, right, {
           name: "guestPerceptions",
-          split: splitReread,
+          split: splitPerceptions,
           ask: async (read, scope, context, again) => ({
             answer: await read(scope, context, again),
             ok: true,
@@ -71,9 +71,28 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
 /** The most of a guest's latest perceptions one read gives; a decision of issue 2187. */
 const MAX_LATEST = 100;
 
-function splitReread(body: unknown): { scope: unknown; query: GuestReread | undefined } {
+function splitPerceptions(body: unknown): {
+  scope: unknown;
+  query: GuestPerceptionQuery | undefined;
+} {
   if (typeof body !== "object" || body === null) return { scope: body, query: undefined };
-  const { eventIds: ids, latest, changedThings, ...scope } = body as Record<string, unknown>;
+  const {
+    eventIds: ids,
+    latest,
+    changedThings,
+    entering,
+    ...scope
+  } = body as Record<string, unknown>;
+  if (entering !== undefined) {
+    if (
+      entering !== true ||
+      ids !== undefined ||
+      latest !== undefined ||
+      changedThings !== undefined
+    )
+      throw new ContractDecodeError("entering", "expected true alone");
+    return { scope, query: { entering } };
+  }
   if (changedThings !== undefined) {
     if (
       !Array.isArray(changedThings) ||
