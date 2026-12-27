@@ -43,7 +43,7 @@ async function table(
   },
 ) {
   const world = await living(
-    await editVisitorPolicy(source ?? await buildVisitorWorldSource(), (policy) => ({
+    await editVisitorPolicy(source ?? (await buildVisitorWorldSource()), (policy) => ({
       ...policy,
       ...more,
       games: [
@@ -256,27 +256,37 @@ it("settles competing loose bars by either the board or the target", async () =>
   const chest = "beacon.chest";
   const desk = "beacon.desk";
   const bar = (objectId: string, targetId: string) => ({
-    type: "visitor.bar", payload: {objectId, targetId},
+    type: "visitor.bar",
+    payload: { objectId, targetId },
   });
-  const source = await editVisitorPolicy(await buildVisitorWorldSource(), policy => ({
+  const source = await editVisitorPolicy(await buildVisitorWorldSource(), (policy) => ({
     ...policy,
-    entities: policy.entities.map(item => item.id === desk ? {...item, targetUses: ["open"], visitorUses: ["open"]} : item),
+    entities: policy.entities.map((item) =>
+      item.id === desk ? { ...item, targetUses: ["open"], visitorUses: ["open"] } : item,
+    ),
   }));
-  source.manifest.facts = [chair, HAMMER].flatMap(subject => [
-    {subject, fact: "material", status: "confirmed", value: "oak"},
-    {subject, fact: "size", status: "confirmed", value: "armful"},
+  source.manifest.facts = [chair, HAMMER].flatMap((subject) => [
+    { subject, fact: "material", status: "confirmed", value: "oak" },
+    { subject, fact: "size", status: "confirmed", value: "armful" },
   ]);
   const kinds = ["bar"];
-  for (const [conflicts, other] of [["none", bar(chair, desk)], ["lot", bar(HAMMER, chest)]] as const) {
-    const {world, give, clock, view} = await table(
-      {...night, conflicts, orders: {most: 1, kinds}}, never, ["ada","bo"],
-      {source, turns: {acts: kinds, pieces: [chair, chest, desk, HAMMER]}},
+  for (const [conflicts, other] of [
+    ["none", bar(chair, desk)],
+    ["lot", bar(HAMMER, chest)],
+  ] as const) {
+    const { world, give, clock, view } = await table(
+      { ...night, conflicts, orders: { most: 1, kinds } },
+      never,
+      ["ada", "bo"],
+      { source, turns: { acts: kinds, pieces: [chair, chest, desk, HAMMER] } },
     );
     expect((await give("ada", [bar(chair, chest)])).refusal).toBeUndefined();
     expect((await give("bo", [other])).refusal).toBeUndefined();
     await world.alarm(clock, NOW);
-    const results = (["ada","bo"] as const).map(who => view(who).lastRound!.outcomes[0]!.result);
-    expect(results.toSorted()).toEqual(conflicts === "none" ? ["clashed","clashed"] : ["clashed","done"]);
+    const results = (["ada", "bo"] as const).map((who) => view(who).lastRound!.outcomes[0]!.result);
+    expect(results.toSorted()).toEqual(
+      conflicts === "none" ? ["clashed", "clashed"] : ["clashed", "done"],
+    );
     expect(world.state().fastenings?.bars ?? []).toHaveLength(conflicts === "none" ? 0 : 1);
   }
 });
