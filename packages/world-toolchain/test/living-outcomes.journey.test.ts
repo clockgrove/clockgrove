@@ -65,8 +65,27 @@ it("plays every claimed result under an eligible role and distinguishes forced w
             players: { min: 1, max: 1, ...(!event && { roles: ["climber"] }) },
             start: event ? { on: "event", type: "VisitorTransition" } : { on: "players" },
             ...(!event && {
+              score: {
+                name: "Score",
+                points: [
+                  {
+                    id: "skilled",
+                    worth: 1,
+                    when:
+                      mode === "risk"
+                        ? tried("good")
+                        : { is: "any", of: ["good", "fair", "poor"].map(tried) },
+                  },
+                  { id: "summit", worth: 1, when: { is: "player-in", space: "beacon.tower" } },
+                ],
+              },
               tests: [
-                { ...swingTest, id: "climb", act: { kind: "moved", spaceId: "beacon.gallery" } },
+                {
+                  ...swingTest,
+                  poor: { happens: true, words: "Barely made it." },
+                  id: "climb",
+                  act: { kind: "moved", spaceId: "beacon.gallery" },
+                },
               ],
             }),
             endings: event
@@ -74,17 +93,9 @@ it("plays every claimed result under an eligible role and distinguishes forced w
               : [
                   {
                     ...goal,
-                    when:
-                      mode === "risk"
-                        ? tried("good")
-                        : { is: "any", of: ["good", "fair", "poor"].map(tried) },
+                    when: { is: "score", atLeast: 1 },
                   },
-                  {
-                    ...goal,
-                    id: "miss",
-                    result: "loss",
-                    when: { is: "any", of: [reached, tried("poor")] },
-                  },
+                  { ...goal, id: "miss", result: "loss", when: reached },
                 ],
           },
         ],

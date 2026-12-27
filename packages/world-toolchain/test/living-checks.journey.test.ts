@@ -496,7 +496,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   });
   await pack(2, "turns");
   // Moving without touching the hammer is free. Passing advances the ordered seat.
-  const ordered = check();
+  const ordered = check("--max-positions", "20");
   expect(ordered.result.walkthrough).toEqual(solo);
   expect(ordered.result.routes.edges).toContainEqual(
     expect.objectContaining({
