@@ -12,7 +12,7 @@ The SDK verifies destinations and signs POSTs. Renew via `events/subscribe` befo
 Per-principal objects retain timers/leases/secrets in memory.
 Renewal replaces that lease's credential. Resubscribe after expiry/restart.
 
-Events enforce scope and tool limits.
+Each event check respects the caller’s [world](../../world-and-play.md#world) scope and tool limits.
 
 - `world.journal` scans 100 consecutive `world_journal` positions/check for exact
   `kind`, returning only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).
