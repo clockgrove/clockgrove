@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { packWith } from "./private-world-undo-fixture.js";
 import { serving } from "./wickerfold-world.js";
 
 const opening =
@@ -20,12 +21,12 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(
-      fixture,
-      worker,
-      join(import.meta.dirname, "../../../worlds/tallowmere"),
-      join(work, "games"),
-    );
+    const pack = await packWith(join(import.meta.dirname, "../../../worlds/tallowmere"), work, {
+      clock: (clock) => {
+        clock.time = "play";
+      },
+    });
+    const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
       async function play(name: string, args = {}) {
         const reply = await call(name, args);
@@ -43,6 +44,7 @@ it("opens Tallowmere once per player and world and keeps the words in recap", as
       first(town);
       const home = await play("play_start", { token: town.token, time: "play" });
       first(home);
+      expect(home.time.moves).toBe("play");
       const host = { token: home.token };
       expect(await play("play_look", host)).not.toHaveProperty("opening");
       const friend = await play("play_join", { invitation: home.invitation });
