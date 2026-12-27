@@ -716,13 +716,13 @@ deployment.
 ### Town advances
 
 Run `pnpm run test:runtime apps/runtime/test/town-advance.postgres.test.ts` at 128, 1,280 and
-12,800 residents. Live advances twice a day. Sleep settles a whole day. For simultaneous daily
-decisions, each place has 64 residents. Repeat the same absolute target until complete.
-Every place advance runs its first step. It starts another only if elapsed time plus the
-slowest step so far fits in 1,000 ms, up to 32 steps. A call may overrun by one step.
-A place message waits for redelivery when catch-up stops short. The first decision day targets
-3.1 events per resident including needs, wellbeing and routine. Between rounds the target is
-one, measured across 2, 8 and 64 places. Rows report total and maximum call times in ms.
+12,800 residents. Live advances twice daily. Sleep settles a day. Two connections advance
+disjoint places of 64 residents with simultaneous decisions, joining at each target.
+Repeat absolute targets until complete. Always run one step. Start another only if elapsed
+time plus the slowest step fits in 1,000 ms, up to 32 steps. Allow one step overrun.
+Lagging places await ordered redelivery while others continue. Target 3.1 events per resident
+on decision day and one between rounds (serial, 2, 8 and 64 places). Report elapsed and
+longest call in ms.
 
 [word-budget]: # (110)
 
