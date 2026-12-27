@@ -960,7 +960,21 @@ it("keeps only sensed visitor acts in the talk record and recovered deeds", asyn
     expect((await lived(dark, [strike], birth, map)).beliefs.keeper).toEqual(
       visible ? [["broke", what]] : noise,
     );
-    const left = await lived(dark, [["visitor.leave", {}, []]], birth, map);
+    const joined = createWorldState({
+      ...birth,
+      visitors: [
+        {
+          ...visitor,
+          worldMembershipId: "member",
+          spaceId: hall,
+          placedBy: "join",
+          turn: 1,
+          discoveries: [],
+          crossings: [],
+        },
+      ],
+    } as never);
+    const left = await lived(dark, [["visitor.leave", {}, []]], joined, map);
     expect(left.page.find((one) => one.type === "VisitorTransition")?.payload).toMatchObject({
       departures: witnesses,
       heardDepartures: ["keeper", "smith"],
@@ -970,5 +984,5 @@ it("keeps only sensed visitor acts in the talk record and recovered deeds", asyn
     { observerId: "smith", effect: "reduce" },
   ]);
   expect(reduced.page[0]?.payload).toMatchObject({ witnesses: ["keeper"] });
-  expect(reduced.beliefs.smith).toEqual([]);
+  expect(reduced.beliefs.smith).toEqual([["took", seen]]);
 });

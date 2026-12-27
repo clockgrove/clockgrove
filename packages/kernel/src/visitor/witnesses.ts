@@ -9,8 +9,9 @@ import type {
   WorldPersonaId,
 } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
-import { perceptionInputOf, type WorldPerceptionPolicy } from "../cognition/perceptions.js";
+import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import {
+  PERCEPTION_EVENT_VERSION,
   resolveDelivery,
   resolveResidentSpeechAudience,
   resolveVisitorSpeechAudience,
@@ -49,18 +50,17 @@ export function visitorAudience(
   const declared = perception && new Set(perception.actors);
   let target: Set<string> | undefined;
   if (visible && perception && targetId) {
-    const { event } = perceptionInputOf(
-      state,
-      {
-        eventId: "visitor.mobility",
-        commandId: "visitor.mobility",
-        type: "visitor.mobility",
-        spaceId,
-        targetId,
-        modality: "sight",
-      },
-      perception,
-    );
+    const event = {
+      version: PERCEPTION_EVENT_VERSION,
+      type: "visitor.mobility",
+      eventId: "visitor.mobility",
+      modality: "sight",
+      sourceRevision: state.revision,
+      spaceId,
+      actorId: null,
+      targetId,
+      regionIds: [],
+    };
     const delivery = resolveDelivery(event, state, perception.policy);
     target = new Set(
       delivery.ok
