@@ -1,10 +1,12 @@
 // test-tier: 0
 // test-seconds: 12
 // test-claim: A guest sets oak aside in Tallowmere and hears why barrels cost more, earns wages, sells, pays rent and buys at a fresh quote.
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { canonicalBytes } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
@@ -56,6 +58,11 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
         return { kind: "shop-buy", purseId, goodsId: hamper, stockId, unitPrice, stockTag };
       };
       const cheap = buy((await call("play_look", { token })).value.look.quotes[0]);
+      expect(cheap.stockTag).not.toBe(
+        createHash("sha256")
+          .update(canonicalBytes([cheap.stockId, 2]))
+          .digest("hex"),
+      );
       const divided = (
         await call("shared_commons", {
           token,

@@ -38,6 +38,7 @@ export type VisitorActFields = {
 };
 
 export interface InstalledVisitorPolicy {
+  readonly shopQuoteSalt?: string;
   readonly contentHash: string;
   readonly policy: VisitorMap;
   /** The pack's plain facts of bodies and things, for a world whose visitors handle things. */

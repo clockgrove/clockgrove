@@ -55,7 +55,12 @@ export const shopsLookFamily: LookFamily<"shops"> = {
   looks: [
     {
       order: 21,
-      show({ state, view: { spaceId }, sight: { policy, possessions, observer } }) {
+      show({
+        state,
+        resources: { shopQuoteSalt },
+        view: { spaceId },
+        sight: { policy, possessions, observer },
+      }) {
         if (
           (!state.stalls?.length &&
             !policy.shops?.listings.length &&
@@ -113,7 +118,10 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           return [
             {
               stockId,
-              ...(listing.tillId && { stockTag: shopStockTag(listing.stockId, quote.available) }),
+              ...(listing.tillId &&
+                shopQuoteSalt && {
+                  stockTag: shopStockTag(shopQuoteSalt, listing.stockId, quote.available),
+                }),
               money: shops.money,
               unitPrice: quote.unitPrice,
               speakers,

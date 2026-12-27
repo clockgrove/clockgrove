@@ -40,7 +40,14 @@ const fields = {
 
 function decide(act: VisitorAct, action: StallAction) {
   const judge = (asked: StallAction) =>
-    decideStall(act.behavior.policy, handsMap(act.installed), act.current, act, asked);
+    decideStall(
+      act.behavior.policy,
+      handsMap(act.installed),
+      act.current,
+      act,
+      asked,
+      act.installed.shopQuoteSalt,
+    );
   if (action.kind === "stall-withdraw") return judge(action);
   const resolve = (id: string) => resolveVisitorTarget(act.policy, act.current, act, id);
   if ("goodsId" in action || action.kind === "shop-rent") {
@@ -147,14 +154,14 @@ export const shopsFamily: VisitorFamily<"shops"> = {
           let action: StallAction;
           let says: string;
           if ("stockId" in terms) {
-            if (!stock || !quote?.available || !pile) continue;
+            if (!stock || !quote?.available || !pile || !act.installed.shopQuoteSalt) continue;
             action = {
               kind: "shop-buy",
               stockId: stock.id,
               purseId,
               goodsId: pile.id,
               unitPrice: quote.unitPrice,
-              stockTag: shopStockTag(terms.stockId, quote.available),
+              stockTag: shopStockTag(act.installed.shopQuoteSalt, terms.stockId, quote.available),
             };
             says = `buy one ${kind} from ${resident.name}`;
           } else {

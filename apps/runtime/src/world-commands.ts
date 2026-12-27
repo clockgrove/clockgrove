@@ -987,7 +987,7 @@ export class PostgreSqlCommandOwner {
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const resources = await this.reader.installedResources(authorization, scope, "policies");
+    const resources = await this.reader.visitorResources(authorization, scope, "policies");
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
@@ -1168,7 +1168,7 @@ export class PostgreSqlCommandOwner {
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
     const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
-      const resources = await this.reader.installedResources(authorization, scope, "policies");
+      const resources = await this.reader.visitorResources(authorization, scope, "policies");
       const facts = await this.reader.installedFacts(authorization, scope, resources);
       return { resources, facts };
     });
@@ -2272,7 +2272,7 @@ export class PostgreSqlCommandOwner {
       this.factualVisitors(
         authorization,
         input.scope,
-        await this.reader.installedResources(authorization, input.scope, ["policies", "spaces"]),
+        await this.reader.visitorResources(authorization, input.scope, ["policies", "spaces"]),
       );
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)

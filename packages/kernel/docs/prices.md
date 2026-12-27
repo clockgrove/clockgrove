@@ -58,7 +58,9 @@ stay out of the look.
 
 ## Buying and working for residents
 
-A quote with a till includes a `stockTag`. Use `play_act` with `kind: "shop-buy"`,
+A quote with a till includes a `stockTag`. A private random UUID from the world
+installation salts the stock identifier and quantity. Only the tag leaves the
+visitor read. Without the salt, buying from that listing is unavailable. Use `play_act` with `kind: "shop-buy"`,
 `stockId`, `stockTag` and `unitPrice` from that quote, plus your held `purseId` and
 `goodsId` (a matching receiving pile). A changed price or stock count refuses the
 purchase and gives the current price while the listing remains visible.

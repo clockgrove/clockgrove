@@ -244,6 +244,7 @@ CREATE TABLE clockgrove_birth.pack_installations (
     content_hash text NOT NULL,
     status text NOT NULL,
     installed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
+    shop_quote_salt uuid DEFAULT gen_random_uuid(),
     CONSTRAINT pack_installations_status_check CHECK ((status = 'installed'::text))
 );
 

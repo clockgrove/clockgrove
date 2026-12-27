@@ -153,8 +153,8 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
 }
 
 // Match the observed quantity without telling a non-holder the count.
-export const shopStockTag = (stockId: string, available: number) =>
-  sha256Hex(canonicalBytes([stockId, available]));
+export const shopStockTag = (salt: string, stockId: string, available: number) =>
+  sha256Hex(canonicalBytes([salt, stockId, available]));
 
 function residentPayment(
   policy: WorldBehaviorPolicy,
@@ -162,6 +162,7 @@ function residentPayment(
   spaceId: SpaceId,
   personaId: WorldPersonaId,
   action: PlayerPayment,
+  shopQuoteSalt: string | undefined,
 ): PaymentFact | string {
   const missing = "Those terms are no longer available.";
   const { shops } = policy;
@@ -200,13 +201,13 @@ function residentPayment(
     return thing.resource;
   };
   if ("stockId" in terms) {
-    if (action.kind !== "shop-buy") return missing;
+    if (action.kind !== "shop-buy" || !shopQuoteSalt) return missing;
     const quote = shopPrice(policy, state, terms.stockId);
     if (!quote) return missing;
     if (
       !quote.available ||
       quote.unitPrice !== unitPrice ||
-      shopStockTag(terms.stockId, quote.available) !== action.stockTag
+      shopStockTag(shopQuoteSalt, terms.stockId, quote.available) !== action.stockTag
     )
       return `The stock or price changed. The posted price is now ${quote.unitPrice} ${shops.money}.${quote.available ? "" : " Sold out."}`;
   } else {
@@ -239,6 +240,7 @@ export function decideStall(
   current: MobilityState,
   { personaId, spaceId }: { personaId: WorldPersonaId; spaceId: SpaceId },
   action: StallAction,
+  shopQuoteSalt?: string,
 ) {
   const { state } = current;
   const { shops } = policy;
@@ -268,7 +270,7 @@ export function decideStall(
       : refuse("You cannot carry that much.");
   }
   if ("goodsId" in action || action.kind === "shop-rent") {
-    const terms = residentPayment(policy, current, spaceId, personaId, action);
+    const terms = residentPayment(policy, current, spaceId, personaId, action, shopQuoteSalt);
     return typeof terms === "string" ? refuse(terms) : settle(terms);
   }
   const mine = rows.find((row) => row.personaId === personaId);
