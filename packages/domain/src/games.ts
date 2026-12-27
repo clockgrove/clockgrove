@@ -109,6 +109,7 @@ export interface GamePlayer extends GameSeat, Scored {
   readonly agrees: boolean;
   readonly score: number;
   /** The points they already have in this game. */
+  readonly hintDue?: number;
   readonly paidHints?: readonly string[];
   readonly awarded: readonly string[];
 }
@@ -279,6 +280,7 @@ const gamesSchema = z.strictObject({
             agrees: z.boolean(),
             score: points,
             awarded: ids(MAX_GAME_POINTS),
+            hintDue: count.optional(),
             paidHints: ids(maxPayments).optional(),
             changes,
           }),
@@ -449,14 +451,19 @@ function award(
   player: GamePlayer,
   fact: Pick<KeptGamePoints, "points" | "hint" | "credit" | "worth"> & { readonly ending?: true },
 ) {
-  const worth =
-    fact.hint === "floor" ? Math.max(fact.worth, -Math.max(0, player.score)) : fact.worth;
+  // When undo removes the earnings too, keep the unpaid part against future gains.
+  const due = (player.hintDue ?? 0) + (fact.hint === "floor" ? -fact.worth : 0);
+  const balance = player.score + (fact.hint === "floor" ? 0 : fact.worth);
+  const paid = Math.min(due, Math.max(0, balance));
   return {
-    score: player.score + worth,
+    score: balance - paid,
+    ...((player.hintDue || due > paid) && { hintDue: due - paid }),
     ...(fact.hint
       ? { paidHints: [...(player.paidHints ?? []), fact.points] }
       : !fact.ending && { awarded: [...player.awarded, fact.points] }),
-    ...(fact.credit && { changes: [...(player.changes ?? []), { ...fact.credit, worth }] }),
+    ...(fact.credit && {
+      changes: [...(player.changes ?? []), { ...fact.credit, worth: fact.worth }],
+    }),
   };
 }
 

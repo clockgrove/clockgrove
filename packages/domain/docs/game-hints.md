@@ -21,7 +21,9 @@ question in place of the words. Show the price. If the player agrees, submit tha
 action as `visitor.commons` (guest tool `play_act`) and ask again with the returned
 gameId and level. A changed quote is refused. Each player pays once per hint
 position and level in that game. Undo keeps the deduction like a kept point,
-including on restart if the start itself went back. All reads still screen the words.
+including on restart if the start itself went back. If undo also removed earnings, the remaining
+cost comes out of future gains to keep the score above or at zero. All reads
+still screen the words.
 
 For directions, send `{backTo}` instead, with the id of a place the visitor has been.
 No game is needed. The reply is `{hint: {backTo, exits, text}}`. Follow the exit names

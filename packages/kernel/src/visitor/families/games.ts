@@ -764,12 +764,12 @@ export function gameHint(
         ok: true as const,
         fallback: game.hintFallback ?? "Take another look around.",
         hint: { gameId: open.gameId, game: game.name, level, text: hint.text },
-        payment: hint.cost
-          ? {
-              cost: hint.cost,
-              action: { kind: "game-hint" as const, gameId: open.gameId, quote: hint.quote },
-            }
-          : undefined,
+        ...(hint.cost > 0 && {
+          payment: {
+            cost: hint.cost,
+            action: { kind: "game-hint" as const, gameId: open.gameId, quote: hint.quote },
+          },
+        }),
       };
   }
   return no("no-hint", mine[0]!.game.noHints ?? "Nobody here has a hint to give.");
@@ -883,6 +883,7 @@ export function gamesView(
           status: open.since === undefined ? "gathering" : "playing",
           players: open.players.map(
             ({
+              hintDue: _hintDue,
               paidHints: _paidHints,
               awarded: _awarded,
               changes: _changes,

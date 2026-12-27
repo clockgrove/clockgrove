@@ -52,7 +52,7 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   const [{ id }] = await playing();
   expect((await ask("nudge", id)).text).toBe(nudge);
   const quote = await ask("pointer", id);
-  expect(quote.cost).toBe(1);
+  expect(quote).toMatchObject({ cost: 1, text: "This hint costs 1 point. Take it?" });
   expect(JSON.stringify(quote)).not.toContain(pointer);
   const high = await ask("answer", id);
   expect(high.cost).toBe(2);
@@ -62,7 +62,7 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   const back = (await call("play_undo", { token, key: "back" })).value.outcome;
   expect(back).toMatchObject({
     status: "committed",
-    undone: { kept: expect.arrayContaining(["hint 1 pointer: -1 on plain"]) },
+    undone: { kept: expect.arrayContaining(["hint 1 pointer: -1 on Sights"]) },
   });
   expect((await playing())[0].players[0].score).toBe(1);
   expect((await ask("pointer", id)).text).toBe(pointer);
@@ -70,6 +70,13 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   expect(await act(high.action)).toMatchObject({ status: "refused" });
   expect(await act((await ask("answer", id)).action)).toMatchObject({ status: "committed" });
   expect((await playing())[0].players[0].score).toBe(0);
+  // Take back the last payment and then the start itself, including the two earned points.
+  for (const key of ["again", "before-start"])
+    expect((await call("play_undo", { token, key })).value.outcome.status).toBe("committed");
+  expect(await playing()).toEqual([]);
+  expect(await act({ kind: "game-start", game: "plain" })).toMatchObject({ status: "committed" });
+  expect((await playing())[0].players[0].score).toBe(0);
+  expect((await ask("answer", (await playing())[0].id)).text).toBe(answer);
   expect(await act({ kind: "game-start", game: "debt" })).toMatchObject({ status: "committed" });
   const debt = await ask("answer", (await playing())[1].id);
   expect(debt.cost).toBe(5);

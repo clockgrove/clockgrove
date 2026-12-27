@@ -79,7 +79,11 @@ export async function screenedHint(
       if (!payment) return { ok: true as const, hint };
       return {
         ok: true as const,
-        hint: { ...hint, ...payment, text: `This hint costs ${payment.cost} point(s). Take it?` },
+        hint: {
+          ...hint,
+          ...payment,
+          text: `This hint costs ${payment.cost} point${payment.cost === 1 ? "" : "s"}. Take it?`,
+        },
       };
     }
   } catch {
