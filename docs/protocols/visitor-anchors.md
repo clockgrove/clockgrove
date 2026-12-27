@@ -173,18 +173,22 @@ words. When the resident cannot take a turn, the sound is still made.
 ## Looking closely
 
 After joining, send `visitor.examine` with exactly `{schemaVersion: 1, target: string}` to look
-closely at a thing in the room or in hand. The receipt's `examined` holds `targetId`, `name`, `text`
+closely at a thing in the room or in hand, the current place (`here` or its id), or another visible
+player here (persona id). The receipt's `examined` holds `targetId`, `name`, `text`
 and `facts`, each `{fact, senses, value, words}`: what this visitor's senses and know-how
 [tell them](../../packages/kernel/docs/examining.md). The answer never says that anything was left
 out. A target they can't name there is refused as `unknown-target`, with no event.
 
 An accepted command records one public `visitor.examined` at the locked anchor, without changing the
 physical revision or the time. It holds `objectId`, `spaceId` and `witnesses`, the characters who saw
-it, and never what was learned. The receipt's event payload and causal inspection are empty.
+it, and never what was learned. For place and player targets `objectId` holds the space or persona id. The receipt's event payload and causal inspection are empty.
 
 Each witness gets a `PerceptionRecorded` by sight and an `EpisodeRecorded` under
 `clockgrove-visitor-examined-salience@1`, live and on recovery alike. A guest in the room who can see
 reads who looks closely at what, a divided amount or a brought thing by its public name.
+
+A pickup can return private `examined` facts by touch. For an anchored or too heavy thing the
+refusal reason includes what the attempt revealed. Witnesses learn no such facts.
 
 ## Found media
 
