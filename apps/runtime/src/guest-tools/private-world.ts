@@ -1,6 +1,6 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
-import { type Fields, key, kind, message, text } from "./schema.js";
+import { type Fields, key, kind, list, message, text } from "./schema.js";
 import { join } from "./shared-join.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
@@ -24,6 +24,29 @@ async function inWorld({ required }: SharedPlay, token: string, answer: Fields) 
   const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
   const world = { worldId, timelineId, spaceId };
   return String((await required("games", GUEST_PATH, token, { world })).token);
+}
+
+export async function playerWorlds(shared: SharedPlay, token: string) {
+  const identity = await shared.required("games", GUEST_PATH, token);
+  const town = sharedScope(identity.town ?? identity.scope);
+  await shared.charge(token);
+  const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
+    version: 1,
+    ...town,
+  });
+  return list(answer.worlds);
+}
+
+/** Use the ordinary look so that cover, light and the player's senses still apply. */
+export async function visibleCompany(shared: SharedPlay, token: string, world: Fields) {
+  const bound = await inWorld(shared, token, { world });
+  try {
+    const look = await shared.lookAt(bound, await shared.authorizedScope(bound));
+    return look.people.filter((person) => person.kind === "visitor").map(({ name }) => name);
+  } catch (error) {
+    if (!(error instanceof SharedRefusal)) throw error;
+    return null;
+  }
 }
 
 /** A refusal after the guest was admitted carries their token, so the same guest can try again. */
@@ -71,6 +94,7 @@ defineSharedTool({
       const joined = await join(shared, await inWorld(shared, token, started), undefined, name);
       return {
         world,
+        worldName: started.worldName,
         entry: started.entry,
         ...(invitation !== undefined && { invitation }),
         ...joined,
@@ -106,6 +130,7 @@ defineSharedTool<{
       if (as === "play")
         return {
           world,
+          worldName: entered.worldName,
           as,
           entry,
           ...(entered.skipQuestion && allowSkip === undefined

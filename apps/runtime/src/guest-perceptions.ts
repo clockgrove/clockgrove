@@ -227,12 +227,16 @@ export async function readGuestPerceptions(
         },
       },
     );
-    if (!again) {
-      if (frames.some((frame) => frame.type === "perception_gap"))
-        perceived.unshift("Some of what happened here passed you by.");
-      await advanceGuestScenePosition(client, authorization, place, head);
-    }
+    if (!again && frames.some((frame) => frame.type === "perception_gap"))
+      perceived.unshift("Some of what happened here passed you by.");
   }
+  // A player coming back to a quiet room still visited. A watcher has no player history.
+  if (
+    !again &&
+    consumed !== null &&
+    (consumed < head || (consumed === head && !isWorldWatcher(context)))
+  )
+    await advanceGuestScenePosition(client, authorization, place, head);
   if (again && "latest" in again)
     return {
       version: 1 as const,
