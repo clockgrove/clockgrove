@@ -9,7 +9,7 @@ import { openWorld, WorldStartError } from "./playtest.mjs";
 
 /**
  * @typedef {{place: string|null, carried: string[], score: number|null}} State
- * @typedef {{action: Record<string, any>, outcome: string, ruled?: true, state: State}} Step
+ * @typedef {{action: Record<string, any>, outcome: string, ruled?: true, town?: boolean, state: State}} Step
  * @typedef {{index: number, kind: string, difference: string}} Failure
  * @typedef {{name: string, description?: string, carried?: true, person?: true}} Reference
  */
@@ -350,6 +350,9 @@ export function resolve(action, look, player) {
  */
 export function livingAction(action) {
   switch (action.kind) {
+    case "attempt":
+      // play_act accepts tool and target constraints only alongside words.
+      return action.toolId || action.targetId ? { ...action, kind: "words" } : action;
     case "move":
       return { ...action, kind: "go" };
     case "pickup":
@@ -420,12 +423,15 @@ export async function play(client, steps, route) {
   /** @param {number} seats */
   async function seat(seats) {
     while (visitors.length < seats) {
-      const joined = visitors.length
-        ? await tool(client, "play_join", { invitation })
-        : await tool(client, "play_start", {
-            entry: count === 1 ? "one" : "invited",
-            time: "play",
-          });
+      const joined =
+        steps[0]?.town === true
+          ? await tool(client, "play_join", {})
+          : visitors.length
+            ? await tool(client, "play_join", { invitation })
+            : await tool(client, "play_start", {
+                entry: count === 1 ? "one" : "invited",
+                time: "play",
+              });
       if (!joined.value?.token) return joined.error ?? "could not join";
       invitation ??= joined.value.invitation;
       const visitor = visitorOf(joined.value);
@@ -730,22 +736,37 @@ export async function replayGoldens(args) {
 }
 
 /**
- * Starts one local world and plays `chosen` in it, a live golden `repeats` times.
+ * Starts a local world and plays `chosen` in it, a live golden `repeats` times.
  * @param {string} pack @param {{name: string, steps: Step[], live: boolean}[]} chosen
  * @param {number} repeats @param {string[]} args @param {NodeJS.ProcessEnv} env
  * @param {AbortController} interrupt @returns {Promise<boolean>} whether every golden passed
  */
 async function replayIn(pack, chosen, repeats, args, env, interrupt) {
-  const world = await openWorld(pack, interrupt.signal, { args, env });
+  /** @type {Awaited<ReturnType<typeof openWorld>> | undefined} */
+  let world;
+  /** @type {Client | undefined} */
+  let client;
+  let townUsed = false;
+  async function run(/** @type {Step[]} */ steps) {
+    // A private play_start already isolates a run. A town survives until its host closes.
+    const town = steps[0]?.town === true;
+    if (!client || (town && townUsed)) {
+      await client?.close();
+      await world?.close();
+      world = await openWorld(pack, interrupt.signal, { args, env });
+      client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
+      townUsed = false;
+    }
+    if (town) townUsed = true;
+    return play(client, steps);
+  }
   try {
-    const client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
     let passed = true;
     for (const { name, steps, live: ruled } of chosen) {
       if (interrupt.signal.aborted) break;
       const results = [];
-      for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++)
-        results.push(await play(client, steps));
+      for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++) results.push(await run(steps));
       const failed = results.find((result) => result.failure);
       if (failed) passed = false;
       if (!ruled) {
@@ -766,9 +787,12 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
       if (failed?.failure)
         console.log(`  repeat ${results.indexOf(failed) + 1} ${at(failed.failure)}`);
     }
-    await client.close();
     return passed;
   } finally {
-    await world.close();
+    try {
+      await client?.close();
+    } finally {
+      await world?.close();
+    }
   }
 }

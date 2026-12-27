@@ -120,6 +120,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  restoreTargets,
   returnBody,
   STANCE_ANSWER,
   sensesOf,
@@ -130,6 +131,7 @@ import {
   visitorDark,
   visitorRoute,
   visitorsOf,
+  withAmounts,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
@@ -138,6 +140,7 @@ import {
   type ClockOwnerState,
   databaseFailureClass,
   type HydratedWorldOwner,
+  mayRestore,
   mayUndo,
   type PlaceActGroup,
   type PlaceActOptions,
@@ -1071,22 +1074,40 @@ export class PostgreSqlCommandOwner {
    * stepped out of the world is told what is open once they are back, as their next act brings them.
    */
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const { authorization, state, installed, visitor, watching } = await this.visitorRead(
-      scope,
-      context,
-    );
-    const { policy, undo } = await withClientTransaction(
+    const { authorization, state, installed, visitor, watching, resources } =
+      await this.visitorRead(scope, context);
+    const { principalId } = authorization;
+    const self = { ...visitor, principalId };
+    const stored = state.document.state;
+    const visitors = visitorsOf(stored);
+    const body = visitors.body(self);
+    const room = body?.spaceId;
+    const targets =
+      !watching && room && (stored.breaks || stored.structure || stored.elements)
+        ? restoreTargets(
+            withAmounts(
+              { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+              installed.policy.amounts,
+              stored,
+            ),
+            { state: stored, possessions: visitors.held() },
+            { ...self, senses: sensesOf(visitors, self) },
+            room,
+          )
+        : undefined;
+    const { policy, undo, restore } = await withClientTransaction(
       this.client,
       { authorization },
       async () => {
         const policy = await readTimelineClockPolicy(this.client, visitor);
-        return { policy, undo: await mayUndo(this.client, visitor, policy) };
+        return {
+          policy,
+          undo: await mayUndo(this.client, visitor, policy),
+          restore: !!targets?.size && (await mayRestore(this.client, visitor, context.roles)),
+        };
       },
     );
-    const { principalId } = authorization;
-    const self = { ...visitor, principalId };
-    const stored = state.document.state;
-    const body = visitorsOf(stored).body(self);
+
     const steppedOut = body?.steppedOut?.mode === "out";
     // Match standsNow under the undo lock, including someone taking back their death.
     const present =
@@ -1095,6 +1116,7 @@ export class PostgreSqlCommandOwner {
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
     const world: ActsRead = {
+      resources,
       authorization,
       installed,
       state: current,
@@ -1116,7 +1138,7 @@ export class PostgreSqlCommandOwner {
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
-      acts: watching ? [] : await openActs(world),
+      acts: watching ? [] : [...(await openActs(world)), ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

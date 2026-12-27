@@ -20,10 +20,10 @@ it("tells only the participants which way is held until letting go", async ({ on
       ),
     }),
   });
-  const join = async () => (await world.call("shared_join")).value;
-  const ada = await join(),
-    bo = await join(),
-    cy = await join();
+  const join = async (name: string) => (await world.call("play_join", { name })).value;
+  const ada = await join("Ada"),
+    bo = await join("Bo"),
+    cy = await join("Cy");
   const look = async (token: string) => (await world.call("shared_look", { token })).value;
   const commons = async (token: string, kind: string, fields = {}) =>
     (await world.call("shared_commons", { token, kind, ...fields })).value;
@@ -31,17 +31,29 @@ it("tells only the participants which way is held until letting go", async ({ on
   expect(
     (await commons(ada.token, "steady", { exit: "rope", personId: bo.personaId })).outcome,
   ).toMatchObject({ status: "committed" });
-  expect((await look(bo.token)).wayHelp).toEqual([{ ...request, state: "asked" }]);
+  expect((await look(ada.token)).wayHelp).toEqual([
+    { ...request, personId: bo.personaId, personName: "Bo", state: "waiting" },
+  ]);
+  expect((await look(bo.token)).wayHelp).toEqual([
+    { ...request, personName: "Ada", state: "asked" },
+  ]);
   expect((await look(cy.token)).wayHelp).toBeUndefined();
   expect((await commons(bo.token, "accept", request)).outcome).toMatchObject({
     status: "committed",
   });
-  expect((await look(bo.token)).wayHelp).toEqual([{ ...request, state: "helping" }]);
+  expect((await look(bo.token)).wayHelp).toEqual([
+    { ...request, personName: "Ada", state: "helping" },
+  ]);
   expect((await look(cy.token)).wayHelp).toBeUndefined();
+  expect((await world.call("play_look", { token: ada.token })).value.look.wayHelp).toEqual([
+    { ...request, personId: bo.personaId, personName: "Bo", state: "ready" },
+  ]);
   expect(
     (await world.call("shared_go", { token: ada.token, exit: "rope" })).value.outcome,
   ).toMatchObject({ status: "committed", placeId: "beacon.gallery" });
-  expect((await look(bo.token)).wayHelp).toEqual([{ ...request, state: "helping" }]);
+  const after = await look(bo.token);
+  expect(after.wayHelp).toEqual([{ ...request, personName: "Ada", state: "helping" }]);
+  expect(after.people ?? []).not.toContainEqual(expect.objectContaining({ id: ada.personaId }));
   await commons(bo.token, "let-go");
   expect((await look(bo.token)).wayHelp).toBeUndefined();
   expect((await look(ada.token)).wayHelp).toBeUndefined();

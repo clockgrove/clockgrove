@@ -11,7 +11,13 @@ import {
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { EngineKept, GamesState, PlaceCargo, StancesState } from "@clockgrove/domain";
+import type {
+  EngineKept,
+  GamesState,
+  PlaceCargo,
+  StancesState,
+  WorldEntity,
+} from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
 import { KEPT_ON_WAY } from "./undo-crossing.js";
@@ -117,6 +123,37 @@ export async function takeBack(
   };
 }
 
+// Read travelling cargo and settled rows in one snapshot, including a refused trip on its way back.
+const unansweredCargo = `FROM clockgrove.event_dispatches AS message
+       JOIN clockgrove.events AS told USING (tenant_id, event_id)
+       JOIN clockgrove.events AS sent ON (sent.tenant_id, sent.command_id) = (told.tenant_id, told.command_id)
+        AND sent.event_type IN ('place.departed', 'place.refused')
+       JOIN clockgrove.events AS event ON event.tenant_id = sent.tenant_id
+        AND event.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
+      WHERE (message.tenant_id, message.world_id, message.timeline_id) = ($1, $4, $2)
+        AND message.channel = 'world-reactions' AND message.consumed_at IS NULL
+        AND NOT EXISTS (SELECT FROM clockgrove.events AS answer
+             WHERE (answer.tenant_id, answer.causation_id) = (sent.tenant_id, sent.event_id)
+               AND answer.event_type IN ('place.arrived', 'place.refused', 'place.returned'))`;
+
+export async function restoreElsewhere(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
+  originals: readonly string[],
+): Promise<readonly WorldEntity[]> {
+  const { rows } = await client.query(
+    `SELECT value AS node FROM clockgrove.partition_state_rows
+      WHERE (tenant_id, timeline_id) = ($1, $2) AND partition_id <> $3 AND collection = 'thing'
+        AND (row_key = ANY($5::text[]) OR jsonb_path_exists(value, 'strict $[1][*] ? (@[0] == "damage")'))
+     UNION ALL
+     SELECT jsonb_path_query(event.payload -> 'kernelEvent',
+         'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1][1][*] ? (@[0] == "entities")[1][1][*]')
+       ${unansweredCargo}`,
+    [tenantId, timelineId, partitionId, worldId, originals],
+  );
+  return rows.map((row) => decodeCanonicalNode(record(row, "thing elsewhere").node) as WorldEntity);
+}
+
 /**
  * The subjects closed to players by characters who are in another place or on the way to or from one. A message
  * is consumed only once it is answered, so who is on the way is found without reading old crossings.
@@ -133,17 +170,7 @@ async function subjectsClosedElsewhere(
      UNION ALL
      SELECT jsonb_path_query(event.payload -> 'kernelEvent',
          'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1]'), true, ${KEPT_ON_WAY}
-       FROM clockgrove.event_dispatches AS message
-       JOIN clockgrove.events AS told USING (tenant_id, event_id)
-       JOIN clockgrove.events AS sent ON (sent.tenant_id, sent.command_id) = (told.tenant_id, told.command_id)
-        AND sent.event_type IN ('place.departed', 'place.refused')
-       JOIN clockgrove.events AS event ON event.tenant_id = sent.tenant_id
-        AND event.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
-      WHERE (message.tenant_id, message.world_id, message.timeline_id) = ($1, $4, $2)
-        AND message.channel = 'world-reactions' AND message.consumed_at IS NULL
-        AND NOT EXISTS (SELECT FROM clockgrove.events AS answer
-             WHERE (answer.tenant_id, answer.causation_id) = (sent.tenant_id, sent.event_id)
-               AND answer.event_type IN ('place.arrived', 'place.refused', 'place.returned'))`,
+       ${unansweredCargo}`,
     [tenantId, timelineId, partitionId, worldId],
   );
   return (rows as { node: CanonicalNode; travelling: boolean; undo: unknown }[]).map(

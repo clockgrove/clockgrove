@@ -175,7 +175,7 @@ BEGIN
            AND ((event.privacy_class = 'public_scene'
                  AND clockgrove.runtime_can_access(event.tenant_id, event.privacy_class))
                 OR (event.privacy_class = 'operator_evidence'
-                    AND event.event_type IN ('visitor.hearing', 'visitor.holding', 'visitor.sense'))))
+                    AND event.event_type IN ('visitor.decision', 'visitor.hearing', 'visitor.holding', 'visitor.sense'))))
     INTO batch_ids, public_ids, has_death, batch_valid
     FROM clockgrove.events AS event
    WHERE event.tenant_id = dispatch.tenant_id AND event.command_id = anchor.command_id;

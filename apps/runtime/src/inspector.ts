@@ -999,7 +999,8 @@ export async function publicRecordedWhy(
       event.privacyClass === "public_scene" &&
       "use" in (event.payload as object) &&
       !("notice" in (event.payload as object)) &&
-      !("damage" in (event.payload as object)),
+      !("damage" in (event.payload as object)) &&
+      !("restoration" in (event.payload as object)),
   );
   const payload = useEvent?.payload as Record<string, unknown> | undefined;
   const visitorUse =

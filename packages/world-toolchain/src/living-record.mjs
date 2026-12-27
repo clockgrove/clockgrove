@@ -331,6 +331,7 @@ export function livingSteps(calls, lookAt, observe) {
   const game = win.answer.ended.find(winner);
   /** @type {Data[]} */
   const visitors = [];
+  let town = false;
   const slots = new Map();
   const steps = [];
   // A renamed object can reappear in another player's inventory or room.
@@ -355,6 +356,14 @@ export function livingSteps(calls, lookAt, observe) {
     }
     const returning = call.name === "play_join" && slots.has(identity);
     if (entering && !slots.has(identity)) {
+      if (!visitors.length) {
+        // Only a join without a destination enters the shared town.
+        town =
+          call.name === "play_join" &&
+          call.input?.invitation === undefined &&
+          call.input?.worldId === undefined &&
+          call.input?.worldName === undefined;
+      }
       visitors.push(visitorOf(answer));
       slots.set(identity, visitors.length);
     }
@@ -425,6 +434,7 @@ export function livingSteps(calls, lookAt, observe) {
       if (after) visitor.here = after.ids;
       const step = {
         player,
+        ...(town && index === 1 && { town: true }),
         seated: visitors.length,
         action,
         ...(original?.kind === "order" && original.words !== undefined && { wording: true }),
