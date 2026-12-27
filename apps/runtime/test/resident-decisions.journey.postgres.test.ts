@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/application";
 import { decodePrivacyCeiling } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { ScriptedDecider } from "@clockgrove/model-gateway";
 import {
   PostgreSqlArtifactStore,
   PostgreSqlJournalRangeSource,
@@ -22,6 +23,8 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { RUBRIC_PILOT_MODEL } from "../src/actor-model.js";
+import { utilityDriver } from "../src/decision-shadow.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
@@ -41,7 +44,22 @@ it("keeps a resident's reason private and replays the escape without inference",
       ],
       fallback: "bluff",
     };
-    const calls: unknown[] = [];
+    const routeModel = RUBRIC_PILOT_MODEL.aliases[0]!.routes[0]!.model;
+    const script = new ScriptedDecider({
+      ["vercel-ai-gateway/" + routeModel]: ["unlisted", "response_0"].map((label) => ({
+        kind: "answer",
+        answer: { type: "choice", label, confidence: 1 },
+        answers: { motive: { type: "choice", label: "safety", confidence: 1 } },
+        costUsd: 0,
+      })),
+    });
+    const driver = utilityDriver(
+      { WORLD_MODEL_CONFIG: JSON.stringify(RUBRIC_PILOT_MODEL) },
+      (operation) => withClient(fixture.environment, operation),
+      script,
+    )!;
+    const { calls } = script;
+    let choose: ReturnType<NonNullable<typeof driver.character>>;
     const { submit, identity, target, route, authorization, sql } = await visitorFixture(
       fixture,
       "planted",
@@ -58,7 +76,7 @@ it("keeps a resident's reason private and replays the escape without inference",
                 ...point,
                 id: "corner",
                 when: { kind: "act", label: action.label },
-                model: { alias: "resident", maxCostMicrousd: 500 },
+                model: { alias: RUBRIC_PILOT_MODEL.alias, maxCostMicrousd: 1000000 },
                 fallback: "hide",
               },
             ],
@@ -71,23 +89,11 @@ it("keeps a resident's reason private and replays the escape without inference",
           });
         }
       },
-      (actor, command, alias, max) => ({
-        async pick(request) {
-          calls.push({ actor, command, alias, max, request });
-          return {
-            status: "completed",
-            label: calls.length === 1 ? "unlisted" : "response_0",
-            choices: { motive: "safety" },
-            model: "script",
-            costMicrousd: 0,
-            confidence: 1,
-            latencyMs: 1,
-          };
-        },
-      }),
+      (...args) => choose(...args),
     );
     const { tenantId, worldId, timelineId } = target;
     const scope = { tenantId, worldId, timelineId, spaceId: route.spaceId };
+    choose = driver.character!(scope, async () => ({ admitted: true }));
     const context = constructTrustedExecutionContext({
       version: 1,
       ...scope,
@@ -174,20 +180,18 @@ it("keeps a resident's reason private and replays the escape without inference",
     expect(await acts()).toEqual([]);
     expect((await corner("again")).outcome).toBe("rejected");
     expect((await corner("escape")).events).toEqual(fled.events);
-    const feed = JSON.stringify((await read(cursor)).frames);
+    const feed = JSON.stringify((await read(cursor)).frames, (_, v) =>
+      typeof v === "bigint" ? String(v) : v,
+    );
+    expect(feed).toContain("Keeper");
     expect(feed).not.toContain("Avoid danger");
     expect(feed).not.toContain("visitor.decision");
     expect(
       await sql("SELECT count(*) FROM clockgrove.events WHERE event_type='character.left'"),
     ).toBe("1");
-    expect(calls[1]).toMatchObject({
-      actor: "beacon.master",
-      alias: "resident",
-      max: 500,
-      request: {
-        state: JSON.stringify({ visitor: action.label }),
-        options: { response_0: "Run away", response_1: "Bluff", response_2: "Stay quiet" },
-      },
+    expect(calls[1]?.state).toBe(JSON.stringify({ visitor: action.label }));
+    expect(calls[1]?.question).toMatchObject({
+      options: { response_0: "Run away", response_1: "Bluff", response_2: "Stay quiet" },
     });
     await withClient(fixture.environment, async (client) => {
       const replay = await verifyPartitionReplay(authorization, { ...target, ...route }, "exact", {
