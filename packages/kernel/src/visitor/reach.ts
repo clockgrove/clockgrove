@@ -381,9 +381,10 @@ export function resolveVisitorTarget(
   const [objectId] = matches;
   if (matches.size === 1 && objectId) return { ok: true, objectId } as const;
   if (!matches.size) {
-    // A remembered handle can still identify something behind a lid, never grant access.
+    const known = discoveries(visitor);
+    if (!known.size) return unknown;
     const enclosed = current.state.entities.filter(
-      (e) => e.spaceId === visitor.spaceId && e.containment?.containerId,
+      (e) => e.spaceId === visitor.spaceId && e.containment?.containerId && known.has(e.objectId),
     );
     for (const item of visitorItemsOf(
       policy,
