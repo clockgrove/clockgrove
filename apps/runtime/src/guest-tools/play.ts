@@ -11,6 +11,7 @@ import { lookActs } from "./look-acts.js";
 import { citations, paperDay } from "./paper.js";
 import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs, sharedRun } from "./played-acts.js";
+import { registerPlayerActs } from "./player-acts.js";
 import { playerWorlds, visibleCompany } from "./private-world.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
@@ -32,7 +33,7 @@ const CATCHING_UP = "world_catching_up";
 const UNOBSERVED = { ok: false, error: "observation_failed" };
 
 /**
- * What the player may do now: nothing once they left, or once a game's ending stopped the world. One
+ * What the player may do now: only writing for later worlds survives a stopping ending. One
  * whose body only stepped out sees nothing, yet their next act brings them back.
  */
 async function openActs(
@@ -49,7 +50,9 @@ async function openActs(
   ];
   try {
     const { actions, over } = look ?? (await shared.lookAt(token, scope));
-    return over === undefined ? open(actions) : [];
+    return over === undefined
+      ? open(actions)
+      : list(actions).filter((act) => act.kind === "game-writing");
   } catch (error) {
     if (shared.refusalOf(error)?.status !== 409) throw error;
     return steppedOut === true ? open(lookActs({})) : [];
@@ -339,11 +342,12 @@ definePlayedAct("touch", {
 });
 definePlayedAct("put", {
   description: "Put a thing you hold into a container.",
-  properties: { objectId: text, containerId: text },
-  optional: [],
-  run: (shared, { token, objectId, containerId }) =>
+  properties: { objectId: text, containerId: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, objectId, containerId, confirm }) =>
     shared.act(String(token), "mobility", {
       action: { kind: "placeInContainer", objectId, containerId },
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
     }),
 });
 
@@ -362,15 +366,23 @@ for (const name of ["fasten", "unfasten", "force"]) {
 }
 definePlayedAct("brace", {
   description: "Brace an exit with a thing you hold or a carrier here.",
-  properties: { objectId: text, exit: text },
-  optional: [],
-  run: (shared, { token, ...fields }) => shared.act(String(token), "brace", fields),
+  properties: { objectId: text, exit: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, confirm, ...fields }) =>
+    shared.act(String(token), "brace", {
+      ...fields,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
 });
 definePlayedAct("bar", {
   description: "Bar a container or closed thing (targetId) with a rigid object (objectId).",
-  properties: { objectId: text, targetId: text },
-  optional: [],
-  run: (shared, { token, ...fields }) => shared.act(String(token), "bar", fields),
+  properties: { objectId: text, targetId: text, confirm: text },
+  optional: ["confirm"],
+  run: (shared, { token, confirm, ...fields }) =>
+    shared.act(String(token), "bar", {
+      ...fields,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
 });
 for (const name of ["hit", "mend"]) {
   definePlayedAct(name, {
@@ -395,6 +407,8 @@ for (const name of ["hit", "mend"]) {
 }
 
 defineCare();
+registerPlayerActs();
+
 const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ticket: _ticket, ...fields } = properties;
   return {
@@ -408,6 +422,8 @@ definePlayTool({
   commands: [
     "visitor.care",
     "visitor.sense",
+    "visitor.shove",
+    "visitor.sound",
     "visitor.mobility",
     "visitor.fasten",
     "visitor.unfasten",
@@ -418,7 +434,7 @@ definePlayTool({
   keyed: true,
   opens: true,
   turns: true,
-  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a phrase from look.care runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a phrase from look.care runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
   properties: {
     token: text,
     words: text,

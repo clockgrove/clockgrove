@@ -1,6 +1,7 @@
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "./visitor/events.js";
+import { isHarmChoice } from "./visitor/harm-choice.js";
 import { isRecord } from "./visitor/reading.js";
 
 /** Whether a stored document, canonical nodes included, holds an act's `beliefRef`. */
@@ -81,6 +82,10 @@ function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(eve
  * in the journal ([stances](../../kernel/docs/stances.md)), as does what it takes of them to another place.
  */
 export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
+  if (isHarmChoice(event)) {
+    const payload = {};
+    return { ...event, payload, payloadHash: computePayloadHash(payload) };
+  }
   // An authored drop list can name undiscovered objects. Only replay needs the rule and frame.
   if (event.type === "visitor.care" && isRecord(event.payload) && "setback" in event.payload) {
     const { setback: _rule, wakeFrameId: _frame, ...payload } = event.payload;

@@ -70,6 +70,7 @@ import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
 import { bracesAfter } from "./fastenings.js";
+import { footprintsAfter } from "./footprints.js";
 import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import { validateOrdersAt } from "./orders.js";
@@ -1031,7 +1032,10 @@ export function reducePlaceEvent(
   elsewhere: Elsewhere,
 ): WorldState {
   validateWorldState(state);
-  const advanced = liftsAfter({ ...state, ...advancedBy(state, event) }, event);
+  const advanced = footprintsAfter(
+    liftsAfter({ ...state, ...advancedBy(state, event) }, event),
+    event,
+  );
   if (event.playerVitals !== undefined) {
     const next = reducePhysicalEvent(state, event, advanced, elsewhere);
     return nextWorldState(next, {

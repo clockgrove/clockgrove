@@ -30,6 +30,11 @@ const PLAIN: Readonly<Record<string, Readonly<Record<string, string>>>> = {
     "two-person": "It would take two people to carry.",
     fixed: "It is fixed in place.",
   },
+  height: {
+    short: "They are short.",
+    ordinary: "They are of ordinary height.",
+    tall: "They are tall.",
+  },
   reach: {
     short: "Their reach is short.",
     ordinary: "Their reach is ordinary.",

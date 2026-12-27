@@ -8,6 +8,13 @@ a carried thing against a way. Picking it up, putting it inside something,
 lifting it together, moving it away or removing it clears the brace. Returning
 the thing to the room leaves the passage clear until someone braces it again.
 
+For example, add `"word": "Silver morning"` to a lock. A visitor or resident
+saying that whole phrase in the thing's current room or at either paired face
+opens it. Case and runs of whitespace are ignored. Punctuation counts. Every
+matching fastening opens, leaving bars and braces in place. A whisper counts
+only with `"allowWhisper": true`. The audience stays the same. Clues never quote
+the declaration, and replay uses the recorded fastening ids.
+
 The world's `fastenings` records changed conditions by fastening id and braces by
 object and passage. Both faces share a condition. A force attempt checks
 [ownership](../../domain/docs/ownership.md#consent) before trying. Both `held` and
@@ -27,3 +34,19 @@ or two-person size against a loose container or unopened target of `open`.
 The bar blocks access even after a lock opens. Moving either thing releases
 the bar without changing the lock. A carried bar goes through the ordinary
 drop, so a thing that breaks on landing cannot hold the lid.
+
+## Marks in living worlds
+
+A broken fastening shows marks of force in sight, on either face of a door
+or on the thing itself, including close examination. A failed attempt leaves none.
+
+A visitor walking over soft footing leaves a trail at each soft end of the
+passage. It points toward the exit or in from the return way. Short, ordinary
+and tall bodies leave small, medium and large prints. Unspecified height counts
+as ordinary. For a shared lift the leader sets the trail. Prints name nobody. A local look requires sight and light.
+
+The last trail per space lasts one simulation day. A new walk replaces it.
+Rain washes exposed ground. Covered ground stays dry and a rainy sky never
+takes a print. The movement record carries the tracks so replay needs no pack.
+
+[word-budget]: # (116)

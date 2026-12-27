@@ -706,7 +706,7 @@ function noteHandling(
   }
   if (event.type === VISITOR_USE) {
     const use = event.payload as VisitorUsePayload;
-    if (!use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
+    if (!("notice" in use) && !use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
   }
 }
 
@@ -1941,7 +1941,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (isTogether(kernelEvent)) {
-      // A guest's answer to its own act already tells it what came of it.
+      // A guest's receipt describes its own act, but strips the physical notices.
       if (
         request.after !== undefined &&
         !request.notebook &&
@@ -2092,7 +2092,7 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      if (!act || (own && !kernelEvent)) continue;
+      if (!act || (own && !kernelEvent && !act.notice)) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
       const { notice } = act;

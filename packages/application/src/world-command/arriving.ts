@@ -1,5 +1,6 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  type Holder,
   type PlaceCargo,
   type VisitorBody,
   type VisitorIdentity,
@@ -60,6 +61,14 @@ export function withPlayer(
     current = act;
   }
   for (const { body, as } of party) {
+    // Cargo still uses the identities from before the crossing.
+    const holds = (holder: Holder) =>
+      holder.kind === "persona" && holder.personaId === body.personaId;
+    const lift = cargo.lifts?.find(({ bearers }) => bearers.some(holds));
+    const crossingInventory = cargo.entities.flatMap(({ objectId, heldBy }) =>
+      heldBy && holds(heldBy) ? [objectId] : [],
+    );
+    if (lift) crossingInventory.push(lift.objectId);
     const visitor = back || departed ? body : as;
     const after = current.after!;
     const state = after.state;
@@ -83,6 +92,8 @@ export function withPlayer(
         VISITOR_TRANSITION,
         witnessedVisit(transition, state, {
           ...visitor,
+          crossingInventory,
+          sharedPassenger: !!lift && visitorKey(body) !== visitorKey(departure.cargo.visitor),
           policy: { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
           perception,
         }),
