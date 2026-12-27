@@ -37,6 +37,7 @@ import { isResidentHearing } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
+import { meetResidents } from "./encounters.js";
 import {
   GamesUnreadError,
   PlaceMessageRefusedError,
@@ -225,6 +226,19 @@ export async function runWorldCommand(
           perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
         }
       : undefined;
+  const encounters =
+    beliefs &&
+    perception?.deeds?.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch")
+      ? perception.actors.filter((id) => learningOn(beliefs, id))
+      : [];
+  const fetchHelp =
+    encounters.length && installed && perception?.deeds?.encounters?.includes("fetch");
+  const meetingSpaces = fetchHelp
+    ? (spaces ?? ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
+    : undefined;
+  const meetingFacts = fetchHelp
+    ? (facts ?? ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
+    : undefined;
   // A sealed round can settle someone else's pickup alongside the triggering act.
   const guards =
     (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
@@ -239,9 +253,11 @@ export async function runWorldCommand(
       ? { actors: learners, personaId }
       : undefined;
   const learning =
-    request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
+    request.clockCommand === undefined &&
+    (encounters.length > 0 || learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(encounters.length && { encounters }),
           ...(discretion && { discretion }),
           ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
@@ -273,7 +289,7 @@ export async function runWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
-        if (residents && locked.live) {
+        if ((residents || locked.encounters?.beliefs.length) && locked.live) {
           // Trials share the same immutable document, as with standing acts.
           const { live: _, ...snapshot } = locked;
           locked = snapshot;
@@ -462,6 +478,7 @@ export async function runWorldCommand(
           behavior,
           kernel,
           locked,
+          undefined,
           request.runAt,
           visit === undefined || seen || pursuers ? perceived : undefined,
           folded.cognition,
@@ -505,19 +522,36 @@ export async function runWorldCommand(
               perceived,
             )
           : kernelStep;
+        const standing = equipped
+          ? withStanding(
+              journalRequest,
+              locked,
+              step,
+              behavior,
+              equipped,
+              began,
+              perceived,
+              wallTime,
+            )
+          : step;
         const result = settled(
-          equipped
-            ? withStanding(
-                journalRequest,
-                locked,
-                step,
-                behavior,
-                equipped,
-                began,
-                perceived,
-                wallTime,
+          locked.encounters?.beliefs.length && perceived && !locked.physicalBranch
+            ? meetResidents(
+                {
+                  request: journalRequest,
+                  locked,
+                  behavior,
+                  installed: equipped && {
+                    ...equipped,
+                    ...(meetingSpaces && { spaceDefinitions: meetingSpaces }),
+                    ...(meetingFacts && { facts: meetingFacts }),
+                  },
+                  perception: perceived,
+                },
+                standing,
+                encounters,
               )
-            : step,
+            : standing,
         );
         // What followed in the world and its games is in the same public count.
         const counted = result.dispatches?.length
@@ -543,9 +577,9 @@ export async function runWorldCommand(
         // the entire command, including any private hearings after its visible events.
         let perceptions = append.perceptions;
         if (
-          installed?.standingSounds?.length &&
           perceptions &&
-          append.events.some(isResidentHearing)
+          ((locked.encounters && append.privateResponses?.length) ||
+            (installed?.standingSounds?.length && append.events.some(isResidentHearing)))
         ) {
           const { partitionId, streamId } = journalRequest.route!;
           const from = locked.coveredHeadSequence;

@@ -146,7 +146,7 @@ Scene poses remain authoritative.
 
 ## Run a local world
 
-Client tests launch a world process and connect only through its protocol. From a checkout pinned to the client's supported commit, run `node <checkout>/scripts/dev-world.mjs --port 0 [--pack <dir>] [--seed <text>]`; programs launch Node directly instead of `pnpm dev:world`. The world prints one JSON ready line on stdout once accepting connections; SIGTERM removes everything it created and exits 0. Identical packs and seeds reproduce worlds. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and ready-line field.
+Client tests launch a world process and connect only through its protocol. From a checkout pinned to the client's supported commit, run `node <checkout>/scripts/dev-world.mjs --ephemeral --port 0 [--pack <dir>] [--seed <text>]`; programs launch Node directly instead of `pnpm dev:world`. The world prints one JSON ready line on stdout once accepting connections; SIGTERM removes everything it created and exits 0. Identical packs and seeds reproduce worlds. The [development runbook](../../docs/runbooks/development.md#local-world) lists every option and ready-line field.
 
 ```ts
 import { spawn } from "node:child_process";

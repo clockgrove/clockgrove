@@ -249,7 +249,7 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 
 `pnpm dev:world` (`scripts/dev-world.mjs`) or [`clockgrove world dev --pack pack`](../../packages/world-toolchain/docs/distribution.md#local-play) runs one local world. Clients connect through [`@clockgrove/client`](../../packages/client/README.md). It requires [PostgreSQL and pgvector](#tools), without cloud credentials or model keys. It runs:
 
-- a disposable PostgreSQL cluster in a new temporary directory, created from the `db/schema` baseline;
+- a local PostgreSQL cluster, created from the `db/schema` baseline;
 - one pack's world at its seed: `--pack <directory>`, default `worlds/fixture/reference` (`clockgrove.fixture-hall`);
 - the production Worker in workerd (Miniflare) on `127.0.0.1:<port>`, with the pack's `runtime.json` as its model and approver bindings. The composition is `apps/runtime/local/world.ts`. Its entry, `apps/runtime/local/world-entry.ts`, adds the remote MCP installation operator, governed research over it, and the `local-external-effects` queue that runs actors' tool calls;
 - a deterministic MCP server for that operator, `apps/runtime/local/mcp-fixture.ts`.
@@ -257,11 +257,12 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 It serves the runtime's HTTP routes and the scene socket only. Set `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK` to use a [media desk](../protocols/media-desk.md#turning-it-on), in the shared world and in private games. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
-pnpm dev:world [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
+pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]
 ```
 
 | Option | Effect |
 | --- | --- |
+| `--ephemeral` | Start fresh and discard the session on exit. |
 | `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). Reproducible per pack and seed. Defaults to pack seeds. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
 | `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
@@ -298,9 +299,9 @@ Built-in test issuer bearer tokens last `--hours`: owner/player cover every spac
 - The server offers one tool, `lookup`, at `/anonymous` (no credential), `/static` (bearer `local-mcp-fixture-token`) and `/oauth`.
 - For OAuth, `oauth-begin` answers an `authorizationUrl` no browser can open. Finish with `oauth-callback` carrying that URL's `state`, the fixture `issuer` as `iss`, and any `code`.
 
-**Stopping.** Ctrl-C, SIGTERM or SIGHUP removes the world, PostgreSQL and every temporary directory, and exits 0. Only a SIGKILL of the world's child process leaves its database directory behind.
+**Stopping.** Ctrl-C, SIGTERM or SIGHUP stops the server. Restart with the same options to continue from the ready line’s `saveDirectory`. See [local saves](../../packages/world-toolchain/docs/distribution.md#local-play).
 
-**Client tests.** Run `node <checkout>/scripts/dev-world.mjs --port 0` directly. `pnpm` adds a stdout header and may swallow SIGTERM. Set `--seed` for repeatability. Parse stdout’s first line with `JSON.parse`, connect with `@clockgrove/client`, then send SIGTERM and await exit 0. See `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`).
+**Client tests.** Run `node <checkout>/scripts/dev-world.mjs --ephemeral --port 0` directly. `pnpm` adds a stdout header and may swallow SIGTERM. Set `--seed` for repeatability. Parse stdout’s first line with `JSON.parse`, connect with `@clockgrove/client`, then send SIGTERM and await exit 0. See `apps/runtime/test/dev-world.journey.postgres.test.ts` (`test:db`).
 
 [word-budget]: # (722)
 

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { BlobStore, FileEntry, FileStore } from "@clockgrove/grovestore";
 import { openFiles } from "@clockgrove/grovestore";
+import { decodeJwt } from "jose";
 import type { DeskAnswer, DeskAnswers } from "./answers.js";
 import type {
   Appeal,
@@ -270,7 +271,70 @@ export function groveKeeper(stores: GroveStores): Keeper {
     }));
   }
 
+  // A cursor over names, not a materialized list. Count every storage entry, even an
+  // unrelated issuer or a finish marker. Restart at the beginning after a full rotation.
+  async function* names(signal: AbortSignal) {
+    for (const [files, prefix] of [
+      [keptFiles, "items/"],
+      [holdFiles, "held/"],
+      [keptFiles, "answers/"],
+    ] as const)
+      for await (const entry of files.find({ prefix }, { signal })) yield { entry, prefix };
+  }
+  let cursor: ReturnType<typeof names> | undefined;
+  let controller = new AbortController();
+  let reading = false;
   return {
+    async inventory(max) {
+      if (reading) return [];
+      reading = true;
+      const page = [];
+      // The cursor can sleep between calls. Only time spent reading counts against the store deadline.
+      const timer = setTimeout(() => controller.abort(), STORE_CALL_MS);
+      try {
+        cursor ??= names(controller.signal);
+        for (let i = 0; i < max; i++) {
+          const next = await cursor.next();
+          if (next.done) {
+            cursor = undefined;
+            break;
+          }
+          const { entry, prefix } = next.value;
+          const item = entry.name?.slice(prefix.length);
+          if (!item || !ID.test(item)) continue;
+          if (prefix === "answers/") {
+            // A words-only item's sole copy can be the desk's own stored receipt.
+            try {
+              const answer = JSON.parse(
+                new TextDecoder().decode(
+                  await readAll(await keptFiles.read(entry, { signal: controller.signal })),
+                ),
+              ) as DeskAnswer;
+              if (answer.status !== "passed") continue;
+              const { aud, sub, item: claimed } = decodeJwt(answer.receipt);
+              if (claimed === item && typeof aud === "string" && sub)
+                page.push({ item, world: aud, sender: sub });
+            } catch {
+              /* A concurrent erase can remove one answer. Revisit next rotation. */
+            }
+          } else {
+            const { world, sender } = entry.metadata ?? {};
+            if (world && sender) page.push({ item, world, sender });
+          }
+        }
+        return page;
+      } catch (error) {
+        cursor = undefined;
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (controller.signal.aborted) {
+          controller = new AbortController();
+          cursor = undefined;
+        }
+        reading = false;
+      }
+    },
     async keep(id, kind, bytes, origin) {
       checkId(id);
       const contentType = CONTENT_TYPE[kind];

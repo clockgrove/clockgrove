@@ -251,6 +251,8 @@ export interface HeldItem {
  * read or sent; only `finish` makes it a kept item.
  */
 export interface Keeper {
+  /** A rotating page of storage names, including files without a collected receipt. */
+  inventory?(limit: number): Promise<readonly (ItemOrigin & { item: string })[]>;
   /**
    * Writes under `id` into the holding place. `id` is a random id the desk chose before the write,
    * so whatever happens to the answer the desk can always erase by it. `origin` is kept with it.

@@ -62,3 +62,36 @@ to put out carried lights, including those dropped. Deduct `healthCost` from
 10000 on waking. A cost of 0 through 9999 leaves the player alive.
 
 [word-budget]: # (174)
+
+## Harm from others and the world
+
+For a living pack, declare the health lost per incident in the visitor policy.
+The SDK validates these steps. The declaration alone neither supplies agreement
+nor changes a body.
+
+```json
+{
+  "livingOnly": true,
+  "game": { "harm": true },
+  "playerNeeds": {
+    "harmSteps": {
+      "blow": 500,
+      "fall": 1000,
+      "collapse": 3000,
+      "deepWater": 2000,
+      "battles": [{ "gameId": "siege", "loss": 1500 }],
+      "residents": true
+    }
+  }
+}
+```
+
+Both flags are required. Choose at least one cause. A blow can come from
+a player or resident. Use `fall` for a falling thing and `collapse` for a
+structure giving way. Each battle names a distinct game in `games` and
+applies only to its losers. Omit a cause or game to leave it harmless.
+Include `residents: true` to apply the same steps to residents.
+
+Each cost is a whole number from 1 to 10000 (full health). Repeated hits
+can bring health to zero. Death still requires personal confirmation
+and uses the [recovery rule](#danger-and-recovery-declarations).

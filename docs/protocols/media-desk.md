@@ -181,3 +181,9 @@ The scheduled Worker selects one world by `MEDIA_SEARCH` (JSON with `url`, `tena
 The committed bring supplies the id. GroveIndex reports removal progress for the collection. It keeps no per-id deletion receipts in the comparison API. Require two sweeps with a published id neither held nor queued, an initialized writer, removal status and no damage or change of restore id before queuing withdrawal. Re-send lost documents on a changed restore or damaged store. Preserve the collection through rebuilds. An unanswered comparison changes nothing. Local deletions go first. Work survives until the server no longer holds the id and reports removal complete. Guest visibility always comes from the world.
 
 [`shared_media_search`](../runbooks/media-search.md) takes a guest token and words. The world checks sight on entry and after every page, including earlier hits. It sends visible ids through 256, then room membership. The author can widen the default room to every enterable room with `bringing.search` set to `world`. Candidates carry objectId, spaceId, kind and, for matched speech, time in milliseconds. No count, transcript or service error reaches the guest.
+
+## Expired worlds
+
+The expiry cron also compares one storage page with the digests of all worlds in its database.
+Only an absent world under the runtime's own issuer queues a deletion. The comparison covers held
+and kept files and receipts, including words-only answers. It skips legacy game senders.

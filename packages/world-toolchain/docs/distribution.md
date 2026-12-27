@@ -143,6 +143,19 @@ same Wrangler peer as conformance and PostgreSQL 18 with pgvector 1.0.x or 0.8.6
 for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
+Stop with Ctrl-C. Run the same command again to continue your private worlds.
+Keep each guest's play token private and reuse it with the new origin. For signed-in play
+use the new credentials on the ready line. Scenarios run once when the world is created.
+After an interruption PostgreSQL recovers committed acts. Check your place before acting again.
+
+The ready line's `saveDirectory` holds the database, keys and Worker storage under
+`$XDG_STATE_HOME/clockgrove/worlds` (default `~/.local/state/clockgrove/worlds`).
+The pack's real path, seed, scenario and player movement grant select a save.
+Run one server per save. Keep the folder private. Stop the server before moving
+the whole folder aside to start over. A different built pack hash refuses to open
+the save. Restore the original pack or use `--ephemeral` to try edits in a fresh
+world that is discarded on exit. Playtests use this flag automatically.
+
 `clockgrove world dev --example reference` selects the bundled copy of `worlds/fixture/reference`
 at `examples/reference` in the installed package. It accepts the same local play options,
 including `--scenario showcase`. `clockgrove world dev --example fixture` selects the bundled
@@ -155,7 +168,7 @@ The owner can add `--grant-player-move-object` at startup to let the local playe
 settle objects in every space for this run. The grant is off by default.
 See [object settlement](../../../docs/protocols/runtime-world-commands.md#authority-and-readiness).
 
-The disposable CLI owner has the full `owner` role in the local world. This lets you set
+The CLI owner has the full `owner` role in the local world. This lets you set
 the preview budget, moderate conversations and register usage webhooks. Running a local
 world grants no roles in hosted worlds.
 
