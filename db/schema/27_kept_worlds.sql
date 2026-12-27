@@ -124,10 +124,14 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || person, 2164));
   SELECT c.request_hash INTO stored FROM clockgrove_birth.provisioning_cases c
    WHERE (c.tenant_id, c.case_id) = (t, case_);
-  IF FOUND THEN RETURN CASE WHEN stored = request THEN 'started' ELSE 'conflict' END; END IF;
+  IF FOUND THEN
+    IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id,k.world_id) = (t,w) AND k.surrendered)
+      THEN RETURN 'conflict'; END IF;
+    RETURN CASE WHEN stored = request THEN 'started' ELSE 'conflict' END;
+  END IF;
   SELECT r.worlds_per_person INTO allowed FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = t;
   IF NOT FOUND THEN RETURN 'no-rule'; END IF;
-  IF (SELECT count(*) FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id, k.person_id) = (t, person)) >= allowed THEN
+  IF (SELECT count(*) FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id, k.person_id) = (t, person) AND NOT k.surrendered) >= allowed THEN
     RETURN 'limit';
   END IF;
   INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES (t, w, 'ready');
@@ -385,11 +389,11 @@ DECLARE
   gone integer := 0;
 BEGIN
   FOR due IN
-    SELECT k.tenant_id AS t, k.world_id AS w, k.played_at, idle.since
+    SELECT k.tenant_id AS t, k.world_id AS w, k.surrendered, k.played_at, idle.since
       FROM clockgrove_birth.kept_worlds k JOIN clockgrove_birth.world_start_rules r USING (tenant_id)
      CROSS JOIN LATERAL (SELECT statement_timestamp()
        - make_interval(days => CASE WHEN k.guest THEN r.guest_idle_days ELSE r.person_idle_days END) AS since) idle
-     WHERE NOT k.waiting AND k.played_at <= idle.since
+     WHERE (k.surrendered OR (NOT k.waiting AND k.played_at <= idle.since))
        AND NOT EXISTS (SELECT FROM clockgrove.moderation_cases m WHERE (m.tenant_id, m.world_id) = (k.tenant_id, k.world_id))
        AND NOT EXISTS (SELECT FROM clockgrove.principal_sanction_journal s WHERE (s.tenant_id, s.world_id) = (k.tenant_id, k.world_id))
      ORDER BY k.played_at LIMIT greatest(p_limit, 0) FOR UPDATE OF k SKIP LOCKED
@@ -398,32 +402,34 @@ BEGIN
     -- by anyone but the world itself, its birth aside.
     PERFORM 1 FROM clockgrove.timeline_partitions p WHERE (p.tenant_id, p.world_id) = (due.t, due.w)
       ORDER BY p.timeline_id, p.partition_id FOR UPDATE;
-    SELECT max(d.decided_at) INTO played FROM clockgrove.authority_decisions d
-     WHERE d.tenant_id = due.t AND d.world_id = due.w AND d.outcome = 'allow'
-       AND d.inputs ->> 'principalId' IS DISTINCT FROM 'system:world:' || due.w
-       AND NOT EXISTS (SELECT FROM clockgrove.journal_events e WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id)
-         AND e.event_type = 'WorldGenesisCreated');
-    IF played > due.played_at THEN
-      UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
-    END IF;
-    CONTINUE WHEN played > due.since;
-    -- An ordered turn or a sealed round waits for its players, however long that is.
-    -- Recheck the committed game after taking the partition locks. Renew only due
-    -- candidates so long waits cannot occupy every slot of the next sweep.
-    IF EXISTS (
-      SELECT FROM clockgrove.partition_states s
-        JOIN clockgrove.timelines t USING (tenant_id, world_id, timeline_id)
-       WHERE (s.tenant_id, s.world_id) = (due.t, due.w) AND t.state = 'active' AND t.kind <> 'branch'
-         AND jsonb_path_exists(s.document,
-          'strict $[1][*] ? (@[0] == "header")[1][1][*]
-            ? (@[0] == "state")[1][1][*]
-            ? (@[0] == "games")[1][1][*]
-            ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
-            ? (@[0] == "holder" || @[0] == "waits")')
-    ) THEN
-      UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
-        WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
-      CONTINUE;
+    IF NOT due.surrendered THEN
+      SELECT max(d.decided_at) INTO played FROM clockgrove.authority_decisions d
+       WHERE d.tenant_id = due.t AND d.world_id = due.w AND d.outcome = 'allow'
+         AND d.inputs ->> 'principalId' IS DISTINCT FROM 'system:world:' || due.w
+         AND NOT EXISTS (SELECT FROM clockgrove.journal_events e WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id)
+           AND e.event_type = 'WorldGenesisCreated');
+      IF played > due.played_at THEN
+        UPDATE clockgrove_birth.kept_worlds k SET played_at = played WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
+      END IF;
+      CONTINUE WHEN played > due.since;
+      -- An ordered turn or a sealed round waits for its players, however long that is.
+      -- Recheck the committed game after taking the partition locks. Renew only due
+      -- candidates so long waits cannot occupy every slot of the next sweep.
+      IF EXISTS (
+        SELECT FROM clockgrove.partition_states s
+          JOIN clockgrove.timelines t USING (tenant_id, world_id, timeline_id)
+         WHERE (s.tenant_id, s.world_id) = (due.t, due.w) AND t.state = 'active' AND t.kind <> 'branch'
+           AND jsonb_path_exists(s.document,
+            'strict $[1][*] ? (@[0] == "header")[1][1][*]
+              ? (@[0] == "state")[1][1][*]
+              ? (@[0] == "games")[1][1][*]
+              ? (@[0] == "open")[1][1][*][1][*] ? (@[0] == "turn")[1][1][*]
+              ? (@[0] == "holder" || @[0] == "waits")')
+      ) THEN
+        UPDATE clockgrove_birth.kept_worlds k SET played_at = statement_timestamp()
+          WHERE (k.tenant_id, k.world_id) = (due.t, due.w);
+        CONTINUE;
+      END IF;
     END IF;
     INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key)
       SELECT DISTINCT a.tenant_id, a.storage_key FROM clockgrove.artifact_references a

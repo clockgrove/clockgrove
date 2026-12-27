@@ -146,16 +146,17 @@ export function guestScenePosition(
     readonly personaId: string;
     readonly worldMembershipId: string;
   },
-): Promise<{ readonly consumed: bigint | null; readonly watchedFrom: bigint | null }> {
+): Promise<{
+  readonly consumed: bigint | null;
+  readonly watchedFrom: bigint | null;
+  readonly opening: string | null;
+}> {
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
-      `SELECT (SELECT guest_watched_from::text FROM clockgrove.member_feed_cursors
-         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
-           AND principal_id=clockgrove.runtime_principal_id() AND guest_partition_id=$3) AS watched,
+      `SELECT c.guest_opening AS opening,
+       CASE WHEN c.guest_partition_id=$3 THEN c.guest_watched_from::text END AS watched,
        coalesce(
-        (SELECT guest_partition_sequence FROM clockgrove.member_feed_cursors
-         WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
-           AND principal_id=clockgrove.runtime_principal_id() AND guest_partition_id=$3),
+        CASE WHEN c.guest_partition_id=$3 THEN c.guest_partition_sequence END,
         (SELECT partition_sequence FROM clockgrove.events
          WHERE tenant_id=clockgrove.runtime_tenant_id() AND world_id=$1 AND timeline_id=$2
            AND partition_id=$3 AND space_id=$4 AND principal_id=clockgrove.runtime_principal_id()
@@ -163,7 +164,11 @@ export function guestScenePosition(
            AND event_type='VisitorTransition'
            AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives')
          ORDER BY partition_sequence LIMIT 1)
-      )::text AS sequence`,
+      )::text AS sequence
+       FROM (VALUES (clockgrove.runtime_principal_id())) AS caller(id)
+       LEFT JOIN clockgrove.member_feed_cursors c
+         ON c.tenant_id=clockgrove.runtime_tenant_id() AND c.world_id=$1 AND c.timeline_id=$2
+           AND c.principal_id=caller.id`,
       [
         scope.worldId,
         scope.timelineId,
@@ -173,9 +178,40 @@ export function guestScenePosition(
         scope.worldMembershipId,
       ],
     );
-    const row = rows[0] as { sequence: string | null; watched: string | null };
+    const row = rows[0] as {
+      sequence: string | null;
+      watched: string | null;
+      opening: string | null;
+    };
     const position = (text: string | null) => (text === null ? null : BigInt(text));
-    return { consumed: position(row.sequence), watchedFrom: position(row.watched) };
+    return {
+      consumed: position(row.sequence),
+      watchedFrom: position(row.watched),
+      opening: row.opening,
+    };
+  });
+}
+
+/** Exactly one concurrent entry gets to present the author's words. Never move the scene cursor. */
+export function claimGuestOpening(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: GuestSceneScope,
+  opening: string,
+): Promise<boolean> {
+  return withClientTransaction(client, { authorization }, async () => {
+    const { rows } = await client.query(
+      `INSERT INTO clockgrove.member_feed_cursors
+         (tenant_id,world_id,timeline_id,principal_id,journal_position,simulation_time,guest_opening)
+       VALUES (clockgrove.runtime_tenant_id(),$1,$2,clockgrove.runtime_principal_id(),0,
+         clockgrove.feed_cursor_baseline(clockgrove.runtime_tenant_id(),$1,$2),$3)
+       ON CONFLICT (tenant_id,world_id,timeline_id,principal_id) DO UPDATE
+       SET guest_opening=excluded.guest_opening
+       WHERE member_feed_cursors.guest_opening IS NULL
+       RETURNING 1`,
+      [scope.worldId, scope.timelineId, opening],
+    );
+    return rows.length === 1;
   });
 }
 

@@ -1,6 +1,7 @@
 import { RELATIONSHIP_TYPES, type RelationshipType } from "./cognitive-events.js";
 import { DEED_KINDS, type DeedKind } from "./deeds.js";
 import {
+  array,
   ContractDecodeError,
   exactKeys,
   freeze,
@@ -34,12 +35,17 @@ export interface DeedResponses {
   readonly avoidAtFear: number;
 }
 
+const ENCOUNTERS = ["tell", "forgive", "fetch", "guard", "warn"] as const;
+export type DeedEncounter = (typeof ENCOUNTERS)[number];
+
 /** A decoded `clockgrove.deed-policy` (`packages/kernel/docs/deeds.md`). */
 export interface DeedPolicy {
   /** How sure a deed's witness is of it, by how it was perceived. */
   readonly confidence: Readonly<{ seen: number; heard: number }>;
   readonly regard: Readonly<Record<DeedKind, DeedRegard>>;
   readonly responses: DeedResponses;
+  /** Only listed choices are available. Omission leaves ordinary regard unchanged. */
+  readonly encounters?: readonly DeedEncounter[];
 }
 
 const WEEK_MS = 604_800_000;
@@ -87,7 +93,12 @@ function decodeRegard(value: unknown, path: string): DeedRegard {
  */
 export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
   const input = record(value, path);
-  exactKeys(input, ["type", "schemaVersion"], ["confidence", "regard", "responses"], path);
+  exactKeys(
+    input,
+    ["type", "schemaVersion"],
+    ["confidence", "regard", "responses", "encounters"],
+    path,
+  );
   literal(input.type, [DEED_POLICY_TYPE], `${path}.type`);
   literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
   const confidence = optional(
@@ -130,7 +141,19 @@ export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
     },
     path,
   );
+  const encounters = optional(
+    input,
+    "encounters",
+    (raw, at) => {
+      const choices = array(raw, at, (item, key) => literal(item, ENCOUNTERS, key));
+      if (new Set(choices).size !== choices.length)
+        throw new ContractDecodeError(at, "expected distinct encounter choices");
+      return choices;
+    },
+    path,
+  );
   return freeze({
+    ...(encounters === undefined ? {} : { encounters }),
     confidence: confidence ?? DEFAULT_DEED_POLICY.confidence,
     regard: regard ?? DEFAULT_DEED_POLICY.regard,
     responses: responses ?? DEFAULT_DEED_POLICY.responses,

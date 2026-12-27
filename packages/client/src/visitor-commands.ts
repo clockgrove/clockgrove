@@ -46,7 +46,7 @@ export interface VisitorReceipt {
   readonly answer?: VisitorAnswer;
   /** The thing fell as the visitor tried to brace the passage. */
   readonly fallen?: true;
-  readonly fastening?: "fastened" | "open" | "held" | "forced";
+  readonly fastening?: "barred" | "fastened" | "open" | "held" | "forced";
   /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
 }
@@ -312,7 +312,8 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
       steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
     }),
     ...(value.fallen === true && { fallen: true }),
-    ...((value.fastening === "fastened" ||
+    ...((value.fastening === "barred" ||
+      value.fastening === "fastened" ||
       value.fastening === "open" ||
       value.fastening === "held" ||
       value.fastening === "forced") && { fastening: value.fastening }),
@@ -415,6 +416,7 @@ export type VisitorAction =
     }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
+  | { kind: "bar"; objectId: string; targetId: string }
   | { kind: "brace"; objectId: string; exit: string }
   | { kind: "stand"; stepOut: true; peer?: string; follow?: string }
   | { kind: "join"; allowSkip?: boolean }
@@ -461,6 +463,7 @@ const REVISED: ReadonlySet<VisitorAction["kind"]> = new Set([
   "fasten",
   "unfasten",
   "force",
+  "bar",
   "brace",
   "move",
   "use",

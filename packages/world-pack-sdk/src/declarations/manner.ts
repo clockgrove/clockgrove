@@ -20,10 +20,24 @@ declare module "../visitor-policy.js" {
 }
 
 /** What a character does of what it is asked: `teach` is to teach the asker, `lift` to lift with them. */
-export const ASKED_ACTS = ["go", "take", "drop", "give", "use", "teach", "lift"] as const;
+export const ASKED_ACTS = [
+  "go",
+  "take",
+  "drop",
+  "give",
+  "use",
+  "teach",
+  "lift",
+  "leg-up",
+  "steady",
+  "hold",
+] as const;
+
+const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 
 /** A character's own rules for what visitors offer it and ask of it. */
 export interface VisitorManner {
+  readonly declines?: { readonly help: readonly (typeof HELPS)[number][]; readonly line: string };
   /** The only things it takes: entity ids, or mobility archetype ids; absent, anything. */
   readonly wants?: readonly string[];
   /** What it holds and won't part with when asked: entity or mobility archetype ids. */
@@ -33,7 +47,7 @@ export interface VisitorManner {
 }
 
 function manner(value: unknown, path: string): VisitorManner {
-  const raw = exact(value, [], ["wants", "keeps", "heeds"], path, "INVALID_POLICY");
+  const raw = exact(value, [], ["wants", "keeps", "heeds", "declines"], path, "INVALID_POLICY");
   const things = (key: "wants" | "keeps") => {
     const seen = new Set<string>();
     return Object.hasOwn(raw, key)
@@ -45,11 +59,22 @@ function manner(value: unknown, path: string): VisitorManner {
       : {};
   };
   return {
+    ...(Object.hasOwn(raw, "declines") && {
+      declines: readDecline(raw.declines, path + ".declines"),
+    }),
     ...things("wants"),
     ...things("keeps"),
     ...(Object.hasOwn(raw, "heeds") && {
       heeds: actionList(raw.heeds, `${path}.heeds`, ASKED_ACTS),
     }),
+  };
+}
+
+function readDecline(value: unknown, path: string) {
+  const raw = exact(value, ["help", "line"], [], path, "INVALID_POLICY");
+  return {
+    help: actionList(raw.help, path + ".help", HELPS),
+    line: spokenLine(raw.line, path + ".line"),
   };
 }
 

@@ -102,6 +102,7 @@ export function placePlayer(
       !exposed(item) ||
       item.heldBy ||
       isBorne(state, id) ||
+      state.fastenings?.bars?.some((b) => b.objectId === id || b.targetId === id) ||
       state.fastenings?.braces.some((brace) => brace.objectId === id)
     )
       return;

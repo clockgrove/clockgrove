@@ -23,6 +23,7 @@ import {
   personOf,
   samePerson,
 } from "./game-option.js";
+import { GAME_HINT_LEVELS } from "./game-options/hints.js";
 import type { GameEnding, GameResult } from "./game-options/lifecycle.js";
 import { validSeats } from "./game-options/sides.js";
 import { placement, type StartPlacement } from "./game-options/starts.js";
@@ -32,6 +33,7 @@ import { type StancesState, stanceClosures } from "./stances.js";
 import type { WorldState } from "./world.js";
 
 export type { GamePerson } from "./game-option.js";
+export { currentHint } from "./game-options/hints.js";
 export { onGameSide, sideHolding } from "./game-options/sides.js";
 export { type AssignedStart, assignedStartOf, type StartPlacement } from "./game-options/starts.js";
 
@@ -82,10 +84,13 @@ export interface GameDeclaration {
 const personKey = ({ principalId, worldMembershipId, personaId }: GamePerson): string =>
   JSON.stringify([personaId, worldMembershipId, principalId]);
 
-const keptKey = (one: KeptGamePoints) => JSON.stringify([one.game, personKey(one), one.points]);
+const keptKey = (one: KeptGamePoints) =>
+  JSON.stringify([one.game, personKey(one), !!one.hint, one.points]);
 
 export interface GameSeat extends GamePerson {}
 
+const hintPayment = z.enum(["floor", "negative"]);
+const maxPayments = MAX_GAME_POINTS * GAME_HINT_LEVELS.length;
 const credit = z.strictObject({
   at: z.string().regex(/^[0-9]+$/u),
   act: id,
@@ -95,7 +100,7 @@ const credit = z.strictObject({
 const change = credit.extend({ worth: z.number().int() });
 const changes = z
   .array(change)
-  .max(MAX_GAME_POINTS + 1)
+  .max(MAX_GAME_POINTS + maxPayments + 1)
   .optional();
 type Scored = { readonly changes?: readonly z.infer<typeof change>[] };
 export interface GamePlayer extends GameSeat, Scored {
@@ -103,6 +108,9 @@ export interface GamePlayer extends GameSeat, Scored {
   /** They agree to stop. */
   readonly agrees: boolean;
   readonly score: number;
+  /** Kept costs still due after undo also took earnings back. */
+  readonly hintDue?: number;
+  readonly paidHints?: readonly string[];
   /** The points they already have in this game. */
   readonly awarded: readonly string[];
 }
@@ -172,6 +180,7 @@ export interface GamesState {
 export interface KeptGamePoints extends GamePerson {
   readonly game: string;
   readonly points: string;
+  readonly hint?: z.infer<typeof hintPayment> | undefined;
   readonly credit?: z.infer<typeof credit> | undefined;
   readonly worth: number;
 }
@@ -213,6 +222,7 @@ export type GameFact =
       readonly ending?: true;
       readonly gameId: string;
       readonly points: string;
+      readonly hint?: z.infer<typeof hintPayment> | undefined;
       readonly credit?: z.infer<typeof credit> | undefined;
       readonly worth: number;
     })
@@ -271,6 +281,8 @@ const gamesSchema = z.strictObject({
             agrees: z.boolean(),
             score: points,
             awarded: ids(MAX_GAME_POINTS),
+            hintDue: count.optional(),
+            paidHints: ids(maxPayments).optional(),
             changes,
           }),
           MAX_GAME_PLAYERS,
@@ -297,6 +309,7 @@ const gamesSchema = z.strictObject({
       game: id,
       points: id,
       worth: points,
+      hint: hintPayment.optional(),
       credit: credit.optional(),
     }),
     // Each player's points of each game this world's packs ever declared.
@@ -343,6 +356,7 @@ const factSchema = z.discriminatedUnion("action", [
     ...person,
     points: id,
     worth: points,
+    hint: hintPayment.optional(),
     credit: credit.optional(),
   }),
   z.strictObject({
@@ -425,14 +439,31 @@ function takeKept(games: GamesState, game: string, players: readonly GamePlayer[
     rest: { ...rest, ...(left.length > 0 && { kept: left }) },
     players: players.map((player) => {
       const theirs = kept.filter((one) => due(one) && samePerson(player, one));
-      return {
-        ...player,
-        score: theirs.reduce((sum, { worth }) => sum + worth, player.score),
-        awarded: [...player.awarded, ...theirs.map(({ points }) => points)],
-        ...(theirs.length && {
-          changes: theirs.flatMap(({ credit, worth }) => (credit ? [{ ...credit, worth }] : [])),
-        }),
-      };
+      return theirs.reduce<GamePlayer>(
+        (current, one) => ({ ...current, ...award(current, one) }),
+        player,
+      );
+    }),
+  };
+}
+
+// Undo can restore a lower balance than the one the player bought the hint with.
+function award(
+  player: GamePlayer,
+  fact: Pick<KeptGamePoints, "points" | "hint" | "credit" | "worth"> & { readonly ending?: true },
+) {
+  // When undo removes the earnings too, keep the unpaid part against future gains.
+  const due = (player.hintDue ?? 0) + (fact.hint === "floor" ? -fact.worth : 0);
+  const balance = player.score + (fact.hint === "floor" ? 0 : fact.worth);
+  const paid = Math.min(due, Math.max(0, balance));
+  return {
+    score: balance - paid,
+    ...((player.hintDue || due > paid) && { hintDue: due - paid }),
+    ...(fact.hint
+      ? { paidHints: [...(player.paidHints ?? []), fact.points] }
+      : !fact.ending && { awarded: [...player.awarded, fact.points] }),
+    ...(fact.credit && {
+      changes: [...(player.changes ?? []), { ...fact.credit, worth: fact.worth }],
     }),
   };
 }
@@ -596,13 +627,7 @@ export function applyGameFact(
     case "game-agree":
       return became({ agrees: true });
     case "game-points":
-      return became({
-        score: playing.score + fact.worth,
-        ...(!fact.ending && { awarded: [...playing.awarded, fact.points] }),
-        ...(fact.credit && {
-          changes: [...(playing.changes ?? []), { ...fact.credit, worth: fact.worth }],
-        }),
-      });
+      return became(award(playing, fact));
 
     default: {
       if (!handler) return refuse("action", "unknown game fact");
@@ -639,7 +664,14 @@ const undoneSchema = z.strictObject({
   acts: count,
   players: z.array(id),
   kept: z.array(
-    z.strictObject({ ...person, game: id, points: id, worth: points, credit: credit.optional() }),
+    z.strictObject({
+      ...person,
+      game: id,
+      points: id,
+      worth: points,
+      hint: hintPayment.optional(),
+      credit: credit.optional(),
+    }),
   ),
   closures: stanceClosures.optional(),
   engine: z.strictObject({ modelCalls: count, sent: count }),
@@ -673,6 +705,7 @@ export function keptThroughUndo(
                 gameId: fact.gameId,
                 game,
                 points: fact.points,
+                ...(fact.hint && { hint: fact.hint }),
                 ...(fact.credit && { credit: fact.credit }),
                 worth: fact.worth,
               },
@@ -682,10 +715,11 @@ export function keptThroughUndo(
       const point = declared
         ?.find(({ id }) => id === one.game)
         ?.score?.points.find(({ id }) => id === one.points);
-      if (point?.undo !== "kept") continue;
+      if (!one.hint && point?.undo !== "kept") continue;
       const player = playingIn(restored, one);
       if (player) {
-        if (!player.awarded.includes(one.points)) kept.set(`${one.gameId}/${keptKey(one)}`, one);
+        if (!(one.hint ? player.paidHints : player.awarded)?.includes(one.points))
+          kept.set(`${one.gameId}/${keptKey(one)}`, one);
       } else if (!restored?.kept?.some((other) => keptKey(other) === keptKey(one)))
         kept.set(keptKey(one), one);
     }

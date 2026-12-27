@@ -240,7 +240,7 @@ export function placeBody(
       integratedAt: state.simulationTime,
       worn: [],
     });
-  return withPlacedBody(withoutLiftsOf(state, { person, others }), {
+  return withPlacedBody(withoutLiftsOf(state, { person, others, from: body?.spaceId ?? null }), {
     ...identityOf(visitor),
     ...(playerName && { playerName }),
     ...(needs && {
@@ -310,7 +310,7 @@ export function stepOutBody(
     .using(body.personaId)
     .filter((other) => other !== body);
   const person: Holder = { kind: "persona", personaId: body.personaId };
-  const released = withoutLiftsOf(state, { person, others });
+  const released = withoutLiftsOf(state, { person, others, from: body.spaceId });
   // Holdings belong to a persona. A second body in the same room can still hold them.
   const entities = released.entities.map((thing) => {
     if (
@@ -412,6 +412,14 @@ export function recordHolder(
   holder: Holder | null,
 ): WorldState {
   const facts = state.fastenings;
+  if (facts?.bars?.some((b) => b.objectId === objectId || b.targetId === objectId))
+    state = {
+      ...state,
+      fastenings: {
+        ...facts,
+        bars: facts.bars.filter((b) => b.objectId !== objectId && b.targetId !== objectId),
+      },
+    };
   if (facts?.braces.some((b) => b.objectId === objectId))
     state = {
       ...state,

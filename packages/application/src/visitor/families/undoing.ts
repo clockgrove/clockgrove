@@ -147,6 +147,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
             stays.some(
               (one) =>
                 one.gameId === point.gameId &&
+                !!one.hint === !!point.hint &&
                 one.points === point.points &&
                 samePerson(one, point),
             ))

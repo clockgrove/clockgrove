@@ -58,6 +58,14 @@ const CONTESTED: readonly {
 }[] = [
   { which: "kept", rows: ({ entities }) => entities.map((one) => [one.objectId, one]) },
   { rows: ({ fastenings }) => Object.entries(fastenings?.latches ?? {}) },
+  {
+    // A loose bar reserves both things without moving either entity.
+    rows: ({ fastenings }) =>
+      (fastenings?.bars ?? []).flatMap((bar) => [
+        [bar.objectId, bar] as const,
+        [bar.targetId, bar] as const,
+      ]),
+  },
   { rows: ({ plots = [] }) => plots.map((one) => [one.plotId, one]) },
   { rows: ({ commons }) => (commons?.owners ?? []).map((one) => [one.spaceId, one]) },
   { rows: ({ commons }) => (commons?.rooms ?? []).map((one) => [one.spaceId, one]) },

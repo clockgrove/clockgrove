@@ -2,6 +2,7 @@
 
 import {
   type BeliefRevisedPayload,
+  type BelievedDeed,
   type DeedPolicy,
   type DeedRegard,
   isDeedKind,
@@ -70,6 +71,60 @@ function weightOf(weight: number, sure: number, held: number, fades: DeedRegard[
   );
 }
 
+/** An absent revision cannot establish the order of two deeds in the same instant. */
+function follows(later: BelievedDeed, earlier: BelievedDeed): boolean {
+  if (later.at !== earlier.at) return later.at > earlier.at;
+  return (
+    later.atRevision !== undefined &&
+    earlier.atRevision !== undefined &&
+    later.atRevision > earlier.atRevision
+  );
+}
+
+/** Only the holder's own current evidence can support an encounter. */
+export function holdsDeed(belief: BeliefRevisedPayload, holderId: string): boolean {
+  return (
+    belief.provenance.ownerActorId === holderId &&
+    belief.proposition.object === holderId &&
+    belief.deed !== undefined &&
+    belief.confidence > 0 &&
+    belief.status !== "contradicted" &&
+    belief.status !== "superseded" &&
+    belief.evidenceStatus !== "contradicted"
+  );
+}
+
+function afterForgiveness(input: RegardInput): BeliefRevisedPayload[] {
+  const held = Array.from(input.beliefs).filter(
+    (b) =>
+      holdsDeed(b, input.holderId) &&
+      b.deed?.doer?.personId === input.personId &&
+      b.deed.doer.confidence > 0,
+  );
+  let latest: BelievedDeed | undefined;
+  for (const {
+    deed,
+    proposition: { relation },
+  } of held) {
+    if (!deed || deed.allowed || !isDeedKind(relation)) continue;
+    const rule = input.deeds.regard[relation];
+    if (rule.trust <= 0 || rule.fear > 0) continue;
+    if (
+      !latest ||
+      follows(deed, latest) ||
+      (deed.at === latest.at && latest.atRevision === undefined)
+    )
+      latest = deed;
+  }
+  if (!latest) return held;
+  const kindness = latest;
+  return held.filter(({ deed, proposition: { relation } }) => {
+    if (!deed || !isDeedKind(relation)) return false;
+    const rule = input.deeds.regard[relation];
+    return (rule.trust >= 0 && rule.fear <= 0) || !follows(kindness, deed);
+  });
+}
+
 /**
  * What `holderId` makes of `personId` at a time: its relationship then, moved by each deed it
  * believes that person did. Nothing here is stored. A deed weighs what the world's policy gives its
@@ -88,7 +143,8 @@ export function regardFor(input: RegardInput): Regard {
   for (const edge of input.relationships)
     if (edge.fromActorId === holderId && edge.toActorId === personId)
       regard[edge.type] = relationshipMagnitude(edge, at, policy);
-  for (const belief of input.beliefs) {
+  const beliefs = deeds.encounters?.includes("forgive") ? afterForgiveness(input) : input.beliefs;
+  for (const belief of beliefs) {
     const { proposition, deed, confidence } = belief;
     const doer = deed?.doer;
     if (

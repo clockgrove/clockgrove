@@ -5,7 +5,7 @@ import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelo
 import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
-import { choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
+import { actionScope, choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
 import { playClocks } from "./play-clocks.js";
 import { playOutcomes } from "./play-outcomes.js";
 import { playPositions } from "./play-positions.js";
@@ -147,9 +147,15 @@ async function check(
   }
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
-  const play = (position: Position, step: Step) => {
+  const play = async (position: Position, step: Step) => {
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
-    const { type, payload } = command(step, gameId);
+    const cmd = command(
+      step,
+      gameId,
+      step.kind === "offer" ? ((await world.menu(position, step.player, role)) ?? []) : [],
+    );
+    if (!cmd) return { refusal: "Act not offered here." } as const;
+    const { type, payload } = cmd;
     return act(position, step.player, type, payload);
   };
   const won = (p: Position) =>
@@ -183,6 +189,7 @@ async function check(
       .map((e) => String(e.objectId)),
   );
   const objects = policy.entities.filter((item) => movable.has(item.id)).map((item) => item.id);
+  const scope = actionScope(policy, game, players, objects);
   const outcomes = playOutcomes();
   const acts = new Set(["move", "pickup", "drop"]);
   const positions = playPositions(clocks);
@@ -217,10 +224,23 @@ async function check(
   search: for (const [from, position] of pending) {
     pending.delete(from);
     let advanced = false;
-    for (const group of choices(position, policy, game, players, objects)) {
+    for await (const group of choices(
+      position,
+      policy,
+      game,
+      players,
+      objects,
+      scope,
+      limit,
+      (player) => world.menu(position, player, role),
+    )) {
+      if (typeof group === "string") {
+        stopped = group;
+        break search;
+      }
       const successors: number[] = [];
       for (const step of group) {
-        acts.add("result" in step ? "try" : step.kind);
+        acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
         attempts++;
         const next = await play(position, step);
         if (next.stopped) {

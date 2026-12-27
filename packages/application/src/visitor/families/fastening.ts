@@ -2,6 +2,8 @@ import type { SpaceId } from "@clockgrove/contracts";
 import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
   afterFastening,
+  barRoles,
+  consentDenial,
   decideFastening,
   type FasteningAct,
   type FasteningChange,
@@ -53,12 +55,19 @@ function replay(state: WorldState, payload: unknown) {
 
 export const fasteningFamily: VisitorFamily<"fastening"> = {
   id: "fastening",
-  commands: ["visitor.fasten", "visitor.unfasten", "visitor.force", "visitor.brace"],
+  commands: ["visitor.bar", "visitor.fasten", "visitor.unfasten", "visitor.force", "visitor.brace"],
   events: [VISITOR_FASTENING],
   perceived: true,
   decode({ type, payload }) {
-    const { target, objectId, exit, toolId } = payload;
+    const { target, objectId, exit, toolId, targetId } = payload;
     const kind = type.slice("visitor.".length);
+    if (
+      kind === "bar" &&
+      typeof objectId === "string" &&
+      typeof targetId === "string" &&
+      holdsOnly(payload, "objectId", "targetId")
+    )
+      return joined({ fastening: { kind, objectId, targetId } });
     if (
       kind === "brace" &&
       typeof objectId === "string" &&
@@ -77,7 +86,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     return;
   },
   reads({ type, payload }, { anchor, policy, world }) {
-    if (type === "visitor.brace" && world.structure) return undefined;
+    if ((type === "visitor.brace" || type === "visitor.bar") && world.structure) return undefined;
     const spaces =
       anchor && type === "visitor.force"
         ? ([
@@ -103,6 +112,21 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         )
       : [];
     const sensing = fasteningSense(map, !visitorDark(policy, spaceId, state, act.senses));
+    if (sensing) {
+      const roles = things
+        .filter((thing) => thing.loose && !consentDenial(map, state, act, [thing.objectId]))
+        .map((thing) => ({ thing, roles: barRoles(map, state, thing.entity, thing.held) }));
+      const targets = roles.filter((r) => r.roles?.target);
+      for (const { thing: board, roles: role } of roles) {
+        if (!role?.board) continue;
+        for (const { thing: target } of targets)
+          if (target.objectId !== board.objectId)
+            add(
+              { kind: "bar", objectId: board.id, targetId: target.id },
+              `bar ${target.name} with ${board.name}`,
+            );
+      }
+    }
     const list = (
       target: string,
       name: string,
@@ -156,17 +180,26 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     if (!decision.ok) return refused(decision);
     const person = personaHolder(personaId);
     const force = fastening.kind === "force";
-    const work = force || fastening.kind === "brace";
+    const work = force || fastening.kind === "brace" || fastening.kind === "bar";
     const tired = work && tooTired(act, person);
     if (tired) return tired;
     const acting = work ? worked(act, person) : act;
+    if (decision.dropBar)
+      return moveThing(
+        acting,
+        held,
+        { kind: "drop", objectId: decision.dropBar.objectId },
+        { barTarget: decision.dropBar.targetId },
+      );
     if (decision.brace)
       return moveThing(
         acting,
         held,
         { kind: "drop", objectId: decision.brace.objectId },
-        decision.brace.exit,
-        decision.brace.support,
+        {
+          bracedAt: decision.brace.exit,
+          ...(decision.brace.support && { support: decision.brace.support }),
+        },
       );
     const payload: Recorded = {
       ...decision.change,

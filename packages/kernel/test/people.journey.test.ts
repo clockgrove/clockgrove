@@ -6,9 +6,11 @@
 
 import type { ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  applyWayFact,
   characterHolder,
   createWorldState,
   type Holder,
+  handsOnWays,
   openLifts,
   type PersonEventData,
   personaHolder,
@@ -212,6 +214,20 @@ async function workshop(more: object = {}) {
       state = outcome.result.state;
       return outcome.result.events.map((event) => event.type);
     },
+    steady() {
+      state = applyWayFact(state, {
+        action: "way-answer",
+        support: {
+          spaceId: zone,
+          exit: "north",
+          by: "bo" as WorldPersonaId,
+          helper: ada,
+          help: "steady",
+          agreed: true,
+        },
+      });
+    },
+    reserved: () => handsOnWays(state, ada),
     lift: () => openLifts(state)[0],
     later(ms: number) {
       const simulationTime = (state.simulationTime + BigInt(ms)) as SimTimeMs;
@@ -285,6 +301,16 @@ it("lifts a loom with two and a ridge beam with four, whoever asks", async () =>
 
 const annex = "annex" as SpaceId;
 const north = { kind: "moved", fromSpaceId: zone, exit: "north", spaceId: annex };
+
+it("keeps a steady hand until the last body of the helper leaves", async () => {
+  const world = await workshop();
+  world.visits("twin", "ada", { kind: "joined", spaceId: zone });
+  world.steady();
+  world.visits("ada", "ada", north);
+  expect(world.reserved()).toBe(1);
+  world.visits("twin", "ada", north);
+  expect(world.reserved()).toBe(0);
+});
 
 it("judges a visitor who shares a persona by the room they act in, and by what the persona knows", async () => {
   const { visits, teach, works, ties, ask, accept, lift } = await workshop();

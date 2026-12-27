@@ -51,6 +51,12 @@ days a guest's world (default 14) and anyone else's (default 365) expires. With 
 start one. `WorldStartRefusedError` says which it was: `WORLD_LIMIT_REACHED` or
 `WORLD_START_RULE_UNSET`.
 
+At the limit the refusal lists the caller's kept world IDs and suggests giving one up.
+[Giving up or restarting](private-worlds.md#starting-again-or-giving-up) archives the old
+world and frees its place. Restart commits this change and the replacement birth together.
+The sweep takes surrendered worlds regardless of recent play or waits. Moderation and
+sanction holds still apply.
+
 ## Expiry
 
 The Worker's five-minute cron calls `clockgrove.expire_idle_worlds`, 20 worlds a pass. A world is idle

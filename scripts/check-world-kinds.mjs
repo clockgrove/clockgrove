@@ -248,6 +248,9 @@ export const WORLD_KINDS = [
       "db/schema/27_kept_worlds.sql:kept_worlds_idle_idx",
       "db/schema/27_kept_worlds.sql:kept_worlds_person_idx",
       "db/schema/27_kept_worlds.sql:mark_world_played",
+      "db/schema/34_world_lifecycle.sql:change_kept_world",
+      "db/schema/34_world_lifecycle.sql:kept_worlds",
+      "db/schema/34_world_lifecycle.sql:my_kept_worlds",
     ],
   ],
 ];

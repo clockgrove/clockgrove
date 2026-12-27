@@ -21,3 +21,9 @@ Trying a held way reveals its fastening by sight in light or by touch. A keyhole
 can suggest a key the visitor directly carries without naming it. The push clue
 compares unaided strength with the lock and far braces together. Without either
 sense the way only feels blocked, and no fastening operation is suggested.
+
+`visitor.bar {objectId, targetId}` lays a loose or carried rigid thing of armful
+or two-person size against a loose container or unopened target of `open`.
+The bar blocks access even after a lock opens. Moving either thing releases
+the bar without changing the lock. A carried bar goes through the ordinary
+drop, so a thing that breaks on landing cannot hold the lid.

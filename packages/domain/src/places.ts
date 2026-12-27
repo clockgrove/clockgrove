@@ -323,6 +323,7 @@ export function splitIntoPlaces(
         placeNamedBy("state.structuralRelationships", relation),
       ),
       ...held("lifts", byThing),
+      ...held("waySupport", ({ spaceId }: { spaceId: string }) => inSpace(spaceId)),
       ...held("structure", ({ id }: { id: string }) => thing(id)),
       ...held("assetBindings", ({ subjectId }: { subjectId: string }) => thing(subjectId)),
       ...(wellbeing && { wellbeing: { ...wellbeing, entries: here(wellbeing.entries, byThing) } }),
@@ -374,7 +375,13 @@ export function splitIntoPlaces(
         },
       }),
     };
-    for (const key of ["spatialRegions", "anchorGraphs", "lifts", "structure"] as const)
+    for (const key of [
+      "spatialRegions",
+      "anchorGraphs",
+      "lifts",
+      "structure",
+      "waySupport",
+    ] as const)
       if (own[key]?.length === 0) delete (own as Partial<Record<typeof key, unknown>>)[key];
     return { declaration, state: own };
   });
@@ -823,6 +830,7 @@ function withCargo(
     }),
     ...(cargo.latches && {
       fastenings: {
+        ...state.fastenings,
         braces: state.fastenings?.braces ?? [],
         latches: { ...state.fastenings?.latches, ...cargo.latches },
       },
