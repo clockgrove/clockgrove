@@ -7,14 +7,23 @@ export const words: FamilyWords = {
   world: "paced",
   order: 20,
   says: {
-    async before({ call }) {
+    async before({ call }, caller) {
       const { token } = (await call("shared_join")).value;
-      const pickup = await call("shared_carry", { token, act: "pickup", thingId: objectId });
-      expect(pickup.value.outcome.status).toBe("committed");
+      // Both pickups share one interval, so the caller's next act starts at its end.
+      for (const [player, thingId] of [
+        [token, objectId],
+        [caller, "beacon.hammer"],
+      ]) {
+        const pickup = await call("shared_carry", { token: player, act: "pickup", thingId });
+        expect(pickup.value.outcome.status).toBe("committed");
+      }
     },
     words: "Call the red axe back to where it started.",
     picks: act("recall", { objectId }),
-    records: [{ type: "visitor.commons", payload: { fact: { kind: "recalled", objectId } } }],
+    records: [
+      { type: "visitor.commons", payload: { fact: { kind: "recalled", objectId } } },
+      { type: "ClockPolicyChanged", payload: {} },
+    ],
     passesTime: 10_000,
   },
 };
