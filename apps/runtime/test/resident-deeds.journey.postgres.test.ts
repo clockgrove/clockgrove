@@ -137,7 +137,7 @@ it.each(["tell", "warn", "quiet", "unknown"])(
       } else {
         expect(types).toContain("social.told");
         expect(await account()).toBe("told|beacon.master|reader-persona");
-        const again = await submit("again", take);
+        const again = await submit("again", take, BigInt((result.value as {revision:string}).revision));
         expect(again.value).toMatchObject({ status: "committed" });
         expect(again.events.map((e) => e.type)).not.toContain("social.told");
       }
