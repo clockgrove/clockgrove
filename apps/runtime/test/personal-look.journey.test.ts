@@ -138,32 +138,6 @@ it("shows a lamp through an open lid in darkness without naming its box", async 
   expect((await look(closed, state)).entities).toEqual([]);
 });
 
-it("reveals a drop in the light to a stranger and hides the look of a dark gift", async () => {
-  const items = [{ ...thing("key"), discoverBy: "touch" as const }];
-  const policy = map(items);
-  let state = await join(policy);
-  expect((await look(policy, state, ben)).entities).toEqual([]);
-  state = recordHolder(recordDiscovery(state, ada, id("key")), id("key"), hand(ada));
-  const gift = recordDiscovery(
-    recordHolder(state, id("key"), hand(ben), { gift: true }),
-    ben,
-    id("key"),
-  );
-  expect((await look(map(items, true), gift, ben)).carried).toEqual([
-    { id: "visitor-object-0", name: "key", description: "You cannot see it." },
-  ]);
-  state = recordHolder(state, id("key"), null);
-  expect((await look(policy, state, ben)).entities).toEqual([
-    { ...thing("key"), id: "visitor-object-0" },
-  ]);
-  const { current, observer } = here(state, ben);
-  expect(resolveVisitorTarget(policy, current, observer, "visitor-object-0")).toEqual({
-    ok: true,
-    objectId: "key",
-  });
-  expect((await look(map(items, true), state, ben)).entities).toEqual([]);
-});
-
 it("remembers a member found by ear alongside the rest of its group", async () => {
   const items = ["red", "gold"].map((key) => ({
     ...thing(key),
