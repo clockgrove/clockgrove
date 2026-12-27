@@ -91,7 +91,8 @@ it("reopens a recorded choice without changing or notifying live play", async ()
         `SELECT journal_position FROM clockgrove.events WHERE command_id='kept-choice' AND event_type='lifecycle.conceived'`,
       );
       expect(
-        await owner.sql(`SELECT (p.barrier #> '{cut,ruleBaseline,incomplete}') ? e.partition_id
+        await owner.sql(`SELECT (clockgrove.fork_cut_at(p.tenant_id,p.world_id,p.timeline_id,p.xid,
+          btrim(p.barrier->>'snapshot')::pg_snapshot) #> '{cut,ruleBaseline,incomplete}') ? e.partition_id
         FROM clockgrove.events e JOIN clockgrove.fork_points p
           ON (p.tenant_id,p.timeline_id,p.xid)=(e.tenant_id,e.timeline_id,e.transaction_id)
         WHERE e.journal_position='${pending}' AND e.timeline_id='${live}'`),
