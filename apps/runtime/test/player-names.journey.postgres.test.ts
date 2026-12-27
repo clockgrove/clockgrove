@@ -160,3 +160,30 @@ it("names players in invitations, endings and votes across rooms", async ({ onTe
   expect(look.people ?? []).toEqual([]);
   expect(look.undo).toMatchObject({ askedBy: "Ada", needsYou: true });
 });
+
+it("keeps learned skills and fatigue when a player rejoins with the same name", async ({
+  onTestFinished,
+}) => {
+  const launch = await guestWorlds(onTestFinished);
+  const lock = { id: "simple-locks", name: "picking a simple lock" };
+  const { call } = await launch("rejoin", true, undefined, {
+    time: "play",
+    policy: {
+      livingOnly: true,
+      knowHow: [
+        { ...lock, opens: [{ use: "open", targetId: "beacon.desk" }], readIn: ["beacon.chest"] },
+      ],
+      tiredness: { limit: 2, restMs: 60000 },
+      actLengths: { pickup: 0 },
+    },
+  });
+  const name = "Ana";
+  const { token } = (await call("play_start", { name })).value;
+  const read = { kind: "read", objectId: "beacon.chest" };
+  const pickup = { kind: "carry", act: "pickup", thingId: "beacon.hammer" };
+  const expected = { knowHow: [lock], tiredness: { level: 1, limit: 2 } };
+  await call("play_act", { token, action: read });
+  expect((await call("play_act", { token, action: pickup })).value.look).toMatchObject(expected);
+  expect((await call("play_leave", { token })).error).toBe(false);
+  expect((await call("play_join", { token, name })).value.look).toMatchObject(expected);
+});
