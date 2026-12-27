@@ -105,6 +105,10 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         );
         const ask = async (personId: string, text: string) => {
           const reply = await call("play_act", { token, action: { kind: "talk", personId, text } });
+          expect(reply.value.outcome, JSON.stringify(reply.value.outcome)).toMatchObject({
+            status: "committed",
+            reply: { speaker: { id: personId } },
+          });
           return reply.value.outcome.reply;
         };
         if (!together) {
