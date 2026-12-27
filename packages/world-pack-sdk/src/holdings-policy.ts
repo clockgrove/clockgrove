@@ -129,7 +129,12 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
     if (deal < 1 || deal > pieces.length)
       fail(CODE, `${at}.deal`, "expected 1 to the number of pieces");
     const { outside, crossing } = raw;
-    if (crossing !== undefined && crossing !== "keep" && crossing !== "return" && crossing !== "carry")
+    if (
+      crossing !== undefined &&
+      crossing !== "keep" &&
+      crossing !== "return" &&
+      crossing !== "carry"
+    )
       return fail(CODE, `${at}.crossing`, 'expected "keep", "return" or "carry"');
     if (outside !== "count" && outside !== "nothing")
       return fail(CODE, `${at}.outside`, 'expected "count" or "nothing"');

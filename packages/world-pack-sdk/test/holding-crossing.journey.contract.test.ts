@@ -30,7 +30,10 @@ it("reads a crossing rule per living hand and rejects an invalid rule at that ha
   for (const crossing of ["leave", "", null, true]) {
     const holdings = [...policy.holdings, { ...holding("secret"), crossing }];
     expect(() => parseVisitorPolicy({ ...policy, holdings })).toThrowError(
-      expect.objectContaining({ code: "INVALID_POLICY", path: "visitorPolicy.holdings[4].crossing" }),
+      expect.objectContaining({
+        code: "INVALID_POLICY",
+        path: "visitorPolicy.holdings[4].crossing",
+      }),
     );
   }
 });
