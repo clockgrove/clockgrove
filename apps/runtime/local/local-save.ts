@@ -70,7 +70,9 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
       async publish() {
         if (published) return;
         const pending = manifest + ".pending";
-        await writeFile(pending, JSON.stringify(keys), { mode: 0o600, flush: true });
+        // Node's permission model disallows fsync even on writable paths. The rename
+        // publishes only a complete file in either mode.
+        await writeFile(pending, JSON.stringify(keys), { mode: 0o600, flush: !process.permission });
         await rename(pending, manifest);
         published = true;
       },

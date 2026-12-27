@@ -265,7 +265,6 @@ export async function startPostgresCluster({
     if (!save) await rm(temporaryRoot, { recursive: true, force: true });
   };
   try {
-    // These disposable clusters already run with -F and are removed on close; initdb needs no fsync.
     if (save?.resume) {
       // A killed launcher can leave its detached postmaster running. Only the save lock
       // holder comes here. A stale pid file is PostgreSQL's to recover on startup.
@@ -288,7 +287,7 @@ export async function startPostgresCluster({
         "--no-locale",
       ]);
     } else {
-      // The owner-private (mkdtemp, 0700) root holds the password file only for initdb.
+      // Only disposable clusters skip fsync. The private root holds the password file for initdb.
       const passwordFile = path.join(temporaryRoot, "admin-password");
       await writeFile(passwordFile, `${password}\n`, { mode: 0o600, flag: "wx" });
       try {

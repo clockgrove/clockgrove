@@ -34,7 +34,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --ephemeral start fresh and discard this run on exit, leaving any save untouched
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
-  --hours     how long the world and its credentials last (default 4)
+  --hours     how long the server and its credentials last (default 4)
   --spend-cap required with VERCEL_AI_GATEWAY_API_KEY, in dollars (up to six decimal places)
   --referee-script
               private-game rulings keyed by exact attempt text in a JSON file; no key needed;
@@ -214,7 +214,7 @@ async function launch() {
     cwd: root,
     detached: true,
     stdio: ["ignore", 2, 2, "ipc"],
-    // The world builds and removes a cluster of its own, also when a test run with a shared
+    // The world uses a cluster of its own, also when a test run with a shared
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
