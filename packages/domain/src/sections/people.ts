@@ -97,7 +97,10 @@ export const peopleSection: WorldSection<"people"> = {
       order: 26,
       ends: true,
       check: (state) => validateOwnedPart(state.waySupport, validateSupport),
-      change: (_before, next) => validateOwnedPart(next.waySupport, validateSupport),
+      change(before, next) {
+        if (next.waySupport !== undefined && next.waySupport !== before.waySupport)
+          validateOwnedPart(next.waySupport, validateSupport);
+      },
     },
     lifts: {
       order: 25,
