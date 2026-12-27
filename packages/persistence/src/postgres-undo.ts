@@ -10,15 +10,9 @@ import {
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import {
-  type EngineKept,
-  type GamesState,
-  type PlaceCargo,
-  type StancesState,
-} from "@clockgrove/domain";
+import type { EngineKept, GamesState, PlaceCargo, StancesState } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
-
 import { cargoAfterUndo, KEPT_ON_WAY } from "./undo-crossing.js";
 
 type Undone = Extract<TakenBack, { readonly acts: number }>;

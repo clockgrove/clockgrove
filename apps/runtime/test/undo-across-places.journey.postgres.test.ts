@@ -13,6 +13,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { readPlaceMessages } from "../src/place-messages.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { guestScope } from "./guest-shared-world.js";
 import { packWith, undoing } from "./private-world-undo-fixture.js";
 import { type Call, serving } from "./wickerfold-world.js";
 import { truthOf, withClient } from "./world-fixture.js";
@@ -116,13 +117,14 @@ it.for(["at home", "travelling before undo", "travelling at the restored point"]
           ).toMatchObject({ outcome: "committed" });
         });
       const player = await serve("provision", async (world, call) => {
-        const { start, command } = undoing(world, call, sql);
-        const mine = await start();
-        const { token, scope } = mine;
+        const { command } = undoing(world, call, sql);
+        const mine = (await call("play_start", { entry: "invited" })).value;
+        const { token } = mine;
+        const scope = await guestScope(world.origin, token);
         const operator = { token: world.owner.credential, personaId: "persona-owner" };
         if (when !== "at home") {
           await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||'{runtime:world-command,runtime:world-move-object}'))
-        WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
+            WHERE world_id='${scope.worldId}' AND principal_id='${world.owner.principalId}'`);
           await command(scope, operator, "visitor.join");
         }
         const friend = (await call("play_join", { invitation: mine.invitation })).value;
@@ -169,6 +171,7 @@ it.for(["at home", "travelling before undo", "travelling at the restored point"]
           await deliver(scope.tenantId!, "pilot-departs");
           expect(await talk(call, moved.token, "It was silent.")).toBe("No more about that.");
         }
+        expect((await call("play_look", { token })).value.may.undo).toBe(true);
         const asked = (await call("play_undo", { token })).value.outcome;
         expect(asked.code).toBe("agreement-needed");
         if (when === "travelling before undo")

@@ -38,7 +38,7 @@ another place, `undone.spaceId` names the membership room there and guest play r
 ## What undo keeps
 
 A [stance subject](../../packages/kernel/docs/stances.md) marked `"undo": "kept"` stays closed to
-the group. The reply names it. Replay applies the `undone` fact at the character's restored place
+the group after a false claim. The reply names it. Replay applies the `undone` fact at the character's restored place
 or on arrival if travelling. A true claim can reopen it.
 
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
