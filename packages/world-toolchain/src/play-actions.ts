@@ -51,7 +51,12 @@ const fields = {
   "game-invite": ["guest"],
 } satisfies Record<Step["kind"], string[]>;
 
-export type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
+export type ToolStep = {
+  player: number;
+  action: Record<string, unknown>;
+  seated?: number;
+  afterJoin?: number;
+};
 
 export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   let value: unknown;
@@ -70,7 +75,9 @@ export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
     if (step.action) {
       if (
         typeof step.action.kind !== "string" ||
-        (step.seated !== undefined && (!positive(step.seated) || step.seated < player))
+        (step.seated !== undefined && (!positive(step.seated) || step.seated < player)) ||
+        (step.afterJoin !== undefined &&
+          (!positive(step.afterJoin) || step.afterJoin < (step.seated ?? player)))
       )
         return;
       acts.push(step);
