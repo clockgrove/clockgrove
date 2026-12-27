@@ -211,7 +211,7 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
   const climbed = async (who: Guest) => {
     expect(await act(who, "game-start", { game: "climb" })).toBe("committed");
     const { id: gameId, tests } = (await games(who)).playing.at(-1);
-    const answers: unknown[] = [];
+    const answers = [];
     for (const result of ["poor", "good"]) {
       const args = { token: who.token, gameId, result, act: "go", exit: "hill" };
       const { outcome, look } = (await call("shared_try", args)).value;
@@ -219,17 +219,25 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     }
     await go(who, "back");
     const { worldId } = await guestScope(world.origin, who.token);
-    const kept = await sql(`SELECT json_agg(payload->'fact' ORDER BY partition_sequence)
+    const kept =
+      await sql(`SELECT json_agg(json_build_array(command_id, payload->'fact') ORDER BY partition_sequence)
           FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,gameId}'='${gameId}'
           AND payload#>>'{fact,personaId}'='${who.personaId}'`);
-    const facts = JSON.parse(kept).map(
-      ({
-        principalId: _p,
-        worldMembershipId: _m,
-        personaId: _i,
-        ...fact
-      }: Record<string, unknown>) => fact,
+    const records = JSON.parse(kept);
+    const facts = records.map(
+      ([, { principalId: _p, worldMembershipId: _m, personaId: _i, ...fact }]: [
+        string,
+        Record<string, unknown>,
+      ]) => fact,
     );
+    // Each world issued its own move. Check both references before comparing by role.
+    const move = records[1][0];
+    expect(move).toEqual(expect.any(String));
+    expect(move).not.toBe(records[0][0]);
+    const change = answers[1]![0].scoreChanges[0];
+    expect([change.commandId, facts[2].credit.commandId]).toEqual([move, move]);
+    change.commandId = "successful climb";
+    facts[2].credit.commandId = "successful climb";
     return { tests, answers, facts };
   };
   const say = async (who: Guest) =>

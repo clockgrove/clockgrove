@@ -28,6 +28,7 @@ import {
   type PrivateHoldings,
   type StancesState,
   type VisitorBody,
+  type VisitorIdentity,
   type WorldBehaviorPack,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -137,7 +138,11 @@ export type TakenBack =
       /** What the acts taken back did to the world's games, as recorded. */
       readonly facts: readonly unknown[];
       /** Membership room to use when the answering player is back in a different place. */
-      readonly returned?: { readonly memberRoom: SpaceId; readonly anchor: SpaceId };
+      readonly returned?: {
+        readonly memberRoom: SpaceId;
+        readonly anchor: SpaceId;
+        readonly visitor?: VisitorIdentity;
+      };
       /** Subjects closed in any place before, but for those that are again elsewhere since it went back. */
       readonly closures?: StancesState["closed"];
       readonly engine: EngineKept;

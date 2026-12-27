@@ -935,6 +935,7 @@ it("takes a private world back from the place a player walked to, with who came 
     const agreed = (await act("other", 0, "agree", "commons", yes)).value;
     expect(agreed).toMatchObject({
       status: "committed",
+      scoreChanges: [{ act: "undo", commandId: "agree", worth: -2, says: "visited" }],
       undone: {
         players: ["other-0-persona", "me-0-persona"],
         kept: ["hint: 1 on Visits"],
