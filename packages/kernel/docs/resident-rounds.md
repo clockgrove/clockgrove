@@ -1,17 +1,15 @@
 # Resident rounds
 
-A [pack round](../../world-pack-sdk/docs/resident-rounds.md) runs in play time.
-After orders and searches at an instant, residents act in id order. A blocked walk
-waits another interval for the named exit. A missed handling step passes without
-revealing what stopped it. A completed walk stays complete unless it repeats.
+In play time, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orders
+and searches in resident id order. Blocked walks retry the named exit next
+interval. Missed handling steps pass silently. Completed rounds stop unless repeated.
 
-The kernel checks character passage and visitor mobility with the resident's own
-body, inventory and sight. A swap tests dropping the offer then picking up the
-replacement. Both must pass and fit the same advance budget before either commits.
+The kernel checks character passage and visitor mobility using the resident's
+body, inventory and sight. Both swap actions must pass in order and fit the
+advance budget before either commits.
 
-Only successful transfers produce local perceptions. The private step event
-records the next index and deadline, with no target or outcome. Departure removes
-the resident’s cursor from that place. If the actor or step is missing when a
-stored deadline falls due, a private step clears the deadline.
+Only successful transfers produce perceptions. Private steps record progress
+and deadline without target or outcome. Departure removes local progress.
+A missing actor or step clears a due deadline through a private step.
 
 [word-budget]: # (109)
