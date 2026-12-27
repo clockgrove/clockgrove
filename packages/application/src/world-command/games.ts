@@ -13,7 +13,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  type GameWorld,
+  
   isPlaced,
   piecesAsked,
   settleGames,
@@ -36,7 +36,7 @@ import {
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
-import { VISITOR_COMMONS, VISITOR_HEARING, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE, VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
 import {
   undoActionOf,
   VISITOR_JOIN,
@@ -55,6 +55,7 @@ import {
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
 import { dealHands } from "./holdings.js";
+import { listenerEvidence } from "./game-evidence.js";
 import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
@@ -196,39 +197,6 @@ function startsOf(
   });
 }
 
-/** Read resolved operands and private recipients, never handles or the words of a receipt. */
-function gameEvidence(events: readonly JournalEventDraft[], actor: GamePerson | undefined,
-  act: string | undefined, heard: readonly string[] = []) {
-  const evidence: NonNullable<GameWorld["evidence"]>[number][] = [];
-  if (actor && act) {
-    evidence.push({...actor, is: "acted", act});
-    for (const sound of heard) evidence.push({...actor, is:"sensed", sound});
-  }
-  for (const {type, payload, attribution} of events) {
-    if (!isRecord(payload)) continue;
-    if (type === VISITOR_HEARING) {
-      const {personaId, principalId, worldMembershipId, kind, soundId} = payload;
-      if (typeof personaId === "string" && typeof principalId === "string" &&
-        typeof worldMembershipId === "string" && typeof soundId === "string" &&
-        (kind === "sound-stopped" || kind === "sound-returned"))
-        evidence.push({personaId, principalId, worldMembershipId, is:kind, sound:soundId});
-      continue;
-    }
-    const {personaId, principalId, worldMembershipId} = attribution;
-    if (!personaId || !principalId || !worldMembershipId) continue;
-    const by = {personaId, principalId, worldMembershipId};
-    if (type === VISITOR_SENSE && payload.kind === "discovered" && typeof payload.objectId === "string" &&
-        (act === "touch" || act === "listen"))
-      evidence.push({...by, is:"sensed", thing:payload.objectId});
-    if (type === VISITOR_USE && typeof payload.use === "string" && typeof payload.targetId === "string")
-      evidence.push({...by, is:"acted", act:payload.use, thing:payload.targetId});
-    if (type === VISITOR_MOBILITY && isRecord(payload.action) && typeof payload.action.kind === "string" &&
-        typeof payload.action.objectId === "string" && typeof payload.spaceId === "string")
-      evidence.push({...by, is:"acted", act:payload.action.kind, thing:payload.action.objectId, space:payload.spaceId});
-  }
-  return evidence;
-}
-
 export interface GameResponse {
   readonly actor: GamePerson;
   readonly kind: string;
@@ -253,7 +221,7 @@ export function withGames(
   response?: GameResponse,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, gameMoves, heardSoundIds, ...act } = append;
+  const { tried, gameMoves, gameEvidence, ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
@@ -265,7 +233,8 @@ export function withGames(
     return act;
   const earlier = response ? undefined : locked.continuation?.record.games;
   const from = earlier?.from ?? began;
-  const starts = startsOf(policy.games, response ? events.slice(response.offset) : events, earlier);
+  const recent = response ? events.slice(response.offset) : events;
+  const starts = startsOf(policy.games, recent, earlier);
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
   if (act.continuation)
@@ -276,7 +245,7 @@ export function withGames(
         games: { from, starts },
       }),
     };
-  if (!events.length && !earlier && !tried && request.command.type !== "world.game-deadline")
+  if (!events.length && !gameEvidence?.length && !earlier && !tried && request.command.type !== "world.game-deadline")
     return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
@@ -311,7 +280,7 @@ export function withGames(
     found.games,
     {
       time,
-      evidence: gameEvidence(response ? events.slice(response.offset) : events, actor, verb, heardSoundIds),
+      evidence: [...(gameEvidence ?? []), ...recent.flatMap(listenerEvidence)],
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
       ...(gameMoves && { moves: gameMoves }),
       inOrder: !response && request.command.type === "world.game-deadline",

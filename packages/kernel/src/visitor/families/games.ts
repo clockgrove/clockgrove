@@ -181,6 +181,11 @@ export function gameActRefusal(
   return undefined;
 }
 
+function matchingActs(condition:Extract<GameCondition,{is:"acted"}>,world:GameWorld,player:GamePerson) {
+  return world.evidence?.filter(fact=>fact.is==="acted" && samePerson(player,fact) &&
+    fact.act===condition.act && (condition.thing===undefined || condition.thing===fact.thing)).length ?? 0;
+}
+
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
   const { player, game, pieces } = playing;
   const present = (id: string) => {
@@ -236,21 +241,19 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       );
     case "player-holds-piece":
       return pieces?.(player, game)?.has(condition.piece) === true;
+    case "acted":
+      return matchingActs(condition,world,player)>0;
     case "earned":
       return player.awarded.includes(condition.point);
     case "sensed":
     case "sound-stopped":
     case "sound-returned":
-    case "acted":
     case "dropped":
       return world.evidence?.some(fact => {
         if (!samePerson(player, fact)) return false;
         if (condition.is === "dropped")
           return fact.is === "acted" && fact.act === "drop" && fact.thing === condition.thing &&
             (condition.space === undefined || condition.space === fact.space);
-        if (condition.is === "acted")
-          return fact.is === "acted" && fact.act === condition.act &&
-            (condition.thing === undefined || condition.thing === fact.thing);
         return fact.is === condition.is && ("sound" in condition
           ? "sound" in fact && condition.sound === fact.sound
           : "thing" in fact && condition.thing === fact.thing);
@@ -701,7 +704,7 @@ export function settleGames(
             ...personOf(player),
             gameId,
             points: id,
-            worth,
+            worth: repeat && when.is==="acted" ? worth*matchingActs(when,world,player) : worth,
             credit: credit(player, says ?? id),
           });
     for (const ending of game.endings) {

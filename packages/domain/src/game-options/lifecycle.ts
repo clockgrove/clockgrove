@@ -148,34 +148,38 @@ interface Counted {
 }
 
 /** Whether a condition cannot hold, or cannot fail when `holds` is false, at `score` with nothing claimed. */
-function unmet(condition: GameCondition, score: number, holds = true): boolean {
+function unmet(condition: GameCondition, score: number, earned:ReadonlySet<string>, holds = true): boolean {
   switch (condition.is) {
+    case "earned":
+      return holds && !earned.has(condition.point);
     case "tried":
       return holds;
     case "score":
       return score >= condition.atLeast !== holds;
     case "not":
-      return unmet(condition.of, score, !holds);
+      return unmet(condition.of, score, earned,!holds);
     case "all":
     case "any":
       // One part is enough to fail `all` or to hold `any`; the other way takes every part.
       return (condition.is === "all") === holds
-        ? condition.of.some((part) => unmet(part, score, holds))
-        : condition.of.every((part) => unmet(part, score, holds));
+        ? condition.of.some((part) => unmet(part, score,earned, holds))
+        : condition.of.every((part) => unmet(part, score,earned, holds));
     default:
       return false;
   }
 }
 
 /** A score a player can reach claiming nothing: each point in turn that can be earned at the score so far. */
-function unclaimedScore(points: NonNullable<GameDeclaration["score"]>["points"]): number {
+function unclaimedScore(points: NonNullable<GameDeclaration["score"]>["points"], earned:Set<string>): number {
   const left = new Set(points);
+  earned.clear();
   let score = 0;
   for (;;) {
-    const open = [...left].filter(({ when }) => !unmet(when, score));
+    const open = [...left].filter(({ when }) => !unmet(when, score,earned));
     // One that a higher score would put out of reach is earned first.
-    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY)) ?? open[0];
+    const next = open.find(({ when }) => unmet(when, Number.POSITIVE_INFINITY,earned)) ?? open[0];
     if (!next) return score;
+    earned.add(next.id);
     score += next.worth;
     left.delete(next);
   }
@@ -433,7 +437,7 @@ export const option: GameOption = {
                   : whole(given.worth, `${inner}.worth`, 1, MAX_GAME_WORTH);
                 const id = text(given.id, `${inner}.id`, CODE);
                 const when = condition(given.when, `${inner}.when`, counted);
-                if (!tests || !unmet(when, Number.POSITIVE_INFINITY)) earned.add(id);
+                earned.add(id);
                 if (given.repeat !== undefined && (given.repeat !== true || when.is !== "acted" || given.undo !== undefined))
                   fail(CODE, `${inner}.repeat`, "expected true on an undoable act point");
                 return {
@@ -491,7 +495,7 @@ export const option: GameOption = {
 
       // Nor does an ending wait on a claim: a player whose client runs no test can finish the game.
       counted.tests = undefined;
-      if (tests) counted.unclaimed = unclaimedScore(score?.points ?? []);
+      if (tests) counted.unclaimed = unclaimedScore(score?.points ?? [],earned);
       const optional = [
         "who",
         "others",

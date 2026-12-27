@@ -37,6 +37,7 @@ async function pack(extra:object[] = []) {
       ...game,score:{name:"Finds",points:[
         point("heard",{is:"sensed",sound:"hum"}),
         point("felt",{is:"sensed",thing:shelf}),
+        {...point("lit",{is:"acted",act:"light",thing:lamp}),repeat:true},
         point("quiet",{is:"sound-stopped",sound:"hum"}),
         point("back",{is:"sound-returned",sound:"hum"}),
         point("hit",strike),{...point("again",strike),repeat:true},
@@ -67,18 +68,20 @@ it("scores only the listener or actor and wins with a subset of earned points", 
   expect(awards()).toEqual([["heard","felt"],[]]);
   await act("visitor.mobility",{action:{kind:"pickup",objectId:lamp}});
   await sense("light",lamp);
+  await sense("light",lamp);
+  expect(players().map(p=>p.score)).toEqual([5,1]);
   await sense("extinguish",lamp);
-  expect(awards()).toEqual([["heard","felt","quiet","back"],["quiet","back"]]);
+  expect(awards()).toEqual([["heard","felt","lit","quiet","back"],["quiet","back"]]);
   const hit=()=>act("visitor.use",{use:"strike",toolId:lamp,targetId:"visitor-object-2"});
   await hit();
   const target = () => world.state().entities.find(item=>item.objectId===shelf)!.useCondition;
   const before = target();
   await hit();
   expect(target()).toEqual(before);
-  expect(awards()[0]).toEqual(["heard","felt","quiet","back","hit","again"]);
-  expect(players().map(p=>p.score)).toEqual([7,2]);
+  expect(awards()[0]).toEqual(["heard","felt","lit","quiet","back","hit","again"]);
+  expect(players().map(p=>p.score)).toEqual([9,2]);
   await act("visitor.mobility",{action:{kind:"drop",objectId:lamp}});
-  expect(world.state().games!.ended[0]!.players).toMatchObject([{score:9,result:"win"},{score:2,result:"loss"}]);
+  expect(world.state().games!.ended[0]!.players).toMatchObject([{score:11,result:"win"},{score:2,result:"loss"}]);
 });
 
 it("rejects unknown sound, thing, space and point names in a living pack",async()=>{

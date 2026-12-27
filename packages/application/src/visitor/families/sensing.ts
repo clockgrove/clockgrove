@@ -1,3 +1,4 @@
+import {personOf} from "@clockgrove/domain";
 import { ContractDecodeError } from "@clockgrove/contracts";
 import {
   heardStandingSounds,
@@ -139,6 +140,6 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
           },
         }),
     });
-    return append.outcome === "committed" ? perceivedSpeech(act, seen, {...append, heardSoundIds}) : append;
+    return append.outcome === "committed" ? perceivedSpeech(act, seen, {...append, gameEvidence: heardSoundIds.map(sound=>({...personOf(act),is:"sensed",sound}))}) : append;
   },
 };
