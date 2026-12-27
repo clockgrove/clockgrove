@@ -143,6 +143,7 @@ export function elementScene(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   actor?: Holder,
+  upholds?: ElementWorld["upholds"],
 ): ElementWorld {
   const shared = sharedWorld(state);
   const spared = (id: string, by?: string) => {
@@ -154,7 +155,13 @@ export function elementScene(
         : null;
     return withheldFrom(state, policy.ownership, id, who) !== undefined;
   };
-  return materialScene(state, actor ? holderKey(actor) : "", spared, floatingLevels(state, policy));
+  const scene = materialScene(
+    state,
+    actor ? holderKey(actor) : "",
+    spared,
+    floatingLevels(state, policy),
+  );
+  return upholds ? { ...scene, upholds } : scene;
 }
 
 /** Replay already has the resolved act and its authorization. */
