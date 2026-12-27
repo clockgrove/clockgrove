@@ -1,4 +1,3 @@
-import { withoutConfirmation } from "../confirming.js";
 import { ContractDecodeError, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import {
@@ -16,6 +15,7 @@ import {
 import { answeredNo, refused, type VisitorAct } from "../act.js";
 import { advanceLift } from "../advance-lift.js";
 import { recordTold } from "../bearing.js";
+import { withoutConfirmation } from "../confirming.js";
 import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";

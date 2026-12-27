@@ -73,7 +73,9 @@ function recordUse(
       : afterSupportChange(act, after);
   if (!result.ok) return refused(result);
   if (confirm) {
-    const warning = confirm.falls(result.notices) ?? confirm.warning(facts.targetId, facts.condition, {use: facts.use});
+    const warning =
+      confirm.falls(result.notices) ??
+      confirm.warning(facts.targetId, facts.condition, { use: facts.use });
     if (warning) return warning;
   }
   const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
@@ -203,10 +205,15 @@ export const usingFamily: VisitorFamily<"using"> = {
     const tired = facts.use !== "consume" && tooTired(act, person);
     if (tired) return tired;
 
-    return recordUse(worked(act, person, facts), settled.state, {
-      ...(confirmCommandId !== undefined && { confirmed: true }),
-      ...facts,
-    },confirm);
+    return recordUse(
+      worked(act, person, facts),
+      settled.state,
+      {
+        ...(confirmCommandId !== undefined && { confirmed: true }),
+        ...facts,
+      },
+      confirm,
+    );
   },
   replay: { [VISITOR_USE]: replayRecordedUse },
   // For every family that records a use.

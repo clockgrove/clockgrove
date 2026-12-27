@@ -107,7 +107,8 @@ it("plays the p3 recording through the warning and the gallery collapse", async 
   expect((await world.act("ana", "visitor.use", { action: first })).refusal).toBeUndefined();
   const warning = await world.act("ana", "visitor.use", { action: second });
   expect(warning.refusal).toMatchObject({
-    code:"confirmation-required", reason:"This will bring down beam b, beam a."
+    code: "confirmation-required",
+    reason: "This will bring down beam b, beam a.",
   });
   expect(world.thing("beacon.p3")?.damage?.step).toBe("cracked");
   const fell = await world.act("ana", "visitor.use", {
@@ -162,10 +163,16 @@ it("settles a support removed by an ordinary pickup", async () => {
   );
   await world.join("ada");
   const action = { kind: "pickup", objectId: "beacon.chair" };
-  const warn = await world.act("ada","visitor.mobility",{action});
-  expect(warn.refusal).toMatchObject({code:"confirmation-required", reason:"This will bring down Desk."});
+  const warn = await world.act("ada", "visitor.mobility", { action });
+  expect(warn.refusal).toMatchObject({
+    code: "confirmation-required",
+    reason: "This will bring down Desk.",
+  });
   expect(warn.events).toEqual([]);
-  const lifted = await world.act("ada", "visitor.mobility", {action, confirmCommandId:warn.commandId});
+  const lifted = await world.act("ada", "visitor.mobility", {
+    action,
+    confirmCommandId: warn.commandId,
+  });
   expect(lifted.refusal).toBeUndefined();
   expect(world.thing("beacon.desk")?.damage?.fallen).toBe(lifted.events[0]!.eventId);
   expect(lifted.perceived.some(([, type]) => type === "visitor.use")).toBe(true);
@@ -233,20 +240,23 @@ it.each(["lift", "standing lift", "ask", "strike"])(
             })
           : kind === "ask"
             ? world.act("ada", "visitor.ask", {
-              ...confirmation,
+                ...confirmation,
                 characterId: "beacon.master",
                 action: { kind: "take", objectId },
               })
             : world.act("ada", "visitor.use", {
-              ...confirmation,
+                ...confirmation,
                 toolId: "beacon.hammer",
                 targetId: objectId,
                 use: "strike",
               });
     const warning = await attempt();
-    expect(warning.refusal).toMatchObject({code:"confirmation-required",reason:"This will bring down Desk."});
+    expect(warning.refusal).toMatchObject({
+      code: "confirmation-required",
+      reason: "This will bring down Desk.",
+    });
     expect(warning.events).toEqual([]);
-    const result = await attempt({confirmCommandId:warning.commandId});
+    const result = await attempt({ confirmCommandId: warning.commandId });
     expect(result.refusal).toBeUndefined();
     const cause = result.events.find(
       (event) =>

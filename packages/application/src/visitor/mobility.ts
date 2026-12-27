@@ -1,4 +1,3 @@
-import { confirmFalls } from "./confirming.js";
 import {
   decodeOpaqueId,
   type ObjectId,
@@ -56,6 +55,7 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import {
   applyDamage,
   beforeDamage,

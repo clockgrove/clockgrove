@@ -448,7 +448,11 @@ export type VisitorAction =
   | { kind: "tear"; target: string; confirmCommandId?: string }
   /** Answers one with the visitor's own, in their hands. */
   | { kind: "reply"; target: string; with: string }
-  | { kind: "mobility"; confirmCommandId?: string; action: HandledThing | { kind: "pickup"; objectId: string } }
+  | {
+      kind: "mobility";
+      confirmCommandId?: string;
+      action: HandledThing | { kind: "pickup"; objectId: string };
+    }
   | { kind: "ask"; confirmCommandId?: string; characterId: string; action: AskedAction }
   | {
       kind: "referee";

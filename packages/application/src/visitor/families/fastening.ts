@@ -1,4 +1,3 @@
-import { withoutConfirmation } from "../confirming.js";
 import type { SpaceId } from "@clockgrove/contracts";
 import { createWorldState, personaHolder, type WorldState } from "@clockgrove/domain";
 import {
@@ -21,6 +20,7 @@ import {
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
+import { withoutConfirmation } from "../confirming.js";
 import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap, moveThing } from "../mobility.js";

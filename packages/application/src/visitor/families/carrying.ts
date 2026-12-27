@@ -1,9 +1,9 @@
-import { withoutConfirmation } from "../confirming.js";
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
 import { afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
+import { withoutConfirmation } from "../confirming.js";
 import { damageReceipt } from "../damage.js";
 import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";

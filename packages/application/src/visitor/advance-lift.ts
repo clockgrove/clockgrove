@@ -1,4 +1,3 @@
-import { confirmFalls } from "./confirming.js";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { type PersonEventData, personOf, visitorKey } from "@clockgrove/domain";
 import {
@@ -13,6 +12,7 @@ import type { VisitorAct } from "./act.js";
 import { settleRaised } from "./bearing.js";
 import { visitorOf } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import { VISITOR_TRANSITION, VISITOR_USE } from "./events.js";
 import { installedMap } from "./mobility.js";
 

@@ -1,12 +1,6 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, personaHolder } from "@clockgrove/domain";
-import {
-  type DamageAct,
-  decideDamage,
-  perceiveDamage,
-
-  visitorFact,
-} from "@clockgrove/kernel";
+import { type DamageAct, decideDamage, perceiveDamage, visitorFact } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
 import { confirmationOf, confirming } from "../confirming.js";
@@ -147,7 +141,6 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const broken = result.changes.some((c) => c.objectId === targetId && c.to === "broken");
     const warning = confirm.warning(targetId, broken ? { broken: true } : undefined, {
       use: action.kind,
-
     });
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });

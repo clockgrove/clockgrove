@@ -343,7 +343,8 @@ definePlayedAct("put", {
   optional: ["confirm"],
   run: (shared, { token, objectId, containerId, confirm }) =>
     shared.act(String(token), "mobility", {
-      action: { kind: "placeInContainer", objectId, containerId }, ...(confirm !== undefined && {confirmCommandId: confirm}),
+      action: { kind: "placeInContainer", objectId, containerId },
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
     }),
 });
 
@@ -364,13 +365,21 @@ definePlayedAct("brace", {
   description: "Brace an exit with a thing you hold or a carrier here.",
   properties: { objectId: text, exit: text, confirm: text },
   optional: ["confirm"],
-  run: (shared, { token, confirm, ...fields }) => shared.act(String(token), "brace", {...fields,...(confirm !== undefined && {confirmCommandId: confirm})}),
+  run: (shared, { token, confirm, ...fields }) =>
+    shared.act(String(token), "brace", {
+      ...fields,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
 });
 definePlayedAct("bar", {
   description: "Bar a container or closed thing (targetId) with a rigid object (objectId).",
   properties: { objectId: text, targetId: text, confirm: text },
   optional: ["confirm"],
-  run: (shared, { token, confirm, ...fields }) => shared.act(String(token), "bar", {...fields,...(confirm !== undefined && {confirmCommandId: confirm})}),
+  run: (shared, { token, confirm, ...fields }) =>
+    shared.act(String(token), "bar", {
+      ...fields,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    }),
 });
 for (const name of ["hit", "mend"]) {
   definePlayedAct(name, {

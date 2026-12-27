@@ -8,7 +8,8 @@ defineSharedTool({
   keyed: true,
   description: `Pick up a thing, drop one you hold, or give it to the person, character or animal \`toId\`, who may decline. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed.${after}`,
   properties: {
-    token: text, confirm: text,
+    token: text,
+    confirm: text,
     act: kind("pickup", "drop", "give", "recall"),
     thingId: text,
     toId: text,
@@ -23,6 +24,9 @@ defineSharedTool({
         recipient: recipientOf(await shared.lookAt(token!, scope), toId),
       }),
     };
-    return shared.perform(token!, scope, "mobility", { action, ...(confirm !== undefined && {confirmCommandId: confirm}) });
+    return shared.perform(token!, scope, "mobility", {
+      action,
+      ...(confirm !== undefined && { confirmCommandId: confirm }),
+    });
   },
 });

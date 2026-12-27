@@ -1,9 +1,9 @@
-import { withoutConfirmation } from "../confirming.js";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
 import type { MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
+import { withoutConfirmation } from "../confirming.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
@@ -45,7 +45,8 @@ export const puttingFamily: VisitorFamily<"putting"> = {
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
-    if (!installed.spaceDefinitions || !holdsOnly(withoutConfirmation(payload), "action")) return undefined;
+    if (!installed.spaceDefinitions || !holdsOnly(withoutConfirmation(payload), "action"))
+      return undefined;
     const action = decodePutting(payload.action);
     return action && joined({ action });
   },

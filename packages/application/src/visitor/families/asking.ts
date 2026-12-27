@@ -1,4 +1,3 @@
-import { confirmFalls, withoutConfirmation } from "../confirming.js";
 import { decodeOpaqueId, type ObjectId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
   characterHolder,
@@ -20,6 +19,7 @@ import {
 } from "@clockgrove/kernel";
 import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
+import { confirmFalls, withoutConfirmation } from "../confirming.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
@@ -178,7 +178,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
-    if (!installed.spaceDefinitions || !holdsOnly(withoutConfirmation(payload), "characterId", "action"))
+    if (
+      !installed.spaceDefinitions ||
+      !holdsOnly(withoutConfirmation(payload), "characterId", "action")
+    )
       return undefined;
     const act = decodeAsked(payload.action);
     return (
@@ -376,8 +379,8 @@ export const askingFamily: VisitorFamily<"asking"> = {
       decided.outcome === "used" ? act.current.possessions : decided.possessions,
     );
     if (!result.ok) return refused(result);
-  const warning = confirmFalls(act, result.notices);
-  if (warning) return warning;
+    const warning = confirmFalls(act, result.notices);
+    if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: state.revision + 1n });
     const person = characterHolder(characterId);
     const stamp = {

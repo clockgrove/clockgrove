@@ -1,8 +1,11 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
-  canonicalBytes, knownVisitorItem, visitorDark, visitorInView,
+  canonicalBytes,
+  knownVisitorItem,
   sha256Hex,
   type VisitorUseTransition,
+  visitorDark,
+  visitorInView,
   visitorItemById,
 } from "@clockgrove/kernel";
 import type { WorldCommandAppend } from "../world-command/types.js";
@@ -20,7 +23,7 @@ export function confirmationOf(payload: VisitorPayload) {
 /** Keep the receipt outside the family's exact action fields. */
 export function withoutConfirmation(payload: VisitorPayload) {
   if (!confirmationOf(payload)) return payload;
-  const {confirmCommandId: _, ...fields} = payload;
+  const { confirmCommandId: _, ...fields } = payload;
   return fields;
 }
 
@@ -116,8 +119,8 @@ export function confirming(
 
 /** Read the scene before the act. A landing in this room cannot reveal a load upstairs. */
 function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
-  if (!notices.some(({change}) => change.to === "fallen")) return [];
-  const {policy, state, spaceId, senses} = act;
+  if (!notices.some(({ change }) => change.to === "fallen")) return [];
+  const { policy, state, spaceId, senses } = act;
   if (visitorDark(policy, spaceId, state, senses)) return [];
   const visible = visitorInView(policy, act.current, act, spaceId);
   const name = (id: string) => {
@@ -126,7 +129,9 @@ function foreseeableFalls(act: VisitorAct, notices: readonly DamageNotice[]) {
   };
   const names: string[] = [];
   const unforeseen = new Set<string>();
-  for (const {change: {objectId, by, to}} of notices) {
+  for (const {
+    change: { objectId, by, to },
+  } of notices) {
     if (to !== "fallen") continue;
     const part = name(objectId);
     if (!part || (by && (!name(by) || unforeseen.has(by)))) unforeseen.add(objectId);

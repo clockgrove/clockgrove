@@ -1,4 +1,3 @@
-import { confirmFalls } from "./confirming.js";
 import type { SpaceId } from "@clockgrove/contracts";
 import {
   carriedAlong,
@@ -16,6 +15,7 @@ import type { ControlRecord } from "../world-command/record.js";
 import type { WorldCommandAppend } from "../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import { afterSupportChange, frameOf, installedMap, settlingGone } from "./mobility.js";
 
