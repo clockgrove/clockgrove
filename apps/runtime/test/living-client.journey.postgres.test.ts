@@ -5,9 +5,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type LivingAction, type LivingResult, LivingWorldClient } from "@clockgrove/client";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
+import {
+  type LivingAction,
+  type LivingResult,
+  LivingWorldClient,
+} from "../../../packages/client/src/index.js";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.

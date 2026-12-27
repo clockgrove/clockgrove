@@ -223,11 +223,12 @@ export const livingAnswers = {
     latest: list(item),
   }),
   play_notebook(value: unknown, path: string) {
-    const page = fields({ ...state, entries: list(record) })(value, path);
     const { entries, earlier, partial } = record(value, path);
-    decodeNotebookPage({ version: 1, entries, earlier, partial }, path);
-    return page as Omit<typeof page, "entries"> &
-      Omit<ReturnType<typeof decodeNotebookPage>, "version">;
+    const { version: _version, ...page } = decodeNotebookPage(
+      { version: 1, entries, earlier, partial },
+      path,
+    );
+    return { ...fields(state)(value, path), ...page };
   },
   make_pass: fields({ pass: string, expiresAt: string }),
   use_pass: fields(joined),
