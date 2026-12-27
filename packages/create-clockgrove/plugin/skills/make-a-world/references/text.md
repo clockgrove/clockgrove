@@ -29,72 +29,108 @@ agreed additions from `image` and `audio`.
 ```json
 {
   "id": "tidal.post",
-  "presentation": { "voice": "Report in short sentences like a harbour master.", "media": ["text"] },
-  "placements": { "post.keeper": "post.quay", "post.bell": "post.pier" },
+  "presentation": {
+    "voice": "Report in short sentences like a harbour master.",
+    "media": [
+      "text"
+    ]
+  },
+  "placements": {
+    "post.keeper": "post.quay"
+  },
   "policy": {
     "type": "clockgrove.visitor-policy",
     "schemaVersion": 1,
     "entrySpaceId": "post.quay",
     "spaces": [
-      { "id": "post.quay", "name": "Quay", "description": "The tide is due. A boardwalk leads east.",
-        "exits": [{ "name": "east", "to": "post.pier", "lit": true }] },
-      { "id": "post.pier", "name": "Pier", "description": "The planks shiver. Feel along the rail.",
-        "dark": true, "exits": [{ "name": "west", "to": "post.quay", "lit": true }] }
+      {
+        "id": "post.quay",
+        "name": "Quay",
+        "description": "The tide is due. A boardwalk leads east.",
+        "exits": [
+          {
+            "name": "east",
+            "to": "post.pier",
+            "lit": true
+          }
+        ]
+      },
+      {
+        "id": "post.pier",
+        "name": "Pier",
+        "description": "The planks shiver as the tide comes in.",
+        "exits": [
+          {
+            "name": "west",
+            "to": "post.quay",
+            "lit": true
+          }
+        ]
+      }
     ],
     "entities": [
-      { "id": "post.keeper", "name": "Venn", "description": "The keeper points to a missing bell on the duty chart." },
-      { "id": "post.bell", "name": "Bell", "description": "A wet iron lip.", "discoverBy": "touch" }
+      {
+        "id": "post.keeper",
+        "name": "Venn",
+        "description": "The keeper points east to the pier."
+      }
     ],
-    "stateConditions": [
-      { "entityId": "post.bell", "state": "found", "actions": ["touch"], "dark": true,
-        "reason": "Follow the vibration without the glare." }
-    ],
-    "game": {
-      "points": [{ "id": "arrival", "when": { "kind": "moved", "spaceId": "post.pier" }, "value": 2 }],
-      "maximumScore": 2, "win": { "points": ["arrival"] }
-    }
+    "games": [
+      {
+        "id": "crossing",
+        "name": "Arrival",
+        "about": "Reach the final stop.",
+        "space": "post.quay",
+        "players": {
+          "min": 1,
+          "max": 1
+        },
+        "start": {
+          "on": "world"
+        },
+        "score": {
+          "name": "Passage",
+          "points": [
+            {
+              "id": "arrival",
+              "worth": 2,
+              "when": {
+                "is": "player-in",
+                "space": "post.pier"
+              }
+            }
+          ]
+        },
+        "endings": [
+          {
+            "id": "landed",
+            "name": "Landed",
+            "how": "Earn two points by reaching the final stop.",
+            "says": "You made it.",
+            "result": "win",
+            "when": {
+              "is": "score",
+              "atLeast": 2
+            },
+            "world": "stops"
+          }
+        ]
+      }
+    ]
   }
 }
 ```
 
-Place every object and inhabitant by ID. Write exits in both directions where return is
-possible. Darkness blocks sight without a burning light. Leave `lit` off a passage that
-must be learned or illuminated. Mark light sources with `light: true`. To carry one,
-add policy `mobility` with `archetypes` such as `[{"id":"post.lamp-kind","mobility":"world"}]`
-for entity `post.lamp`, `acceptsGifts: []` and `bindings` containing
-`{"policyId":"carry","policyVersion":"1","scopeType":"world","scopeId":"tidal.post","rules":{"pickup":"allow","drop":"allow","crossSpace":"allow"}}`.
-Match the world ID. Keep scenery anchored.
-
-Make puzzle solutions count. For example, give a tool `toolUses: ["open"]`, its target
-both `targetUses` and `visitorUses` of `["open"]`, and gate the target's `opened` state
-on `dark: false` with a helpful refusal. Use `irreversible: true` for a one-way use that
-needs confirmation. Award a point for `{"kind":"use","targetId":"post.lock","use":"open"}`
-as its `when`. Include each required point ID in `win.points` and update the maximum.
-
-## Hazard and recovery alternative
-
-For a dangerous retrieval, propose an [expedition](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) because it actually models exposure
-and recovery. Explain that it replaces custom points and conditions. Use plain spaces
-and entities, omitting darkness flags, mobility, sounds, discovery, special uses and
-state conditions. Set `entrySpaceId` to the safe place the visitor returns to after
-death. Place a light there and a differently named prize in the hazard. Give the hazard
-one safe approach with an exit back. Carried items fall at that approach on death.
-Choose a safe fuel source and a capacity of 1 through 6 under the expedition rules.
-The light must be burning to take the prize. Returning home with it wins. For example,
-with those IDs declared, replace the entire `game` value with:
-
-```json
-{
-  "expedition": {
-    "lightId": "post.lamp", "treasureId": "post.seal", "source": "post.pump",
-    "hazard": "post.vat", "capacity": 4, "goal": "Bring the copper seal to the quay.",
-    "litWarning": "Flame turns green.", "darkWarning": "Your eyes sting.",
-    "retreat": "Back to the gantry.", "urgent": "Leave now or suffocate."
-  }
-}
-```
+Use one solo game starting with the world. The compiler enables guest play, sets
+`livingOnly` and limits the world to one player. Time advances with play.
+Place each entity by ID. Set the game's space to the entry place. Give each point
+a unique ID, its worth and a condition. It scores once per player. Give each ending
+a condition and result, including a reachable win. Explain the goal in `how`.
+Use movement, pickup and drop for the winning route because the checker explores
+those acts. Keep hidden information out of public descriptions.
 
 ## Check each revision
+
 
 Run this after every change, including repairs, even when only words or media change.
 Use a fresh output name each time and the installed command array.
@@ -104,7 +140,7 @@ clockgrove pack from-text --brief draft.json --out text-pack
 clockgrove pack check --pack text-pack
 ```
 
-The first command builds and runs the same check as `clockgrove pack winnability --pack text-pack`.
+The first command builds and runs the same check as `clockgrove pack winnability --pack text-pack --game crossing` (substitute the draft’s game ID).
 On success, the second uses the toolchain’s Wrangler peer to check the pack and replay its generated opening scenario.
 Never edit the generated pack directly. Inspect the walkthrough against the intended
 solutions. On refusal keep the last good pack. Repair field errors, follow the reported
@@ -114,4 +150,8 @@ and propose a fix with a reason for the person to choose. Never claim readiness 
 
 After success, commit the draft and checked pack together in the world repository.
 Tell the person where the pack is, describe the opening in their chosen voice and
-suggest a first action without spoiling the solution. The web demo runs a separate quest.
+suggest a first action without spoiling the solution. For local play run `clockgrove world dev --pack text-pack`. On its `/mcp`,
+call `play_start` with `entry: "one"`. Keep the token private. Pass it to
+`play_act` with the player's chosen action from `may.act` and to `play_games` to
+check the score and ending. Narrate only what this player perceived.
+The web demo runs a separate quest.

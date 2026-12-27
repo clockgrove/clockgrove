@@ -21,9 +21,13 @@ entity ID to its starting space ID and `presentation` with a nonempty narrator `
 allowed `media` (an array containing `text` and optionally `image` or `audio`). Each entity
 has its own archetype named `<entity-id>-kind`. The draft's top-level `presentation` sets the
 visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
-authors. These preferences grant no permission to generate assets. The compiler runs a
+authors. Supply a single solo game in `policy.games` starting on `world` with winning
+`endings` and `score.points`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`,
+a one-player limit, play time and baseline behavior. It checks
+[living winnability](#checking-a-living-game) with the declared game ID.
+These preferences grant no permission to generate assets. The compiler runs a
 genesis scenario that checks the opening clock and saves it with its matching golden
-reference for `pack check`. The command runs pack winnability on the staged files, returns
+reference for `pack check`. The command runs the check on the staged files, returns
 its result and saves the directory only on success. Supply a fresh output path for each edit.
 
 For a pack with a visitor policy declaring a win, expedition or cave game, `clockgrove pack winnability --pack <directory>`

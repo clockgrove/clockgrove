@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
-it("replays a guided printworks brief, rejects a broken puzzle and checks the repaired game and salvage expedition", async () => {
+it("replays a guided printworks brief, rejects a broken puzzle and checks the repaired game and guide example", async () => {
   const cwd = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "printworks-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const { commands } = JSON.parse(
@@ -51,7 +52,7 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
   const { calls } = JSON.parse(
     await readFile(join(import.meta.dirname, "fixtures/text-world.json"), "utf8"),
   );
-  const [idea, approval, edit, repair, salvage] = calls;
+  const [idea, approval, edit, repair] = calls;
   expect(idea.request).toContain("floating printworks");
   expect(idea.response).toContain("because the lamps will stand out");
   expect(approval.request).toContain("Yes to that look and text only");
@@ -75,30 +76,31 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
     return run(status, "from-text", "--brief", "draft.json", "--out", out);
   };
   const draft = approval.response;
-  const route = [
-    { kind: "move", exit: "below" },
-    { kind: "touch" },
-    { kind: "light", target: "visitor-object-0" },
-    { kind: "move", exit: "slide" },
-    { kind: "move", exit: "forward" },
-    { kind: "move", exit: "up" },
-    { kind: "listen" },
-    { kind: "light", target: "visitor-object-1" },
-    { kind: "move", exit: "float" },
-  ];
+  const route = ["below", "slide", "forward", "up", "float"].map((exit) => ({
+    player: 1,
+    kind: "move",
+    exit,
+  }));
   expect((await compile(draft, "text-pack")).result.walkthrough).toEqual(route);
   const read = async (file: string) =>
     JSON.parse(await readFile(join(cwd, "text-pack", file), "utf8"));
-  const policy = () => ({ ...draft.policy, presentation: draft.presentation });
+  const policy = () => ({
+    ...draft.policy,
+    livingOnly: true,
+    sharedGuests: true,
+    maximumPlayers: 1,
+    presentation: draft.presentation,
+  });
   expect(await read("resources/policies/visitors.json")).toEqual(policy());
+  expect((await read("resources/policies/clock.json")).time).toBe("play");
   expect(await read("presentation.json")).toEqual(draft.presentation);
 
-  Object.assign(draft.policy.stateConditions[1], edit.response);
+  Object.assign(draft.policy.spaces[4], edit.response);
   const broken = await compile(draft, "broken", 1);
-  expect(broken.refusal.code).toBe("UNREACHABLE_GOAL");
+  expect(broken.refusal.code).toBe("TRAP");
   expect(existsSync(join(cwd, "broken"))).toBe(false);
   expect(repair.request).toContain(broken.refusal.code);
-  Object.assign(draft.policy.stateConditions[1], repair.response);
+  Object.assign(draft.policy.spaces[4], repair.response);
   expect((await compile(draft, "repaired")).result.walkthrough).toEqual(route);
   expect(run(0, "validate", "--pack", "repaired").result.packId).toBe("press.dawn");
   const { reports } = run(0, "check", "--pack", "repaired").result;
@@ -115,17 +117,33 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
   expect(JSON.parse(visitors.toString("utf8"))).toEqual(policy());
   const artifact = await readFile(join(cwd, "artifact.json"), "utf8");
   expect(artifact).toContain(JSON.stringify(visitors.toString("base64")));
-  expect(run(0, "winnability", "--pack", "repaired").result.walkthrough).toEqual(route);
+  expect(
+    run(0, "winnability", "--pack", "repaired", "--game", "dispatch").result.walkthrough,
+  ).toEqual(route);
 
-  const rescue = await compile(salvage.response, "salvage");
-  expect(rescue.result.walkthrough).toEqual([
-    "take torch",
-    "go in",
-    "light",
-    "go aft",
-    "take stamp",
-    "go fore",
-    "go out",
+  const when = { kind: "moved", spaceId: "press.kite" };
+  const manifest = await read("manifest.json");
+  for (const game of [{ win: when }, { points: [{ id: "arrival", when }] }]) {
+    const old = policy();
+    delete old.games;
+    old.game = game;
+    const bytes = JSON.stringify(old);
+    const path = "policies/visitors.json";
+    manifest.policies.find((item: { path: string }) => item.path === path).sha256 = createHash(
+      "sha256",
+    )
+      .update(bytes)
+      .digest("hex");
+    await writeFile(join(cwd, "text-pack/resources", path), bytes);
+    await writeFile(join(cwd, "text-pack/manifest.json"), JSON.stringify(manifest));
+    const { refusal } = run(1, "validate", "--pack", "text-pack");
+    expect(refusal.code).toBe("INVALID_POLICY");
+    expect(refusal.message).toContain("games[].endings");
+    expect(refusal.message).toContain("games[].score.points");
+  }
+  const example = JSON.parse(guide.split("```json")[1]!.split("```")[0]!);
+  expect((await compile(example, "guide")).result.walkthrough).toEqual([
+    { player: 1, kind: "move", exit: "east" },
   ]);
-  expect(rescue.result.recoveries).toBe(66);
+  run(0, "check", "--pack", "guide");
 });

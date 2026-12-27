@@ -173,12 +173,18 @@ export async function startWorld(
       await rewrite(path, behavior);
     }
     // Cross-policy validation needs the final clock before it can check a game.
-    await editVisitorPolicy(source, (policy) => ({
-      ...policy,
-      game: sharedGuests ? game : { points: game.points },
-      ...(sharedGuests && { sharedGuests, narrator }),
-      ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
-    }));
+    await editVisitorPolicy(source, (policy) => {
+      const additions = typeof extra.policy === "function" ? extra.policy(policy) : extra.policy;
+      return {
+        ...policy,
+        // Only the old private-game exercises need the chart objective.
+        ...(!extra.time &&
+          !additions?.games &&
+          !additions?.livingOnly && { game: sharedGuests ? game : { points: game.points } }),
+        ...(sharedGuests && { sharedGuests, narrator }),
+        ...additions,
+      };
+    });
     for (const [name, bytes] of Object.entries(resources)) {
       await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
       await writeFile(join(pack, "resources", name), bytes);
