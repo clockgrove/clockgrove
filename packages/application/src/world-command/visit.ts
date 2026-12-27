@@ -38,6 +38,7 @@ import type {
 import { isHarmChoice } from "../visitor/harm-choice.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
+import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
@@ -291,8 +292,12 @@ export function runVisit(
       ...(accountEvidence && !standing && { accountEvidence }),
       perception,
       offers: (scene) => visitorFamilies.flatMap((listed) => listed.offers(scene)),
-      append: (type, payload, record) =>
-        appendControl(
+      append: (type, payload, record = {}) => {
+        if (state.games?.open.length && policy.games?.some((game) => game.needs)) {
+          const denial = missingPiece(act, doneBy({ type, payload, record }));
+          if (denial) return denial;
+        }
+        return appendControl(
           request,
           locked,
           type,
@@ -326,7 +331,8 @@ export function runVisit(
             ...(returning && { returning: true }),
           },
           standing?.offset,
-        ),
+        );
+      },
       perceiveEvents: perceived,
     };
     return act;
