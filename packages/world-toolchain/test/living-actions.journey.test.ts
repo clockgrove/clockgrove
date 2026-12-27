@@ -131,7 +131,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
           name: "Race",
           about: "Stow the hammer.",
           players: { min: 1, max: 1 },
-          start: { on: "world" },
+          start: { on: "players" },
           tests: [{ ...swingTest, act: put }],
           endings: [
             {
