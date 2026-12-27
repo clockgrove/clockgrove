@@ -196,6 +196,7 @@ function* handling(
   player: number,
   space: string,
   objects: string[],
+  scope: ReturnType<typeof actionScope>,
 ): Generator<Ordinary> {
   const { state } = position.document;
   const identity = person(player);
@@ -209,13 +210,41 @@ function* handling(
   };
   const view = visitorInView(policy, current, identity, space);
   const things = policy.entities.flatMap((item) => {
-    if (!view?.has(item.id)) return [];
+    const local = view?.get(item.id);
+    if (!local) return [];
     const name = visitorItem(policy, { ...identity, senses }, item, lit);
-    return name?.id === visitorHandle(policy, item) ? [{ item, id: name.id }] : [];
+    return name?.id === visitorHandle(policy, item)
+      ? [{ item, id: name.id, ...local, omitted: !lit && !local.held && !item.discoverBy }]
+      : [];
   });
-  for (const { item, id } of things) {
-    if (objects.includes(item.id))
-      yield { kind: view?.get(item.id)?.held ? "drop" : "pickup", objectId: id };
+  for (const { item, id, held } of things) {
+    if (objects.includes(item.id)) yield { kind: held ? "drop" : "pickup", objectId: id };
+  }
+  // The menu hides loose fixtures in darkness, but the command resolver
+  // still accepts their public handles. Keep menu steps for all other pairs.
+  if (lit) return;
+  for (const target of things) {
+    if (target.omitted && scope.light && target.item.light)
+      yield {
+        kind: senses.burning.includes(target.entity.objectId) ? "extinguish" : "light",
+        target: target.id,
+      };
+    if (
+      target.omitted &&
+      scope.contents &&
+      policy.mobility?.archetypes.some(
+        (a) => a.container && a.id === target.entity.archetypeId.split("@")[0],
+      )
+    )
+      for (const thing of things)
+        if (thing.held) yield { kind: "put", objectId: thing.id, containerId: target.id };
+    if (!scope.use || target.held || !target.item.targetUses) continue;
+    for (const tool of things) {
+      if (tool === target || !(tool.omitted || target.omitted)) continue;
+      for (const use of tool.item.toolUses ?? [])
+        if (target.item.targetUses.includes(use))
+          yield { kind: "use", toolId: tool.id, targetId: target.id, use };
+    }
   }
 }
 
@@ -276,6 +305,7 @@ export function actionScope(
     if (kind === "listen" || kind === "touch")
       return (
         policy.entities.some((item) => item.discoverBy === kind || item.group) ||
+        policy.stateConditions?.some((c) => c.state === "found" && c.actions?.includes(kind)) ||
         game.tests?.some(({ act }) => act.kind === "sensed" && act.sense === kind)
       );
     if (type === "visitor.sense") return light || tested("sensed");
@@ -288,7 +318,14 @@ export function actionScope(
     if (kind === "hold" || kind === "pour") return use || conditions.has("amount");
     return kind === "lift" || kind === "let-go" || help === "lift";
   }
-  return { needed: !!needed, departure, relevant };
+  return {
+    needed: !!needed,
+    departure,
+    relevant,
+    use: use || event === "visitor.use",
+    contents: contents || policy.carrying || event === "visitor.mobility",
+    light: light || tested("sensed") || event === "visitor.sense",
+  };
 }
 
 export async function* choices(
@@ -320,8 +357,7 @@ export async function* choices(
     function* actions(): Generator<Ordinary | string> {
       for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
         yield { kind: "move", exit: exit.name };
-      if (objects.length || game.tests?.length)
-        yield* handling(policy, position, player, space!, objects);
+      if (scope.needed) yield* handling(policy, position, player, space!, objects, scope);
       // Explore transfers before changes to fixtures. This keeps the
       // alternatives for the next holder near the front of the layer.
       for (const offer of [...(offers ?? [])].sort(

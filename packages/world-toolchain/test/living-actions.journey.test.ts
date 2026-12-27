@@ -111,49 +111,47 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
 
   await rm(join(cwd, "resources"), { recursive: true, force: true });
   const put = { kind: "put", objectId, containerId: "beacon.chest" };
-  await writePack(
-    cwd,
-    await editVisitorPolicy(await privateLighthouseSource(), (policy) => ({
-      ...policy,
-      livingOnly: true,
-      maximumPlayers: 1,
-      spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({ ...space, exits: [] })),
-      mobility: {
-        ...policy.mobility,
-        archetypes: policy.mobility!.archetypes.map((a) => ({
-          ...a,
-          mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
-        })),
-      },
-      games: [
-        {
-          id: "race",
-          name: "Race",
-          about: "Stow the hammer.",
-          players: { min: 1, max: 1 },
-          start: { on: "players" },
-          tests: [{ ...swingTest, act: put }],
-          score: {
-            name: "Packing",
-            points: [
-              { id: "neat", worth: 1, when: { is: "tried", test: "swing", result: "good" } },
-              { id: "gallery", worth: 1, when: { is: "player-in", space: "beacon.gallery" } },
-            ],
-          },
-          endings: [
-            {
-              id: "packed",
-              name: "Packed",
-              how: "Pack neatly.",
-              says: "Done.",
-              result: "win",
-              when: { is: "score", atLeast: 1 },
-            },
+  const packing = await editVisitorPolicy(await privateLighthouseSource(), (policy) => ({
+    ...policy,
+    livingOnly: true,
+    maximumPlayers: 1,
+    spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({ ...space, exits: [] })),
+    mobility: {
+      ...policy.mobility,
+      archetypes: policy.mobility!.archetypes.map((a) => ({
+        ...a,
+        mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
+      })),
+    },
+    games: [
+      {
+        id: "race",
+        name: "Race",
+        about: "Stow the hammer.",
+        players: { min: 1, max: 1 },
+        start: { on: "players" },
+        tests: [{ ...swingTest, act: put }],
+        score: {
+          name: "Packing",
+          points: [
+            { id: "neat", worth: 1, when: { is: "tried", test: "swing", result: "good" } },
+            { id: "gallery", worth: 1, when: { is: "player-in", space: "beacon.gallery" } },
           ],
         },
-      ],
-    })),
-  );
+        endings: [
+          {
+            id: "packed",
+            name: "Packed",
+            how: "Pack neatly.",
+            says: "Done.",
+            result: "win",
+            when: { is: "score", atLeast: 1 },
+          },
+        ],
+      },
+    ],
+  }));
+  await writePack(cwd, packing);
   const offered = { player: 1, kind: "offer", act: put };
   // The first layer after pickup contains the plain act and all three claims.
   const stowing = run("winnability", "--max-positions", "12").result;
@@ -168,4 +166,41 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
       .map((e: { step: unknown }) => e.step),
   ).toEqual([offered, ...claims]);
   expect(replay(stowing.walkthrough)).toMatchObject({ status: "ok", result: { ending: "packed" } });
+
+  const dark = await editVisitorPolicy(packing, (policy) => ({
+    ...policy,
+    spaces: policy.spaces.map((space) => ({ ...space, dark: true })),
+  }));
+  await writePack(cwd, dark);
+  const packed = run("winnability", "--max-positions", "12").result;
+  expect(packed.walkthrough).toEqual([pickup, { player: 1, ...put, result: "good" }]);
+  expect(replay(packed.walkthrough)).toMatchObject({ result: { ending: "packed" } });
+
+  await writePack(
+    cwd,
+    await editVisitorPolicy(dark, (policy) => ({
+      ...policy,
+      entities: policy.entities.map((item) =>
+        item.id === objectId ? { ...item, discoverBy: "listen" } : item,
+      ),
+      stateConditions: [
+        { entityId: objectId, state: "found", actions: ["touch"], reason: "Feel for the hammer." },
+      ],
+      games: policy.games!.map((game) => ({ ...game, tests: [swingTest] })),
+    })),
+  );
+  // The hammer can strike from the floor, but only after this player finds it.
+  const struck = run("winnability", "--max-positions", "12").result;
+  expect(struck.walkthrough).toEqual([
+    { player: 1, kind: "offer", act: { kind: "touch" } },
+    {
+      player: 1,
+      kind: "use",
+      toolId: expect.stringMatching(/^visitor-object-\d+$/),
+      targetId: "beacon.desk",
+      use: "strike",
+      result: "good",
+    },
+  ]);
+  expect(replay(struck.walkthrough)).toMatchObject({ result: { ending: "packed" } });
 });
