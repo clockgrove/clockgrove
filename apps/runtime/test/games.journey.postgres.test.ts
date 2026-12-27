@@ -230,7 +230,11 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
         ...fact
       }: Record<string, unknown>) => fact,
     );
-    return { tests, answers, facts };
+    // Every act has its own command, so two climbs are compared without it.
+    const told = JSON.stringify({ tests, answers, facts }, (key, value) =>
+      key === "commandId" ? undefined : value,
+    );
+    return JSON.parse(told);
   };
   const say = async (who: Guest) =>
     (await call("shared_say", { token: who.token, text: "Well played." })).value.outcome;

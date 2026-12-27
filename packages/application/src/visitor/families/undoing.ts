@@ -2,9 +2,9 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   applyKeptPoints,
   createWorldState,
+  type GamePerson,
   gameFactOf,
   keptThroughUndo,
-  samePerson,
   type UndoneFact,
   undoneFactOf,
   type WorldState,
@@ -82,9 +82,13 @@ function subjectName(act: VisitorAct, id: string) {
   return act.behavior.policy.stances?.subjects.find((subject) => subject.id === id)?.asked[0];
 }
 
+/** One player has another membership and persona in each place, so an undo knows them as the world does. */
+const earnedBy = ({ principalId }: VisitorAct, one: Pick<GamePerson, "principalId">) =>
+  one.principalId === principalId;
+
 const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }: UndoneFact) => [
   ...kept
-    .filter((one) => samePerson(one, act))
+    .filter((one) => earnedBy(act, one))
     .map(({ game, points, worth, credit }) => {
       const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
       return `${credit?.says ?? points}: ${worth} on ${name}`;
@@ -138,11 +142,11 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         const point = gameFactOf(value);
         if (
           point?.action !== "game-points" ||
-          !samePerson(point, act) ||
+          !earnedBy(act, point) ||
           (!point.ending &&
             stays.some(
               (one) =>
-                one.gameId === point.gameId && one.points === point.points && samePerson(one, act),
+                one.gameId === point.gameId && one.points === point.points && earnedBy(act, one),
             ))
         )
           return [];
