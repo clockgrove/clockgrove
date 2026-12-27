@@ -168,38 +168,45 @@ it("keeps refusals across places at rest and on either side of a crossing", asyn
             { partitionRevision: BigInt(revision) },
           );
         }
-        if (restoredInTransit) {
-          // This is the act that will be undone. The pilot has left and hasn't heard the bluff yet.
-          const said = await call("play_act", {
-            token,
-            action: { kind: "say", text: "Is anyone there?" },
+        // Take back the bluff, then take back a truthful correction on the same crossing.
+        for (const claim of restoredInTransit ? ["It was silent.", "It rang."] : [undefined]) {
+          if (claim) {
+            const said = await call("play_act", {
+              token,
+              action: { kind: "say", text: "Is anyone there?" },
+            });
+            expect(said.value.outcome.status).toBe("committed");
+            await deliver(scope.tenantId!, departure);
+            expect(await talk(call, moved.token, claim)).toBe(
+              claim === "It rang." ? "It rang." : "No more about that.",
+            );
+          }
+          expect((await call("play_look", { token })).value.may.undo).toBe(true);
+          const asked = (await call("play_undo", { token })).value.outcome;
+          expect(asked.code).toBe("agreement-needed");
+          if (when === "travelling before undo")
+            await command(
+              scope,
+              operator,
+              "visitor.commons",
+              { action: { kind: "undo-agree", undoId: asked.undoId } },
+              "agreement-needed",
+            );
+          const agreed = (
+            await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" })
+          ).value.outcome;
+          expect(agreed).toMatchObject({
+            undone: { kept: ["the subject “the bell” stays closed"] },
           });
-          expect(said.value.outcome.status).toBe("committed");
-          await deliver(scope.tenantId!, departure);
-          expect(await talk(call, moved.token, "It was silent.")).toBe("No more about that.");
+          // Only the hall can hold it, or neither place while the pilot is on the way.
+          expect(
+            await sql(
+              `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND document::text LIKE '%"claimId"%'`,
+            ),
+          ).toBe(restoredInTransit ? "" : "beacon.hall");
+          if (!restoredInTransit)
+            expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
         }
-        expect((await call("play_look", { token })).value.may.undo).toBe(true);
-        const asked = (await call("play_undo", { token })).value.outcome;
-        expect(asked.code).toBe("agreement-needed");
-        if (when === "travelling before undo")
-          await command(
-            scope,
-            operator,
-            "visitor.commons",
-            { action: { kind: "undo-agree", undoId: asked.undoId } },
-            "agreement-needed",
-          );
-        const agreed = (await call("play_undo", { ...away, undoId: asked.undoId, answer: "agree" }))
-          .value.outcome;
-        expect(agreed).toMatchObject({ undone: { kept: ["the subject “the bell” stays closed"] } });
-        // Only the hall can hold it, or neither place while the pilot is on the way.
-        expect(
-          await sql(
-            `SELECT space_id FROM clockgrove.partition_states WHERE world_id='${scope.worldId}' AND document::text LIKE '%"claimId"%'`,
-          ),
-        ).toBe(restoredInTransit ? "" : "beacon.hall");
-        if (!restoredInTransit)
-          expect(await talk(call, token, "What about the bell?")).toBe("No more about that.");
         saved.push({
           scope,
           token: restoredInTransit ? moved.token : friend.token,
