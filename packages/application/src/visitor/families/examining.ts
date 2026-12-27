@@ -5,6 +5,7 @@ import {
   perceiveVisitorSpeech,
   type SpeechSource,
   validSpeechText,
+  visitorBodySenses,
   visitorDark,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
@@ -88,35 +89,45 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       ? joined({ examine: { target } })
       : undefined;
   },
-  offers: ({ things }) =>
-    things.length
-      ? [
+  offers({ things, people, personaId, place, policy, state, spaceId, act }) {
+    const visible =
+      visitorBodySenses(policy).includes("sight") &&
+      !visitorDark(policy, spaceId, state, act.senses);
+    const targets = [
+      ...things,
+      { id: "here", name: place.name },
+      ...(visible ? people.filter((person) => person.id !== personaId) : []),
+    ];
+    return [
+      {
+        ...offer(
+          { kind: "examine" },
+          "look closely",
+          VISITOR_EXAMINE,
+          {},
           {
-            ...offer(
-              { kind: "examine" },
-              "look closely",
-              VISITOR_EXAMINE,
-              {},
-              {
-                target: {
-                  kind: "one",
-                  needed: true,
-                  says: "the thing they look closely at",
-                  of: things.map(({ id, name }) => ({
-                    value: id,
-                    says: name,
-                    tells: `at ${name}`,
-                    gives: { target: id },
-                  })),
-                },
-              },
-            ),
-            hint: "to learn how a thing is, or read it",
-            everywhere: true,
+            target: {
+              kind: "one",
+              needed: true,
+              says: "the place, person or thing they look closely at",
+              of: targets.map(({ id, name }) => ({
+                value: id,
+                says: name,
+                tells: `at ${name}`,
+                gives: { target: id },
+              })),
+            },
           },
-        ]
-      : [],
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+        ),
+        hint: "to examine this place, a person or a thing, or read it",
+        everywhere: true,
+      },
+    ];
+  },
+  reads({ payload }) {
+    const named = [...textsIn(payload)];
+    return { named, personas: named };
+  },
   run(act, { examine }) {
     const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;
     const facts = installed.facts && { facts: installed.facts };

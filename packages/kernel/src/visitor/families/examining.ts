@@ -1,15 +1,21 @@
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   amountInWords,
   amountKind,
   countInWords,
+  guestLabel,
   isCharacter,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
 import { resolveVisitorSpeechAudience } from "../../perception/resolver.js";
-import { COUNTED_BY, sensesReaching } from "../body-senses.js";
+import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
@@ -27,11 +33,11 @@ import {
   factInWords,
   THING_FACTS_SENSED,
 } from "../plain-facts.js";
-import { ceilingOf, type MobilityState } from "../possessions.js";
-import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
+import { ceilingOf, type MobilityState, visitorInventory } from "../possessions.js";
+import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorItem, visitorItemById } from "../things.js";
 
-/** One fact a player learned of a thing, by the senses that told it. */
+/** One fact a player learned by the senses that told it. */
 export interface ExaminedFact {
   readonly fact: string;
   readonly senses: readonly FactSense[];
@@ -39,9 +45,9 @@ export interface ExaminedFact {
   readonly words: string;
 }
 
-/** What looking closely at a thing told one player. Nothing in it says that more was left untold. */
+/** What looking closely or lifting told one player. Nothing in it says that more was left untold. */
 export interface Examined {
-  /** The thing by the public handle this player names it by. */
+  /** The subject by the public handle this player names it by. */
   readonly targetId: string;
   readonly name: string;
   readonly text: string;
@@ -137,6 +143,136 @@ function canRead(policy: CarryingMap, thingId: string): boolean {
   return Array.isArray(reads) && reads.includes(script);
 }
 
+const PLACE = {
+  light: ["sight"],
+  weather: ["sight", "smell", "hearing"],
+  ground: ["sight", "touch"],
+  grip: ["sight", "touch"],
+  passages: ["sight", "hearing"],
+  footing: ["sight", "touch"],
+  sky: ["sight", "hearing"],
+  water: ["sight", "touch"],
+} as const;
+
+function declaredFacts(
+  policy: CarryingMap,
+  subject: string,
+  channels: Readonly<Record<string, readonly FactSense[]>>,
+  available: readonly FactSense[],
+): ExaminedFact[] {
+  return Object.entries(channels).flatMap(([fact, by]) => {
+    const record = visitorFactRecord(policy, subject, fact);
+    const senses = available.filter((sense) => by.includes(sense));
+    if (!senses.length || record?.secret || record?.value === undefined) return [];
+    return [{ fact, senses, ...factInWords(fact, record.value as FactValue) }];
+  });
+}
+
+/** Only the current room and bodies visible here can be named alongside things. */
+function surroundings(policy: CarryingMap, current: MobilityState, visitor: Here, target: string) {
+  const { spaceId, personaId } = visitor;
+  const lit = !visitorDark(policy, spaceId, current.state, visitor.senses);
+  const available = visitorBodySenses(policy).filter((sense) => lit || sense !== "sight");
+  const answer = (targetId: string, name: string, facts: ExaminedFact[]) => ({
+    ok: true as const,
+    objectId: decodeOpaqueId(targetId, "ObjectId"),
+    examined: {
+      targetId,
+      name,
+      facts,
+      text: facts.map(({ words }) => words).join(" ") || "You notice nothing more about it.",
+    },
+  });
+  if (target === "here" || target === spaceId) {
+    const room = policy.spaces.find(({ id }) => id === spaceId);
+    return room
+      ? answer(spaceId, room.name, declaredFacts(policy, spaceId, PLACE, available))
+      : unknown;
+  }
+  if (target === personaId || !available.includes("sight")) return unknown;
+  const body = current.state.visitors?.find(
+    (b) => b.personaId === target && b.spaceId === spaceId && b.steppedOut?.mode !== "out",
+  );
+  if (!body) return unknown;
+  const facts = declaredFacts(
+    policy,
+    VISITOR_BODY_KIND,
+    {
+      hands: ["sight"],
+      reach: ["sight"],
+      strength: ["sight"],
+      height: ["sight"],
+    },
+    available,
+  );
+  const seen = new Set<string>();
+  for (const id of visitorInventory(current.possessions, body.personaId)) {
+    const item = visitorItemById(policy, id);
+    const view = item && visitorItem(policy, visitor, item, true);
+    if (!view || seen.has(view.id)) continue;
+    seen.add(view.id);
+    facts.push({
+      fact: "carries",
+      senses: ["sight"],
+      value: view.name,
+      words: `They carry ${view.name}.`,
+    });
+  }
+  return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
+}
+
+/** Only a physical pickup attempt can reveal the hidden qualities of the thing itself. */
+export function feltOnLift(
+  policy: CarryingMap,
+  current: MobilityState,
+  visitor: Here,
+  id: ObjectId,
+): Examined | undefined {
+  if (!visitorBodySenses(policy).includes("touch")) return;
+  const hidden = THING_FACTS_SENSED.touch.filter(
+    (fact) => visitorFactRecord(policy, id, fact)?.secret,
+  );
+  if (!hidden.length) return;
+  const reached = visitorInView(policy, current, visitor, visitor.spaceId)?.get(id);
+  if (!reached?.loose || reached.held) return;
+  const item = visitorItemById(policy, id);
+  const view =
+    item &&
+    visitorItem(
+      policy,
+      visitor,
+      item,
+      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
+    );
+  if (!view) return;
+  const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
+  const facts: ExaminedFact[] = [];
+  for (const fact of hidden) {
+    const value = visitorFact(policy, id, fact);
+    if (value === undefined) continue;
+    if (
+      fact === "condition" &&
+      useConditions(reached.entity.useCondition).some((change) => ALTERED.has(change.value))
+    )
+      continue;
+    const felt =
+      fact === "mass"
+        ? feltMass(policy, current.state, id, true)
+        : fact === "material"
+          ? (reached.entity.physics?.material ?? value)
+          : value;
+    if (felt !== undefined)
+      facts.push({ fact, senses: ["touch"], ...factInWords(fact, felt as FactValue, strength) });
+  }
+  if (!facts.length) return;
+  return {
+    targetId: view.id,
+    name: view.name,
+    facts,
+    text: facts.map(({ words }) => words).join(" "),
+  };
+}
+
 /**
  * What a player learns by looking closely at the thing they name, from the world's state and the
  * pack's plain facts: only what their senses reach from where they stand and they know how to read.
@@ -151,7 +287,8 @@ export function examineThing(
   | { readonly ok: true; readonly objectId: ObjectId; readonly examined: Examined }
   | { readonly ok: false; readonly code: string; readonly reason: string } {
   const found = resolveVisitorTarget(policy, current, visitor, target);
-  if (!found.ok) return found;
+  if (!found.ok)
+    return found.code === "unknown-target" ? surroundings(policy, current, visitor, target) : found;
   const { objectId } = found;
   const item = visitorItemById(policy, objectId);
   const thing = current.state.entities.find((entity) => entity.objectId === objectId);
