@@ -670,7 +670,15 @@ export function runKernel(
   if (settledState && world) world.adopt(settledState);
   const recorded = elapsed?.events ?? result.events;
   const events = recorded.map((event, index) =>
-    draftOf(request, attribution, event, (residentOffset ?? 0) + index, recorded, firing, message?.eventId),
+    draftOf(
+      request,
+      attribution,
+      event,
+      (residentOffset ?? 0) + index,
+      recorded,
+      firing,
+      message?.eventId,
+    ),
   );
   const dispatches = worldReactionDispatches(request, events);
   const prefixes = previewPrefix as readonly {

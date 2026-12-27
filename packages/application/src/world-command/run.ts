@@ -1,4 +1,3 @@
-import { meetResidents } from "./encounters.js";
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import {
@@ -38,6 +37,7 @@ import { isResidentHearing } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
+import { meetResidents } from "./encounters.js";
 import {
   GamesUnreadError,
   PlaceMessageRefusedError,
@@ -227,8 +227,11 @@ export async function runWorldCommand(
         }
       : undefined;
   // A sealed round can settle someone else's pickup alongside the triggering act.
-  const encounters = beliefs && perception?.deeds?.encounters?.some(c=>c==="tell"||c==="warn"||c==="fetch")
-    ? perception.actors.filter(id=>learningOn(beliefs,id)) : [];
+  const encounters =
+    beliefs &&
+    perception?.deeds?.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch")
+      ? perception.actors.filter((id) => learningOn(beliefs, id))
+      : [];
   const guards =
     (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
@@ -242,7 +245,8 @@ export async function runWorldCommand(
       ? { actors: learners, personaId }
       : undefined;
   const learning =
-    request.clockCommand === undefined && (encounters.length > 0 || learners.length > 0 || guards.length > 0 || lead)
+    request.clockCommand === undefined &&
+    (encounters.length > 0 || learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
           ...(encounters.length && { encounters }),
@@ -510,19 +514,33 @@ export async function runWorldCommand(
             )
           : kernelStep;
         const standing = equipped
-            ? withStanding(
-                journalRequest,
-                locked,
-                step,
-                behavior,
-                equipped,
-                began,
-                perceived,
-                wallTime,
+          ? withStanding(
+              journalRequest,
+              locked,
+              step,
+              behavior,
+              equipped,
+              began,
+              perceived,
+              wallTime,
+            )
+          : step;
+        const result = settled(
+          locked.encounters && equipped && perceived && !locked.physicalBranch
+            ? meetResidents(
+                {
+                  request: journalRequest,
+                  locked,
+                  behavior,
+                  installed: equipped,
+                  perception: perceived,
+                  wallTime,
+                },
+                standing,
+                encounters,
               )
-            : step;
-        const result = settled(locked.encounters && equipped && perceived && !locked.physicalBranch ?
-          meetResidents({request:journalRequest, locked, behavior, installed:equipped, perception:perceived, wallTime},standing,encounters) : standing);
+            : standing,
+        );
         // What followed in the world and its games is in the same public count.
         const counted = result.dispatches?.length
           ? { ...result, dispatches: worldReactionDispatches(journalRequest, result.events) }

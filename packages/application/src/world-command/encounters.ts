@@ -1,74 +1,174 @@
 import { decodePerceptionRecorded } from "@clockgrove/contracts";
 import { entityIsActive, findEntity } from "@clockgrove/domain";
-import { deedChoices, DEFAULT_RELATIONSHIP_POLICY, executeWorldKernel, holdsDeed, visitorsOf } from "@clockgrove/kernel";
+import {
+  DEFAULT_RELATIONSHIP_POLICY,
+  deedChoices,
+  executeWorldKernel,
+  holdsDeed,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { type Acting, withActs } from "./acting.js";
 import { runKernel } from "./kernel-step.js";
 import type { WorldCommandAppend } from "./types.js";
 
 /** One meeting, from the private evidence held before play. Nothing heard here can cascade. */
-export function meetResidents(acting: Acting, step: WorldCommandAppend, learners: readonly string[]) {
-  const {locked,request,behavior,installed,perception} = acting;
+export function meetResidents(
+  acting: Acting,
+  step: WorldCommandAppend,
+  learners: readonly string[],
+) {
+  const { locked, request, behavior, installed, perception } = acting;
   const evidence = locked.encounters;
   const deeds = perception?.policy.deeds;
-  if (!deeds || !evidence?.beliefs.length || !step.after || !step.state || step.continuation ||
-    step.outcome !== "committed" || !step.events.length) return step;
+  if (
+    !deeds ||
+    !evidence?.beliefs.length ||
+    !step.after ||
+    !step.state ||
+    step.continuation ||
+    step.outcome !== "committed" ||
+    !step.events.length
+  )
+    return step;
   let after = step.after;
   let state = step.state;
   const events = [...step.events];
   const acts: WorldCommandAppend[] = [];
-  const resident = (id:string) => findEntity(after.state.entities,id);
-  const actors = learners.filter(id=>{
-    const actor = resident(id);
-    return actor?.needs && entityIsActive(actor);
-  }).sort();
-  const known = new Map(actors.map(id=>[id,new Set(evidence.beliefs.filter(b=>holdsDeed(b,id)).map(b=>b.proposition.subject))]));
-  const respond = (id:string,type:"character.call"|"character.go"|"social.tell",payload:object) => {
-    const {command} = request;
-    const {continuation:_,utilityAnswer:_answer,...snapshot} = locked;
-    const act = runKernel({
-      ...request,byActor:true,command:{...command,type,payload,expected:{partitionRevision:state.revision},attribution:{
-        effectiveActorId:id,immediateCauseId:events.at(-1)!.eventId,causalRootActionId:command.attribution.causalRootActionId,
-      }}
-    },behavior,executeWorldKernel,{...snapshot,document:after,revision:state.revision,schedules:state.schedules,holdings:{possessions:visitorsOf(after.state).held(),presentPersonas:[]}},undefined,perception,undefined,undefined,undefined,false,[],undefined,undefined,undefined,installed.policy,undefined,undefined,{spaces:installed.spaceDefinitions,message:undefined},events.length);
-    if(!act.after || !act.state || act.continuation || !act.events.length) return;
-    after=act.after;
-    state=act.state;
+  const resident = (id: string) => findEntity(after.state.entities, id);
+  const actors = learners
+    .filter((id) => {
+      const actor = resident(id);
+      return actor?.needs && entityIsActive(actor);
+    })
+    .sort();
+  const known = new Map(
+    actors.map((id) => [
+      id,
+      new Set(evidence.beliefs.filter((b) => holdsDeed(b, id)).map((b) => b.proposition.subject)),
+    ]),
+  );
+  const respond = (
+    id: string,
+    type: "character.call" | "character.go" | "social.tell",
+    payload: object,
+  ) => {
+    const { command } = request;
+    const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
+    const act = runKernel(
+      {
+        ...request,
+        byActor: true,
+        command: {
+          ...command,
+          type,
+          payload,
+          expected: { partitionRevision: state.revision },
+          attribution: {
+            effectiveActorId: id,
+            immediateCauseId: events.at(-1)!.eventId,
+            causalRootActionId: command.attribution.causalRootActionId,
+          },
+        },
+      },
+      behavior,
+      executeWorldKernel,
+      {
+        ...snapshot,
+        document: after,
+        revision: state.revision,
+        schedules: state.schedules,
+        holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
+      },
+      undefined,
+      perception,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      installed.policy,
+      undefined,
+      undefined,
+      { spaces: installed.spaceDefinitions, message: undefined },
+      events.length,
+    );
+    if (!act.after || !act.state || act.continuation || !act.events.length) return;
+    after = act.after;
+    state = act.state;
     events.push(...act.events);
     acts.push(act);
     return act;
   };
-  const policy=perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY;
-  const choices = (holderId:string,away:ReadonlySet<string>,listenerId?:string)=>deedChoices({
-    ...evidence,holderId,deeds,policy,at:Number(after.state.simulationTime),away,
-    quiet:new Set(resident(holderId)?.quietFor),...(listenerId && {listenerId}),
-  });
-  const called=new Set<string>();
-  if(deeds.encounters?.includes("fetch")) for(const holder of actors){
-    const toSpaceId=resident(holder)!.spaceId;
-    const away=new Set(actors.filter(id=>!called.has(id) && resident(id)?.spaceId!==toSpaceId));
-    const {fetchId}=choices(holder,away);
-    if(!fetchId) continue;
-    called.add(fetchId);
-    const call=respond(holder,"character.call",{schemaVersion:1,text:"Please come and help!"});
-    if(call?.perceptions?.perceptions?.some(({draft})=>{
-      if(draft.type!=="PerceptionRecorded" || draft.actorId!==fetchId) return false;
-      const {sourceEventType,perceived}=decodePerceptionRecorded(draft.payload);
-      return sourceEventType==="character.called" && (perceived?.actorId===holder || perceived?.recognizedId===holder);
-    })) respond(fetchId,"character.go",{schemaVersion:1,toSpaceId,reason:"Answering a call for help"});
-  }
+  const policy = perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY;
+  const choices = (holderId: string, away: ReadonlySet<string>, listenerId?: string) =>
+    deedChoices({
+      ...evidence,
+      holderId,
+      deeds,
+      policy,
+      at: Number(after.state.simulationTime),
+      away,
+      quiet: new Set(resident(holderId)?.quietFor),
+      ...(listenerId && { listenerId }),
+    });
+  const called = new Set<string>();
+  if (deeds.encounters?.includes("fetch"))
+    for (const holder of actors) {
+      const toSpaceId = resident(holder)!.spaceId;
+      const away = new Set(
+        actors.filter((id) => !called.has(id) && resident(id)?.spaceId !== toSpaceId),
+      );
+      const { fetchId } = choices(holder, away);
+      if (!fetchId) continue;
+      called.add(fetchId);
+      const call = respond(holder, "character.call", {
+        schemaVersion: 1,
+        text: "Please come and help!",
+      });
+      if (
+        call?.perceptions?.perceptions?.some(({ draft }) => {
+          if (draft.type !== "PerceptionRecorded" || draft.actorId !== fetchId) return false;
+          const { sourceEventType, perceived } = decodePerceptionRecorded(draft.payload);
+          return (
+            sourceEventType === "character.called" &&
+            (perceived?.actorId === holder || perceived?.recognizedId === holder)
+          );
+        })
+      )
+        respond(fetchId, "character.go", {
+          schemaVersion: 1,
+          toSpaceId,
+          reason: "Answering a call for help",
+        });
+    }
   const nobody = new Set<string>();
-  for(const holder of actors){
-    if(!known.get(holder)?.size) continue;
-    for(const listener of actors){
-      if(holder===listener || resident(holder)?.spaceId!==resident(listener)?.spaceId) continue;
-      const heard=known.get(listener)!;
-      for(const {payload} of choices(holder,nobody,listener).words){
-        if(!heard.has(payload.subjectId) && respond(holder,"social.tell",payload)) heard.add(payload.subjectId);
+  for (const holder of actors) {
+    if (!known.get(holder)?.size) continue;
+    for (const listener of actors) {
+      if (holder === listener || resident(holder)?.spaceId !== resident(listener)?.spaceId)
+        continue;
+      const heard = known.get(listener)!;
+      for (const { payload } of choices(holder, nobody, listener).words) {
+        if (!heard.has(payload.subjectId) && respond(holder, "social.tell", payload))
+          heard.add(payload.subjectId);
       }
     }
   }
-  if(!acts.length) return step;
-  const combined=withActs(acting,step,acts,{after,state,events,privateResponses:step.privateResponses??[]});
-  const graphs=[step,...acts].flatMap(act=>act.graph?[act.graph]:[]);
-  return {...combined,...(graphs.length && {graph:{nodes:graphs.flatMap(g=>g.nodes),ops:graphs.flatMap(g=>g.ops)}})};
+  if (!acts.length) return step;
+  const combined = withActs(acting, step, acts, {
+    after,
+    state,
+    events,
+    privateResponses: step.privateResponses ?? [],
+  });
+  const graphs = [step, ...acts].flatMap((act) => (act.graph ? [act.graph] : []));
+  return {
+    ...combined,
+    ...(graphs.length && {
+      graph: { nodes: graphs.flatMap((g) => g.nodes), ops: graphs.flatMap((g) => g.ops) },
+    }),
+  };
 }

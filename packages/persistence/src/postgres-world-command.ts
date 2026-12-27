@@ -805,17 +805,22 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
-          const encounters = learning?.encounters && await readDeedEvidence(
-              this.client, { ...key, worldId: request.command.target.worldId },
-              learning.encounters, physicalBranch,
-            );
+          const encounters =
+            learning?.encounters &&
+            (await readDeedEvidence(
+              this.client,
+              { ...key, worldId: request.command.target.worldId },
+              learning.encounters,
+              physicalBranch,
+            ));
           const discretion =
             learning?.discretion &&
             (await readDeedEvidence(
               this.client,
               { ...key, worldId: request.command.target.worldId },
               learning.discretion.actors,
-              physicalBranch, learning.discretion.personaId,
+              physicalBranch,
+              learning.discretion.personaId,
             ));
           const guardEvidence =
             learning?.guards &&
@@ -837,7 +842,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (
-            encounters === "malformed-row" || discretion === "malformed-row" ||
+            encounters === "malformed-row" ||
+            discretion === "malformed-row" ||
             learned === "malformed-row" ||
             guardEvidence === "malformed-row"
           )
@@ -1109,7 +1115,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
                 ...(encounters && encounters !== "malformed-row" && { encounters }),
-                ...(discretion && discretion !== "malformed-row" && learning?.discretion && { discretion: {...discretion, personaId: learning.discretion.personaId} }),
+                ...(discretion &&
+                  discretion !== "malformed-row" &&
+                  learning?.discretion && {
+                    discretion: { ...discretion, personaId: learning.discretion.personaId },
+                  }),
                 ...(guardEvidence && guardEvidence !== "malformed-row" && { guardEvidence }),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
                 ...(gameTables.size ? { gameTables } : {}),
@@ -1586,7 +1596,9 @@ const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
 async function readDeedEvidence(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
-  actors: readonly string[], branch: boolean, personaId?: string,
+  actors: readonly string[],
+  branch: boolean,
+  personaId?: string,
 ) {
   const edges = branch
     ? `SELECT DISTINCT ON (actor_id,payload->>'relationshipId') payload,event_id AS revision_event_id
