@@ -1178,7 +1178,7 @@ export async function readScenePerceptions(
     ) {
       const { clockPolicy } = event.payload as { clockPolicy: CanonicalNode };
       const clock = decodeTimelineClockPolicy(decodeCanonicalNode(clockPolicy));
-      const request =
+      const skip =
         !watching &&
         skipRequests(clock, at, identity).find(
           ({ player }) =>
@@ -1186,8 +1186,8 @@ export async function readScenePerceptions(
             player.worldMembershipId === event.attribution.worldMembershipId &&
             player.personaId === event.attribution.personaId,
         );
-      if (request)
-        await emit(event.partitionSequence, { ...event, wait: request.wait }, "skip", {
+      if (skip)
+        await emit(event.partitionSequence, { ...event, wait: skip.wait }, "skip", {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),

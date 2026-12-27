@@ -679,7 +679,7 @@ export function requireAbsentVisitor(
       throw new AuthorizationRefusedError("You do not have permission to visit this world.");
     const observer = { ...scope, watching: true };
     await authorizeVisitor(client, observer);
-    if (bodies) return authorizedBodies(client, observer, bodies);
+    return bodies ? authorizedBodies(client, observer, bodies) : undefined;
   });
 }
 

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 36
 // test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours.
 // test-reason: Guest perceptions, the committed clock and game seats, and webhook decisions meet at the PostgreSQL sweep.
 import { expect, it } from "vitest";
@@ -31,12 +31,13 @@ const table = {
   ],
 };
 
-it("tells only of a skip still waiting for Ada's word", async ({ onTestFinished }) => {
+it.concurrent("tells only of a skip still waiting for Ada's word", async ({ onTestFinished }) => {
   const town = await nightTown(onTestFinished, 3, undefined, [table]);
   const { ada, bo, call, teller, sweep, say, decided } = town;
   const { feed, register } = await teller(URL_);
   town.answers(feed.createWebhookHandler());
   await register(ada.token);
+  const handle = await town.registered();
   const token = ada.token;
   expect((await call("news", { token, kinds: ["skip"] })).value).toMatchObject({
     kinds: ["skip"],
@@ -49,16 +50,21 @@ it("tells only of a skip still waiting for Ada's word", async ({ onTestFinished 
       (await call("shared_sleep", { token: bo.token, minutes: 7, key })).value.outcome.waitingFor,
     ).toEqual([ada.personaId]);
   };
+  // A request is personal skip news. Bo chose it too, but already voted.
+  await register(bo.token);
+  await call("news", { token: bo.token, kinds: ["skip"] });
   await ask("first");
   expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await decided()).toBe("delayed:quiet_hours");
   await say(bo.token, "Still awake.");
-  expect(await sweep(3 * HOUR)).toEqual([]);
+  expect(await sweep(30 * MINUTE)).toEqual([]);
   expect((await call("news", { token })).value.used).toBe(0);
   await ask("second");
+  expect(await sweep(HOUR)).toEqual([]);
+  expect(await decided()).toContain("delayed:quiet_hours");
   const posts = await sweep(4 * HOUR);
   expect(posts).toHaveLength(1);
-  expect(JSON.parse(posts[0]!.body).data).toEqual({ handle: await town.registered() });
+  expect(JSON.parse(posts[0]!.body).data).toEqual({ handle });
   expect(await sweep(5 * HOUR)).toEqual([]);
   const read = (await call("shared_wait", { token })).value;
   expect(read.items).toContainEqual(
@@ -70,7 +76,7 @@ it("tells only of a skip still waiting for Ada's word", async ({ onTestFinished 
   );
 });
 
-it("sends a together turn once when the other player opens the next round", async ({
+it.concurrent("sends a together turn once when the other player opens the next round", async ({
   onTestFinished,
 }) => {
   const town = await nightTown(onTestFinished, 3, undefined, [table]);
@@ -83,6 +89,10 @@ it("sends a together turn once when the other player opens the next round", asyn
       (await call("shared_commons", { token, kind: "game-pass", gameId: "game-1" })).value.outcome
         .status,
     ).toBe("committed");
+  // A skip is visible to Ada, but she chose turns alone.
+  await call("shared_sleep", { token: bo.token, minutes: 7 });
+  expect(await sweep(11 * MINUTE)).toEqual([]);
+  expect(await decided()).toBe("");
   await pass(ada.token);
   await pass(bo.token);
   expect(await sweep(15 * MINUTE)).toEqual([]);

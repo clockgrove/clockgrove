@@ -38,7 +38,7 @@ import type { RuntimeScope } from "./types.js";
 import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
-import { worldAuthorization } from "./world-commands.js";
+import { isWorldWatcher, worldAuthorization } from "./world-commands.js";
 import { holdNews, type KeptNews, mayStillSend, signalWorldNews } from "./world-news.js";
 import {
   type NewsByKind,
@@ -506,7 +506,7 @@ async function currentWaits(
 ) {
   const { principalId, personaId, worldMembershipId } = context;
   const waits = new Set<string>();
-  if (!personaId || !worldMembershipId) return waits;
+  if (!personaId || !worldMembershipId || isWorldWatcher(context)) return waits;
   const reader = { principalId, personaId, worldMembershipId };
   const {
     document: { state },

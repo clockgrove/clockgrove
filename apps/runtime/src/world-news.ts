@@ -55,12 +55,13 @@ export function worldNewsRules(
   play: boolean,
 ): WorldNewsRules {
   const policy = visitorPolicyOf(policies);
+  const others = policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1;
   return {
     turns:
       policy?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule !== "free")) ??
       false,
-    skips: play && policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
-    others: policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
+    skips: play && others,
+    others,
     residents: policies.some((value) => residents.safeParse(value).success),
     lapses:
       policy !== undefined &&
