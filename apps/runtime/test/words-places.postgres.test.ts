@@ -4,13 +4,13 @@
 // test-reason: Exercises the Worker, guest tools, referee choice and both PostgreSQL place owners.
 
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 import { act } from "./guest-word-case.js";
 
 it("takes a guest through a permitted way in their own words", async ({ onTestFinished }) => {
   const climb = "Climb the stairs to the lantern.";
   const enter = "Go into the oil store.";
-  const { call } = await (await guestWorlds(onTestFinished))("passage", true, undefined, {
+  const world = await (await guestWorlds(onTestFinished))("passage", true, undefined, {
     behavior: {
       places: [
         { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall"] },
@@ -22,6 +22,7 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
       [climb]: act("move", { exit: "up" }),
     },
   });
+  const { call } = world;
   const { token } = (await call("shared_join")).value;
   const attempt = async (text: string, key: string) =>
     (await call("shared_attempt", { token, text, key })).value;
@@ -46,6 +47,11 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
   expect(again.token).toEqual(expect.any(String));
   expect(again.token === token).toBe(false);
   await expect
-    .poll(async () => (await call("shared_look", { token: again.token })).value.name)
+    .poll(async () => (await call("shared_look", { token: again.token })).value.place?.name)
     .toBe("Lantern room");
+  const events = await journalOf(world).events();
+  expect(events.filter(({ type }) => type.startsWith("place.")).map(({ type }) => type)).toEqual([
+    "place.departed",
+    "place.arrived",
+  ]);
 });
