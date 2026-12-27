@@ -1,3 +1,4 @@
+import { amountKind } from "@clockgrove/domain";
 import {
   knownVisitorItem,
   shopPrice,
@@ -71,8 +72,11 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const shops = policy.shops;
         const saleStories = state.saleStories?.flatMap((row) => {
           const id = known(row.actorId);
+          const goods = amountKind(policy, row.kind)?.one ?? row.kind;
+          const money = amountKind(policy, row.money);
+          const unit = (row.unitPrice === 1 ? money?.one : money?.many) ?? row.money;
           return id
-            ? [{ id, words: `I ${row.side} one ${row.kind} for ${row.unitPrice} ${row.money}.` }]
+            ? [{ id, words: `I ${row.side} one ${goods} for ${row.unitPrice} ${unit}.` }]
             : [];
         });
         const shopOffers = shops?.playerOffers?.flatMap((row) => {

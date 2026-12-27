@@ -1,0 +1,1 @@
+{"actors":["tallowmere.cooper","tallowmere.sawyer"],"modalities":{},"modality":"sight","policy":{"access":[],"attention":[],"modalities":[{"modality":"sight","range":5000}],"occlusions":[],"subscribers":[],"version":3,"viewers":[]},"schemaVersion":1,"type":"clockgrove.perception-policy"}

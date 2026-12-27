@@ -43,17 +43,17 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       ]);
       const purseId = "tallowmere.purse",
         hamper = "tallowmere.hamper";
-      const pickup=async(thingId:string)=>{
-        const {outcome}=(await call("shared_carry",{token,act:"pickup",thingId})).value;
-        expect(outcome,outcome?.reason).toMatchObject({status:"committed"});
+      const pickup = async (thingId: string) => {
+        const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId })).value;
+        expect(outcome, outcome?.reason).toMatchObject({ status: "committed" });
       };
       await pickup(purseId);
       await pickup(hamper);
-      const buy = async () => {
-        const [{ stockId, unitPrice, stockTag }] = await quotes();
+      const buy = (quote: { stockId: string; unitPrice: number; stockTag: string }) => {
+        const { stockId, unitPrice, stockTag } = quote;
         return { kind: "shop-buy", purseId, goodsId: hamper, stockId, unitPrice, stockTag };
       };
-      const cheap = await buy();
+      const cheap = buy((await call("play_look", { token })).value.look.quotes[0]);
       const divided = (
         await call("shared_commons", {
           token,
@@ -81,21 +81,18 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
           ],
         },
       ]);
-      const pay = async (action: object, status = "committed") => {
+      const pay = async (action: object, coins: number, barrels: number, status = "committed") => {
         const { value } = await call("play_act", { token, action });
-        expect(value.outcome,value.outcome?.reason).toMatchObject({ status });
-        return value.outcome;
-      };
-      const balance = async (coins: number, barrels: number) => {
-        expect((await look()).counted).toEqual(
+        expect(value.outcome, value.outcome?.reason).toMatchObject({ status });
+        expect(value.look.counted).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ id: purseId, count: coins }),
             expect.objectContaining({ id: hamper, count: barrels }),
           ]),
         );
+        return value;
       };
-      expect((await pay(cheap, "refused")).reason).toContain("9 coin");
-      await balance(10, 0);
+      expect((await pay(cheap, 10, 0, "refused")).outcome.reason).toContain("9 coin");
       const goodsId = divided.thingId;
       await pickup(goodsId);
       const posted = await look();
@@ -127,25 +124,20 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
           money: "coin",
         },
       ]);
-      await pay({ kind: "shop-work", offerId: "cut", purseId, goodsId, unitPrice: 6 });
-      await balance(16, 0);
-      await pay({ kind: "shop-sell", offerId: "log", purseId, goodsId, unitPrice: 5 });
-      await balance(21, 0);
+      await pay({ kind: "shop-work", offerId: "cut", purseId, goodsId, unitPrice: 6 }, 16, 0);
+      await pay({ kind: "shop-sell", offerId: "log", purseId, goodsId, unitPrice: 5 }, 21, 0);
       expect((await look()).saleStories).toEqual([
-        { id: "tallowmere.cooper", words: "I bought one oak for 5 coin." },
+        { id: "tallowmere.cooper", words: "I bought one oak log for 5 coins." },
       ]);
-      await pay({ kind: "shop-rent", offerId: "loft", purseId, unitPrice: 3 });
-      await balance(18, 0);
-      const dear = await buy();
-      await pay(dear);
-      await balance(9, 1);
-      expect((await pay(dear, "refused")).reason).toContain("9 coin");
-      await balance(9, 1);
-      await pay(await buy());
-      await balance(0, 2);
-      expect(await quotes()).toBeUndefined();
-      expect((await look()).saleStories).toEqual([
-        { id: "tallowmere.cooper", words: "I sold one barrel for 9 coin." },
+      const rent = await pay({ kind: "shop-rent", offerId: "loft", purseId, unitPrice: 3 }, 18, 0);
+      const dear = buy(rent.look.quotes[0]);
+      const first = await pay(dear, 9, 1);
+      expect((await pay(dear, 9, 1, "refused")).outcome.reason).toContain("9 coin");
+      await pay(buy(first.look.quotes[0]), 0, 2);
+      const soldOut = await look();
+      expect(soldOut.quotes).toBeUndefined();
+      expect(soldOut.saleStories).toEqual([
+        { id: "tallowmere.cooper", words: "I sold one barrel for 9 coins." },
       ]);
       const journal = journalOf({ world, fixture: undefined });
       const sql = async (query: string) =>
@@ -181,6 +173,14 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
         }),
       ]);
       await journal.replays();
+      // Perception catch-up follows the command. Count both residents, including the nearby sawyer.
+      await expect
+        .poll(() =>
+          sql(`SELECT coalesce(jsonb_agg(c.actor_id),'[]') FROM clockgrove.cognitive_events c
+        JOIN clockgrove.events e ON e.event_id=c.payload->>'sourceEventId'
+        WHERE c.event_type='EpisodeRecorded' AND e.payload->'fact'->>'action' IN ('shop-buy','shop-sell')`),
+        )
+        .toEqual(["tallowmere.cooper", "tallowmere.cooper", "tallowmere.cooper"]);
     });
   });
 });
