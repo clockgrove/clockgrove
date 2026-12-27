@@ -50,6 +50,7 @@ const characterPhrases: Readonly<Record<string, string>> = {
   "place.returned": "{actor} is back.",
   "lift.carried": "{actor} carry {target} together.",
   "lift.raised": "{actor} lift {target} together.",
+  "way.released": "{actor} let go of the way.",
   "lift.set-down": "{actor} set down {target}.",
   "order.told": "{actor} tells {target} what they were sent to say.",
   "resident.took": "{actor} takes {target}.",
