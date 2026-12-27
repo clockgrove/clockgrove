@@ -73,7 +73,6 @@ it("remembers the local way and only the name seen before departure", async ({
       await scene("perception-fault", { on: "true" });
       await act("south", "visitor.move", { exit: "south" });
       await act("back", "visitor.move", { exit: "north" });
-      await act("leave", "visitor.leave");
       const memories = async () =>
         JSON.parse(
           await sql(`SELECT coalesce(json_agg(json_build_array(p.actor_id,p.command_id,p.payload->>'modality',p.payload->'perceived') ORDER BY p.actor_id,p.actor_sequence),'[]')
@@ -101,6 +100,8 @@ it("remembers the local way and only the name seen before departure", async ({
       });
       expect(await memories()).toEqual([expected[0], expected[4]]);
       await owner.replace(true);
+      await scene("perception-fault", { on: "false" });
+      await act("leave", "visitor.leave");
       await scene("perception-passes");
       expect(await memories()).toEqual(expected);
       await expectHistoryReplayInert(owner);
