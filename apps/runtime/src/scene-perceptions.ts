@@ -139,7 +139,8 @@ import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "
 import {
   claimedThing,
   contactOf,
-  describeHandling,giftChanges,
+  describeHandling,
+  giftChanges,
   placedThing,
   thingAct,
 } from "./scene-friends.js";
@@ -1470,7 +1471,7 @@ export async function readScenePerceptions(
       (!policy ||
         perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
     if (!media && visitors && entry.before.gifts !== at.gifts) {
-      for(const {gift,describe} of giftChanges(event,entry.before,at)){
+      for (const { gift, describe } of giftChanges(event, entry.before, at)) {
         const { from, to, objectId } = gift;
         const involved = [from, to].some((p) => visitorKey(p) === visitorKey(identity));
         if (!involved && (spaceId !== gift.spaceId || !(await seesChange(undefined)))) continue;
@@ -1482,7 +1483,7 @@ export async function readScenePerceptions(
           objectId,
         );
         const what = shown?.name ?? "something";
-        const description=describe(giver,recipient,what);
+        const description = describe(giver, recipient, what);
         await emit(
           event.partitionSequence,
           event,

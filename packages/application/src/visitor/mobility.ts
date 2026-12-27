@@ -113,7 +113,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
-  readonly acceptedGiftId?:string;
+  readonly acceptedGiftId?: string;
   readonly offered?: NonNullable<WorldState["gifts"]>[number];
   readonly tracks?: readonly Track[];
   readonly recallWitnesses?: readonly string[];
@@ -265,7 +265,7 @@ export function movePossessions(
       installed.policy,
       { state: next, possessions: (settled ?? result).possessions },
       resolved.kind === "crossSpace" ? resolved.spaceId : spaceId,
-      receiving??{ personaId, senses },
+      receiving ?? { personaId, senses },
     ),
     payload: {
       action: resolved,
@@ -488,7 +488,7 @@ export function moveThing(
   held: Held,
   action: LocalAction,
   hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
-  accepting?: {recipient:VisitorAct;giftId:string},
+  accepting?: { recipient: VisitorAct; giftId: string },
 ): WorldCommandAppend {
   const target =
     action.kind === "pickup" || action.kind === "drop"
@@ -501,7 +501,7 @@ export function moveThing(
           })
         : undefined;
   if (target) return target;
-  const moved = movePossessions(act, held, action,undefined,accepting?.recipient);
+  const moved = movePossessions(act, held, action, undefined, accepting?.recipient);
   const lifted = () =>
     action.kind === "pickup"
       ? feltOnLift(act.policy, act.current, act, action.objectId)
@@ -554,7 +554,7 @@ export function moveThing(
     ...(gone && { next: gone.changed }),
     payload: {
       ...payload,
-      ...(accepting&&{acceptedGiftId:accepting.giftId}),
+      ...(accepting && { acceptedGiftId: accepting.giftId }),
       ...(seenBy && { recallWitnesses: seenBy }),
       ...(placed && hold),
     },

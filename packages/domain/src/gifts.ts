@@ -24,7 +24,7 @@ const factSchema = z.strictObject({
 });
 // package-export
 export function giftFact(value: unknown): GiftFact | undefined {
-  if(!value||typeof value!=="object"||!("kind" in value)||value.kind!=="gift")return;
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "gift") return;
   const result = factSchema.safeParse(value);
   return result.success ? (result.data as GiftFact) : undefined;
 }

@@ -57,13 +57,19 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
     expect(await carry(a, "give", id, b.personaId)).toMatchObject(ok);
     return (await look(b)).gifts[0].id as string;
   };
-  const ended = { status: "refused", code: "gift-refused",reason:"That offer is no longer open." };
+  const ended = {
+    status: "refused",
+    code: "gift-refused",
+    reason: "That offer is no longer open.",
+  };
   const name = (p: Player) => "Guest " + p.personaId.slice(14, 20);
   const giver = name(a),
     receiver = name(b);
   expect(await carry(a, "pickup", chest)).toMatchObject(ok);
   const first = await offer(chest);
-  expect((await look(b)).gifts).toEqual([{id:first,incoming:true,personId:a.personaId,personName:giver,name:"Chest"}]);
+  expect((await look(b)).gifts).toEqual([
+    { id: first, incoming: true, personId: a.personaId, personName: giver, name: "Chest" },
+  ]);
   expect((await look(a)).inventory).toEqual([chest]);
   expect(await carry(c, "accept", first)).toMatchObject(ended);
   const second = await offer(chest);

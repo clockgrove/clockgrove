@@ -1,6 +1,7 @@
 import {
   createWorldState,
-  type GiftFact,type VisitorIdentity,
+  type GiftFact,
+  type VisitorIdentity,
   visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
@@ -22,7 +23,6 @@ import { offer, type VisitorScene } from "./offers.js";
 type Gift = NonNullable<WorldState["gifts"]>[number];
 type Give = Extract<MobilityAction, { kind: "give" }>;
 export type Reply = { kind: "accept-gift" | "decline-gift" | "withdraw-gift"; giftId: string };
-
 
 const identity = ({ principalId, worldMembershipId, personaId }: VisitorIdentity) => ({
   principalId,
@@ -158,6 +158,6 @@ export function answerGift(act: VisitorAct, held: Held, reply: Reply) {
     { ...held, holdings },
     { kind: "give", objectId, recipient: { kind: "persona", personaId: to.personaId } },
     undefined,
-    {recipient:act,giftId:gift.id},
+    { recipient: act, giftId: gift.id },
   );
 }

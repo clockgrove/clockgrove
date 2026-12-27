@@ -18,7 +18,8 @@ import {
 } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
-  giftFact,parseOwningFact,
+  giftFact,
+  parseOwningFact,
   parseVisitorElementFact,
   returnExit,
   type WorldState,
@@ -32,25 +33,40 @@ import {
 } from "@clockgrove/kernel";
 
 /** Changes are read at the event cut so a replacement and a later pickup cannot revive an old offer. */
-export function giftChanges(event: StoredEvent,before:WorldState,after:WorldState){
- const prior=new Map(before.gifts?.map(g=>[g.id,g]));
- const current=new Map(after.gifts?.map(g=>[g.id,g]));
- const reply=event.type===VISITOR_COMMONS?giftFact((event.payload as {fact?:unknown}).fact):undefined;
- const accepted=event.type===VISITOR_MOBILITY?(event.payload as MobilityPayload).acceptedGiftId:undefined;
- const changes=[];
- for(const [id,gift] of prior){
- if(current.has(id))continue;
- changes.push({gift,describe(giver:string,recipient:string,what:string){
- if(accepted===id)return `${recipient} accepts ${what} from ${giver}. ${giver} gives ${what} to ${recipient}.`;
- if(reply?.gift.id===id){
- if(reply.action==="decline")return `${recipient} declines ${what} from ${giver}.`;
- if(reply.action==="withdraw")return `${giver} withdraws the offer of ${what} to ${recipient}.`;
- }
- return `${giver}'s offer of ${what} to ${recipient} ends.`;
- }});
- }
- for(const [id,gift] of current)if(!prior.has(id))changes.push({gift,describe:(giver:string,recipient:string,what:string)=>`${giver} offers ${what} to ${recipient}.`});
- return changes;
+export function giftChanges(event: StoredEvent, before: WorldState, after: WorldState) {
+  const prior = new Map(before.gifts?.map((g) => [g.id, g]));
+  const current = new Map(after.gifts?.map((g) => [g.id, g]));
+  const reply =
+    event.type === VISITOR_COMMONS
+      ? giftFact((event.payload as { fact?: unknown }).fact)
+      : undefined;
+  const accepted =
+    event.type === VISITOR_MOBILITY ? (event.payload as MobilityPayload).acceptedGiftId : undefined;
+  const changes = [];
+  for (const [id, gift] of prior) {
+    if (current.has(id)) continue;
+    changes.push({
+      gift,
+      describe(giver: string, recipient: string, what: string) {
+        if (accepted === id)
+          return `${recipient} accepts ${what} from ${giver}. ${giver} gives ${what} to ${recipient}.`;
+        if (reply?.gift.id === id) {
+          if (reply.action === "decline") return `${recipient} declines ${what} from ${giver}.`;
+          if (reply.action === "withdraw")
+            return `${giver} withdraws the offer of ${what} to ${recipient}.`;
+        }
+        return `${giver}'s offer of ${what} to ${recipient} ends.`;
+      },
+    });
+  }
+  for (const [id, gift] of current)
+    if (!prior.has(id))
+      changes.push({
+        gift,
+        describe: (giver: string, recipient: string, what: string) =>
+          `${giver} offers ${what} to ${recipient}.`,
+      });
+  return changes;
 }
 
 export function claimedThing(payload: unknown) {
