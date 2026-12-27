@@ -189,9 +189,12 @@ export function standingSoundChanges(
     const origin = source(sound, states?.after);
     // Turn games compare silence at the source and deliver at its final position.
     if (!states?.trackSource && (!previous || !origin)) continue;
-    const was = previous && !silent(prior, sound, previous, before)
-      ? states?.trackSource ? previous : origin
-      : undefined;
+    const was =
+      previous && !silent(prior, sound, previous, before)
+        ? states?.trackSource
+          ? previous
+          : origin
+        : undefined;
     const now = origin && !silent(next, sound, origin, after) ? origin : undefined;
     if (was === now) continue;
     // Test both ranges at each listener's final position. A moving source may leave
