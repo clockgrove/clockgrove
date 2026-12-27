@@ -26,15 +26,10 @@ for(const name of ["cards","fight"])it(`plays ${name} to an end against the keep
  const {token,world}= (await call("start_world",{entry:"one"})).value;
  const games=async()=>(await call("shared_games",{token})).value;
  const gameId=(await games()).playing[0].id;
- const play=async(fields:object)=>(await call("shared_commons",{token,gameId,...fields})).value.outcome;
- if(fight){
- expect((await call("shared_use",{token,toolId:hammer,targetId:"beacon.desk",use:"strike"})).value.outcome).toMatchObject({status:"committed"});
- }else{
- const {holding}=(await call("shared_look",{token})).value;
- expect(await play({kind:"lay",holdingId:"deck",pileId:"defend",pieceIds:[holding.pieces[0].id]})).toMatchObject({status:"committed"});
- }
-
- const {perceived}= (await call("shared_wait",{token})).value;
+ const {value:{outcome,perceived}}=fight?
+ await call("shared_use",{token,toolId:hammer,targetId:"beacon.desk",use:"strike"}):
+ await call("shared_commons",{token,gameId,kind:"lay",holdingId:"deck",pileId:"defend",pieceIds:[(await call("shared_look",{token})).value.holding.pieces[0].id]});
+ expect(outcome).toMatchObject({status:"committed"});
  expect(perceived).toEqual(expect.arrayContaining([expect.stringMatching(fight?/glass/i:/laid .* face up/i)]));
  const sql=truthOf(fixture as never);
  expect((await games()).ended[0]).toMatchObject({ending:"won"});
