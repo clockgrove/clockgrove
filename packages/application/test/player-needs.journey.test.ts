@@ -145,13 +145,13 @@ function session(
     hazard === "burn"
       ? initialWorldElements(
           {
-            entities: [{ id: "post", name: "Post", description: "Post" }],
+            entities: [{ id: "post" }],
             game: { fire: true },
             elementClasses: [{ material: "cloth", class: "cloth" }],
             facts: [{ subject: "post", fact: "material", value: "cloth", status: "confirmed" }],
           },
           0n,
-          100n,
+          pack.policy.decisionIntervalMs,
         )!
       : undefined;
   const elements = materials
@@ -160,7 +160,7 @@ function session(
         things: { post: { heat: "burning" as const, wetness: "dry" as const, burnt: 1 } },
       }
     : hazard &&
-      initialWorldElements({ entities: [] }, 0n, 100n, [
+      initialWorldElements({ entities: [] }, 0n, pack.policy.decisionIntervalMs, [
         {
           spaceId: hazard === "enter" ? "pool" : "zone",
           levels: ["Dry", "Deep"],
@@ -987,15 +987,15 @@ it("charges a rising flood once at its journal event and keeps the victims priva
   });
   for (const who of ["pat", "doc", "sam"])
     await run(who, { kind: "harm-agreement", choice: "present" });
-  const flooded = await advance(100n);
+  const flooded = await advance(pack.policy.decisionIntervalMs);
   expect(flooded.refusal).toBeUndefined();
   const event = flooded.events.find((e) => e.type === "elements.changed")!;
   expect(body().needs).toMatchObject({ health: 6800, injury: { cause: event.eventId } });
   expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
-  expect((await advance(200n)).refusal).toBeUndefined();
+  expect((await advance(pack.policy.decisionIntervalMs * 2n)).refusal).toBeUndefined();
   expect(body("sam").needs?.health).toBe(6800);
   const safe = session(true, false, false, { hazard: "rise", harmSteps: { deepWater: 3200 } });
-  expect((await safe.advance(100n)).refusal).toBeUndefined();
+  expect((await safe.advance(pack.policy.decisionIntervalMs)).refusal).toBeUndefined();
   expect(safe.body().needs?.health).toBe(10000);
 });
 
@@ -1004,12 +1004,12 @@ it("withholds a burning support's collapse until agreed and replays its landing"
     hazard: "burn",
     harmSteps: { collapse: 4000 },
   });
-  const denied = await advance(100n);
+  const denied = await advance(pack.policy.decisionIntervalMs);
   expect(denied.refusal).toBeUndefined();
   expect(denied.events.some((e) => e.type === "structure.damaged")).toBe(false);
   for (const who of ["pat", "doc", "sam"])
     await run(who, { kind: "harm-agreement", choice: "present" });
-  const fallen = await advance(200n);
+  const fallen = await advance(pack.policy.decisionIntervalMs * 2n);
   expect(fallen.refusal).toBeUndefined();
   const event = fallen.events.find((e) => e.type === "structure.damaged")!;
   expect(body().needs).toMatchObject({ health: 6000, injury: { cause: event.eventId } });
