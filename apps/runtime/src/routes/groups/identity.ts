@@ -44,7 +44,6 @@ async function linkIdentity(
       server.bindings.identityLinking,
       note,
       (max) => readBoundedText(request, max),
-      readMetadata,
     );
   } catch (error) {
     if (!(error instanceof AuthenticationRefusedError)) throw error;
