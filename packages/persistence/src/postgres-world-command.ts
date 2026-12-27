@@ -805,13 +805,17 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
+          const encounters = learning?.encounters && await readDeedEvidence(
+              this.client, { ...key, worldId: request.command.target.worldId },
+              learning.encounters, physicalBranch,
+            );
           const discretion =
             learning?.discretion &&
-            (await readDiscretion(
+            (await readDeedEvidence(
               this.client,
               { ...key, worldId: request.command.target.worldId },
-              learning.discretion,
-              physicalBranch,
+              learning.discretion.actors,
+              physicalBranch, learning.discretion.personaId,
             ));
           const guardEvidence =
             learning?.guards &&
@@ -833,7 +837,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
           if (
-            discretion === "malformed-row" ||
+            encounters === "malformed-row" || discretion === "malformed-row" ||
             learned === "malformed-row" ||
             guardEvidence === "malformed-row"
           )
@@ -1104,7 +1108,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
-                ...(discretion && discretion !== "malformed-row" && { discretion }),
+                ...(encounters && encounters !== "malformed-row" && { encounters }),
+                ...(discretion && discretion !== "malformed-row" && learning?.discretion && { discretion: {...discretion, personaId: learning.discretion.personaId} }),
                 ...(guardEvidence && guardEvidence !== "malformed-row" && { guardEvidence }),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
                 ...(gameTables.size ? { gameTables } : {}),
@@ -1577,22 +1582,21 @@ const inheritedBeliefs = `WITH ${COGNITIVE_OVERLAY_CTE},
             AND local.actor_id = inherited.actor_id AND local.belief_id = inherited.belief_id)
      )`;
 
-/** Only the requester's deeds and the residents' outgoing ties to that persona. */
-async function readDiscretion(
+/** Current deeds and outgoing ties, scoped to the asker for a discretion request. */
+async function readDeedEvidence(
   client: PostgreSqlClient,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
-  { actors, personaId }: NonNullable<WorldLearningRead["discretion"]>,
-  branch: boolean,
+  actors: readonly string[], branch: boolean, personaId?: string,
 ) {
   const edges = branch
     ? `SELECT DISTINCT ON (actor_id,payload->>'relationshipId') payload,event_id AS revision_event_id
          FROM cognitive_overlay
         WHERE actor_id=ANY($4::text[]) AND event_type='RelationshipRevised'
-          AND payload->>'toActorId'=$5
+          AND ($5::text IS NULL OR payload->>'toActorId'=$5)
         ORDER BY actor_id,payload->>'relationshipId',read_sequence DESC`
     : `SELECT payload,revision_event_id FROM clockgrove.actor_relationships
         WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3
-          AND actor_id=ANY($4::text[]) AND to_actor_id=$5`;
+          AND actor_id=ANY($4::text[]) AND ($5::text IS NULL OR to_actor_id=$5)`;
   // Keep the ordinary decision bound per resident, applied after filtering to the asker.
   const result = await client.query(
     `${branch ? inheritedBeliefs : ""}
@@ -1602,7 +1606,7 @@ async function readDiscretion(
         WHERE ${branch ? "" : "belief.tenant_id=$1 AND belief.world_id=$2 AND belief.timeline_id=$3 AND"}
           belief.actor_id=actor.actor_id AND belief.status IN ('active','weakened','consolidated')
           AND belief.confidence > 0 AND coalesce(belief.payload->>'evidenceStatus','') <> 'contradicted'
-          AND belief.payload->'deed'->'doer'->>'personId'=$5
+          AND belief.payload ? 'deed' AND ($5::text IS NULL OR belief.payload->'deed'->'doer'->>'personId'=$5)
           ${stillRemembered("belief.revision_event_id")}
         ORDER BY (belief.payload->'deed'->>'at')::bigint DESC,
                  (belief.payload->'deed'->>'atRevision')::numeric DESC NULLS LAST, belief.belief_id
@@ -1611,7 +1615,7 @@ async function readDiscretion(
      UNION ALL
      SELECT 'edge' AS kind, edge.payload FROM (${edges}) AS edge
       WHERE true ${stillRemembered("edge.revision_event_id")}`,
-    [key.tenantId, key.worldId, key.timelineId, actors, personaId, LEARNED_READ_LIMIT],
+    [key.tenantId, key.worldId, key.timelineId, actors, personaId ?? null, LEARNED_READ_LIMIT],
   );
   try {
     const beliefs = [];
@@ -1621,7 +1625,7 @@ async function readDiscretion(
       if (row.kind === "belief") beliefs.push(decodeBeliefRevised(row.payload));
       else relationships.push(decodeRelationshipRevised(row.payload));
     }
-    return { personaId, beliefs, relationships };
+    return { beliefs, relationships };
   } catch (error) {
     if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;

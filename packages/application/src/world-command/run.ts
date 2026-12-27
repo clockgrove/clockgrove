@@ -1,3 +1,4 @@
+import { meetResidents } from "./encounters.js";
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { LearnedCognition } from "@clockgrove/domain";
 import {
@@ -226,6 +227,8 @@ export async function runWorldCommand(
         }
       : undefined;
   // A sealed round can settle someone else's pickup alongside the triggering act.
+  const encounters = beliefs && perception?.deeds?.encounters?.some(c=>c==="tell"||c==="warn"||c==="fetch")
+    ? perception.actors.filter(id=>learningOn(beliefs,id)) : [];
   const guards =
     (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
@@ -239,9 +242,10 @@ export async function runWorldCommand(
       ? { actors: learners, personaId }
       : undefined;
   const learning =
-    request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
+    request.clockCommand === undefined && (encounters.length > 0 || learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(encounters.length && { encounters }),
           ...(discretion && { discretion }),
           ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
@@ -273,7 +277,7 @@ export async function runWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
-        if (residents && locked.live) {
+        if ((residents || locked.encounters) && locked.live) {
           // Trials share the same immutable document, as with standing acts.
           const { live: _, ...snapshot } = locked;
           locked = snapshot;
@@ -505,8 +509,7 @@ export async function runWorldCommand(
               perceived,
             )
           : kernelStep;
-        const result = settled(
-          equipped
+        const standing = equipped
             ? withStanding(
                 journalRequest,
                 locked,
@@ -517,8 +520,9 @@ export async function runWorldCommand(
                 perceived,
                 wallTime,
               )
-            : step,
-        );
+            : step;
+        const result = settled(locked.encounters && equipped && perceived && !locked.physicalBranch ?
+          meetResidents({request:journalRequest, locked, behavior, installed:equipped, perception:perceived, wallTime},standing,encounters) : standing);
         // What followed in the world and its games is in the same public count.
         const counted = result.dispatches?.length
           ? { ...result, dispatches: worldReactionDispatches(journalRequest, result.events) }

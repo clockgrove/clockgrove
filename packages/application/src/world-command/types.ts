@@ -245,6 +245,7 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
+  readonly encounters?: Omit<NonNullable<LockedPartitionState["discretion"]>, "personaId">;
   /** Private evidence for an answer about the requesting persona. */
   readonly discretion?: {
     readonly personaId: string;
@@ -262,6 +263,7 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
+  readonly encounters?: readonly string[];
   readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
   readonly guards?: readonly string[];
