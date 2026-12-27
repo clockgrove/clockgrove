@@ -466,6 +466,10 @@ ALTER TABLE ONLY clockgrove.partition_state_rows
 ALTER TABLE ONLY clockgrove.snapshots
     ADD CONSTRAINT snapshots_pkey PRIMARY KEY (tenant_id, snapshot_id);
 
+-- The first place holds visitor records for the whole world (readSharedWorld).
+CREATE INDEX partition_first_space ON clockgrove.partition_states
+  (tenant_id,world_id,timeline_id,space_id COLLATE "C") INCLUDE (partition_id);
+
 CREATE INDEX partition_open_catch_up ON clockgrove.partition_states USING btree (catch_up_reconcile_attempted_at NULLS FIRST, tenant_id, timeline_id, partition_id) WHERE (catch_up_run_id IS NOT NULL);
 
 CREATE INDEX partition_schedules_done_updated_at ON clockgrove.partition_schedules USING btree (tenant_id, timeline_id, partition_id, updated_at) WHERE (status = 'done'::text);

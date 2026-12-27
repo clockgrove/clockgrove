@@ -23,7 +23,7 @@ DECLARE
   v_schedules jsonb := p_request->'schedules';
   v_continuation jsonb;
   v_rows jsonb;
-  v_row jsonb;
+  v_operation text;
   committed_events jsonb := '[]'::jsonb;
   committed_result jsonb;
   recorded_at text;
@@ -407,14 +407,21 @@ BEGIN
       RAISE EXCEPTION 'partition revision conflict' USING ERRCODE = 'CG003',
         DETAIL = (v_open->>'basisRevision') || ':' || coalesce(actual_revision::text, '0');
     END IF;
-    -- Only the world rows the act changed: each leaves, and a changed or new one returns. One key
-    -- lookup each, since a join with the changes may scan every row the table holds.
-    FOR v_row IN SELECT entry FROM jsonb_array_elements((v_rows->'removed') || (v_rows->'put')) AS entry LOOP
+    -- The partition is locked. Look up each changed address by its primary key, then
+    -- delete the batch together so undo and fork history see one transition table.
+    -- Removals must all exist (including no duplicate keys). Puts may be new.
+    FOREACH v_operation IN ARRAY ARRAY['removed','put'] LOOP
+      IF jsonb_array_length(v_rows->v_operation) = 0 THEN CONTINUE; END IF;
       DELETE FROM clockgrove.partition_state_rows AS held
        WHERE held.tenant_id = v_tenant AND held.timeline_id = v_timeline
-         AND held.partition_id = v_partition
-         AND held.collection = v_row->>0 AND held.row_key = v_row->>1;
-      IF NOT FOUND AND jsonb_array_length(v_row) = 2 THEN
+         AND held.partition_id = v_partition AND held.ctid = ANY (ARRAY(
+           SELECT (SELECT candidate.ctid FROM clockgrove.partition_state_rows candidate
+                    WHERE candidate.tenant_id = v_tenant AND candidate.timeline_id = v_timeline
+                      AND candidate.partition_id = v_partition
+                      AND candidate.collection = entry->>0 AND candidate.row_key = entry->>1)
+             FROM jsonb_array_elements(v_rows->v_operation) AS entry));
+      GET DIAGNOSTICS matched = ROW_COUNT;
+      IF v_operation = 'removed' AND matched <> jsonb_array_length(v_rows->v_operation) THEN
         RAISE EXCEPTION 'partition state change removes a row it does not hold' USING ERRCODE = '22023';
       END IF;
     END LOOP;
