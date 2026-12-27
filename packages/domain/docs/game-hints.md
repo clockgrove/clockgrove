@@ -8,6 +8,18 @@ may name one of the score's points ([the pack's fields](../../world-pack-sdk/doc
 point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The latter uses
 the game's optional `noHints` sentence.
 
+With `walkthroughHints` the engine looks for the fewest acts to a win from the
+player's current position, possessions, score and elapsed time. It explores exits in
+map order before handling things, settling the game's points and endings after each
+imagined act. A nudge suggests a kind of action, a pointer draws attention to a
+visible choice, and the answer gives the act. An exit is named by its local label alone.
+Each level counts as one hint position throughout the game.
+
+Search covers walking, picking up, dropping and moving things into and out of
+containers. Exhausting the possibilities gives the screened `unwinnable` reply
+(default “You can no longer win from here.”). Reaching the search limit or needing
+unsupported conditions gives the plain fallback without charge.
+
 Only a referee decision that the words reveal nothing unknown releases the hint.
 The referee compares the hint with the player's view and discoveries under the usual
 model budget. A spoiler, an uncertain answer or no model gives the game's plain

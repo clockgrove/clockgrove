@@ -752,6 +752,7 @@ export function gameHint(
   person: GamePerson,
   level: GameHintLevel,
   gameId?: string,
+  walkthrough?: (game: GameDeclaration, open: OpenGame) => string | undefined,
 ) {
   const mine = (games?.open ?? []).flatMap((open) => {
     const game = declared.find(({ id }) => id === open.game);
@@ -763,18 +764,22 @@ export function gameHint(
   if (!mine.length) return no("not-playing", "You are not playing a game here to be helped with.");
   for (const { open, game, player } of mine) {
     const hint = currentHint(game, player, level);
-    if (hint)
-      return {
-        ok: true as const,
-        fallback: game.hintFallback ?? "Take another look around.",
-        hint: { gameId: open.gameId, game: game.name, level, text: hint.text },
-        ...(hint.cost > 0 && {
+    if (!hint) continue;
+    const fallback = game.hintFallback ?? "Take another look around.";
+    const text = game.walkthroughHints ? walkthrough?.(game, open) : hint.text;
+    return {
+      ok: true as const,
+      fallback,
+      ...(text === undefined && { incomplete: true }),
+      hint: { gameId: open.gameId, game: game.name, level, text: text ?? fallback },
+      ...(text !== undefined &&
+        hint.cost > 0 && {
           payment: {
             cost: hint.cost,
             action: { kind: "game-hint" as const, gameId: open.gameId, quote: hint.quote },
           },
         }),
-      };
+    };
   }
   return no("no-hint", mine[0]!.game.noHints ?? "Nobody here has a hint to give.");
 }

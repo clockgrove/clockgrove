@@ -28,6 +28,9 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   each level saying more. One with a `point` is passed over once the player has earned it.
   Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
   for when there is no hint. These optional replies must reveal nothing, even to a newcomer.
+- In place of `hints`, set `"walkthroughHints": {}` for [help from the shortest win](../../../domain/docs/game-hints.md).
+  Inside it, set `unwinnable` to word the dead-end reply and `maxAttempts` to limit the search
+  to 1–512 attempted acts (default 512). A search cut short gives `hintFallback`.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
   `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
