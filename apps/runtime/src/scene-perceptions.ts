@@ -139,7 +139,7 @@ import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
-import { behaviorPolicyOf } from "./visitors.js";
+import { behaviorPolicyOf, secretElementsOf } from "./visitors.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import {
   assertWorldCommandContext,
@@ -1042,13 +1042,15 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
+  const readFacts = () => reader.installedFacts(authorization, audience, installed);
+  let facts: ReturnType<typeof readFacts> | undefined;
+  const factsOf = () => (facts ??= readFacts());
+  let secretElements: ReadonlySet<string> | undefined;
   let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
   /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
   const bodySensesOf = () => {
     bodySenses ??= visitors
-      ? reader
-          .installedFacts(authorization, audience, installed)
-          .then((facts) => visitorBodySenses({ facts }))
+      ? factsOf().then((facts) => visitorBodySenses({ facts }))
       : Promise.resolve(FACT_SENSES);
     return bodySenses;
   };
@@ -1332,7 +1334,7 @@ export async function readScenePerceptions(
         if (
           description &&
           visitors &&
-          !visitors.secretElements?.has(objectId) &&
+          !(secretElements ??= secretElementsOf(await factsOf())).has(objectId) &&
           identifiableItem(visitors, visitor, objectId, true) &&
           (!policy ||
             hasFullDetail(

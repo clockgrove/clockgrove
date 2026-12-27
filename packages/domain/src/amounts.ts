@@ -422,7 +422,7 @@ function changed(
   entities: readonly WorldEntity[],
   { objectId, kind }: Omit<Units, "quantity">,
   delta: number,
-  burningUse = false,
+  use = false,
 ): readonly WorldEntity[] {
   const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
@@ -438,7 +438,8 @@ function changed(
     delta <= 0 &&
     quantity > 0 &&
     (lowReported ||
-      (burningUse &&
+      (use &&
+        entity.burning &&
         delta < 0 &&
         resource.lightNotices &&
         quantity <= resource.lightNotices.lowAt));
@@ -605,17 +606,15 @@ function changedThings(
         entities,
         payload,
         change === "make" ? quantity : -quantity,
-        change === "use" && !!thing(payload.objectId).burning,
+        change === "use",
       );
       if (!payload.extinguish) return { entities: next, spent: [payload.objectId] };
-      const { burning, ...empty } = thing(payload.objectId);
-      if (!burning || change !== "use" || empty.resource?.quantity !== quantity)
+      const { burning, ...empty } = findEntity(next, payload.objectId)!;
+      if (!burning || change !== "use" || empty.resource?.quantity !== 0)
         bad("extinguish", "expected the last fuel of a burning thing");
       return {
         spent: [payload.objectId],
-        entities: withEntities(next, [
-          [payload.objectId, { ...empty, resource: findEntity(next, payload.objectId)!.resource! }],
-        ]),
+        entities: withEntities(next, [[payload.objectId, empty]]),
       };
     }
   }
