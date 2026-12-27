@@ -43,6 +43,15 @@ export type PrivateWorldAction = (typeof PRIVATE_WORLD_ROUTES)[keyof typeof PRIV
 
 type Way = { readonly invitation: string } | { readonly worldId: string };
 
+type ChangeWorld = {
+  operation: "restart" | "give-up";
+  privateWorldId: string;
+  confirmation?: string;
+};
+type ChangeAnswer =
+  | { status: "confirm"; confirmation: string }
+  | { status: "waiting" | "agreed" | "given-up" | "refused" };
+
 export interface PrivateWorldsPort {
   /** Starts the caller's own world from the town's pack; the same `key` again answers the same world. */
   start(
@@ -52,7 +61,8 @@ export interface PrivateWorldsPort {
     entry: WorldEntry,
     /** How its time runs, where the pack leaves that to the starter; absent, as the pack says. */
     time?: WorldTime,
-  ): Promise<EnteredWorld>;
+    change?: ChangeWorld,
+  ): Promise<EnteredWorld | ChangeAnswer>;
   remove(scope: RuntimeScope, context: TrustedExecutionContext, personId: string): Promise<boolean>;
   carryover(
     scope: RuntimeScope,
@@ -136,23 +146,52 @@ export function privateWorldsPort(
           return (rows[0] as { written: boolean }).written;
         }),
       ),
-    start: async (town, context, key, entry, time) => {
+    start: async (town, context, key, entry, time, change) => {
       const entered = await withClient(async (client) => {
         const authorization = worldAuthorization(context);
         const { principalId } = context;
         const kept = new PostgreSqlKeptWorldStore(client);
         const pack = await townPack(client, town);
-        const born = await startWorld(
-          {
-            authorization,
-            caseId: `world-start:${sha256Hex(canonicalBytes([town.worldId, principalId, key]))}`,
-            keeper: { personId: principalId, guest: isGuestPrincipal(principalId) },
-            pack,
-            from: { townWorldId: town.worldId, entry },
-            ...(time !== undefined && { time }),
-          },
-          kept,
-        );
+        const birth = (
+          caseId: string,
+          entry: WorldEntry,
+          time: WorldTime | undefined,
+          store: Parameters<typeof startWorld>[1],
+        ) =>
+          startWorld(
+            {
+              authorization,
+              caseId,
+              keeper: { personId: principalId, guest: isGuestPrincipal(principalId) },
+              pack,
+              from: { townWorldId: town.worldId, entry },
+              ...(time !== undefined && { time }),
+            },
+            store,
+          );
+        const born = change
+          ? await kept.change(
+              authorization,
+              town.worldId,
+              change,
+              (originalEntry, originalTime, hash, store) => {
+                if (hash !== pack.genesis.artifact.contentHash)
+                  throw new ProvisioningCaseConflictError(town.tenantId, change.privateWorldId);
+                return birth(
+                  `world-restart:${change.confirmation}`,
+                  originalEntry,
+                  originalTime,
+                  store,
+                );
+              },
+            )
+          : await birth(
+              `world-start:${sha256Hex(canonicalBytes([town.worldId, principalId, key]))}`,
+              entry,
+              time,
+              kept,
+            );
+        if ("status" in born) return born;
         const entered = await kept.enter(authorization, { worldId: born.worldId });
         if (entered === undefined || entered.as === "oversee")
           throw new Error("a started world did not let its keeper in");
@@ -162,7 +201,7 @@ export function privateWorldsPort(
         );
         return entered;
       });
-      await attended(town.tenantId, entered);
+      if (!("status" in entered)) await attended(town.tenantId, entered);
       return entered;
     },
     enter: async (context, way) => {
@@ -195,7 +234,7 @@ function newInvitation(): string {
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   carryover: ["gameId", "text"],
-  start: ["key", "entry", "time"],
+  start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind"],
@@ -270,18 +309,49 @@ export async function privateWorldAnswer(
       : refuse(409, "writing-refused", "You cannot leave that writing for this game.");
   }
   if (action === "start") {
-    const key = words(fields.key, "key");
+    const change: ChangeWorld | undefined =
+      fields.operation === undefined
+        ? undefined
+        : {
+            operation: choice(fields.operation, ["restart", "give-up"] as const, "operation"),
+            privateWorldId: words(fields.privateWorldId, "privateWorldId"),
+            ...(fields.confirmation !== undefined && {
+              confirmation: words(fields.confirmation, "confirmation"),
+            }),
+          };
+    if (!change && (fields.confirmation !== undefined || fields.privateWorldId !== undefined))
+      throw new ContractDecodeError("operation", "expected restart or give-up");
+    const key = change ? "" : words(fields.key, "key");
     const entry = choice(fields.entry ?? "invited", WORLD_ENTRIES, "entry");
     const time = fields.time === undefined ? undefined : choice(fields.time, WORLD_TIMES, "time");
     try {
-      const entered = await port.start(scope, context, key, entry, time);
+      const entered = await port.start(scope, context, key, entry, time, change);
+      if ("status" in entered) {
+        if (entered.status === "refused")
+          return refuse(
+            409,
+            "change-refused",
+            "You cannot do that now. Ask again before confirming.",
+          );
+        if (entered.status === "confirm")
+          return answer(200, {
+            ...entered,
+            question:
+              change?.operation === "restart"
+                ? "Start again? Everyone loses all progress, conversations and invitations in this world. Friends must agree and rejoin."
+                : "Give up this world? Everyone loses access, all progress and conversations. The world will be deleted.",
+          });
+        return answer(200, entered);
+      }
       if (entered.entry === "one") return answer(200, inside(entered));
       const invitation = newInvitation();
       await port.invite(context, entered.worldId, "play", invitation);
       return answer(200, { ...inside(entered), invitation });
     } catch (error) {
       if (error instanceof ProvisioningCaseConflictError)
-        return refuse(409, "key-used", "That key already started a world, and not one like this.");
+        return change
+          ? refuse(409, "pack-changed", "The original pack is no longer available here.")
+          : refuse(409, "key-used", "That key already started a world, and not one like this.");
       if (!(error instanceof WorldStartRefusedError)) throw error;
       return refuse(409, error.code.toLowerCase().replaceAll("_", "-"), error.message);
     }

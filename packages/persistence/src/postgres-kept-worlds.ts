@@ -7,6 +7,7 @@ import type {
   ProvisionedWorld,
   RuntimeAuthorizationContext,
   StoredPackBirth,
+  WorldEntry,
   WorldStart,
   WorldStartRule,
 } from "@clockgrove/application";
@@ -20,7 +21,7 @@ import {
   WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
 } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
 import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -41,94 +42,146 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
   constructor(private readonly client: PostgreSqlClient) {}
 
   start(input: WorldStart): Promise<ProvisionedWorld> {
-    const { authorization, caseId, keeper, world, journal } = input;
-    const { tenantId } = authorization;
+    return withClientTransaction(this.client, { authorization: input.authorization }, () =>
+      this.startInTransaction(input),
+    );
+  }
+
+  /** The old world stays playable if any part of the new birth fails. */
+  change(
+    authorization: RuntimeAuthorizationContext,
+    town: string,
+    change: { operation: "restart" | "give-up"; privateWorldId: string; confirmation?: string },
+    restart: (
+      entry: WorldEntry,
+      time: "own" | "play",
+      hash: string,
+      store: Pick<KeptWorldStore, "start">,
+    ) => Promise<ProvisionedWorld>,
+  ) {
     return withClientTransaction(this.client, { authorization }, async () => {
-      const admitted = await this.client.query(
-        "SELECT clockgrove.admit_world($1, $2, $3, $4, $5, $6, $7) AS answer",
+      const { rows } = await this.client.query(
+        "SELECT clockgrove.change_kept_world($1,$2,$3,$4,$5) AS answer",
         [
-          tenantId,
-          world.worldId,
-          world.timelineId,
-          caseId,
-          input.requestHash,
-          keeper.personId,
-          keeper.guest,
+          authorization.tenantId,
+          town,
+          change.privateWorldId,
+          change.operation,
+          change.confirmation ?? null,
         ],
       );
-      const { answer } = admitted.rows[0] as { answer: string };
-      if (answer === "started") return readProvisionedWorld(this.client, tenantId, caseId);
-      if (answer === "conflict") throw new ProvisioningCaseConflictError(tenantId, caseId);
-      if (answer === "limit") throw new WorldStartRefusedError("WORLD_LIMIT_REACHED");
-      if (answer !== "admitted") throw new WorldStartRefusedError("WORLD_START_RULE_UNSET");
-      await this.storePack(tenantId, input.pack);
-      await this.insertWorld(input);
-      await this.journal(journal);
-      for (const place of input.live) await insertLivePartition(this.client, journal, place);
-      if (input.opening) {
-        const system = {
-          tenantId,
-          principalId: decodeOpaqueId(`system:world:${world.worldId}`, "PrincipalId"),
-          privacyCeiling: authorization.privacyCeiling,
-        };
-        const [first, ...others] = input.live.map(({ partition }) => partition.partitionId);
-        if (first === undefined) throw new TypeError("a world runs on a partition");
-        const scope = { tenantId, ...world, partitionId: first };
-        await installAuthorization(this.client, system);
-        // Every place goes on under the opening's rule state; the minds are the world's, written once.
-        const cursors = await this.client.query(
-          `INSERT INTO clockgrove.rule_pass_cursors
+      const { answer } = rows[0] as {
+        answer:
+          | null
+          | { status: "confirm"; confirmation: string }
+          | { status: "waiting" | "agreed" | "give-up" }
+          | { status: "restart"; entry: WorldEntry; clock: unknown; hash: string };
+      };
+      if (!answer) return { status: "refused" } as const;
+      if (answer.status === "give-up") return { status: "given-up" } as const;
+      if (answer.status !== "restart") return answer;
+      const clock = decodeCanonicalNode(answer.clock) as { time?: "play" | "own" };
+      return restart(answer.entry, clock.time ?? "own", answer.hash, {
+        start: (input) => this.startInTransaction(input),
+      });
+    });
+  }
+
+  private async startInTransaction(input: WorldStart): Promise<ProvisionedWorld> {
+    const { authorization, caseId, keeper, world, journal } = input;
+    const { tenantId } = authorization;
+    const admitted = await this.client.query(
+      "SELECT clockgrove.admit_world($1, $2, $3, $4, $5, $6, $7) AS answer",
+      [
+        tenantId,
+        world.worldId,
+        world.timelineId,
+        caseId,
+        input.requestHash,
+        keeper.personId,
+        keeper.guest,
+      ],
+    );
+    const { answer } = admitted.rows[0] as { answer: string };
+    if (answer === "started") return readProvisionedWorld(this.client, tenantId, caseId);
+    if (answer === "conflict") throw new ProvisioningCaseConflictError(tenantId, caseId);
+    if (answer === "limit") {
+      const { rows } = await this.client.query("SELECT clockgrove.my_kept_worlds($1) AS worlds", [
+        tenantId,
+      ]);
+      throw new WorldStartRefusedError(
+        "WORLD_LIMIT_REACHED",
+        (rows[0] as { worlds: string[] }).worlds,
+      );
+    }
+    if (answer !== "admitted") throw new WorldStartRefusedError("WORLD_START_RULE_UNSET");
+    await this.storePack(tenantId, input.pack);
+    await this.insertWorld(input);
+    await this.journal(journal);
+    for (const place of input.live) await insertLivePartition(this.client, journal, place);
+    if (input.opening) {
+      const system = {
+        tenantId,
+        principalId: decodeOpaqueId(`system:world:${world.worldId}`, "PrincipalId"),
+        privacyCeiling: authorization.privacyCeiling,
+      };
+      const [first, ...others] = input.live.map(({ partition }) => partition.partitionId);
+      if (first === undefined) throw new TypeError("a world runs on a partition");
+      const scope = { tenantId, ...world, partitionId: first };
+      await installAuthorization(this.client, system);
+      // Every place goes on under the opening's rule state; the minds are the world's, written once.
+      const cursors = await this.client.query(
+        `INSERT INTO clockgrove.rule_pass_cursors
            (tenant_id,world_id,timeline_id,partition_id,covered_sequence,carry)
            SELECT tenant_id,world_id,timeline_id,partition_id,head_sequence,$5::jsonb
              FROM clockgrove.timeline_partitions
             WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id = ANY ($4::text[])
            RETURNING partition_id, covered_sequence::text`,
-          [
-            tenantId,
-            world.worldId,
-            world.timelineId,
-            [first, ...others],
-            JSON.stringify(input.opening.carry),
-          ],
+        [
+          tenantId,
+          world.worldId,
+          world.timelineId,
+          [first, ...others],
+          JSON.stringify(input.opening.carry),
+        ],
+      );
+      const covered = (cursors.rows as { partition_id: string; covered_sequence: string }[]).find(
+        ({ partition_id }) => partition_id === first,
+      );
+      if (covered === undefined || cursors.rows.length !== input.live.length)
+        throw new Error("a place of the opening has no partition");
+      const written = await new PostgreSqlPerceptionStore(this.client).recordInTransaction(
+        system,
+        scope,
+        0n,
+        BigInt(covered.covered_sequence),
+        input.opening.drafts.map((draft) => ({ draft, commandId: journal.command.commandId })),
+      );
+      if (written !== "recorded") throw new Error("unexpected perception cursor at birth");
+      await installAuthorization(this.client, authorization);
+    }
+    if (input.from) {
+      const { townWorldId, entry } = input.from;
+      const opened = await this.client.query(
+        "SELECT clockgrove.open_world($1, $2, $3, $4) AS opened",
+        [tenantId, world.worldId, townWorldId, entry],
+      );
+      if (!(opened.rows[0] as { opened: boolean }).opened)
+        throw new AuthorizationRefusedError(
+          "Only someone who may act in the town may start a world from it.",
         );
-        const covered = (cursors.rows as { partition_id: string; covered_sequence: string }[]).find(
-          ({ partition_id }) => partition_id === first,
-        );
-        if (covered === undefined || cursors.rows.length !== input.live.length)
-          throw new Error("a place of the opening has no partition");
-        const written = await new PostgreSqlPerceptionStore(this.client).recordInTransaction(
-          system,
-          scope,
-          0n,
-          BigInt(covered.covered_sequence),
-          input.opening.drafts.map((draft) => ({ draft, commandId: journal.command.commandId })),
-        );
-        if (written !== "recorded") throw new Error("unexpected perception cursor at birth");
-        await installAuthorization(this.client, authorization);
-      }
-      if (input.from) {
-        const { townWorldId, entry } = input.from;
-        const opened = await this.client.query(
-          "SELECT clockgrove.open_world($1, $2, $3, $4) AS opened",
-          [tenantId, world.worldId, townWorldId, entry],
-        );
-        if (!(opened.rows[0] as { opened: boolean }).opened)
-          throw new AuthorizationRefusedError(
-            "Only someone who may act in the town may start a world from it.",
-          );
-      }
-      const { packId, version, contentHash } = input.pack.genesis.artifact;
-      return {
-        tenantId,
-        caseId,
-        ...input.world,
-        installationId: input.installationId,
-        packId,
-        packVersion: version,
-        contentHash,
-        lifecycleStatus: "ready",
-      };
-    });
+    }
+    const { packId, version, contentHash } = input.pack.genesis.artifact;
+    return {
+      tenantId,
+      caseId,
+      ...input.world,
+      installationId: input.installationId,
+      packId,
+      packVersion: version,
+      contentHash,
+      lifecycleStatus: "ready",
+    };
   }
 
   async configure(

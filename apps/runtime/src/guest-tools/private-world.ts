@@ -41,18 +41,32 @@ defineSharedTool({
   name: "start_world",
   commands: ["visitor.join"],
   description:
-    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last.",
-  properties: { token: text, entry: kind(...WORLD_ENTRIES), time: kind(...WORLD_TIMES), key },
-  run: async (shared, { token: resume, entry, time, key: chosen }) => {
+    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
+  properties: {
+    token: text,
+    entry: kind(...WORLD_ENTRIES),
+    time: kind(...WORLD_TIMES),
+    key,
+    operation: kind("restart", "give-up"),
+    privateWorldId: text,
+    confirmation: text,
+  },
+  run: async (
+    shared,
+    { token: resume, entry, time, key: chosen, operation, privateWorldId, confirmation },
+  ) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
       const started = await shared.required("runtime", "/v1/runtime/private-worlds/start", token, {
         version: 1,
         ...town,
-        key: chosen ?? crypto.randomUUID(),
+        ...(operation !== undefined ? { operation } : { key: chosen ?? crypto.randomUUID() }),
+        ...(privateWorldId !== undefined && { privateWorldId }),
+        ...(confirmation !== undefined && { confirmation }),
         ...(entry !== undefined && { entry }),
         ...(time !== undefined && { time }),
       });
+      if (started.status !== undefined) return { ...started, token };
       const { world, invitation } = started;
       const joined = await join(shared, await inWorld(shared, token, started));
       return {
@@ -63,7 +77,7 @@ defineSharedTool({
       };
     });
   },
-  optional: ["token", "entry", "time", "key"],
+  optional: ["token", "entry", "time", "key", "operation", "privateWorldId", "confirmation"],
 });
 
 defineSharedTool<{ token?: string; invitation?: string; worldId?: string; allowSkip?: boolean }>({
