@@ -9,8 +9,9 @@ import { settlePlayerNeeds, type VisitorMap, type WorldSemanticEvent } from "@cl
 import type { JournalExecuteRequest } from "../journal.js";
 import { controlEventId } from "./record.js";
 
-function isRoundEvent(event: WorldSemanticEvent) {
+function carriesDamage(event: WorldSemanticEvent) {
   return (
+    event.type === "structure.damaged" ||
     event.type === "resident.stepped" ||
     event.type === "resident.dropped" ||
     event.type === "resident.took"
@@ -26,7 +27,14 @@ export function bindResidentContacts(
 ) {
   let recorded: WorldSemanticEvent[] | undefined;
   for (const [index, event] of batch.entries()) {
-    if (!isRoundEvent(event)) continue;
+    if (event.waterHarm) {
+      const cause = controlEventId(request, offset + index);
+      const changes = event.waterHarm.changes.map((change) => ({ ...change, cause }));
+      recorded ??= [...batch];
+      recorded[index] = { ...event, waterHarm: { ...event.waterHarm, changes } };
+      continue;
+    }
+    if (!carriesDamage(event)) continue;
     const damage = event.payload.damage;
     if (!damage?.harm) continue;
     const cause = controlEventId(request, offset + index);
@@ -58,9 +66,9 @@ export function settlePlayerClock(
 
     // The kernel decided contact before the application integrated the interval.
     // Charge the same approved steps against health at impact, in journal order.
-    if (isRoundEvent(event) && event.payload.damage?.harm) {
-      const damage = event.payload.damage;
-      const contact = event.payload.damage.harm;
+    const damage = carriesDamage(event) ? event.payload.damage : undefined;
+    const contact = event.waterHarm ?? damage?.harm;
+    if (contact) {
       const cause = controlEventId(request, offset + index);
       const at = settlePlayerNeeds(
         previous,
@@ -74,12 +82,9 @@ export function settlePlayerClock(
         if ("objectId" in change.target) return change;
         const key = visitorKey(change.target);
         const from = health.get(key);
-        const loss =
-          change.kind === "blow" || change.kind === "fall" || change.kind === "collapse"
-            ? rules.harmSteps?.[change.kind]
-            : undefined;
+        const loss = change.kind !== "battle" ? rules.harmSteps?.[change.kind] : undefined;
         if (loss === undefined || from === undefined)
-          throw new Error("Missing resident contact terms");
+          throw new Error("Missing physical contact terms");
         const to = Math.max(0, from - loss);
         health.set(key, to);
         return { ...change, from, to };
@@ -88,7 +93,9 @@ export function settlePlayerClock(
 
       const recorded = {
         ...event,
-        payload: { ...event.payload, damage: { ...damage, harm } },
+        ...(event.waterHarm
+          ? { waterHarm: harm }
+          : { payload: { ...event.payload, damage: { ...damage, harm } } }),
         ...(previous.simulationTime !== event.simulationTime && {
           playerVitals: elapsedVitals(at.visitors!),
         }),

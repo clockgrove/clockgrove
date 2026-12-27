@@ -1,6 +1,7 @@
 import {
   decodeAttributionEnvelope,
   decodeOpaqueId,
+  type EventId,
   type ObjectId,
   type SimTimeMs,
 } from "@clockgrove/contracts";
@@ -111,6 +112,7 @@ import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { destinationHeld } from "../visitor/fastenings.js";
+import { settleHarm } from "../visitor/harm.js";
 import { residentTracks } from "../visitor/resident-tracks.js";
 import { beliefActAt } from "./belief-acts.js";
 import { FIRST_DUE_CHECK, PASSED_TIME_CHECK, PASSED_TIME_VERSION } from "./checks.js";
@@ -2548,27 +2550,56 @@ export function runWorld(
             complete = false;
             break;
           }
-          const state = current();
-          const wet = advanceWaters(state, materials);
-          const at = { ...state, simulationTime: elementTime, elements: wet };
-          const exposure = structuralExposure(
-            at,
-            policy,
-            elementScene(at, policy),
-            input.search?.map,
-          );
-          const step = advanceElements(
-            worldElementRules(wet),
-            wet,
-            exposure.scene,
-            at,
-            policy,
-            materials.integratedAt,
-          );
-          if (!step?.ok) invalid("state.elements");
-          const records = exposure.finish?.(step.elements) ?? [];
-          // Damage clears shelter references. Close the protected interval while cover still exists.
-          const uncovered = records.length ? (exposure.uncovered?.() ?? []) : [];
+          const planExposure = (state: WorldState) => {
+            const wet = advanceWaters(state, materials);
+            const at = { ...state, simulationTime: elementTime, elements: wet };
+            const map = input.search?.map;
+            const criticalHealth = policy.wellbeing?.criticalHealth;
+            const water =
+              map?.playerNeeds?.harmSteps?.deepWater &&
+              criticalHealth !== undefined &&
+              wet.water !== materials.water
+                ? settleHarm(
+                    at,
+                    map,
+                    { kind: "deepWater", before: state },
+                    ("water-" + state.revision) as EventId,
+                    criticalHealth,
+                  )
+                : undefined;
+            const waterHarm =
+              water?.ok && water.changes.length
+                ? { changes: water.changes, criticalHealth: criticalHealth! }
+                : undefined;
+            const exposed = water?.ok ? water.state : at;
+            const exposure = structuralExposure(
+              exposed,
+              policy,
+              elementScene(exposed, policy),
+              map,
+            );
+            const step = advanceElements(
+              worldElementRules(wet),
+              wet,
+              exposure.scene,
+              exposed,
+              policy,
+              materials.integratedAt,
+            );
+            if (!step?.ok) invalid("state.elements");
+            const records = exposure.finish?.(step.elements) ?? [];
+            return { wet, waterHarm, exposure, step, records };
+          };
+          let plan = planExposure(current());
+          // Close intervals before losing shelter or taking either kind of injury.
+          const victims = new Set<ObjectId>();
+          for (const contact of [plan.waterHarm, ...plan.records.map((r) => r.damage?.harm)])
+            for (const { target } of contact?.changes ?? [])
+              if ("objectId" in target) victims.add(target.objectId);
+          const sheltered = plan.records.length ? (plan.exposure.uncovered?.() ?? []) : [];
+          const uncovered = victims.size
+            ? current().entities.filter((e) => victims.has(e.objectId) || sheltered.includes(e))
+            : sheltered;
           const plants = new Set(uncovered.length ? pendingPlants(elementTime) : []);
           const integrations = uncovered.reduce(
             (count, actor) =>
@@ -2576,7 +2607,7 @@ export function runWorld(
             0,
           );
           // A continuation may stop before this exposure, never between ash and its falls.
-          if (context.eventCount() + integrations + 1 + records.length > payload.maxEvents) {
+          if (context.eventCount() + integrations + 1 + plan.records.length > payload.maxEvents) {
             if (!context.eventCount()) invalid("payload.maxEvents");
             complete = false;
             break;
@@ -2585,13 +2616,16 @@ export function runWorld(
             integrateActor(actor, elementTime);
             if (plants.has(actor.objectId)) integratePlant(actor.objectId, elementTime);
           }
-          emit(
-            event("elements.changed", elementTime, {
+          if (integrations && victims.size) plan = planExposure(current());
+          const { wet, step, exposure, records, waterHarm } = plan;
+          emit({
+            ...event("elements.changed", elementTime, {
               ...step.elements,
               changes: exposure.changes?.(step.changes) ?? step.changes,
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),
-          );
+            ...(waterHarm && { waterHarm }),
+          });
           for (const record of records) emit(event("structure.damaged", elementTime, record));
           if (records.length) {
             redecideImpossible(elementTime);

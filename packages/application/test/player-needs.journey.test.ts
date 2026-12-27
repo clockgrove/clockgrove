@@ -3,7 +3,13 @@
 // test-claim: Authenticated player care, warning receipts, absence and physical contacts produce replayable body facts.
 
 import { createWorldState, OFFER_STANDS_MS } from "@clockgrove/domain";
-import { placeBody, recordHolder, serializeNamedRandomState, visitorsOf } from "@clockgrove/kernel";
+import {
+  initialWorldElements,
+  placeBody,
+  recordHolder,
+  serializeNamedRandomState,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
 import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
@@ -45,22 +51,31 @@ function session(
   offer = false,
   borrowed = false,
   {
+    hazard,
     tired = false,
     harmSteps,
     round = false,
     unattended = false,
     occluded = false,
   }: {
+    hazard?: "rise" | "enter" | "burn";
     unattended?: boolean;
     tired?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
-    harmSteps?: { residents?: boolean; blow: number; fall?: number; collapse?: number };
+    harmSteps?: {
+      residents?: boolean;
+      deepWater?: number;
+      blow?: number;
+      fall?: number;
+      collapse?: number;
+    };
   } = {},
 ) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
-  const physical = harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
+  const physical =
+    hazard || harmSteps?.residents || round || harmSteps?.fall || harmSteps?.collapse;
   const coat = {
     ...(physical && {
       containment: { kind: "object", capacity: 1 },
@@ -126,7 +141,38 @@ function session(
     if (offer)
       start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   }
+  const materials =
+    hazard === "burn"
+      ? initialWorldElements(
+          {
+            entities: [{ id: "post", name: "Post", description: "Post" }],
+            game: { fire: true },
+            elementClasses: [{ material: "cloth", class: "cloth" }],
+            facts: [{ subject: "post", fact: "material", value: "cloth", status: "confirmed" }],
+          },
+          0n,
+          100n,
+        )!
+      : undefined;
+  const elements = materials
+    ? {
+        ...materials,
+        things: { post: { heat: "burning" as const, wetness: "dry" as const, burnt: 1 } },
+      }
+    : hazard &&
+      initialWorldElements({ entities: [] }, 0n, 100n, [
+        {
+          spaceId: hazard === "enter" ? "pool" : "zone",
+          levels: ["Dry", "Deep"],
+          level: hazard === "enter" ? 1 : 0,
+          phase: 0,
+          every: 1,
+          deepAt: 1,
+          driver: "rise",
+        },
+      ]);
   const initial = createWorldState({
+    ...(elements && { elements }),
     ...start,
     ...(parts.length && {
       structure: [
@@ -164,6 +210,12 @@ function session(
   const installed = {
     ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
+    ...(hazard === "enter" && {
+      spaces: [
+        { ...policy.spaces[0], exits: [{ name: "down", to: "pool" }] },
+        { id: "pool", name: "Pool", description: "Pool", exits: [{ name: "up", to: "zone" }] },
+      ],
+    }),
     ...(round && {
       residentRounds: [
         {
@@ -342,7 +394,7 @@ function session(
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
-              ...(round && !visiting && { live: new LivePartition(document) }),
+              ...((round || hazard) && !visiting && { live: new LivePartition(document) }),
               clockPolicy,
               revision,
               schedules: document.schedules,
@@ -900,4 +952,66 @@ it("a resident remembers who dropped the thing that hurt them", async () => {
       }),
     ]),
   );
+});
+
+it("refuses a deep crossing until everyone agrees and applies one step on entry", async () => {
+  const { run, body } = session(true, false, false, {
+    hazard: "enter",
+    harmSteps: { deepWater: 2400 },
+  });
+  const enter = () => run("doc", { exit: "down" }, undefined, "visitor.move");
+  const agree = { kind: "harm-agreement", choice: "present" };
+  await run("doc", agree);
+  await run("pat", agree);
+  expect((await enter()).refusal).toMatchObject({
+    code: "no-harm",
+    reason: "Everyone present must agree before a player can be hurt.",
+  });
+  expect(body("doc").spaceId).toBe("zone");
+  await run("sam", agree);
+  const moved = await enter();
+  expect(moved.refusal).toBeUndefined();
+  const event = moved.events.find((e) => e.type === "VisitorTransition")!;
+  expect(body("doc").needs).toMatchObject({ health: 7600, injury: { cause: event.eventId } });
+  expect(body().needs?.health).toBe(10000);
+  expect(withoutBeliefs(event).payload).not.toHaveProperty("waterHarm");
+  await run("doc", { exit: "up" }, undefined, "visitor.move");
+  await run("sam", { kind: "harm-agreement", choice: "withdraw" });
+  expect((await enter()).refusal?.code).toBe("no-harm");
+});
+
+it("charges a rising flood once at its journal event and keeps the victims private", async () => {
+  const { run, advance, body } = session(true, false, false, {
+    hazard: "rise",
+    harmSteps: { deepWater: 3200 },
+  });
+  for (const who of ["pat", "doc", "sam"])
+    await run(who, { kind: "harm-agreement", choice: "present" });
+  const flooded = await advance(100n);
+  expect(flooded.refusal).toBeUndefined();
+  const event = flooded.events.find((e) => e.type === "elements.changed")!;
+  expect(body().needs).toMatchObject({ health: 6800, injury: { cause: event.eventId } });
+  expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
+  expect((await advance(200n)).refusal).toBeUndefined();
+  expect(body("sam").needs?.health).toBe(6800);
+  const safe = session(true, false, false, { hazard: "rise", harmSteps: { deepWater: 3200 } });
+  expect((await safe.advance(100n)).refusal).toBeUndefined();
+  expect(safe.body().needs?.health).toBe(10000);
+});
+
+it("withholds a burning support's collapse until agreed and replays its landing", async () => {
+  const { run, advance, body } = session(true, false, false, {
+    hazard: "burn",
+    harmSteps: { collapse: 4000 },
+  });
+  const denied = await advance(100n);
+  expect(denied.refusal).toBeUndefined();
+  expect(denied.events.some((e) => e.type === "structure.damaged")).toBe(false);
+  for (const who of ["pat", "doc", "sam"])
+    await run(who, { kind: "harm-agreement", choice: "present" });
+  const fallen = await advance(200n);
+  expect(fallen.refusal).toBeUndefined();
+  const event = fallen.events.find((e) => e.type === "structure.damaged")!;
+  expect(body().needs).toMatchObject({ health: 6000, injury: { cause: event.eventId } });
+  expect(JSON.stringify(withoutBeliefs(event).payload)).not.toContain("member-doc");
 });

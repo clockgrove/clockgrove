@@ -1,4 +1,4 @@
-import { decodeAttributionEnvelope } from "@clockgrove/contracts";
+import { decodeAttributionEnvelope, type EventId } from "@clockgrove/contracts";
 import {
   type AuthoredAssetBinding,
   type AuthoredMove,
@@ -7,6 +7,7 @@ import {
   type AuthoredSpaceChange,
   deriveComfort,
   type InstalledSuccessorPolicy,
+  reduceWorldEvent,
   type StructuralRelationshipChange,
   type WorldEntity,
   type WorldEvent,
@@ -15,6 +16,7 @@ import {
 } from "@clockgrove/domain";
 import type { HandlerOutput } from "../execute/registry.js";
 import { upsertSchedule } from "../scheduler.js";
+import { settleHarm } from "../visitor/harm.js";
 import type { WorldContext, WorldHandlerExtra, WorldKernelResult } from "./input.js";
 import { decisionSchedule } from "./schedules.js";
 
@@ -104,7 +106,7 @@ export function immediateCommandResult(
 export function physicalEmitter(context: WorldContext) {
   const { state, input } = context;
   return (data: { type: string; payload: unknown }) => {
-    context.emit({
+    const event = {
       schemaVersion: 1,
       tenantId: state.tenantId,
       worldId: state.worldId,
@@ -114,7 +116,32 @@ export function physicalEmitter(context: WorldContext) {
       attribution: decodeAttributionEnvelope(input.attribution),
       policyVersions: input.policies.policyVersions,
       ...data,
-    } as WorldEvent);
+    } as WorldEvent;
+    const map = input.search?.map;
+    if (
+      map?.playerNeeds?.harmSteps?.deepWater &&
+      (event.type === "character.arrived" || event.type === "lift.carried")
+    ) {
+      const criticalHealth = input.pack.pack.policy.wellbeing?.criticalHealth;
+      const before = context.workingState();
+      if (
+        criticalHealth !== undefined &&
+        before.elements?.water.some(
+          ([space, depth]) => space === event.payload.spaceId && depth === "deep",
+        )
+      ) {
+        const water = settleHarm(
+          reduceWorldEvent(before, event),
+          map,
+          { kind: "deepWater", before },
+          ("water-" + before.revision) as EventId,
+          criticalHealth,
+        );
+        if (water.ok && water.changes.length)
+          return context.emit({ ...event, waterHarm: { changes: water.changes, criticalHealth } });
+      }
+    }
+    context.emit(event);
   };
 }
 

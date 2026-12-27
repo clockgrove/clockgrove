@@ -23,11 +23,12 @@ function loss(
   id: string,
   kind: "fire" | "water",
   absent: ReadonlySet<string>,
+  criticalHealth?: number,
 ) {
   const root = findEntity(current.state.entities, id);
   if (!root || !current.state.structure?.some((p) => p.id === id)) return;
   const cause = (kind + "-" + current.state.revision + "-" + id) as EventId;
-  return { cause, result: settleExposure(map, current, root, cause, kind, absent) };
+  return { cause, result: settleExposure(map, current, root, cause, kind, absent, criticalHealth) };
 }
 
 /** Charge a new flame only for the extra things it would bring down. */
@@ -70,7 +71,7 @@ export function structuralExposure(
   const absent = new Set<string>();
   function accept(id: string, kind: "fire" | "water", setter?: string, carrier?: string) {
     const missing = kind === "fire" ? new Set(absent).add(id) : absent;
-    const plan = loss(map, current, id, kind, missing);
+    const plan = loss(map, current, id, kind, missing, policy.wellbeing?.criticalHealth);
     if (!plan) return true;
     const { cause, result } = plan;
     if (!result.ok) return false;

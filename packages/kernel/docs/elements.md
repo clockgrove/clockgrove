@@ -88,7 +88,7 @@ own mass in grams is its cargo allowance. Without a known mass it supports
 only an empty load. Unweighed cargo or unconverted measures sink it.
 Carrying or putting it down changes its height immediately. Existing movement
 and ownership checks still apply. Immersion takes precedence over sunshine.
-Bodies receive no new harm. Above a way's last open mark both faces close
+Above a way's last open mark both faces close
 until the water recedes.
 
 ## Losing support
@@ -105,3 +105,17 @@ record identifies the lost support, fire setter when known, and consequence.
 The first record per cascade carries its physical changes for replay. Stop a
 bounded advance before the whole exposure if it will not fit. Only sight or
 sound of a fall or break reaches witnesses, without the setter's identity.
+
+## Agreed injuries
+
+With `harmSteps.deepWater`, moving from dry or shallow ground into deep water
+or a rise to deep costs one step. Joining is safe. Remaining deep costs
+nothing more. A voluntary crossing that would hurt an unconsenting player
+is refused. A natural rise proceeds but withholds the unapproved injury.
+
+With `harmSteps.collapse`, each falling part can injure bodies where it lands.
+Check the whole cascade before accepting a support loss. A refused loss
+leaves the support standing and the clock running. Both rules use the
+[personal agreement and death rules](player-needs.md). Private injury
+records follow elapsed health at the same instant. They name the physical
+event without identifying a fire setter to a witness.

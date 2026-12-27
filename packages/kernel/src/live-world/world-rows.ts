@@ -1405,7 +1405,8 @@ export class LiveWorld implements LiveRows<WorldState> {
       event.payload.damage?.harm
     )
       return this.adopt(reduceWorldEvent(this.state, event));
-    if (event.playerVitals) return this.adopt(reduceWorldEvent(this.state, event));
+    if (event.waterHarm || event.playerVitals)
+      return this.adopt(reduceWorldEvent(this.state, event));
     if (event.type === "time.advanced")
       return this.#onHeader((state) => advanceWorldClock(state, event));
     if (!REPLAYED_ON_A_PLACE.has(event.type))

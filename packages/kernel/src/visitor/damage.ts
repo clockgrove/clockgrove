@@ -177,12 +177,13 @@ export function settleExposure(
   cause: EventId,
   loss: "fire" | "water",
   absent: ReadonlySet<string>,
+  criticalHealth?: number,
 ) {
   return settleDamage(
     policy,
     current,
     { personaId: undefined, spaceId: root.spaceId },
-    { kind: "exposure", root, loss, absent },
+    { kind: "exposure", root, loss, absent, criticalHealth },
     cause,
   );
 }
@@ -194,7 +195,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   act:
     | DamageAct
     | { kind: "settle"; after: MobilityState }
-    | { kind: "exposure"; root: WorldEntity; loss: "fire" | "water"; absent: ReadonlySet<string> },
+    | {
+        kind: "exposure";
+        root: WorldEntity;
+        loss: "fire" | "water";
+        absent: ReadonlySet<string>;
+        criticalHealth: number | undefined;
+      },
   cause: EventId,
   movement?: Extract<ReturnType<typeof decideVisitorMobility>, { ok: true }>,
   whole?: () => WorldState,
@@ -205,6 +212,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   const visitor = "roles" in actor ? actor : undefined;
   const changes: DamageChange<P>[] = [];
   const contacts: HarmIncident[] = [];
+  const criticalHealth =
+    act.kind === "exposure" ? act.criticalHealth : visitor?.contact?.criticalHealth;
   const wrecks: BreakLoss[] = [];
   const revised = new Map<ObjectId, WorldEntity>();
   const removed: ObjectId[] = [];
@@ -690,10 +699,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const left = new Set([falling, ...contents].map(({ objectId }) => objectId as string));
       state = withoutChoicesOf(state, left);
     }
-    if (visitor?.contact && policy.playerNeeds?.harmSteps?.collapse)
+    if (criticalHealth !== undefined && policy.playerNeeds?.harmSteps?.collapse)
       contacts.push({
         kind: "collapse",
-        actor: visitor.contact.actor,
+        ...(visitor?.contact && { actor: visitor.contact.actor }),
         objectId: falling.objectId,
         spaceId: place.spaceId,
       });
@@ -735,7 +744,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     else pieces.push(thing);
   }
   const injuries: HarmChange[] = [];
-  const criticalHealth = visitor?.contact?.criticalHealth;
   if (criticalHealth !== undefined) {
     for (const contact of contacts) {
       const result = settleHarm(state, policy, contact, cause, criticalHealth);

@@ -71,6 +71,7 @@ import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
 import { bracesAfter } from "./fastenings.js";
 import { footprintsAfter } from "./footprints.js";
+import { type HarmChange, replayHarm } from "./harm.js";
 import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import { validateOrdersAt } from "./orders.js";
@@ -269,6 +270,7 @@ export interface DecisionTrace {
 }
 
 export interface WorldEventScope {
+  readonly waterHarm?: { readonly changes: readonly HarmChange[]; readonly criticalHealth: number };
   readonly playerVitals?: readonly PlayerVitals[];
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
@@ -1032,6 +1034,16 @@ export function reducePlaceEvent(
   event: WorldEvent,
   elsewhere: Elsewhere,
 ): WorldState {
+  const next = reduceContact(state, event, elsewhere);
+  return event.waterHarm
+    ? nextWorldState(
+        state,
+        replayHarm(next, event.waterHarm.changes, event.waterHarm.criticalHealth),
+      )
+    : next;
+}
+
+function reduceContact(state: WorldState, event: WorldEvent, elsewhere: Elsewhere): WorldState {
   validateWorldState(state);
   const advanced = footprintsAfter(
     liftsAfter({ ...state, ...advancedBy(state, event) }, event),
@@ -1040,7 +1052,10 @@ export function reducePlaceEvent(
   if (event.playerVitals !== undefined) {
     // A contact ends the interval. Settle elapsed health first, then apply
     // the injury so recovery and threshold causes retain their time order.
-    if (isResidentContact(event)) {
+    if (
+      isResidentContact(event) ||
+      (event.type === "structure.damaged" && event.payload.damage?.harm)
+    ) {
       const visitors = applyVitals(
         advanced.visitors ?? [],
         event.playerVitals,
