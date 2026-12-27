@@ -724,14 +724,14 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
       .map(([first]) => [first!.split(" ")[0]]),
   );
   expect(lit.known.porter).toEqual([]);
-  // The departure adds an episode, but only deeds change beliefs.
+  // Full sight remembers each act and the departure, but only deeds change beliefs.
   expect(lit.beliefs.keeper!.map((each) => (each as unknown[])[0])).toEqual([
     "took",
     "gave",
     "took",
     "returned",
   ]);
-  expect(lit.episodes).toEqual({ keeper: 5, porter: 0, smith: 3 });
+  expect(lit.episodes).toEqual({ keeper: 12, porter: 0, smith: 3 });
 
   // A rule about a gift to the keeper answers only that, and one about a theft from it only those.
   const answered = (act: string, aboutId: string | null, by = "keeper") =>

@@ -51,7 +51,12 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       const act = async (key: string, type: string, fields: object = {}, token?: string) => {
         const result = await owner.submit(
           {
-            ...advanceCommand(owner.world, key, 0n, null),
+            ...advanceCommand(
+              owner.world,
+              key,
+              0n,
+              BigInt(await sql("SELECT revision FROM clockgrove.partition_states")),
+            ),
             type,
             payload: { schemaVersion: 1, ...fields },
           },

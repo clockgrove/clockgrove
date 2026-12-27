@@ -824,7 +824,9 @@ function ordinaryObservations(
     const episode =
       "clash" in source && source.clash
         ? formClashEpisode(draft)
-        : (formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined));
+        : "handling" in source && source.handling && deeds.length > 0
+          ? formDeedEpisode(draft)
+          : (formEpisode(draft) ?? (deeds.length > 0 ? formDeedEpisode(draft) : undefined));
     if (episode !== undefined)
       formed.push({
         commandId: source.commandId,
