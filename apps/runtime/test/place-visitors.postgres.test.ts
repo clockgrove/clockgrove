@@ -120,6 +120,7 @@ function visit(alice: Visitor) {
     { key: "whisper", type: "visitor.whisper", input: { text: "Here", recipient: to } },
     { key: "give", input: { kind: "give", objectId: "visitor-object-9", recipient: to }, at: true },
     {
+      key:"accept",by:alice,input:{kind:"accept-gift",giftId:""},at:true}, {
       key: "give-again",
       input: { kind: "give", objectId: "visitor-object-9", recipient: to },
       at: true,
@@ -202,6 +203,7 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
           "at" in step
             ? BigInt(await today.sql("SELECT revision FROM clockgrove.partition_states"))
             : null;
+        if(step.key==="accept")Object.assign(step.input,{giftId:(lone.at(-1)!.value as {giftId?:string}).giftId});
         revisions.push(revision);
         lone.push(await run(today, step, revision));
       }

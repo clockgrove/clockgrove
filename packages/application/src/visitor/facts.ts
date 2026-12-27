@@ -89,6 +89,7 @@ export function recordAmounts(
     },
     {
       ...record,
+      ...(movement?.payload.offered&&{receipt:{...record.receipt,giftId:movement.payload.offered.id}}),
       ...(putDown && { putDown }),
       ...(movement && { movement }),
       ...(hands && { hands }),

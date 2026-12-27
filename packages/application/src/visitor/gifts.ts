@@ -85,6 +85,7 @@ export function answerGift(act:VisitorAct,held:Held,reply:Reply){
  const visitors=visitorsOf(act.state);
  const body=visitors.body(from);
  const roles=act.locked.visitorRoles?.[visitorKey(from)];
+ if(act.locked.players&&!act.locked.players.some(p=>same(p,from)))return ended();
  if(!body||body.spaceId!==act.spaceId||body.steppedOut||body.needs?.diedBy||(act.locked.visitorRoles&&!roles))return ended();
  const giver={...act,...from,standingRoles:roles??[],senses:sensesOf(visitors,from)};
  const holdings={...held.holdings,presentPersonas:[to.personaId],presentRecipient:{recipientPersonaId:to.personaId,recipientPrincipalId:to.principalId,recipientWorldMembershipId:to.worldMembershipId}};

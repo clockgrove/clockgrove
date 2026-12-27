@@ -30,7 +30,7 @@ const variants = {
     "amount-make",
     "amount-clash",
   ],
-  carrying: ["pickup", "drop", "give"],
+  carrying: ["pickup", "drop", "give","accept-gift","withdraw-gift","decline-gift"],
   commons: [
     "claim",
     "keep",
@@ -109,6 +109,7 @@ it("covers every application visitor command and act with a play tool", () => {
   const choices = (act: string, field: string) =>
     (playedActs.get(act)?.properties[field]?.enum ?? []) as string[];
   const carrying = choices("carry", "act");
+  for(const reply of ["accept","decline","withdraw"])if(carrying.includes(reply))carrying.push(reply+"-gift");
   const order = choices("order", "act");
   const use = choices("use", "use");
   const covered = new Set([...acts, ...carrying, ...order, ...use]);

@@ -132,11 +132,12 @@ it("looks at the place its owner keeps, reading no partition row", async () => {
       expect(seen).toMatchObject({ people: both.reverse() });
       await carry("take", { kind: "pickup", objectId: axe });
       expect((await looks())[0]).toMatchObject({ inventory: [axe] });
-      await carry("give", {
+      const offered=await carry("give", {
         kind: "give",
         objectId: axe,
         recipient: { kind: "persona", personaId: alice.personaId },
       });
+      await carry("accept",{kind:"accept-gift",giftId:(offered.value as {giftId?:string}).giftId},alice);
       expect((await looks())[1]).toMatchObject({ inventory: [expect.any(String)] });
       await act("north", "north");
       expect((await looks())[0]).toMatchObject({ spaceId: "beacon.gallery" });

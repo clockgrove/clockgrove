@@ -91,6 +91,7 @@ export class PlaceVisitors {
     passesOrder = false,
   ): Asked {
     const everyone =
+      (request.command.payload as {action?:{kind?:string}}|null)?.action?.kind==="accept-gift"||
       request.command.type === "visitor.leave" ||
       (request.command.type === "visitor.join" &&
         (request.command.payload as { allowSkip?: boolean })?.allowSkip !== undefined) ||

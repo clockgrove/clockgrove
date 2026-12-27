@@ -476,8 +476,10 @@ it("passes a thing by claim, gift, trade and lapse, each with its cause", async 
   expect(await world.hand(bob, "pickup", "stone")).toBe("");
   expect(world.owner("stone")).toEqual(["ada", "claim"]);
   expect(await world.hand(bob, "give", "stone", { recipient: persona(ada) })).toBe("");
+  expect(await world.act(ada,"visitor.mobility",{action:{kind:"accept-gift",giftId:world.state.gifts![0]!.id}})).toBe("");
   // Given by its owner it is the other's, and with it went the yes.
   expect(await world.hand(ada, "give", "stone", { recipient: persona(bob) })).toBe("");
+  expect(await world.act(bob,"visitor.mobility",{action:{kind:"accept-gift",giftId:world.state.gifts![0]!.id}})).toBe("");
   expect(world.owner("stone")).toEqual(["bob", "gift"]);
   expect(world.thing("stone").ownership).not.toHaveProperty("allows");
   expect(await world.hand(bob, "give", "stone", { recipient: keepers })).toBe("");

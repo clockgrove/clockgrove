@@ -91,7 +91,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     result: { ending: "light" },
   });
   const gift = { player: 1, kind: "offer", act: { kind: "give", objectId, to: "guest-2" } };
-  const handoff = [pickup, gift, { player: 2, kind: "leave" }, { player: 2, kind: "join" }];
+  const handoff = [pickup, gift, {player:2,kind:"offer",act:{kind:"accept-gift",personId:"guest-1"}}, { player: 2, kind: "leave" }, { player: 2, kind: "join" }];
   let from = 0;
   for (const step of handoff) {
     const edge = checked.result.routes.edges.find(
