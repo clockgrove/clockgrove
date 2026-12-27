@@ -2,18 +2,18 @@
   "artifact": {
     "assetManifestHash": "b2777dc88e82fa7bf3ce0513c4eb3bcdfa9151c0ba90c288f32e6e51d3d5c3c6",
     "buildToolVersion": "clockgrove-world-pack-sdk@0.1.0",
-    "contentHash": "c27667fdd1ca73592b7974f521fed8e2b3bcbb74ae959b657b05cd0791a72ae1",
+    "contentHash": "eb8346dedfeed72f1bfe2200d095fcb76bd6ce496596261028292f754ed19f7e",
     "engineCompatibility": ">=1.0.0 <2.0.0",
     "migrationSetHash": "5a49b0e503fc168120bdc07d486689582e8a65170777aeb88405676b2ba64c34",
     "packId": "clockgrove.tallowmere",
-    "resourceManifestHash": "52835a0ac220f813064b1f401bf137b9e4ac010119951821d11e4c2fa8d2767a",
+    "resourceManifestHash": "72c1b2772a014a12fd61c5ff3f3f354cf1ff130317e8f43314c5070354b51edf",
     "version": "1.1.0"
   },
   "fields": {
-    "artifact": "d145e3e9ae404f5aef97e743afa833632d32b6dc7452fb9b5bd4fdf957f4e3e3",
+    "artifact": "df6754440d279d8396b9b96d0a3a327dc2f15f9a78bfc6b93decc531e7100111",
     "assertions": "efa0fa9d3b3a8b7f5721ce3e3d4aeccd0ec619a6857e51af364845548bd1d0a5",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "ff3f3467d16a60400f03b1a64b543ba4a4c3cfe3482117787b26a3fdb3ecf89c",
+    "genesis": "146ba6517209391ece422055baa0f3c4906a93fc397d1e93c519aef964b6a796",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "7c33bd3c740433e8a524e325de297d3c1dbe07443bf421f4598565aeda52e537",
     "prng": "4d082c8ad3977145261f2235137482e9bfdd27bcb4a28d07ef4560a373f2af0d",
@@ -34,7 +34,7 @@
         "hashes": "f95a5dff7cb502e391475ca9e25b7552112fa89f361c4d8a9ebec7781619bf82c596de47447a8950e1677e2cfe90005320286d9eaae35e6a4b095b65398b76c3171967c0df66aeedd09d8e5b7570c85423f68cd3be225bcdda71388035a165ad24f47e53f0f04d9d",
         "size": 1
       },
-      "finalStateHash": "86acde24a143e948f15fa96b3790171cb5045a3b2a5c5ee6249330ddfddaae46",
+      "finalStateHash": "a05ded94a5b40edb42b37a7629376bc8ab1132d401977938b7d0a7e4f0f494c3",
       "name": "main",
       "parity": {
         "events": "26:00293d9fef7d62cc8e569909f0f5ff836a89ea1e916b85ba310dee1255d5ad84",
@@ -56,25 +56,26 @@
         ]
       },
       "parts": {
+        "cognition": "3596562d5138c1e4679893671d43d2d5c02be30f574e9232228d7eb3d5c58fdf",
         "commands": "483f12ca70d76172bf40b64a2a248d97219f26f56a561eb4526326ae1e7b308a",
         "decisions": "c0ad3a989eabeac5427f8e521fc5d4ea2b89c97180d7b7fce9b490611a4940e3",
         "eventCounts": "6c95ade803f228f2f417e2c1ba57e32bdb598c6f046d11ec84c43cb03785f759",
         "events": "df871170c24eaf6aea7328deefb1bef9d2dc7171e5562d9c8efc8e9c1280e45c",
-        "finalState": "7c05efd0598a3699a86a488749590a9d9c53dc6f7f48c2589093d0e43f8342d8",
-        "finalStateHash": "0a1d09c1aea17757368351517dfceb79cd56d2592c79e23344394b4382e6c1da",
+        "finalState": "3f891e82990df63a73d2768a3d092b4120c1fd7aa71f2c498318a80762beb1ea",
+        "finalStateHash": "314b43fa345356d7f68718ae0794ecc44d317a963b1cfa8f9c8a0dfd07a731a5",
         "perception": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
         "randomState": "b2a6cadb26b984c25668d325f9810c790503411aa5ed862c21f7d5b83030d7d1",
-        "replay": "e81bef4806f68c7f3a873f4f85f90df68758f3210054f2cd5de603a776cb514d",
+        "replay": "279ff2df826b4700b6df423e8dbe5528ae3af75408b30fe503d45531a27899a2",
         "rules": "cb4c7ad0559780237b53d7625288af53bd8fc8c298003fce2725294c7912da48",
         "schedule": "071b1ca739eafb2cc62b7e61f5d72893cc22052a9d0e6af199d03f243fa9a194",
         "scheduleMutations": "2ea86a1f7e854bec009718238d6b575be15e95fc7209add634ff47f1403260fd",
         "scheduledInputs": "b9dc5cb6ba1f2b2e156a81a1225f7d40ee89c11ac37bdaed66a5712667b16df1",
         "scriptedInputsUsed": "a7031585a2ec488fe8bfa4d5afee280f907592c8314a4fbfab7a76c24ef02335",
-        "startStateHash": "4835ab36fd29a361698205bde1df45d822b4a3243650a1f95597966cd29bbf72"
+        "startStateHash": "e4658117e2ee1bcb7cee23857db206e6b645be2b48dc7509369871ba06193a39"
       }
     }
   ],
-  "sha256": "cecc19729ddcbebb9b40dbe68f8bb906efa0240996685c410b3010494968763d",
-  "size": 78810,
+  "sha256": "55f4edf1842288deedb654b055f1acce7862ddeb187c3159007abc355bca3a0f",
+  "size": 79322,
   "version": 2
 }
