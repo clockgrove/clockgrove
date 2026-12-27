@@ -172,6 +172,10 @@ it("tracks exposure across elapsed events, replay and same-clock reentry", async
   expect(playerDangerWarnings(body(away, friend), body(back, friend), dangers)).toEqual(["Smoke."]);
   const end = advance(back, 1000n, dangers);
   expect(body(end).needs).toMatchObject({ health: 0, healthRemainder: 0n, exposureMs: 1000 });
+  expect(body(end).needs?.thresholds).toMatchObject({
+    critical: { entered: true, at: 1000n },
+    fatal: { entered: true, at: 1000n },
+  });
   expect(body(end).needs?.diedBy).toBeUndefined();
   expect(body(end, friend).needs).toMatchObject({ health: 10000, exposureMs: 500 });
   expect(applyVitals(back.visitors!, elapsedVitals(end.visitors!), 500n, 1000n)).toEqual(

@@ -2,6 +2,7 @@ import type { SimTimeMs } from "@clockgrove/contracts";
 import {
   deriveEnvironmentState,
   type EnvironmentPolicy,
+  type PlayerNeeds,
   type WellbeingPolicy,
   type WorldNeeds,
 } from "@clockgrove/domain";
@@ -161,8 +162,10 @@ export function integrateWellbeingWithCrossings(
   state: ContinuousState,
   from: SimTimeMs,
   to: SimTimeMs,
+  thresholds: NonNullable<PlayerNeeds["thresholds"]>,
+  fatalAt?: bigint,
 ) {
-  return wellbeingRun(config).advanceTo(state, from, to);
+  return wellbeingRun(config).advanceTo(state, from, to, thresholds, fatalAt);
 }
 
 function wellbeingRun(config: WellbeingSystemConfig) {
@@ -262,13 +265,23 @@ function wellbeingRun(config: WellbeingSystemConfig) {
     return undefined;
   }
 
-  function advanceTo(state: ContinuousState, from: SimTimeMs, to: SimTimeMs) {
+  function advanceTo(
+    state: ContinuousState,
+    from: SimTimeMs,
+    to: SimTimeMs,
+    previous?: NonNullable<PlayerNeeds["thresholds"]>,
+    fatalAt?: bigint,
+  ) {
+    const thresholds = previous && { ...previous };
     let enteredCritical = false;
     let current = state;
     let at = from;
     while (at < to) {
       const { rain, until } = settle(current, at);
-      const pieceEnd = to < until ? to : until;
+      // Split at the danger deadline so longer advances retain the exact crossing time.
+      const weatherEnd = to < until ? to : until;
+      const pieceEnd =
+        fatalAt !== undefined && at < fatalAt && fatalAt < weatherEnd ? fatalAt : weatherEnd;
       const view = viewOf(current, at, rain);
       const change = comfortChange(view, pieceEnd);
       const end = (change !== undefined && change < pieceEnd ? change : pieceEnd) as SimTimeMs;
@@ -281,22 +294,70 @@ function wellbeingRun(config: WellbeingSystemConfig) {
         wellbeing.thirstPerInterval,
         interval,
       );
-      const health = integrateHealth(
-        numberOf(current, "health"),
-        bigOf(current, "healthRemainder"),
-        elapsed,
-        BigInt(
-          comfortableAt(view, at)
-            ? wellbeing.healthRecoveryPerInterval
-            : -wellbeing.healthLossPerInterval,
-        ),
-        interval,
-      );
+      const fatal = fatalAt !== undefined && end >= fatalAt;
+      const health = fatal
+        ? { health: 0, healthRemainder: 0n }
+        : integrateHealth(
+            numberOf(current, "health"),
+            bigOf(current, "healthRemainder"),
+            elapsed,
+            BigInt(
+              comfortableAt(view, at)
+                ? wellbeing.healthRecoveryPerInterval
+                : -wellbeing.healthLossPerInterval,
+            ),
+            interval,
+          );
       if (
         health.health < wellbeing.criticalHealth &&
         numberOf(current, "health") >= wellbeing.criticalHealth
       )
         enteredCritical = true;
+      // Within this weather and comfort segment each value moves in one direction.
+      // Search only lines actually crossed, even if another need already caused discomfort.
+      if (thresholds) {
+        const track = (
+          key: keyof typeof thresholds,
+          before: number,
+          after: number,
+          line: number,
+          valueAt: (t: bigint) => number,
+          below = false,
+        ) => {
+          const crossed =
+            after < line ? (value: number) => value < line : (value: number) => value >= line;
+          if (crossed(before)) return;
+          const time = first(view, (t) => crossed(valueAt(t)), end)!;
+          thresholds[key] = { entered: below ? after < line : after >= line, at: time };
+        };
+        track("hungry", view.needs.hunger, next.hunger, wellbeing.urgentHunger, (t) =>
+          hungerAt(view, t),
+        );
+        track("thirsty", numberOf(current, "thirst"), thirst.thirst, wellbeing.urgentThirst, (t) =>
+          thirstAt(view, t),
+        );
+        track("wet", view.needs.wetness, next.wetness, environment.wetThreshold, (t) =>
+          wetnessAt(view, t),
+        );
+        track(
+          "uncomfortable",
+          view.needs.wetness,
+          next.wetness,
+          environment.discomfortThreshold,
+          (t) => wetnessAt(view, t),
+        );
+        const atHealth = (t: bigint) =>
+          fatalAt !== undefined && t >= fatalAt ? 0 : healthAt(view, t, comfortableAt(view, at));
+        track(
+          "critical",
+          numberOf(current, "health"),
+          health.health,
+          wellbeing.criticalHealth,
+          atHealth,
+          true,
+        );
+        track("fatal", numberOf(current, "health"), health.health, 1, atHealth, true);
+      }
       current = wellbeingSystemState({
         ...next,
         ...thirst,
@@ -310,6 +371,7 @@ function wellbeingRun(config: WellbeingSystemConfig) {
     const { rain, until } = settle(current, at);
     return {
       enteredCritical,
+      thresholds,
       state: wellbeingSystemState({
         ...wellbeingSnapshotOf(current),
         protection: numberOf(current, "protection"),

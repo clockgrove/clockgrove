@@ -22,6 +22,7 @@ import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { bodyKind, type CarryingMap, visitorFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
+import { PLAIN_FEEDS } from "../player-needs.js";
 import type { MobilityState } from "../possessions.js";
 import { visitorTargetDenial } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -35,9 +36,6 @@ export type FedEvent = {
     readonly payload: Extract<WorldEvent, { type: Type }>["payload"];
   };
 }[FedType];
-
-/** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
-export const PLAIN_FEEDS = 2_000;
 
 /** The eater's needs brought to now, then the food's relief, as an arrival at food records it. */
 function fed(
