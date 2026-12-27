@@ -27,6 +27,18 @@ export interface Brace {
   readonly exit: string;
 }
 
+export interface Bar {
+  readonly objectId: string;
+  readonly targetId: string;
+  readonly spaceId: string;
+}
+
+/** Both a drop and a loose placement record the same hold. */
+export function afterBar(state: WorldState, bar: Bar): WorldState {
+  const facts = state.fastenings ?? { latches: {}, braces: [] };
+  return { ...state, fastenings: { ...facts, bars: [...(facts.bars ?? []), bar] } };
+}
+
 /** How a visitor gets a fastening open without breaking it. */
 export type Opener = "key" | "word" | "hand";
 

@@ -1,6 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
-import { afterFastening, type MobilityAction } from "@clockgrove/kernel";
+import { afterBar, type MobilityAction } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
 import { damageReceipt } from "../damage.js";
@@ -132,8 +132,10 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
         return next;
       if (typeof payload.barTarget === "string")
-        return afterFastening(next, {
-          bar: { objectId: action.objectId, targetId: payload.barTarget, spaceId: payload.spaceId },
+        return afterBar(next, {
+          objectId: action.objectId,
+          targetId: payload.barTarget,
+          spaceId: payload.spaceId,
         });
       if (typeof payload.bracedAt !== "string") return next;
       const { latches = {}, braces = [] } = next.fastenings ?? {};

@@ -9,6 +9,8 @@ import { canBar } from "../../breakage.js";
 import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
+  afterBar,
+  type Bar,
   type Brace,
   changeFastening,
   type FasteningCondition,
@@ -52,7 +54,7 @@ export type FasteningAct =
 
 export interface FasteningChange {
   readonly latch?: { readonly id: string; readonly condition: FasteningCondition };
-  readonly bar?: { readonly objectId: string; readonly targetId: string; readonly spaceId: string };
+  readonly bar?: Bar;
   readonly tipped?: Brace;
   readonly displaced?: readonly string[];
 }
@@ -60,14 +62,14 @@ export interface FasteningChange {
 /** Apply only the effects of the recorded try, without consulting the pack again. */
 export function afterFastening(state: WorldState, change: FasteningChange): WorldState {
   const { latch, displaced, tipped } = change;
-  if (!change.bar && !latch && !displaced?.length && !tipped) return state;
+  if (change.bar) state = afterBar(state, change.bar);
+  if (!latch && !displaced?.length && !tipped) return state;
   const { latches = {}, braces = [] } = state.fastenings ?? {};
   const removed = new Set(displaced);
   return {
     ...state,
     fastenings: {
       ...state.fastenings,
-      ...(change.bar && { bars: [...(state.fastenings?.bars ?? []), change.bar] }),
       latches: latch ? { ...latches, [latch.id]: latch.condition } : latches,
       braces: [...braces.filter((b) => !removed.has(b.objectId)), ...(tipped ? [tipped] : [])],
     },
