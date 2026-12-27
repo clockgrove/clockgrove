@@ -82,7 +82,8 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(JSON.stringify(await look(b.token))).not.toContain(words);
   const id = (await look(a.token)).knowHow[1].id;
   expect(await act(b.token, { kind: "teach", knowHow: id, to: a.personaId })).toMatchObject({
-    status: "refused", code: "not-known",
+    status: "refused",
+    code: "not-known",
   });
   expect(await teach(id)).toMatchObject({ status: "committed" });
   const told = { ...note, id, source: "told", writing: words };
@@ -97,7 +98,10 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(learned).toEqual([note.id]);
   expect(learned[0]).not.toBe(id);
   expect((await look(a.token)).knowHow).toContainEqual({
-    ...note, id: learned[0], source: "read", writing: second,
+    ...note,
+    id: learned[0],
+    source: "read",
+    writing: second,
   });
   expect((await examine(a.token, desk)).text).toContain(second);
   expect(JSON.stringify(await look(b.token))).not.toContain(second);

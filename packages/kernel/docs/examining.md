@@ -2,8 +2,7 @@
 
 In every living [world](../../../docs/world-and-play.md#world), shared or started from a pack, a visitor can look closely at one
 thing, the place or another player and learn plain facts ([vocabulary](../../world-pack-sdk/docs/facts.md)).
-`examineThing` in `src/visitor/families/examining.ts` is the one rule. It changes nothing
-and takes no time.
+`examineThing` in `src/visitor/families/examining.ts` is the one rule. Examination takes no time and leaves the thing unchanged.
 
 ## Places and players
 
@@ -32,6 +31,9 @@ The answer depends on the world's state, the pack's facts and the visitor's know
   list the script in `reads` or the visitor must know a matching `readsScript` lesson. Without
   either, they see that there is writing they cannot read. Neither the fact nor its words
   enter their answer. The same rule gates reading lessons and offers to read.
+  Seeing scripted words records the message once as read. The visitor can teach it
+  immediately without studying any other lessons on the thing. A listener remembers
+  the words as told and still needs the script to decipher the original.
 
 Each fact comes with the senses that told it:
 

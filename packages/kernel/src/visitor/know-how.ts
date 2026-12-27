@@ -7,9 +7,11 @@ import {
   personIn,
   sameHolder,
   samePerson,
+  sha256Hex,
   standsIn,
   type WorldState,
 } from "@clockgrove/domain";
+import { canonicalBytes } from "../canonical.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { ownStart } from "./game-starts.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
@@ -41,9 +43,6 @@ function knowledge({ gameActor }: PeopleMap, state: People, person: Holder) {
 const refuse = <Code extends string>(code: Code, reason: string) =>
   ({ ok: false, code, reason }) as const;
 
-const nameOf = ({ knowHow }: PeopleMap, id: string) =>
-  knowHow?.find((kind) => kind.id === id)?.name ?? id;
-
 /** Common literacy and a lesson held by this person are independent ways to read a script. */
 function readsWriting(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
   const script = visitorFact(policy, objectId, "script");
@@ -71,11 +70,54 @@ export function writingFor(policy: PeopleMap, state: People, person: Holder, obj
     : { notice: "There is writing here you cannot read." };
 }
 
+// As with the fact index, reuse the installed pack's immutable lists across offers and acts.
+const indexed = new WeakMap<
+  NonNullable<PeopleMap["facts"]>,
+  {
+    declared: PeopleMap["knowHow"];
+    skills: readonly Skill[];
+  }
+>();
+const empty: readonly Skill[] = [];
+
+/** Each scripted inscription is a lesson even when the pack gives it no explicit name. */
+function skillsOf(policy: PeopleMap): readonly Skill[] {
+  const { facts, knowHow } = policy;
+  if (!facts) return knowHow ?? empty;
+  const cached = indexed.get(facts);
+  if (cached && cached.declared === knowHow) return cached.skills;
+  const skills = [...(knowHow ?? [])];
+  const named = new Set(skills.map((skill) => skill.writingIn));
+  const taken = new Set(skills.map((skill) => skill.id));
+  for (const { subject, fact } of facts) {
+    if (
+      fact !== "script" ||
+      named.has(subject) ||
+      visitorFact(policy, subject, fact) === undefined ||
+      message(policy, subject) === undefined
+    )
+      continue;
+    // The lesson id must reveal neither the private object id nor the words.
+    const base = "writing-" + sha256Hex(canonicalBytes(subject));
+    let id = base;
+    for (let n = 1; taken.has(id); n++) id = base + "-" + n;
+    taken.add(id);
+    named.add(subject);
+    skills.push({ id, name: "a written message", opens: [], writingIn: subject });
+  }
+  indexed.set(facts, { declared: knowHow, skills });
+  return skills;
+}
+
+export function hasLessons(policy: PeopleMap) {
+  return skillsOf(policy).length > 0;
+}
+
 /** What someone knows, by name, in the pack's order. */
 export function knownTo(policy: PeopleMap, state: People, person: Holder) {
   const known = knowledge(policy, state, person);
   const lessons = personIn(state, person)?.lessons;
-  return (policy.knowHow ?? []).flatMap(({ id, name, writingIn }) => {
+  return skillsOf(policy).flatMap(({ id, name, writingIn }) => {
     const source = lessons?.find((one) => one.id === id)?.source;
     if (!known.includes(id)) return [];
     const writing =
@@ -189,7 +231,7 @@ export function decideTeaching(
   if (from === undefined || to === undefined || !standsIn(state, learner, spaceId))
     return refuse("not-present", `${who} is not here.`);
   if (sameHolder(teacher, learner)) return refuse("same-person", "Choose someone else to teach.");
-  const skill = policy.knowHow?.find(({ id }) => id === knowHow);
+  const skill = skillsOf(policy).find(({ id }) => id === knowHow);
   if (!skill || !knowledge(policy, state, teacher).includes(knowHow))
     return refuse("not-known", "You do not know how to do that.");
   if (to.knowHow?.includes(knowHow)) return refuse("already-known", "They already know that.");
@@ -204,7 +246,7 @@ export function decideTeaching(
       ...(tracks(skill) && { source: skill.teaching ?? "told" }),
     },
   };
-  return { ok: true, name: nameOf(policy, knowHow), events: [event] } as const;
+  return { ok: true, name: skill.name, events: [event] } as const;
 }
 
 /** Reading a thing at hand for what it teaches. Nothing in it that is new is an answer, not an act. */
@@ -221,16 +263,37 @@ export function decideReading(
     return refuse("nothing-to-learn", "There is nothing to learn from that.");
   const writing = writingFor(policy, state, person, objectId);
   if (writing?.notice) return refuse("know-how", writing.notice);
-  const kinds = (policy.knowHow ?? []).filter(
+  const kinds = skillsOf(policy).filter(
     ({ readIn, writingIn }) =>
       readIn?.includes(objectId) || (writingIn === objectId && writing?.words !== undefined),
   );
   if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
+  const learned = newlyRead(policy, state, person, objectId, kinds);
+  if (!learned.events.length) return refuse("already-known", "You already know what it says.");
+  return { ok: true, ...learned } as const;
+}
+
+/** Examining remembers only the words seen, never other skills taught by studying the thing. */
+export function examinedWriting(
+  policy: PeopleMap,
+  state: People,
+  person: Holder,
+  objectId: ObjectId,
+) {
+  const kinds = skillsOf(policy).filter((skill) => skill.writingIn === objectId);
+  return newlyRead(policy, state, person, objectId, kinds).events;
+}
+
+function newlyRead(
+  policy: PeopleMap,
+  state: People,
+  person: Holder,
+  objectId: ObjectId,
+  kinds: readonly Skill[],
+) {
   const known = knowledge(policy, state, person);
   const learned = kinds.filter(({ id }) => !known.includes(id));
-  if (learned.length === 0) return refuse("already-known", "You already know what it says.");
   return {
-    ok: true,
     learned: learned.map(({ id, name }) => ({ id, name })),
     events: learned.map(
       (skill): Learned => ({

@@ -1,5 +1,5 @@
 import { personaHolder } from "@clockgrove/domain";
-import { knownTo, tirednessOf } from "@clockgrove/kernel";
+import { hasLessons, knownTo, tirednessOf } from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -16,19 +16,20 @@ declare module "../family.js" {
 
 export const knowingLookFamily: LookFamily<"knowing"> = {
   id: "knowing",
-  acts: ({ installed: { policy } }) => (policy.knowHow ? actsOf("teach", "read") : []),
+  acts: ({ installed: { policy, facts } }) =>
+    hasLessons({ ...policy, ...(facts && { facts }) }) ? actsOf("teach", "read") : [],
   looks: [
     {
       order: 72,
       show({ state, visitor, authorization, sight: { policy, facts } }) {
         const self = personaHolder(visitor.personaId);
-        const { knowHow, tiredness } = policy;
+        const { tiredness } = policy;
+        const map = { ...policy, ...(facts && { facts }) };
         return {
-          ...(knowHow && {
+          ...(hasLessons(map) && {
             knowHow: knownTo(
               {
-                ...policy,
-                ...(facts && { facts }),
+                ...map,
                 gameActor: { ...visitor, principalId: authorization.principalId },
               },
               state,
