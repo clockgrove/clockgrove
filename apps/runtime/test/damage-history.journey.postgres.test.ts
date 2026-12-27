@@ -31,7 +31,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         { subject: "beacon.glass", fact: "heat", value: "burning" },
         { subject: "beacon.glass", fact: "material", value: "paper" },
         ...[
-          [axe, 500, "wood"],
+          [axe, 1500, "wood"],
           [chair, 6000, "oak"],
           [chest, 2000, "glass"],
           [desk, 5000, "wood"],
@@ -44,7 +44,13 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       ].sort((a, b) => String(a.subject).localeCompare(String(b.subject))),
       elementClasses: [{ material: "paper", class: "tinder", status: "confirmed" }],
       behavior: { ownership: { schemaVersion: 1, belongings: [] } },
-      policy: {
+      policy: ({ spaces, entities }) => ({
+        spaces: spaces.map((room) =>
+          room.id === "beacon.hall"
+            ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
+            : room,
+        ),
+        entities: entities.map((item) => (item.id === toolId ? { ...item, light: true } : item)),
         livingOnly: true,
         game: {
           fire: true,
@@ -55,7 +61,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
             { id: chest, part: "panel", restsOn: [desk], bears: 0 },
           ],
         },
-      },
+      }),
     });
     const ask = async (name: string, args: object = {}) => {
       const result = await call(name, { ...args });
@@ -75,23 +81,30 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
     };
     const pickup = { kind: "carry", act: "pickup", thingId: toolId };
     const hit = { kind: "hit", toolId, targetId: chair };
+    const light = { kind: "light", target: toolId };
     const leave = { kind: "go", exit: "north" };
     let saved;
     try {
       const town = await ask("shared_join");
+      await play(town.token, pickup);
+      await play(town.token, light);
       expect(
         (await ask("shared_attempt", { token: town.token, text: scratch })).outcome.status,
       ).toBe("committed");
       expect((await history(town.token, desk)).changes).toMatchObject([
         { how: "try", tool: toolId, from: "whole", to: "marked" },
       ]);
-      await play(town.token, pickup);
       await play(town.token, { ...pickup, thingId: axe });
+      await play(town.token, { ...hit, toolId: axe, targetId: desk });
+      await play(town.token, leave);
+      await play(town.token, { kind: "go", exit: "south" });
+      expect((await history(town.token, desk)).shows).toBe("cracked");
       await play(town.token, { kind: "put", objectId: axe, containerId: chest });
       await play(town.token, { ...hit, targetId: desk });
       expect((await history(town.token, chest)).changes).toMatchObject([
         { thing: desk, how: "try", tool: toolId, to: "marked" },
-        { thing: desk, how: "blow", tool: toolId, from: "marked", to: "broken" },
+        { thing: desk, how: "blow", tool: axe, from: "marked", to: "cracked" },
+        { thing: desk, how: "blow", tool: toolId, from: "cracked", to: "broken" },
         { thing: chest, how: "collapse", after: desk, to: "fallen" },
       ]);
       await play(town.token, { ...hit, targetId: chest });
@@ -106,6 +119,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       await play(starter.token, leave);
       const token = actor.token;
       await play(token, pickup);
+      await play(token, light);
       await play(token, hit);
       const cracked = await history(token, chair);
       expect(cracked.changes).toMatchObject([
@@ -124,7 +138,13 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       await play(friend.token, leave);
       await play(token, { ...hit, kind: "mend", materialId: axe });
       expect((await history(friend.token, chair)).shows).toBe("cracked");
+      await play(token, { ...light, kind: "extinguish" });
       await play(friend.token, { kind: "go", exit: "south" });
+      expect(await history(friend.token, chair)).toMatchObject({
+        shows: "cracked",
+        changes: [expect.objectContaining({ to: "cracked" })],
+      });
+      await play(token, light);
       const returned = await history(friend.token, chair);
       expect(returned.changes).toEqual([
         expect.objectContaining({ to: "cracked" }),

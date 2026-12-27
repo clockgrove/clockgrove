@@ -1,9 +1,14 @@
 import {
   decodeCanonicalNode,
+  decodeVisitorExamined,
   type StoredEvent,
   VISITOR_COMMONS,
+  VISITOR_EXAMINED,
+  VISITOR_FASTENING,
+  VISITOR_HOLDING,
   VISITOR_MOBILITY,
   VISITOR_REFEREE,
+  VISITOR_SENSE,
   VISITOR_TRANSITION,
   VISITOR_USE,
   type VisitorRefereePayload,
@@ -50,6 +55,7 @@ function condition(state: WorldState, id: string, map: CarryingMap) {
   if (heat?.heat === "burning") return "burning";
   if (entity.damage?.fallen) return "fallen";
   if (entity.useCondition?.broken) return "broken";
+  if (entity.damage?.step) return entity.damage.step;
   if (entity.useCondition?.mark) return "marked";
   return substance(map, entity)?.step ?? "whole";
 }
@@ -274,7 +280,24 @@ export class DamageHistory {
       event.attribution.worldMembershipId === this.reader.worldMembershipId;
     const rows = changes(step, this.map, this.rows.at(-1)?.full);
     const arrival = own && event.type === VISITOR_TRANSITION;
-    if (!rows.length && !(arrival && thing)) return;
+    const examined =
+      own && event.type === VISITOR_EXAMINED ? decodeVisitorExamined(event).objectId : undefined;
+    // Light can be kindled, carried in, uncovered or spread by fire.
+    const visibility =
+      thing &&
+      (arrival ||
+        examined ||
+        step.kernelEvent?.type === "elements.changed" ||
+        [
+          VISITOR_TRANSITION,
+          VISITOR_SENSE,
+          VISITOR_HOLDING,
+          VISITOR_MOBILITY,
+          VISITOR_FASTENING,
+          VISITOR_USE,
+          VISITOR_COMMONS,
+        ].some((type) => type === event.type));
+    if (!rows.length && !visibility) return;
     const prior = this.view(before, event),
       next = this.view(state, event);
     for (const full of rows) {
@@ -351,13 +374,19 @@ export class DamageHistory {
       else if (!hidden) this.missed.set(id, row);
       for (const part of pieces ?? []) if (next(part)) this.last.set(part, "whole");
     }
-    if (arrival && thing) this.observe(state, thing, next);
+    if (thing && visibility)
+      this.observe(state, thing, next, (id) => arrival || examined === id || !prior(id));
   }
-  private observe(state: WorldState, thing: string, next: ReturnType<DamageHistory["view"]>) {
+  private observe(
+    state: WorldState,
+    thing: string,
+    next: ReturnType<DamageHistory["view"]>,
+    observed: (id: string) => boolean,
+  ) {
     for (const entity of state.entities) {
       const id = entity.objectId;
       const handle = next(id);
-      if (!handle || (handle !== thing && this.names.get(id) !== thing)) continue;
+      if (!handle || (handle !== thing && this.names.get(id) !== thing) || !observed(id)) continue;
       if (
         visitorFactRecord(this.map, id, "condition")?.secret ||
         visitorFactRecord(this.map, id, "heat")?.secret ||
@@ -366,7 +395,7 @@ export class DamageHistory {
         continue;
       const value = condition(state, id, this.map);
       if (value) this.last.set(id, value);
-      // A return to the room can reveal a gap even when the player sees no further act.
+      // Renewed sight can reveal a gap even when the player sees no further act.
       const missed = this.missed.get(id);
       if (missed) {
         missed.gap = true;
