@@ -29,7 +29,7 @@ it.each([128, 1280, 12800])(
     const dueAt = start + day / 4n;
     const entities = Array.from({ length: size }, (_, i) => ({
       ...original.entities[i % places]!,
-      selectedAction: {kind:"seek-food" as const},
+      selectedAction: {kind:"stay" as const},
       objectId: decodeOpaqueId(`places.resident-${String(i).padStart(5, "0")}`, "ObjectId"),
     }));
     const entries = entities.map(({ objectId }) => ({
