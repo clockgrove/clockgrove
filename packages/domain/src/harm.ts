@@ -12,6 +12,7 @@ export interface HarmChange {
   readonly from: number;
   readonly to: number;
   readonly actor?: HarmTarget;
+  readonly recognizedActor?: true;
   readonly objectId?: ObjectId;
   readonly gameId?: string;
 }

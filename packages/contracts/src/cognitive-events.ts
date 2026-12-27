@@ -283,7 +283,15 @@ export function decodePerceptionRecorded(
     (input.modality !== "sight" ||
       !perceived.actorId ||
       !perceived.targetId ||
-      (input.sourceEventType !== "visitor.use" && input.sourceEventType !== "visitor.mobility"))
+      !(
+        [
+          "visitor.use",
+          "visitor.mobility",
+          "resident.stepped",
+          "resident.dropped",
+          "resident.took",
+        ] as unknown[]
+      ).includes(input.sourceEventType))
   )
     throw new ContractDecodeError(path, "expected a witnessed injury");
   if (perceived?.sound && input.modality !== "sound")

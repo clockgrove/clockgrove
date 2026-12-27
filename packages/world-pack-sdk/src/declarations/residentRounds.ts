@@ -17,7 +17,8 @@ declare module "../visitor-policy.js" {
 
 type Step =
   | { readonly kind: "go"; readonly exit: string }
-  | { readonly kind: "take" | "drop" | "strike"; readonly objectId: string }
+  | { readonly kind: "take" | "drop"; readonly objectId: string }
+  | { readonly kind: "strike"; readonly objectId: string; readonly targetId?: string }
   | { readonly kind: "give"; readonly objectId: string; readonly recipientId: string }
   | { readonly kind: "swap"; readonly objectId: string; readonly leaveId: string };
 
@@ -40,7 +41,7 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   const fields = ["kind", "objectId"];
   if (kind === "give") fields.push("recipientId");
   if (kind === "swap") fields.push("leaveId");
-  const raw = exact(value, fields, [], at, "INVALID_POLICY");
+  const raw = exact(value, fields, kind === "strike" ? ["targetId"] : [], at, "INVALID_POLICY");
   function other(field: string) {
     const id = text(raw[field], at + "." + field, "INVALID_POLICY");
     if (id === actorId || !reading.entityIds.has(id))
@@ -48,6 +49,18 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
     return id;
   }
   const objectId = other("objectId");
+  if (kind === "strike") {
+    const steps = reading.policy.playerNeeds?.harmSteps;
+    if (!steps?.blow)
+      fail("INVALID_POLICY", at + ".kind", "a strike requires playerNeeds.harmSteps.blow");
+    if (Object.hasOwn(raw, "targetId")) {
+      const targetId = other("targetId");
+      if (targetId === objectId || !steps.residents)
+        fail("INVALID_POLICY", at + ".targetId", "expected permission to hurt a distinct resident");
+      return { kind, objectId, targetId };
+    }
+    return { kind, objectId };
+  }
   if (kind === "give") {
     const recipientId = other("recipientId");
     if (recipientId === objectId || !reading.policy.mobility?.acceptsGifts.includes(recipientId))

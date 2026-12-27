@@ -279,6 +279,9 @@ it("validates resident decisions against the living pack and its local menu", as
 it("reads a strike with a declared tool on a resident round", () => {
   const steps = [{ kind: "strike", objectId: "port.pin" }];
   const rounds = [{ ...round, steps }];
+  expect(() => parseVisitorPolicy({ ...policy, residentRounds: rounds })).toThrow(
+    /strike requires/u,
+  );
   expect(
     parseVisitorPolicy({
       ...policy,

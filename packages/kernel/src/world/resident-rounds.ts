@@ -11,7 +11,7 @@ import { createDeterministicIdSource } from "../deterministic-id.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
 import { actingAs, busyWith, promisedDenial } from "../visitor/characters.js";
-import { decideDamage, moveWithDamage } from "../visitor/damage.js";
+import { type DamageEffects, decideDamage, moveWithDamage } from "../visitor/damage.js";
 import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
 import { emptyVisitorSenses } from "../visitor/knowledge.js";
@@ -22,6 +22,7 @@ import { withOwners } from "../visitor/owning.js";
 import type { InstalledMap, MobilityAction } from "../visitor/possessions.js";
 import { visitorInventory } from "../visitor/possessions.js";
 import { decideVisitorAction, meetsExitRequirement } from "../visitor/ways.js";
+import { handlingAudience, residentUses } from "../visitor/witnesses.js";
 import type { WorldContext, WorldKernelInput } from "./input.js";
 import { MAX_TIME } from "./limits.js";
 import { sharedWorld } from "./ownership.js";
@@ -182,24 +183,68 @@ function attempt(
       ...context.input.ids.seed,
       eventIndex: Number(state.revision) + actions.length,
     }).next("EventId");
+  function recorded({ changes, harm, ...effects }: DamageEffects) {
+    const perception = context.input.search?.perception;
+    const seen =
+      perception && harm?.changes.some((c) => "objectId" in c.target && c.spaceId === spaceId)
+        ? new Set(
+            handlingAudience(state, visitor.spaceId, policy, senses, perception, actorId).seen,
+          )
+        : undefined;
+    return {
+      damage: {
+        ...effects,
+        ...(harm && {
+          harm: {
+            ...harm,
+            changes: harm.changes.map((change) =>
+              "objectId" in change.target &&
+              change.spaceId === spaceId &&
+              seen?.has(change.target.objectId)
+                ? { ...change, recognizedActor: true as const }
+                : change,
+            ),
+          },
+        }),
+        changes: changes.map(({ objectId, made, pieces }) => ({
+          objectId,
+          ...(made && { made }),
+          ...(pieces && { pieces }),
+        })),
+      },
+    };
+  }
   if (step.kind === "strike") {
     if (!visitor.contact || tiredDenial(policy, state, person)) return;
-    const target = state.visitors?.find(
-      (b) =>
-        b.spaceId === spaceId && !b.needs?.diedBy && !screenedByCover(state, spaceId, b.coverId),
-    );
-    if (!target) return;
-    const hit = decideDamage(
-      policy,
-      current,
-      visitor,
-      { kind: "strike", toolId: step.objectId as ObjectId, targetId: target.personaId },
-      causeId(),
-    );
+    if (
+      !residentUses(policy, actor, "sight") ||
+      visitorDark(policy, visitor.spaceId, state, senses)
+    )
+      return;
+    const toolId = step.objectId as ObjectId;
+    const targetId = step.targetId as ObjectId | undefined;
+    if (
+      targetId &&
+      (!isCharacter(state.entities.find((e) => e.objectId === targetId)) || targetId === actorId)
+    )
+      return;
+    const player =
+      !targetId &&
+      state.visitors?.find(
+        (b) =>
+          b.spaceId === spaceId && !b.needs?.diedBy && !screenedByCover(state, spaceId, b.coverId),
+      );
+    const action = targetId
+      ? { kind: "hit" as const, toolId, targetId }
+      : player
+        ? { kind: "strike" as const, toolId, targetId: player.personaId }
+        : undefined;
+    if (!action) return;
+    const hit = decideDamage(policy, current, visitor, action, causeId());
     return {
       moves: [],
       actions,
-      strike: hit.ok ? { damage: hit.effects } : { refusal: hit.reason },
+      strike: hit.ok ? recorded(hit.effects) : { refusal: hit.reason },
     };
   }
   function tryAct(action: MobilityAction) {
@@ -217,17 +262,7 @@ function attempt(
       (!damage.effects.harm && !damage.changes.length && damage.state.structure === state.structure)
     )
       return {};
-    const { changes, ...effects } = damage.effects;
-    return {
-      damage: {
-        ...effects,
-        changes: changes.map(({ objectId, made, pieces }) => ({
-          objectId,
-          ...(made && { made }),
-          ...(pieces && { pieces }),
-        })),
-      },
-    };
+    return recorded(damage.effects);
   }
   const objectId = step.objectId as ObjectId;
   const payload = { actorId, spaceId, objectId };

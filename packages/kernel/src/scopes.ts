@@ -116,11 +116,13 @@ function roundThings(input: WorldKernelInput, through: unknown) {
       ...round.steps.flatMap((step) =>
         step.kind === "go"
           ? []
-          : step.kind === "give"
-            ? [step.objectId, step.recipientId]
-            : step.kind === "swap"
-              ? [step.objectId, step.leaveId]
-              : [step.objectId],
+          : step.kind === "strike" && step.targetId
+            ? [step.objectId, step.targetId]
+            : step.kind === "give"
+              ? [step.objectId, step.recipientId]
+              : step.kind === "swap"
+                ? [step.objectId, step.leaveId]
+                : [step.objectId],
       ),
     ];
   });

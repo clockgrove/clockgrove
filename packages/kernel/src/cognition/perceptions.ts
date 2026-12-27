@@ -489,6 +489,57 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (
+    "kernelEvent" in source &&
+    (lapsed?.type === "resident.stepped" ||
+      lapsed?.type === "resident.dropped" ||
+      lapsed?.type === "resident.took")
+  ) {
+    const { damage, actorId } = lapsed.payload;
+    const personal = damage?.harm?.changes.flatMap(({ target, recognizedActor, kind, spaceId }) => {
+      if (
+        !recognizedActor ||
+        !("objectId" in target) ||
+        (kind !== "blow" && kind !== "fall" && kind !== "collapse")
+      )
+        return [];
+      const observerId = target.objectId;
+      return [
+        perceiveRecordedSpeech(
+          state,
+          {
+            type: lapsed.type,
+            commandId: source.commandId,
+            eventId: source.eventId,
+            actorId,
+            spaceId,
+            targetId: observerId,
+            injury: kind,
+            observers: [{ observerId, reasonCode: "direct-target", modality: "sight" }],
+          },
+          policy,
+        ),
+      ];
+    });
+    if (personal?.length) {
+      // Preserve the ordinary handling observations of everyone else.
+      const ordinary = perceiveWorldEvent(
+        state,
+        {
+          ...source,
+          kernelEvent: {
+            ...lapsed,
+            payload: { ...lapsed.payload, damage: undefined },
+          } as WorldEvent,
+        },
+        policy,
+        declared,
+        done,
+        before,
+      );
+      return fullerObservations([...personal, ordinary]);
+    }
+  }
   if (lapsed?.type === "structure.damaged") {
     const { change, notice } = lapsed.payload;
     if (!change || !notice) return { perceptions, episodes: formed };

@@ -48,9 +48,11 @@ function session(
     tired = false,
     harmSteps,
     round = false,
+    occluded = false,
   }: {
     tired?: boolean;
-    round?: boolean;
+    round?: boolean | "resident";
+    occluded?: boolean;
     harmSteps?: { residents?: boolean; blow: number; fall?: number; collapse?: number };
   } = {},
 ) {
@@ -162,7 +164,13 @@ function session(
           startSpaceId: "zone",
           intervalMs: 100,
           repeat: true,
-          steps: [{ kind: "strike", objectId: "club" }],
+          steps: [
+            {
+              kind: "strike",
+              objectId: "club",
+              ...(round === "resident" && { targetId: "exposed-weather" }),
+            },
+          ],
         },
       ],
     }),
@@ -304,7 +312,7 @@ function session(
                 viewers: [],
                 subscribers: [],
                 attention: [],
-                occlusions: [],
+                occlusions: occluded ? [{ observerId: "exposed-weather", modality: "sight" }] : [],
                 access: [],
               },
             }),
@@ -327,6 +335,7 @@ function session(
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
+              ...(round && !visiting && { live: new LivePartition(document) }),
               clockPolicy,
               revision,
               schedules: document.schedules,
@@ -720,6 +729,11 @@ it("replays a scheduled blow only after agreement and stops on withdrawal", asyn
   const struck = await advance(200n);
   expect(struck.refusal).toBeUndefined();
   expect(uses()).toBe(1);
+  const inspected = withoutBeliefs(step(struck));
+  expect(
+    decodeCanonicalNode((inspected.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({ payload: { actorId: "guard", index: 0, nextAt: 300n } });
+  expect(JSON.stringify(inspected.payload)).not.toContain("member-doc");
   expect(body("doc").needs).toMatchObject({
     health: 7500,
     injury: { cause: step(struck).eventId },
@@ -771,4 +785,38 @@ it("forms a direct memory for the resident who saw Pat strike them", async () =>
       payload: { participants: ["pat", "exposed-weather"], sourceEventId: hit.events[0]!.eventId },
     },
   ]);
+});
+
+it("does not identify a visitor hidden from the injured resident", async () => {
+  const { run, resident } = session(true, false, false, {
+    occluded: true,
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await run(
+    "pat",
+    { action: { kind: "hit", toolId: "coat", targetId: "exposed-weather" } },
+    undefined,
+    "visitor.use",
+  );
+  expect(resident()).toBe(8500);
+  expect(hit.memories).toEqual([]);
+});
+
+it("remembers a visible guard who struck a resident during a round", async () => {
+  const { advance, resident } = session(true, false, false, {
+    round: "resident",
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await advance(100n);
+  expect(hit.refusal).toBeUndefined();
+  expect(resident()).toBe(8500);
+  expect(hit.memories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "EpisodeRecorded",
+        actorId: "exposed-weather",
+        payload: expect.objectContaining({ participants: ["guard", "exposed-weather"] }),
+      }),
+    ]),
+  );
 });
