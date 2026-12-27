@@ -112,6 +112,7 @@ export async function guestJoin(
   links: IdentityLinkPort | undefined,
   note: { authorization: RuntimeAuthorizationResult; outcome?: RuntimeLogOutcome },
   readBody: (max: number) => Promise<string | undefined>,
+  readMetadata: typeof import("./routes/requests.js").readMetadata,
 ): Promise<Response> {
   const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
   if (bearer === undefined) throw new TokenRefusedError("malformed-token");
@@ -147,7 +148,7 @@ export async function guestJoin(
     const identified = await authenticator.identifyWith(request, async () => named);
     const visitor = await authenticator.authorize(
       identified,
-      undefined,
+      readMetadata(identified.correlationHeader),
       "runtime:world-command",
       "command",
     );
