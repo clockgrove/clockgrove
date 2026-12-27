@@ -55,7 +55,13 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
-import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
+import {
+  applyDamage,
+  beforeDamage,
+  type DamageNotice,
+  damageNotices,
+  recordedDamage,
+} from "./damage.js";
 import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
@@ -255,7 +261,7 @@ export function movePossessions(
           damage: recordedDamage(effects),
         }),
       ...(passes.length > 0 && { passes }),
-      ...mobilityWitnesses(act, next, spaceId, resolved),
+      ...mobilityWitnesses(act, broken ? beforeDamage(next, broken) : next, spaceId, resolved),
       spaceId,
       personaId,
       revision: next.revision.toString(),

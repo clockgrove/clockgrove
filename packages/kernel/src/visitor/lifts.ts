@@ -431,11 +431,15 @@ export function decideLiftAccept(
   by: Holder,
   /** Of the visitors who agreed before. */
   rolesOf: VisitorRoles,
+  reply?: typeof PENDING_LIFT,
 ) {
   const lift = askedOf(current.state, lifter.person, objectId, by);
   if (lift === undefined) return refuse("not-asked", "They are not asking you to lift that now.");
-  // Only this matching invitation lets the helper put a hand on the load.
-  const helper = { ...lifter, senses: knowing(lifter.person, lifter, objectId).senses };
+  // A named reply still requires discovery. An unnamed invitation guides the helper by touch.
+  const helper =
+    reply === PENDING_LIFT
+      ? { ...lifter, senses: knowing(lifter.person, lifter, objectId).senses }
+      : lifter;
   const denied = unable(policy, current, helper, objectId);
   return denied ?? agreeing(policy, current, lift, helper, rolesOf);
 }

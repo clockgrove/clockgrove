@@ -194,7 +194,15 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       lifting.kind === "lift"
         ? decideLiftAsk(map, current, lifter, found.first, other, rolesOf)
         : lifting.kind === "accept"
-          ? decideLiftAccept(map, current, lifter, found.first, other, rolesOf)
+          ? decideLiftAccept(
+              map,
+              current,
+              lifter,
+              found.first,
+              other,
+              rolesOf,
+              pending ? PENDING_LIFT : undefined,
+            )
           : decideLiftDecline(state, lifter.person, found.first, other);
     if (!decided.ok) {
       if (anonymous)
