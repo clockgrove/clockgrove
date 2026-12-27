@@ -11,7 +11,12 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PERCEPTION_POLICY_TYPE, sha256Hex } from "@clockgrove/kernel";
 import { z } from "@clockgrove/model-gateway";
-import { type PostgreSqlClient, PostgreSqlWorldOwnerReader, readTimelineClockPolicy, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
+  readTimelineClockPolicy,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { nowDate } from "./clock.js";
 import {
   changedNews,
@@ -44,13 +49,16 @@ const residents = z.object({
 /**
  * The rules of the world `policies` are installed in; `forOne`, it was started for its keeper alone.
  */
-export function worldNewsRules(policies: readonly unknown[], forOne: boolean, play: boolean): WorldNewsRules {
+export function worldNewsRules(
+  policies: readonly unknown[],
+  forOne: boolean,
+  play: boolean,
+): WorldNewsRules {
   const policy = visitorPolicyOf(policies);
   return {
     turns:
-      policy?.games?.some((game) =>
-        game.turns?.phases.some(({ rule }) => rule !== "free"),
-      ) ?? false,
+      policy?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule !== "free")) ??
+      false,
     skips: play && policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
     others: policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1,
     residents: policies.some((value) => residents.safeParse(value).success),
@@ -195,13 +203,20 @@ export function worldNews(
       const { tenantId, worldId, timelineId } = scope;
       const at = [tenantId, worldId, timelineId];
       const answer = await withClient(async (client) => {
-        const {partitionId} = await new PostgreSqlWorldOwnerReader(client).route(authorization,scope);
+        const { partitionId } = await new PostgreSqlWorldOwnerReader(client).route(
+          authorization,
+          scope,
+        );
         return withClientTransaction(client, { authorization }, async () => {
           const held = await holdNews(client, at, change !== undefined);
           if (held === undefined) return undefined;
           const { forOne } = held;
           let { used } = held;
-          const clock = await readTimelineClockPolicy(client,{tenantId,timelineId,partitionId});
+          const clock = await readTimelineClockPolicy(client, {
+            tenantId,
+            timelineId,
+            partitionId,
+          });
           const offered = offeredWorldNews(worldNewsRules(policies, forOne, clock.time === "play"));
           let { agreement } = held;
           if (change) {

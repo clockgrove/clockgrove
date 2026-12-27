@@ -24,9 +24,9 @@ import { claimOn, commonsClaimsOf } from "@clockgrove/domain";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
   guestScenePosition,
-  visitorsWhoMay,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  visitorsWhoMay,
   type WebCryptoKeyring,
   withClientTransaction,
 } from "@clockgrove/persistence";
@@ -37,7 +37,7 @@ import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { openNewsAddress, resealNewsAddress, sendNews } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
-import {skipRequests,owesMove,turnKey} from "./waiting-news.js";
+import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import { worldAuthorization } from "./world-commands.js";
 import { holdNews, type KeptNews, mayStillSend, signalWorldNews } from "./world-news.js";
 import {
@@ -86,7 +86,8 @@ interface DueMember extends RuntimeScope {
 
 interface News {
   readonly eventId: string;
-  readonly kind: WorldNewsKind; readonly wait?:string;
+  readonly kind: WorldNewsKind;
+  readonly wait?: string;
   readonly happenedAt: Date;
 }
 
@@ -106,8 +107,8 @@ const stoodFor = ({ told, decidedAt }: KeptSignal, claim: News): boolean =>
   (told.claim.eventId === claim.eventId || claim.happenedAt <= decidedAt);
 
 const listNews = (news: NewsByKind): News[] =>
-  Object.entries(news).map(([kind, { eventId, happenedAt,wait }]) => ({
-    ...(wait && {wait}),
+  Object.entries(news).map(([kind, { eventId, happenedAt, wait }]) => ({
+    ...(wait && { wait }),
     kind: kind as WorldNewsKind,
     eventId,
     happenedAt: new Date(happenedAt),
@@ -213,8 +214,11 @@ async function tellMember(
     stored && context.personaId
       ? await claimsDue(sweep.reader, authorization, scope, stored, context.personaId, warned)
       : [];
-  const waits=stored ? await currentWaits(client,authorization,scope,context,stored) : new Set<string>();
-  const applies=({kind,wait}:News)=>kind!=="turn" && kind!=="skip" || !!wait && waits.has(wait);
+  const waits = stored
+    ? await currentWaits(client, authorization, scope, context, stored)
+    : new Set<string>();
+  const applies = ({ kind, wait }: News) =>
+    (kind !== "turn" && kind !== "skip") || (!!wait && waits.has(wait));
   // A claim's warning is read afresh below: tended since, it is no news.
   const found = listNews(before).filter(({ kind }) => kind !== "claim");
   if (stored && (delayed || news.used < news.agreement.limit)) {
@@ -233,7 +237,8 @@ async function tellMember(
   for (const one of found) {
     const { kind, happenedAt } = one;
     if (
-      applies(one) && news.agreement.kinds.includes(kind) &&
+      applies(one) &&
+      news.agreement.kinds.includes(kind) &&
       happenedAt > actedAt &&
       present < staleAt(kind, happenedAt) &&
       happenedAt >= (latest.get(kind)?.happenedAt ?? actedAt)
@@ -263,7 +268,7 @@ async function tellMember(
   const waiting: NewsByKind = Object.fromEntries(
     [...latest].map(([kind, { eventId, happenedAt, wait }]) => [
       kind,
-      { eventId, happenedAt: happenedAt.toISOString(), ...(wait && {wait}) },
+      { eventId, happenedAt: happenedAt.toISOString(), ...(wait && { wait }) },
     ]),
   );
   let approved = false;
@@ -313,7 +318,7 @@ async function post(
   at: readonly string[],
   actedAt: Date,
   claims: readonly News[],
-  applies:(one:News)=>boolean,
+  applies: (one: News) => boolean,
   told: { sent: number; failed: number },
 ) {
   const { news, signals, addresses } = await keptNews(client, authorization, at);
@@ -330,7 +335,7 @@ async function post(
         .flatMap((one) =>
           one.kind === "claim" && signal ? claims.filter((claim) => stoodFor(signal, claim)) : one,
         )
-        .filter(one=>applies(one) && one.happenedAt > actedAt)
+        .filter((one) => applies(one) && one.happenedAt > actedAt)
         .map(({ kind, happenedAt }) => ({
           may: mayStillSend(news, kind, happenedAt, time),
           until: staleAt(kind, happenedAt),
@@ -492,20 +497,35 @@ async function reachedAt(
 }
 
 /** Recheck personal waits even when no new scene event arrived, including on a retry. */
-async function currentWaits(client:PostgreSqlClient,authorization:RuntimeAuthorizationContext,scope:RuntimeScope,context:TrustedExecutionContext,stored:Stored) {
-  const {principalId,personaId,worldMembershipId}=context;
-  const waits=new Set<string>();
-  if(!personaId || !worldMembershipId) return waits;
-  const reader={principalId,personaId,worldMembershipId};
-  const {document:{state},clockPolicy:clock,partitionId}=stored;
-  if(clock?.skip?.some(one=>one.until!==undefined)){
-    const visitors=await visitorsWhoMay(client,authorization,{...scope,partitionId,personaId,worldMembershipId,watching:true},state.visitors??[]);
-    for(const {wait} of skipRequests(clock,{...state,visitors},reader)) waits.add(wait);
+async function currentWaits(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: RuntimeScope,
+  context: TrustedExecutionContext,
+  stored: Stored,
+) {
+  const { principalId, personaId, worldMembershipId } = context;
+  const waits = new Set<string>();
+  if (!personaId || !worldMembershipId) return waits;
+  const reader = { principalId, personaId, worldMembershipId };
+  const {
+    document: { state },
+    clockPolicy: clock,
+    partitionId,
+  } = stored;
+  if (clock?.skip?.some((one) => one.until !== undefined)) {
+    const visitors = await visitorsWhoMay(
+      client,
+      authorization,
+      { ...scope, partitionId, personaId, worldMembershipId, watching: true },
+      state.visitors ?? [],
+    );
+    for (const { wait } of skipRequests(clock, { ...state, visitors }, reader)) waits.add(wait);
   }
-  for(const {gameId,turn} of state.games?.open??[]){
-    if(!turn || (turn.deadline && BigInt(turn.deadline)<=BigInt(now()))) continue;
-    for(const present of [false,true])
-      if(owesMove(state,gameId,turn,reader,present)) waits.add(turnKey(gameId,turn,present));
+  for (const { gameId, turn } of state.games?.open ?? []) {
+    if (!turn || (turn.deadline && BigInt(turn.deadline) <= BigInt(now()))) continue;
+    for (const present of [false, true])
+      if (owesMove(state, gameId, turn, reader, present)) waits.add(turnKey(gameId, turn, present));
   }
   return waits;
 }
@@ -553,8 +573,8 @@ async function newsSince(
           const { eventId, recordedAt, attribution } = source;
           if (recordedAt === undefined) return;
           const happenedAt = new Date(recordedAt);
-          if (category === "turn" || category==="skip") {
-            if(source.wait) found.push({ eventId, kind: category, happenedAt, wait:source.wait });
+          if (category === "turn" || category === "skip") {
+            if (source.wait) found.push({ eventId, kind: category, happenedAt, wait: source.wait });
             return;
           }
           if (attribution === undefined) return;

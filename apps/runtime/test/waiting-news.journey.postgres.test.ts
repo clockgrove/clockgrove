@@ -6,53 +6,95 @@ import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, URL_ } from "./night-town.js";
 
 const table = {
-  id:"table", name:"Table", about:"Take the hammer.", start:{on:"world"}, players:{min:2,max:2},
-  turns:{acts:["take"],pieces:["beacon.hammer"],leaveOnExit:false,
-    phases:[{id:"orders",rule:"together",lengthMs:60000,waitFor:"everyone",advance:false}]},
-  endings:[{id:"late",name:"Late",how:"Wait.",says:"It is late.",when:{is:"elapsed",ms:10000*HOUR},result:"neither"}],
+  id: "table",
+  name: "Table",
+  about: "Take the hammer.",
+  start: { on: "world" },
+  players: { min: 2, max: 2 },
+  turns: {
+    acts: ["take"],
+    pieces: ["beacon.hammer"],
+    leaveOnExit: false,
+    phases: [
+      { id: "orders", rule: "together", lengthMs: 60000, waitFor: "everyone", advance: false },
+    ],
+  },
+  endings: [
+    {
+      id: "late",
+      name: "Late",
+      how: "Wait.",
+      says: "It is late.",
+      when: { is: "elapsed", ms: 10000 * HOUR },
+      result: "neither",
+    },
+  ],
 };
 
-it("tells only of a skip still waiting for Ada's word",async({onTestFinished})=>{
-  const town=await nightTown(onTestFinished,3,undefined,[table]);
-  const {ada,bo,call,teller,sweep,say,decided}=town;
-  const {feed,register}=await teller(URL_);
+it("tells only of a skip still waiting for Ada's word", async ({ onTestFinished }) => {
+  const town = await nightTown(onTestFinished, 3, undefined, [table]);
+  const { ada, bo, call, teller, sweep, say, decided } = town;
+  const { feed, register } = await teller(URL_);
   town.answers(feed.createWebhookHandler());
   await register(ada.token);
-  const token=ada.token;
-  expect((await call("news",{token,kinds:["skip"]})).value).toMatchObject({
-    kinds:["skip"],offered:expect.arrayContaining([expect.objectContaining({kind:"skip",staleAfterHours:24})])
+  const token = ada.token;
+  expect((await call("news", { token, kinds: ["skip"] })).value).toMatchObject({
+    kinds: ["skip"],
+    offered: expect.arrayContaining([
+      expect.objectContaining({ kind: "skip", staleAfterHours: 24 }),
+    ]),
   });
-  const ask=async(key:string)=>{
-    expect((await call("shared_sleep",{token:bo.token,minutes:7,key})).value.outcome.waitingFor).toEqual([ada.personaId]);
+  const ask = async (key: string) => {
+    expect(
+      (await call("shared_sleep", { token: bo.token, minutes: 7, key })).value.outcome.waitingFor,
+    ).toEqual([ada.personaId]);
   };
   await ask("first");
-  expect(await sweep(15*MINUTE)).toEqual([]);
+  expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await decided()).toBe("delayed:quiet_hours");
-  await say(bo.token,"Still awake.");
-  expect(await sweep(3*HOUR)).toEqual([]);
-  expect((await call("news",{token})).value.used).toBe(0);
+  await say(bo.token, "Still awake.");
+  expect(await sweep(3 * HOUR)).toEqual([]);
+  expect((await call("news", { token })).value.used).toBe(0);
   await ask("second");
-  const posts=await sweep(4*HOUR);
+  const posts = await sweep(4 * HOUR);
   expect(posts).toHaveLength(1);
-  expect(JSON.parse(posts[0]!.body).data).toEqual({handle:await town.registered()});
-  expect(await sweep(5*HOUR)).toEqual([]);
-  const read=(await call("shared_wait",{token})).value;
-  expect(read.items).toContainEqual(expect.objectContaining({category:"skip",private:true,text:"The others want to skip ahead and wait for your word."}));
+  expect(JSON.parse(posts[0]!.body).data).toEqual({ handle: await town.registered() });
+  expect(await sweep(5 * HOUR)).toEqual([]);
+  const read = (await call("shared_wait", { token })).value;
+  expect(read.items).toContainEqual(
+    expect.objectContaining({
+      category: "skip",
+      private: true,
+      text: "The others want to skip ahead and wait for your word.",
+    }),
+  );
 });
 
-it("sends a together turn once when the other player opens the next round",async({onTestFinished})=>{
-  const town=await nightTown(onTestFinished,3,undefined,[table]);
-  const {ada,bo,call,teller,sweep,decided}=town;
-  const {feed,register}=await teller(URL_);
+it("sends a together turn once when the other player opens the next round", async ({
+  onTestFinished,
+}) => {
+  const town = await nightTown(onTestFinished, 3, undefined, [table]);
+  const { ada, bo, call, teller, sweep, decided } = town;
+  const { feed, register } = await teller(URL_);
   town.answers(feed.createWebhookHandler());
   await register(ada.token);
-  const pass=async(token:string)=>expect((await call("shared_commons",{token,kind:"game-pass",gameId:"game-1"})).value.outcome.status).toBe("committed");
+  const pass = async (token: string) =>
+    expect(
+      (await call("shared_commons", { token, kind: "game-pass", gameId: "game-1" })).value.outcome
+        .status,
+    ).toBe("committed");
   await pass(ada.token);
   await pass(bo.token);
-  expect(await sweep(15*MINUTE)).toEqual([]);
+  expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await decided()).toBe("delayed:quiet_hours");
   await pass(bo.token);
-  expect(await sweep(3*HOUR)).toHaveLength(1);
-  expect(await sweep(4*HOUR)).toEqual([]);
-  expect((await call("shared_wait",{token:ada.token})).value.items).toContainEqual(expect.objectContaining({category:"turn",private:true,text:"It is your turn in game-1."}));
+  expect(await sweep(3 * HOUR)).toHaveLength(1);
+  expect(await sweep(4 * HOUR)).toEqual([]);
+  expect((await call("shared_wait", { token: ada.token })).value.items).toContainEqual(
+    expect.objectContaining({
+      category: "turn",
+      private: true,
+      text: "It is your turn in game-1.",
+    }),
+  );
 });

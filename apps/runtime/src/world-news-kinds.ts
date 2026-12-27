@@ -89,7 +89,8 @@ export const roundsWait = (
   declared
     .filter(({ start, turns }) =>
       turns?.phases.some(
-        ({ rule }) => rule === "ordered" || rule === "together" || (rule === "sealed" && start.on === "event"),
+        ({ rule }) =>
+          rule === "ordered" || rule === "together" || (rule === "sealed" && start.on === "event"),
       ),
     )
     .every(({ id }) => {
@@ -104,7 +105,10 @@ export const LONGEST_FRESH_HOURS = Math.max(
 
 /** The latest news of each kind: the event it is of, and when that happened. */
 export type NewsByKind = Partial<
-  Record<WorldNewsKind, { readonly eventId: string; readonly happenedAt: string; readonly wait?: string }>
+  Record<
+    WorldNewsKind,
+    { readonly eventId: string; readonly happenedAt: string; readonly wait?: string }
+  >
 >;
 
 /** When news of `kind` that happened at `at` goes stale. */
