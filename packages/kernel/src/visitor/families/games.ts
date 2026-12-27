@@ -863,10 +863,14 @@ export function gamesView(
     const known = others.flatMap((p) =>
       (p.changes ?? []).flatMap(({ source, worth, at }) => {
         const seen = witness(source);
-        if (!seen) return [];
-        return [{ player: p.personaId, worth, at, ...seen }];
+        if (!seen || !source) return [];
+        return [{ sequence: BigInt(source.sequence), player: p.personaId, worth, at, ...seen }];
       }),
     );
+    // Each player keeps their own ledger. Interleave visible entries in journal order.
+    const sharedChanges = known
+      .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
+      .map(({ sequence: _sequence, ...change }) => change);
     const otherScore = others.reduce((sum, p) => sum + p.score, 0);
     const unseenWorth = otherScore - known.reduce((sum, c) => sum + c.worth, 0);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
@@ -874,7 +878,7 @@ export function gamesView(
       name: score.name,
       yours: mine.score,
       changes,
-      ...(others.some((p) => p.changes?.length) && { sharedChanges: known, unseenWorth }),
+      ...(others.some((p) => p.changes?.length) && { sharedChanges, unseenWorth }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(score.maximum !== undefined && { maximum: score.maximum }),
       ...(rank && { rank }),

@@ -232,7 +232,7 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
-  ) {
+  ): Promise<TimelineClockPolicy | undefined> {
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
         `SELECT change.payload -> 'clockPolicy' AS clock
@@ -267,6 +267,16 @@ export class PostgreSqlWorldOwnerReader {
       this.client.query(
         `SELECT e.payload -> 'fact' AS fact
            FROM clockgrove.journal_events asked
+           LEFT JOIN LATERAL (
+             SELECT later.partition_sequence FROM clockgrove.journal_events later
+              WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
+                AND later.partition_id = asked.partition_id
+                AND later.partition_sequence > asked.partition_sequence
+                AND later.command_id <> asked.command_id
+                AND (later.simulation_time > $6 OR
+                     (later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId'))
+              ORDER BY later.partition_sequence LIMIT 1
+           ) AS boundary ON true
            JOIN clockgrove.journal_events e
              ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
             AND e.partition_id = asked.partition_id AND e.partition_sequence > asked.partition_sequence
@@ -277,14 +287,7 @@ export class PostgreSqlWorldOwnerReader {
             AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
             AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
             AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId'
-            AND e.partition_sequence < COALESCE((
-              SELECT later.partition_sequence FROM clockgrove.journal_events later
-               WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
-                 AND later.partition_id = asked.partition_id
-                 AND later.partition_sequence > asked.partition_sequence
-                 AND later.command_id <> asked.command_id
-                 AND later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId'
-               ORDER BY later.partition_sequence LIMIT 1),e.partition_sequence+1)
+            AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
           ORDER BY e.partition_sequence`,
         [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
       ),
