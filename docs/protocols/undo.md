@@ -172,10 +172,10 @@ and writing again never crowds out what others left.
 `visitor_moderator_actions`, `visitor_moderation_settings`, `inspector_accesses`,
 `runtime_operator_actions`, `owner_placements`, `world_modes`, `clock_admissions`.
 
-**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_manifests`, `changesets`,
+**Stays: the world's birth and its previews.** `worlds`, `timelines`, `fork_points`, `fork_row_changes`, `fork_manifests`, `changesets`,
 `compiled_policy_artifacts`, `authoring_workflows`, `preview_activity_receipts`,
 `preview_installation_denials`, `preview_model_binding_denials`, `kept_worlds`, `world_invitations`,
 `pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
 `birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
-[word-budget]: # (463)
+[word-budget]: # (465)

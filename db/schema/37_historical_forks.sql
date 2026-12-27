@@ -92,7 +92,7 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.keep_fork_row() FROM PUBLIC;
 CREATE TRIGGER keep_fork_row AFTER INSERT OR UPDATE OR DELETE ON clockgrove.partition_state_rows
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.keep_fork_row();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 
 -- For each key changed after the point its first before-image wins. All other keys still
 -- hold their original value. The point transaction sees itself, unlike pg_visible_in_snapshot.
@@ -101,7 +101,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
   WITH changed AS (
     SELECT DISTINCT ON (partition_id,collection,row_key) partition_id,collection,row_key,was
       FROM clockgrove.fork_row_changes
-      WHERE tenant_id=t AND timeline_id=tl AND xid>=pg_snapshot_xmin(seen)
+      WHERE tenant_id=t AND timeline_id=tl
         AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
       ORDER BY partition_id,collection,row_key,change_id
   ), held AS (
