@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type SimTimeMs, type SpaceId } from "@clockgrove/contracts";
 import {
   characterHolder,
   isCharacter,
@@ -191,13 +191,14 @@ export function roundStep(
   const next = !result && round.steps[index]?.kind === "go" ? index : index + 1;
   const when = at + BigInt(round.intervalMs);
   const actions: Effect[] = result?.actions ?? [];
+  const retired = !isCharacter(state.entities.find((e) => e.objectId === round.actorId));
   actions.push({
     type: "resident.stepped",
     payload: {
       actorId: round.actorId as ObjectId,
       index: next % round.steps.length,
       nextAt:
-        when > MAX_TIME || (!round.repeat && next === round.steps.length)
+        retired || when > MAX_TIME || (!round.repeat && next === round.steps.length)
           ? null
           : (when as SimTimeMs),
     },

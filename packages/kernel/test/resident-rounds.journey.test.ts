@@ -7,7 +7,7 @@ import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
 import { executeWorldKernel, LiveWorld, type WorldKernelInput } from "../src/index.js";
 import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
-async function walk(mass = 1) {
+async function walk(mass = 1, blocked = false) {
   const character = { conversationMode: "cognitive" } as const;
   const object = { containment: { kind: "object", capacity: 1 } } as const;
   const yard = { spaceId: "yard" as SpaceId };
@@ -22,7 +22,14 @@ async function walk(mass = 1) {
   const name = (id: string) => ({ id, name: id, description: id });
   const spaces = ["zone", "yard"].map((id) => ({
     ...name(id),
-    exits: [{ name: "across", to: id === "zone" ? "yard" : "zone" }],
+    exits: [
+      {
+        name: "across",
+        to: id === "zone" ? "yard" : "zone",
+        ...(blocked && { way: { high: true as const } }),
+      },
+      { name: "other", to: id === "zone" ? "yard" : "zone" },
+    ],
   }));
   const map = {
     entrySpaceId: "zone",
@@ -101,11 +108,38 @@ async function walk(mass = 1) {
   const replayed = LiveWorld.from(base.partition.state);
   for (const event of production.result.events) replayed.replay(event);
   expect(replayed.state).toEqual(answer.result.state);
-  return { before: base.partition.state, ...answer.result };
+  return { before: base.partition.state, base, map, ...answer.result };
 }
 
 it("walks, swaps, drops and gives in play time with only local witnesses", async () => {
-  const { before, state, events } = await walk();
+  const { before, state, events, base, map } = await walk();
+  expect(events.find((event) => event.type === "resident.took")?.attribution.effectiveActorId).toBe(
+    "courier",
+  );
+  // Stop before the swap, then resume with another command from the committed cursor.
+  let current = base;
+  for (const targetTime of [3000n, 8000n]) {
+    const next = movementInput(
+      current,
+      "world.advance",
+      { schemaVersion: 1, targetTime, maxInputs: 1024, maxEvents: 100 },
+      "through-" + targetTime,
+    );
+    const result = executeWorldKernel({ ...next, search: { map } } as WorldKernelInput, {
+      mode: "test",
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.error));
+    const after = result.result.state;
+    if (targetTime === 3000n)
+      expect(after.residentRounds).toEqual([{ actorId: "courier", index: 3, nextAt: 4000n }]);
+    current = {
+      ...current,
+      partition: { ...current.partition, state: after, revision: after.revision },
+      simulationTime: after.simulationTime,
+    };
+  }
+  expect(current.partition.state.entities).toEqual(state.entities);
+  expect(current.partition.state.residentRounds).toEqual(state.residentRounds);
   expect(
     events
       .filter((e) => e.type.startsWith("resident.") && e.type !== "resident.stepped")
@@ -166,4 +200,10 @@ it("retains the offer when the replacement exceeds ordinary strength", async () 
     objectId: "courier",
   });
   expect(state.entities.find((e) => e.objectId === "bell")?.spaceId).toBe("yard");
+});
+
+it("waits at a blocked named exit even when a parallel way is open", async () => {
+  const { state } = await walk(1, true);
+  expect(state.entities.find((e) => e.objectId === "courier")?.spaceId).toBe("zone");
+  expect(state.residentRounds).toEqual([{ actorId: "courier", index: 2, nextAt: 9000n }]);
 });

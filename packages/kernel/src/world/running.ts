@@ -536,7 +536,13 @@ export function runWorld(
         return false;
       }
       for (const move of moves) emit(move);
-      for (const action of actions) emit(event(action.type, at, action.payload));
+      for (const action of actions) {
+        const planned = event(action.type, at, action.payload);
+        emit({
+          ...planned,
+          attribution: { ...planned.attribution, effectiveActorId: due.round.actorId as ObjectId },
+        });
+      }
       if (moves.length || actions.length > 1) shelterChanged = true;
     }
     return true;
