@@ -682,6 +682,7 @@ function noteHandling(
       handled(
         action.objectId,
         {
+          recall: "called back",
           pickup: "picked up",
           drop: "put down",
           give: "gave away",

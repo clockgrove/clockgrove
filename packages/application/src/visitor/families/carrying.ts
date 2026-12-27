@@ -2,13 +2,13 @@ import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
 import { afterBar, type MobilityAction, recallChoices } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
-import { holderFacts, passingFacts } from "../bodies.js";
+import { passingFacts } from "../bodies.js";
 import { damageReceipt } from "../damage.js";
 import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
+import { actorHolding, mobilityHolder, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -149,23 +149,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      const record = (payload as MobilityPayload).recall;
-      const thing = findEntity(state.entities, action.objectId);
-      if (thing && (record || thing.recall)) {
-        const prior = record ?? thing.recall!;
-        const { carrier: _, ...base } = prior;
-        const recall =
-          action.kind === "recall"
-            ? base
-            : action.kind === "give" && action.recipient.kind === "persona"
-              ? { ...base, carrier: action.recipient.personaId }
-              : prior;
-        state = {
-          ...state,
-          entities: state.entities.map((e) => (e === thing ? { ...e, recall } : e)),
-        };
-      }
-      const next = passingFacts(holderFacts(state, action.objectId, holder), payload);
+      const next = passingFacts(mobilityHolder(state, action.objectId, holder, payload), payload);
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
         return next;
       if (typeof payload.barTarget === "string")

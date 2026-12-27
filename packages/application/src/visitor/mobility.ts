@@ -118,6 +118,22 @@ export interface MobilityPayload extends RecordedActs {
   readonly versions: ReturnType<typeof decideVisitorMobility>["versions"];
 }
 
+/** The hand and the evidence for a later recall change together on live and journal paths. */
+export function mobilityHolder(
+  state: WorldState,
+  objectId: ObjectId,
+  holder: Holder | null,
+  payload: unknown,
+) {
+  const { recall } = payload as MobilityPayload;
+  if (recall)
+    state = {
+      ...state,
+      entities: state.entities.map((e) => (e.objectId === objectId ? { ...e, recall } : e)),
+    };
+  return holderFacts(state, objectId, holder);
+}
+
 /** The frame of a space as the installed pack defines it; a missing or ambiguous one has none. */
 export function frameOf({ spaceDefinitions = [] }: InstalledVisitorPolicy, spaceId: SpaceId) {
   const rooms = spaceDefinitions.filter((room) => room.id === spaceId);
@@ -413,10 +429,7 @@ export function moveThing(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
   const gone = moved.payload.damage && settlingGone(act, moved.next);
-  const recall =
-    action.kind === "pickup" || action.kind === "removeFromContainer" || action.kind === "give"
-      ? recallRecord(act.policy, act.current, act, action)
-      : undefined;
+  const recall = recallRecord(act.policy, act.current, act, action);
   const movement = {
     ...moved,
     ...(gone && { next: gone.changed }),

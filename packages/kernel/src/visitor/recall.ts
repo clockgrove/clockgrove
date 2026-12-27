@@ -32,17 +32,28 @@ export function recallRecord(
   policy: VisitorMap,
   current: MobilityState,
   who: Observer,
-  action: MobilityAction & { kind: "pickup" | "give" | "removeFromContainer" },
+  action: Exclude<MobilityAction, { kind: "crossSpace" }>,
 ) {
   const { objectId } = action;
   const { state } = current;
+  if (action.kind === "drop") return;
+  const thing = findEntity(state.entities, objectId);
+  if (!thing) return;
+  if (
+    action.kind === "recall" ||
+    action.kind === "placeInContainer" ||
+    (action.kind === "give" && action.recipient.kind === "character")
+  ) {
+    if (!thing.recall) return;
+    const { carrier: _, ...base } = thing.recall;
+    return base;
+  }
   const games = gamesOf(state, who).filter((g) =>
     policy.games?.some((d) => d.id === g.game && d.players.max > 1),
   );
   if (!games.length) return;
-  const thing = findEntity(state.entities, objectId);
   const item = policy.entities.find((item) => item.id === objectId);
-  if (!thing || !item) return;
+  if (!item) return;
   const visitors = visitorsOf(state);
   const recipient =
     action.kind === "give" && action.recipient.kind === "persona"

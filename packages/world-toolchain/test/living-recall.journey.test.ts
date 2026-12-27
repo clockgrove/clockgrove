@@ -9,7 +9,6 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
-
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
@@ -52,17 +51,34 @@ it("searches and replays recall only for a player who knows the thing at entry",
         {
           id: "race",
           name: "Race",
-          about: "Open the gate.",
+          about: "Bring the hammer back from the one-way gallery.",
           players: { min: 2, max: 2 },
           start: { on: "players" },
+          score: {
+            name: "Delivery",
+            points: [
+              {
+                id: "delivered",
+                worth: 1,
+                when: { is: "thing-in", thing: objectId, space: "beacon.gallery" },
+              },
+            ],
+          },
           endings: [
             {
-              id: "light",
-              name: "Light",
-              how: "Climb.",
+              id: "returned",
+              name: "Returned",
+              how: "Take the returned hammer.",
               says: "Done.",
               result: "win",
-              when: { is: "thing-in", thing: objectId, space: "beacon.tower" },
+              when: {
+                is: "all",
+                of: [
+                  { is: "score", atLeast: 1 },
+                  { is: "thing-in", thing: objectId, space: "beacon.hall" },
+                  { is: "player-holds", thing: objectId },
+                ],
+              },
             },
           ],
         },
@@ -78,12 +94,16 @@ it("searches and replays recall only for a player who knows the thing at entry",
   const replay = (steps: object[]) => run("walkthrough", "--steps", JSON.stringify(steps));
   // Only the first few layers are needed to see the departure and return.
   const checked = run("winnability", "--max-positions", "350");
+  expect(checked.result.walkthrough).toEqual([pickup, move, recall, take]);
   for (const path of [
     [pickup, move, recall],
     [pickup, move, leave, recall],
   ]) {
     const played = replay([...path, take]);
-    expect(played, JSON.stringify(played)).toMatchObject({ result: { steps: path.length + 1 } });
+    expect(played).toMatchObject({
+      status: "ok",
+      result: { ending: "returned", steps: path.length + 1 },
+    });
     let from = 0;
     for (const step of path) {
       const edge = checked.result.routes.edges.find(
