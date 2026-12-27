@@ -94,7 +94,7 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
     const raw = exact(
       item,
       ["id", "stream", "pieces", "deal", "outside"],
-      ["game", "piles"],
+      ["game", "piles", "crossing"],
       at,
       CODE,
     );
@@ -128,7 +128,9 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
     const deal = nonNegativeInteger(raw.deal, `${at}.deal`, CODE);
     if (deal < 1 || deal > pieces.length)
       fail(CODE, `${at}.deal`, "expected 1 to the number of pieces");
-    const { outside } = raw;
+    const { outside, crossing } = raw;
+    if (crossing !== undefined && crossing !== "keep" && crossing !== "return" && crossing !== "carry")
+      return fail(CODE, `${at}.crossing`, 'expected "keep", "return" or "carry"');
     if (outside !== "count" && outside !== "nothing")
       return fail(CODE, `${at}.outside`, 'expected "count" or "nothing"');
     return {
@@ -137,6 +139,7 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
       pieces,
       deal,
       outside,
+      ...(crossing !== undefined && { crossing }),
       ...(piles && { piles }),
       ...(raw.game !== undefined && { game: text(raw.game, `${at}.game`, CODE) }),
     };
