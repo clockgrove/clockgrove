@@ -1,4 +1,4 @@
-import type { EventId, ObjectId } from "@clockgrove/contracts";
+import type { EventId, ObjectId, SpatialFrameId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import { visitorsOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
@@ -38,6 +38,7 @@ export function decideBodyAction(
   action: BodyAction,
   cause: EventId,
   warning?: string,
+  wakeFrameId?: SpatialFrameId,
 ) {
   const body = visitorsOf(state).body(actor);
   const denied = { ok: false, code: "unreachable" } as const;
@@ -57,10 +58,19 @@ export function decideBodyAction(
     case "injure":
     case "lasting":
     case "fatal":
-      return applyPlayerCare(state, policy, actor, actor, action.kind, cause, {
-        player: actor,
-        agreed: action.agree,
-        ...(warning && { warning }),
-      });
+      return applyPlayerCare(
+        state,
+        policy,
+        actor,
+        actor,
+        action.kind,
+        cause,
+        {
+          player: actor,
+          agreed: action.agree,
+          ...(warning && { warning }),
+        },
+        wakeFrameId,
+      );
   }
 }

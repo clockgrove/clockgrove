@@ -2,6 +2,7 @@ import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   type AssignedStart,
   borneBy,
+  clearExposure,
   createWorldState,
   findEntity,
   type GameDeclaration,
@@ -120,7 +121,9 @@ export function placePlayer(
         moving.add(item.objectId);
     const turn =
       1 + visitors.reduce((n, v) => (v.personaId === by.personaId ? Math.max(n, v.turn) : n), 0);
-    placed = visitors.map((v) => (v === body ? { ...v, spaceId, turn } : v));
+    placed = visitors.map((v) =>
+      v === body ? { ...v, spaceId, turn, ...(v.needs && { needs: clearExposure(v.needs) }) } : v,
+    );
   }
   const entities = moving.size
     ? relocated(state, moving, { spaceId, frameId: placement.frameId as SpatialFrameId })
