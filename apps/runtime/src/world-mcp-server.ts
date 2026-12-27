@@ -79,13 +79,6 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
       objectId: id,
       cursor: envelope({
         observedRevision: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
-        allPlaces: { type: "boolean", const: true },
-        limit: { type: "integer", minimum: 1, maximum: JOURNAL_WINDOW },
-        cursor: {
-          type: "array",
-          minItems: 1,
-          items: envelope({ spaceId: id, after: id, head: id }),
-        },
         beforeSequence: { type: "string", pattern: "^(0|[1-9][0-9]*)$" },
       }),
     },
@@ -144,6 +137,13 @@ const schemas: Record<WorldMcpReadTool, JsonSchemaType> = {
     {
       schemaVersion: version,
       ...scope,
+      allPlaces: { type: "boolean", const: true },
+      limit: { type: "integer", minimum: 1, maximum: JOURNAL_WINDOW },
+      cursor: {
+        type: "array",
+        minItems: 1,
+        items: envelope({ spaceId: id, after: id, head: id }),
+      },
       beforeSequence: { type: "string", pattern: "^[1-9][0-9]{0,18}$" },
       replayTo: { type: "string", pattern: "^[1-9][0-9]{0,18}$" },
     },

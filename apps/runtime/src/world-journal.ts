@@ -167,7 +167,8 @@ export async function mergedPage(
   const byPartition = new Map(windows.map((w) => [w.partition.partitionId, w]));
   const events: JournalEventRow[] = [];
   // If a window runs out, its unseen successor might precede every other candidate.
-  const exhausted = (w: (typeof windows)[number]) => w.after === w.end && w.end < w.head;
+  const exhausted = (w: { after: bigint; end: bigint; head: bigint }) =>
+    w.after === w.end && w.end < w.head;
   for (const w of windows) if (!w.events.length) w.after = w.end;
   if (!windows.some(exhausted)) {
     for (const event of readingOrderPrefix(records, later)) {
