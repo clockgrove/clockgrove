@@ -46,6 +46,7 @@ export interface VisitorReceipt {
   readonly answer?: VisitorAnswer;
   /** The thing fell as the visitor tried to brace the passage. */
   readonly fallen?: true;
+  readonly lightChanged?: true;
   readonly fastening?: "barred" | "fastened" | "open" | "held" | "forced";
   /** What looking closely at a thing told. */
   readonly examined?: VisitorExamined;
@@ -265,6 +266,7 @@ export type VisitorOutcome = Pick<
   | "steppedOutBy"
   | "answer"
   | "fallen"
+  | "lightChanged"
   | "fastening"
   | "examined"
 >;
@@ -311,6 +313,7 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
     ...(value.steppedOutBy !== undefined && {
       steppedOutBy: decodeOpaqueId(value.steppedOutBy, "WorldPersonaId"),
     }),
+    ...(value.lightChanged === true && { lightChanged: true }),
     ...(value.fallen === true && { fallen: true }),
     ...((value.fastening === "barred" ||
       value.fastening === "fastened" ||
@@ -416,6 +419,7 @@ export type VisitorAction =
         answers: readonly { answer: string; citation: string }[];
       };
     }
+  | { kind: "sense"; action: { kind: "light" | "extinguish"; target: string } }
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "bar"; confirmCommandId?: string; objectId: string; targetId: string }
@@ -452,7 +456,10 @@ export type VisitorAction =
   | {
       kind: "mobility";
       confirmCommandId?: string;
-      action: HandledThing | { kind: "pickup"; objectId: string };
+      action:
+        | HandledThing
+        | { kind: "pickup"; objectId: string }
+        | { kind: "placeInContainer"; objectId: string; containerId: string };
     }
   | { kind: "ask"; confirmCommandId?: string; characterId: string; action: AskedAction }
   | {

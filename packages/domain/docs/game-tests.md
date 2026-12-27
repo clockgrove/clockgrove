@@ -1,25 +1,22 @@
 # Tests of skill
 
-A client may settle how well its player did something, never what is so. A game can declare
-[tests of skill](../../world-pack-sdk/docs/visitor-policy/games.md#tests-of-skill-in-a-game), and one that declares none
-takes no claims. Only a game that players start may, so everyone in it began it or was invited.
+Only invited or starting players in a begun [game with tests](../../world-pack-sdk/docs/visitor-policy/games.md#tests-of-skill-in-a-game)
+can report a result. Send `visitor.try {gameId, result, type, action, confirmCommandId?}` with
+`type` one of `visitor.move`, `visitor.use`, `visitor.mobility` or `visitor.sense` and `action` its payload fields.
 
-`visitor.try {gameId, result, type, action, confirmCommandId?}` carries one ordinary command: `type` is
-`visitor.move`, `visitor.use`, `visitor.mobility` or `visitor.sense`, and `action` that command's own payload
-fields. `result` is `good`, `fair` or `poor`. One rule (`packages/domain/src/game-options/tests.ts`)
-settles it in every world:
+Ask first with `result: "preview"` on `visitor.try` or `shared_try`. The answer has `status: "preview"` and
+`stakes: {test, does, results}`. Each of `good`, `fair` and `poor` gives `words` and `happens`. Unless
+the author sets `preview: "words"`, it also gives your resulting `score` and `ending` result (null if still
+playing). This settles immediate consequences on snapshots without play time or events.
 
-1. The world's rules decide the act as if it were sent alone. What they refuse stays refused, and what they warn
-   of is warned of first, whatever is claimed.
-2. The claim picks the result the pack declared for that act. One that `happens` is the act, with everything
-   it causes. One that does not changes nothing, and nobody perceives it.
-3. The journal keeps a `game-try` fact after the act's own events: the player, `test`, `result`, `happens` and
-   `source: "client"`. The claim is that client's word, attributed to it.
-4. The game it names is settled before any other, so no other game's ending changes what it comes to.
+The world checks the act again when tried. Ordinary refusals and warnings apply first. A test cannot
+take or change what another player holds (`skill-not-yours`). A miss takes the act's time. Only sight
+witnesses remember the failed attempt.
 
-The receipt's `skill` is `{test, result, happens, words}`. The same act sent plainly is no claim: it happens as ever.
-A preview branch takes none.
+The receipt gives `skill: {test, result, happens, words}`. The journal records a `game-try` fact with the
+player and `source: "client"`. A plain covered act takes fair in the first matching active game, with
+`source: "fair-default"` on receipt and fact. That game settles first. Physical preview branches take no tests.
 
-A claim can be refused with `no-skill-test`, `unknown-skill-result` or `not-begun`.
+Other refusals include `no-skill-test`, `unknown-skill-result` and `not-begun`.
 
 [word-budget]: # (233)

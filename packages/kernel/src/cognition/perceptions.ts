@@ -777,6 +777,7 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly failedTry?: true;
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
   readonly eventId: string;
@@ -821,8 +822,11 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion:
-        type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
+      resolverVersion: source.failedTry
+        ? "visitor.failed-try@1"
+        : type === VISITOR_SPEECH_EVENT_TYPE
+          ? VISITOR_SPEECH_RESOLVER_VERSION
+          : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {

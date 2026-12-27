@@ -188,6 +188,7 @@ function worldTurn(
   before: WorldTurnRecord | undefined,
 ): HeardTurn | "nothing" {
   const { place } = turn;
+  const loose = turn.things.filter(({ contained }) => !contained);
   if (place.name.trim() === "") return "nothing";
   const moved =
     turn.performed?.kind === "move" || (before !== undefined && before.place.id !== place.id);
@@ -214,9 +215,14 @@ function worldTurn(
       turn.performed?.kind === "force",
     dropped:
       turn.performed?.kind === "drop"
-        ? turn.things.filter(({ id }) => id === turn.performed?.target)
+        ? loose.filter(({ id }) => id === turn.performed?.target)
         : before === undefined || moved
           ? []
-          : putDown(turn.things, before.things, turn.carried, before.carried),
+          : putDown(
+              loose,
+              before.things.filter(({ contained }) => !contained),
+              turn.carried,
+              before.carried,
+            ),
   };
 }

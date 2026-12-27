@@ -7,7 +7,7 @@ out of play. A town has no undo.
 
 The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
 `{ kind: "undo-decline", undoId }`. Guests send it with
-[`play_undo`](mcp/guest-play.md#taking-back-an-act).
+[`play_undo`](mcp/play/play_undo.md#taking-back-an-act).
 
 [word-budget]: # (88)
 

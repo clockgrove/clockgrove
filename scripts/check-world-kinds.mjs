@@ -212,7 +212,7 @@ export const WORLD_KINDS = [
       "apps/runtime/src/guest-perceptions.ts",
       "apps/runtime/src/guest-tools/families/sensing.ts",
       "apps/runtime/src/guest-tools/look-acts.ts",
-      "apps/runtime/src/guest-tools/play.ts",
+      "apps/runtime/src/guest-tools/play-08-recap.ts",
       "apps/runtime/src/guest-tools/shared-join.ts",
       "apps/runtime/src/routes/groups/conversations.ts",
       "apps/runtime/src/routes/groups/deliveries.ts",

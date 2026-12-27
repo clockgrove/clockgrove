@@ -156,7 +156,9 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
             .flatMap((other) =>
               open(
                 { kind: "amount-join", objectId: id, withObjectId: other.id },
-                `put all of ${told(thing)} in with ${told(other)}`,
+                other.entity.resource?.capacity === undefined
+                  ? `put all of ${told(thing)} in with ${told(other)}`
+                  : `put as much of ${told(thing)} as fits in with ${told(other)}`,
               ),
             ),
           // The only one there is goes whole, as any other thing is given.

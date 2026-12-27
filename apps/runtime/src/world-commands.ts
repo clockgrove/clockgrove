@@ -966,7 +966,7 @@ export class PostgreSqlCommandOwner {
   ) {
     Object.assign(
       this,
-      ownerReads((scope, context) => this.sightedRead(scope, context)),
+      ownerReads((scope, context, name) => this.sightedRead(scope, context, name)),
     );
   }
   /**
@@ -987,7 +987,7 @@ export class PostgreSqlCommandOwner {
   private async visitorRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-    forLook = false,
+    purpose?: "look" | "hint",
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
@@ -998,7 +998,9 @@ export class PostgreSqlCommandOwner {
     const resources = await this.reader.visitorResources(
       authorization,
       scope,
-      forLook && isWorldGuest(context) ? ["policies", "spaces"] : "policies",
+      purpose === "hint" || (purpose === "look" && isWorldGuest(context))
+        ? ["policies", "spaces"]
+        : "policies",
     );
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
@@ -1135,10 +1137,16 @@ export class PostgreSqlCommandOwner {
   private async sightedRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    name: string,
   ): Promise<SightedRead> {
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(
+      scope,
+      context,
+      name === "visitorHint" ? "hint" : undefined,
+    );
     const { authorization, state, installed, resources, visitor } = read;
     return {
+      roles: context.roles,
       client: this.client,
       scope,
       context,
@@ -1162,7 +1170,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
-    const read = await this.visitorRead(scope, context, true);
+    const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight);
@@ -1264,7 +1272,7 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
-    const read = await this.visitorRead(scope, context, true);
+    const read = await this.visitorRead(scope, context, "look");
     const look = await this.projectLook(read, context, await this.visitorSight(read));
     return { look, stored: read.state };
   }

@@ -189,6 +189,18 @@ export async function checkFeatureLists(root) {
   for (const name of (await readdir(directory)).sort())
     schema.set(name, await readFile(path.join(directory, name), "utf8"));
   const code = await codeEventTypes();
+  const { guestTools } = await import("../apps/runtime/src/guest-tools/index.ts");
+  const expected = guestTools
+    .flatMap(({ names }) => names)
+    .filter((name) => name.startsWith("play_"))
+    .map((name) => `${name}.md`)
+    .sort();
+  const pages = await readdir(path.join(root, "docs/protocols/mcp/play"));
+  assert.deepEqual(
+    pages.filter((page) => page.endsWith(".md")).sort(),
+    expected,
+    "Each registered play tool needs exactly its own page in docs/protocols/mcp/play",
+  );
   const problems = [...entryPointProblems(files), ...eventTypeProblems(schema, code)];
   assert.deepEqual(problems, [], problems.join("\n"));
   assertDefectsAreNamed(files, schema, code);
