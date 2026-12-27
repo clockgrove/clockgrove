@@ -342,10 +342,13 @@ async function linkHostedTestOwner(
  * The serialized private game definition a hosted world publishes for the pack at `pack`, and its
  * sha256 hex; undefined when the pack declares no visitor policy.
  */
-export async function hostedPrivateGameDefinition(
-  pack: string,
-): Promise<
-  | { readonly bytes: Uint8Array; readonly digest: string; readonly sharedGuests: boolean }
+export async function hostedPrivateGameDefinition(pack: string): Promise<
+  | {
+      readonly bytes: Uint8Array;
+      readonly digest: string;
+      readonly sharedGuests: boolean;
+      readonly privateGuests: boolean;
+    }
   | undefined
 > {
   const { source, birth } = await packWorld(pack);
@@ -355,6 +358,8 @@ export async function hostedPrivateGameDefinition(
     bytes: serializePrivateGameDefinition(published.definition),
     digest: published.digest,
     // The definition's policy is the pack's parsed visitor policy, opt-in included.
+    privateGuests:
+      (published.definition.policy as { readonly privateGuests?: boolean }).privateGuests === true,
     sharedGuests:
       (published.definition.policy as { readonly sharedGuests?: boolean }).sharedGuests === true,
   };

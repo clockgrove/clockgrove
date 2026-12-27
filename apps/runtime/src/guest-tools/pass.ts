@@ -54,7 +54,7 @@ defineGuestTool({
     /** The shared space as the pass's visitor. The pass is used, so any refusal carries the token. */
     async function arrive(token: string) {
       try {
-        return await join(shared, token);
+        return await join(shared, { passToken: token });
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
         throw error;

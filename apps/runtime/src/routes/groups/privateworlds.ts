@@ -23,7 +23,13 @@ export const privateworldsRoutes: RouteGroup<"privateworlds"> = {
     route({
       path,
       logs: "runtime_action_answered",
-      right: { grant: "runtime:world-command", access: "command" },
+      right: {
+        grant:
+          action === "list" || action === "start" || action === "enter"
+            ? "runtime:private-world-entry"
+            : "runtime:world-command",
+        access: "command",
+      },
       handle: (server, request, note, right) => privateWorld(server, request, note, right, action),
     }),
   ),

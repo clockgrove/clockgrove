@@ -406,7 +406,7 @@ export function assertSharedGuestsServed(sharedGuests, wrangler) {
   );
   assert(
     !sharedGuests || bound,
-    "the world pack sets sharedGuests but the Worker binds no PRIVATE_GAME_DO",
+    "the world pack sets sharedGuests or privateGuests but the Worker binds no PRIVATE_GAME_DO",
   );
 }
 
@@ -434,7 +434,7 @@ export async function publishPrivateGameDefinition(
     });
   }
   if (!published) return undefined;
-  assertSharedGuestsServed(published.sharedGuests, wrangler);
+  assertSharedGuestsServed(published.sharedGuests || published.privateGuests, wrangler);
   const file = path.join(work, "private-game-definition.json");
   await writeFile(file, published.bytes);
   await phase(

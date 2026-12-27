@@ -439,7 +439,7 @@ ALTER TABLE clockgrove_management.guest_places FORCE ROW LEVEL SECURITY;
 -- or padded issuer or subject, or a world that is not ready or a timeline that is not live and
 -- active raises 22023. A town timeline at its operator's limit refuses a further guest with 53400
 -- 'world-full'. The original 1024 places and the operator rule's 14 idle days are the defaults.
--- Only a world whose installed pack's visitor policy sets "sharedGuests": true admits a
+-- Only a world whose installed policy allows the requested kind of entry admits a
 -- guest, and only of a private-game guest issuer (`urn:clockgrove:private-games` or an origin's
 -- `/private-games`): any other world or issuer raises 42501. The definer (the migrator) bypasses
 -- row-level security.
@@ -454,6 +454,10 @@ DECLARE
   linked text;
   playing boolean := current_setting('app.guest_activity', true) IS NOT DISTINCT FROM 'on';
   kept boolean;
+  private_entry boolean := current_setting('app.private_guest_entry', true) IS NOT DISTINCT FROM 'on';
+  policy jsonb;
+  shared boolean;
+  private_allowed boolean;
   played bigint;
   idle_days bigint;
   cutoff bigint;
@@ -478,21 +482,23 @@ BEGIN
     RAISE EXCEPTION 'guest admission needs a private-game guest issuer' USING ERRCODE = '42501';
   END IF;
   -- The world's own opt-in, as its installed pack declares it: never the caller's word.
-  PERFORM 1 FROM clockgrove_birth.pack_installations AS installation
+  SELECT convert_from(resource.content, 'UTF8')::jsonb INTO policy
+    FROM clockgrove_birth.pack_installations AS installation
     JOIN clockgrove_birth.pack_artifact_resources AS resource USING (tenant_id, pack_id, pack_version)
     WHERE installation.tenant_id = guest_tenant_id AND installation.world_id = guest_world_id
       AND resource.resource_kind = 'policies'
-      AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy'
-      AND convert_from(resource.content, 'UTF8')::jsonb->'sharedGuests' = 'true'::jsonb;
-  IF NOT FOUND THEN
+      AND convert_from(resource.content, 'UTF8')::jsonb->>'type' = 'clockgrove.visitor-policy';
+  shared := coalesce(policy->'sharedGuests' = 'true'::jsonb, false);
+  private_allowed := coalesce(policy->'privateGuests' = 'true'::jsonb, shared);
+  kept := EXISTS (SELECT FROM clockgrove_birth.kept_worlds AS k
+      WHERE k.tenant_id = guest_tenant_id AND k.world_id = guest_world_id);
+  IF NOT (CASE WHEN kept OR private_entry THEN private_allowed ELSE shared END) THEN
     RAISE EXCEPTION 'this world does not let guests join its shared space' USING ERRCODE = '42501';
   END IF;
   h := encode(sha256(convert_to(guest_issuer || E'\n' || guest_subject, 'UTF8')), 'hex');
   guest := 'guest:' || h;
   persona := 'persona-guest-' || left(h, 16);
   -- A private world is entered from its town (28_world_entry.sql): only a guest already in it comes back.
-  kept := EXISTS (SELECT FROM clockgrove_birth.kept_worlds AS k
-      WHERE k.tenant_id = guest_tenant_id AND k.world_id = guest_world_id);
   IF kept AND NOT EXISTS (SELECT FROM clockgrove.world_memberships AS inside
       WHERE inside.tenant_id = guest_tenant_id AND inside.world_id = guest_world_id
         AND inside.principal_id = guest AND clockgrove.membership_in_force(inside)) THEN
@@ -514,7 +520,7 @@ BEGIN
   IF linked IS DISTINCT FROM guest THEN
     RAISE EXCEPTION 'guest identity is linked elsewhere or revoked' USING ERRCODE = '22023';
   END IF;
-  IF NOT kept THEN
+  IF NOT kept AND shared THEN
     -- Recheck after the previous admission commits, including for returning identities.
     PERFORM pg_advisory_xact_lock(hashtextextended(
       'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
@@ -560,7 +566,8 @@ BEGIN
     SELECT DISTINCT guest_tenant_id, guest_world_id, guest_timeline_id, p.space_id, guest,
         'membership-guest-' || left(h, 16) || '-' || left(encode(sha256(convert_to(p.space_id, 'UTF8')), 'hex'), 8),
         persona, ARRAY['world-member', 'world-guest'],
-        ARRAY['runtime:world-observe', 'runtime:world-command'],
+        CASE WHEN shared OR kept THEN ARRAY['runtime:world-observe', 'runtime:world-command']
+          ELSE ARRAY['runtime:private-world-entry'] END,
         '{"version":1,"allowedCategories":["public_scene"]}'::jsonb, now()
       FROM clockgrove.timeline_partitions AS p
       WHERE p.tenant_id = guest_tenant_id AND p.world_id = guest_world_id
