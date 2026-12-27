@@ -60,21 +60,12 @@ it("shows the worse injury and mends from it even after an earlier repair", asyn
     expect((await world.act("ada", "visitor.use", strike(targetId))).refusal).toBeUndefined();
     expect(world.thing(targetId)?.useCondition?.mark).toBe(3);
     const seen = await world.act("ada", "visitor.examine", { target: targetId });
-    expect(seen).toMatchObject({
-      examined: {
-        facts: expect.arrayContaining([expect.objectContaining({ fact: "condition", value })]),
-      },
-    });
-    expect(seen).not.toMatchObject({
-      examined: {
-        facts: expect.arrayContaining([
-          expect.objectContaining({
-            fact: "condition",
-            value: value === "cracked" ? "marked" : "whole",
-          }),
-        ]),
-      },
-    });
+    const { examined } = seen.append.stableResult as {
+      examined: { facts: { fact: string; value: unknown }[] };
+    };
+    expect(examined.facts.filter((f) => f.fact === "condition").map((f) => f.value)).toEqual([
+      value,
+    ]);
     const mend = await world.act("ada", "visitor.use", {
       action: { kind: "mend", toolId, targetId, materialId },
     });

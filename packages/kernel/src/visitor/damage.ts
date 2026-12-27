@@ -432,8 +432,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (spent) return spent;
     if (!complete) {
       const damage = { ...target.damage, cause, step: "whole", mended: true, mass } as const;
+      const { useCondition, ...rest } = get(objectId)!;
       replace({
-        ...get(objectId)!,
+        ...rest,
+        ...(useCondition?.opened && { useCondition: { opened: true } }),
         ...(target.physics && { physics: { ...target.physics, mass } }),
         damage,
       });
@@ -598,6 +600,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     // and things made or damaged in play participate in physical breakage.
     if (
       original &&
+      !original.useCondition?.broken &&
+      get(original.objectId)?.useCondition?.broken &&
       !protectedBody(original) &&
       (original.made ||
         original.damage?.piece ||

@@ -255,11 +255,13 @@ export function feltOnLift(
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const facts: ExaminedFact[] = [];
   for (const fact of hidden) {
-    const value = visitorFact(policy, id, fact);
+    const injury =
+      fact === "condition" ? visibleInjury(policy, reached.entity, true).injury : undefined;
+    const value = injury ?? visitorFact(policy, id, fact);
     if (value === undefined) continue;
     if (
       fact === "condition" &&
-      !visibleInjury(policy, reached.entity, true).injury &&
+      !injury &&
       useConditions(reached.entity.useCondition).some((change) => ALTERED.has(change.value))
     )
       continue;
