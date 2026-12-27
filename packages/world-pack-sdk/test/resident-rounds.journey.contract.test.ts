@@ -23,7 +23,19 @@ const policy = {
   entrySpaceId: "hall",
   livingOnly: true,
   carrying: true,
-  mobility: { archetypes: [], bindings: [], acceptsGifts: ["keeper"] },
+  mobility: {
+    archetypes: [{ id: "thing", mobility: "world" }],
+    bindings: [
+      {
+        policyId: "walk",
+        policyVersion: "1",
+        scopeType: "world",
+        scopeId: "unit.route",
+        rules: { pickup: "allow", drop: "allow", give: "allow", crossSpace: "allow" },
+      },
+    ],
+    acceptsGifts: ["keeper"],
+  },
   spaces: [
     { ...named("hall"), exits: [{ name: "outside", to: "pier" }] },
     { ...named("pier"), exits: [{ name: "inside", to: "hall" }] },
