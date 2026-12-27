@@ -205,6 +205,8 @@ export function visitorUseLimit(
     return refuse("missing-physics", "Both objects need physical properties.");
   if ([tool, target].some(({ useCondition }) => useCondition?.broken || useCondition?.consumed))
     return refuse("unusable", "Broken or consumed objects cannot be used.");
+  if (use === "open" && state.fastenings?.bars?.some((b) => b.targetId === targetId))
+    return refuse("inaccessible", "You cannot open that.");
   if (use === "open" && target.useCondition?.opened)
     return refuse("already-opened", "The target has already been opened.");
   const lacking = knowHowDenial(

@@ -52,8 +52,16 @@ The world command applies [turn restrictions](../../domain/docs/game-turns.md), 
 Secret orders, wall deadlines, resident seats, assigned starts, sides and simultaneous instances
 stop with a named limitation. Both commands refuse post-commit pack rules (`UNSUPPORTED_RULES`).
 
-The breadth-first search tries moves, pickups, drops and acts covered by declared skill tests
-within the listed scope. A step with `result` submits a skill claim. The same act without
+The breadth-first search tries moves and handling. It follows ending, point, act and exit
+conditions to select visitor offers, including tools, containers, light, discovery, giving,
+joint lifts and fastenings. In shared games with handling or seat dependencies it also tries
+leaving and rejoining. Ordinary reachable objects keep their command names in darkness.
+Irreversible acts include their matching confirmation. The check stops short of a proof
+if the visitor menu is unavailable or a required operand cannot be settled. A quantity
+choice explores at most the position limit, even when the count is hidden.
+
+A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
+must match what that player can do there on replay. A step with `result` submits a skill claim. The same act without
 a claim remains a separate choice. `forcedWin` means the players can force some win
 in finitely many acts against every skill result. It is null when exploration stops before
 settling that question. A winning walkthrough alone shows what is possible.

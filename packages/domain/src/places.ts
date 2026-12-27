@@ -830,6 +830,7 @@ function withCargo(
     }),
     ...(cargo.latches && {
       fastenings: {
+        ...state.fastenings,
         braces: state.fastenings?.braces ?? [],
         latches: { ...state.fastenings?.latches, ...cargo.latches },
       },

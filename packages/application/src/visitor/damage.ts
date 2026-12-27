@@ -19,10 +19,11 @@ export function damageReceipt(event: StoredEvent) {
   const record = event.payload as {
     damage?: unknown;
     notice?: unknown;
+    barTarget?: string;
     kind?: string;
     learnedBy?: unknown;
   };
-  if (!record.damage && !record.notice) {
+  if (!record.damage && !record.notice && !record.barTarget) {
     if (!record.learnedBy) return event;
     const { learnedBy: _, ...payload } = record;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
