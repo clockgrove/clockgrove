@@ -1,6 +1,7 @@
 import { type gameHint, lookAsVisitor } from "@clockgrove/kernel";
 import { hintSpoilerDecision } from "@clockgrove/model-gateway";
 import { reserveRefereeModelCall } from "@clockgrove/persistence";
+import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
@@ -9,6 +10,7 @@ function question({ sight, state, visitor }: SightedRead, text: string) {
   const view = lookAsVisitor(policy, anchor, state, possessions, observer);
   if (!view.ok) return;
   const seen = new Set([view.name, ...view.entities.map((item) => item.name)]);
+  for (const item of livingLook({ state, sight, view }).carried) seen.add(item.name);
   for (const exit of view.exits) {
     seen.add(exit.name);
     seen.add(exit.destination);
