@@ -106,11 +106,19 @@ export interface LocalDatabaseFixture {
   ): Promise<T>;
 }
 
+// A restarted Worker must be able to read the conversation artifacts of the same test database.
+const fixtureArtifacts = new WeakMap<LocalDatabaseFixture, string>();
+
 export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
   readonly storage?: "saved" | "ephemeral";
   /** Caller-owned disposable database with a schema already installed, for restart journeys. */
-  readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
+  readonly database?: {
+    fixture: LocalDatabaseFixture;
+    mode: "provision" | "resume";
+    /** The journey delivers pending dispatches through the place owner itself. */
+    manualReactions?: boolean;
+  };
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
@@ -696,10 +704,15 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const artifactKey =
+            save?.artifact ??
+            ((provided?.mode === "resume" && fixtureArtifacts.get(provided.fixture)) ||
+              randomBytes(32).toString("base64url"));
+          if (provided) fixtureArtifacts.set(provided.fixture, artifactKey);
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
-            keys: { "local-kek-1": save?.artifact ?? randomBytes(32).toString("base64url") },
+            keys: { "local-kek-1": artifactKey },
           });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
@@ -811,15 +824,16 @@ export async function runLocalWorld(
                 EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
               },
               queueConsumers: {
-                ...((divided || (showcase && consumeEffects)) && {
-                  [REACTIONS_QUEUE]: {
-                    maxBatchTimeout: 0,
-                    // Match the native owner's reaction retry ceiling.
-                    maxRetries: 30,
-                    deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
-                  },
-                  [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
-                }),
+                ...(!provided?.manualReactions &&
+                  (divided || (showcase && consumeEffects)) && {
+                    [REACTIONS_QUEUE]: {
+                      maxBatchTimeout: 0,
+                      // Match the native owner's reaction retry ceiling.
+                      maxRetries: 30,
+                      deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
+                    },
+                    [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                  }),
                 ...(consumeEffects && {
                   ...(showcase && { [INDEXING_QUEUE]: { maxBatchTimeout: 0 } }),
                   [EXTERNAL_EFFECTS_QUEUE]: {

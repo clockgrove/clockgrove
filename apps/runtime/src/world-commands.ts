@@ -103,6 +103,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
   materialWorldEvent,
@@ -123,6 +124,7 @@ import {
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
+  standingIn,
   usesVisitorSenses,
   type VisitorMap,
   visitorDark,
@@ -1081,7 +1083,11 @@ export class PostgreSqlCommandOwner {
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
     const stored = state.document.state;
-    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const body = visitorsOf(stored).body(self);
+    const steppedOut = body?.steppedOut?.mode === "out";
+    // Match standsNow under the undo lock, including someone taking back their death.
+    const present =
+      (body?.steppedOut?.returnTo ?? standingIn(body)) !== null || !!body?.needs?.diedBy;
     const current = steppedOut ? returnBody(stored, self) : stored;
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
@@ -1104,7 +1110,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
-      undo: undo && !watching,
+      undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : await openActs(world),
@@ -1140,6 +1146,7 @@ export class PostgreSqlCommandOwner {
       authorization,
       visitor,
       head: state.coveredHeadSequence,
+      stored: state,
       state: state.document.state,
       resources,
       installed,
@@ -3227,19 +3234,30 @@ export class PostgreSqlCommandOwner {
 
   /** When a player's wait ended and what roused them, from the clock changes on the record. */
   async waited(scope: RuntimeScope, commandId: CommandId) {
-    const clock = await this.reader.waitedClock(
-      await this.clockAuthorization(scope),
+    const authorization = await this.clockAuthorization(scope);
+    const clock = await this.reader.waitedClock(authorization, scope, commandId);
+    if (!clock) return;
+    const points = await this.reader.waitedPoints(
+      authorization,
       scope,
       commandId,
+      clock.simulationAnchor,
     );
-    return (
-      clock && {
+    const scoreChanges = points.flatMap((value) => {
+      const fact = gameFactOf(value);
+      if (fact?.action !== "game-points" || !fact.credit) return [];
+      const { at, act, says } = fact.credit;
+      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
+    });
+    return {
+      scoreChanges,
+      waited: {
         simulationTime: clock.simulationAnchor.toString(),
         ...(clock.wait?.roused && {
           roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
         }),
-      }
-    );
+      },
+    };
   }
 
   /** The acts waiting in this place, kept as the world's own system principal. */

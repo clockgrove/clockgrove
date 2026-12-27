@@ -70,6 +70,7 @@ export { type HeldChoice, LateChoices } from "./world-command/late-choices.js";
 export {
   type AnsweredOn,
   answersAnotherPlace,
+  cargoAfterUndo,
   crossingPlayer,
   isForOtherPlaces,
   PLACE_MESSAGE_EVENTS,
