@@ -52,7 +52,7 @@ function choicesFor(acting:Acting,step:WorldCommandAppend,game:GameDeclaration,o
    const scene=visitorScene(act,"",{people,residents:[],passed:[]});
    if(!scene)return;
    seen=scene.things.map(({name,description})=>({name,description}));
-   for(const offer of act.offers(scene)) if(!offer.asks && !offer.whole) add(offer,offer.says);
+   for(const offer of act.offers(scene)) if(!offer.asks && !offer.whole) add({type:offer.type,payload:offer.payload},offer.says);
  });
  if(!player.agrees) add(commons("game-agree",{gameId}),"Agree to end this game");
  for(const {id:pieceId,name} of hand?.pieces??[]){

@@ -33,7 +33,9 @@ for(const name of ["cards","fight"])it(`plays ${name} to an end against the pilo
  const {holding}=(await call("shared_look",{token})).value;
  expect(await play({kind:"lay",holdingId:"deck",pileId:"defend",pieceIds:[holding.pieces[0].id]})).toMatchObject({status:"committed"});
  }
- expect((await games()).ended[0]).toMatchObject({ending:"won"});
+
  const sql=truthOf(fixture as never);
+ const facts=await sql(`SELECT string_agg(coalesce(payload#>>'{fact,action}',payload->>'use',type),',' ORDER BY partition_sequence) FROM clockgrove.events WHERE world_id='${world.worldId}'`);
+ expect((await games()).ended[0],facts).toMatchObject({ending:"won"});
  expect(await sql(`SELECT count(*) FROM clockgrove.events WHERE world_id='${world.worldId}' AND attribution->>'personaId'='beacon.pilot' AND ${fight?"payload->>'use'='strike'":"payload#>>'{fact,action}'='play'"}`)).toBe("1");
 });
