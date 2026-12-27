@@ -4,7 +4,6 @@ import {
   type ObjectId,
   type SpaceId,
 } from "@clockgrove/contracts";
-
 import {
   borneBy,
   type CommandWorld,
@@ -36,6 +35,7 @@ import type {
   VisitorFamily,
   VisitorPayload,
 } from "../visitor/family.js";
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
 import type { ListedInvitations } from "../visitor/offers.js";
@@ -324,6 +324,7 @@ export function runVisit(
         ),
       }
     : act;
+  if (!standing && isHarmChoice(request.command)) return family.run(sent, decided);
   const run = () => {
     const judged = () => family.run(sent, decided);
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
