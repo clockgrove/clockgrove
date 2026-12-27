@@ -12,8 +12,8 @@ const UNAVAILABLE: Block = {
 /** Keep names for the visitor's handles. A citation belongs only in the written answer. */
 function narrator(look: Fields) {
   const names = new Map<string, string>();
-  for (const {id,name} of [...list([look.place]), ...list(look.things), ...list(look.people), ...list(look.residents)]) {
-    if (typeof id === "string" && typeof name === "string" && id !== name)
+  for (const {id,name} of list([look.place, ...list(look.things), ...list(look.people), ...list(look.residents)])) {
+    if (typeof id === "string" && /[.:-]/u.test(id) && typeof name === "string" && id !== name)
       names.set(id, name);
   }
   return (text: string, hearing = false) => {
@@ -21,7 +21,7 @@ function narrator(look: Fields) {
     const note = hearing ? text.lastIndexOf(" Why? ") : -1;
     const words = note < 0 ? text : text.slice(0, note);
     const clean = words
-      .replace(/[\w-]+(?:\.[\w-]+)+/gu, handle => names.get(handle) ?? handle)
+      .replace(/\b[\w-]+(?:[.:][\w-]+)*\b/gu, handle => names.get(handle) ?? handle)
       .replace(/(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*|\b(?:persona-guest-[\da-f]+|visitor-object-\d+)\b/giu, "");
     return clean === words ? words : clean
       .replace(/\(\s*\)/gu, "")

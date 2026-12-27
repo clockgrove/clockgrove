@@ -1,5 +1,6 @@
-// test-tier: 0
-// test-seconds: 20
+// test-tier: 1
+// test-seconds: 40
+// test-reason: Two seeded worlds and completed radio mixes distinguish hearing from sight alone.
 // test-claim: A living play turn speaks the hum's words, cuts it at the change and mixes only local performed effects.
 
 import { expect, it, onTestFinished } from "vitest";
@@ -60,16 +61,16 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(lit.parts).toContainEqual(
         expect.objectContaining({ role: "speech", words: "The hum stops." }),
       );
-      expect(lit.parts).toContainEqual(
-        expect.objectContaining({
-          role: "bed",
-          distanceM: 2,
-          file: expect.stringMatching(/-cut$/u),
-        }),
-      );
+      const hum = desk.state.transcript.find(({name}) => name?.startsWith("A low hum"));
+      const stop = desk.state.transcript.find(({words}) => words === "The hum stops.");
+      expect(hum!.start).toBe(0);
+      expect(hum!.end).toBeGreaterThan(0);
+      expect(hum!.end).toBeCloseTo(stop!.start, 1);
+      expect(hum!.end).toBeLessThan(stop!.end);
       expect((await tool("play_why", { token, eventIds: heard.eventIds })).events).toHaveLength(1);
       const listener = await play({}, other.token);
       expect(listener.effects).toEqual([]);
+      expect(listener.world.performed).toBeUndefined();
       expect(listener.world.lines).toContainEqual(
         expect.objectContaining({ text: "The hum stops." }),
       );
@@ -86,7 +87,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       expect(door.effects).toMatchObject([{ name: "A door." }]);
       const carry = (act: string) => play({ action: { kind: "carry", act, thingId: target } });
       const picked = await carry("pickup");
-      expect(picked.world.performed, picked.result.outcome.reason).toEqual({ kind: "pickup", target });
+      expect(picked.world.performed).toEqual({ kind: "pickup", target });
       expect(picked.effects).toEqual([]);
       expect((await carry("drop")).effects).toMatchObject([
         { name: "Lamp falls on the stone floor." },
@@ -95,11 +96,13 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
       const said = await play({ action: { kind: "say", text: "Look at beacon.lamp (" + id + ")." } });
       expect(said.result.outcome.text).toContain(id);
       expect(said.world.lines).toContainEqual({ text: "You said: Look at Lamp." });
+      expect(said.parts).toContainEqual(expect.objectContaining({words:"You said: Look at Lamp."}));
       const listened = await play({}, other.token);
       expect(listened.world.lines).toContainEqual(
         expect.objectContaining({ text: "Look at Lamp.", speaker: expect.anything() }),
       );
       expect(JSON.stringify(listened.world.lines)).not.toContain(id);
+      expect(JSON.stringify(listened.world.lines)).not.toContain("Why?");
     },
     { hum: true, effects: true },
   );

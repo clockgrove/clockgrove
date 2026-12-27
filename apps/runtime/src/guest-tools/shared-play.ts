@@ -311,6 +311,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     return look;
   }
 
+  // Keep command facts only until this exchange has matched the outcome to its look.
   const receipts = new WeakMap<Fields, Fields>();
 
   /**
@@ -380,8 +381,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     const result = canonical(body);
     const value = message(result?.value);
     if (value?.status === "committed") {
-      const events = list(result?.events);
-      const outcome = committedOutcome(value, events);
+      const outcome = committedOutcome(value, list(result?.events));
       receipts.set(outcome, value);
       return outcome;
     }
@@ -577,15 +577,19 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           type = "visitor.sense";
           payload = { action: act };
           break;
-        default:
+        case "brace":
+          if (receipt.fastening === "tipped") return;
           type = "visitor.mobility";
-          payload = {
-            action: {
-              ...act,
-              kind:
-                act.kind === "put" ? "placeInContainer" : act.kind === "brace" ? "drop" : act.kind,
-            },
-          };
+          payload = { action: { kind: "drop", objectId: act.objectId } };
+          break;
+        case "pickup":
+        case "drop":
+        case "put":
+          type = "visitor.mobility";
+          payload = { action: {kind: act.kind === "put" ? "placeInContainer" : act.kind, objectId: act.objectId} };
+          break;
+        default:
+          return;
       }
     }
     return guestCommands.get(String(type))?.performed?.({ payload, listener: undefined }, receipt);
