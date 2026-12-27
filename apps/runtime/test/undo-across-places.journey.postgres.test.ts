@@ -17,13 +17,13 @@ import { packWith, undoing } from "./private-world-undo-fixture.js";
 import { type Call, serving } from "./wickerfold-world.js";
 import { truthOf, withClient } from "./world-fixture.js";
 
-const cat = "tallowmere.cat";
+const bell = "tallowmere.bell";
 const yard = "tallowmere.yard";
 const talk = async (call: Call, token: string, text: string) => {
   const { outcome } = (
-    await call("play_act", { token, action: { kind: "talk", personId: cat, text } })
+    await call("play_act", { token, action: { kind: "talk", personId: bell, text } })
   ).value;
-  expect(outcome).toMatchObject({ status: "committed", reply: { speaker: { id: cat } } });
+  expect(outcome).toMatchObject({ status: "committed", reply: { speaker: { id: bell } } });
   return outcome.reply.text;
 };
 
@@ -64,7 +64,7 @@ it("keeps a refusal across places, restart and replay and only offers undo after
         ],
         characters: [
           {
-            actorId: cat,
+            actorId: bell,
             believes: ["yes"],
             subjects: [
               {
