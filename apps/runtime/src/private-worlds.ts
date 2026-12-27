@@ -336,6 +336,7 @@ export async function privateWorldAnswer(
     answer(status, { error, reason });
   const inside = (entered: EnteredWorld) => ({
     world: { tenantId: scope.tenantId, ...scopeOf(entered) },
+    worldName: namedWorld(entered.worldId).name,
     as: entered.as,
     entry: entered.entry,
   });

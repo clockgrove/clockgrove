@@ -94,6 +94,7 @@ defineSharedTool({
       const joined = await join(shared, await inWorld(shared, token, started), undefined, name);
       return {
         world,
+        worldName: started.worldName,
         entry: started.entry,
         ...(invitation !== undefined && { invitation }),
         ...joined,
@@ -129,6 +130,7 @@ defineSharedTool<{
       if (as === "play")
         return {
           world,
+          worldName: entered.worldName,
           as,
           entry,
           ...(entered.skipQuestion && allowSkip === undefined

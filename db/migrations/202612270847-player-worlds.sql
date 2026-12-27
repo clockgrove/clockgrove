@@ -23,7 +23,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     AND k.town_world_id=town AND NOT k.surrendered AND l.kind='live' AND l.state='active'
     AND clockgrove.world_is_ready(t,k.world_id)
     AND b.collection='visitor'
-    AND b.row_key::jsonb=jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
+    AND b.row_key=to_json(ARRAY[m.principal_id,m.membership_id,m.persona_id])::text
     AND EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
       WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut')
   ORDER BY 5 DESC, k.world_id COLLATE "C"

@@ -18,9 +18,9 @@ the scope. For `list`, `start`, `enter` and `rule` the scope is the town's; for 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
 | `list` | none | `worlds` with name, worldId, timelineId, spaceId, keeper and lastVisit |
-| `start` | `key`, `entry?`, `time?` | `world` (its scope), `as`, `entry`, `invitation` |
+| `start` | `key`, `entry?`, `time?` | `world` (its scope), `worldName`, `as`, `entry`, `invitation` |
 | `start` | `operation`, `privateWorldId`, `confirmation?` | See below |
-| `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
+| `enter` | `invitation` or `privateWorldId` | `world`, `worldName`, `as`, `entry` |
 | `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
 | `remove` | `personId` | `removed` |

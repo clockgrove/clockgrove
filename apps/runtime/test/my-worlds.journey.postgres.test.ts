@@ -48,6 +48,9 @@ it("finds and carries only the player's worlds by name", async () => {
   const [newer, older] = listed.worlds;
   expect(older.name).toMatch(/^[a-z]+ [a-z]+ [a-z]+$/u);
   expect(newer.name).not.toBe(older.name);
+  expect(older.name).toBe(first.worldName);
+  expect(newer.name).toBe(second.worldName);
+  expect((await mine(friend.token)).worlds).toHaveLength(1);
   const last = await sql(
     `SELECT c.guest_seen_at FROM clockgrove.member_feed_cursors c JOIN clockgrove_birth.kept_worlds k USING(tenant_id,world_id) WHERE c.principal_id=k.person_id AND c.world_id='${first.world.worldId}'`,
   );
@@ -73,14 +76,25 @@ it("finds and carries only the player's worlds by name", async () => {
   expect(carried.personaId).toBe(friend.personaId);
   expect(await guestScope(world.origin, carried.token)).toEqual(first.world);
   expect((await mine(carried.token)).worlds).toHaveLength(1);
+  const moved = await other("play_act", {
+    token: carried.token,
+    action: { kind: "go", exit: "north" },
+  });
+  expect(moved.look.place.id).toBe("beacon.gallery");
+  expect(
+    (await mine(token)).worlds.find((w: { name: string }) => w.name === older.name).people,
+  ).toEqual([]);
+  expect((await mine(carried.token)).worlds).toMatchObject([{ name: older.name, people: [] }]);
   expect((await play("play_leave", { token: carried.token })).outcome.status).toBe("committed");
   expect(await again("play_worlds", { guest })).toMatchObject({ worlds: [] });
   expect((await again("play_join", { guest, worldName: older.name })).error).toBe(
     "invalid_tool_input",
   );
+  expect((await mine(carried.token)).worlds).toEqual([]);
   const returned = await again("play_join", { guest, worldId: first.world.worldId });
   expect((await play("play_remove", { token, personId: returned.personaId })).removed).toBe(true);
   expect(await again("play_worlds", { guest })).toMatchObject({ worlds: [] });
+  expect((await mine(returned.token)).worlds).toEqual([]);
   expect(
     (await mine(token)).worlds.find((w: { name: string }) => w.name === older.name).people,
   ).toEqual([]);
