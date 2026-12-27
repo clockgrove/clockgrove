@@ -9,14 +9,12 @@ import { settlePlayerNeeds, type VisitorMap, type WorldSemanticEvent } from "@cl
 import type { JournalExecuteRequest } from "../journal.js";
 import { controlEventId } from "./record.js";
 
-function residentDamage(event: WorldSemanticEvent) {
-  if (
+function isRoundEvent(event: WorldSemanticEvent) {
+  return (
     event.type === "resident.stepped" ||
     event.type === "resident.dropped" ||
     event.type === "resident.took"
-  )
-    return event.payload.damage;
-  return undefined;
+  );
 }
 
 /** Kernel IDs are local to simulation. Bind every contact before sealing or
@@ -28,7 +26,8 @@ export function bindResidentContacts(
 ) {
   let recorded: WorldSemanticEvent[] | undefined;
   for (const [index, event] of batch.entries()) {
-    const damage = residentDamage(event);
+    if (!isRoundEvent(event)) continue;
+    const damage = event.payload.damage;
     if (!damage?.harm) continue;
     const cause = controlEventId(request, offset + index);
     const changes = damage.harm.changes.map((change) => ({ ...change, cause }));
@@ -59,8 +58,9 @@ export function settlePlayerClock(
 
     // The kernel decided contact before the application integrated the interval.
     // Charge the same approved steps against health at impact, in journal order.
-    const damage = residentDamage(event);
-    if (damage?.harm) {
+    if (isRoundEvent(event) && event.payload.damage?.harm) {
+      const damage = event.payload.damage;
+      const contact = event.payload.damage.harm;
       const cause = controlEventId(request, offset + index);
       const at = settlePlayerNeeds(
         previous,
@@ -70,7 +70,7 @@ export function settlePlayerClock(
         rules.dangers,
       );
       const health = new Map(at.visitors?.map((b) => [visitorKey(b), b.needs?.health]));
-      const changes = damage.harm.changes.map((change) => {
+      const changes = contact.changes.map((change) => {
         if ("objectId" in change.target) return change;
         const key = visitorKey(change.target);
         const from = health.get(key);
@@ -84,7 +84,7 @@ export function settlePlayerClock(
         health.set(key, to);
         return { ...change, from, to };
       });
-      const harm = { ...damage.harm, changes };
+      const harm = { ...contact, changes };
 
       const recorded = {
         ...event,
