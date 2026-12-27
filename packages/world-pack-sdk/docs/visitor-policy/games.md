@@ -9,7 +9,11 @@ settings remain available.
 An optional `games` list declares up to 16 [games](../../../domain/docs/games.md). Omit it and the world has none.
 
 - `id`, `name` and `about` say what it is.
-- `players` is `{min, max, roles?}`, at most 16. `roles` limits who may play.
+- `players` is `{min, max, roles?, guests?}`, at most 16. Any one listed role qualifies.
+  By default a guest must qualify. Town and private guests have both `world-member` and `world-guest`.
+  For signed-in members use `"guests": false, "roles": ["world-member"]`. This excludes guests
+  even though they share that role. For owner-assigned roles list those instead. With `guests: false`,
+  roles are required and cannot include `world-guest`.
 - `start` is `{on: "world"}`, `{on: "players"}` or `{on: "event", type, thing?}`, a journaled event type and
   a listed entity its payload must refer to; an event that refers to none, such as `weather.changed`, takes
   no `thing`. An event cannot be limited by `roles`.

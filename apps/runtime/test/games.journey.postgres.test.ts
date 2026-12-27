@@ -78,7 +78,15 @@ const GAMES = [
     id: "wardens",
     name: "Wardens' round",
     about: "For whoever keeps this world.",
-    players: { min: 1, max: 1, roles: ["operator"] },
+    players: { min: 1, max: 1, guests: false, roles: ["operator"] },
+    start: { on: "players" },
+    endings: [ending("done", at(HILL), "win")],
+  },
+  {
+    id: "members",
+    name: "Members",
+    about: "For signed-in members.",
+    players: { min: 1, max: 1, guests: false, roles: ["world-member"] },
     start: { on: "players" },
     endings: [ending("done", at(HILL), "win")],
   },
@@ -102,7 +110,7 @@ const GAMES = [
     id: "climb",
     name: "Climb",
     about: "Up the steep side.",
-    players: { min: 1, max: 2 },
+    players: { min: 1, max: 2, roles: ["world-guest"] },
     start: { on: "players" },
     score: {
       name: "Style",
@@ -209,6 +217,7 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     (await call("shared_go", { token: who.token, exit })).value.outcome;
   /** Climbs the hill, poorly and then well, by the client's own word: each answer, and what is kept. */
   const climbed = async (who: Guest) => {
+    expect(await act(who, "game-start", { game: "members" })).toBe("not-allowed");
     expect(await act(who, "game-start", { game: "climb" })).toBe("committed");
     const { id: gameId, tests } = (await games(who)).playing.at(-1);
     const ask = { token: who.token, gameId, result: "preview", act: "go", exit: "hill" };
@@ -234,6 +243,10 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     }
     await go(who, "back");
     const { worldId } = await guestScope(world.origin, who.token);
+    expect(
+      await sql(`SELECT DISTINCT roles FROM clockgrove.world_memberships
+      WHERE world_id='${worldId}' AND persona_id='${who.personaId}'`),
+    ).toBe("{world-member,world-guest}");
     const kept =
       await sql(`SELECT json_agg(json_build_array(command_id, payload->'fact') ORDER BY partition_sequence)
           FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,gameId}'='${gameId}'
