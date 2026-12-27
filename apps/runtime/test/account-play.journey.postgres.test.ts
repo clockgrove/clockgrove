@@ -102,7 +102,8 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
     post("/v1/runtime/" + path, body, world.owner.credential);
   const scope = { version: 1, ...world.scope };
   const context = await (await asOwner("visitors/context", scope)).json();
-  const { body } = visitorRequest(decodeObservationRequest(scope), context, {
+  const { version: _version, ...place } = decodeObservationRequest(scope);
+  const { body } = visitorRequest(place, context, {
     kind: "join",
     name: "Ora",
   });
