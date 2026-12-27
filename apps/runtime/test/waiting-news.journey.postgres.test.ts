@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 36
+// test-seconds: 20
 // test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours.
 // test-reason: Guest perceptions, the committed clock and game seats, and webhook decisions meet at the PostgreSQL sweep.
 import { expect, it } from "vitest";
@@ -60,6 +60,7 @@ it.concurrent("tells only of a skip still waiting for Ada's word", async ({ onTe
   expect(await decided()).toBe("delayed:quiet_hours");
   await say(bo.token, "Still awake.");
   expect(await sweep(30 * MINUTE)).toEqual([]);
+  expect(await decided()).toMatch(/^rejected:/u);
   expect((await call("news", { token })).value.used).toBe(0);
   await ask("second");
   expect(await sweep(HOUR)).toEqual([]);
@@ -76,6 +77,14 @@ it.concurrent("tells only of a skip still waiting for Ada's word", async ({ onTe
       text: "The others want to skip ahead and wait for your word.",
     }),
   );
+
+  // A failed post must not be retried after its requester withdraws.
+  await say(token, "I am here.");
+  await ask("third");
+  town.receives(async () => 503);
+  expect(await sweep(6 * HOUR)).toHaveLength(1);
+  await say(bo.token, "Never mind.");
+  expect(await sweep(7 * HOUR)).toEqual([]);
 });
 
 it.concurrent("sends a together turn once when the other player opens the next round", async ({
@@ -99,6 +108,11 @@ it.concurrent("sends a together turn once when the other player opens the next r
   await pass(bo.token);
   expect(await sweep(15 * MINUTE)).toEqual([]);
   expect(await decided()).toBe("delayed:quiet_hours");
+  // Ada finishes during quiet hours. Bo's pass then opens a fresh round.
+  await pass(ada.token);
+  expect(await sweep(30 * MINUTE)).toEqual([]);
+  expect(await decided()).toMatch(/^rejected:/u);
+  await pass(bo.token);
   await pass(bo.token);
   expect(await sweep(3 * HOUR)).toHaveLength(1);
   expect(await sweep(4 * HOUR)).toEqual([]);
