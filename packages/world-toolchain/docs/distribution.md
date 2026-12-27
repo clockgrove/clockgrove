@@ -47,7 +47,7 @@ The conformance journey compares Node and workerd reports and verifies rejection
 Run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
 with behavior and a play or either clock, without an opening run. The check seats the required
 players as guests with both `world-member` and `world-guest` and explores optional arrivals,
-invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitors.md#games)
+invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitor-policy/games.md)
 it checks a member with the first listed role. Read `scope.guests`, `scope.roles` (the roles used)
 and `scope.eligible` (the alternatives when restricted).
 Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
