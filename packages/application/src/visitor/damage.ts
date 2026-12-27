@@ -41,6 +41,7 @@ export function damageReceipt<
 
 export interface DamageNotice extends DamageLight {
   readonly change: DamageChange;
+  readonly impact?: "marked" | "cracked";
   readonly spilled?: readonly ObjectId[];
   readonly discoveries?: { readonly items: readonly ObjectId[]; readonly witnesses: readonly VisitorIdentity[] };
   readonly cascade?: readonly unknown[];
@@ -56,7 +57,7 @@ export function damageNotices(
   senses: VisitorSenses,
   act: VisitorAct,
 ): DamageNotice[] {
-  return changes.flatMap((change) => {
+  return changes.flatMap((change,index) => {
     if (change.to !== "fallen" && change.to !== "broken") return [];
     const {
       objectId,
@@ -65,6 +66,10 @@ export function damageNotices(
       spaceId: origin,
       containment,
     } = findEntity(before.entities, change.objectId)!;
+    // A blow from the falling part belongs to the landing room, even across a boundary.
+    const next=changes[index+1];
+    const impact=change.to==="fallen" && change.on && next?.objectId===change.on &&
+      next.by===objectId && (next.to==="marked" || next.to==="cracked") ? next.to : undefined;
     const originLit = !visitorDark(map, origin, before, senses);
     // Only direct contents now lying loose came into view. A nested box keeps its secrets.
     const spilled = change.to === "broken" && !findEntity(after.entities, objectId)
@@ -86,6 +91,7 @@ export function damageNotices(
     return [
       {
         change,
+        ...(impact && {impact}),
         ...(spilled.length && {spilled}),
         ...(witnesses.length && {discoveries:{items,witnesses}}),
         prior: encodeCanonicalNode({

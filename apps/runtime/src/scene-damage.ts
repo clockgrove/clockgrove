@@ -20,7 +20,9 @@ export async function visibleDamage(record:readonly unknown[]|undefined, here:st
   if(!record) return "";
   const {changes}=decodeCanonicalNode(record) as DamageEffects;
   let text="";
-  for(const change of changes){
+  for(const [index,change] of changes.entries()){
+    const prior=changes[index-1];
+    if(prior?.to==="fallen" && prior.on===change.objectId && prior.objectId===change.by) continue;
     if(change.spaceId!==here || change.to==="broken" || change.to==="fallen") continue;
     const item=await shown(change.objectId);
     const name=item?.name??"Something";
@@ -40,22 +42,23 @@ export async function visibleUse(payload:unknown,here:string,who:string,shown:Sh
   const {spaceId,targetId,toolId,materialId,use,kind,notice,condition,toolCondition,damage}=payload as Use;
   if(spaceId!==here || !use || notice) return;
   const target=kind==="strike"? undefined:await shown(targetId);
-  const tool=toolId && await shown(toolId);
-  const material=materialId && await shown(materialId);
+  const tool=toolId ? await shown(toolId):undefined;
+  const material=materialId ? await shown(materialId):undefined;
   const what=kind==="strike"?person(targetId).name:target?.name??"something";
-  const withTool=toolId?` with ${tool?tool.name:"something"}`:"";
-  const using=materialId && materialId!==targetId?`, using up ${material?material.name:"something"}`:"";
+  const withTool=toolId?` with ${tool?.name??"something"}`:"";
+  const using=materialId && materialId!==targetId?`, using up ${material?.name??"something"}`:"";
   let text=`${who} ${actions[use]} ${what}${withTool}${using}.`;
-  if(use==="show") text=`${who} shows ${tool?tool.name:"something"} to ${what}.`;
+  if(use==="show") text=`${who} shows ${tool?.name??"something"} to ${what}.`;
   if(condition?.broken && use!=="tear") text+=" It breaks.";
   else if(condition?.mark && (use==="strike"||use==="pry")) text+=" It bears a mark.";
   if(toolCondition?.broken) text+=` ${tool?tool.name:"The tool"} breaks.`;
   text+=await visibleDamage(damage,here,shown);
-  return {text,targetId:target?.id,related:tool?tool.id:undefined};
+  return {text,targetId:target?.id,related:tool?.id};
 }
 
 interface Notice {
   change:{ objectId:string; to:string; on?:string; pieces?:readonly string[] };
+  impact?:DamageNotice["impact"];
   spilled?:readonly string[];
 }
 
@@ -63,7 +66,10 @@ export async function visibleNotice(notice:Notice, atLanding:boolean, shown:Show
   const {change,spilled}=notice;
   const name=(await shown(change.objectId))?.name??"Something";
   const on=atLanding && change.on && await shown(change.on);
-  if(change.to==="fallen") return `${name} falls${on?` onto ${on.name}`:""}.`;
+  if(change.to==="fallen"){
+    const impact=atLanding && notice.impact ? ` ${on?on.name:"Something"} ${notice.impact==="cracked"?"cracks":"is marked"}.`:"";
+    return `${name} falls${on?` onto ${on.name}`:""}.${impact}`;
+  }
   let text=`${name} breaks.`;
   const parts=new Map<string,number>();
   for(const id of change.pieces??[]){

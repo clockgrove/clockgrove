@@ -1571,9 +1571,9 @@ export async function readScenePerceptions(
         const actor = actingPersona;
         if (!visitors || !actor || !(await sees())) return;
         if (
-          actor === personaId &&
+          actor === personaId && event.attribution.worldMembershipId===worldMembershipId &&
           !((event.type===VISITOR_USE || event.type===VISITOR_MOBILITY) && (event.payload as {damage?:unknown}).damage) &&
-          !(event.type === VISITOR_SENSE && (event.payload as { asked?: string }).asked)
+          !((event.type === VISITOR_SENSE || event.type===VISITOR_USE) && (event.payload as { asked?: string }).asked)
         )
           return;
         if (claim) {
@@ -1638,7 +1638,8 @@ export async function readScenePerceptions(
         return !!act;
       };
       // Thing history already recorded the break. Still project its physical notices below.
-      if (!change && await projectHandling() && event.type===VISITOR_USE) continue;
+      const described=!change && await projectHandling();
+      if(described && event.type===VISITOR_USE) continue;
       if (!element && event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
     if (event.type === "VisitorSpeech") {
@@ -1950,7 +1951,7 @@ export async function readScenePerceptions(
         simulationTime: event.simulationTime,
         spaceId,
         detailLevel: "full",
-        description: `${caption} ${brought === undefined ? text : quotation(text)}`,
+        description: clipped(`${caption} ${brought === undefined ? text : quotation(text)}`),
         ...(shown === undefined ? {} : { targetId: shown }),
         media: { kind, text, ...(assetId && { assetId }) },
       });
@@ -2405,7 +2406,8 @@ export async function readScenePerceptions(
           return result ? [{...result,room}] : [];
         }),
       );
-      const heard = candidates.find((item) => item.detailLevel === "full") ?? candidates[0];
+      const heard = candidates.find(item=>item.detailLevel==="full" && item.modality==="sight")
+         ?? candidates.find((item) => item.detailLevel === "full") ?? candidates[0];
       const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
       if (!heard || !reasonCode) continue;
       const { modality, detailLevel, simulationTime, resolverVersion } = heard;

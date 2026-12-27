@@ -232,7 +232,6 @@ export async function describeHandling(
       }
     }
     return {text,targetId:target?.id,related:exit??tool?.id};
-    return;
   }
   if (claim) {
     const thing = await shown(claim);
