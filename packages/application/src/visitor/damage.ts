@@ -34,13 +34,14 @@ export function damageReceipt<
   E extends Pick<StoredEvent, "type" | "payload" | "policyVersions" | "payloadHash">,
 >(event: E) {
   const record = event.payload as {
+    restoration?: unknown;
     damage?: unknown;
     notice?: unknown;
     barTarget?: string;
     kind?: string;
     learnedBy?: unknown;
   };
-  if (!record.damage && !record.notice && !record.barTarget) {
+  if (!record.restoration && !record.damage && !record.notice && !record.barTarget) {
     if (!record.learnedBy) return event;
     const { learnedBy: _, ...payload } = record;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };

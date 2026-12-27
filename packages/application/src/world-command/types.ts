@@ -173,6 +173,8 @@ type DeedEvidence = {
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
+  readonly canRestore?: boolean;
+  readonly restoreElsewhere?: readonly WorldEntity[];
   /** Offline exploration only. Never decoded from a visitor command. */
   readonly exploreOutcome?: WorldKernelInput["exploreOutcome"];
   readonly warningActHash?: string;

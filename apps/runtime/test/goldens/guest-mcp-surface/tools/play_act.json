@@ -1054,6 +1054,29 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "restore"
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "targetId"
+            ],
+            "additionalProperties": false,
+            "description": "Starter or town owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "wear"
               },
               "objectId": {
