@@ -54,7 +54,7 @@ export function crossingHands(
     for (const hand of hands) {
       const by = personOf(hand);
       if (hand.away) {
-        if (locked.arrivedHands?.has(hand.away.departure)) {
+        if (hand.away.crossing !== "keep" && locked.arrivedHands?.has(hand.away.departure)) {
           record({ ...deck, action: "released", by });
         } else if (back || hand.away.crossing === "keep") {
           const player = present.find((person) => person.principalId === by.principalId);

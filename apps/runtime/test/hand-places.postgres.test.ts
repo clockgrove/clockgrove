@@ -105,7 +105,7 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       holdingView(policy.holdings, initial, above, [{ ...identity, name: "Reader" }], true),
     ).toBeUndefined();
     const hand = (held: PrivateHoldings, id: string) =>
-      held.find((deck) => deck.holding === id)!.hands[0]!;
+      held.find((deck) => deck.holding === id)!.hands.find((one) => one.principalId === "reader")!;
     const carried = hand(initial, "carry").pieces;
     await withClient(fixture.environment, async (client) => {
       const { answer, messages, deliver, replay, records } = placeOwners(client, provisioned, sql);
@@ -122,6 +122,22 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       expect((await read("above")).held).toBeUndefined();
       await revoke("NULL");
       await move("accepted", "up");
+      // Another deal before delivery must not consume any reserved piece.
+      await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) SELECT tenant_id,'bo' FROM clockgrove.worlds;
+        INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+        SELECT tenant_id,world_id,timeline_id,space_id,'bo','bo-member','bo-persona',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader' AND space_id!='beacon.store'`);
+      const joined = await submit("bo-joined", undefined, null, {
+        principalId: decodeOpaqueId("bo", "PrincipalId"),
+        worldMembershipId: decodeOpaqueId("bo-member", "WorldMembershipId"),
+        personaId: decodeOpaqueId("bo-persona", "WorldPersonaId"),
+      });
+      expect(joined.value).not.toHaveProperty("refusal");
+      const pending = (await read()).held!;
+      for (const deck of pending) {
+        expect(deck.hands[1]?.pieces).toEqual(
+          initial.find((one) => one.holding === deck.holding)!.pile.slice(0, 1),
+        );
+      }
       await deliver();
       const there = (await read("above")).held!;
       expect(hand(there, "carry")).toEqual({ ...above, for: "holder", pieces: carried });
@@ -144,7 +160,12 @@ it("warns privately, restores a refused hand and honours keep, return and carry"
       const home = (await read()).held!;
       expect(hand(home, "keep")).toEqual(hand(initial, "keep"));
       expect(hand(home, "carry")).toEqual(hand(initial, "carry"));
-      expect(hand(home, "return").away).toBeUndefined();
+      expect(hand(home, "return").pieces).toEqual(
+        initial.find((one) => one.holding === "return")!.pile.slice(1),
+      );
+      expect(home.find((one) => one.holding === "return")!.pile).toEqual(
+        hand(initial, "return").pieces,
+      );
       expect(
         await sql(
           "SELECT count(*) FROM clockgrove.events WHERE event_type='visitor.holding' AND payload->>'action'='released' AND payload->>'holding'='return'",
