@@ -43,10 +43,10 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       ]);
       const purseId = "tallowmere.purse",
         hamper = "tallowmere.hamper";
-      const pickup = async (thingId: string) =>
-        expect(
-          (await call("shared_carry", { token, act: "pickup", thingId })).value.outcome,
-        ).toMatchObject({ status: "committed" });
+      const pickup=async(thingId:string)=>{
+        const {outcome}=(await call("shared_carry",{token,act:"pickup",thingId})).value;
+        expect(outcome,outcome?.reason).toMatchObject({status:"committed"});
+      };
       await pickup(purseId);
       await pickup(hamper);
       const buy = async () => {
@@ -83,7 +83,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       ]);
       const pay = async (action: object, status = "committed") => {
         const { value } = await call("play_act", { token, action });
-        expect(value.outcome).toMatchObject({ status });
+        expect(value.outcome,value.outcome?.reason).toMatchObject({ status });
         return value.outcome;
       };
       const balance = async (coins: number, barrels: number) => {
