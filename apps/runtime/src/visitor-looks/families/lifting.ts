@@ -45,7 +45,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
     const body = visitors.body({ ...visitor, principalId: authorization.principalId });
     const here = body?.spaceId;
     const support = state.waySupport?.filter((one) => one.spaceId === here) ?? [];
-    const room = policy.spaces.find((room) => room.id === here);
+    const room = here ? policy.spaces.find((room) => room.id === here) : undefined;
     const ways =
       room?.exits.filter((exit) => {
         if (!here || !(exit.way?.high || exit.way?.steady)) return false;
