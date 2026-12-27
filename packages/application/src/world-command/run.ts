@@ -289,7 +289,7 @@ export async function runWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
-        if ((residents || locked.encounters) && locked.live) {
+        if ((residents || locked.encounters?.beliefs.length) && locked.live) {
           // Trials share the same immutable document, as with standing acts.
           const { live: _, ...snapshot } = locked;
           locked = snapshot;
@@ -535,7 +535,7 @@ export async function runWorldCommand(
             )
           : step;
         const result = settled(
-          locked.encounters && perceived && !locked.physicalBranch
+          locked.encounters?.beliefs.length && perceived && !locked.physicalBranch
             ? meetResidents(
                 {
                   request: journalRequest,

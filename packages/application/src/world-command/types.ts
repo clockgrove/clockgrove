@@ -165,10 +165,10 @@ export interface PlaceRecord {
   readonly step: WorldCommandStep;
 }
 
-interface DeedEvidence {
+type DeedEvidence = {
   readonly beliefs: readonly BeliefRevisedPayload[];
   readonly relationships: readonly RelationshipRevisedPayload[];
-}
+};
 
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {

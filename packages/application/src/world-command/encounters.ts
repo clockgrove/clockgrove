@@ -1,6 +1,7 @@
 import { decodePerceptionRecorded } from "@clockgrove/contracts";
 import { entityIsActive, findEntity } from "@clockgrove/domain";
 import {
+  characterRooms,
   DEFAULT_RELATIONSHIP_POLICY,
   deedChoices,
   executeWorldKernel,
@@ -111,12 +112,17 @@ export function meetResidents(
     });
   // A helper must recognize the caller through ordinary perception before choosing to move.
   const called = new Set<string>();
-  if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch"))
+  if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch")) {
+    const rooms = characterRooms(installed.policy, installed.spaceDefinitions, after.state);
+    const exits = new Map(rooms.map((room) => [room.id, room.exits]));
     for (const holder of actors) {
       if (!known.get(holder)?.size) continue;
       const toSpaceId = resident(holder)!.spaceId;
       const away = new Set(
-        actors.filter((id) => !called.has(id) && resident(id)?.spaceId !== toSpaceId),
+        actors.filter((id) => {
+          const from = resident(id)!.spaceId;
+          return !called.has(id) && from !== toSpaceId && exits.get(from)?.includes(toSpaceId);
+        }),
       );
       const { fetchId } = choices(holder, away);
       if (!fetchId) continue;
@@ -141,6 +147,7 @@ export function meetResidents(
           reason: "Answering a call for help",
         });
     }
+  }
   const nobody = new Set<string>();
   for (const holder of actors) {
     if (!known.get(holder)?.size) continue;

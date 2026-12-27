@@ -137,7 +137,7 @@ it.each(["tell", "warn", "quiet", "unknown"])(
           ? "character.called"
           : mode === "quiet"
             ? arrival
-            : arrival + ",social.told";
+            : `${arrival},social.told`;
       expect(await responses()).toBe(expected);
       expect(await account()).toBe(
         mode === "unknown" || mode === "quiet" ? "" : "told|beacon.master|reader-persona",
@@ -146,7 +146,7 @@ it.each(["tell", "warn", "quiet", "unknown"])(
       expect(again.value).toMatchObject({ status: "committed" });
       // Dropping it before the keeper was a return. Forgiveness ends the warning
       // and the call for help, but the keeper can still tell of the kindness.
-      expect(await responses()).toBe(mode === "tell" ? expected + ",social.told" : expected);
+      expect(await responses()).toBe(mode === "tell" ? `${expected},social.told` : expected);
       expect(
         await sql(
           `SELECT payload->'deed'->>'tellerId' FROM clockgrove.actor_beliefs WHERE actor_id='${pilot}' AND payload->'proposition'->>'relation'='returned'`,

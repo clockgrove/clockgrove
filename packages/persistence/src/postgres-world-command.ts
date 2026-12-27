@@ -1616,7 +1616,7 @@ async function readDeedEvidence(
           AND actor_id=ANY($4::text[]) AND ${targets("to_actor_id")}`;
   // Keep the ordinary decision bound per resident, applied after filtering to the asker.
   const result = await client.query(
-    `${branch ? inheritedBeliefs + "," : "WITH"} recent AS (
+    `${branch ? `${inheritedBeliefs},` : "WITH"} recent AS (
      SELECT held.payload FROM unnest($4::text[]) AS actor(actor_id)
      CROSS JOIN LATERAL (
        SELECT belief.payload FROM ${branch ? "held_beliefs" : "clockgrove.actor_beliefs"} AS belief
