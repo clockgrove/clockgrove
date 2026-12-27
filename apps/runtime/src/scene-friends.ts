@@ -47,6 +47,7 @@ export function giftChanges(event: StoredEvent, before: WorldState, after: World
     if (current.has(id)) continue;
     changes.push({
       gift,
+      offered: false,
       describe(giver: string, recipient: string, what: string) {
         if (accepted === id)
           return `${recipient} accepts ${what} from ${giver}. ${giver} gives ${what} to ${recipient}.`;
@@ -63,6 +64,7 @@ export function giftChanges(event: StoredEvent, before: WorldState, after: World
     if (!prior.has(id))
       changes.push({
         gift,
+        offered: true,
         describe: (giver: string, recipient: string, what: string) =>
           `${giver} offers ${what} to ${recipient}.`,
       });

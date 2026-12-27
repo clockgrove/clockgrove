@@ -1469,14 +1469,15 @@ export async function readScenePerceptions(
       (!policy ||
         perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
     if (!media && visitors && entry.before.gifts !== at.gifts) {
-      for (const { gift, describe } of giftChanges(event, entry.before, at)) {
+      for (const { gift, offered, describe } of giftChanges(event, entry.before, at)) {
         const { from, to, objectId } = gift;
         const involved = [from, to].some((p) => visitorKey(p) === visitorKey(identity));
         if (!involved && (spaceId !== gift.spaceId || !(await seesChange(undefined)))) continue;
         const giver = publicVisitor(entry.before, from.personaId).name;
         const recipient = publicVisitor(entry.before, to.personaId).name;
+        // An offer may divide a stack in this event. Use its new quantity with prior knowledge.
         const shown = await shownThing(
-          entry.before,
+          offered ? at : entry.before,
           observerIn(entry.before, heard !== undefined),
           objectId,
         );
