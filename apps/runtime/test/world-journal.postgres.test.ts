@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import type { JournalPage } from "../src/journal-inspector.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { packWith } from "./private-world-undo-fixture.js";
+import { advanceCommand } from "./world-fixture.js";
 import { nativeMcpApplication, nativeMcpClient } from "./world-owner/mcp.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -62,6 +63,13 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
       );
       expect((await http({ ...merged, limit: 101 })).status).toBe(400);
       expect((await http({ ...merged, replayTo: "1" })).status).toBe(400);
+      for (const spaceId of [upper, scope.spaceId]) {
+        const advanced = await owner.submit(
+          advanceCommand(owner.world, `advance-${spaceId}`, 120_000n, null),
+          { spaceId },
+        );
+        expect(advanced).toMatchObject({ status: 200 });
+      }
       const records = [];
       const rows = [];
       for (const [spaceId, placeId] of [
