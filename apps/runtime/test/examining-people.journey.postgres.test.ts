@@ -8,7 +8,7 @@ import { guestWorlds } from "./guest-shared-world.js";
 it("tells only what a visitor senses, tries or hears in confidence", async ({ onTestFinished }) => {
   const hall = "beacon.hall";
   const axe = "beacon.axe-01";
-  const secret = "hollow beneath the grip";
+  const axeCondition = "hollow beneath the grip";
   const { call } = await (await guestWorlds(onTestFinished))("examining", true, undefined, {
     time: "play",
     policy: ({ spaces }) => ({
@@ -17,7 +17,7 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
     }),
     facts: [
-      { subject: axe, fact: "condition", value: secret, secret: true },
+      { subject: axe, fact: "condition", value: axeCondition, secret: true },
       { subject: axe, fact: "writing", value: "inside the handle", secret: true },
       { subject: "beacon.gallery", fact: "ground", value: "polished slate" },
       { subject: hall, fact: "ground", value: "gravel" },
@@ -59,7 +59,7 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
       words: "The ways on are two winding paths.",
     },
   ]);
-  expect(JSON.stringify(await examine(a, axe))).not.toContain(secret);
+  expect(JSON.stringify(await examine(a, axe))).not.toContain(axeCondition);
   expect(await carry("pickup", "beacon.hammer")).toMatchObject({
     status: "refused",
     code: "too-much",
@@ -69,7 +69,7 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
   expect(lifted.examined.facts).toEqual([
     {
       fact: "condition",
-      value: secret,
+      value: axeCondition,
       senses: ["touch"],
       words: "It is hollow beneath the grip.",
     },
@@ -79,8 +79,8 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
     { fact: "height", value: "tall", senses: ["sight"], words: "They are tall." },
     { fact: "carries", value: "Axe", senses: ["sight"], words: "They carry Axe." },
   ]);
-  expect(JSON.stringify(await run(a, "shared_notebook"))).toContain(secret);
-  expect(JSON.stringify(await run(b, "shared_look"))).not.toContain(secret);
+  expect(JSON.stringify(await run(a, "shared_notebook"))).toContain(axeCondition);
+  expect(JSON.stringify(await run(b, "shared_look"))).not.toContain(axeCondition);
   await run(a, "shared_whisper", { personId: b.personaId, text: lifted.examined.text });
   expect((await run(b, "shared_look")).speech).toMatchObject([
     { private: true, text: "It is hollow beneath the grip." },
@@ -88,9 +88,9 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
   expect(await carry("drop", axe)).toMatchObject({ status: "committed" });
   const after = await examine(c, axe);
   expect(after.status).toBe("committed");
-  expect(JSON.stringify(after)).not.toContain(secret);
-  expect(JSON.stringify(await run(c, "shared_look"))).not.toContain(secret);
-  expect(JSON.stringify(await run(c, "shared_notebook"))).not.toContain(secret);
+  expect(JSON.stringify(after)).not.toContain(axeCondition);
+  expect(JSON.stringify(await run(c, "shared_look"))).not.toContain(axeCondition);
+  expect(JSON.stringify(await run(c, "shared_notebook"))).not.toContain(axeCondition);
   await run(a, "shared_go", { exit: "north" });
   expect(JSON.stringify(await carry("pickup", "beacon.hammer"))).not.toContain("a strain to lift");
   expect(await examine(b, a.personaId)).toMatchObject({ code: "unknown-target" });
