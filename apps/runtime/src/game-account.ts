@@ -11,6 +11,7 @@ import { namedForAccount, type WorldSemanticEvent } from "@clockgrove/kernel";
 import {
   accountRecord,
   eventPlaces,
+  keepsNotebook,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
@@ -53,7 +54,7 @@ export async function readAccountEvidence(
   const head = stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
   const ids = answers.map((one) => one.citation);
-  const positions = policy?.notebook
+  const positions = (await keepsNotebook(client, authorization, scope, policy?.notebook))
     ? await eventPlaces(client, authorization, place, ids, 0n)
     : new Map<string, bigint>();
   const learned = new Set<string>();

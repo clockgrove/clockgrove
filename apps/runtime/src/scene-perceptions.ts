@@ -802,6 +802,8 @@ export async function readScenePerceptions(
       stoodIn(spaceId: SpaceId): void;
     };
     readonly guestEvidence?: {
+      /** A recap keeps its own bounded items and needs no copy of the scene frames. */
+      readonly page?: { readonly through: bigint; complete(): boolean };
       joined(sequence: bigint): void;
       perceived(
         frame: ScenePerception,
@@ -1055,7 +1057,7 @@ export async function readScenePerceptions(
     people?: readonly Holder[],
   ) {
     if (frame.modality === "sight" && !(await sees())) return;
-    frames.push(frame);
+    if (!request.guestEvidence?.page) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
   const finish = () => ({ cursor, start: { cursor, state }, frames });
@@ -1073,7 +1075,8 @@ export async function readScenePerceptions(
     frames.push(gap);
     after = floor;
   }
-  const last = request.notebook?.through ?? head;
+  const page = request.guestEvidence?.page;
+  const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);
   const observerId = `scene:${personaId}`;
   const hearings: {
     eventId: string;
@@ -1086,7 +1089,7 @@ export async function readScenePerceptions(
     ? (await mayVisit())
       ? []
       : undefined
-    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, head)));
+    : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
   for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.
@@ -1165,6 +1168,7 @@ export async function readScenePerceptions(
       ...(request.notebook && { replay: request.notebook.replay }),
     },
   )) {
+    if (page?.complete()) return finish();
     if (!entry) {
       if (!frames.length) frames.push(gap);
       await hearThrough(last);
