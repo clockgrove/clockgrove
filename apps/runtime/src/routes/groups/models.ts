@@ -58,6 +58,16 @@ export const modelsRoutes: RouteGroup<"models"> = {
             note,
           );
           if (sensitive) return sensitive;
+          if (input.report.words !== undefined) {
+            const held = await server.personalDetails(
+              [input.report.words],
+              input.scope,
+              context,
+              note,
+              request,
+            );
+            if (held) return held;
+          }
           if (!server.bindings.livingReport) throw new WorldOwnerUnavailableError();
           await server.bindings.livingReport(context, input);
           note.outcome = "committed";

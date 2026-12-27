@@ -238,6 +238,7 @@ When interpretation fails, use `await play.notUnderstood(token, report)` instead
 This sends only the token to `play_act`, with the report in MCP request
 `_meta["clockgrove.dev/client-report"]` as on ordinary acts and looks.
 It submits no act and reads no perceptions. Words are optional on ordinary reports.
+The runtime checks reported words under the world’s [personal-details policy](personal-details.md) before storing the report, even when no act follows.
 Send only provider-reported USD or null. Never estimate costs. Use null for
 unknown served model or first text time. Omit credentials, prompts and replies.
 
