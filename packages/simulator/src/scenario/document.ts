@@ -1,5 +1,9 @@
 import { MAX_CONVERSATION_TEXT_OCTETS } from "@clockgrove/contracts";
-import { PERCEPTION_MODALITIES, worldRegistryIdentity } from "@clockgrove/kernel";
+import {
+  MAX_EVENTS_PER_CALL,
+  PERCEPTION_MODALITIES,
+  worldRegistryIdentity,
+} from "@clockgrove/kernel";
 import { clonePlain, isOneOf, isRecord, type PathSegment, type Rec, refuse } from "./support.js";
 
 export const SCENARIO_KIND = "clockgrove.scenario";
@@ -410,7 +414,7 @@ function stepsOf(
             ? int(raw.maxInputs, `${at}.maxInputs`, 1, SCENARIO_LIMITS.maxBudget)
             : 1024,
           maxEvents: Object.hasOwn(raw, "maxEvents")
-            ? int(raw.maxEvents, `${at}.maxEvents`, 1, SCENARIO_LIMITS.maxBudget)
+            ? int(raw.maxEvents, `${at}.maxEvents`, 1, MAX_EVENTS_PER_CALL)
             : 4096,
         };
         break;

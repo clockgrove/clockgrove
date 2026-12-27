@@ -297,7 +297,7 @@ Each SpaceDO owns at most one alarm.
 | --- | --- |
 | Command attempts per activation | 4 |
 | No new attempt after | 250 ms |
-| Per kernel call (`DUE_WORK_ADVANCE_BUDGET`) | 16 inputs, 4096 events |
+| Per kernel call (`DUE_WORK_ADVANCE_BUDGET`) | 16 inputs, 409,600 events |
 
 These bounds apply to continuation chunks too. An accepted continuation runs first
 (`continueWorldCommand`/`advanceDueWork`), keeping its attribution, random state, cursor and target;
