@@ -108,7 +108,11 @@ type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | un
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
   readonly actor?: GamePerson;
-  readonly cause?: { readonly eventId?: string | undefined; readonly act: string; readonly commandId: string };
+  readonly cause?: {
+    readonly event?: { id: string; sequence: string };
+    readonly act: string;
+    readonly commandId: string;
+  };
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -449,8 +453,19 @@ export function settleGames(
   const credit = (player: GamePerson, says: string, shared?: boolean) => ({
     says,
     at: world.time.toString(),
-    ...(actor && samePerson(player, actor) && cause ? {act:cause.act,commandId:cause.commandId} : { act: "world" }),
-    ...(actor && cause?.eventId && (shared || !samePerson(player,actor)) && {source:{eventId:cause.eventId,personaId:actor.personaId,act:cause.act}}),
+    ...(actor && samePerson(player, actor) && cause
+      ? { act: cause.act, commandId: cause.commandId }
+      : { act: "world" }),
+    ...(actor &&
+      cause?.event &&
+      (shared || !samePerson(player, actor)) && {
+        source: {
+          eventId: cause.event.id,
+          sequence: cause.event.sequence,
+          ...personOf(actor),
+          act: cause.act,
+        },
+      }),
   });
   const end = (
     game: GameDeclaration,
@@ -820,7 +835,7 @@ export function gamesView(
   person: GamePerson,
   nameOf: (personaId: string) => string,
   tableOf: FindTable = () => undefined,
-  witnessed: ReadonlyMap<string,{id:string; name:string; text:string}> = new Map(),
+  witnessed: ReadonlyMap<string, { id: string; name: string; text: string }> = new Map(),
 ) {
   const is = (one: GamePerson) => samePerson(one, person);
   // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
@@ -834,33 +849,39 @@ export function gamesView(
   ) => {
     const mine = players.find(is)!;
     const witness = (source: NonNullable<GamePlayer["changes"]>[number]["source"]) => {
+      if (source && samePerson(source, person))
+        return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
       const seen = source && witnessed.get(source.eventId);
       if (seen && source && seen.id === source.personaId)
-        return {act:source.act, actor:{id:seen.id,name:seen.name},description:seen.text};
+        return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
+      return undefined;
     };
-    const changes = (mine.changes ?? []).map(({source,...change}) =>
-      change.commandId ? change : {...change,...witness(source)});
-    const others = score.shared ? players.filter(p=>!is(p)) : [];
-    const known = others.flatMap(p=>(p.changes ?? []).flatMap(({source,worth,at})=>{
-      const seen = witness(source);
-      if (!seen) return [];
-      return [{player:p.personaId,worth,at,...seen}];
-    }));
-    const otherScore = others.reduce((sum,p)=>sum+p.score,0);
-    const unseenWorth = otherScore - known.reduce((sum,c)=>sum+c.worth,0);
+    const changes = (mine.changes ?? []).map(({ source, ...change }) =>
+      change.commandId ? change : { ...change, ...witness(source) },
+    );
+    const others = score.shared ? players.filter((p) => !is(p)) : [];
+    const known = others.flatMap((p) =>
+      (p.changes ?? []).flatMap(({ source, worth, at }) => {
+        const seen = witness(source);
+        if (!seen) return [];
+        return [{ player: p.personaId, worth, at, ...seen }];
+      }),
+    );
+    const otherScore = others.reduce((sum, p) => sum + p.score, 0);
+    const unseenWorth = otherScore - known.reduce((sum, c) => sum + c.worth, 0);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
     return {
       name: score.name,
       yours: mine.score,
       changes,
-      ...(others.some(p=>p.changes?.length) && {sharedChanges:known, unseenWorth}),
+      ...(others.some((p) => p.changes?.length) && { sharedChanges: known, unseenWorth }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(score.maximum !== undefined && { maximum: score.maximum }),
       ...(rank && { rank }),
     };
   };
   const tabled = ({ games: played, scores, complete, fromGameId }: GameTable) => ({
-    ...(fromGameId && {fromGameId}),
+    ...(fromGameId && { fromGameId }),
     games: played,
     scores: scores.map(named),
     complete,

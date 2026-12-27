@@ -196,8 +196,10 @@ it is. Acts start, join and leave one, `game-pass` passes the player's turn, `ga
 
 A scored game shows `score.yours` and, when declared, `shared`, `maximum` and the attained `rank`.
 Ask `play_why` with its `gameId` for that score and its private `changes`. Each gives the signed `worth`,
-the author’s `says`, world milliseconds `at` and the player’s `act` and `commandId` (`world` for other causes). The act’s
-`outcome.scoreChanges` adds the game id to each change. For ordinary things, `thing` gives perceived
+the author’s `says`, world milliseconds `at` and `act`. Your acts have a `commandId`. Another's has an
+`actor` if you perceived it, otherwise the cause is `world`. For other players' contributions see
+`sharedChanges` and the signed balance `unseenWorth`. A carried `table.fromGameId` names its source.
+`outcome.scoreChanges` adds game ids and includes points during a wait. For ordinary things, `thing` gives perceived
 entries only. Pass `earlier` as `before` for older entries.
 
 When a [game opens knowledge](../../../packages/domain/docs/games.md#knowledge-after-play), its players get

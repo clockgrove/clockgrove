@@ -20,7 +20,7 @@ import {
   type SpaceId,
   type StreamId,
 } from "@clockgrove/contracts";
-import { gameFactOf, type GamesState } from "@clockgrove/domain";
+import { type GamesState, gameFactOf } from "@clockgrove/domain";
 import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import { DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
@@ -278,14 +278,21 @@ export class PostgreSqlWorldOwnerReader {
                  AND later.command_id <> asked.command_id
                  AND later.attribution ? 'worldMembershipId' AND later.attribution ? 'personaId')
           ORDER BY e.partition_sequence`,
-        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, clock.simulationAnchor.toString()],
+        [
+          tenantId,
+          worldId,
+          timelineId,
+          commandId,
+          CLOCK_POLICY_CHANGED,
+          clock.simulationAnchor.toString(),
+        ],
       ),
     );
-    const scoreChanges = points.rows.flatMap(row => {
+    const scoreChanges = points.rows.flatMap((row) => {
       const fact = gameFactOf(record(row, "points").fact);
       if (fact?.action !== "game-points" || !fact.credit) return [];
       const { at, act, says } = fact.credit;
-      return [{gameId:fact.gameId, worth:fact.worth, at, act, says}];
+      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
     });
     return { clock, scoreChanges };
   }

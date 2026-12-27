@@ -1,9 +1,10 @@
+import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import {
-  samePerson,
   type GameDeclaration,
   type GameHintLevel,
   gamePhase,
   type OpenGame,
+  samePerson,
 } from "@clockgrove/domain";
 import {
   decideGame,
@@ -18,53 +19,77 @@ import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { withGameWritings } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import { screenedHint } from "../../living-hints.js";
+import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
-import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
-import {readScenePerceptions} from "../../scene-perceptions.js";
 import type { LookFamily, SightedRead } from "../family.js";
 import { wayBack } from "../way-back.js";
 
 /** Match only events whose scene actually identified the performer to this player. */
-async function scoreWitnesses(read:SightedRead) {
-  const {client,reader,context,scope,stored,head,installed,state,visitor,authorization}=read;
-  const player={...visitor,principalId:authorization.principalId};
-  const wanted=new Set<string>();
-  const seen=new Map<string,{id:string;name:string;text:string}>();
+async function scoreWitnesses(read: SightedRead) {
+  const { client, reader, context, scope, stored, head, installed, state, visitor, authorization } =
+    read;
+  const player = { ...visitor, principalId: authorization.principalId };
+  const wanted = new Set<string>();
+  let after = head;
+  let through = 0n;
+  const seen = new Map<string, { id: string; name: string; text: string }>();
   if (!state.games) return seen;
-  for (const game of [...state.games.open,...state.games.ended]) {
-    if (!game.players.some(p=>samePerson(player,p))) continue;
-    const shared=installed.policy.games?.find(g=>g.id===game.game)?.score?.shared;
+  for (const game of [...state.games.open, ...state.games.ended]) {
+    if (!game.players.some((p) => samePerson(player, p))) continue;
+    const shared = installed.policy.games?.find((g) => g.id === game.game)?.score?.shared;
     for (const p of game.players) {
-      const mine = samePerson(player,p);
+      const mine = samePerson(player, p);
       if (!mine && !shared) continue;
-      for(const change of p.changes ?? []) {
-        if (change.source && !(mine && change.commandId)) wanted.add(change.source.eventId);
+      for (const change of p.changes ?? []) {
+        const { source } = change;
+        if (!source || samePerson(source, player)) continue;
+        wanted.add(source.eventId);
+        const sequence = BigInt(source.sequence);
+        if (sequence <= after) after = sequence - 1n;
+        if (sequence > through) through = sequence;
       }
     }
   }
   if (!wanted.size) return seen;
-  await readScenePerceptions(client,reader,context,{
-    principalId:context.principalId,acknowledgedRevision:null,connectionVersion:1,
-    audience:{...scope,privacyClass:"public_scene",interest:NO_SCENE_INTEREST},
-  },{
-    stored,after:0n,describe:false,cues:[],
-    guestEvidence:{
-      page:{through:head,complete:()=>!wanted.size},
-      joined(){},
-      perceived(frame,_sequence,source,_category,subject,said,people){
-        if (!wanted.has(source.eventId) || frame.detailLevel!=="full") return;
-        const actor=source.attribution?.personaId;
-        const id=subject?.personId ?? said?.id ?? ("speech" in frame ? frame.speech.speakerPersonaId : undefined)
-          ?? (people?.some(p=>p.kind==="persona" && p.personaId===actor) ? actor : undefined);
-        if (!id) return;
-        const name = source.attribution?.principalId==="game-character"
-          ? installed.policy.entities.find(e=>e.id===id)?.name ?? id
-          : read.person(id).name;
-        seen.set(source.eventId,{id,name,text:frame.description});
-        wanted.delete(source.eventId);
+  await readScenePerceptions(
+    client,
+    reader,
+    context,
+    {
+      principalId: context.principalId,
+      acknowledgedRevision: null,
+      connectionVersion: 1,
+      audience: { ...scope, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
+    },
+    {
+      stored,
+      after,
+      describe: false,
+      cues: [],
+      guestEvidence: {
+        page: { through, complete: () => !wanted.size },
+        joined() {},
+        perceived(frame, _sequence, source, _category, subject, said, people) {
+          if (!wanted.has(source.eventId) || frame.detailLevel !== "full") return;
+          const actor = source.attribution?.personaId;
+          const id =
+            subject?.personId ??
+            said?.id ??
+            ("speech" in frame ? frame.speech.speakerPersonaId : undefined) ??
+            (people?.some((p) => p.kind === "persona" && p.personaId === actor)
+              ? actor
+              : undefined);
+          if (!id) return;
+          const name =
+            source.attribution?.principalId === "game-character"
+              ? (installed.policy.entities.find((e) => e.id === id)?.name ?? id)
+              : read.person(id).name;
+          seen.set(source.eventId, { id, name, text: frame.description });
+          wanted.delete(source.eventId);
+        },
       },
     },
-  });
+  );
   return seen;
 }
 

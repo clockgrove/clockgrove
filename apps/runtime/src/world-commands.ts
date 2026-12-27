@@ -1128,7 +1128,10 @@ export class PostgreSqlCommandOwner {
       authorization,
       visitor,
       head: state.coveredHeadSequence,
-      reader:this.reader,context,scope,stored:state,
+      reader: this.reader,
+      context,
+      scope,
+      stored: state,
       state: state.document.state,
       resources,
       installed,
@@ -3219,13 +3222,16 @@ export class PostgreSqlCommandOwner {
       commandId,
     );
     if (!result) return;
-    const {clock, scoreChanges} = result;
-    return {scoreChanges, waited: {
+    const { clock, scoreChanges } = result;
+    return {
+      scoreChanges,
+      waited: {
         simulationTime: clock.simulationAnchor.toString(),
         ...(clock.wait?.roused && {
           roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
         }),
-      }};
+      },
+    };
   }
 
   /** The acts waiting in this place, kept as the world's own system principal. */

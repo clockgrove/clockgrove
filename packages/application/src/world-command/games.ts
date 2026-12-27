@@ -271,6 +271,10 @@ export function withGames(
   const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
+  // Resident turns share the sender's command. Bind the credit to the event of this act only.
+  const offset = response?.offset ?? 0;
+  const trigger = events[offset];
+  const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
   const settled = settleGames(
     policy.games,
     found.games,
@@ -320,7 +324,7 @@ export function withGames(
         actor,
         ...((response || isVisitorCommand(type)) && {
           cause: {
-            eventId: events[response?.offset ?? 0]?.eventId,
+            ...(trigger && { event: { id: trigger.eventId, sequence: sequence.toString() } }),
             act: response?.kind ?? visitorActKind(type, payload),
             commandId: request.command.commandId,
           },
@@ -407,7 +411,7 @@ export function withGames(
   const scoreChanges = settled.facts.flatMap((fact) => {
     if (!sender) return [];
     if (fact.action === "game-points" && fact.credit && samePerson(fact, sender)) {
-      const {source: _source, ...credit} = fact.credit;
+      const { source: _source, ...credit } = fact.credit;
       return [{ gameId: fact.gameId, ...credit, worth: fact.worth }];
     }
     return [];

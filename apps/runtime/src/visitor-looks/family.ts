@@ -1,17 +1,17 @@
 import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
-import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { RuntimeScope } from "../types.js";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
 import type {
-  PostgreSqlWorldOwnerReader,
   HydratedWorldOwner,
   InstalledWorldResources,
   PlaceGlance,
   PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
   visitorHeard,
 } from "@clockgrove/persistence";
+import type { RuntimeScope } from "../types.js";
 
 /**
  * The families of visitor act that add to a player's look. Each file in `families/` adds its own id
