@@ -39,12 +39,13 @@ async function ways() {
     resources[entry.path] = encodeResource(value);
     entry.sha256 = await sha256Hex(resources[entry.path]!);
   };
-  await change(
-    manifest.actors.find((one: Json) => one.id === "beacon.pilot"),
-    (value) => {
-      value.placement.space.id = "beacon.hall";
-    },
-  );
+  for (const id of [keeper, "beacon.desk"])
+    await change(
+      manifest.actors.find((one: Json) => one.id === id),
+      (value) => {
+        value.placement.space.id = "beacon.gallery";
+      },
+    );
   await change(
     manifest.policies.find((one: Json) => one.id === "beacon.perception"),
     (value) => {
@@ -73,15 +74,15 @@ async function ways() {
   return editVisitorPolicy(source, (policy) => ({
     ...policy,
     spaces: policy.spaces.map(({ denyEntry: _, ...room }) =>
-      room.id !== "beacon.hall"
+      room.id !== "beacon.gallery"
         ? room
         : {
             ...room,
             exits: [
               ...room.exits,
-              { name: "wall", to: "beacon.gallery", way: { high: true } },
-              { name: "rope", to: "beacon.gallery", way: { steady: true } },
-              { name: "gate", to: "beacon.gallery", way: { steady: true } },
+              { name: "wall", to: "beacon.hall", way: { high: true } },
+              { name: "rope", to: "beacon.hall", way: { steady: true } },
+              { name: "gate", to: "beacon.hall", way: { steady: true } },
             ],
           },
     ),
@@ -170,12 +171,13 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
           [{ help, exit, beneficiary: "persona-runtime", state }],
         ]);
       await act("join", "visitor.join");
+      await act("enter", "visitor.move", { exit: "north" });
       await ask("leg-up", "wall");
       expect(await notices()).toEqual(pair("leg-up", "wall").slice(0, 1));
       await act("cross", "visitor.move", { exit: "wall" });
       const leg = pair("leg-up", "wall");
       expect(await notices()).toEqual(leg);
-      await act("return", "visitor.move", { exit: "south" });
+      await act("return", "visitor.move", { exit: "north" });
       expect((await fault(true)).status).toBe(200);
       await ask("steady", "rope");
       await act("withdraw", "visitor.commons", { action: { kind: "let-go" } });
@@ -215,7 +217,6 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
         owner.request(`/v1/runtime/${path}`, {
           version: 1,
           ...scope,
-          spaceId: "beacon.hall",
           ...fields,
         });
       const created = await post("conversations/create", { actorId: keeper });
@@ -224,7 +225,7 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
       const reply = await post("talk", {
         sessionId,
         messageId: "question",
-        text: "Who did you help in the hall?",
+        text: "Who did you help in the gallery?",
       });
       expect(reply.status, JSON.stringify(reply.body)).toBe(200);
       for (const state of ["began", "stopped"])
