@@ -1168,8 +1168,8 @@ export async function readScenePerceptions(
     // The thing is named only as this listener's own senses show it.
     let map: VisitorMap | undefined = visitors;
     const thing = at.entities.find((entity) => entity.objectId === objectId);
-    // What an act divided off or made is named by the world's amounts, not by the pack.
-    if (map && thing?.made)
+    // Amounts and broken pieces get their names from the world at the event.
+    if (map && (thing?.made || thing?.damage?.piece))
       map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
     // What a visitor brought is named by the bringing rules; the words on it are never read here.
     if (map && thing && isBroughtArchetype(thing.archetypeId)) {

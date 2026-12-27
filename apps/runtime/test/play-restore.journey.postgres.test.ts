@@ -107,6 +107,20 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect((await ask("play_look", { token: friend.token })).may.act).not.toContainEqual({
     kind: "restore",
   });
+  // A piece can break in turn. Its name lives on the piece, outside the pack.
+  const board = chair + ".piece-1";
+  const hitBoard = { ...hit, targetId: board };
+  await act(hitBoard);
+  const breakBoard = (await play(hitBoard)).outcome;
+  expect(breakBoard.code).toBe("confirmation-required");
+  await act({ ...hitBoard, confirm: breakBoard.confirm });
+  const returnBoard = (await play(restore(board))).outcome;
+  expect(returnBoard.code).toBe("confirmation-required");
+  await act({ ...restore(board), confirm: returnBoard.confirm });
+  const boardHistory = await ask("play_why", { token: friend.token, thing: board });
+  expect(boardHistory.entries).toContainEqual(
+    expect.objectContaining({ text: expect.stringContaining("board was restored.") }),
+  );
   const preview = (await play(restore(chair))).outcome;
   expect(preview).toMatchObject({
     code: "confirmation-required",
