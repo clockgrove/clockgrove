@@ -24,9 +24,7 @@ it("wins the text guide through private play", async ({ onTestFinished }) => {
   const brief = join(work, "draft.json");
   await writeFile(brief, guide.split("```json")[1]!.split("```")[0]!);
   execFileSync(process.execPath, [
-    "--import",
-    join(packages, "simulator/cli/typescript-hooks.mjs"),
-    join(packages, "world-toolchain/src/clockgrove.mjs"),
+    join(packages, "simulator/cli/clockgrove.mjs"),
     "pack",
     "from-text",
     "--brief",

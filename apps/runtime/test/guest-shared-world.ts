@@ -128,7 +128,6 @@ export async function startWorld(
   const pack = plain ?? join(work, "lighthouse");
   if (plain === undefined) {
     const when = { kind: "moved", spaceId: "beacon.gallery" };
-    const game = { points: [{ id: "charts", when }], win: { points: ["charts"] } };
     const source = await buildVisitorWorldSource();
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
@@ -173,18 +172,13 @@ export async function startWorld(
       await rewrite(path, behavior);
     }
     // Cross-policy validation needs the final clock before it can check a game.
-    await editVisitorPolicy(source, (policy) => {
-      const additions = typeof extra.policy === "function" ? extra.policy(policy) : extra.policy;
-      return {
-        ...policy,
-        // Only the old private-game exercises need the chart objective.
-        ...(!extra.time &&
-          !additions?.games &&
-          !additions?.livingOnly && { game: sharedGuests ? game : { points: game.points } }),
-        ...(sharedGuests && { sharedGuests, narrator }),
-        ...additions,
-      };
-    });
+    await editVisitorPolicy(source, (policy) => ({
+      ...policy,
+      ...(sharedGuests
+        ? { sharedGuests, narrator }
+        : { game: { points: [{ id: "charts", when }] } }),
+      ...(typeof extra.policy === "function" ? extra.policy(policy) : extra.policy),
+    }));
     for (const [name, bytes] of Object.entries(resources)) {
       await mkdir(dirname(join(pack, "resources", name)), { recursive: true });
       await writeFile(join(pack, "resources", name), bytes);
