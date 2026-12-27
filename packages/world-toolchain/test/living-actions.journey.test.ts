@@ -83,7 +83,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
   const open = { player: 1, kind: "offer", act: { kind: "unfasten", target: "north" } };
   const move = { player: 1, kind: "move", exit: "north" };
   // Keep just enough breadth for the four-command handoff in this two-seat world.
-  const checked = run("winnability", "--max-positions", "400");
+  const checked = run("winnability", "--max-positions", "350");
   expect(checked).toMatchObject({ result: { walkthrough: [pickup, open, move] } });
   const replay = (steps: object[]) => run("walkthrough", "--steps", JSON.stringify(steps));
   expect(replay(checked.result.walkthrough)).toMatchObject({
@@ -137,6 +137,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
             name: "Packing",
             points: [
               { id: "neat", worth: 1, when: { is: "tried", test: "swing", result: "good" } },
+              { id: "gallery", worth: 1, when: { is: "player-in", space: "beacon.gallery" } },
             ],
           },
           endings: [
