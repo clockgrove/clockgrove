@@ -114,6 +114,10 @@ export const sensingGuestFamily: GuestFamily<"sensing"> = {
     },
     actions: [
       {
+        order: 68,
+        actions: (seen) => [...list(seen.playerActs), ...list(seen.writingActs), { kind: "sound" }],
+      },
+      {
         order: 70,
         watching: true,
         actions: (seen) => [{ kind: "wait" }, ...placeActions(seen.spaceId)],

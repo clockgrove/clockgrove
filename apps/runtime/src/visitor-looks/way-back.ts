@@ -1,10 +1,35 @@
+import {
+  allowDecision,
+  installedWorldBehaviorPack,
+  visitorMoveJudge,
+} from "@clockgrove/application";
 import type { SpaceId } from "@clockgrove/contracts";
-import { decideVisitorAction, visitorRoute, visitorSpace, visitorsOf } from "@clockgrove/kernel";
+import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
+import { visitorRoute, visitorSpace, visitorsOf } from "@clockgrove/kernel";
+import {
+  PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldOwnerReader,
+  withAtomicWorldCommands,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { nowDate } from "../clock.js";
+import { installedSpaces } from "../visitors.js";
+import { worldCommandBytes } from "../world-command-bytes.js";
 import type { SightedRead } from "./family.js";
 
+interface Step {
+  from: SpaceId;
+  exit: string;
+  reason: string | undefined;
+  obstacles: number;
+  distance: number;
+}
+
 /** Search only the caller's map. A guessed id cannot distinguish an unseen place from a missing one. */
-export function wayBack({ authorization, visitor, state, sight }: SightedRead, backTo: string) {
-  const { anchor, policy, observer } = sight;
+export async function wayBack(read: SightedRead, backTo: string) {
+  const { authorization, visitor, state, sight } = read;
+  const { anchor, policy } = sight;
   const refused = {
     ok: false,
     code: "no-route",
@@ -14,31 +39,152 @@ export function wayBack({ authorization, visitor, state, sight }: SightedRead, b
   const body = visitorsOf(state).body({ ...visitor, principalId: authorization.principalId });
   const visited = visitorRoute(body);
   if (!visited.has(backTo) || !visited.has(anchor)) return refused;
-  const actor = { ...observer, state };
-
-  // In breadth-first order the first arrival needs the fewest moves.
-  const queue: SpaceId[] = [anchor];
-  const reached = new Map<string, { from: SpaceId; exit: string }>();
-  for (const from of queue) {
-    if (from === backTo) {
-      const exits: string[] = [];
-      for (let step = reached.get(from); step; step = reached.get(step.from)) exits.push(step.exit);
-      exits.reverse();
-      return {
-        ok: true as const,
-        hint: { backTo, exits, text: exits.length ? exits.join(" → ") : "You are already there." },
-      };
-    }
-    // The visible map omits even remembered passages in darkness.
-    const room = visitorSpace(policy, from);
-    if (!room || room.denyEntry !== undefined) continue;
-    for (const { name, to } of room.exits) {
-      if (!visited.has(to) || to === anchor || reached.has(to)) continue;
-      const move = decideVisitorAction(policy, from, { kind: "move", exit: name }, actor);
-      if (!move.ok) continue;
-      reached.set(move.spaceId, { from, exit: name });
-      queue.push(move.spaceId);
-    }
+  function answer(steps: Step[]) {
+    const exits = steps.map((step) => step.exit);
+    const text = steps
+      .map(({ exit, reason }) => (reason ? `${exit} (${reason})` : exit))
+      .join(" → ");
+    return { ok: true as const, hint: { backTo, exits, text: text || "You are already there." } };
   }
-  return refused;
+  if (anchor === backTo) return answer([]);
+  const first = visitorSpace(policy, anchor)?.exits.find(({ to }) => visited.has(to));
+  if (!first) return refused;
+  const decide = await moveJudge(read, first.name);
+  if (!decide) return refused;
+  const judge = decide;
+  function search(start: SpaceId, allowBlocked: boolean) {
+    const reached = new Map<string, Step>();
+    let frontier = new Map<SpaceId, WorldState | undefined>([[start, state]]);
+    for (let distance = 1; frontier.size; distance++) {
+      const next = new Map<SpaceId, WorldState | undefined>();
+      for (const [from, projected] of frontier) {
+        const room = visitorSpace(policy, from);
+        if (!room || room.denyEntry !== undefined) continue;
+        for (const { name, to } of room.exits) {
+          const previous = reached.get(to);
+          if (!visited.has(to) || to === start || (previous && previous.distance < distance))
+            continue;
+          if (previous && previous.obstacles === 0) continue;
+          const step = judge(from, name, projected);
+          if (!step || step.spaceId !== to || (!allowBlocked && step.reason !== undefined))
+            continue;
+          const obstacles = (reached.get(from)?.obstacles ?? 0) + Number(step.reason !== undefined);
+          // Finish this distance before expanding it. A later path may need fewer changes.
+          if (previous && previous.obstacles <= obstacles) continue;
+          reached.set(to, { from, exit: name, reason: step.reason, obstacles, distance });
+          next.delete(step.spaceId);
+          next.set(step.spaceId, step.state);
+        }
+      }
+      if (reached.has(backTo)) {
+        const steps: Step[] = [];
+        for (let step = reached.get(backTo); step; step = reached.get(step.from)) steps.push(step);
+        return answer(steps.reverse());
+      }
+      frontier = next;
+    }
+    return undefined;
+  }
+  return search(anchor, false) ?? search(anchor, true) ?? refused;
+}
+
+async function moveJudge(
+  { client, authorization, visitor, context, scope, state, head, installed: map }: SightedRead,
+  exit: string,
+) {
+  if (!context.grants.some((grant) => grant === "runtime:world-command")) return;
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const { partitionId, streamId, routingEpoch } = await reader.route(authorization, scope);
+  const resources = await reader.installedResources(authorization, scope, [
+    "policies",
+    "archetypes",
+    "spaces",
+  ]);
+  if (resources.contentHash !== map.contentHash) return;
+  const installed = { ...map, spaceDefinitions: installedSpaces(resources) };
+  const pack = installedWorldBehaviorPack(
+    resources,
+    resources.resources
+      .filter((r) => r.kind === "policies")
+      .map((r) => decodeResource(r.content, r.path)),
+  );
+  const { tenantId, worldId, timelineId, spaceId } = scope;
+  const { principalId, roles, grants, privacyCeiling, callerKind, authentication } = context;
+  const { worldMembershipId, personaId } = visitor;
+  const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
+  const command: CommandEnvelope<string, unknown> = {
+    schemaVersion: 1,
+    type: "visitor.move",
+    commandId,
+    target: { version: 1, kind: "world", id: worldId, tenantId, worldId, timelineId },
+    expected: { partitionRevision: state.revision },
+    issuedAt: nowDate().toISOString(),
+    context: {
+      version: 1,
+      correlationId: context.correlationId,
+      requestId: context.requestId,
+    },
+    attribution: {
+      principalId,
+      worldMembershipId,
+      personaId,
+      effectiveActorId: personaId,
+      causalRootActionId: decodeOpaqueId(commandId, "ActionId"),
+    },
+    payload: { schemaVersion: 1, exit },
+  };
+  const epochs = { routingEpoch, authorityEpoch: routingEpoch };
+  const request = {
+    authorization,
+    command,
+    route: { partitionId, streamId, spaceId },
+    commandBytes: worldCommandBytes({ scope, command, epochs }, principalId),
+    authorityDecision: allowDecision({
+      ...scope,
+      commandId,
+      attribution: command.attribution,
+      inputs: {
+        principalId,
+        roles,
+        grants,
+        privacyCeiling,
+        worldMembershipId,
+        personaId,
+        callerKind,
+        authentication,
+      },
+    }),
+    events: [],
+    dispatches: [],
+    stableResult: null,
+    projectionDelta: null,
+  };
+  // Only a command can judge the other bearers' membership and the party's passage to
+  // another place. Abort before append, including when the journal declines admission.
+  const rollback = new Error("directions");
+  let judge: ReturnType<typeof visitorMoveJudge> | undefined;
+  try {
+    await withAtomicWorldCommands(client, authorization, async (scoped) => {
+      const journal = new PostgreSqlWorldCommandJournal(scoped, undefined, {}, undefined, epochs);
+      await journal.executeWorldCommand(
+        request,
+        (locked) => {
+          if (
+            locked.coveredHeadSequence === head &&
+            locked.packContentHash === installed.contentHash
+          )
+            judge = visitorMoveJudge(request, locked, installed, pack);
+          throw rollback;
+        },
+        undefined,
+        undefined,
+        undefined,
+        installed.policy,
+      );
+      throw rollback;
+    });
+  } catch (error) {
+    if (error !== rollback) throw error;
+  }
+  return judge;
 }

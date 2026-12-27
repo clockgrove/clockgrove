@@ -80,6 +80,12 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly evidence?: readonly (GamePerson &
+    (
+      | { is: "sensed"; thing: string }
+      | { is: "sensed" | "sound-stopped" | "sound-returned"; sound: string }
+      | { is: "acted"; act: string; thing?: string; space?: string }
+    ))[];
   readonly holdings?: PrivateHoldings;
   readonly moves?: readonly GameMove[];
   /** The moves are a settled round's orders: each is settled before the next, as if sent alone. */
@@ -176,6 +182,22 @@ export function gameActRefusal(
   return undefined;
 }
 
+function matchingActs(
+  condition: Extract<GameCondition, { is: "acted" }>,
+  world: GameWorld,
+  player: GamePerson,
+) {
+  return (
+    world.evidence?.filter(
+      (fact) =>
+        fact.is === "acted" &&
+        samePerson(player, fact) &&
+        fact.act === condition.act &&
+        (condition.thing === undefined || condition.thing === fact.thing),
+    ).length ?? 0
+  );
+}
+
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
   const { player, game, pieces } = playing;
   const present = (id: string) => {
@@ -231,6 +253,32 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       );
     case "player-holds-piece":
       return pieces?.(player, game)?.has(condition.piece) === true;
+    case "acted":
+      return matchingActs(condition, world, player) > 0;
+    case "earned":
+      return player.awarded.includes(condition.point);
+    case "sensed":
+    case "sound-stopped":
+    case "sound-returned":
+    case "dropped":
+      return (
+        world.evidence?.some((fact) => {
+          if (!samePerson(player, fact)) return false;
+          if (condition.is === "dropped")
+            return (
+              fact.is === "acted" &&
+              fact.act === "drop" &&
+              fact.thing === condition.thing &&
+              (condition.space === undefined || condition.space === fact.space)
+            );
+          return (
+            fact.is === condition.is &&
+            ("sound" in condition
+              ? "sound" in fact && condition.sound === fact.sound
+              : "thing" in fact && condition.thing === fact.thing)
+          );
+        }) === true
+      );
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed": {
@@ -669,15 +717,16 @@ export function settleGames(
           holdsFor(condition, world, { game: open, player, pieces }),
       );
     };
-    for (const { id, worth, when, says } of game.score?.points ?? [])
+    for (const { id, worth, when, says, repeat } of game.score?.points ?? [])
       for (const player of holding(when))
-        if (!player.awarded.includes(id))
+        if (repeat || !player.awarded.includes(id))
           record({
             action: "game-points",
             ...personOf(player),
             gameId,
             points: id,
-            worth,
+            worth:
+              repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
             credit: credit(player, says ?? id),
           });
     for (const ending of game.endings) {

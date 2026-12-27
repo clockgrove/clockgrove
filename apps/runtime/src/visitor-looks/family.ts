@@ -57,6 +57,7 @@ export interface MapSight {
 
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
+  readonly spaceDefinitions?: InstalledVisitorPolicy["spaceDefinitions"];
   readonly facts?: InstalledVisitorPolicy["facts"];
   readonly act: import("@clockgrove/domain").StandingAct | undefined;
   readonly policy: VisitorMap;
@@ -82,6 +83,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
+  readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;
   /** The looker is a guest of the world's shared space. */
   readonly guest: boolean;
@@ -96,6 +98,8 @@ export interface Look extends Read {
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
   readonly roles: readonly string[];
+  readonly scope: import("../types.js").RuntimeScope;
+  readonly context: import("@clockgrove/contracts/trusted").TrustedExecutionContext;
   readonly installed: InstalledVisitorPolicy;
 }
 

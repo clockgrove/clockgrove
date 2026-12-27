@@ -15,8 +15,9 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?}` and is earned once per
-  player; `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?, repeat?}` and is earned once per
+  player. On a direct `acted` point, set `repeat: true` to score each matching act instead.
+  The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
   Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
   Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.
@@ -55,6 +56,11 @@ A condition, at most 128 in a game, is one of:
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |
 | `player-holds-piece` | `piece` | the player holds that [piece](holdings.md) unseen |
+| `sensed` | `thing` or `sound` | this player discovered the thing by touch or listening, or heard the standing sound on listen |
+| `sound-stopped`, `sound-returned` | `sound` | the change reached this listener, whoever caused it |
+| `dropped` | `thing`, optional `space` | the player dropped it here, or anywhere if omitted |
+| `acted` | `act`, optional `thing` | the player performed this verb, even without a state change. Use the target for strike or pry, the carried object for drop or pickup |
+| `earned` | `point` | the player earned this earlier point in this game. Combine with `all` or `any` for a subset. Points dependent on skill claims cannot gate a win |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
 | `chosen` | `phase`, `option?`, `who?` | that [sealed round](../../../domain/docs/sealed-rounds.md) last chose this option; with `who: "another"`, that another player won it |

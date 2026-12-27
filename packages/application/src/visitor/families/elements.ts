@@ -2,9 +2,10 @@ import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
 import {
   applyVisitorElementFact,
   decideVisitorElement,
-  perceiveElements,
+  perceiveVisitorElements,
   type VisitorElementAction,
 } from "@clockgrove/kernel";
+import { settling } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -79,16 +80,21 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       act,
       element,
     );
-    return recordFact(act, decision, { perceive: element.kind === "hold" });
+    return recordFact(act, decision, {
+      perceive: element.kind === "hold",
+      ...(decision.ok &&
+        act.policy.standingSounds?.length && {
+          settlement: { ...settling(act), action: { kind: "use", after: decision.state } },
+        }),
+    });
   },
   recover(event) {
     const contact = heldToHeat(event.payload);
     if (!contact) return;
     const { type, eventId, commandId } = event;
-    return atRecordedTime(event, (state, policy) => {
-      const observed = perceiveElements(state, { type, eventId, commandId, contact }, policy);
-      return [...observed.perceptions, ...observed.episodes];
-    });
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorElements(state, { type, eventId, commandId, contact }, policy, options),
+    );
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>

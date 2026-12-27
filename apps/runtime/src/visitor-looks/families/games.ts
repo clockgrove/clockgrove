@@ -3,6 +3,7 @@ import {
   type GameHintLevel,
   gamePhase,
   type OpenGame,
+  samePerson,
 } from "@clockgrove/domain";
 import {
   decideGame,
@@ -14,7 +15,7 @@ import {
   lookAsVisitor,
 } from "@clockgrove/kernel";
 import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
-import { withGameWritings } from "../../game-carryover.js";
+import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import { screenedHint } from "../../living-hints.js";
 import type { WordsModel } from "../../visitor-referee.js";
@@ -29,7 +30,8 @@ declare module "../family.js" {
   interface LookFields {
     /** The visible room description including any writing received at birth. */
     readonly description: string;
-    /** The game whose ending stopped this world: no act is open here any more. */
+    /** Only an ending player may still write for later worlds. */
+    readonly writingActs: Awaited<ReturnType<typeof writingOffers>>;
     readonly over: string;
   }
   interface LookReads {
@@ -41,7 +43,7 @@ declare module "../family.js" {
       gameId?: string,
       backTo?: string,
       model?: () => WordsModel | undefined,
-    ): Promise<Awaited<ReturnType<typeof screenedHint>> | ReturnType<typeof wayBack>>;
+    ): Promise<Awaited<ReturnType<typeof screenedHint>> | Awaited<ReturnType<typeof wayBack>>>;
   }
 }
 
@@ -91,6 +93,12 @@ export const gamesLookFamily: LookFamily<"games"> = {
           ...(["game-pass", "game-give-up", "game-agree"] as const).flatMap((kind) =>
             may({ kind, gameId }) ? [{ kind, gameId }] : [],
           ),
+          ...(game?.question &&
+          open.since !== undefined &&
+          !open.accountHeld &&
+          open.players.some((one) => one.status === "playing" && samePerson(one, player))
+            ? [{ kind: "game-account", gameId }]
+            : []),
           ...roundActs(game, open)
             .filter(may)
             .map(({ kind, round }) => ({ kind, gameId, round })),
@@ -103,6 +111,19 @@ export const gamesLookFamily: LookFamily<"games"> = {
     ];
   },
   looks: [
+    {
+      order: 89,
+      async show({ playingGuest, state, client, authorization, visitor, sight }) {
+        if (
+          !playingGuest ||
+          !state.games?.ended.length ||
+          !sight.policy.games?.some((game) => game.endings.some((e) => e.carryover))
+        )
+          return {};
+        const writingActs = await writingOffers(client, authorization, visitor);
+        return writingActs.length ? { writingActs } : {};
+      },
+    },
     {
       order: 90,
       async show({ client, authorization, visitor, sight, state }) {
