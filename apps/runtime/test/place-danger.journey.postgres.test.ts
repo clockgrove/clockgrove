@@ -1,0 +1,101 @@
+// test-tier: 1
+// test-seconds: 20
+// test-claim: World time warns a visitor privately and only their confirmation causes a visible, reversible setback.
+// test-reason: Play time, guest history, consent and undo share the served PostgreSQL journal.
+import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
+import { undoing } from "./private-world-undo-fixture.js";
+import { truthOf } from "./world-fixture.js";
+
+it("warns of danger through play and undoes the confirmed fall alone and with friends", {
+  timeout: 60000,
+}, async ({ onTestFinished }) => {
+  const hall = "beacon.hall",
+    gallery = "beacon.gallery",
+    hammer = "beacon.hammer";
+  const warnings = [
+    { afterMs: 60000, text: "Your eyes sting." },
+    { afterMs: 120000, text: "Get out of the smoke!" },
+  ];
+  const { world, fixture, call } = await (await guestWorlds(onTestFinished))(
+    "danger",
+    true,
+    undefined,
+    {
+      time: "play",
+      policy: ({ entities }) => ({
+        carrying: true,
+        game: { harm: true },
+        entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+        playerNeeds: {
+          dangers: [{ spaceId: hall, warnings, fatalAfterMs: 180000 }],
+          setback: { wakeSpaceId: gallery, healthCost: 1700, drop: [hammer], extinguish: true },
+        },
+      }),
+    },
+  );
+  const sql = truthOf(fixture as never);
+  const { start, command, undo, look } = undoing(world, call, sql);
+  const mine = await start();
+  const { scope, token } = mine;
+  const rows = async () => {
+    const row = async (where: string) =>
+      decodeCanonicalNode(
+        JSON.parse(
+          await sql(
+            `SELECT value FROM clockgrove.partition_state_rows WHERE timeline_id='${scope.timelineId}' AND ${where}`,
+          ),
+        ),
+      );
+    return {
+      body: await row(`collection='visitor' AND row_key::jsonb->>2='${mine.personaId}'`),
+      hammer: await row(`collection='thing' AND row_key='${hammer}'`),
+    };
+  };
+  const action = { kind: "fatal", agree: ["harm", "fatal"] };
+  const ask = () => command(scope, mine, "visitor.care", { action }, "confirmation-required");
+  const confirm = (confirmCommandId: string) =>
+    command(scope, mine, "visitor.care", { action, confirmCommandId });
+  await command(scope, mine, "visitor.care", { action }, "not-fatal");
+  await command(scope, mine, "visitor.mobility", { action: { kind: "pickup", objectId: hammer } });
+  await command(scope, mine, "visitor.sense", { action: { kind: "light", target: hammer } });
+  let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
+  const items = [...reply.items];
+  while (reply.outcome.status === "pending") {
+    reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
+    items.push(...reply.items);
+  }
+  expect(items.filter((item) => item.category === "danger")).toMatchObject(
+    warnings.map(({ text }) => ({ text, private: true })),
+  );
+  const before = await rows();
+  expect(before).toMatchObject({
+    body: { spaceId: hall, needs: { health: 0, exposureMs: 180000 } },
+    hammer: { burning: true, heldBy: { personaId: mine.personaId } },
+  });
+  const stale = await ask();
+  expect(await rows()).toEqual(before);
+  await confirm(stale);
+  const recovered = await rows();
+  expect(recovered).toMatchObject({
+    body: { spaceId: gallery, needs: { health: 8300 } },
+    hammer: { spaceId: hall },
+  });
+  expect(recovered.hammer).not.toHaveProperty("heldBy");
+  expect(recovered.hammer).not.toHaveProperty("burning");
+  expect(recovered.body).not.toHaveProperty("needs.exposureMs");
+  expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
+  expect(await rows()).toEqual(before);
+  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  await command(scope, mine, "visitor.care", { action, confirmCommandId: stale }, "invalid-input");
+  await confirm(await ask());
+  const seen = await look(friend);
+  expect(seen.items).toContainEqual(
+    expect.objectContaining({ category: "fall", personId: mine.personaId, placeId: hall }),
+  );
+  expect(JSON.stringify(seen.items)).not.toMatch(/sting|smoke|8300|beacon\.gallery/);
+  expect((await look(mine)).place.id).toBe(gallery);
+  expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
+  expect(await rows()).toEqual(before);
+});

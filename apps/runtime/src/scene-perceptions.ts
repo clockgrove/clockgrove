@@ -28,6 +28,7 @@ import {
   VISITOR_TRANSITION,
   VISITOR_USE,
   type VisitorUsePayload,
+  visitorOf,
   withBrought,
 } from "@clockgrove/application";
 import type {
@@ -81,6 +82,7 @@ import {
   perceptionPolicyOf,
   placeAfter,
   placeBefore,
+  playerDangerWarnings,
   RESOLVER_VERSION,
   recallFactOf,
   resolveAnchoredPerception,
@@ -414,6 +416,7 @@ export const HOLDING_ALONE = "holding-alone";
 const ROUND_TURN = "turn";
 const ROUND = "round";
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
+export const DANGER = "danger";
 export const ROUND_ALONE = "round-alone";
 
 /** The scene protocol's limit on a caption, in UTF-16 units. */
@@ -1153,6 +1156,7 @@ export async function readScenePerceptions(
     last,
     {
       ...request,
+      bodyChanges: !!(visitors?.playerNeeds?.dangers || visitors?.playerNeeds?.setback),
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
@@ -1170,6 +1174,33 @@ export async function readScenePerceptions(
       event.attribution.personaId === personaId &&
       event.attribution.worldMembershipId === worldMembershipId;
     const spaceId = anchorIn(at);
+    if (ownVisit && comesIn(decodeVisitorTransition(event)))
+      request.guestEvidence?.joined(event.partitionSequence);
+    const needs = visitors?.playerNeeds;
+    if (needs?.dangers && entry.before.visitors !== at.visitors) {
+      const body = visitorsOf(at).body(identity);
+      if (body?.spaceId) {
+        const texts = playerDangerWarnings(
+          visitorsOf(entry.before).body(identity),
+          body,
+          needs.dangers,
+        );
+        for (const text of texts) {
+          await emit(event.partitionSequence, { eventId: event.eventId }, DANGER, {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-danger@1",
+            reasonCode: "direct-target",
+            modality: "system",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: clipped(text),
+          });
+        }
+      }
+    }
     // Seat notices belong to the player even while their body is stepped out.
     const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
     if (opening) {
@@ -1215,6 +1246,42 @@ export async function readScenePerceptions(
     if (!dark) request.notebook?.stoodIn(spaceId);
     if (request.notebook?.handled && visitors && !dark)
       noteHandling(event, identity, visitors, visitor, request.notebook.handled);
+    if (event.type === "visitor.care") {
+      // A recovery may move the player and extinguish the only light. Resolve sight at the fall.
+      const { before } = entry;
+      const actor = visitorOf(event.attribution);
+      const fallen = visitorsOf(before).body(actor);
+      if (
+        !fallen?.spaceId ||
+        visitorKey(actor) === visitorKey(identity) ||
+        fallen.spaceId !== spaceId ||
+        !(event.payload as { warning?: string }).warning ||
+        !(await sees())
+      )
+        continue;
+      const prior = observerIn(before, heard !== undefined);
+      if (prior && visitorDark(prior.policy, spaceId, before, prior.senses)) continue;
+      if (policy && !perceivesVisitor(before, policy, anchor, event.eventId, "sight")) continue;
+      await emit(
+        event.partitionSequence,
+        event,
+        "fall",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-fall@1",
+          reasonCode: "space-contents",
+          modality: "sight",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: clipped(publicVisitor(before, actor.personaId).name + " falls dead."),
+        },
+        { personId: actor.personaId, placeId: spaceId },
+      );
+      continue;
+    }
     if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
       const actor = event.attribution.personaId;
       if (!visitors || !actor || actor === personaId || !(await sees())) continue;
@@ -1643,8 +1710,6 @@ export async function readScenePerceptions(
     }
     if (event.type === VISITOR_TRANSITION) {
       if (ownVisit) {
-        if (comesIn(decodeVisitorTransition(event)))
-          request.guestEvidence?.joined(event.partitionSequence);
         if (request.notebook) {
           // As their own look tells it, which knows what a body in this world senses.
           const policy = visitors && { ...visitors, bodySenses: await bodySensesOf() };

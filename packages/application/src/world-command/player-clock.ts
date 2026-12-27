@@ -15,6 +15,7 @@ export function settlePlayerClock(
   batch: readonly WorldSemanticEvent[],
   policy: WorldBehaviorPolicy,
   request: JournalExecuteRequest,
+  dangers: Parameters<typeof settlePlayerNeeds>[4],
 ) {
   if (!before.visitors?.some((body) => body.spaceId && body.needs && !body.needs.diedBy)) return;
   let state = before;
@@ -22,7 +23,7 @@ export function settlePlayerClock(
     const previous = state;
     state = reduceWorldEvent(previous, event);
     if (state.simulationTime === previous.simulationTime) return event;
-    state = settlePlayerNeeds(previous, state, policy, controlEventId(request, index));
+    state = settlePlayerNeeds(previous, state, policy, controlEventId(request, index), dangers);
     return { ...event, playerVitals: elapsedVitals(state.visitors!) };
   });
   return { visitors: state.visitors!, events };

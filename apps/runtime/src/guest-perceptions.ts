@@ -17,7 +17,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
+import { DANGER, HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
 import {
@@ -39,7 +39,11 @@ interface GuestSpeech {
 
 /** The mark on a part of an answer that nobody else here could perceive. */
 const forOnePlayer = (kind: string) =>
-  kind === "whisper" || kind === "turn" || kind === HOLDING_ALONE || kind === ROUND_ALONE
+  kind === DANGER ||
+  kind === "whisper" ||
+  kind === "turn" ||
+  kind === HOLDING_ALONE ||
+  kind === ROUND_ALONE
     ? { private: true as const }
     : {};
 
