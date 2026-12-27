@@ -921,3 +921,10 @@ it("rebuilds a trade as agreed up to a cursor that stands between its two transf
   };
   expect([await believed(events.slice(0, 1)), await believed(events)]).toEqual([1, 0]);
 });
+
+it("replays a claim as a silent act for residents who saw it", async () => {
+  const start = createWorldState({...birth,entities:[at("cup",hall,5,thing("oak",50)) as never,...birth.entities]});
+  const {known} = await lived(false, [["visitor.commons",{action:{kind:"own-claim",objectId:"cup"}},[]]], start, {entities:[...visitors(false).entities,named("cup")]});
+  expect(told(known.keeper!)).toEqual([["claimed cup"]]);
+  expect(known.porter).toEqual([]);
+});

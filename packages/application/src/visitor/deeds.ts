@@ -43,7 +43,7 @@ export interface RecordedDeed extends Omit<DoneDeed, "doerId"> {
   readonly partOf?: string;
 }
 
-/** An act that moved a thing and did no deed with it, kept as a deed is but believed of nobody. */
+/** An act on a thing that did no deed, kept as a deed is but believed of nobody. */
 export interface RecordedAct {
   readonly act: Exclude<PerceivedAct, DoneDeed["kind"]>;
   readonly thingId: string;
@@ -95,6 +95,10 @@ function actsOf(
     ...(did && { did }),
     ...(besidePartOf !== undefined && { besidePartOf }),
   };
+}
+
+export function actsOfClaim(act: SettledAct, thingId: string) {
+  return actsOf(act, [], thingId, "claimed");
 }
 
 const doerOf = ({ personaId }: SettledAct, asked: Asked): string => asked ?? personaId;
@@ -369,7 +373,7 @@ export function perceiveDeeds(
     );
 }
 
-/** What a recorded move or change of amounts did, seen by those with the light to see them. */
+/** What a recorded claim, move or change of amounts did, seen by those with the light to see them. */
 export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const acts = event.payload as RecordedActs;
   const { action, fact, prior } = event.payload as {
@@ -388,14 +392,14 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
     );
   }
   if (!acts.deeds && !acts.did) return undefined;
-  const change = fact?.changes[0];
+  const change = fact?.changes?.[0];
   // What went in with another, or was used up, may be gone: it was done at what it went into.
   const targetId =
     change?.type === "amount.joined"
       ? change.payload.toObjectId
       : change?.type === "amount.made"
         ? change.payload.made.objectId
-        : action?.objectId;
+        : action?.objectId ?? acts.did?.thingId;
   return (state, policy, options) => {
     // The owner can see the return even when the thing breaks on impact.
     if (prior) state = beforeDamage(state, { prior });

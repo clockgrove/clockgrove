@@ -6,6 +6,7 @@ import {
   type VisitorOwningAction,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../act.js";
+import { actsOfClaim } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -38,6 +39,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
   id: "owning",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
+  perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
     const owning = decodeAction<VisitorOwningAction>(
@@ -90,6 +92,13 @@ export const owningFamily: VisitorFamily<"owning"> = {
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
     if (!found.ok) return refused(found);
     const named = { ...owning, objectId: found.first };
+    if (named.kind === "own-claim") {
+      const decision = decide(act, named);
+      if (!decision.ok) return recordFact(act, decision);
+      return recordFact(act, decision, {
+        acts: actsOfClaim({ ...act, after: decision.state }, named.objectId),
+      });
+    }
     if (!("to" in named)) return recordFact(act, decide(act, named));
     const to = resolveVisitorParty(act.policy, act.current, act, named.to);
     return recordFact(act, decide(act, { ...named, to: to ?? named.to }));

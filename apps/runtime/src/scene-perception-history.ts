@@ -1,3 +1,4 @@
+import { claimedThing } from "./scene-friends.js";
 import {
   actorDecodeOptions,
   CLOCK_POLICY_CHANGED,
@@ -251,5 +252,6 @@ const isShown = ({ type, payload }: StoredEvent) =>
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
       heldToHeat(payload) !== undefined ||
+      claimedThing(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

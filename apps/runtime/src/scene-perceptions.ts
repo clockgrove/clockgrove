@@ -126,7 +126,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { describeHandling } from "./scene-friends.js";
+import { claimedThing, describeHandling } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -1214,7 +1214,8 @@ export async function readScenePerceptions(
     if (!dark) request.notebook?.stoodIn(spaceId);
     if (request.notebook?.handled && visitors && !dark)
       noteHandling(event, identity, visitors, visitor, request.notebook.handled);
-    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
+    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE ||
+        (event.type === VISITOR_COMMONS && claimedThing(event.payload) !== undefined)) {
       const actor = event.attribution.personaId;
       if (!visitors || !actor || actor === personaId || !(await sees())) continue;
       const prior = observerIn(entry.before, heard !== undefined);
