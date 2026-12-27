@@ -2744,11 +2744,12 @@ export class PostgreSqlCommandOwner {
     target: ClockAdvanceTarget,
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
+    stepLimit: 1 | typeof LOCAL_ADVANCE_MAX_COMMANDS = LOCAL_ADVANCE_MAX_COMMANDS,
   ) {
     const owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner?.policy.time === "play")
       throw new AuthorizationRefusedError("time here moves only with what the player does");
-    return this.advanceTo(scope, target, ownerGeneration, onStep);
+    return this.advanceTo(scope, target, ownerGeneration, onStep, undefined, stepLimit);
   }
 
   /** `advanceBy` for the world's own work, which someone coming from another place brings to any clock. */
@@ -2759,13 +2760,14 @@ export class PostgreSqlCommandOwner {
     onStep?: (commands: readonly WorldCommandResult[]) => void,
     /** The undo line every step must still find the world on. */
     undoLine?: bigint,
+    stepLimit: 1 | typeof LOCAL_ADVANCE_MAX_COMMANDS = LOCAL_ADVANCE_MAX_COMMANDS,
   ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
-    for (let steps = 0; steps < LOCAL_ADVANCE_MAX_COMMANDS; steps++) {
+    for (let steps = 0; steps < stepLimit; steps++) {
       const current: ClockOwnerState = owner;
       if (current.previewStopped) throw new BranchRefusedError("branch_stopped");
       const due =

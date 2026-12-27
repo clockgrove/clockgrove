@@ -22,16 +22,14 @@ const day = 86_400_000n;
 it.each([128, 1280, 12800])(
   "advances %i residents by place",
   async (size) => {
-    // Split even the smallest town. Keep at most 200 residents together so a
-    // single cold place fits the inline deadline, rounding up to an even split.
-    const places = size === 128 ? 2 : size === 1280 ? 8 : 64;
+    const places = size / 64;
     const world = await placesWorld({ places, quietTown: true });
     const original = world.birth.state;
     const start = original.simulationTime;
-    // Sample between decision rounds, as in the kernel's quiet month.
-    const dueAt = start + 3n * day;
+    const dueAt = start + day / 4n;
     const entities = Array.from({ length: size }, (_, i) => ({
       ...original.entities[i % places]!,
+      selectedAction: {kind:"seek-food" as const},
       objectId: decodeOpaqueId(`places.resident-${String(i).padStart(5, "0")}`, "ObjectId"),
     }));
     const entries = entities.map(({ objectId }) => ({
@@ -79,15 +77,21 @@ it.each([128, 1280, 12800])(
           for (const offset of mode === "live" ? [day / 2n, day] : [2n * day]) {
             for (const scope of scopes) {
               const throughMs = start + offset;
-              const before = performance.now();
-              const result = await owner.advanceBy(scope, { throughMs });
-              chunks.push(performance.now() - before);
-              expect(result.complete).toBe(true);
-              expect(result.simulationTime).toBe(throughMs);
+              for (let step=0; ; step++) {
+                expect(step).toBeLessThan(16);
+                const before = performance.now();
+                const result = await owner.advanceBy(scope, { throughMs }, undefined, undefined, 1);
+                chunks.push(performance.now() - before);
+                if (!result.complete) continue;
+                expect(result.simulationTime).toBe(throughMs);
+                break;
+              }
             }
           }
           const elapsed = performance.now() - first;
           const end = start + (mode === "live" ? day : 2n * day);
+          expect(await sql(`SELECT count(DISTINCT schedule_id) FROM clockgrove.partition_schedules
+            WHERE kind='world.decision' AND status='pending' AND due_at=${end + day / 4n}`)).toBe(String(size));
           const byPlace: Record<string, string[]> = JSON.parse(
             await sql(
               `SELECT json_object_agg(space_id, types) FROM (
