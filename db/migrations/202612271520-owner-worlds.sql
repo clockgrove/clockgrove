@@ -19,7 +19,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
           FROM clockgrove.world_memberships m
           LEFT JOIN clockgrove.member_feed_cursors c USING (tenant_id,world_id,timeline_id,principal_id)
          WHERE m.tenant_id=t AND m.world_id=k.world_id AND m.timeline_id=l.timeline_id
-           AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
+           AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
       ), (
         SELECT max(d.decided_at) FROM clockgrove.authority_decisions d
          WHERE d.tenant_id=t AND d.world_id=k.world_id AND d.timeline_id=l.timeline_id

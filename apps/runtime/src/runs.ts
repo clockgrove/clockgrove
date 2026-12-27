@@ -36,7 +36,7 @@ import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { searchDecisionCalls } from "./decision-evidence.js";
 import { INSPECT_GRANT } from "./inspector.js";
 import { type ModelCallPage, type ModelCallSearch, searchModelCalls } from "./model-calls.js";
-import { type ModelCostQuery, queryModelCosts } from "./model-costs.js";
+import { inspectionSpaces, type ModelCostQuery, queryModelCosts } from "./model-costs.js";
 import type { ModelRerun, RerunBudget } from "./model-rerun.js";
 import { type OwnerWorldQuery, queryOwnerWorlds } from "./owner-worlds.js";
 import { rebuildTalk } from "./rebuild-talk.js";
@@ -199,11 +199,16 @@ export class PostgreSqlRunInspector {
     });
   }
 
-  ownerWorlds(input: OwnerWorldQuery, context: TrustedExecutionContext) {
-    return this.read(input, context, (authorization) => {
+  ownerWorlds(
+    input: OwnerWorldQuery,
+    context: TrustedExecutionContext,
+    reader: WorldAuthorizationPort,
+  ) {
+    return this.read(input, context, async (authorization) => {
       const roles = context.roles.map(String);
       if (!roles.includes("owner") || roles.includes("actor"))
         throw new AuthorizationRefusedError("town owner required");
+      await inspectionSpaces(this.client, reader, authorization, input.scope);
       return queryOwnerWorlds(this.client, authorization, input);
     });
   }

@@ -32,11 +32,11 @@ export type ModelCostQuery = ReturnType<typeof decodeModelCostQuery>;
 
 export class ModelCostAccessRefused extends AuthorizationRefusedError {}
 
-export async function queryModelCosts(
+export async function inspectionSpaces(
   client: PostgreSqlClient,
   reader: WorldAuthorizationPort,
   authorization: RuntimeAuthorizationContext,
-  { scope, fromMs, toMs, groupBy }: ModelCostQuery,
+  scope: ModelCostQuery["scope"],
 ) {
   const { tenantId, worldId, timelineId } = scope;
   const spaces = await withClientTransaction(
@@ -65,6 +65,17 @@ export async function queryModelCosts(
       throw new ModelCostAccessRefused("world inspection refused");
     allowed.add(spaceId);
   }
+  return allowed;
+}
+
+export async function queryModelCosts(
+  client: PostgreSqlClient,
+  reader: WorldAuthorizationPort,
+  authorization: RuntimeAuthorizationContext,
+  { scope, fromMs, toMs, groupBy }: ModelCostQuery,
+) {
+  const { tenantId, worldId, timelineId } = scope;
+  const allowed = await inspectionSpaces(client, reader, authorization, scope);
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
       `${modelCallsSql("detail")}

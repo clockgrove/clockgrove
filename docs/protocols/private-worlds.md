@@ -65,7 +65,7 @@ A stale confirmation or an unauthorized request gets 409 `change-refused`.
 ## Inspecting worlds started here
 
 Post the town scope and `version: 1` to `/v1/runtime/private-worlds/inspect`. This separate
-owner read requires `runtime:world-inspect` and `operator_evidence`. The run inspector
+owner read requires `runtime:world-inspect` and `operator_evidence` in every town space. The run inspector
 rate limit applies and the audit records `agent-runs` with entry `private-worlds`.
 
 `worlds` lists ready private worlds still available, newest play first, then descending
