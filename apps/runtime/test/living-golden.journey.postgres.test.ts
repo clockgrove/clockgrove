@@ -86,7 +86,8 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
       })),
     }),
   });
-  for (const game of ["travel", "market"]) {
+  // The two private worlds share only the local server. Keep each transcript in call order.
+  async function win(game: "market" | "travel") {
     const calls: { name: string; input: object; answer: unknown }[] = [];
     const tokens = new Map<number, string>();
     async function run(player: number, name: string, args: object = {}) {
@@ -166,4 +167,6 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
     expect(result.failure).toBeUndefined();
     expect(result.ending.players).toContainEqual(expect.objectContaining(won));
   }
+  const results = await Promise.allSettled([win("market"), win("travel")]);
+  for (const result of results) if (result.status === "rejected") throw result.reason;
 });
