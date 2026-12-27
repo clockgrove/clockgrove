@@ -11,6 +11,9 @@ import {
   playerDangerWarnings,
   type Serving,
   type VisitorMap,
+  visitorHandle,
+  visitorInventory,
+  visitorItemById,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -19,7 +22,7 @@ import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
 import { frameOf } from "../mobility.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
 const CARE = "visitor.care";
@@ -117,61 +120,80 @@ function consequence(policy: VisitorMap, setback?: Setback) {
     .join(" ");
 }
 
+/** The same visible choices for the referee and a living guest look. */
+export function careOffers({
+  act,
+  state,
+  policy,
+  things,
+  people,
+  personaId,
+}: Pick<VisitorScene, "policy" | "state" | "people" | "personaId"> & {
+  act: Pick<
+    VisitorScene["act"],
+    "principalId" | "worldMembershipId" | "personaId" | "spaceId" | "senses"
+  >;
+  things: readonly Pick<
+    VisitorScene["things"][number],
+    "id" | "objectId" | "name" | "held" | "entity"
+  >[];
+}): VisitorOffer[] {
+  if (!policy.playerNeeds) return [];
+  const body = visitorsOf(state).body(act);
+  const needs = body?.needs;
+  if (!needs || needs.diedBy || !body.spaceId || body.steppedOut) return [];
+  const offers: VisitorOffer[] = [];
+  for (const { id, objectId, name, held, entity } of things) {
+    if (!held) continue;
+    if (policy.playerNeeds.clothing?.includes(objectId)) {
+      const kind = needs.worn.includes(objectId) ? "remove" : "wear";
+      const action = { kind, objectId } as const;
+      if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
+        offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
+    }
+    if (!entity.resource?.quantity || entity.useCondition?.consumed) continue;
+    const kind =
+      entity.resource.kind === "food" && needs.hunger
+        ? "eat"
+        : entity.resource.kind === "water" && needs.thirst
+          ? "drink"
+          : undefined;
+    if (kind && !consentDenial(policy, state, act, [objectId]))
+      offers.push(
+        offer({ kind, objectId: id }, kind + " from " + name, CARE, {
+          action: { kind, objectId },
+        }),
+      );
+  }
+  if (
+    (needs.illness || (needs.injury && !needs.injury.lasting)) &&
+    localPlayer(state, act, personaId)
+  )
+    offers.push(
+      offer({ kind: "treat", personaId }, "treat myself", CARE, {
+        action: { kind: "treat", personaId },
+      }),
+    );
+  for (const { id, name } of people) {
+    if (id === personaId) continue;
+    const target = localPlayer(state, act, id);
+    const signs = target && observePlayer(state, policy, act, target);
+    if (!signs) continue;
+    const add = (kind: "observe" | "treat", verb: string) => {
+      const action = { kind, personaId: id };
+      offers.push(offer(action, verb + " " + name, CARE, { action }));
+    };
+    add("observe", "look at");
+    if (!signs.dead && (signs.ill || signs.injured)) add("treat", "treat");
+  }
+  return offers;
+}
+
 export const careFamily: VisitorFamily<"care"> = {
   id: "care",
   commands: [CARE],
   events: [CARE],
-  offers({ act, state, policy, things, people, personaId }) {
-    if (!policy.playerNeeds) return [];
-    const body = visitorsOf(state).body(act);
-    const needs = body?.needs;
-    if (!needs || needs.diedBy || !body.spaceId || body.steppedOut) return [];
-    const offers: VisitorOffer[] = [];
-    for (const { id, objectId, name, held, entity } of things) {
-      if (!held) continue;
-      if (policy.playerNeeds.clothing?.includes(objectId)) {
-        const kind = needs.worn.includes(objectId) ? "remove" : "wear";
-        const action = { kind, objectId } as const;
-        if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
-          offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
-      }
-      if (!entity.resource?.quantity || entity.useCondition?.consumed) continue;
-      const kind =
-        entity.resource.kind === "food" && needs.hunger
-          ? "eat"
-          : entity.resource.kind === "water" && needs.thirst
-            ? "drink"
-            : undefined;
-      if (kind && !consentDenial(policy, state, act, [objectId]))
-        offers.push(
-          offer({ kind, objectId: id }, kind + " from " + name, CARE, {
-            action: { kind, objectId },
-          }),
-        );
-    }
-    if (
-      (needs.illness || (needs.injury && !needs.injury.lasting)) &&
-      localPlayer(state, act, personaId)
-    )
-      offers.push(
-        offer({ kind: "treat", personaId }, "treat myself", CARE, {
-          action: { kind: "treat", personaId },
-        }),
-      );
-    for (const { id, name } of people) {
-      if (id === personaId) continue;
-      const target = localPlayer(state, act, id);
-      const signs = target && observePlayer(state, policy, act, target);
-      if (!signs) continue;
-      const add = (kind: "observe" | "treat", verb: string) => {
-        const action = { kind, personaId: id };
-        offers.push(offer(action, verb + " " + name, CARE, { action }));
-      };
-      add("observe", "look at");
-      if (!signs.dead && (signs.ill || signs.injured)) add("treat", "treat");
-    }
-    return offers;
-  },
+  offers: careOffers,
   decode({ payload }) {
     const care = read(payload.action);
     if (
@@ -187,8 +209,18 @@ export const careFamily: VisitorFamily<"care"> = {
       return;
     return joined({ care, ...confirmation });
   },
-  run(act, { care, confirmCommandId }) {
+  run(act, { care: requested, confirmCommandId }) {
     const { state, policy, eventId } = act;
+    let care = requested;
+    if ("objectId" in requested) {
+      const held = visitorInventory(act.current.possessions, act.personaId);
+      const matches = held.filter((id) => {
+        const item = visitorItemById(policy, id);
+        return item && visitorHandle(policy, item) === requested.objectId;
+      });
+      if (!held.includes(requested.objectId) && matches.length === 1)
+        care = { ...requested, objectId: matches[0]! };
+    }
     const { utility, wellbeing } = act.behavior.policy;
     const meal = care.kind === "eat" || care.kind === "drink";
     const serving =
@@ -246,7 +278,11 @@ export const careFamily: VisitorFamily<"care"> = {
       const target = localPlayer(state, act, care.personaId);
       const signs = target && observePlayer(state, policy, act, target);
       if (!signs) return unavailable("unreachable");
-      return act.append(CARE, { action: care }, { receipt: { signs } });
+      const worn = signs.worn.flatMap((id) => {
+        const item = visitorItemById(policy, id);
+        return item ? [visitorHandle(policy, item)] : [];
+      });
+      return act.append(CARE, { action: care }, { receipt: { signs: { ...signs, worn } } });
     }
     if (care.kind === "condition") {
       return act.append(

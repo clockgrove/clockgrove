@@ -122,6 +122,7 @@ export async function startWorld(
     recipes?: readonly object[];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
+    modelsOff?: true;
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
     outbound?: LocalWorldOptions["outbound"];
@@ -211,17 +212,18 @@ export async function startWorld(
       ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
       ...(extra.outbound && { outbound: extra.outbound }),
       sessionMs: 5 * 60_000,
-      ...(sharedGuests && {
-        refereeScript: {
-          [scratch]: { kind: "mark", grade: 1, ...pair },
-          "Mark the moon.": { kind: "mark", grade: 1, ...pair, targetId: "beacon.moon" },
-          [gold]: { kind: "none" },
-          "Try again.": { refused: "referee-budget" },
-          [privateOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
-          [sharedOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
-          ...extra.refereeScript,
-        },
-      }),
+      ...(sharedGuests &&
+        !extra.modelsOff && {
+          refereeScript: {
+            [scratch]: { kind: "mark", grade: 1, ...pair },
+            "Mark the moon.": { kind: "mark", grade: 1, ...pair, targetId: "beacon.moon" },
+            [gold]: { kind: "none" },
+            "Try again.": { refused: "referee-budget" },
+            [privateOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
+            [sharedOnce]: [{ kind: "mark", grade: 1, ...pair }, { kind: "none" }, budget],
+            ...extra.refereeScript,
+          },
+        }),
     },
     ready.resolve,
     stop.promise,

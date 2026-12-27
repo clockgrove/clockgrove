@@ -1,0 +1,63 @@
+import { definePlayedAct } from "./played-acts.js";
+import { type Fields, list, message, text } from "./schema.js";
+import type { SharedPlay } from "./shared-play.js";
+
+export function defineCare() {
+  for (const kind of ["wear", "remove", "eat", "drink", "observe", "treat"]) {
+    definePlayedAct(kind, {
+      properties: kind === "observe" || kind === "treat" ? { personaId: text } : { objectId: text },
+      optional: [],
+      run: (shared, { token, ...fields }) =>
+        shared.act(String(token), "care", { action: { kind, ...fields } }),
+    });
+  }
+  definePlayedAct("rest", {
+    properties: { minutes: { type: "integer", minimum: 1, maximum: 1440 } },
+    optional: ["minutes"],
+    run: (shared, { token, minutes }) =>
+      shared.act(String(token), "wait", { ...(minutes !== undefined && { minutes }) }),
+  });
+  definePlayedAct("fatal", {
+    description:
+      "Ask for the consequence of a fatal step. Only after the player agrees, repeat with the warning's confirm.",
+    properties: { confirm: text },
+    optional: ["confirm"],
+    run: (shared, { token, confirm }) =>
+      shared.act(String(token), "care", {
+        action: { kind: "fatal", agree: ["harm", "fatal"] },
+        ...(confirm !== undefined && { confirmCommandId: confirm }),
+      }),
+  });
+}
+
+/** Match a whole phrase, never infer an irreversible choice from a model or partial words. */
+export async function careWords(
+  shared: SharedPlay,
+  token: string,
+  words: string,
+): Promise<Fields | undefined> {
+  const phrase = words.trim().replace(/[.!]$/u, "");
+  const confirm = /^confirm fatal (\S+)$/iu.exec(phrase);
+  if (confirm) return { kind: "fatal", confirm: confirm[1] };
+  const lower = phrase
+    .toLowerCase()
+    .replace(/^put on /u, "wear ")
+    .replace(/^take off /u, "remove ");
+  if (!/^(wear|remove|eat|drink|rest|treat|look at|take the fatal step|fatal)\b/u.test(lower))
+    return;
+  const look = await shared.lookAt(token, await shared.authorizedScope(token));
+  const rest = /^rest (?:for )?([1-9]\d*) minutes?$/u.exec(lower);
+  const matches = list(look.care).flatMap(({ act, says }) => {
+    const choice = message(act);
+    if (!choice || typeof says !== "string") return [];
+    if (choice.kind === "rest" && rest && Number(rest[1]) <= 1440)
+      return [{ ...choice, minutes: Number(rest[1]) }];
+    const label = says.toLowerCase();
+    return lower === label ||
+      lower === label.replace(/^(eat|drink) from /u, "$1 ") ||
+      (lower === choice.kind && ["eat", "drink", "fatal"].includes(lower))
+      ? [choice]
+      : [];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
