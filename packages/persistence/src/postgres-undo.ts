@@ -61,13 +61,17 @@ export async function takeBack(
   let line: bigint | undefined;
   let places = before.places;
   if (places.length > 0) {
+    // Only a place whose games changed can have points to carry into the reply.
+    const changed = Object.entries(answer.elsewhere ?? {})
+      .filter(([, values]) => values.length)
+      .map(([id]) => id);
     const furthest = await client.query(
       `SELECT max(simulation_time)::text AS reached,
-              jsonb_object_agg(partition_id, jsonb_path_query_first(document,
-                'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1]')) AS games,
+              coalesce(jsonb_object_agg(partition_id, jsonb_path_query_first(document,
+                'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1]')) FILTER (WHERE partition_id = ANY($3::text[])), '{}') AS games,
               (SELECT line::text FROM clockgrove.undo_lines WHERE tenant_id = $1 AND timeline_id = $2) AS line
          FROM clockgrove.partition_states WHERE tenant_id = $1 AND timeline_id = $2`,
-      [scope.tenantId, scope.timelineId],
+      [scope.tenantId, scope.timelineId, changed],
     );
     const row = record(furthest.rows[0], "time reached");
     const games = record(row.games, "restored games");

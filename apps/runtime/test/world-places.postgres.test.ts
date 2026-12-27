@@ -846,6 +846,15 @@ it("takes a private world back from the place a player walked to, with who came 
       await done(act(who, 0, `${who}-join`, "join", {}));
       await done(act(who, 0, `${who}-up`, "move", { exit: "on" }));
     }
+    const undo = { action: { kind: "undo" } };
+    await done(act(me, 0, "first-walk", "move", { exit: "on" }));
+    await deliver();
+    // Room 1 is inside the house. The membership for it is the one of room 0.
+    expect((await act(me, 2, "back-inside", "commons", undo)).value).toMatchObject({
+      status: "committed",
+      visitorSpaceId: room(1),
+      undone: { acts: 1, players: ["me-2-persona"], spaceId: room(0) },
+    });
     await done(act(me, 0, "me-out", "move", { exit: "on" }));
     await deliver();
     // The other player is on the way when the act is given that is taken back, and acts once there.
@@ -854,7 +863,6 @@ it("takes a private world back from the place a player walked to, with who came 
     await done(act(me, 2, "take", "mobility", pickup));
     await deliver();
     await done(act("other", 2, "hello", "say", { text: "Hello." }));
-    const undo = { action: { kind: "undo" } };
     expect((await act(me, 2, "undo", "commons", undo)).value).toMatchObject({
       refusal: { code: "agreement-needed", waiting: ["other-2-persona"] },
     });
@@ -911,6 +919,11 @@ it("takes a private world back from the place a player walked to, with who came 
     expect((await act(me, 2, "ask", "commons", undo)).value).toMatchObject({
       refusal: { code: "agreement-needed", waiting: ["other-2-persona"] },
     });
+    const { timelineId } = scopeOf(room(0));
+    const asked = await sql(`SET app.tenant_id = '${tenantId}'; SET app.principal_id = 'other';
+      SELECT concat_ws(' ', undo_id, asked_by, needs_you)
+        FROM clockgrove.asked_undo('${worldId}', '${timelineId}', '${room(0)}')`);
+    expect(asked.split("\n").at(-1)).toBe("ask me-0-persona t");
     const yes = { action: { kind: "undo-agree", undoId: "ask" } };
     expect((await act(me, 2, "repeat", "commons", yes)).value).toMatchObject({
       refusal: {
