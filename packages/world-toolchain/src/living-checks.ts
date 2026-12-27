@@ -147,9 +147,15 @@ async function check(
   }
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
-  const play = (position: Position, step: Step) => {
+  const play = async (position: Position, step: Step) => {
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
-    const { type, payload } = command(step, gameId);
+    const cmd = command(
+      step,
+      gameId,
+      step.kind === "offer" ? ((await world.menu(position, step.player, role)) ?? []) : [],
+    );
+    if (!cmd) return { refusal: "Act not offered here." } as const;
+    const { type, payload } = cmd;
     return act(position, step.player, type, payload);
   };
   const won = (p: Position) =>
@@ -217,10 +223,16 @@ async function check(
   search: for (const [from, position] of pending) {
     pending.delete(from);
     let advanced = false;
-    for (const group of choices(position, policy, game, players, objects)) {
+    for await (const group of choices(position, policy, game, players, objects, (player) =>
+      world.menu(position, player, role),
+    )) {
+      if (typeof group === "string") {
+        stopped = group;
+        break search;
+      }
       const successors: number[] = [];
       for (const step of group) {
-        acts.add("result" in step ? "try" : step.kind);
+        acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
         attempts++;
         const next = await play(position, step);
         if (next.stopped) {
