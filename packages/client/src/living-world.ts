@@ -1,5 +1,5 @@
 import {
-  type LivingInputs,
+  LIVING_REPORT_META, type LivingReport, type LivingInputs,
   livingAnswers,
   livingRefusal,
   livingStart,
@@ -9,7 +9,7 @@ import {
 
 /** The call surface of a connected MCP Client. Its owner also closes the connection. */
 export interface LivingConnection {
-  callTool(request: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
+  callTool(request: { name: string; arguments: Record<string, unknown>; _meta?:Record<string,unknown> }): Promise<unknown>;
 }
 
 /** Domain refusals are data. Transport failures and malformed answers reject the call. */
@@ -45,8 +45,9 @@ export class LivingWorldClient {
     name: K,
     args: LivingInputs[K],
     decode: (value: unknown, path: string) => T,
+    report?:LivingReport,
   ): Promise<LivingResult<T>> {
-    const reply = record(await this.connection.callTool({ name, arguments: args }), name);
+    const reply = record(await this.connection.callTool({ name, arguments: args, ...(report && {_meta:{[LIVING_REPORT_META]:report}}) }), name);
     if (reply.isError === true) return refusal(reply.content);
     return { ok: true, value: decode(reply.structuredContent, name) };
   }
@@ -107,13 +108,20 @@ export class LivingWorldClient {
     );
   }
 
-  look(token: string, options: Omit<Options<"play_look">, "clip"> = {}) {
-    return this.call("play_look", { ...options, token }, livingAnswers.play_look);
+  look(token: string, {report,...options}: Omit<Options<"play_look">, "clip"> & {report?:LivingReport} = {}) {
+    return this.call("play_look", { ...options, token }, livingAnswers.play_look,report);
   }
 
   /** Inspect outcome.status even on success. A refused act carries its own code and reason. */
-  act(token: string, options: ActOptions) {
-    return this.call("play_act", { ...options, token }, livingAnswers.play_act);
+  act(token: string, {report,...options}: ActOptions & {report?:LivingReport}) {
+    return this.call("play_act", { ...options, token }, livingAnswers.play_act,report);
+  }
+
+  /** Record a failed interpretation without acting or advancing the perception cursor. */
+  notUnderstood(token:string,report:LivingReport & {words:string}){
+    return this.call("play_act",{token},(value,path)=>({
+      reportId:string(record(value,path).reportId,path+".reportId")
+    }),report);
   }
 
   why(token: string, options: Options<"play_why"> = {}) {

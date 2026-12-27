@@ -1,11 +1,12 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
+import { LIVING_REPORT_META, type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
@@ -970,7 +971,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           annotations: { readOnlyHint: readOnly },
           ...(spec.appOnly && { _meta: appOnly }),
         },
-        async (args) => {
+        async (args, {mcpReq}) => {
           try {
             // The argument limit a signed-in visitor's command tools hold their input to.
             if (
@@ -980,6 +981,20 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            // Metadata belongs to this request, never to a keyed action or its saved answer.
+            const report=mcpReq._meta?.[LIVING_REPORT_META];
+            if(report!==undefined && (name==="play_act" || name==="play_look")){
+              const token=String(given.token);
+              const scope=await context.shared.scopeOf(token);
+              const only=name==="play_act" && Object.keys(given).length===1;
+              const receipt=await context.shared.required("runtime",REPORT_ROUTE,token,{
+                scope,operation:only?"not-understood":name,report,
+              });
+              if(only) return {
+                content:[{type:"text" as const,text:JSON.stringify(receipt)}],
+                structuredContent:receipt,
+              };
+            }
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
