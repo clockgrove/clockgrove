@@ -28,6 +28,7 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   const opening = "The lamp is out.";
   const { world, call } = await start("accounts", true, undefined, {
     time: "play",
+    refereeScript: { "Try north.": { kind: "act", act: {}, answers: { first: "no" } } },
     policy: {
       opening,
       notebook: true,

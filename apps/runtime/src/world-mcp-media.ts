@@ -45,8 +45,12 @@ export const memberFileTools = (
   credential: string,
   charge: () => Promise<void>,
   play?: SharedPlay,
+  playOnly = false,
 ): Pick<FileTools, "schemas" | "send"> => ({
-  schemas: { [SEND]: fileSchema, ...(play && { [SEND_PLAY]: object(PLAY_FILE, ["agree"]) }) },
+  schemas: {
+    ...(!playOnly && { [SEND]: fileSchema }),
+    ...(play && { [SEND_PLAY]: object(PLAY_FILE, ["agree"]) }),
+  },
   async send({ name, args }, file) {
     const { scope, kind, agree } = args as {
       scope: Record<string, string>;
