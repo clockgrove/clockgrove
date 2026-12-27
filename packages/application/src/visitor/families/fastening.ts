@@ -206,7 +206,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const payload: FasteningPayload = {
       ...("targetId" in decision && decision.targetId && { targetId: decision.targetId }),
       ...decision.change,
-      ...(decision.change.latch?.condition === "broken" &&
+      ...("latch" in decision.change &&
+        decision.change.latch?.condition === "broken" &&
         act.perception?.policy.deeds && { forceEvent: act.eventId }),
       outcome: decision.outcome,
       revision: (state.revision + 1n).toString(),
