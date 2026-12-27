@@ -293,7 +293,16 @@ use of a thing that only someone with this know-how can perform. The pack's
 at all. A use two kinds open takes both, and a referee's mark takes what a
 strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
 optional `workedOutBy` is an event, written like a point's `when`, that teaches
-it to whoever does it; in a living world it is a use. Optional `knownBy` lists the characters who
+it to whoever does it. Living worlds accept the targeted use below or
+`"workedOutBy": { "kind": "act", "act": "pickup" }` for a successful act by
+its length key or action kind, such as `move`, `pickup` or `eat`.
+
+Set `teaching` on a living skill to `shown` (requires light) or `told` to keep
+its first source in the learner’s `look.knowHow`. The act form also keeps
+sources and defaults to `told`. Reading gives `read` and practice gives
+`worked-out`. Starting knowledge has no inferred source.
+
+ Optional `knownBy` lists the characters who
 know it when a living world begins. [People](../../../domain/docs/people.md) says how it is taught there.
 
 ```json
@@ -316,6 +325,9 @@ attribute or know-how can be bought: a purchase grants only a thing
 A living world takes `"tiredness": { "limit": 3, "restMs": 3600000 }`. Each act of work needs
 `restMs` more [world milliseconds](../../../../docs/world-and-play.md#time) of rest, at most a week, and
 none may bring anyone past `limit` acts ([people](../../../domain/docs/people.md#tiredness)).
+Add `"warm": ["beacon.hall"]` to clear outstanding work on an approved
+play-clock wait there. Add `"easeOnEat": true` to subtract one `restMs` per
+food serving. Drinking gives no such relief.
 
 An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
 limit from 1 to 8, and optional `warm`, a list of places of this policy where

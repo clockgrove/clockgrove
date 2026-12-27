@@ -6,7 +6,8 @@
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
 //   perceive a lift once, by all who did it. Pack rules govern bodies while players step out.
 
-import { decideVisitorAction } from "@clockgrove/kernel";
+import { personaHolder } from "@clockgrove/domain";
+import { decideVisitorAction, knownTo } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
   KNOW_HOW_PLAYTEST,
@@ -660,4 +661,85 @@ it("lets a character lift with a visitor, lead the way and let go by its own rul
   expect((await sent.act("beacon.pilot", "character.lift", chest)).code).toBe(
     "precondition-failed",
   );
+});
+
+it("clears outstanding work only on warm rest in a declared room", async () => {
+  const world = await living(
+    knowing({ tiredness: { limit: 3, restMs: 600000, warm: ["beacon.gallery"] } }),
+    CARRIED,
+  );
+  await world.join("ada");
+  for (const kind of ["pickup", "drop", "pickup"])
+    await world.act("ada", "visitor.mobility", { action: { kind, objectId: "beacon.hammer" } });
+  const until = world.now() + 1200000n;
+  expect(world.body("ada")?.tiredUntil).toBe(until);
+  const wait = () => world.act("ada", "visitor.wait", { minutes: 1 }, playClock(world.now()));
+  expect((await wait()).code).toBeUndefined();
+  expect(world.body("ada")?.tiredUntil).toBe(until);
+  await world.act("ada", "visitor.move", { exit: "north" });
+  expect(world.body("ada")?.tiredUntil).toBe(until);
+  expect((await wait()).types).toEqual(["person.worked"]);
+  expect(world.body("ada")?.tiredUntil).toBe(world.now());
+  expect((await wait()).types).toEqual([]);
+});
+
+it("reports the learner's own learning sources without naming teachers or objects", async () => {
+  const world = await living(
+    knowing({
+      knowHow: [
+        { ...LOCKS, teaching: "shown" },
+        { ...GLASS, teaching: "told" },
+      ],
+    }),
+  );
+  const play = KNOW_HOW_PLAYTEST;
+  await world.join("ana");
+  await world.join("bo");
+  const known = (who: Player) => knownTo(world.policy, world.state(), personaHolder(PLAYERS[who]));
+  await world.play(play.read);
+  await world.play(play.hammer);
+  await world.play(play.strike);
+  expect(known("ana")).toEqual([
+    { id: LOCKS.id, name: LOCKS.name, source: "read" },
+    { id: GLASS.id, name: GLASS.name, source: "worked-out" },
+  ]);
+  expect(known("bo")).toEqual([]);
+  await world.play(play.toBo);
+  await world.play(play.anaNorth);
+  await world.play(play.boNorth);
+  await world.play(play.toPilot);
+  await world.play(play.fromPilot);
+  expect(known("bo")).toEqual([
+    { id: LOCKS.id, name: LOCKS.name, source: "shown" },
+    { id: GLASS.id, name: GLASS.name, source: "told" },
+  ]);
+});
+
+it("teaches practice by act only on first success and only to the actor", async () => {
+  const world = await living(
+    knowing({
+      knowHow: [
+        { ...LOCKS, workedOutBy: { kind: "act", act: "pickup" } },
+        { ...GLASS, workedOutBy: { kind: "act", act: "move" } },
+      ],
+    }),
+    CARRIED,
+  );
+  await world.join("ada");
+  await world.join("bo");
+  const pickup = (who: Player) =>
+    world.act(who, "visitor.mobility", { action: { kind: "pickup", objectId: "beacon.hammer" } });
+  expect(await pickup("ada")).toMatchObject({ learned: [LOCKS.id] });
+  expect((await pickup("bo")).code).toBeDefined();
+  expect(world.body("bo")?.knowHow).toBeUndefined();
+  expect(await world.act("ada", "visitor.move", { exit: "north" })).toMatchObject({
+    learned: [GLASS.id],
+  });
+  expect((await world.act("ada", "visitor.move", { exit: "south" })).types).not.toContain(
+    "person.learned",
+  );
+  expect(world.body("ada")?.lessons).toEqual([
+    { id: LOCKS.id, source: "worked-out" },
+    { id: GLASS.id, source: "worked-out" },
+  ]);
 });

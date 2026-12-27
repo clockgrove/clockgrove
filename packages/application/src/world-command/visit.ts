@@ -42,13 +42,14 @@ import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
+import { afterPractice } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { playingGame, type SettlingRound } from "./game-turns.js";
 import { commandPerceptions } from "./perceive.js";
-import { takingTime } from "./play-time.js";
+import { takingTime, visitorActKind } from "./play-time.js";
 import { policies } from "./policies.list.js";
 import { reads as visitReads } from "./reads.list.js";
 import { appendControl, controlEventId } from "./record.js";
@@ -248,7 +249,7 @@ export function runVisit(
       ? { ...installed.policy, facts: installed.facts }
       : installed.policy;
     for (const apply of policies) policy = apply(policy, context);
-    return {
+    const act: VisitorAct = {
       // A family reads its actor's roles here, which are never those of whoever set the act off.
       request: standing
         ? {
@@ -300,7 +301,10 @@ export function runVisit(
               perception,
             }),
             simulationTime: state.simulationTime,
-            ...record,
+            ...(policy.knowHow?.some((skill) => skill.workedOutBy && "act" in skill.workedOutBy) ||
+            policy.tiredness?.easeOnEat
+              ? afterPractice(act, timed, visitorActKind(timed.type, timed.payload), record)
+              : record),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
               ended ||= lapses.length > 0;
@@ -312,6 +316,7 @@ export function runVisit(
         ),
       perceiveEvents: perceived,
     };
+    return act;
   };
   const act = actAt(decided.spaceId);
   standing?.inspect?.(act);

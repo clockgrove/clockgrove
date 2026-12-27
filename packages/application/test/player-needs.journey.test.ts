@@ -37,7 +37,7 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, offer = false, borrowed = false) {
+function session(harm = true, offer = false, borrowed = false, tired = false) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
@@ -104,11 +104,13 @@ function session(harm = true, offer = false, borrowed = false) {
     }),
     visitors: start.visitors!.map((b) => ({
       ...b,
+      ...(tired && b.personaId === "pat" && { tiredUntil: 20000n as typeof state.simulationTime }),
       ...(b.personaId === "doc" && { knowHow: ["aid"] }),
       ...(offer && b.personaId === "pat" && { needs: { ...b.needs!, health: 0 } }),
     })),
   });
   const installed = {
+    ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
     ...(offer && {
       mobility: {
@@ -452,4 +454,14 @@ it("ends the offers of a player who dies", async () => {
   expect(late.refusal?.code).toBe("unknown-offer");
   expect(coatHolder()).toEqual({ kind: "persona", personaId: "pat" });
   expect(offers()).toEqual([]);
+});
+
+it("relieves one work interval for eating food without losing elapsed rest", async () => {
+  const { body, run, advance } = session(true, false, false, true);
+  await advance(1333n);
+  expect((await run("pat", { kind: "eat", objectId: "water" })).status).toBe("refused");
+  await run("pat", { kind: "drink", objectId: "water" });
+  expect(body().tiredUntil).toBe(20000n);
+  expect((await run("pat", { kind: "eat", objectId: "food" })).status).toBe("committed");
+  expect(body().tiredUntil).toBe(10000n);
 });

@@ -1,8 +1,10 @@
-import { decideVisitorWait, MAXIMUM_WAIT_MS, type VisitorWait } from "@clockgrove/kernel";
+import { personaHolder } from "@clockgrove/domain";
+import { decideVisitorWait, MAXIMUM_WAIT_MS, rested, type VisitorWait } from "@clockgrove/kernel";
 import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
 import { refused } from "../act.js";
+import { causedEvents, followed } from "../causing.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { joined } from "../reading.js";
@@ -58,7 +60,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
         : [];
     return [
-      ...(policy.playerNeeds ? ["wait", "rest"] : ["wait"]).map((kind) =>
+      ...(policy.playerNeeds || policy.tiredness?.warm ? ["wait", "rest"] : ["wait"]).map((kind) =>
         offer(
           { kind },
           kind + " some minutes or hours",
@@ -113,7 +115,13 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       act,
       "wait",
     );
+    const relief =
+      ready && typeof wait !== "boolean" && policy.tiredness?.warm?.includes(spaceId)
+        ? rested(policy, state, personaHolder(act.personaId), "warm")
+        : [];
+    const lifecycle = causedEvents(act, state, relief);
     return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
+      ...(lifecycle.length && { lifecycle, changed: followed(state, lifecycle) }),
       clockPolicy: next,
       visitorSpaceId: spaceId,
       receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},

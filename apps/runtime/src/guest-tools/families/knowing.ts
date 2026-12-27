@@ -7,7 +7,11 @@ declare module "../family.js" {
   }
   interface GuestLook {
     /** What the visitor knows how to do. */
-    readonly knowHow?: readonly { readonly id: unknown; readonly name: unknown }[];
+    readonly knowHow?: readonly {
+      readonly id: unknown;
+      readonly name: unknown;
+      readonly source?: unknown;
+    }[];
     readonly tiredness?: { readonly level: unknown; readonly limit: unknown };
   }
 }
@@ -19,7 +23,13 @@ export const knowingGuestFamily: GuestFamily<"knowing"> = {
       knowHow: {
         order: 37,
         value: ({ knowHow }) =>
-          Array.isArray(knowHow) ? list(knowHow).map(({ id, name }) => ({ id, name })) : undefined,
+          Array.isArray(knowHow)
+            ? list(knowHow).map(({ id, name, source }) => ({
+                id,
+                name,
+                ...(source !== undefined && { source }),
+              }))
+            : undefined,
       },
       tiredness: {
         order: 38,

@@ -35,6 +35,7 @@ import { passageHeld } from "../fastenings.js";
 import { decideTeaching, tiredDenial } from "../know-how.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { bearingDenial } from "../lifts.js";
+import { visitorDark } from "../light.js";
 import { bodyKind, thingName } from "../loads.js";
 import type { AskedActKind, ObjectUse } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
@@ -115,7 +116,7 @@ export function decideAskedAct(
     const taught = decideTeaching(
       policy,
       state,
-      { person, spaceId },
+      { person, spaceId, canShow: () => !visitorDark(policy, spaceId, state, senses) },
       asked.knowHow,
       personaHolder(personaId),
     );

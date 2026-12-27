@@ -1,7 +1,9 @@
-import type { Holder } from "@clockgrove/domain";
-import { tiredDenial, workDone, workedOut } from "@clockgrove/kernel";
+import { type Holder, personaHolder, personIn } from "@clockgrove/domain";
+import { practised, rested, tiredDenial, workDone, workedOut } from "@clockgrove/kernel";
+import type { ControlRecord } from "../world-command/record.js";
 import { refused, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
+import { isRecord } from "./reading.js";
 
 /** The refusal of work by someone who can do no more of it now. */
 export function tooTired({ policy, state }: VisitorAct, person: Holder) {
@@ -41,5 +43,43 @@ export function worked(
         }),
       });
     },
+  };
+}
+
+/** Extend only a family's accepted record. Use its resulting state so an earlier lesson wins. */
+export function afterPractice(
+  act: VisitorAct,
+  command: { type: string; payload: unknown },
+  kind: string,
+  record: ControlRecord = {},
+): ControlRecord {
+  const { policy, personaId } = act;
+  const person = personaHolder(personaId);
+  const made = record.changed ?? record.movement?.next ?? act.state;
+  if (!personIn(made, person)) return record;
+  const { action } = isRecord(command.payload) ? command.payload : {};
+  const specific = isRecord(action) && typeof action.kind === "string" ? action.kind : undefined;
+  const kinds = specific ? [kind, specific] : [kind];
+  const learned = practised(policy, made, person, kinds);
+  const relief =
+    command.type === "visitor.care" && specific === "eat"
+      ? rested(policy, made, person, "food")
+      : [];
+  if (!learned.length && !relief.length) return record;
+  const events = causedEvents(act, made, [...relief, ...learned]);
+  const earlier = record.receipt?.learned;
+  return {
+    ...record,
+    changed: followed(made, events),
+    lifecycle: [...(record.lifecycle ?? []), ...events],
+    ...(learned.length && {
+      receipt: {
+        ...record.receipt,
+        learned: [
+          ...(Array.isArray(earlier) ? earlier : []),
+          ...learned.map((e) => e.payload.knowHow),
+        ],
+      },
+    }),
   };
 }
