@@ -142,6 +142,11 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await pick(lantern);
       await act("north", "visitor.move", { exit: "north" });
       await act("south", "visitor.move", { exit: "south" });
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.events
+        WHERE command_id IN ('north','south') AND event_type='visitor.hearing'
+          AND payload->>'soundId'='tick'`),
+      ).toBe("0");
       await pick(jug);
       await lamp("light", "light");
       const fault = (on: boolean) =>
