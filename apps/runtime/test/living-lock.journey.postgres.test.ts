@@ -120,7 +120,7 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   });
 
   const rest = async () => {
-    expect(await send({ kind: "wait", minutes: 1 })).toMatchObject({ status: "committed" });
+    expect(await send({ kind: "wait", minutes: 2 })).toMatchObject({ status: "committed" });
   };
   await rest();
   const held = await play({ kind: "carry", act: "pickup", thingId: hammer });
