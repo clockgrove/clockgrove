@@ -23,7 +23,7 @@ export async function guestTool(origin: string, name: string, args: Record<strin
 
 export async function guestWorldProbe(
   origin: string,
-  guests: boolean,
+  policy: { privateGuests?: boolean; sharedGuests?: boolean } | undefined,
   issuer: { aud: string; iss: string },
 ) {
   async function play(name: string, args: Record<string, unknown>) {
@@ -41,6 +41,9 @@ export async function guestWorldProbe(
     return value;
   }
 
+  const privateGuests = policy?.privateGuests ?? policy?.sharedGuests ?? false;
+  // A shared-only town still issues a token. The start itself must refuse it.
+  const guests = privateGuests || policy?.sharedGuests;
   const key = randomUUID();
   const minted = await call("play_start", { key }, guests ? "token-needed" : "guests-not-shared");
   if (!guests) {
@@ -57,6 +60,10 @@ export async function guestWorldProbe(
     entry: "one",
   });
   if (failed) {
+    if (!privateGuests) {
+      expect([started.status, started.error]).toEqual([403, "guests-not-shared"]);
+      return "guests-not-shared";
+    }
     // The tenant's owner sets the start rule independently of the pack.
     expect([started.status, started.error]).toEqual([409, "world-start-rule-unset"]);
     return "world-start-rule-unset";
@@ -64,6 +71,7 @@ export async function guestWorldProbe(
   const { token, world, personaId } = started;
   const privateWorldId = world.worldId;
   try {
+    expect(privateGuests).toBe(true);
     expect(typeof privateWorldId).toBe("string");
     expect(started.entry).toBe("one");
     expect(typeof personaId).toBe("string");

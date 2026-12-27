@@ -155,7 +155,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
 
   it("plays, resumes and gives up a guest private world or verifies its refusal", async () => {
     const guests = await guestDefinition();
-    const outcome = await guestWorldProbe(origin, guests?.definition.policy.sharedGuests === true, {
+    const outcome = await guestWorldProbe(origin, guests?.definition.policy, {
       aud: origin,
       iss: `${origin}/private-games`,
     });
