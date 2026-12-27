@@ -36,6 +36,8 @@ import {
   type WorldCommandAppend,
 } from "../src/index.js";
 import { askingFamily } from "../src/visitor/families/asking.js";
+import { fasteningFamily } from "../src/visitor/families/fastening.js";
+import { knowingFamily } from "../src/visitor/families/knowing.js";
 import { tendingFamily } from "../src/visitor/families/tending.js";
 import { visitorScene } from "../src/visitor/offers.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
@@ -1006,4 +1008,72 @@ it("opens a spoken fastening for visitors and residents while preserving who hea
   const call = await act("character.call", { text: "silver morning" }, "keeper");
   expect(call.types).toEqual(["character.called", "fastenings.opened"]);
   expect(call.state.fastenings?.latches).toEqual(open);
+});
+
+it("offers reading before and after learning and offers every try on lit ways in darkness", async () => {
+  const map = { ...policy, knowHow: [{ id: "knots", name: "knots", readIn: ["rope"] }] };
+  function sceneFor(policy: object, state = world) {
+    const act = {
+      policy,
+      installed: { policy, facts, spaceDefinitions },
+      state,
+      current: {
+        state,
+        possessions: HELD.map((objectId) => ({
+          objectId,
+          holder: { kind: "persona", personaId: visitor.personaId },
+        })),
+      },
+      behavior: { policy: behavior },
+      senses: emptyVisitorSenses,
+      spaceId: hall,
+      personaId: visitor.personaId,
+    } as never;
+    return visitorScene(act, "", { people: [], residents: [], passed: [] })!;
+  }
+  const read = (objectId: string) => ({ kind: "read", objectId });
+  const offers = (state: WorldState) =>
+    knowingFamily.offers(sceneFor(map, state)).map((o) => o.act);
+  const expected = expect.arrayContaining([read("rope"), read("rag")]);
+  expect(offers(world)).toEqual(expected);
+  const inscription = sceneFor({
+    ...policy,
+    facts: [
+      ...facts,
+      { subject: "rope", fact: "script", value: "runes" },
+      { subject: "rope", fact: "writing", value: "A knot" },
+    ],
+  });
+  expect(knowingFamily.offers(inscription).map((o) => o.act)).toEqual(expected);
+  const tryRead = (objectId: string, state = world) =>
+    live("visitor.commons", { action: read(objectId) }, state, HELD, { map });
+  expect((await tryRead("rag")).refusal?.[0]).toBe("nothing-to-learn");
+  const learned = await tryRead("rope");
+  expect(learned.types).toContain("person.learned");
+  expect(offers(learned.state)).toEqual(expected);
+  expect((await tryRead("rope", learned.state)).refusal?.[0]).toBe("already-known");
+  const dark = {
+    ...map,
+    spaces: policy.spaces.map((room) => ({
+      ...room,
+      dark: true,
+      exits: room.exits.map((exit) => ({ ...exit, lit: true })),
+    })),
+    fastenings: [
+      {
+        id: "gate",
+        kind: "lock",
+        on: { spaceId: hall, exit: "north" },
+        fastened: true,
+        withstands: 20,
+      },
+    ],
+  };
+  const scene = sceneFor(dark);
+  expect(knowingFamily.offers(scene)).toEqual([]);
+  const acts = fasteningFamily.offers(scene).map((o) => o.act);
+  for (const target of ["north", "up", "rope"])
+    expect(acts).toEqual(
+      expect.arrayContaining(["fasten", "unfasten", "force"].map((kind) => ({ kind, target }))),
+    );
 });

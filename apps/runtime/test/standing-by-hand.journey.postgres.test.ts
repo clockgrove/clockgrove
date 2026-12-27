@@ -145,10 +145,16 @@ it("does by instruction all that the same acts do by hand", async () => {
   const [hand, told] = await Promise.all([played(true), played(false)]);
   expect(hand.facts).toMatchObject({
     dispatches: [["world-reactions", "pending", "public_scene"]],
-    memories: ["tick", "tock"].flatMap(() => [
-      ["beacon.pilot", "PerceptionRecorded", "VisitorSpeech"],
-      ["beacon.pilot", "EpisodeRecorded", "VisitorSpeech"],
-    ]),
+    memories: [
+      ...["beacon.master", "beacon.pilot"].flatMap((actor) => [
+        [actor, "PerceptionRecorded", "VisitorTransition"],
+        [actor, "EpisodeRecorded", "VisitorTransition"],
+      ]),
+      ...["tick", "tock"].flatMap(() => [
+        ["beacon.pilot", "PerceptionRecorded", "VisitorSpeech"],
+        ["beacon.pilot", "EpisodeRecorded", "VisitorSpeech"],
+      ]),
+    ],
   });
   expect(told.facts).toEqual(hand.facts);
   expect(told.settled).toEqual(

@@ -205,12 +205,43 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
     LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
+  -- Search the witness's own labels before ranking. Keep them out of stored content and
+  -- bound live perception reads as for heard words, independently of the speech window.
+  WITH passages AS MATERIALIZED (
+    SELECT i.event_id, i.source_id
+      FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id) scope
+      JOIN clockgrove.cognitive_search i
+        ON i.tenant_id = row_tenant_id AND i.world_id = scope.world_id
+       AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
+       AND i.actor_sequence <= scope.through_sequence
+     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
+       AND i.search_vector @@ clockgrove.actor_memory_query('VisitorTransition')
+       AND i.content LIKE 'episode VisitorTransition %'
+     ORDER BY i.actor_sequence DESC LIMIT 512
+  ), witnessed AS (
+    SELECT p.event_id, clockgrove.cognitive_search_vector(format('%s %s %s',
+             CASE r.perception #>> '{perceived,passage,direction}'
+               WHEN 'arrival' THEN 'arrival arrive' WHEN 'departure' THEN 'departure leave' END,
+             r.perception #>> '{perceived,passage,way}',
+             CASE WHEN r.perception ->> 'modality' = 'sight'
+               THEN r.perception #>> '{perceived,passage,name}' END)) AS words
+      FROM (SELECT array_agg(source_id) AS ids FROM passages HAVING count(*) > 0) batch
+      CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
+      JOIN passages p USING (source_id)
+     WHERE r.source_event_type = 'VisitorTransition'
+  ), matches AS (
+    SELECT event_id, NULL::integer AS passage_rank
+      FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query)
+    UNION ALL
+    SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+      FROM witnessed WHERE words @@ clockgrove.actor_memory_query(row_query)
+  )
   SELECT item.source_kind, item.source_id, item.revision, item.event_id, item.content,
          item.byte_length, item.source_hash,
          greatest(round(ts_rank(item.search_vector, clockgrove.actor_memory_query(row_query)) * 1000000)::integer,
-           heard.rank) AS rank,
+           heard.rank, match.passage_rank) AS rank,
          coalesce(closeness.rank, 0) AS relationship
-    FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query) AS match
+    FROM (SELECT event_id, max(passage_rank) AS passage_rank FROM matches GROUP BY event_id) AS match
     LEFT JOIN clockgrove.actor_heard_words(row_tenant_id, row_session_id, row_query) AS heard
       ON heard.event_id = match.event_id
     JOIN clockgrove.cognitive_search AS item

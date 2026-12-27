@@ -208,6 +208,11 @@ export interface PerceivedEvent {
     readonly beneficiary: string;
     readonly state: "helping" | "ended";
   }[];
+  readonly passage?: {
+    readonly direction: "arrival" | "departure";
+    readonly way?: string;
+    readonly name?: string;
+  };
   readonly lightActor?: "resident";
   readonly lightAction?: "light" | "put out" | "cover";
   readonly standingSound?: string;
@@ -284,6 +289,14 @@ export function decodePerceptionRecorded(
   )
     throw new ContractDecodeError(path, "expected a standing sound hearing");
   if (
+    perceived?.passage &&
+    (input.sourceEventType !== "VisitorTransition" ||
+      (input.modality !== "sight" && input.modality !== "sound") ||
+      (input.modality === "sound" &&
+        (perceived.passage.name !== undefined || perceived.actorId !== undefined)))
+  )
+    throw new ContractDecodeError(path, "expected a witnessed visitor passage");
+  if (
     perceived?.lightAction &&
     (input.modality !== "sight" || input.sourceEventType !== "visitor.sense" || !perceived.targetId)
   )
@@ -325,6 +338,17 @@ export function decodePerceptionRecorded(
   });
 }
 
+function decodePassage(value: unknown, parent: string) {
+  const path = `${parent}.passage`;
+  const input = record(value, path);
+  exactKeys(input, ["direction"], ["way", "name"], path);
+  return freeze({
+    direction: literal(input.direction, ["arrival", "departure"] as const, `${path}.direction`),
+    ...(input.way !== undefined && { way: string(input.way, `${path}.way`) }),
+    ...(input.name !== undefined && { name: string(input.name, `${path}.name`) }),
+  });
+}
+
 function decodePerceived(
   value: unknown,
   detailLevel: "full" | "reduced",
@@ -343,6 +367,7 @@ function decodePerceived(
           "injury",
           "wayHelp",
           "releasedWays",
+          "passage",
           "lightAction",
           "lightActor",
           "elementCues",
@@ -398,6 +423,7 @@ function decodePerceived(
             });
           }),
         }),
+    ...(input.passage === undefined ? {} : { passage: decodePassage(input.passage, path) }),
     ...(input.lightActor === undefined
       ? {}
       : { lightActor: literal(input.lightActor, ["resident"] as const, `${path}.lightActor`) }),

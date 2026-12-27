@@ -164,6 +164,7 @@ it("undeclared ways keep the ordinary crossing and journal", async () => {
     fromSpaceId: "beacon.hall",
     spaceId: "beacon.gallery",
     departures: ["beacon.master"],
+    arrivalWay: "south",
     arrivals: ["beacon.pilot"],
   });
   expect(world.body("ada")?.spaceId).toBe("beacon.gallery");

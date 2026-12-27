@@ -68,7 +68,10 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
 
     // Ada perceives that it was shown; she can't open Bo's play as her own.
     expect((await tool("shared_wait", { token: ada.token })).perceived).toContain(
-      shown.perceived[0],
+      shown.perceived[0].replace(
+        "A photograph shows:",
+        `Guest ${bo.personaId.slice(14, 20)} shows a photograph:`,
+      ),
     );
     const theirs = { version: 1, ...scope, event: shown.outcome.eventId, presents: "pictures" };
     const get = async (token: string, body: Body = theirs) => {
@@ -266,7 +269,12 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     });
     const feed = async () => (await tool("shared_wait", cy)).perceived as string[];
     expect(await feed()).toContainEqual(
-      expect.stringMatching(/^A photograph shows: “A red door .*…”$/u),
+      expect.stringMatching(
+        new RegExp(
+          `^Guest ${joined.personaId.slice(14, 20)} shows a photograph: “A red door .*…”$`,
+          "u",
+        ),
+      ),
     );
     // Once Cy takes back their yes, Di has the words alone, and Cy still opens their own.
     const consent = (agreed: unknown) =>

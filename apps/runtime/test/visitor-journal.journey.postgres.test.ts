@@ -256,7 +256,7 @@ it("binds the warning for a visible load to the pickup, player and current scene
       notice: { change: { objectId: "beacon.hammer", to: "fallen" } },
     });
     expect((await read(cursor)).frames).toContainEqual(
-      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+      expect.objectContaining({ modality: "sight", description: "Hammer falls." }),
     );
   });
 });
@@ -302,7 +302,7 @@ it("sees the last light fall out of the gallery on replay", async () => {
     });
     const { frames } = await read(cursor);
     expect(frames).toContainEqual(
-      expect.objectContaining({ modality: "sight", description: "Something falls." }),
+      expect.objectContaining({ modality: "sight", description: "Hammer falls." }),
     );
     expect(
       JSON.stringify(frames, (_, value) => (typeof value === "bigint" ? String(value) : value)),
@@ -1008,16 +1008,24 @@ it("preserves perception citations across a pickup in cognition rebuild and gap 
         through,
         ports,
       );
-      expect(rebuilt.drafts[0]).toMatchObject({
-        type: "PerceptionRecorded",
-        payload: { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
-      });
+      const citations = [
+        { sourceEventId: "join:event:0", sourceRevision: 0 },
+        { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
+        { sourceEventId: live.events[1]!.eventId, sourceRevision: 3 },
+        { sourceEventId: live.events[2]!.eventId, sourceRevision: 4 },
+      ];
+      expect(rebuilt.drafts.filter((draft) => draft.type === "PerceptionRecorded")).toMatchObject(
+        citations.map((payload) => ({ payload })),
+      );
       await recordWorldPerceptions(authorization, scope, policy, undefined, ports);
       expect(
-        await sql(
-          "SELECT payload->>'sourceRevision' FROM clockgrove.cognitive_events WHERE event_type='PerceptionRecorded' ORDER BY actor_sequence LIMIT 1",
+        JSON.parse(
+          await sql(
+            `SELECT json_agg(payload ORDER BY actor_sequence) FROM clockgrove.cognitive_events
+           WHERE event_type='PerceptionRecorded' AND actor_id='beacon.master'`,
+          ),
         ),
-      ).toBe("2");
+      ).toMatchObject(citations);
     });
   });
 });

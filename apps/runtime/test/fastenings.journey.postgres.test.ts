@@ -118,7 +118,7 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       expect(items).toContainEqual(
         expect.objectContaining({
           category: "sound",
-          text: "You hear someone forcing something, by the way “north”.",
+          text: "You hear a nearby crash from the way “north”.",
         }),
       );
     }
