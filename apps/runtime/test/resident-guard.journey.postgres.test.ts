@@ -42,11 +42,11 @@ it.each(["guard","unseen","undeclared"] as const)("leaves %s play unchanged unle
  await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
   const {submit,sql}=await visitorFixture(fixture,"sight",undefined,true,configure(mode));
   await submit("join");
-  const first=await submit("first",take);
-  expect(first.value,JSON.stringify(first.value)).toMatchObject({status:"committed",eventCount:1});
+  const first=await submit("first",take,0n);
+  expect(first.value).toMatchObject({status:"committed",eventCount:1});
   expect(await sql(`SELECT string_agg(actor_id,',') FROM clockgrove.actor_beliefs WHERE payload->'proposition'->>'relation'='took'`)).toBe(mode==="unseen"?"":owner);
-  expect((await submit("drop",drop)).value).toMatchObject({status:"committed"});
-  const again=await submit("again",take);
+  expect((await submit("drop",drop,1n)).value).toMatchObject({status:"committed"});
+  const again=await submit("again",take,2n);
   if(mode==="guard"){
    expect(again.events).toEqual([]);
    expect(again.value).toEqual({status:"refused",refusal:{code:"guarded",reason:"The owner is here and guarding their belongings.",path:"payload"}});
