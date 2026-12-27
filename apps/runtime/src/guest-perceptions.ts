@@ -41,6 +41,7 @@ interface GuestSpeech {
 const forOnePlayer = (kind: string) =>
   kind === DANGER ||
   kind === "whisper" ||
+  kind === "skip" ||
   kind === "turn" ||
   kind === HOLDING_ALONE ||
   kind === ROUND_ALONE

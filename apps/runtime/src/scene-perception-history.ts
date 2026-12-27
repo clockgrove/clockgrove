@@ -30,6 +30,7 @@ import {
   VISITOR_SPEECH,
   VISITOR_TRANSITION,
   VISITOR_USE,
+  VISITOR_WAIT,
   type VisitorRefereePayload,
   WORLD_KERNEL_EVENT_TYPES,
   type WorldPartitionScope,
@@ -254,7 +255,8 @@ const isShown = ({ type, payload }: StoredEvent) =>
   type === VISITOR_MEDIA ||
   type === VISITOR_USE ||
   type === VISITOR_HOLDING ||
-  (type === CLOCK_POLICY_CHANGED && (payload as { reason?: unknown }).reason === SET_PLACE_SPEED) ||
+  (type === CLOCK_POLICY_CHANGED &&
+    [SET_PLACE_SPEED, VISITOR_WAIT].includes((payload as { reason: string }).reason)) ||
   (type === VISITOR_COMMONS &&
     (recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
