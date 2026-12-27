@@ -73,7 +73,7 @@ it("fires held thresholds during living play and replays the winning pickup", as
   const route = [{ player: 1, ...pickup }];
   expect(
     await commands.get("pack winnability")!.run({ ...options, "--max-positions": "8" }),
-  ).toMatchObject({ status: "ok", result: { complete: true, walkthrough: route } });
+  ).toMatchObject({ status: "ok", result: { complete: true, stopped: null, walkthrough: route } });
   expect(
     await commands.get("pack walkthrough")!.run({ ...options, "--steps": JSON.stringify(route) }),
   ).toMatchObject({ status: "ok", result: { ending: "rain" } });

@@ -292,7 +292,7 @@ export function evaluateRuleTransition(
         from,
         to: toTime,
         // What the visitor did to a thing is still to be seen, also beside the world's own events.
-        before: before,
+        before,
         after,
         events: ruleEvents,
       },

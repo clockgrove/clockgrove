@@ -1,5 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { sensesOf, type VisitorOffer, visitorsOf } from "../../application/src/index.js";
+import {
+  type DeclaredRule,
+  sensesOf,
+  type VisitorOffer,
+  visitorsOf,
+} from "../../application/src/index.js";
 import {
   type GameCondition,
   type GameDeclaration,
@@ -282,8 +287,13 @@ export function actionScope(
   game: GameDeclaration,
   players: number,
   objects: string[],
-  rules: boolean,
+  declarations: readonly DeclaredRule[],
 ) {
+  // A held threshold only reads transfers. Other triggers may observe any act.
+  const rules = declarations.length > 0;
+  const allActs = declarations.some(
+    ({ trigger }) => trigger.kind !== "threshold" || trigger.quantity !== "thing.held",
+  );
   const conditions = new Set<GameCondition["is"]>();
   function visit(c: GameCondition) {
     if (c.is === "not") visit(c.of);
@@ -337,7 +347,7 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
-    if (rules) return true;
+    if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
     if (policy.holdings && ["lay", "draw-card"].includes(kind)) return true;
     if (kind === "listen" || kind === "touch")
@@ -360,9 +370,9 @@ export function actionScope(
     needed: rules || !!needed,
     departure,
     relevant,
-    use: rules || use || event === "visitor.use",
+    use: allActs || use || event === "visitor.use",
     contents: rules || contents || policy.carrying || event === "visitor.mobility",
-    light: rules || light || tested("sensed") || event === "visitor.sense",
+    light: allActs || light || tested("sensed") || event === "visitor.sense",
   };
 }
 

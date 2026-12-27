@@ -418,7 +418,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     act,
     menu,
     policy,
-    hasRules: pack.rules.length > 0,
+    rules: pack.rules,
     behavior: behavior.policy,
   } as const;
 }
