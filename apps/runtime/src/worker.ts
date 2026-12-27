@@ -2168,16 +2168,16 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       if (event.type === VISITOR_USE) {
         // Physical observations may follow any act. Their source and prior pose are private.
         if ("notice" in (event.payload as object)) return damageReceipt(event);
-        if ("damage" in (event.payload as object)) {
+        if ("damage" in (event.payload as object) || "restoration" in (event.payload as object)) {
           const { action } = command.payload as {
-            action?: { kind: string; toolId: string; targetId: string; materialId?: string };
+            action?: { kind: string; toolId?: string; targetId: string; materialId?: string };
           };
           if (!action) return damageReceipt(event);
           const { kind, toolId, targetId, materialId } = action;
           const payload = {
             kind,
             use: kind,
-            toolId,
+            ...(toolId && { toolId }),
             targetId,
             ...(materialId && { materialId }),
             ...((event.payload as VisitorUsePayload).confirmed && { confirmed: true }),
