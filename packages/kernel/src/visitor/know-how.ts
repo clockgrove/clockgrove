@@ -279,7 +279,7 @@ export function examinedWriting(
   state: People,
   person: Holder,
   objectId: ObjectId,
-) {
+): { readonly words?: string; readonly notice?: string; readonly learned: readonly Learned[] } {
   const writing = writingFor(policy, state, person, objectId);
   if (!writing?.words) return { ...writing, learned: [] };
   const kinds = skillsOf(policy).filter((skill) => skill.writingIn === objectId);

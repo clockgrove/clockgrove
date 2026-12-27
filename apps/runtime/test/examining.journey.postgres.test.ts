@@ -4,6 +4,7 @@
 //  of its pack, by sense, know-how and state alone, and whoever sees the player sees them look.
 // test-reason: One answer crosses the pack's installed facts, two worlds' databases and the guest's tools.
 import { randomUUID } from "node:crypto";
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { decodeVisitorReceipt, visitorRequest } from "../../../packages/client/src/index.js";
 import { guestScope, guestWorlds, journalOf, line, poster, visitor } from "./guest-shared-world.js";
@@ -246,7 +247,13 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   expect(await saw(near)).toEqual([seen("Axe"), seen("Desk"), seen("Axe")]);
   expect([await saw(next), await saw(looker)]).toEqual([[], []]);
   const looks = async (from: number) =>
-    (await events()).slice(from).map(({ type, payload }) => ({ type, payload }));
+    (await events()).slice(from).map(({ type, payload }) => ({
+      type,
+      payload:
+        type === "person.learned"
+          ? (decodeCanonicalNode(payload.kernelEvent) as { payload: object }).payload
+          : payload,
+    }));
   const look = (objectId: string) => ({
     type: "visitor.examined",
     payload: {
