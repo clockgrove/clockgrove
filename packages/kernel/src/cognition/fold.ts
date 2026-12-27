@@ -44,9 +44,11 @@ import {
 } from "./deeds.js";
 import { guessRulesOf, reviseGuesses } from "./guesses.js";
 import {
+  addWayNotices,
   cognitionTime,
   declaredActors,
   type PerceptionSourceEvent,
+  perceiveElements,
   perceiveRecordedSpeech,
   perceiveWorldEvent,
   type RecordedPerception,
@@ -280,6 +282,20 @@ function perceive(
   return { perceptions, state, ownerDeaths };
 }
 
+/** Contact with a hot thing can leave the same relationship evidence as other acts. */
+export function perceiveVisitorElements(
+  state: WorldState,
+  source: Parameters<typeof perceiveElements>[1],
+  policy: WorldPerceptionPolicy,
+  options: PerceiveOptions,
+): PerceivedCognition[] {
+  const { perceptions, episodes } = perceiveElements(state, source, policy);
+  return [
+    ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
+    ...episodes,
+  ];
+}
+
 /**
  * A visitor has no physical actor pose. The event originates at the object they used or played,
  * heard by default or seen when `source.modality` is "sight".
@@ -366,6 +382,25 @@ export function perceiveVisitorSpeech(
   const { perceptions, episodes } = perceiveRecordedSpeech(state, source, policy);
   return [
     ...perceptions.map((entry) => withSeekingFood(state, entry, options.seekingFood === true)),
+    ...episodes,
+  ];
+}
+
+/** Keep the visitor's own sensory evidence when the same act ends an agreement. */
+export function withWayNotices(
+  before: WorldState,
+  state: WorldState,
+  source: { eventId: string; commandId: string; type: string },
+  policy: WorldPerceptionPolicy,
+  options: PerceiveOptions,
+  recorded: readonly PerceivedCognition[],
+) {
+  if (before.waySupport === state.waySupport) return recorded;
+  const perceptions = recorded.filter((one) => one.draft.type === "PerceptionRecorded");
+  const episodes = recorded.filter((one) => one.draft.type !== "PerceptionRecorded");
+  addWayNotices(before, state, source, policy, perceptions, episodes);
+  return [
+    ...perceptions.map((one) => withSeekingFood(state, one, options.seekingFood === true)),
     ...episodes,
   ];
 }

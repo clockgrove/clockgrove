@@ -103,6 +103,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
   materialWorldEvent,
@@ -124,6 +125,7 @@ import {
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
+  standingIn,
   usesVisitorSenses,
   type VisitorMap,
   visitorDark,
@@ -223,6 +225,7 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
+import { worldCommandBytes } from "./world-command-bytes.js";
 import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-kinds.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
@@ -540,21 +543,25 @@ function authoredValues(resources: readonly Pick<WorldActResource, "path" | "con
   );
 }
 
-/** The personal-details judge's view of a timeline of `kind` whose pack has these policies. */
+function screeningPolicy(policies: readonly Pick<WorldActResource, "path" | "content">[]) {
+  if (policies.length === 0) throw new Error("personal-details policies unavailable");
+  return visitorPolicyOf(
+    policies.map((resource) => decodeResource(resource.content, resource.path)),
+  );
+}
+
 function judgedSpace(
   kind: string | undefined,
+  invitedPlayers: boolean | undefined,
   policies: readonly Pick<WorldActResource, "path" | "content">[],
 ): PersonalDetailsSpace {
   if (kind !== "live" && kind !== "branch")
     throw new Error("personal-details timeline unavailable");
-  if (policies.length === 0) throw new Error("personal-details policies unavailable");
-  const policy = visitorPolicyOf(
-    policies.map((resource) => decodeResource(resource.content, resource.path)),
-  );
+  const policy = screeningPolicy(policies);
   return {
     names: policy?.entities.map((entity) => entity.name) ?? [],
     places: policy?.spaces.map((space) => space.name) ?? [],
-    open: policy?.sharedGuests === true,
+    open: invitedPlayers !== true,
     branch: kind === "branch",
   };
 }
@@ -621,7 +628,11 @@ function undecidedAct(
           judgement: {
             call: judgeCall,
             world: () =>
-              judgedSpace(timelineKind, resources?.filter(({ kind }) => kind === "policies") ?? []),
+              judgedSpace(
+                timelineKind,
+                asked.invitedPlayers,
+                resources?.filter(({ kind }) => kind === "policies") ?? [],
+              ),
             ...(admission === undefined
               ? {}
               : { admission: spaceAdmission(scope, "personal_details", admission) }),
@@ -668,23 +679,7 @@ function builtFieldsOf(bytes: Uint8Array, commandId: CommandId): PreparedCommand
   };
 }
 
-/** Receipt identity includes authenticated principal and epoch preconditions, independently of grants. */
-export function worldCommandBytes(input: WorldCommandInput, principalId: string): Uint8Array {
-  return canonicalBytes({
-    schemaVersion: 1,
-    // The room asked for, wherever its place is run: a request is sealed alike before and after that
-    // is looked up.
-    scope: input.room === undefined ? input.scope : { ...input.scope, spaceId: input.room },
-    epochs: input.epochs,
-    ...(input.removePlayer && { removePlayer: input.removePlayer }),
-    command: input.command,
-    ...(input.effect === undefined ? {} : { effect: input.effect }),
-    principalId,
-    ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
-    ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
-    ...(input.previewStep ? { previewStep: input.previewStep } : {}),
-  });
-}
+export { worldCommandBytes };
 
 export function worldAuthorization(context: TrustedExecutionContext): RuntimeAuthorizationContext {
   return {
@@ -937,7 +932,7 @@ function standingOf(
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  { policy: installed, facts }: InstalledVisitorPolicy,
+  { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
@@ -947,7 +942,16 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, facts, ...standing, possessions, beside, brought, act: view.body?.standing };
+  return {
+    policy,
+    facts,
+    spaceDefinitions,
+    ...standing,
+    possessions,
+    beside,
+    brought,
+    act: view.body?.standing,
+  };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -965,7 +969,7 @@ export class PostgreSqlCommandOwner {
   ) {
     Object.assign(
       this,
-      ownerReads((scope, context) => this.sightedRead(scope, context)),
+      ownerReads((scope, context, name) => this.sightedRead(scope, context, name)),
     );
   }
   /**
@@ -983,19 +987,30 @@ export class PostgreSqlCommandOwner {
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
   }
-  private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
+  private async visitorRead(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    purpose?: "look" | "hint",
+  ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const resources = await this.reader.visitorResources(authorization, scope, "policies");
+    const resources = await this.reader.visitorResources(
+      authorization,
+      scope,
+      purpose === "hint" || (purpose === "look" && isWorldGuest(context))
+        ? ["policies", "spaces"]
+        : "policies",
+    );
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
     return {
+      reader: this.reader,
       authorization,
       state,
       installed,
@@ -1067,7 +1082,8 @@ export class PostgreSqlCommandOwner {
     const self = { ...visitor, principalId };
     const stored = state.document.state;
     const visitors = visitorsOf(stored);
-    const room = visitors.body(self)?.spaceId;
+    const body = visitors.body(self);
+    const room = body?.spaceId;
     const targets =
       !watching && room && (stored.breaks || stored.structure || stored.elements)
         ? restoreTargets(
@@ -1094,7 +1110,10 @@ export class PostgreSqlCommandOwner {
       },
     );
 
-    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const steppedOut = body?.steppedOut?.mode === "out";
+    // Match standsNow under the undo lock, including someone taking back their death.
+    const present =
+      (body?.steppedOut?.returnTo ?? standingIn(body)) !== null || !!body?.needs?.diedBy;
     const current = steppedOut ? returnBody(stored, self) : stored;
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
@@ -1117,7 +1136,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
-      undo: undo && !watching,
+      undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : [...(await openActs(world)), ...(restore ? [{ kind: "restore" }] : [])],
@@ -1143,19 +1162,29 @@ export class PostgreSqlCommandOwner {
   private async sightedRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    name: string,
   ): Promise<SightedRead> {
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(
+      scope,
+      context,
+      name === "visitorHint" ? "hint" : undefined,
+    );
     const { authorization, state, installed, resources, visitor } = read;
     return {
+      roles: context.roles,
       client: this.client,
+      scope,
+      context,
       authorization,
       visitor,
       head: state.coveredHeadSequence,
+      stored: state,
       state: state.document.state,
       resources,
       installed,
       sight: await this.visitorSight(read),
       person: (id) => publicVisitor(state.document.state, id),
+      reader: read.reader,
     };
   }
 
@@ -1167,7 +1196,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight);
@@ -1191,7 +1220,10 @@ export class PostgreSqlCommandOwner {
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
     const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
-      const resources = await this.reader.visitorResources(authorization, scope, "policies");
+      const resources = await this.reader.visitorResources(authorization, scope, [
+        "policies",
+        "spaces",
+      ]);
       const facts = await this.reader.installedFacts(authorization, scope, resources);
       return { resources, facts };
     });
@@ -1266,7 +1298,7 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(scope, context, "look");
     const look = await this.projectLook(read, context, await this.visitorSight(read));
     return { look, stored: read.state };
   }
@@ -1318,7 +1350,7 @@ export class PostgreSqlCommandOwner {
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
       guest,
-      ...(guest && !watching && { playingGuest: true }),
+      ...(guest && !watching && { playingGuest: true, roles: context.roles }),
       watching,
       clockPolicy: state.clockPolicy,
     });
@@ -3235,19 +3267,30 @@ export class PostgreSqlCommandOwner {
 
   /** When a player's wait ended and what roused them, from the clock changes on the record. */
   async waited(scope: RuntimeScope, commandId: CommandId) {
-    const clock = await this.reader.waitedClock(
-      await this.clockAuthorization(scope),
+    const authorization = await this.clockAuthorization(scope);
+    const clock = await this.reader.waitedClock(authorization, scope, commandId);
+    if (!clock) return;
+    const points = await this.reader.waitedPoints(
+      authorization,
       scope,
       commandId,
+      clock.simulationAnchor,
     );
-    return (
-      clock && {
+    const scoreChanges = points.flatMap((value) => {
+      const fact = gameFactOf(value);
+      if (fact?.action !== "game-points" || !fact.credit) return [];
+      const { at, act, says } = fact.credit;
+      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
+    });
+    return {
+      scoreChanges,
+      waited: {
         simulationTime: clock.simulationAnchor.toString(),
         ...(clock.wait?.roused && {
           roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
         }),
-      }
-    );
+      },
+    };
   }
 
   /** The acts waiting in this place, kept as the world's own system principal. */
@@ -3851,28 +3894,31 @@ export class PostgreSqlCommandOwner {
     const installed = await this.reader.installedResources(authorization, scope);
     return authoredValues(installed.resources);
   }
-  /**
-   * The world's own names and places, never personal details, and whether its space is open to
-   * strangers (`sharedGuests`), from the installed visitor policy; without one, none and invited.
-   */
+  /** Media intake uses the pack's guest policy independently of player entry. */
+  async mediaIntakeMode(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
+    const installed = await this.reader.installedResources(authorization, scope, "policies");
+    return screeningPolicy(installed.resources)?.sharedGuests === true ? "open" : "invited";
+  }
+  /** The pack supplies the story names. The world's entry determines who can hear them. */
   async personalDetailsWorld(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
   ): Promise<PersonalDetailsSpace> {
     // A timeline ID is opaque: its stored kind says whether it is a branch, as the actor owner reads it.
-    const kind = await withClientTransaction(
+    const timeline = await withClientTransaction(
       this.client,
       { authorization, begin: "BEGIN READ ONLY" },
       async () => {
         const result = await this.client.query(
-          "SELECT kind FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3",
-          [scope.tenantId, scope.worldId, scope.timelineId],
+          `SELECT kind, clockgrove.invited_players($1,$2,$3,$4) AS invited
+           FROM clockgrove.timelines WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3`,
+          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId],
         );
-        return (result.rows[0] as { kind: string } | undefined)?.kind;
+        return result.rows[0] as { kind: string; invited: boolean } | undefined;
       },
     );
     const installed = await this.reader.installedResources(authorization, scope, "policies");
-    return judgedSpace(kind, installed.resources);
+    return judgedSpace(timeline?.kind, timeline?.invited, installed.resources);
   }
   /**
    * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the

@@ -12,7 +12,7 @@ import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "nod
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { provisionWorld } from "@clockgrove/application";
+import { placesPolicyOf, provisionWorld } from "@clockgrove/application";
 import {
   constructActorAddress,
   decodeActorTargetBinding,
@@ -77,6 +77,7 @@ const wranglerPackage = require.resolve("wrangler/package.json");
 const { Miniflare, convertV4MiniflareOptions } = createRequire(wranglerPackage)("miniflare");
 /** The production entry with the MCP installation operator composed (./world-entry.ts). */
 const ENTRY = path.resolve(import.meta.dirname, "world-entry.ts");
+export const HOSTED_ENTRY = path.resolve(import.meta.dirname, "../src/cloudflare-entry.ts");
 /** The compatibility date and flags of the deployed Worker (infra/wrangler/*.json). */
 const COMPATIBILITY_DATE = "2026-10-01";
 const COMPATIBILITY_FLAGS = ["nodejs_compat"];
@@ -106,11 +107,19 @@ export interface LocalDatabaseFixture {
   ): Promise<T>;
 }
 
+// A restarted Worker must be able to read the conversation artifacts of the same test database.
+const fixtureArtifacts = new WeakMap<LocalDatabaseFixture, string>();
+
 export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
   readonly storage?: "saved" | "ephemeral";
   /** Caller-owned disposable database with a schema already installed, for restart journeys. */
-  readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
+  readonly database?: {
+    fixture: LocalDatabaseFixture;
+    mode: "provision" | "resume";
+    /** The journey delivers pending dispatches through the place owner itself. */
+    manualReactions?: boolean;
+  };
   readonly spendCapMicrousd?: number;
   /** Loopback stand-in for gateway journeys. Never set by a pack or CLI argument. */
   readonly gatewayOrigin?: string;
@@ -327,12 +336,15 @@ function adminConnection(environment: Readonly<Record<string, string>>): string 
 
 /**
  * Bundle the local Worker, or another `entry` such as the hosted one, under the caller's temporary
- * directory and return its entry path. Inside a Vitest run whose global setup built the local Worker
- * (test/local-worker-setup.ts), every process of the run uses that one build.
+ * directory and return its entry path. Vitest runs share the build of the entry their global setup prepared.
  */
 export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<string> {
-  const built = process.env.VITEST && process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
-  if (built && entry === ENTRY) return built;
+  if (process.env.VITEST) {
+    if (entry === ENTRY && process.env.CLOCKGROVE_TEST_LOCAL_WORKER)
+      return process.env.CLOCKGROVE_TEST_LOCAL_WORKER;
+    if (entry === HOSTED_ENTRY && process.env.CLOCKGROVE_TEST_HOSTED_WORKER)
+      return process.env.CLOCKGROVE_TEST_HOSTED_WORKER;
+  }
   const output = path.join(owner, "bundle");
   const config = path.join(owner, "wrangler.json");
   await writeFile(
@@ -369,7 +381,9 @@ export async function bundleLocalWorker(owner: string, entry = ENTRY): Promise<s
     },
   );
   if (bundled.error !== undefined || bundled.status !== 0)
-    throw new Error(`the Worker did not bundle:\n${bundled.stderr}`);
+    throw new Error(
+      `the Worker did not bundle (${bundled.error ?? bundled.signal ?? bundled.status}):\n${bundled.stderr}`,
+    );
   const entries = (await readdir(output)).filter((name) => name.endsWith(".js"));
   if (entries.length !== 1 || entries[0] === undefined)
     throw new Error(`the Worker bundle has ${entries.length} entries`);
@@ -428,12 +442,19 @@ export async function runLocalWorld(
     const { artifact, birth } = await localWorldBirth(source);
     if (options.storage === "saved")
       save = await openLocalSave(pack, artifact.contentHash, options);
+    // A departure is delivered to the other place by the world-reactions consumer.
+    const divided =
+      placesPolicyOf(
+        birth.resources.filter(({ kind }) => kind === "policies"),
+        decodeResource,
+      ) !== undefined;
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
     if (firstSpace === undefined) throw new Error("the pack declares no space");
     const scenario =
       options.scenario === undefined ? undefined : await readScenario(pack, options.scenario);
+    const consumeEffects = scenario?.externalEffects !== "held";
     // The world trusts a test issuer of its own; each principal's token lasts as long as the world.
     const issuer = await createTestIssuer();
     const issuers: TrustedIssuerSetting[] = [
@@ -689,10 +710,15 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const artifactKey =
+            save?.artifact ??
+            ((provided?.mode === "resume" && fixtureArtifacts.get(provided.fixture)) ||
+              randomBytes(32).toString("base64url"));
+          if (provided) fixtureArtifacts.set(provided.fixture, artifactKey);
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
-            keys: { "local-kek-1": save?.artifact ?? randomBytes(32).toString("base64url") },
+            keys: { "local-kek-1": artifactKey },
           });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
@@ -795,38 +821,34 @@ export async function runLocalWorld(
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
-                ...(showcase
-                  ? {
-                      COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE,
-                      WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
-                      WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
-                    }
-                  : {}),
+                ...(showcase && { COGNITIVE_INDEXING_QUEUE: INDEXING_QUEUE }),
+                ...((showcase || divided) && {
+                  WORLD_REACTIONS_QUEUE: REACTIONS_QUEUE,
+                  WORLD_REACTIONS_DLQ: `${REACTIONS_QUEUE}-dlq`,
+                }),
                 EXTERNAL_EFFECTS_QUEUE: EXTERNAL_EFFECTS_QUEUE,
                 EXTERNAL_EFFECTS_DLQ: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
               },
-              queueConsumers:
-                scenario?.externalEffects === "held"
-                  ? {}
-                  : {
-                      ...(showcase
-                        ? {
-                            [INDEXING_QUEUE]: { maxBatchTimeout: 0 },
-                            [REACTIONS_QUEUE]: {
-                              maxBatchTimeout: 0,
-                              // Match the native owner's reaction retry ceiling.
-                              maxRetries: 30,
-                              deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
-                            },
-                            [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
-                          }
-                        : {}),
-                      [EXTERNAL_EFFECTS_QUEUE]: {
-                        maxBatchTimeout: 0,
-                        maxRetries: EXTERNAL_EFFECTS_RETRIES,
-                        deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
-                      },
+              queueConsumers: {
+                ...(!provided?.manualReactions &&
+                  (divided || (showcase && consumeEffects)) && {
+                    [REACTIONS_QUEUE]: {
+                      maxBatchTimeout: 0,
+                      // Match the native owner's reaction retry ceiling.
+                      maxRetries: 30,
+                      deadLetterQueue: `${REACTIONS_QUEUE}-dlq`,
                     },
+                    [`${REACTIONS_QUEUE}-dlq`]: { maxBatchTimeout: 0 },
+                  }),
+                ...(consumeEffects && {
+                  ...(showcase && { [INDEXING_QUEUE]: { maxBatchTimeout: 0 } }),
+                  [EXTERNAL_EFFECTS_QUEUE]: {
+                    maxBatchTimeout: 0,
+                    maxRetries: EXTERNAL_EFFECTS_RETRIES,
+                    deadLetterQueue: `${EXTERNAL_EFFECTS_QUEUE}-dlq`,
+                  },
+                }),
+              },
               bindings: {
                 ...bindings,
                 LOCAL_TOWN_WORLD_ID: scope.worldId,

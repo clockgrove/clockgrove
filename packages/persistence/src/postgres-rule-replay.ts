@@ -45,7 +45,7 @@ const evidenceCrosses = (type: string, payload: unknown, recovery: boolean) => {
   if (type === VISITOR_HOLDING) return recovery;
   if (type !== VISITOR_SENSE) return false;
   const kind = (payload as { kind?: unknown } | null)?.kind;
-  return kind === "light-changed" || (recovery && kind === "discovered");
+  return kind === "light-changed" || (recovery && (kind === "discovered" || kind === "light-seen"));
 };
 
 function personaWhisper(payload: unknown): boolean {

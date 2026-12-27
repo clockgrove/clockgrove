@@ -20,11 +20,19 @@ export class ReadingOrderError extends Error {
  * A cause that is in none of the records (it is hidden, or before where they begin) is not done for.
  */
 export function readingOrder<E extends OrderedEvent>(records: readonly (readonly E[])[]): E[] {
+  return readingOrderPrefix(records, new Set());
+}
+
+/** A visible cause beyond these windows still blocks its effect and everything behind it. */
+export function readingOrderPrefix<E extends OrderedEvent>(
+  records: readonly (readonly E[])[],
+  laterCauses: ReadonlySet<string>,
+): E[] {
   const places = records
     .filter((record) => record.length > 0)
     .map((record) => ({ id: record[0]!.partitionId as string, record, next: 0 }));
   const done = new Set<string>();
-  const known = new Set<string>();
+  const known = new Set<string>(laterCauses);
   for (const { id, record } of places)
     for (const [index, event] of record.entries()) {
       const before = record[index - 1];
@@ -88,7 +96,7 @@ export function readingOrder<E extends OrderedEvent>(records: readonly (readonly
     for (const other of waiting.get(event.eventId) ?? []) offer(other);
     waiting.delete(event.eventId);
   }
-  if (read.length !== known.size)
+  if (laterCauses.size === 0 && read.length !== known.size)
     throw new ReadingOrderError("an event's cause comes after it in the records");
   return read;
 }

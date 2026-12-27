@@ -1,6 +1,27 @@
 import { decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
 
+/** App evidence is never a world action or an engine charge. */
+export const LIVING_REPORT_META = "clockgrove.dev/client-report";
+export interface LivingReport {
+  reportId: string;
+  tool: string;
+  app: string;
+  version: string;
+  words?: string;
+  modelCalls: readonly {
+    feature: string;
+    requestedModel: string;
+    servedModel: string | null;
+    inputTokens: number;
+    outputTokens: number;
+    /** The provider's USD amount, or null when it gave none. */
+    costUsd: number | null;
+    latencyMs: number;
+    firstTextMs: number | null;
+  }[];
+}
+
 type Player = { token: string };
 type Entry = { token?: string; name?: string };
 /** Acts are supplied by the world's registered families. Fill in the fields of a may.act choice. */
@@ -97,25 +118,6 @@ function fields<T extends Record<string, ReadField<unknown>>>(shape: T) {
     for (const [key, read] of Object.entries(shape)) read(input[key], path + "." + key);
     return input as DecodedFields<T>;
   };
-}
-
-const publishedEvent = fields({ eventId: string, category: string, text: string });
-const explanation = fields({
-  eventId: string,
-  text: maybe(string),
-  why: maybe(fields({ reasonCode: maybe(string), modality: maybe(string), causes: list(record) })),
-});
-
-function explainedEvent(value: unknown, path: string) {
-  const event = explanation(value, path);
-  // Gazette citations carry public sentences and causes without a personal perception.
-  if (event.why && event.why.reasonCode === undefined) {
-    publishedEvent(value, path);
-    list(publishedEvent)(event.why.causes, path + ".why.causes");
-    if (event.why.modality !== undefined)
-      throw new ContractDecodeError(path + ".why.reasonCode", "expected a perception reason");
-  }
-  return event;
 }
 
 function speed(value: unknown, path: string) {
@@ -240,6 +242,25 @@ const game = fields({
   ending: maybe(string),
   says: maybe(string),
 });
+
+const perceivedEvent = fields({
+  eventId: string,
+  text: maybe(string),
+  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+});
+const published = { eventId: string, category: string, text: string };
+const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
+
+// One answer can mix personal perceptions with citations from the public gazette.
+function explainedEvent(value: unknown, path: string) {
+  const event = record(value, path);
+  if (event.why !== undefined && event.private === undefined && event.speech === undefined) {
+    const why = record(event.why, path + ".why");
+    if (why.reasonCode === undefined && why.modality === undefined)
+      return publishedEvent(value, path);
+  }
+  return perceivedEvent(value, path);
+}
 
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {

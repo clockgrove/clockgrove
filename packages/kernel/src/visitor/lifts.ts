@@ -35,6 +35,7 @@ import {
   staysInRoom,
 } from "./characters.js";
 import { commonsVisitorMap } from "./commons-map.js";
+import { walkMarks } from "./footprints.js";
 import { tiredDenial, workDone } from "./know-how.js";
 import {
   bodyKind,
@@ -588,6 +589,13 @@ export function decideLiftCarried(
       objectId,
       bearers,
       by,
+      ...walkMarks(
+        led,
+        state,
+        { kind: "moved", fromSpaceId: from, spaceId: crossing.spaceId, exit: exit.name },
+        by.kind === "character" ? bodyKind(thingIn(state, by.objectId)!) : VISITOR_BODY_KIND,
+        [objectId, ...heldIn(current, by)],
+      ),
       fromSpaceId: from,
       spaceId: crossing.spaceId,
       exit: exit.name,

@@ -1,10 +1,13 @@
 import { decodeOpaqueId, type EventId } from "@clockgrove/contracts";
 import {
+  applyKeptClosures,
   applyKeptPoints,
+  closuresHere,
   createWorldState,
   type GameDeclaration,
   keptThroughUndo,
   type PlaceDeclaration,
+  undoneFactOf,
 } from "@clockgrove/domain";
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
@@ -29,6 +32,7 @@ export function undoneElsewhere(
   const [undone] = events;
   if (back === undefined || "refused" in back || back.places.length === 0 || !undone || !route)
     return undefined;
+  const closures = undoneFactOf((undone.payload as { fact: unknown }).fact)?.closures;
   const { tenantId, worldId, timelineId } = command.target;
   const world = {
     authorization: {
@@ -71,13 +75,16 @@ export function undoneElsewhere(
         const revision = left.revision + 1n;
         const { state, schedules } = locked.document;
         const kept = keptThroughUndo(games, state.games, left.facts ?? []);
-        const changed = createWorldState({ ...applyKeptPoints(state, kept), revision });
+        const local = closuresHere(state, closures);
+        const restored = applyKeptClosures(applyKeptPoints(state, kept), local);
+        const changed = createWorldState({ ...restored, revision });
         const fact = {
           action: "undone",
           acts: back.acts,
           players: back.players,
           engine: back.engine,
           kept,
+          ...(local.length && { closures: local }),
         };
         const append = appendControl(
           request,
@@ -86,7 +93,7 @@ export function undoneElsewhere(
           {
             ...clockChange(UNDO, left.clock, clockPolicy),
             revision: revision.toString(),
-            ...(kept.length && { fact }),
+            ...((kept.length || local.length) && { fact }),
           },
           {
             changed,

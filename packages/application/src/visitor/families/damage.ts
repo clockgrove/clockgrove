@@ -1,9 +1,10 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { createWorldState, personaHolder } from "@clockgrove/domain";
+import { createWorldState, isCharacter, personaHolder } from "@clockgrove/domain";
 import {
   type DamageAct,
   decideDamage,
   perceiveDamage,
+  visitorBodySenses,
   visitorDark,
   visitorFact,
 } from "@clockgrove/kernel";
@@ -21,7 +22,7 @@ import {
 import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { handsMap, settlingGone } from "../mobility.js";
+import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { applyRestoration, restore } from "../restore.js";
@@ -52,7 +53,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
   events: [VISITOR_USE],
   perceived: true,
   receipt: damageReceipt,
-  decode({ payload }) {
+  decode({ payload, installed }) {
     const { confirmCommandId: _, ...rest } = payload;
     if (!holdsOnly(rest, "action")) return;
     const back = decodeAction<{ kind: "restore"; targetId: ObjectId }>(
@@ -62,13 +63,24 @@ export const damageFamily: VisitorFamily<"damage"> = {
     );
     if (back) return joined({ restore: back.targetId, ...confirmationOf(payload) });
     const damage = decodeAction<Strike>(
-      { hit: ["toolId", "targetId"], mend: ["toolId", "targetId", "materialId"] },
+      {
+        strike: ["toolId", "targetId"],
+        hit: ["toolId", "targetId"],
+        mend: ["toolId", "targetId", "materialId"],
+      },
       rest.action,
-      (_, value) => !!decodeOpaqueId(value, "ObjectId"),
+      (field, value) =>
+        !!decodeOpaqueId(
+          value,
+          field === "targetId" && (rest.action as Strike).kind === "strike"
+            ? "WorldPersonaId"
+            : "ObjectId",
+        ),
     );
+    if (damage?.kind === "strike" && !installed.policy.playerNeeds?.harmSteps?.blow) return;
     return damage && joined({ damage, ...confirmationOf(payload) });
   },
-  offers({ things, act }) {
+  offers({ things, act, people }) {
     const map = handsMap(act.installed);
     const solid = things.filter(
       ({ objectId, entity }) =>
@@ -81,62 +93,91 @@ export const damageFamily: VisitorFamily<"damage"> = {
       tells: `using ${name}`,
       gives: { materialId: id },
     }));
-    return solid
-      .filter((t) => t.held)
-      .flatMap((tool) =>
-        solid.flatMap((target) => {
-          if (tool === target) return [];
-          const ids = { toolId: tool.id, targetId: target.id };
-          const hit = { kind: "hit", ...ids };
-          const offers = [
-            offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
-          ];
-          const piece = target.entity.damage?.piece;
-          if (
-            ["marked", "cracked"].includes(
-              String(visitorFact(map, target.objectId, "condition")),
-            ) ||
-            (piece?.whole && !piece.heap)
-          ) {
-            const mend = { kind: "mend", ...ids };
-            offers.push(
-              offer(
-                mend,
-                `mend ${target.name} with ${tool.name}`,
-                VISITOR_USE,
-                { action: mend },
-                {
-                  materialId: {
-                    kind: "one",
-                    says: "what to mend it with",
-                    needed: true,
-                    of: materials,
+    const steps = map.playerNeeds?.harmSteps;
+    const targets =
+      steps?.residents && steps.blow
+        ? [...solid, ...things.filter((t) => isCharacter(t.entity) && !solid.includes(t))]
+        : solid;
+    const blows =
+      steps?.blow &&
+      visitorBodySenses(map).includes("sight") &&
+      !visitorDark(map, act.spaceId, act.state, act.senses)
+        ? solid
+            .filter((t) => t.held)
+            .flatMap((tool) =>
+              people.flatMap((target) => {
+                if (target.id === act.personaId) return [];
+                const action = { kind: "strike", toolId: tool.id, targetId: target.id };
+                return [
+                  offer(action, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action }),
+                ];
+              }),
+            )
+        : [];
+    return [
+      ...blows,
+      ...solid
+        .filter((t) => t.held)
+        .flatMap((tool) =>
+          targets.flatMap((target) => {
+            if (tool === target) return [];
+            const ids = { toolId: tool.id, targetId: target.id };
+            const hit = { kind: "hit", ...ids };
+            const offers = [
+              offer(hit, `hit ${target.name} with ${tool.name}`, VISITOR_USE, { action: hit }),
+            ];
+            const piece = target.entity.damage?.piece;
+            if (
+              ["marked", "cracked"].includes(
+                String(visitorFact(map, target.objectId, "condition")),
+              ) ||
+              (piece?.whole && !piece.heap)
+            ) {
+              const mend = { kind: "mend", ...ids };
+              offers.push(
+                offer(
+                  mend,
+                  `mend ${target.name} with ${tool.name}`,
+                  VISITOR_USE,
+                  { action: mend },
+                  {
+                    materialId: {
+                      kind: "one",
+                      says: "what to mend it with",
+                      needed: true,
+                      of: materials,
+                    },
                   },
-                },
-              ),
-            );
-          }
-          return offers;
-        }),
-      );
+                ),
+              );
+            }
+            return offers;
+          }),
+        ),
+    ];
   },
   run(act, input) {
     if ("restore" in input) return restore(act, input.restore, input.confirmCommandId);
     const { damage, confirmCommandId } = input;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
-    const ids = findOperands(act, damage.toolId, damage.targetId);
+    const ids = findOperands(
+      act,
+      damage.toolId,
+      damage.kind === "strike" ? undefined : damage.targetId,
+    );
     if (!ids.ok) return refused(ids);
     const toolId = ids.first,
       targetId = ids.other!;
-    let action: Strike = { kind: "hit", toolId, targetId };
+    let action: Strike =
+      damage.kind === "strike" ? { ...damage, toolId } : { kind: "hit", toolId, targetId };
     if (damage.kind === "mend") {
       const material = findOperands(act, damage.materialId);
       if (!material.ok) return refused(material);
       action = { kind: "mend", toolId, targetId, materialId: material.first };
     }
     const confirm = confirming(act, damage, confirmCommandId !== undefined);
-    if (!confirm.matches()) return confirm.mismatch();
+
     const person = personaHolder(act.personaId);
     const tired = tooTired(act, person);
     if (tired) return tired;
@@ -146,6 +187,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       act.current,
       {
         ...act,
+        ...damageContact(act),
         roles: act.standingRoles ?? act.request.authorityDecision.inputs.roles,
         presentPersonas: held.holdings.presentPersonas,
       },
@@ -153,14 +195,17 @@ export const damageFamily: VisitorFamily<"damage"> = {
       act.eventId,
     );
     if (!result.ok) return refused(result);
-    const falls =
-      result.changes.some((c) => c.how === "collapse" && c.spaceId === act.spaceId) &&
-      !visitorDark(map, act.spaceId, act.state, act.senses);
+    const notices = damageNotices(map, act.state, result.state, result.changes, act.senses);
     const broken = result.changes.some((c) => c.objectId === targetId && c.to === "broken");
-    const warning = confirm.warning(targetId, broken ? { broken: true } : undefined, {
-      use: action.kind,
-      breaking: falls,
-    });
+    const warning =
+      action.kind === "strike"
+        ? confirm.falls(notices)
+        : confirm.warning(
+            targetId,
+            broken ? { broken: true } : undefined,
+            { use: action.kind },
+            notices,
+          );
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
     const payload = {
@@ -175,7 +220,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     };
     const append = worked(act, person).append(VISITOR_USE, payload, {
       ...settlingGone(act, next),
-      notices: damageNotices(map, act.state, next, result.changes, act.senses),
+      notices,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
     });
     return act.perceiveEvents(append);

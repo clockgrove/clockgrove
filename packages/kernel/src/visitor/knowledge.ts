@@ -70,6 +70,7 @@ export type VisitorSenseFact =
       readonly personaId: WorldPersonaId;
       readonly objectId: ObjectId;
       readonly burning: boolean;
+      readonly asked?: ObjectId;
     };
 
 // package-export

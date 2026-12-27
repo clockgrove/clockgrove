@@ -89,6 +89,7 @@ import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { settlePlayerClock } from "./player-clock.js";
+import { perceptionNames } from "./reads/perception.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
 import {
@@ -184,7 +185,9 @@ export function runKernel(
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
   visit?: Visit,
-  placementPolicy: InstalledVisitorPolicy["policy"] | undefined = resident?.map?.policy,
+  placementPolicy:
+    | (InstalledVisitorPolicy["policy"] & Pick<InstalledVisitorPolicy, "facts">)
+    | undefined = resident?.map?.policy,
   pick?: UtilityPick,
   searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
   /** What a place of many needs of the others: their rooms, or the event of one it answers. */
@@ -378,6 +381,9 @@ export function runKernel(
           state.structure?.some((part) => part.build)) && {
           passages: placementPolicy,
         }),
+      ...(placementPolicy?.facts?.some((f) => f.fact === "footing" && f.value === "soft") && {
+        ground: placementPolicy,
+      }),
       ...orderFacts(state, locked, placementPolicy),
       ...(searchMap && { search: { map: searchMap, perception: perception?.policy } }),
     }) as unknown as WorldKernelInput;
@@ -452,6 +458,19 @@ export function runKernel(
     );
   }
   const readPlace = (seeds: PlaceSeeds) => live?.glance(seeds) ?? basis.state();
+  // Without standing sounds the command has no listener roster or locked sense list.
+  const placed =
+    placementPolicy && command.type === "containment.put"
+      ? thingsOf(basis)((command.payload as { objectId: string }).objectId)
+      : undefined;
+  const beforePlacement =
+    placed?.burning && perception?.policy.actors.length
+      ? readPlace({
+          things: [placed.objectId],
+          referenced: [...perceptionNames(perception.policy)],
+          personas: authorityDecision.inputs.personaId ? [authorityDecision.inputs.personaId] : [],
+        })
+      : undefined;
   const possessions = locked.holdings?.possessions ?? [];
   const facts = firing?.facts ?? resident?.map?.facts;
   const map = placementPolicy && {
@@ -707,13 +726,19 @@ export function runKernel(
       dispatchCounts[channel] += prefix.previewDispatchIntents[channel];
 
   const sensory =
-    placementPolicy?.standingSounds?.length &&
+    placementPolicy &&
+    (placementPolicy.standingSounds?.length || placed?.burning) &&
     events.length &&
     (locked.visitorListeners?.length || perception?.policy.actors.length)
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
-          senses: locked.visitorSenses ?? emptyVisitorSenses,
+          ...(beforePlacement && { beforePlacement }),
+          senses:
+            locked.visitorSenses ??
+            (placed?.burning
+              ? { ...emptyVisitorSenses, burning: [placed.objectId] }
+              : emptyVisitorSenses),
           listeners: locked.visitorListeners ?? [],
           ...(perception && { perceivers: perception.policy }),
           occupants: (room) =>

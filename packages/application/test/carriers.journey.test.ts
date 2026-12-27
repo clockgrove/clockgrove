@@ -46,7 +46,7 @@ const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
 const ports = { sha256: sha256Hex };
 const packPorts = createSimulatorPackPorts(ports);
 
-async function road(propulsion: string) {
+async function road(propulsion: string, softCrew?: number) {
   const source = await lighthouseSource((policy) => ({
     ...policy,
     carrying: true,
@@ -73,14 +73,15 @@ async function road(propulsion: string) {
     [cart, "bears", 215000],
     [cart, "mass", 40000],
     [cart, "material", "oak"],
-    [cart, "moves", "rolled"],
-    [cart, "people", propulsion === "pull" ? 4 : 1],
+    ...(softCrew ? [] : [[cart, "moves", "rolled"]]),
+    [cart, "people", softCrew ?? (propulsion === "pull" ? 4 : 1)],
     [cart, "propulsion", propulsion],
     [cart, "riderMass", 70000],
     [cart, "runsOn", ["road"]],
 
     ["beacon.gallery", "ground", "road"],
     ["beacon.glass", "mass", 200],
+    ...(softCrew ? [["beacon.hall", "footing", "soft"]] : []),
     ["beacon.hall", "ground", "road"],
     [hammer, "mass", 3000],
     [hammer, "material", "iron"],
@@ -103,7 +104,10 @@ async function road(propulsion: string) {
         objectId: cart,
         owner: {
           kind: "persona" as const,
-          personaId: decodeOpaqueId(propulsion === "pull" ? "bo" : "ada", "WorldPersonaId"),
+          personaId: decodeOpaqueId(
+            !softCrew && propulsion === "pull" ? "bo" : "ada",
+            "WorldPersonaId",
+          ),
         },
       },
     ],
@@ -369,4 +373,36 @@ it.each(["row", "ride", "drive"])("lets a solo operator %s and leave the carrier
   await act("ada", "visitor.move", { exit: "south" });
   expect(state().visitors?.[0]?.spaceId).toBe("beacon.hall");
   expect(state().entities.find((e) => e.objectId === cart)?.spaceId).toBe("beacon.gallery");
+});
+
+it.each([
+  ["ride", 1],
+  ["row", 2],
+  ["drive", 2],
+  ["pull", 2],
+] as const)("preserves a walker's trail unless the operator walks (%s)", async (kind, crew) => {
+  const { act, state } = await road(kind, crew);
+  await act("ada", "visitor.join", {});
+  for (const exit of ["north", "south"])
+    expect((await act("ada", "visitor.move", { exit })).code).toBeUndefined();
+  const before = state().footprints;
+  expect(before).toMatchObject([{ spaceId: "beacon.hall", direction: "from", exit: "north" }]);
+  if (crew === 1) {
+    await act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: cart } });
+  } else {
+    await act("bo", "visitor.join", {});
+    await act("ada", "visitor.commons", {
+      action: { kind: "lift", objectId: cart, personId: "bo" },
+    });
+    await act("bo", "visitor.commons", {
+      action: { kind: "accept", objectId: cart, personId: "ada", help: "lift" },
+    });
+  }
+  expect((await act("ada", "visitor.move", { exit: "north" })).code).toBeUndefined();
+  expect(state().entities.find((e) => e.objectId === cart)?.spaceId).toBe("beacon.gallery");
+  if (kind === "pull")
+    expect(state().footprints).toMatchObject([
+      { spaceId: "beacon.hall", direction: "toward", exit: "north" },
+    ]);
+  else expect(state().footprints).toEqual(before);
 });

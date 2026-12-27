@@ -19,7 +19,12 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
     if (!rest.length) return { events };
     const paper = await readPaper(() => cited(BigInt(day), rest));
     if ("ok" in paper) throw new SharedRefusal(paper);
-    return { events: [...list(events), ...paper.events] };
+    // The paper explains inclusion without claiming the guest saw or heard the event.
+    const published = paper.events.map((event) => ({
+      ...event,
+      why: { ...event.why, reasonCode: "gazette" },
+    }));
+    return { events: [...list(events), ...published] };
   },
   readOnly: true,
 });

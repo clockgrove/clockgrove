@@ -5,9 +5,20 @@ initiating event id. The graph keeps each support’s standing position after re
 needs a held tool and distinct reachable things. Pickup, drop and placement go through the ordinary mobility
 decision. Commit the result only on success. In a shared world supply the map with ownership and
 consent installed. The entire cascade needs permission, including the tool when it wears, the
-material spent and the part a fall strikes. Bodies cannot be damaged by these rules.
+material spent and the part a fall strikes. Bodies are protected unless the pack declares harm steps.
 
 [word-budget]: # (103)
+
+## Contact with bodies
+
+With [harm steps](player-needs.md), send a `visitor.use` action of kind `strike` with a
+held `toolId` and the unique other player’s visible persona as `targetId`. Use `hit`
+for a resident. A physical drop lands once even when intact. Each collapsing part
+lands in its destination room. Check the whole partition before committing any
+wear, movement or injury. Keep injuries private in the initiating damage record,
+including the critical line for replay. Only personal fatal care can confirm death.
+
+[word-budget]: # (86)
 
 ## Groups and stores
 

@@ -21,8 +21,9 @@ their facts:
 
 | Event | Says |
 | --- | --- |
-| `person.learned` | who learned what, `by` whom they were taught, what they read, or their own work |
-| `person.worked` | who worked, and the time `until` which they need rest |
+| `person.learned` | who learned what, `by` whom they were taught, what they read, or their own work. Optional `source` stays in the persona’s `lessons` |
+| `person.worked` | the deadline `until` after work or declared `relief` from warmth or food |
+| `way.released` | a character lets go of all agreed ways here before considering a shared load. The exits are visible, the beneficiaries private |
 | `lift.asked` | who asked whom to lift what, and how many `people` it takes |
 | `lift.answered` | who agreed or not, with the `others` in it, who are told |
 | `lift.raised`, `lift.carried`, `lift.set-down` | one act by all its `bearers` |
@@ -37,7 +38,7 @@ is refused `know-how` to whoever lacks any kind that opens it.
 `decideTeaching` is the one act of teaching. Whoever teaches must know it (`not-known`), whoever
 learns must not (`already-known`), and both must be in one room (`not-present`). A player learns from a
 character by asking it to `teach`; its `manner.heeds` says whether it will. Reading a thing the
-pack names, or doing the use that works it out, teaches too.
+pack names, or performing the declared act, teaches too.
 
 [word-budget]: # (82)
 
@@ -45,7 +46,7 @@ pack names, or doing the use that works it out, teaches too.
 
 Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#tiredness), each act of work
 moves `tiredUntil` on by `restMs`. `tirednessOf` counts the acts not yet rested from. At the `limit`
-the next is refused `tired`, until enough world time has passed. Nothing else rests anyone.
+the next is refused `tired`, until enough world time has passed. Warm rest and meals can also shorten this deadline under the pack’s rules.
 
 Work is picking up, putting in, taking out, lifting, and any use but eating or drinking. Walking,
 talking, putting down and giving are not work.

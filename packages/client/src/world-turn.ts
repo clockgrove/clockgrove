@@ -61,6 +61,7 @@ const look = lenient(
     ),
   },
   {
+    made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),
@@ -76,7 +77,7 @@ const look = lenient(
     /** The handles of what the visitor carries. */
     inventory: list(string),
     /** Only a shared guest's look names who is here. */
-    people: list(decodePrivateGamePerson),
+    people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
     /** Only a shared guest's look names the characters it can talk with. */
     residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
@@ -211,7 +212,7 @@ export interface WorldTurn {
 export const decodeWorldTurnRecord = fields(
   {
     place: fields({ id: string, name: string, description: string }),
-    things: list(fields({ id: string, name: string })),
+    things: list(fields({ id: string, name: string }, { contained: yes, holder: string })),
     /** The handles of what the visitor carries, one for each thing. */
     carried: list(string),
     heard: list(decodeHeardSound),
@@ -230,6 +231,7 @@ export const decodeWorldTurnRecord = fields(
     ),
   },
   {
+    people: list(string),
     performed: fields({
       kind: choice(
         "move",
@@ -249,6 +251,38 @@ export const decodeWorldTurnRecord = fields(
 );
 export type WorldTurnRecord = ReturnType<typeof decodeWorldTurnRecord>;
 
+function performedAct(
+  command: WorldTurn["command"],
+  spaceId: string,
+): WorldTurnRecord["performed"] {
+  if (!command) return;
+  const { action, result } = command;
+  if (result.status !== "committed" || result.visitorSpaceId !== spaceId) return;
+  switch (action.kind) {
+    case "move":
+      return { kind: "move", target: action.exit };
+    case "mobility": {
+      const act = action.action;
+      if (act.kind === "give") return;
+      return { kind: act.kind === "placeInContainer" ? "put" : act.kind, target: act.objectId };
+    }
+    case "sense":
+      return result.lightChanged
+        ? { kind: action.action.kind, target: action.action.target }
+        : undefined;
+    case "fasten":
+    case "unfasten":
+    case "force":
+      if (
+        result.fastening === "fastened" ||
+        result.fastening === "open" ||
+        result.fastening === "forced"
+      )
+        return { kind: action.kind, target: action.target };
+  }
+  return undefined;
+}
+
 /**
  * The turn's record. A look lists every change the visitor ever heard, so this turn's are those its
  * perceptions tell, where they tell them, and then those the look before did not have; a first look
@@ -259,7 +293,7 @@ export function worldTurnRecord(
   before?: WorldTurn,
 ): WorldTurnRecord {
   type Line = WorldTurnRecord["lines"][number];
-  const heard = look.soundChanges ?? [];
+  const heard = look.withoutHearing ? [] : (look.soundChanges ?? []);
   const changes = new Map(
     heard.map(({ eventId, kind, text, sound, exit, distanceM }): [string, Line] => [
       eventId,
@@ -299,23 +333,22 @@ export function worldTurnRecord(
   if (before !== undefined)
     for (const [eventId, line] of changes)
       if (!earlier.has(eventId) && !cited.has(eventId)) lines.push(line);
-  const action =
-    command?.result.status === "committed" && command.result.visitorSpaceId === look.spaceId
-      ? command.action
-      : undefined;
-  const performed =
-    action?.kind === "move"
-      ? { kind: action.kind, target: action.exit }
-      : action?.kind === "mobility" && action.action.kind === "pickup"
-        ? { kind: action.action.kind, target: action.action.objectId }
-        : undefined;
+  const performed = look.withoutHearing ? undefined : performedAct(command, look.spaceId);
   return {
     ...(performed && { performed }),
     place: { id: look.spaceId, name: look.name, description: look.description },
-    things: look.entities.map(({ id, name }) => ({ id, name })),
+    ...(look.people?.length && { people: look.people.map((person) => person.name) }),
+    things: [
+      ...look.entities.map(({ id, name, container }) => ({
+        id,
+        name,
+        ...(container && { contained: true as const, holder: container.name }),
+      })),
+      ...(look.made ?? []).map(({ id, name }) => ({ id, name })),
+    ],
     carried: look.inventory ?? [],
     ...(look.withoutHearing && { withoutHearing: true }),
-    heard: look.heard ?? [],
+    heard: look.withoutHearing ? [] : (look.heard ?? []),
     lines,
   };
 }

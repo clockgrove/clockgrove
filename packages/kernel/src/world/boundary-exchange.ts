@@ -72,9 +72,10 @@ export function boundaryExchangeRefusal(
     )
       return "payload.objectId";
   }
-  const amount = boundaryAmountPath(state, policy, payload);
-  if (amount !== undefined) return amount;
   const payment = payload.direction === "export" ? source.payment : undefined;
+  const price = payload.quantity * (payment?.perUnit ?? 1);
+  const amount = boundaryAmountPath(state, policy, payload, price);
+  if (amount !== undefined) return amount;
   if ((payload.paymentObjectId !== undefined) !== (payment !== undefined))
     return "payload.paymentObjectId";
   if (payment === undefined) return undefined;
@@ -87,7 +88,6 @@ export function boundaryExchangeRefusal(
       state.ecology?.perishables.some((entry) => entry.objectId === purse.objectId))
   )
     return "payload.paymentObjectId";
-  const price = payload.quantity * payment.perUnit;
   return Number.isSafeInteger(price) &&
     Number.isSafeInteger(purse.resource.quantity + price) &&
     (cursor?.purseRemaining ?? 0) >= price

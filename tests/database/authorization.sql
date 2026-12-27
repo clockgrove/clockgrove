@@ -164,6 +164,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'promotions', 'none'),
   ('clockgrove', 'graph_provider_refusals', 'none'),
   ('clockgrove', 'fork_manifests', 'journal_append'),
+  ('clockgrove', 'fork_points', 'none'),
+  ('clockgrove', 'fork_row_changes', 'none'),
   ('clockgrove', 'event_dispatches', 'journal_append'),
   ('clockgrove', 'artifact_references', 'journal_append'),
   ('clockgrove', 'artifact_data_keys', 'key_rewrap'),
@@ -194,6 +196,8 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'model_calls', 'participant'),
   ('clockgrove', 'model_delivery_heads', 'none'),
   ('clockgrove', 'feature_model_calls', 'journal_append'),
+  ('clockgrove', 'living_report_words', 'journal_append'),
+  ('clockgrove', 'living_reports', 'journal_append'),
   ('clockgrove', 'decision_calls', 'participant'),
   ('clockgrove', 'decision_call_recoveries', 'participant'),
   ('clockgrove', 'actor_documents', 'participant'),
@@ -424,6 +428,7 @@ BEGIN
         'clockgrove.snapshot_cognition', 'clockgrove.decision_cognition_reads', 'clockgrove.decision_utility_inputs', 'clockgrove.fork_manifests', 'clockgrove.artifact_references',
         'clockgrove.artifact_data_keys', 'clockgrove.snapshots',
         'clockgrove.delivery_consent', 'clockgrove.deliveries', 'clockgrove.delivery_sink_receipts',
+        'clockgrove.living_report_words', 'clockgrove.living_reports',
         'clockgrove.channel_bindings', 'clockgrove.conversation_sessions', 'clockgrove.conversation_participants',
         'clockgrove.conversation_messages', 'clockgrove.conversation_turns',
         'clockgrove.agent_runs', 'clockgrove.run_steps', 'clockgrove.model_breaker_transitions', 'clockgrove.model_calls', 'clockgrove.feature_model_calls', 'clockgrove.decision_calls',
@@ -455,6 +460,25 @@ BEGIN
       END IF;
     END LOOP;
   END LOOP;
+END;
+$$;
+
+DO $$
+BEGIN
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a');
+  IF (SELECT count(*) FROM clockgrove.living_reports) <> 1
+     OR (SELECT array_agg(words) FROM clockgrove.living_report_words) IS DISTINCT FROM ARRAY['words-a'] THEN
+    RAISE EXCEPTION 'report visibility did not match tenant and full ceiling';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["operator_evidence"]}');
+  IF (SELECT count(*) FROM clockgrove.living_reports) <> 1
+     OR EXISTS (SELECT FROM clockgrove.living_report_words) THEN
+    RAISE EXCEPTION 'report words require conversation access';
+  END IF;
+  PERFORM pg_temp.act_as('tenant-a', 'principal-a', '{"version":1,"allowedCategories":["conversation"]}');
+  IF EXISTS (SELECT FROM clockgrove.living_reports) OR EXISTS (SELECT FROM clockgrove.living_report_words) THEN
+    RAISE EXCEPTION 'both report tables require operator evidence access';
+  END IF;
 END;
 $$;
 
@@ -1419,9 +1443,9 @@ BEGIN
   FOR seen IN SELECT asked, jsonb_strip_nulls(answer) - 'routing_epoch' - 'revision' AS answer
                 FROM act_answers WHERE asked NOT IN ('own', 'other bytes') AND asked NOT LIKE 'pack %' LOOP
     IF seen.answer IS DISTINCT FROM (CASE seen.asked
-         WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active"}'::jsonb
+         WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active","invited_players":false}'::jsonb
          WHEN 'another''s identity' THEN own - 'standing'
-         WHEN 'a judged act' THEN undecided || jsonb_build_object('admission',
+         WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'admission',
            jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a'))
          WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
          ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN

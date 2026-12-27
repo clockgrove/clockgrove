@@ -456,13 +456,18 @@ it("knows a visitor by its deeds in the light, and by their noise in the dark, l
   expect(await acts(true, [strike])).toEqual({ keeper: noise, porter: next, smith: noise });
 });
 
-it("knows a visitor by what a test of skill let it take as by a plain taking", async () => {
+it("remembers skill misses by sight and successful taking by its deed", async () => {
   const ada = { principalId: "player", worldMembershipId: "member", personaId: "ada" };
   const player = { ...ada, status: "playing", agrees: false, score: 0, awarded: [] };
   const open = [{ gameId: "game-1", game: "heist", since: 100n, players: [player], invited: [] }];
   const games = { started: [{ game: "heist", count: 1 }], open, ended: [], tables: [] };
   const good = { happens: true, words: "Got it." };
-  const lift = { id: "lift", act: { kind: "pickup", ...jar }, good };
+  const lift = {
+    id: "lift",
+    act: { kind: "pickup", ...jar },
+    good,
+    poor: { happens: false, words: "Slipped." },
+  };
   const rules = { players: { min: 1, max: 1 }, endings: [], givingUp: {}, agreeing: {} };
   const heist = { id: "heist", start: { on: "players" }, ...rules };
   const claim = { gameId: "game-1", result: "good", type: "visitor.mobility" };
@@ -471,6 +476,16 @@ it("knows a visitor by what a test of skill let it take as by a plain taking", a
   const known = [["took", what]];
   const believed = await acts(false, [tried], start, { games: [{ ...heist, tests: [lift] }] });
   expect(believed).toEqual({ keeper: known, porter: [], smith: known });
+  const miss: Act = ["visitor.try", { ...tried[1], result: "poor" }, []];
+  for (const dark of [false, true]) {
+    const { episodes, beliefs, page } = await lived(dark, [miss], start, {
+      games: [{ ...heist, tests: [lift] }],
+    });
+    expect(episodes).toEqual({ keeper: dark ? 0 : 1, smith: dark ? 0 : 1, porter: 0 });
+    expect(beliefs).toEqual({ keeper: [], smith: [], porter: [] });
+    expect(page.map((e) => e.type)).toEqual(["visitor.commons"]);
+    expect(commonsReceipt(page[0] as never).payload).not.toHaveProperty("miss");
+  }
 });
 
 it("knows a character by the deeds a visitor asks of it, in the light and in the dark", async () => {

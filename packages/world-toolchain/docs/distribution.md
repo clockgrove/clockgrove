@@ -84,7 +84,9 @@ choice explores at most the position limit, even when the count is hidden.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
 must match what that player can do there on replay. A step with `result` submits a skill claim. The same act without
-a claim remains a separate choice. `forcedWin` means the players can force some win
+a claim remains a separate choice and takes fair when covered. A default fair win alone cannot prove a forced win.
+When the same final act wins the same ending both ways, the walkthrough prefers an explicit winning claim.
+`forcedWin` means the players can force some win
 in finitely many acts against every skill result, resident reply and draw. It is null when exploration stops before
 settling that question. A winning walkthrough alone shows what is possible.
 
@@ -489,9 +491,10 @@ record is unreadable, not won, the golden exists or a wording is missing or misp
 usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
-with one step per played `play_act` or `act` call of the game whose answer set the win; the record's other
-worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
-present), and the receipt's `status`. A score read adds the `observer` slot and game definition
+with one step per `play_act`, `play_undo`, `play_leave` or `act` call in the winning game.
+A returning visitor's `play_join` is a step that reuses their slot and replay token.
+The record's other worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
+entered), and the receipt's `status` when present. `afterJoin` counts arrivals through the score read. A score read adds the `observer` slot and game definition
 when available. The last step checks that observer's win.
 `outcome` is the refusal code, or `playing` or `won`.
 `place` is the answer's look name, `carried` the sorted inventory names and `score` the
@@ -507,7 +510,10 @@ entity on replay fails that step rather than picking one. A player target uses i
 Tokens, game instance ids, model, costs and the agent's own words stay out of the golden.
 Use repeatable `--wording STEP=TEXT` for attempts, speech, whispers, talk, emotes, writing and
 orders. Ruled attempts require it. Other omitted wording and player-created labels use fixed substitutes.
-A change in effect fails the check. Media still needs to be available.
+Saving reports steps with substitute wording. Unsupported fields, personal uploads and ambiguous
+operands fail at save time with the step and field. Offers, votes and dealt pieces use the
+acting player's observations. A paid hint keeps its level and accepts a new quote during replay.
+A change in effect fails the check.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
@@ -520,7 +526,7 @@ moves as `go`, pickups, drops and deposits as `carry`, and other acts directly t
 `play_act`. Retries and confirmations use fresh receipts. Only recorded scores are checked
 through `play_games`.
 
-A golden with a ruled step is live. Without `--live` it is listed as
+A golden with a ruled step or a paid hint is live. Hints need the live world to screen their text before quoting a price. Without `--live` it is listed as
 `Skipped live golden <name> (replay with --live --repeats N)` and not played.
 `--live --repeats N` plays the others first, still in a world with the referee off, then each
 live golden N times in a second world. Only that world gets the author's

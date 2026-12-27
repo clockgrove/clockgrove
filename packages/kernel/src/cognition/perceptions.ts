@@ -4,6 +4,7 @@ import {
   type CognitiveEventDraft,
   DEFAULT_DEED_POLICY,
   type DeedPolicy,
+  decodeCanonicalNode,
   decodeOpaqueId,
   decodePerceptionRecorded,
   PERCEPTION_RECORDED_SCHEMA_VERSION,
@@ -19,8 +20,11 @@ import {
   replayWorldEvents,
   sameCoordinates,
   shelterMatches,
+  type WaySupport,
+  type WorldEntity,
   type WorldEvent,
   type WorldState,
+  withEntities,
   worldEventRole,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
@@ -34,6 +38,7 @@ import {
   RESOLVER_VERSION,
   resolveDelivery,
   resolveVisitorSpeechAudience,
+  visitorSight,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
 import type { VisitorMap } from "../visitor/map.js";
@@ -49,6 +54,7 @@ import {
   perceivedOfDeed,
 } from "./deeds.js";
 import { formClashEpisode, formDeedEpisode, formEpisode } from "./episodes.js";
+import { readMarks } from "./traces.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 // package-export
@@ -309,8 +315,12 @@ export function worldPerceptionInput(
   const regionIds = typeof payload.regionId === "string" ? [payload.regionId] : [];
   // Words are heard, whatever sense the world's other events reach by, unless the policy says.
   const modality =
-    policy.modalities[event.type] ??
-    (event.type === "character.called" || event.type === "order.told" ? "sound" : policy.modality);
+    event.type === "way.released"
+      ? "sight"
+      : (policy.modalities[event.type] ??
+        (event.type === "character.called" || event.type === "order.told"
+          ? "sound"
+          : policy.modality));
   const recipientId =
     event.type === "confrontation.resolved"
       ? event.payload.residentId
@@ -387,6 +397,7 @@ export interface UseSource {
   readonly clash?: boolean;
   /** Defaults to "visitor.use". */
   readonly type?:
+    | "structure.damaged"
     | "visitor.fastening"
     | "visitor.use"
     | "visitor.media"
@@ -477,6 +488,27 @@ export function perceiveWorldEvent(
   declared: ReadonlySet<string>,
   done: readonly DoneDeed[] = [],
   before?: WorldState,
+) {
+  const observed = eventObservations(state, source, policy, declared, done, before);
+  if (before && before.waySupport !== state.waySupport && "kernelEvent" in source)
+    addWayNotices(
+      before,
+      state,
+      { ...source, type: source.kernelEvent.type },
+      policy,
+      observed.perceptions,
+      observed.episodes,
+    );
+  return observed;
+}
+
+function eventObservations(
+  state: WorldState,
+  source: PerceptionSourceEvent | UseSource,
+  policy: WorldPerceptionPolicy,
+  declared: ReadonlySet<string>,
+  done: readonly DoneDeed[] = [],
+  before?: WorldState,
 ): {
   readonly perceptions: RecordedPerception[];
   readonly episodes: PerceivedEpisode[];
@@ -485,6 +517,38 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "structure.damaged") {
+    const { change, notice } = lapsed.payload;
+    if (!change || !notice) return { perceptions, episodes: formed };
+    const prior = decodeCanonicalNode(notice.prior) as WorldEntity;
+    const sides = [];
+    const observe = (at: WorldState, spaceId: string, lit: boolean) =>
+      (lit ? (["sight", "sound"] as const) : (["sound"] as const)).map((modality) =>
+        perceiveWorldEvent(
+          at,
+          {
+            eventId: source.eventId,
+            commandId: source.commandId,
+            type: "structure.damaged",
+            targetId: change.objectId,
+            spaceId,
+            modality,
+          },
+          policy,
+          declared,
+        ),
+      );
+    if (change.to === "fallen") sides.push(...observe(state, change.spaceId, notice.lit));
+    if (change.to !== "fallen" || notice.origin !== change.spaceId)
+      sides.push(
+        ...observe(
+          { ...state, entities: withEntities(state.entities, [[prior.objectId, prior]]) },
+          notice.origin,
+          notice.originLit,
+        ),
+      );
+    return fullerObservations(sides);
+  }
   if (lapsed?.type === "elements.changed") {
     return perceiveElements(
       state,
@@ -563,6 +627,7 @@ export function perceiveWorldEvent(
   if (!("event" in input)) return result;
   const { event, recipientId } = input;
   const { modality, spaceId, regionIds, actorId, targetId } = event;
+  if (lapsed?.type === "way.released" && !lapsed.payload.lit) return result;
   const outcome = resolveDelivery(
     event,
     state,
@@ -577,7 +642,7 @@ export function perceiveWorldEvent(
     modality === "sight" &&
     !("kernelEvent" in source) &&
     !state.entities.some((one) => one.objectId === first.doerId)
-      ? resolveVisitorSpeechAudience(state, spaceId, first.doerId, "sight", policy.policy)
+      ? visitorSight(state, spaceId, first.doerId, policy.policy)
       : undefined;
   const reasons = [...outcome.value.reasons]
     .filter(
@@ -599,6 +664,15 @@ export function perceiveWorldEvent(
     Object.hasOwn(policy.knownSounds, observerId) &&
     policy.knownSounds[observerId]!.includes(sounded);
   for (const reason of reasons) {
+    if (lapsed?.type === "way.released") {
+      const observer = findEntity(state.entities, reason.observerId);
+      if (
+        observer?.spaceId !== spaceId ||
+        reason.detailLevel !== "full" ||
+        lapsed.payload.withoutSight?.includes(reason.observerId)
+      )
+        continue;
+    }
     const sense = reason.heardIn === undefined ? modality : "sound";
     const effect =
       sense === "sound" && first && audibleDeed(first.kind, reason.heardIn !== undefined);
@@ -620,6 +694,8 @@ export function perceiveWorldEvent(
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
       ...(bearers && { actorIds: bearers }),
+      ...(lapsed?.type === "way.released" &&
+        sense === "sight" && { releasedWays: lapsed.payload.exits }),
     };
     const draft = perceptionDraft({
       source: {
@@ -661,11 +737,31 @@ export function perceiveWorldEvent(
           decodePerceptionRecorded(draft.payload),
           policy.deeds ?? DEFAULT_DEED_POLICY,
           recognised
-            ? recognised.has(reason.observerId)
+            ? recognised.get(reason.observerId) === "full"
             : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
+          recognised?.get(reason.observerId) === "reduced",
         ) ?? []
       );
     });
+    if (
+      "kernelEvent" in source &&
+      source.kernelEvent.type === "character.arrived" &&
+      source.kernelEvent.payload.objectId === reason.observerId &&
+      sense === "sight" &&
+      reason.detailLevel === "full" &&
+      policy.deeds
+    ) {
+      deeds.push(
+        ...readMarks(
+          state,
+          before,
+          source.kernelEvent.payload,
+          policy.policy,
+          policy.deeds,
+          cognitionTime(state.simulationTime),
+        ),
+      );
+    }
     const episode =
       "clash" in source && source.clash
         ? formClashEpisode(draft)
@@ -741,6 +837,10 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly lightActor?: PerceivedEvent["lightActor"];
+  readonly lightAction?: PerceivedEvent["lightAction"];
+  readonly actorId?: string;
+  readonly failedTry?: true;
   /** Defaults to the visitor's speech event; a sound and a game's ending have their own. */
   readonly type?: string;
   readonly eventId: string;
@@ -785,14 +885,19 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion:
-        type === VISITOR_SPEECH_EVENT_TYPE ? VISITOR_SPEECH_RESOLVER_VERSION : `${type}@1`,
+      resolverVersion: source.failedTry
+        ? "visitor.failed-try@1"
+        : type === VISITOR_SPEECH_EVENT_TYPE
+          ? VISITOR_SPEECH_RESOLVER_VERSION
+          : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
-        actorId: null,
+        actorId: source.actorId ?? null,
+        lightAction: source.lightAction,
+        lightActor: source.lightActor,
         targetId: source.targetId ?? null,
       },
     });
@@ -855,6 +960,93 @@ export function cognitionTime(time: bigint): number {
   return time > Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : Number(time);
 }
 
+/** Compare only accepted commitments. A crossing can consume several in one journal event. */
+export function addWayNotices(
+  before: WorldState,
+  state: WorldState,
+  source: { eventId: string; commandId: string; type: string },
+  policy: WorldPerceptionPolicy,
+  perceptions: RecordedPerception[],
+  episodes: RecordedPerception[],
+) {
+  const declared = declaredActors(policy);
+  const notices = new Map<
+    string,
+    { spaceId: string; changes: NonNullable<PerceivedEvent["wayHelp"]>[number][] }
+  >();
+  function changed(
+    from: readonly WaySupport[] = [],
+    to: readonly WaySupport[] = [],
+    status: "helping" | "ended",
+  ) {
+    // The reducers retain the same objects for agreements that survive the act.
+    const remaining = new Set(to);
+    for (const one of from) {
+      if (!one.agreed || one.helper.kind !== "character" || remaining.has(one)) continue;
+      const id = one.helper.objectId;
+      const actor = findEntity(state.entities, id);
+      if (!actor || !entityIsActive(actor) || !declared.has(id)) continue;
+      const notice = notices.get(id) ?? { spaceId: one.spaceId, changes: [] };
+      notice.changes.push({
+        exit: one.exit,
+        help: one.help,
+        beneficiary: one.forCharacterId ?? one.by,
+        state: status,
+      });
+      notices.set(id, notice);
+    }
+  }
+  changed(before.waySupport, state.waySupport, "ended");
+  changed(state.waySupport, before.waySupport, "helping");
+  for (const [id, { spaceId, changes }] of notices) {
+    const mine = (one: RecordedPerception) => one.draft.actorId === id;
+    const index = perceptions.findIndex(mine);
+    const draft = wayDraft(state, policy, source, id, spaceId, changes, perceptions[index]?.draft);
+    if (index < 0) perceptions.push({ commandId: source.commandId, draft });
+    else perceptions[index] = { ...perceptions[index]!, draft };
+    // Re-score the complete perception, including the helper's participation.
+    const episode = formEpisode(draft);
+    if (!episode) continue;
+    const prior = episodes.findIndex(mine);
+    if (prior < 0) episodes.push({ commandId: source.commandId, draft: episode });
+    else episodes[prior] = { ...episodes[prior]!, draft: episode };
+  }
+  if (notices.size) {
+    const order = (a: RecordedPerception, b: RecordedPerception) =>
+      compareText(a.draft.actorId, b.draft.actorId);
+    perceptions.sort(order);
+    episodes.sort(order);
+  }
+}
+
+/** A helper feels its own commitment. A simultaneous crossing may already have a perception. */
+function wayDraft(
+  state: WorldState,
+  policy: WorldPerceptionPolicy,
+  source: { eventId: string; type: string },
+  observerId: string,
+  spaceId: string,
+  wayHelp: NonNullable<PerceivedEvent["wayHelp"]>,
+  existing?: CognitiveEventDraft,
+) {
+  if (existing) {
+    const prior = decodePerceptionRecorded(existing.payload);
+    if (prior.detailLevel === "full") {
+      const payload = { ...existing.payload, perceived: { ...prior.perceived, wayHelp } };
+      return { ...existing, payload, payloadHash: `sha256:${sha256Hex(canonicalBytes(payload))}` };
+    }
+  }
+  return perceptionDraft({
+    source: { ...source, simulationTime: state.simulationTime },
+    reason: { observerId, code: "direct-target", detailLevel: "full" },
+    modality: "touch",
+    resolverVersion: "way-help@1",
+    revision: state.revision,
+    policyVersion: policy.policyVersion,
+    perceived: { spaceId, regionIds: [], actorId: null, targetId: null, wayHelp },
+  });
+}
+
 function perceptionDraft(input: {
   readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
@@ -874,6 +1066,10 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly lightActor?: PerceivedEvent["lightActor"];
+    readonly lightAction?: PerceivedEvent["lightAction"];
+    readonly releasedWays?: PerceivedEvent["releasedWays"];
+    readonly wayHelp?: PerceivedEvent["wayHelp"];
     readonly waterLevels?: PerceivedEvent["waterLevels"];
     readonly elementCues?: PerceivedEvent["elementCues"];
     readonly recognizedId?: string;
@@ -889,6 +1085,14 @@ function perceptionDraft(input: {
       : {
           simulationTime: cognitionTime(source.simulationTime),
           spaceId: perceived.spaceId,
+          ...(reason.detailLevel === "full" &&
+            perceived.lightAction && {
+              lightAction: perceived.lightAction,
+              ...(perceived.lightActor && { lightActor: perceived.lightActor }),
+            }),
+          ...(reason.detailLevel === "full" &&
+            perceived.releasedWays && { releasedWays: perceived.releasedWays }),
+          ...(perceived.wayHelp && { wayHelp: perceived.wayHelp }),
           ...(input.standingSound && { standingSound: input.standingSound }),
           ...(input.sound && { sound: input.sound }),
           regionIds: perceived.regionIds,

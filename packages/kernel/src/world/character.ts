@@ -7,6 +7,7 @@ import {
   entityIsActive,
   exchangesBrokenOff,
   hasCharacter,
+  heldWays,
   isCharacter,
   isCharacterText,
   orderCarriedBy,
@@ -16,11 +17,13 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { arrivalEvidence } from "../cognition/traces.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
-import { gestureScope, goingScope, type Scope, togetherScope } from "../scopes.js";
-import { passageHeld } from "../visitor/fastenings.js";
+import { gestureScope, goingScope, presentScope, type Scope, togetherScope } from "../scopes.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
+import { passageHeld, spokenFastenings } from "../visitor/fastenings.js";
 import { decideTeaching } from "../visitor/know-how.js";
 import {
   decideLetGo,
@@ -29,8 +32,10 @@ import {
   exchangesLeft,
   personNamed,
 } from "../visitor/lifts.js";
+import { visitorDark } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import { withOwners } from "../visitor/owning.js";
+import { residentUses } from "../visitor/witnesses.js";
 import type { WorldCheckRegistry, WorldPrecondition } from "./checks.js";
 import type { WorldCommandRegistry, WorldContext, WorldHandlerExtra } from "./input.js";
 import { endDwells, findThing, goesAsOne, refuse, settleLeaving } from "./leaving.js";
@@ -91,7 +96,7 @@ export const CHARACTER_COMMAND_TYPES = Object.freeze(
 export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, readonly string[]>> =
   Object.freeze({
     "character.turn": ["character.turned"],
-    "character.call": ["character.called"],
+    "character.call": ["character.called", "fastenings.opened"],
     "character.go": [
       "movement.interrupted",
       "needs.changed",
@@ -106,7 +111,7 @@ export const CHARACTER_COMMAND_EVENTS: Readonly<Record<CharacterCommandType, rea
     ],
     "character.teach": ["person.learned"],
     "character.lift": ["lift.asked", "lift.answered", "lift.raised", "person.worked"],
-    "character.let-go": ["lift.answered", "lift.set-down"],
+    "character.let-go": ["lift.answered", "lift.set-down", "way.released"],
   });
 
 export function isCharacterCommand(type: string): type is CharacterCommandType {
@@ -147,14 +152,46 @@ function runTogether(
   let decided:
     | { readonly ok: true; readonly events: readonly PersonEventData[] }
     | { readonly ok: false; readonly code: string };
-  if (type === "character.let-go") decided = decideLetGo(state, { person, spaceId });
-  else {
+  if (type === "character.let-go") {
+    const exits = heldWays(state, objectId, spaceId).map((one) => one.exit);
+    if (exits.length) {
+      const lit = !visitorDark(policy, spaceId, state, sensesOf(visitorsOf(state), undefined));
+      const withoutSight = state.entities
+        .filter(
+          (one) =>
+            one.spaceId === spaceId && isCharacter(one) && !residentUses(policy, one, "sight"),
+        )
+        .map((one) => one.objectId)
+        .sort();
+      decided = {
+        ok: true,
+        events: [
+          {
+            type: "way.released",
+            payload: {
+              objectId,
+              spaceId,
+              exits,
+              lit,
+              ...(withoutSight.length && { withoutSight }),
+            },
+          },
+        ],
+      };
+    } else decided = decideLetGo(state, { person, spaceId });
+  } else {
     const path = type === "character.teach" ? "toId" : "personId";
     const other = personNamed(state, payload[path]!);
     if (other === undefined) return refuse(`payload.${path}`);
     decided =
       type === "character.teach"
-        ? decideTeaching(policy, state, { person, spaceId }, payload.knowHow!, other)
+        ? decideTeaching(
+            policy,
+            state,
+            { person, spaceId, canShow: () => !visitorDark(policy, spaceId, state) },
+            payload.knowHow!,
+            other,
+          )
         : decideLiftAsk(
             policy,
             { state, possessions },
@@ -210,7 +247,12 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     return immediateCommandResult(context);
   }
   if ((command.type as string) === "character.call") {
-    emit({ type: "character.called", payload: { objectId, text: payload.text! } });
+    const text = payload.text!;
+    emit({ type: "character.called", payload: { objectId, text } });
+    const opening =
+      input.passages &&
+      spokenFastenings(input.passages, state, actor.spaceId, { kind: "say", text });
+    if (opening) physicalEmitter(context)(opening);
     return immediateCommandResult(context);
   }
   if ((command.type as string) !== "character.go") return runTogether(context, actor);
@@ -254,6 +296,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     payload: {
       objectId,
       fromSpaceId: actor.spaceId,
+      ...arrivalEvidence(state, input.people, actor, spaceId),
       spaceId,
       pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
       ...(along.length > 0 && { along }),
@@ -269,6 +312,10 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
 }
 
 const scopes: Readonly<Partial<Record<CharacterCommandType, Scope>>> = {
+  "character.call": (payload, input) =>
+    input.passages?.fastenings?.some((item) => item.word && "entityId" in item.on)
+      ? presentScope(payload, input)
+      : gestureScope(payload, input),
   "character.go": goingScope,
   "character.teach": togetherScope,
   "character.lift": togetherScope,

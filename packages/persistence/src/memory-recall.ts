@@ -74,6 +74,28 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
+  const experience = object(object(recall.perception)?.perceived);
+  if (Array.isArray(experience?.wayHelp)) {
+    return [
+      indexed,
+      ...experience.wayHelp.map((item) => {
+        const way = object(item);
+        return `I ${way?.state === "helping" ? "began" : "stopped"} helping ${text(way?.beneficiary)} at ${text(way?.exit)} (${text(way?.help)})`;
+      }),
+    ].join(". ");
+  }
+  if (type === "way.released" && Array.isArray(experience?.releasedWays))
+    return `${indexed}. I saw ${text(experience.actorId)} let go of ${experience.releasedWays.join(", ")}`;
+  if (type === "visitor.sense") {
+    const seen = object(object(recall.perception)?.perceived);
+    const actor = text(seen?.actorId);
+    const target = text(seen?.targetId);
+    const action = text(seen?.lightAction);
+    if (!target || !action) return indexed;
+    if (actor)
+      return `${indexed}. I saw ${seen?.lightActor === "resident" ? "resident" : "visitor"} ${actor} ${action} ${target}`;
+    return action === "cover" ? `${indexed}. I saw ${target} being covered` : indexed;
+  }
   if (type === "visitor.hearing") {
     const line = text(object(object(recall.perception)?.perceived)?.standingSound);
     return line ? `${indexed}. ${line}` : indexed;
@@ -82,6 +104,7 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     // The ending of a game is told in its pack's words, and a piece played by its name; a change of
     // amounts has none.
     const source = object(recall.source);
+    if (source?.action === "game-try") return `${indexed}. I saw a visitor try and fail.`;
     const told = text(source?.text);
     if (told === undefined) return indexed;
     return source?.action === "play"

@@ -5,16 +5,24 @@ import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { isCharacter } from "./characters.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
+import { leaveTracks, type Track } from "./footprints.js";
 import { holderKey } from "./ownership.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
-import { clearExposure, type Holder, holderSchema, type VisitorBody } from "./visitor-body.js";
+import {
+  clearExposure,
+  type Holder,
+  holderSchema,
+  type LearningSource,
+  type VisitorBody,
+} from "./visitor-body.js";
 import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
 
 /** What the world holds of one person, a visitor or a character alike ([people](../docs/people.md)). */
 export interface PersonFacts {
   /** The ids of the know-how they have, in order; absent while they have none. */
   readonly knowHow?: readonly string[];
+  readonly lessons?: NonNullable<VisitorBody["lessons"]>;
   /** When they will be wholly rested; at or before the world's time, they are. */
   readonly tiredUntil?: SimTimeMs;
 }
@@ -145,12 +153,36 @@ export type LearntBy =
 
 type Borne = { readonly objectId: ObjectId; readonly bearers: readonly Holder[] };
 
+/** Local agreements released together by one character. */
+export function heldWays(state: WorldState, objectId: ObjectId, spaceId: SpaceId) {
+  return (state.waySupport ?? []).filter(
+    (one) =>
+      one.agreed &&
+      one.spaceId === spaceId &&
+      one.helper.kind === "character" &&
+      one.helper.objectId === objectId,
+  );
+}
+
 export type PersonEventData =
   | Readonly<{
-      type: "person.learned";
-      payload: Readonly<{ person: Holder; knowHow: string; by: LearntBy }>;
+      type: "way.released";
+      payload: Readonly<{
+        objectId: ObjectId;
+        spaceId: SpaceId;
+        exits: readonly string[];
+        lit: boolean;
+        withoutSight?: readonly string[];
+      }>;
     }>
-  | Readonly<{ type: "person.worked"; payload: Readonly<{ person: Holder; until: SimTimeMs }> }>
+  | Readonly<{
+      type: "person.learned";
+      payload: Readonly<{ person: Holder; knowHow: string; by: LearntBy; source?: LearningSource }>;
+    }>
+  | Readonly<{
+      type: "person.worked";
+      payload: Readonly<{ person: Holder; until: SimTimeMs; relief?: "warm" | "food" }>;
+    }>
   | Readonly<{
       type: "lift.asked";
       payload: Readonly<{
@@ -178,6 +210,7 @@ export type PersonEventData =
       type: "lift.carried";
       payload: Readonly<
         Borne & {
+          tracks?: readonly Track[];
           /** Whoever led the way. */
           by: Holder;
           fromSpaceId: SpaceId;
@@ -466,16 +499,38 @@ export function reducePersonEvent(
   const fail = (path: string, message: string): never => {
     throw new DomainValidationError(`event.payload.${path}`, message);
   };
+  if (event.type === "way.released") {
+    const { objectId, spaceId, exits } = event.payload;
+    const held = heldWays(state, objectId, spaceId);
+    if (
+      !held.length ||
+      held.length !== exits.length ||
+      held.some((one, i) => one.exit !== exits[i])
+    )
+      return fail("exits", "must release the ways held here");
+    return withSupport(
+      state,
+      state.waySupport!.filter((one) => !held.includes(one)),
+    );
+  }
   if (event.type === "person.learned") {
-    const { person, knowHow } = event.payload;
-    return withPerson(state, person, ({ knowHow: known = [] }) => {
+    const { person, knowHow, source } = event.payload;
+    return withPerson(state, person, ({ knowHow: known = [], lessons = [] }) => {
       if (known.includes(knowHow)) fail("knowHow", "is known already");
-      return { knowHow: [...known, knowHow].sort() };
+      return {
+        knowHow: [...known, knowHow].sort(),
+        ...(source &&
+          person.kind === "persona" && { lessons: [...lessons, { id: knowHow, source }] }),
+      };
     });
   }
   if (event.type === "person.worked") {
     const { person, until } = event.payload;
-    if (until <= event.simulationTime) fail("until", "must be ahead");
+    if (event.payload.relief) {
+      const before = personIn(state, person)?.tiredUntil;
+      if (before === undefined || until >= before || until < event.simulationTime)
+        fail("until", "must reduce outstanding work");
+    } else if (until <= event.simulationTime) fail("until", "must be ahead");
     return withPerson(state, person, () => ({ tiredUntil: until }));
   }
   const { objectId } = event.payload;
@@ -533,7 +588,8 @@ export function reducePersonEvent(
       )
         return fail("objectId", "is not borne by them");
       if (event.type === "lift.raised") return fitPart(state, objectId, false);
-      if (event.type === "lift.carried") return carried(state, event.payload);
+      if (event.type === "lift.carried")
+        return carried(leaveTracks(state, event.payload.tracks), event.payload);
       const released = withLifts(state, others);
       // Only a visitor's placement runs the consent and settlement decision. A resident
       // independently withdrawing from a lift releases the load as loose stock.

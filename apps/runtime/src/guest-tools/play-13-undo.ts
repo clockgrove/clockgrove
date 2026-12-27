@@ -1,0 +1,21 @@
+import { definePlayTool, refuse } from "./play.js";
+import { sharedRun } from "./played-acts.js";
+import { kind, text } from "./schema.js";
+
+definePlayTool({
+  name: "play_undo",
+  keyed: true,
+  commands: ["visitor.commons"],
+  description:
+    "Take back the player's last act, while `may.undo` is true: the world goes back to just before it, for everyone in it. Do it only when the player asks. If others have acted since, the outcome is refused as `agreement-needed`, and each of them must agree first: `waiting` names who has yet to. Until then every look shows it as `undo`, with its undoId, who asks (`askedBy`, left out when the act was given in secret) and whether this player's word is needed (`needsYou`). Ask that player, then pass the undoId with answer `agree` or `decline`, whatever their own `may.undo` says; the last yes takes the act back, and one no ends the question. `undone` in the outcome says how many acts went.",
+  properties: { token: text, undoId: text, answer: kind("agree", "decline") },
+  optional: ["undoId", "answer"],
+  run(shared, { token, undoId, answer }, context) {
+    if ((undoId === undefined) !== (answer === undefined))
+      throw refuse(
+        "Pass undoId and answer together, or neither to take back the player's own act.",
+      );
+    const act = answer === undefined ? { kind: "undo" } : { kind: `undo-${answer}`, undoId };
+    return sharedRun("shared_commons")(shared, { ...act, token }, context);
+  },
+});

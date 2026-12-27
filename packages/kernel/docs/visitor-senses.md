@@ -3,7 +3,8 @@
 Supply the persona and its timeline's `VisitorSenses` to `lookAsVisitor`, and include the
 visitor map in the final argument to `resolveAnchoredPerception`. A `dark` room blocks
 sight unless an exposed burning source is there or its room lists this neighbour in
-`lights`. Light does not propagate again. Pass the current world state with the observer
+`lights`. Opening a declared lid exposes the light directly inside its box.
+A floor cover blocks light through that passage. Light does not propagate again. Pass the current world state with the observer
 to `decideVisitorAction`. In darkness it allows a `lit` exit or a previously crossed
 passage in either direction, subject to ordinary entry checks. When there is just
 one exit each way between two rooms, those exits form a passage. For parallel routes,
@@ -11,6 +12,12 @@ set `reverse` on either exit to the corresponding return exit's name. Crossing o
 route never teaches a visitor a different route between the same rooms.
 
 `decideVisitorSense` lights or extinguishes a local loose or personally held `light`.
+A resident with full sight of the doer and the light remembers lighting it,
+putting it out or covering it in a container. Judge sight on the lit side of the
+change. When a resident acts on request, witnesses see that resident as the doer.
+Private `light-seen` evidence fixes the witnesses for recovery. A physical
+placement without an attributed persona names no doer.
+
 Listening and touching find local things marked with the matching `discoverBy`.
 A found condition can override that sense with explicit actions. Free text
 requires explicit `referee` permission. A conditioned discovery, mark, break (a tear too),
@@ -52,6 +59,12 @@ Any flame in a room listed in
 causing command ID. The result gives one fact per change and listener in policy then
 persona order. The command owner must journal these facts and deliver only each
 listener's own text. Walking into range alone does not change the sound.
+Living settlement sets `trackSource` to compare a moving source’s old and new ranges.
+A visitor crossing with it or a resident moving with it hears no restart while it
+remains audible. A stop uses
+the last audible bearing, a return the new one. A broken, consumed, dead or absent
+source is silent. Exposed material fires count alongside lamps, including during
+contact, pouring and timed spread.
 
 ## What is in view
 

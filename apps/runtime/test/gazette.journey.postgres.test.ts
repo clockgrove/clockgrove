@@ -230,7 +230,9 @@ it("prints a finished day's paper from its public feed to private and shared gue
   // A private player passes the same citations to why.
   const cites = paper.items.flatMap(({ eventIds }) => eventIds);
   const whyOf = (day: number) => alone.call("play_why", { token, eventIds: cites, day });
-  const explained = (await whyOf(1)).value as Published;
+  const explanation = await whyOf(1);
+  expect(explanation.error, JSON.stringify(explanation.value)).toBe(false);
+  const explained = explanation.value as Published;
   expect(explained.events.map(({ eventId }) => eventId)).toEqual([...new Set(cites)]);
   // play_why returns the events alone. Their ids above must match the day-one edition.
   published(explained, paper);

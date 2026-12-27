@@ -3,6 +3,7 @@ import {
   borneBy,
   type PersonEventData,
   personaHolder,
+  SPATIAL_MAX_TIME,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -22,6 +23,7 @@ import { decodeVisitorTransition } from "../visitor/transitions.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
 import { actFor, attributedTo, withActs } from "./acting.js";
 import { appendControl } from "./record.js";
+import { jobOf, nextJob, pressing, spentSupply } from "./standing-work.js";
 import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 
 function semantic(event: JournalEventDraft) {
@@ -119,7 +121,7 @@ export function withStanding(
       body.standing.cause !== original.standing?.cause
     )
       continue;
-    const { cause, instruction } = body.standing;
+    const { cause, instruction, due: deadline } = body.standing;
     const { principalId, worldMembershipId, personaId, spaceId } = body;
     const key = visitorKey(body);
     const roles = locked.visitorRoles[key];
@@ -168,6 +170,24 @@ export function withStanding(
         );
       });
     const mark = body.steppedOut?.cause === cause ? undefined : firstMark;
+    const job =
+      instruction.kind === "work"
+        ? jobOf(instruction, { installed, locked, behavior, personaId })
+        : undefined;
+    const work = () => {
+      if (instruction.kind !== "work") return;
+      const need = pressing(body, behavior);
+      if (need) return { ended: need };
+      if (instruction.until !== undefined && time >= BigInt(instruction.until))
+        return { ended: "The time you set for work has come." };
+      if (!job || deadline === undefined) return { ended: "You cannot do that work here." };
+      if (time < BigInt(deadline)) return;
+      if (time === SPATIAL_MAX_TIME) return { ended: "No more time remains." };
+      const busy = locked.clockPolicy?.shared?.busy.find((item) => item.personaId === personaId);
+      if (busy && busy.until > time - job.takes)
+        return { ended: "You were busy doing something else." };
+      return job;
+    };
     const response =
       endings.get(cause) ??
       (mark
@@ -176,14 +196,16 @@ export function withStanding(
           ? { ended: "This world's game has ended, and the world with it." }
           : !roles
             ? { ended: "You can no longer act here." }
-            : standingResponse(instruction, {
-                time,
-                lifted: !!lifted,
-                elapsed: time > from,
-                arrival: !!arrival,
-                sound: !!sound,
-                ...(leader && leader.exit !== undefined && { exit: leader.exit }),
-              }));
+            : instruction.kind === "work"
+              ? work()
+              : standingResponse(instruction, {
+                  time,
+                  lifted: !!lifted,
+                  elapsed: time > from,
+                  arrival: !!arrival,
+                  sound: !!sound,
+                  ...(leader && leader.exit !== undefined && { exit: leader.exit }),
+                }));
     if (!response) continue;
     const by =
       endings.get(cause)?.by ??
@@ -197,7 +219,8 @@ export function withStanding(
       request.command.commandId;
     // A continuation is bound to the kernel state. Settle only after its final chunk.
     if (step.continuation) {
-      if (response.ended !== undefined) endings.set(cause, { cause, ended: response.ended, by });
+      if ("ended" in response && response.ended !== undefined)
+        endings.set(cause, { cause, ended: response.ended, by });
       continue;
     }
     const attributed = attributedTo(request, body, cause);
@@ -214,8 +237,9 @@ export function withStanding(
         {},
         events.length,
       );
+    let completed = false;
     const act = (): WorldCommandAppend => {
-      if (response.ended !== undefined) return end(response.ended);
+      if ("ended" in response && response.ended !== undefined) return end(response.ended);
       if (!roles || borneBy(after.state, personaHolder(personaId), spaceId))
         return end("You cannot do that now.");
       const result = actFor(acting, after, events.length, {
@@ -224,29 +248,62 @@ export function withStanding(
         act: response,
         cause,
       });
-      if (result.outcome === "rejected") return end("You cannot do that now.");
+      if (result.outcome === "rejected") {
+        const answer = result.stableResult;
+        if (
+          job &&
+          isRecord(answer) &&
+          isRecord(answer.refusal) &&
+          typeof answer.refusal.reason === "string"
+        )
+          return end(answer.refusal.reason);
+        return end("You cannot do that now.");
+      }
+      completed = true;
       return result;
     };
+    const collect = (result: WorldCommandAppend) => {
+      if (!result.after || !result.state)
+        throw new TypeError("standing response requires a locked world");
+      after = result.after;
+      state = result.state;
+      responses.push(result);
+      privateResponses.push(...(result.privateResponses ?? []));
+      // A response belongs to its player even when somebody else's command triggered it.
+      if (
+        caller.principalId !== principalId ||
+        caller.worldMembershipId !== worldMembershipId ||
+        caller.personaId !== personaId
+      )
+        for (const event of result.events) privateResponses.push(event.eventId);
+      // Whoever goes after the player does so for the response, not for the instruction.
+      for (const event of result.events)
+        events.push(
+          event.type.startsWith("pursuit.")
+            ? event
+            : { ...event, causationId: decodeOpaqueId(cause, "CausationId") },
+        );
+    };
     const result = act();
-    if (!result.after || !result.state)
-      throw new TypeError("standing response requires a locked world");
-    after = result.after;
-    state = result.state;
-    responses.push(result);
-    // A response belongs to its player even when somebody else's command triggered it.
-    if (
-      caller.principalId !== principalId ||
-      caller.worldMembershipId !== worldMembershipId ||
-      caller.personaId !== personaId
-    )
-      for (const event of result.events) privateResponses.push(event.eventId);
-    // Whoever goes after the player does so for the response, not for the instruction.
-    for (const event of result.events)
-      events.push(
-        event.type.startsWith("pursuit.")
-          ? event
-          : { ...event, causationId: decodeOpaqueId(cause, "CausationId") },
+    collect(result);
+    if (completed && instruction.kind === "work" && job) {
+      const count = instruction.count;
+      const stop = count === 1 ? "You finished the work you asked for." : spentSupply(result);
+      const next = count === undefined ? instruction : { ...instruction, count: count - 1 };
+      const due = nextJob(next, time, job.takes);
+      collect(
+        stop || BigInt(due) <= time
+          ? end(stop ?? "No more time remains.")
+          : appendControl(
+              attributed,
+              { ...locked, document: after },
+              "visitor.standing",
+              { cause, instruction: next, due },
+              {},
+              events.length,
+            ),
       );
+    }
   }
   if (step.continuation)
     return {

@@ -8,6 +8,10 @@
         "type": "string",
         "minLength": 1
       },
+      "confirm": {
+        "type": "string",
+        "minLength": 1
+      },
       "act": {
         "type": "string",
         "enum": [

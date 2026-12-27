@@ -10,6 +10,7 @@ import {
   type CommandId,
   decodeActorMuteReadView,
   decodeAuthoringWorkflowView,
+  decodeBrowserScope,
   decodeCanonicalNode,
   decodeClientViewTrace,
   decodeConversationList,
@@ -341,6 +342,7 @@ function settlementResult(
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/previews/fork"
   | "/v1/runtime/residents/history"
   | "/v1/runtime/settings"
   | "/v1/runtime/settings/consent"
@@ -792,6 +794,33 @@ export class WorldClient {
         record(this.options.telemetry, "client_errors", "query");
         throw new ApiRefusal(503, undefined, trace.traceId);
       }
+    });
+  }
+
+  /** Open a playable branch at a visible live journal position. Retry with the same forkRequestId. */
+  forkAt(
+    credential: CredentialProvider,
+    request: BrowserScope & { readonly forkRequestId: string; readonly journalPosition: string },
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<BrowserScope> {
+    return traceCall<BrowserScope>(options, async (trace) => {
+      const branch = await this.read(
+        "/v1/runtime/previews/fork",
+        credential,
+        { ...request, version: 1 },
+        signal,
+        decodeBrowserScope,
+        trace,
+      );
+      if (
+        branch.tenantId !== request.tenantId ||
+        branch.worldId !== request.worldId ||
+        branch.spaceId !== request.spaceId ||
+        branch.timelineId === request.timelineId
+      )
+        throw new ApiRefusal(403, undefined, trace.traceId);
+      return branch;
     });
   }
 

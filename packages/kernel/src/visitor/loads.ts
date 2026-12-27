@@ -14,7 +14,7 @@ export interface CarryingFact {
   readonly subject: string;
   readonly fact: string;
   readonly value?: unknown;
-  /** It is acted on but never told. */
+  /** Hidden from a look. A lift may reveal it by touch. */
   readonly secret?: true;
 }
 
@@ -228,10 +228,16 @@ export function peopleToLift(policy: CarryingMap, id: string): number {
 
 /**
  * What a thing weighs in the hand now, with its units and contents. Undefined when the pack gives
- * no mass for it, or keeps it secret; what a secret thing inside weighs is left out unsaid.
+ * no mass for it. Only lifting reveals its secret mass. Hidden contents never contribute.
  */
-export function feltMass(policy: CarryingMap, state: WorldState, id: string): number | undefined {
-  const secret = (each: string) => visitorFactRecord(policy, each, "mass")?.secret === true;
+export function feltMass(
+  policy: CarryingMap,
+  state: WorldState,
+  id: string,
+  lifting = false,
+): number | undefined {
+  const secret = (each: string) =>
+    (!lifting || each !== id) && visitorFactRecord(policy, each, "mass")?.secret === true;
   const known = visitorFact(policy, id, "mass") !== undefined || unitsMass(policy, state, id) > 0;
   if (!known || secret(id)) return undefined;
   return [id, ...contents(state, id)]

@@ -1,9 +1,19 @@
 # Looking closely
 
 In every living [world](../../../docs/world-and-play.md#world), shared or started from a pack, a visitor can look closely at one
-thing and learn its plain facts ([vocabulary](../../world-pack-sdk/docs/facts.md)).
+thing, the place or another player and learn plain facts ([vocabulary](../../world-pack-sdk/docs/facts.md)).
 `examineThing` in `src/visitor/families/examining.ts` is the one rule. It changes nothing
 and takes no time.
+
+## Places and players
+
+Name the current place by `here` or its id, or another player here by their persona id. Existing
+thing matches take precedence. A body with sight in the light sees another player's declared hands,
+reach, strength and height, and their directly held things by the names the observer sees. Contents
+and hidden identities stay out of sight.
+
+Sight in the light reaches every declared place fact. Touch reaches ground, grip, footing and water.
+Smell reaches weather. Hearing reaches weather, passages and sky. Only senses the observer has count.
 
 ## What is told
 
@@ -29,8 +39,8 @@ Each fact comes with the senses that told it:
 | `smell` | `material`, and the pack's `condition` |
 
 The body fact `senses` limits a visitor to those it lists; without it they have all of them. A
-character is seen, never handled. To a visitor without sight, a look names what is there and
-describes none of it. A look gives an exact count (`counted`), and what can be made from those counts
+character is seen, never handled. To a visitor without sight, a look names only personally discovered loose things.
+It withholds room and destination names and visual descriptions. A look gives an exact count (`counted`), and what can be made from those counts
 (`makes`), only of held amounts whose number looking closely would tell, under the handle it takes
 (`countedHandle`): none for a thing the light shows only as its group. What acts divided off or made
 is called `one` or `many` by its number only in the light, to a body that can count it. Anyone else
@@ -44,6 +54,13 @@ nothing says so. A thing with nothing to tell reads "You notice nothing more abo
 In the dark, only a thing in the visitor's hands or one they
 [found](visitor-senses.md) can be examined. Any other is refused as `unknown-target`, as a thing
 that isn't there is.
+
+## Trying a lift
+
+A pickup reveals secret mass, size, material and unaltered condition to the lifter by touch.
+The private answer carries the facts on success or their words with a refusal for weight or an
+anchored object. Neither the movement event nor a later look reveals them. A player can whisper
+what they learned to another player.
 
 ## Who sees it
 

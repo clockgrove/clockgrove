@@ -1,13 +1,17 @@
 import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
 import type {
+  HydratedWorldOwner,
   InstalledWorldResources,
   PlaceGlance,
   PostgreSqlClient,
+  PostgreSqlWorldOwnerReader,
   visitorHeard,
 } from "@clockgrove/persistence";
+import type { RuntimeScope } from "../types.js";
 
 /**
  * The families of visitor act that add to a player's look. Each file in `families/` adds its own id
@@ -57,6 +61,7 @@ export interface MapSight {
 
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
+  readonly spaceDefinitions?: InstalledVisitorPolicy["spaceDefinitions"];
   readonly facts?: InstalledVisitorPolicy["facts"];
   readonly act: import("@clockgrove/domain").StandingAct | undefined;
   readonly policy: VisitorMap;
@@ -82,6 +87,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
+  readonly roles?: readonly string[];
   readonly view: Extract<View, { ok: true }>;
   /** The looker is a guest of the world's shared space. */
   readonly guest: boolean;
@@ -95,6 +101,11 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
+  readonly roles: readonly string[];
+  readonly context: TrustedExecutionContext;
+  readonly scope: RuntimeScope;
+  readonly stored: HydratedWorldOwner;
+  readonly reader: PostgreSqlWorldOwnerReader;
   readonly installed: InstalledVisitorPolicy;
 }
 

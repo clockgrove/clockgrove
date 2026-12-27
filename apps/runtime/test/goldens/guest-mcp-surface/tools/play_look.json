@@ -1,6 +1,6 @@
 {
   "name": "play_look",
-  "description": "Look around, which takes no time. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+  "description": "Look around, which takes no time. In a private world, look.leader names who can invite and remove players. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -48,9 +48,11 @@
         "enum": [
           "pictures",
           "sound",
-          "both"
+          "both",
+          "painting",
+          "strip"
         ],
-        "description": "Only when the player asked for pictures or sound clips of their turns: which. Pass it each time until they say stop, with `presents`. The answer then ends with a picture description or clip transcript, the picture or sound itself where this app presents it, or why there is none."
+        "description": "Only on request, with `presents`. Ask once for a painting of the current scene or a private comic strip of the latest three to six perceptions. For pictures, sound or both, pass it each time until the player says stop. The answer includes the media or explains why it is unavailable."
       }
     },
     "required": [

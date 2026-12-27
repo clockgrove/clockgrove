@@ -1,8 +1,9 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
+import { personOf } from "@clockgrove/domain";
 import {
-  audibleStandingSounds,
   burningSpaces,
   type decideLivingSense,
+  heardStandingSounds,
   perceiveVisitorSpeech,
   witnessedSpeech,
 } from "@clockgrove/kernel";
@@ -10,6 +11,7 @@ import { settling } from "../act.js";
 import { senseFacts } from "../bodies.js";
 import { VISITOR_HEARING, VISITOR_SENSE, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
+import { isLightSeen, perceiveLight } from "../lights.js";
 import { offer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -80,9 +82,10 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
   facts: {
     // Rule replay is given the position alone of what a visitor found: no rule may know it.
     [VISITOR_SENSE]: (state, event) =>
-      event.payload === undefined ? state : senseFacts(state, event),
+      event.payload === undefined || isLightSeen(event) ? state : senseFacts(state, event),
   },
   recover(event) {
+    if (isLightSeen(event)) return perceiveLight(event);
     const hearing = residentHearing(event);
     if (!hearing) return;
     const { observers, spaceId, remote, standingSound } = hearing;
@@ -123,20 +126,27 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
       act.perception?.policy,
       act,
     );
+    const heardSoundIds: string[] = [];
     const append = act.append(VISITOR_SPEECH, seen, {
       settlement,
       ...(sense.kind === "listen" &&
         policy.standingSounds?.length && {
           receipt: {
-            sounds: audibleStandingSounds(
+            sounds: heardStandingSounds(
               policy,
               spaceId,
-              new Set(burningSpaces(state, senses)),
+              new Set(burningSpaces(state, senses, policy)),
               state,
-            ),
+              policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
+            ).map((sound) => sound.text),
           },
         }),
     });
-    return append.outcome === "committed" ? perceivedSpeech(act, seen, append) : append;
+    return append.outcome === "committed"
+      ? perceivedSpeech(act, seen, {
+          ...append,
+          gameEvidence: heardSoundIds.map((sound) => ({ ...personOf(act), is: "sensed", sound })),
+        })
+      : append;
   },
 };

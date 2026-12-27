@@ -1,6 +1,7 @@
 import {
   type CanonicalNode,
   ConversationRefusedError,
+  cargoAfterUndo,
   clockRunsOnItsOwn,
   decodeCanonicalNode,
   type RuntimeAuthorizationContext,
@@ -10,9 +11,16 @@ import {
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { EngineKept, GamesState, StancesState, WorldEntity } from "@clockgrove/domain";
+import type {
+  EngineKept,
+  GamesState,
+  PlaceCargo,
+  StancesState,
+  WorldEntity,
+} from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
+import { KEPT_ON_WAY } from "./undo-crossing.js";
 
 type Undone = Extract<TakenBack, { readonly acts: number }>;
 
@@ -43,7 +51,7 @@ export async function takeBack(
 ): Promise<{ readonly takenBack: TakenBack; readonly aggregate?: unknown }> {
   const closedElsewhere = async () =>
     before.places.length > 0 ? await subjectsClosedElsewhere(client, scope) : [];
-  const closed = [...closures, ...(await closedElsewhere())];
+  const closed = [...closures, ...(await closedElsewhere()).flatMap(({ effective }) => effective)];
   const { rows } = await client.query("SELECT clockgrove.take_back($1::jsonb, $2) AS answer", [
     JSON.stringify({ ...action, memberRoom }),
     clockRunsOnItsOwn(before.clock),
@@ -89,9 +97,17 @@ export async function takeBack(
     reached = BigInt(text(row, "reached"));
     line = BigInt(text(row, "line"));
   }
-  // One that the world went back to with its character, in another place or on the way, is there already.
-  const there = new Set((await closedElsewhere()).map(({ id }) => id));
-  const lost = closed.filter(({ id }) => !there.has(id));
+  // Delivery reads only the latest undo. Carry forward the restored departure's earlier
+  // closures even if the discarded arrival reopened them. A newer closing takes precedence.
+  const restored = await closedElsewhere();
+  const there = new Set(restored.flatMap(({ original }) => original.map(({ id }) => id)));
+  const key = ({ actorId, subjectId }: StancesState["closed"][number]) =>
+    JSON.stringify([actorId, subjectId]);
+  const current = new Set(closed.map(key));
+  const carried = restored.flatMap(({ effective }) =>
+    effective.filter((one) => !there.has(one.id) && !current.has(key(one))),
+  );
+  const lost = [...closed.filter(({ id }) => !there.has(id)), ...carried];
   const taken = {
     acts,
     players,
@@ -112,8 +128,8 @@ const unansweredCargo = `FROM clockgrove.event_dispatches AS message
        JOIN clockgrove.events AS told USING (tenant_id, event_id)
        JOIN clockgrove.events AS sent ON (sent.tenant_id, sent.command_id) = (told.tenant_id, told.command_id)
         AND sent.event_type IN ('place.departed', 'place.refused')
-       JOIN clockgrove.events AS left_for ON left_for.tenant_id = sent.tenant_id
-        AND left_for.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
+       JOIN clockgrove.events AS event ON event.tenant_id = sent.tenant_id
+        AND event.event_id = CASE sent.event_type WHEN 'place.refused' THEN sent.causation_id ELSE sent.event_id END
       WHERE (message.tenant_id, message.world_id, message.timeline_id) = ($1, $4, $2)
         AND message.channel = 'world-reactions' AND message.consumed_at IS NULL
         AND NOT EXISTS (SELECT FROM clockgrove.events AS answer
@@ -130,7 +146,7 @@ export async function restoreElsewhere(
       WHERE (tenant_id, timeline_id) = ($1, $2) AND partition_id <> $3 AND collection = 'thing'
         AND (row_key = ANY($5::text[]) OR jsonb_path_exists(value, 'strict $[1][*] ? (@[0] == "damage")'))
      UNION ALL
-     SELECT jsonb_path_query(left_for.payload -> 'kernelEvent',
+     SELECT jsonb_path_query(event.payload -> 'kernelEvent',
          'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1][1][*] ? (@[0] == "entities")[1][1][*]')
        ${unansweredCargo}`,
     [tenantId, timelineId, partitionId, worldId, originals],
@@ -145,20 +161,31 @@ export async function restoreElsewhere(
 async function subjectsClosedElsewhere(
   client: PostgreSqlClient,
   { tenantId, worldId, timelineId, partitionId }: Parameters<typeof takeBack>[1],
-): Promise<StancesState["closed"]> {
+) {
   const { rows } = await client.query(
     `SELECT jsonb_path_query(state.document,
-         'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances")[1]') AS node
+         'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "stances")[1]') AS node, false AS travelling, NULL::jsonb AS undo
        FROM clockgrove.partition_states AS state
       WHERE (state.tenant_id, state.timeline_id) = ($1, $2) AND state.partition_id <> $3
      UNION ALL
-     SELECT jsonb_path_query(left_for.payload -> 'kernelEvent',
-         'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1][1][*] ? (@[0] == "stances")[1]')
+     SELECT jsonb_path_query(event.payload -> 'kernelEvent',
+         'strict $[1][*] ? (@[0] == "payload")[1][1][*] ? (@[0] == "cargo")[1]'), true, ${KEPT_ON_WAY}
        ${unansweredCargo}`,
     [tenantId, timelineId, partitionId, worldId],
   );
-  return (rows as { node: CanonicalNode }[]).flatMap(
-    ({ node }) => (decodeCanonicalNode(node) as StancesState).closed,
+  return (rows as { node: CanonicalNode; travelling: boolean; undo: unknown }[]).map(
+    ({ node, travelling, undo }) => {
+      const value = decodeCanonicalNode(node);
+      if (!travelling) {
+        const original = (value as StancesState).closed;
+        return { original, effective: original };
+      }
+      const cargo = value as PlaceCargo;
+      return {
+        original: cargo.stances?.closed ?? [],
+        effective: cargoAfterUndo(cargo, undo).stances?.closed ?? [],
+      };
+    },
   );
 }
 

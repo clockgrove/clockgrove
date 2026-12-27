@@ -36,7 +36,10 @@ export type PromiseEventData = {
     | "social.promised"
     | "social.promise-kept"
     | "social.promise-broken"
-    | "social.promise-expired"]: Readonly<{ type: T; payload: WorldPromise }>;
+    | "social.promise-expired"]: Readonly<{ type: T; payload: WorldPromise }> &
+    (T extends "social.promise-kept"
+      ? { readonly tracks?: readonly import("./footprints.js").Track[] }
+      : {});
 }["social.promised" | "social.promise-kept" | "social.promise-broken" | "social.promise-expired"];
 
 export function validateWorldPromises(

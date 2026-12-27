@@ -16,7 +16,7 @@ const SOURCE = /^(?:apps|packages)\/(?!simulator\/)[^/]+\/src\/.+\.ts$/u;
 /** Where an act is decided: the same rules for every world, so no test of its kind. */
 const DECIDES = /^packages\/(?:contracts|domain|kernel|world-pack-sdk)\//u;
 const PRIVATE =
-  /\b(?:kept_worlds|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|world-overseer|isWorldOnlooker|refuseOnlooker|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
+  /\b(?:kept_worlds|invited_players|world_invitations|world_unattended|governing_scope|governing_world|town_world_id|townWorldId|world-watcher|isWorldWatcher|refuseWatcher|world-overseer|isWorldOnlooker|refuseOnlooker|watchedFrom|guest_watched_from|oversee|unattended|mayRest|mayHaveRested|liveThrough|privateWorlds|guestWorld|tokenScope|townGuest)\b|\.watching\b|\bidentity\.town\b/u;
 const BRANCH_SQL = /'(?:live|branch)'/u;
 const BRANCH_TS =
   /\bkind\s*(?:=|<>|IS (?:NOT )?DISTINCT FROM)\s*'(?:live|branch)'|["'`]branch:|\b(?:kind|timelineKind)\)? [!=]== "(?:live|branch)"|\?\.kind [!=]== "(?:live|branch)"|"live" \| "branch"/u;
@@ -32,6 +32,7 @@ export const WORLD_KINDS = [
     "A game's voluntary writing goes only to later private worlds from the same town and pack.",
     [
       "db/schema/31_game_carryover.sql:freeze_game_writings",
+      "db/schema/31_game_carryover.sql:game_writing_offers",
       "db/schema/31_game_carryover.sql:game_writings_at_birth",
       "db/schema/31_game_carryover.sql:kept_worlds",
       "db/schema/31_game_carryover.sql:leave_game_writing",
@@ -46,6 +47,8 @@ export const WORLD_KINDS = [
       "db/schema/03_journal.sql:fork_manifest_writer",
       "db/schema/03_journal.sql:guard_timeline_fork",
       "db/schema/03_journal.sql:timelines_fork_manifest_required",
+      "db/schema/37_historical_forks.sql:keep_fork_row",
+      "db/schema/37_historical_forks.sql:queue_fork_point",
       "packages/application/src/timeline-forks.ts",
       "packages/persistence/src/postgres-timeline-branches.ts",
       "packages/persistence/src/postgres-timeline-forks.ts",
@@ -161,9 +164,10 @@ export const WORLD_KINDS = [
     ],
   ],
   [
-    "Who may enter a private world: the person who started it, those they invite, or anyone in the town.",
+    "Private world entry, invitations and removal follow the entry rule and current group leader.",
     [
       "apps/runtime/src/private-worlds.ts",
+      "apps/runtime/src/routes/groups/looking.ts",
       "apps/runtime/src/routes/groups/privateworlds.ts",
       "db/schema/02_authority.sql:admit_world_guest",
       "db/schema/28_world_entry.sql:copy_town_membership",
@@ -173,8 +177,18 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:open_world",
       "db/schema/28_world_entry.sql:remove_player",
       "db/schema/28_world_entry.sql:world_invitations",
+      "db/schema/28_world_entry.sql:world_leader",
       "db/schema/35_player_worlds.sql:player_worlds",
       "packages/application/src/world-start.ts",
+    ],
+  ],
+  [
+    "Only players in a world closed to strangers can confirm personal details.",
+    [
+      "apps/runtime/src/world-commands.ts",
+      "db/schema/28_world_entry.sql:invited_players",
+      "db/schema/30_world_act_preparation.sql:prepare_world_act",
+      "packages/persistence/src/postgres-world-act.ts",
     ],
   ],
   [
@@ -200,7 +214,7 @@ export const WORLD_KINDS = [
       "apps/runtime/src/guest-perceptions.ts",
       "apps/runtime/src/guest-tools/families/sensing.ts",
       "apps/runtime/src/guest-tools/look-acts.ts",
-      "apps/runtime/src/guest-tools/play.ts",
+      "apps/runtime/src/guest-tools/play-08-recap.ts",
       "apps/runtime/src/guest-tools/shared-join.ts",
       "apps/runtime/src/routes/groups/conversations.ts",
       "apps/runtime/src/routes/groups/deliveries.ts",

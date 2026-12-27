@@ -7,6 +7,9 @@ import {
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
+  applyKeptClosures,
+  closuresHere,
+  type PlaceCargo,
   type PlaceDeclaration,
   type PlaceDeparture,
   type PlaceEventData,
@@ -101,6 +104,11 @@ const kernelEventOf = <T>({ payload }: Pick<RecordedPlaceEvent, "payload">): T =
   decodeCanonicalNode((payload as { readonly kernelEvent: unknown }).kernelEvent) as T;
 
 type Recorded<Type extends PlaceEventData["type"]> = Extract<PlaceEventData, { type: Type }>;
+
+/** What the travellers bring when an undo restored their departure but kept a later closure. */
+export function cargoAfterUndo(cargo: PlaceCargo, fact: unknown) {
+  return applyKeptClosures(cargo, closuresHere(cargo, undoneFactOf(fact)?.closures));
+}
 
 /** The departure a refusal answers, whose traveller goes back. */
 export function refusedDeparture(refusal: RecordedPlaceEvent): EventId {

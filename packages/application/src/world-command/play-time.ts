@@ -20,6 +20,7 @@ import {
   rousedClockPolicy,
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
+import type { VisitorAct } from "../visitor/act.js";
 import { VISITOR_REFEREE } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { WorldRousedEarlierError } from "./errors.js";
@@ -112,7 +113,7 @@ const jobs = new Set([
   "trade-withdraw",
 ]);
 
-function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
+export function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
   if (kind === "read") return 0n;
   return workTurn !== undefined && jobs.has(kind)
     ? workTurn
@@ -195,6 +196,53 @@ function ownTime(
   });
 }
 
+type TimedAct = { readonly type: string; readonly payload: unknown };
+
+export function rosterChoice(policy: VisitorMap, { type, payload }: TimedAct) {
+  if (type === "visitor.join" && isRecord(payload) && typeof payload.allowSkip === "boolean")
+    return payload.allowSkip;
+  const { action } = isRecord(payload) ? payload : {};
+  if (
+    type === "visitor.leave" ||
+    (type === "visitor.care" &&
+      !policy.playerNeeds?.setback &&
+      isRecord(action) &&
+      action.kind === "fatal")
+  )
+    return "gone";
+  return undefined;
+}
+
+/** Resolve once so the visitor record and the clock spend exactly the same requests. */
+export function rosterSkip(player: VisitorAct, act: TimedAct) {
+  const { clockPolicy: clock, players, visitorListeners } = player.locked;
+  if (clock?.time !== "play" || (!clock.running && !clock.shared)) return;
+  const policy = player.installed.policy;
+  const choice = rosterChoice(policy, act);
+  if (choice === undefined) return;
+  const roster = players ?? visitorListeners;
+  if (typeof choice === "boolean") {
+    const { pending, ready, end, resting } = proposeSkip(clock, roster, player, choice);
+    return { next: ready ? playedClockPolicy(ready, end, player.commandId) : pending, resting };
+  }
+  // A departing player withdraws their own request. Their last act can also run out a wait.
+  if (!clock.skip?.some(({ until }) => until !== undefined)) return;
+  const length = visitorActLength(policy, visitorActKind(act.type, act.payload));
+  const spent =
+    length === 0
+      ? clock
+      : afterTimedAct(clock, player.state.simulationTime, BigInt(length), [player.personaId]);
+  const changed = cancelWaits(spent, player);
+  if (!changed.skip?.some(({ until }) => until !== undefined)) return;
+  if (!roster) throw new TypeError("placed visitors unavailable");
+  const key = visitorKey(player);
+  const { ready, end, resting } = resolveSkip(
+    changed,
+    roster.filter((visitor) => visitorKey(visitor) !== key),
+  );
+  return ready ? { next: playedClockPolicy(ready, end, player.commandId), resting } : undefined;
+}
+
 /**
  * Where time moves with play, an accepted act spends time for each participant, in the act's own
  * transaction. A free act can withdraw a wait. A refusal leaves the clock alone, as does any act once a
@@ -202,12 +250,13 @@ function ownTime(
  */
 export function takingTime(
   request: JournalExecuteRequest,
-  { clockPolicy, visitorListeners, players, departing }: LockedPartitionState,
+  { clockPolicy, players, departing }: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
   /** The act whose length it takes: the command itself, or the one it carries. */
-  act: { readonly type: string; readonly payload: unknown },
+  act: TimedAct,
   append: WorldCommandAppend,
+  skip: ReturnType<typeof rosterSkip>,
   workTurn?: bigint,
   behind?: bigint,
 ): WorldCommandAppend {
@@ -249,42 +298,12 @@ export function takingTime(
       clockPolicy,
       reportPlay(next, now, players, player, visitorActKind(act.type, act.payload)),
     );
-  if (
-    act.type === "visitor.join" &&
-    isRecord(act.payload) &&
-    typeof act.payload.allowSkip === "boolean"
-  ) {
-    const { pending, ready, end } = proposeSkip(
-      clockPolicy,
-      players ?? visitorListeners,
-      player,
-      act.payload.allowSkip,
-    );
-    return finish(ready ? playedClockPolicy(ready, end, request.command.commandId) : pending);
-  }
+  if (skip) return finish(skip.next);
   const length = free ? 0 : visitorActLength(policy, visitorActKind(act.type, act.payload));
 
   const spent =
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
   const changed = cancelWaits(spent, player);
-  // Nobody waits for the yes of a player who left or died.
-  const { action } = isRecord(act.payload) ? act.payload : {};
-  const gone =
-    act.type === "visitor.leave" ||
-    (!policy.playerNeeds?.setback &&
-      act.type === "visitor.care" &&
-      isRecord(action) &&
-      action.kind === "fatal");
-  if (gone && changed.skip?.some(({ until }) => until !== undefined)) {
-    const roster = players ?? visitorListeners;
-    if (!roster) throw new TypeError("placed visitors unavailable");
-    const key = visitorKey(player);
-    const { ready, end } = resolveSkip(
-      changed,
-      roster.filter((visitor) => visitorKey(visitor) !== key),
-    );
-    if (ready) return finish(playedClockPolicy(ready, end, request.command.commandId));
-  }
   if (changed === clockPolicy && !clockPolicy.reports?.some((r) => r.player === visitorKey(player)))
     return append;
   const next = length === 0 ? { ...changed, version: clockPolicy.version + 1n } : changed;
