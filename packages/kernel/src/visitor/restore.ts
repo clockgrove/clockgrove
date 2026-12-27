@@ -167,35 +167,32 @@ export function decideRestore(
   if (!live) {
     if (!loss || loss.thing.objectId !== objectId || hasCharacter(loss.thing)) return unavailable;
     const roots = new Set<string>(loss.pieces);
-    const removed = state.entities
-      .filter((t) => {
-        const part = t.damage?.piece;
-        return (
-          part &&
-          ((roots.has(t.objectId) && part.from === objectId) ||
-            roots.has(part.from) ||
-            (part.origin === objectId && !part.whole))
-        );
-      })
-      .map((t) => t.objectId);
+    const remains = state.entities.filter((t) => {
+      const part = t.damage?.piece;
+      return (
+        part &&
+        ((roots.has(t.objectId) && part.from === objectId) ||
+          roots.has(part.from) ||
+          (part.whole?.objectId ?? part.origin) === objectId)
+      );
+    });
+    const removed = remains.map((t) => t.objectId);
     if (
       thingsInWorld(state) + gestatingCount(state) - removed.length >= WORLD_MAX_THINGS ||
       (loss.thing.made && madeInWorld(state) >= MADE_AMOUNTS_MAX)
     )
       return no("world-full", "There is no room to put it back.");
-    const cleared = clearPieces(state, removed);
-    // The first fragment took the stores. Do not recreate units already spent elsewhere.
+    // Each break passes the remaining stores to just one new fragment.
     let original = loss.thing;
     if (original.resource && !isAmount(policy, original)) {
-      const stores = loss.pieces[0] && findEntity(state.entities, loss.pieces[0])?.resource;
+      const { kind } = original.resource;
+      const stores = remains.find((t) => t.resource?.kind === kind)?.resource;
       original = {
         ...original,
-        resource: {
-          kind: original.resource.kind,
-          quantity: stores && stores.kind === original.resource.kind ? stores.quantity : 0,
-        },
+        resource: { kind, quantity: stores?.quantity ?? 0 },
       };
     }
+    const cleared = clearPieces(state, removed);
     const bindings = loss.bindings?.filter(
       (b) => !cleared.assetBindings?.some((a) => a.bindingId === b.bindingId),
     );
