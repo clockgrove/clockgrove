@@ -1,5 +1,12 @@
 import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
-import { borneBy, personaHolder, placeOfSpace, type WorldState } from "@clockgrove/domain";
+import {
+  borneBy,
+  guestLabel,
+  personaHolder,
+  placeOfSpace,
+  playerNameSchema,
+  type WorldState,
+} from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   decideVisitorAction,
@@ -33,7 +40,7 @@ export const VISITOR_MOVE = "visitor.move";
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    moving: Record<never, never>;
+    moving: { readonly playerName?: string };
   }
 }
 
@@ -67,6 +74,37 @@ function worldFull({ policy, locked, principalId, worldMembershipId, personaId }
   return others.length + (locked.elsewhere?.players ?? 0) >= policy.maximumPlayers;
 }
 
+const readsAs = (name: string) =>
+  name
+    .normalize("NFKC")
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toUpperCase();
+
+function unavailable(act: VisitorAct, chosen?: string) {
+  const fallback = guestLabel(act.personaId);
+  if (!fallback) return;
+  const visitors = act.state.visitors ?? [];
+  const own = visitors.find(({ personaId }) => personaId === act.personaId);
+  if (own) {
+    if (chosen !== undefined && chosen !== (own.playerName ?? fallback))
+      return refused({ code: "name-fixed", reason: "You already have a name in this world." });
+    return;
+  }
+  const key = readsAs(chosen ?? fallback);
+  if (
+    visitors.some(({ personaId, playerName }) => {
+      const label = playerName ?? guestLabel(personaId);
+      return label && readsAs(label) === key;
+    })
+  )
+    return refused({
+      code: "name-taken",
+      reason: "Another player in this world already has that name. Choose a different name.",
+    });
+}
+
 export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
@@ -76,15 +114,29 @@ export const movingFamily: VisitorFamily<"moving"> = {
   unlearned: [VISITOR_MOVE],
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
-    if (
-      type === VISITOR_JOIN &&
-      (holdsOnly(payload) ||
-        (holdsOnly(payload, "allowSkip") && typeof payload.allowSkip === "boolean"))
-    )
-      return (anchor, context) =>
-        decideVisitorAction(mapFor(installed, personaId, anchor, context), anchor, {
-          kind: "join",
-        });
+    if (type === VISITOR_JOIN) {
+      const { name, ...rest } = payload;
+      if (
+        !holdsOnly(rest) &&
+        !(holdsOnly(rest, "allowSkip") && typeof rest.allowSkip === "boolean")
+      )
+        return undefined;
+      if (
+        name !== undefined &&
+        (!guestLabel(personaId) || !playerNameSchema.safeParse(name).success)
+      )
+        return undefined;
+      return (anchor, context) => {
+        const decision = decideVisitorAction(
+          mapFor(installed, personaId, anchor, context),
+          anchor,
+          { kind: "join" },
+        );
+        return decision.ok && name !== undefined
+          ? { ...decision, playerName: playerNameSchema.parse(name) }
+          : decision;
+      };
+    }
     if (type === VISITOR_LEAVE && holdsOnly(payload))
       return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
     const { exit } = payload;
@@ -139,11 +191,15 @@ export const movingFamily: VisitorFamily<"moving"> = {
     );
     return { spaces: destinations, ...(named?.length && { named }) };
   },
-  run(act, { transition }) {
+  run(act, { transition, playerName }) {
     const { locked, state, personaId, principalId, worldMembershipId, spaceId } = act;
     // What the other places know of who comes in is read with the lone act.
     if (transition?.kind === "joined" && state.place && !locked.elsewhere)
       throw new PlacesUnreadError();
+    if (act.request.command.type === VISITOR_JOIN) {
+      const denial = unavailable(act, playerName);
+      if (denial) return { ...denial, visitorDenial: "policy-denied" };
+    }
     // The journal records a full world as a policy denial; the caller gets its own code.
     if (transition?.kind === "joined" && worldFull(act))
       return {
@@ -208,11 +264,12 @@ export const movingFamily: VisitorFamily<"moving"> = {
       transition && {
         ...witnessedVisit(movement?.laden && moved ? { ...moved, laden: true } : transition, state),
         ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
-        ...(last && {
+        ...((last || playerName) && {
           from: encodeCanonicalNode({
-            ...(last.needs && { needs: last.needs }),
-            ...(last.knowHow && { knowHow: last.knowHow }),
-            ...(last.tiredUntil !== undefined && { tiredUntil: last.tiredUntil }),
+            ...((playerName ?? last?.playerName) && { playerName: playerName ?? last?.playerName }),
+            ...(last?.needs && { needs: last.needs }),
+            ...(last?.knowHow && { knowHow: last.knowHow }),
+            ...(last?.tiredUntil !== undefined && { tiredUntil: last.tiredUntil }),
           }),
         }),
       },

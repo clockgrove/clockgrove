@@ -1,5 +1,4 @@
 import { type Holder, personaHolder, sameHolder, type WorldEvent } from "@clockgrove/domain";
-import { publicVisitor } from "./world-commands.js";
 
 type Together = Extract<
   WorldEvent,
@@ -27,6 +26,7 @@ export const isTogether = (event: WorldEvent | undefined): event is Together =>
   event !== undefined && TOGETHER.has(event.type);
 
 interface Onlooker {
+  readonly player: (id: string) => string;
   readonly personaId: Parameters<typeof personaHolder>[0];
   readonly spaceId: string;
   /** A character or thing as this visitor's senses show it. */
@@ -48,7 +48,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
  */
 export function describeTogether(
   { type, payload }: Together,
-  { personaId, spaceId, nameOf, knowHow, here }: Onlooker,
+  { personaId, spaceId, player, nameOf, knowHow, here }: Onlooker,
 ):
   | {
       readonly text: string;
@@ -63,7 +63,7 @@ export function describeTogether(
     isSelf(one)
       ? "you"
       : one.kind === "persona"
-        ? publicVisitor(one.personaId).name
+        ? player(one.personaId)
         : (nameOf(one.objectId) ?? "someone");
   // Whoever reads it comes first of them all.
   const all = (people: readonly Holder[]) =>

@@ -43,7 +43,7 @@ defineSharedTool({
   description:
     "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last.",
   properties: { token: text, entry: kind(...WORLD_ENTRIES), time: kind(...WORLD_TIMES), key },
-  run: async (shared, { token: resume, entry, time, key: chosen }) => {
+  run: async (shared, { token: resume, name, entry, time, key: chosen }) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
       const started = await shared.required("runtime", "/v1/runtime/private-worlds/start", token, {
@@ -54,7 +54,7 @@ defineSharedTool({
         ...(time !== undefined && { time }),
       });
       const { world, invitation } = started;
-      const joined = await join(shared, await inWorld(shared, token, started));
+      const joined = await join(shared, await inWorld(shared, token, started), undefined, name);
       return {
         world,
         entry: started.entry,
@@ -66,13 +66,19 @@ defineSharedTool({
   optional: ["token", "entry", "time", "key"],
 });
 
-defineSharedTool<{ token?: string; invitation?: string; worldId?: string; allowSkip?: boolean }>({
+defineSharedTool<{
+  name?: string;
+  token?: string;
+  invitation?: string;
+  worldId?: string;
+  allowSkip?: boolean;
+}>({
   name: "enter_world",
   commands: ["visitor.join"],
   description:
     "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission.",
   properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
-  run: async (shared, { token: resume, invitation, worldId, allowSkip }) => {
+  run: async (shared, { token: resume, name, invitation, worldId, allowSkip }) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
       const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
@@ -94,7 +100,7 @@ defineSharedTool<{ token?: string; invitation?: string; worldId?: string; allowS
                   "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
               }
             : {}),
-          ...(await join(shared, bound, allowSkip)),
+          ...(await join(shared, bound, allowSkip, name)),
         };
       const scope = await shared.authorizedScope(bound);
       const look = await shared.lookAt(bound, scope);

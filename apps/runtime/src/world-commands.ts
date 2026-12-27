@@ -103,6 +103,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  guestLabel,
   MOVEMENT_COMMAND_TYPES,
   materialWorldEvent,
   PORTAL_COMMAND_TYPES,
@@ -719,8 +720,6 @@ class PreviewKernelProbe extends Error {
   }
 }
 
-const GUEST_PERSONA = /^persona-guest-([0-9a-f]{6})/u;
-
 /**
  * A caller `admit_world_guest` admitted: a guest of the world's shared space, by the authenticated
  * `world-guest` role of its membership, never by its persona's name.
@@ -864,9 +863,13 @@ function simulationAlarm(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
   };
 }
 
-export function publicVisitor(personaId: string) {
-  const guest = GUEST_PERSONA.exec(personaId)?.[1];
-  return { id: personaId, name: guest ? `Guest ${guest}` : "A visitor", kind: "visitor" } as const;
+export function publicVisitor(state: WorldState, personaId: string) {
+  const chosen = state.visitors?.find((body) => body.personaId === personaId)?.playerName;
+  return {
+    id: personaId,
+    name: chosen ?? guestLabel(personaId) ?? "A visitor",
+    kind: "visitor",
+  } as const;
 }
 
 /** The parts of a clock policy that change nothing a player should be told. */
@@ -1123,7 +1126,7 @@ export class PostgreSqlCommandOwner {
       resources,
       installed,
       sight: await this.visitorSight(read),
-      person: publicVisitor,
+      person: (id) => publicVisitor(state.document.state, id),
     };
   }
 
@@ -1280,7 +1283,7 @@ export class PostgreSqlCommandOwner {
       state: world,
       resources,
       sight,
-      person: publicVisitor,
+      person: (id) => publicVisitor(state.document.state, id),
       view,
       guest: isWorldGuest(context),
       watching,
