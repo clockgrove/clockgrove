@@ -354,15 +354,9 @@ export async function* choices(
       yield "visitor menu unavailable";
       return;
     }
-    function* actions(): Generator<Ordinary | string> {
-      for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
-        yield { kind: "move", exit: exit.name };
-      if (scope.needed) yield* handling(policy, position, player, space!, objects, scope);
-      // Explore transfers before changes to fixtures. This keeps the
-      // alternatives for the next holder near the front of the layer.
-      for (const offer of [...(offers ?? [])].sort(
-        (a, b) => Number(b.act.kind === "give") - Number(a.act.kind === "give"),
-      )) {
+    function* menuActions(transfers: boolean): Generator<Ordinary | string> {
+      for (const offer of offers ?? []) {
+        if ((offer.act.kind === "give") !== transfers) continue;
         if (!scope.relevant(offer)) continue;
         if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {
@@ -378,6 +372,15 @@ export async function* choices(
           if (amount.most > limit) yield "amount limit: " + offer.act.kind;
         }
       }
+    }
+    function* actions(): Generator<Ordinary | string> {
+      // A drop now remembers its last carrier. Explore transfers before
+      // those extra floor positions can fill the next breadth-first layer.
+      yield* menuActions(true);
+      for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
+        yield { kind: "move", exit: exit.name };
+      if (scope.needed) yield* handling(policy, position, player, space!, objects, scope);
+      yield* menuActions(false);
     }
     for (const action of actions()) {
       if (typeof action === "string") {
