@@ -19,7 +19,13 @@ import {
   type VisitorRefusal,
   visitorSpace,
 } from "./rooms.js";
-import { nameReading, visitorItem, visitorItemsOf } from "./things.js";
+import {
+  knownVisitorItem,
+  nameReading,
+  visitorItem,
+  visitorItemById,
+  visitorItemsOf,
+} from "./things.js";
 
 type Look =
   | VisitorRefusal
@@ -85,15 +91,15 @@ function look(
   const sightless = isSightless(policy);
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  for (const [id, seen] of visitorInView(
-    policy,
-    { state, possessions },
-    visitor,
-    anchor,
-    holders,
-  ) ?? [])
+  const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
+  for (const [id, seen] of visible ?? [])
     if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
       local.set(id, seen.entity);
+  const nameOf = (id: string) => {
+    const item = visible?.has(id) && visitorItemById(policy, id);
+    return (item && knownVisitorItem(policy, visitor, item)?.name) || "something";
+  };
+  const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
   return {
     ok: true,
     spaceId: anchor,
@@ -105,7 +111,7 @@ function look(
         describePrints(state, anchor) +
         current.exits
           .map(({ name }) =>
-            describeHold(livingDoor(policy, state, anchor, name), "the way " + name),
+            describeHold(livingDoor(policy, state, anchor, name), "the way " + name, nameOf),
           )
           .join(""),
     exits: sightless
@@ -151,7 +157,9 @@ function look(
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id),
               view.name,
-            ),
+              nameOf,
+            ) +
+            (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),
           ...(entity.useCondition?.damageEventId && {
             damageEventId: entity.useCondition.damageEventId,
           }),

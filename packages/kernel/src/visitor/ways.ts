@@ -13,10 +13,11 @@ import {
   push,
   refusalWords,
 } from "./fastenings.js";
-import type { VisitorObserver, VisitorTransition } from "./knowledge.js";
+import { type VisitorObserver, type VisitorSenses, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { type Possession, visitorInventory } from "./possessions.js";
+import { holdView } from "./reach.js";
 import {
   entryDenial,
   notJoined,
@@ -53,12 +54,12 @@ type Walker = VisitorObserver & {
   readonly possessions?: readonly Possession[];
 };
 
-function heldWords(
+export function heldWords(
   policy: CarryingMap,
   anchor: SpaceId,
   exit: string,
-  visitor: Walker,
-  lit: boolean,
+  visitor: Omit<Walker, "senses"> & { senses?: VisitorSenses | undefined },
+  lit = !visitorDark(policy, anchor, visitor.state, visitor.senses),
 ) {
   const sensing = fasteningSense(policy, lit);
   const hold = livingDoor(policy, visitor.state, anchor, exit);
@@ -67,11 +68,19 @@ function heldWords(
   const carries = (id: string) =>
     visitorInventory(visitor.possessions ?? [], visitor.personaId).some((key) => key === id);
   const { facts } = far.length ? withDamage(policy, visitor.state) : policy;
+  const name =
+    own.length && sensing === "sight"
+      ? holdView(
+          policy,
+          { state: visitor.state, possessions: visitor.possessions ?? [] },
+          { ...visitor, spaceId: anchor },
+        ).name
+      : () => "something";
   const words = refusalWords({
     ...(fastening && { fastening }),
     fastened: condition === "fastened",
     subject: "the way " + exit,
-    braces: own.length ? [{ name: "something on this side" }] : far.length ? [{}] : [],
+    braces: [...own.map((b) => ({ name: name(b.objectId) })), ...far.map(() => ({}))],
     attempt: { inside, carries },
     sensing,
     push: push(facts, false),

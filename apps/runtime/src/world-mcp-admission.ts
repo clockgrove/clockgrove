@@ -5,9 +5,11 @@ import {
 } from "@clockgrove/application";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
+import { memberPlay } from "./member-play.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { memberFileTools } from "./world-mcp-media.js";
 import {
+  answerStatelessMcp,
   handleWorldMcpRequest,
   runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
@@ -35,8 +37,12 @@ export async function handleAdmittedWorldMcpRequest(
     const credential =
       /^Bearer (\S+)$/u.exec(request.headers.get("authorization") ?? "")?.[1] ?? "";
     const principalId = await admission.begin(credential);
-    if (application.owner !== undefined && principalId !== application.owner)
-      return refusal(403, "authorization_refused");
+    const playOnly = application.owner !== undefined && principalId !== application.owner;
+    const play =
+      application.play && !isGuestPrincipal(principalId)
+        ? memberPlay(application.play, principalId, credential, new URL(request.url).origin)
+        : undefined;
+    if (playOnly && !play) return refusal(403, "authorization_refused");
     // Before the body: a file in it is sent as it is read, and only a POST runs a tool.
     if (request.method !== "POST") {
       await admission.chargeBody(principalId, 0);
@@ -47,11 +53,17 @@ export async function handleAdmittedWorldMcpRequest(
     let charged = false;
     try {
       body = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
-        ...memberFileTools(application, credential, async () => {
-          // A file's exchange takes the most an exchange can, before any of the file is read.
-          charged = true;
-          await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
-        }),
+        ...memberFileTools(
+          application,
+          credential,
+          async () => {
+            // A file's exchange takes the most an exchange can, before any of the file is read.
+            charged = true;
+            await admission.chargeBody(principalId, WORLD_MCP_MAX_REQUEST_BYTES);
+          },
+          play?.shared,
+          playOnly,
+        ),
         runs: (...tried) => runsTool(request, ...tried),
       });
     } catch (error) {
@@ -66,6 +78,20 @@ export async function handleAdmittedWorldMcpRequest(
       );
     if (body instanceof Response) return body;
     if (invalidBody) return refusal(413, "invalid_request_body");
+    if (playOnly && play) {
+      const sent = body.sent;
+      return await answerStatelessMcp(
+        request,
+        body.text,
+        (server, fail) => play.register(server, fail, sent, true),
+        {
+          name: "clockgrove-player",
+          apps: application.play?.apps,
+          instructions:
+            "Use play_join or play_start, then pass the returned destination token to play here. Quote the opening before the first look.",
+        },
+      );
+    }
     return await handleWorldMcpRequest(
       application,
       new Request(request.url, {

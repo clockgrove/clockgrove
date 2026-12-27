@@ -37,7 +37,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     );
     return element && joined({ element });
   },
-  reads: (_, { world }) => (world.structure ? undefined : {}),
+  reads: (_, { world }) => (world.structure ? undefined : { localOwners: true }),
   offers({ state, things, act }) {
     const { elements } = state;
     if (!elements) return [];

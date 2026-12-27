@@ -34,7 +34,7 @@ definePlayTool({
     if (worldName !== undefined) {
       if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
         throw refuse("Use worldName with the same guest or token and no other destination.");
-      const choices = (await playerWorlds(shared, resumed)).filter(
+      const choices = (await playerWorlds(context, resumed)).filter(
         (world) => world.name === worldName.trim().toLowerCase(),
       );
       if (choices.length !== 1)
@@ -44,7 +44,7 @@ definePlayTool({
       way.worldId = String(choices[0]!.worldId);
     }
     if (way.invitation === undefined && way.worldId === undefined)
-      return join(shared, resumed, way.allowSkip, chosenName(way.name).name);
+      return join(shared, resumed, way.allowSkip, chosenName(way.name).name, context.member);
     const entered = await sharedRun("enter_world")(
       shared,
       { ...way, ...chosenName(way.name), token: resumed },

@@ -181,7 +181,8 @@ export const usingFamily: VisitorFamily<"using"> = {
       return [offer({ kind: "tear", target: id }, words, VISITOR_TEAR, { target: id })];
     }),
   ],
-  reads: ({ payload }, { world }) => (world.structure ? undefined : { named: textsIn(payload) }),
+  reads: ({ payload }, { world }) =>
+    world.structure ? undefined : { named: textsIn(payload), localOwners: true },
   run(act, decided) {
     if ("shove" in decided) {
       const result = decideVisitorShove(act.policy, act.current, act, decided.shove);

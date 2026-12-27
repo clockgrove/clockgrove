@@ -1036,6 +1036,15 @@ it("offers reading before and after learning and offers every try on lit ways in
     knowingFamily.offers(sceneFor(map, state)).map((o) => o.act);
   const expected = expect.arrayContaining([read("rope"), read("rag")]);
   expect(offers(world)).toEqual(expected);
+  const inscription = sceneFor({
+    ...policy,
+    facts: [
+      ...facts,
+      { subject: "rope", fact: "script", value: "runes" },
+      { subject: "rope", fact: "writing", value: "A knot" },
+    ],
+  });
+  expect(knowingFamily.offers(inscription).map((o) => o.act)).toEqual(expected);
   const tryRead = (objectId: string, state = world) =>
     live("visitor.commons", { action: read(objectId) }, state, HELD, { map });
   expect((await tryRead("rag")).refusal?.[0]).toBe("nothing-to-learn");
