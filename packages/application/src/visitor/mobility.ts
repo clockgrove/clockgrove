@@ -15,8 +15,8 @@ import {
   goneTo,
   type Holder,
   isCharacter,
-  ownerOf,
   type OwnershipPass,
+  ownerOf,
   passedAlong,
   reduceWorldEvent,
   type WorldBehaviorPolicy,
@@ -26,10 +26,9 @@ import {
   bodyOf,
   carriedLoad,
   containerOpen,
-  thingsInside,
+  DEFAULT_RELATIONSHIP_POLICY,
   decideVisitorMobility,
   deedChoices,
-  DEFAULT_RELATIONSHIP_POLICY,
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
@@ -38,6 +37,7 @@ import {
   type Possession,
   settleSupports,
   spentDwells,
+  thingsInside,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -392,18 +392,29 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
   const deeds = act.perception?.policy.deeds;
   const beliefs = act.locked.guardEvidence;
   if (!deeds?.encounters?.includes("guard") || !beliefs?.length) return;
-  const inside = thingsInside(act.state,objectId, container=>containerOpen(act.policy.mobility,container));
-  for (const thingId of [objectId,...inside]) {
+  const inside = thingsInside(act.state, objectId, (container) =>
+    containerOpen(act.policy.mobility, container),
+  );
+  for (const thingId of [objectId, ...inside]) {
     const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
     if (owner?.kind !== "character" || owner.objectId === taking) continue;
     const resident = findEntity(act.state.entities, owner.objectId);
     if (!isCharacter(resident) || resident.spaceId !== act.spaceId) continue;
     const choice = deedChoices({
-      holderId: owner.objectId, at: Number(act.state.simulationTime), deeds, beliefs,
+      holderId: owner.objectId,
+      at: Number(act.state.simulationTime),
+      deeds,
+      beliefs,
       policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
-      relationships: [], quiet: new Set(), away: new Set(),
+      relationships: [],
+      quiet: new Set(),
+      away: new Set(),
     });
-    if (choice.guard) return {...refused({code: "guarded", reason: "The owner is here and guarding their belongings."}),visitorDenial:"policy-denied"};
+    if (choice.guard)
+      return {
+        ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
+        visitorDenial: "policy-denied",
+      };
   }
   return undefined;
 }
@@ -418,8 +429,8 @@ export function moveThing(
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
   if (action.kind === "pickup" || action.kind === "removeFromContainer") {
-    const denial = guardedPickup(act,action.objectId);
-    if (denial) return {...denial,mobility:moved.evidence};
+    const denial = guardedPickup(act, action.objectId);
+    if (denial) return { ...denial, mobility: moved.evidence };
   }
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.

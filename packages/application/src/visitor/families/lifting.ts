@@ -175,7 +175,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         : refused(decided);
     }
     if (lifting.kind !== "decline") {
-      const denial = guardedPickup(act,found.first);
+      const denial = guardedPickup(act, found.first);
       if (denial) return denial;
     }
     const [asked] = decided.events;

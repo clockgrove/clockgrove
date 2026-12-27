@@ -804,9 +804,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
-          const guardEvidence = learning?.guards && await readGuardEvidence(
-            this.client, {...key,worldId: request.command.target.worldId},learning.guards,physicalBranch
-          );
+          const guardEvidence =
+            learning?.guards &&
+            (await readGuardEvidence(
+              this.client,
+              { ...key, worldId: request.command.target.worldId },
+              learning.guards,
+              physicalBranch,
+            ));
           const learners = learning === undefined ? [] : dueLearners(locked, learning.actorIds);
           const learned =
             learners.length === 0
@@ -818,7 +823,8 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   physicalBranch,
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
-          if (learned === "malformed-row" || guardEvidence === "malformed-row") learnedFailure = "malformed-row";
+          if (learned === "malformed-row" || guardEvidence === "malformed-row")
+            learnedFailure = "malformed-row";
           const lead = learning?.lead;
           const witnessedLead =
             !physicalBranch && lead
@@ -1574,8 +1580,8 @@ async function readGuardEvidence(
     [key.tenantId, key.worldId, key.timelineId, actors],
   );
   try {
-    return result.rows.map(row => decodeBeliefRevised(record(row,"guard evidence").payload));
-  } catch(error) {
+    return result.rows.map((row) => decodeBeliefRevised(record(row, "guard evidence").payload));
+  } catch (error) {
     if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;
   }

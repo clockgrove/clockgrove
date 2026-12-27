@@ -315,7 +315,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
     if (!decided.ok) return answeredNo(act, asked.characterId, decided);
     if (named.asked.kind === "take") {
-      const denial = guardedPickup(act,named.asked.objectId,characterId);
+      const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;
     }
     if (decided.outcome === "later") {

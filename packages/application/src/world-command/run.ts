@@ -130,7 +130,9 @@ export async function runWorldCommand(
   const pursuers = installed && pursuersOf(installed).length > 0;
   const timedMap = placementPolicy && (pursuers || placementPolicy.residentRounds?.length);
   // The world's own command settles a sealed round, whose orders are its players' acts.
-  const sealed = installed?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed"));
+  const sealed = installed?.games?.some((game) =>
+    game.turns?.phases.some(({ rule }) => rule === "sealed"),
+  );
   const settles = command.type === "world.game-deadline" && sealed;
   const spaces =
     goes || timedMap || leaves || settles
@@ -223,9 +225,10 @@ export async function runWorldCommand(
         }
       : undefined;
   // A sealed round can settle someone else's pickup alongside the triggering act.
-  const guards = (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
-    ? perception.actors.filter(id => learningOn(beliefs,id))
-    : [];
+  const guards =
+    (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
+      ? perception.actors.filter((id) => learningOn(beliefs, id))
+      : [];
   const learning =
     request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
       ? {
