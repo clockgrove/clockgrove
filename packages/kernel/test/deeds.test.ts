@@ -12,6 +12,7 @@ import {
   decodeDeedPolicy,
   memorySearchText,
   type ObjectId,
+  type RelationshipRevisedPayload,
 } from "@clockgrove/contracts";
 import { createWorldState, type Owner } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
@@ -23,6 +24,7 @@ import {
   DEFAULT_CONSOLIDATION_POLICY,
   DEFAULT_RELATIONSHIP_POLICY,
   type DoneDeed,
+  deedChoices,
   deedIdOf,
   hearDeed,
   learnedCognition,
@@ -686,6 +688,102 @@ describe("regard", () => {
     expect(memorySearchText("belief", smith.belief)).toContain("of keeper with leave in hall");
     expect(hears("smith", "porter", smith.belief, 200).deed.allowed).toBe(true);
     expect(regard([smith.belief], 100)).toMatchObject({ distrust: 0, response: "welcome" });
+  });
+
+  it("forgives earlier wrongs by deed order, regardless of the order they were told", () => {
+    const wrong = believing("shoved");
+    const gift = believing("gave");
+    const forgiving = policyOf({ encounters: ["forgive"] });
+    const later = { ...gift, deed: { ...gift.deed!, atRevision: 8 } };
+    expect(regard([later, wrong], 100, forgiving)).toMatchObject({
+      response: "welcome",
+      trust: 7250,
+      fear: 0,
+      distrust: 0,
+      wrongs: [],
+    });
+    expect(regard([wrong, gift], 100, forgiving).wrongs).toEqual([wrong]);
+    expect(regard([later, wrong], 100).wrongs).toEqual([wrong]);
+  });
+
+  it("chooses only declared responses to its own evidence, with no model", () => {
+    const saw = mind("smith");
+    saw.learn(sensed({ ...theft, ownerId: "smith" }, "sight")!);
+    const harm = saw.belief;
+    const base = {
+      holderId: "smith",
+      at: 100,
+      beliefs: [harm],
+      relationships: [],
+      policy: DEFAULT_RELATIONSHIP_POLICY,
+      deeds: policy,
+      away: new Set<string>(),
+      listenerId: "porter",
+      quiet: new Set<string>(),
+    };
+    const none = { guard: false, words: [] };
+    expect(deedChoices(base)).toEqual(none);
+    for (const encounters of [["tell", "tell"], ["guess"]])
+      expect(() => policyOf({ encounters })).toThrow();
+    const input = { ...base, deeds: policyOf({ encounters: ["tell", "warn", "guard"] }) };
+    const payload = {
+      schemaVersion: 1,
+      recipientId: "porter",
+      subjectId: deedId,
+      relation: "took",
+      deed: {
+        at: 100,
+        atRevision: 7,
+        placeId: "hall",
+        thingId: "jar",
+        ownerId: "smith",
+        doer: { personId: "ada" },
+      },
+    };
+    expect(deedChoices(input)).toEqual({ guard: true, words: [{ kind: "warn", payload }] });
+    expect(deedChoices({ ...base, deeds: policyOf({ encounters: ["tell"] }) })).toEqual({
+      guard: false,
+      words: [{ kind: "tell", payload }],
+    });
+    expect(deedChoices({ ...input, quiet: new Set(["ada"]) })).toEqual({ guard: true, words: [] });
+    expect(deedChoices({ ...input, holderId: "baker" })).toEqual(none);
+    expect(deedChoices({ ...input, beliefs: [{ ...harm, status: "contradicted" }] })).toEqual(none);
+    const { doer, ...unknown } = harm.deed!;
+    const guard = { ...input, deeds: policyOf({ encounters: ["guard", "warn"] }) };
+    expect(deedChoices({ ...guard, beliefs: [{ ...harm, deed: unknown }] })).toEqual({
+      guard: true,
+      words: [],
+    });
+    expect(
+      deedChoices({ ...guard, beliefs: [{ ...harm, deed: { ...unknown, allowed: true } }] }),
+    ).toEqual(none);
+  });
+
+  it("fetches the most trusted friend elsewhere while afraid", () => {
+    const edge = (toActorId: string, magnitude: number) =>
+      ({
+        fromActorId: "smith",
+        toActorId,
+        magnitude,
+        type: "trust",
+        simulationTime: 100,
+      }) as RelationshipRevisedPayload;
+    const input = {
+      holderId: "smith",
+      at: 100,
+      beliefs: [believing("shoved")],
+      relationships: [edge("cook", 9000), edge("porter", 6000), edge("baker", 6000)],
+      policy: DEFAULT_RELATIONSHIP_POLICY,
+      deeds: policyOf({ encounters: ["fetch"] }),
+      away: new Set(["porter", "baker"]),
+      quiet: new Set<string>(),
+    };
+    expect(deedChoices(input)).toEqual({ guard: false, fetchId: "baker", words: [] });
+    expect(deedChoices({ ...input, relationships: [edge("porter", 4999)] })).toEqual({
+      guard: false,
+      words: [],
+    });
+    expect(deedChoices({ ...input, at: 100 + WEEK })).toEqual({ guard: false, words: [] });
   });
 
   it("fades by world time however often it is asked, or holds, as the pack says", () => {
