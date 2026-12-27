@@ -42,6 +42,7 @@ export function leaveTracks(state: WorldState, tracks: readonly Track[] | undefi
 }
 
 export function footprintsAfter(state: WorldState, event: WorldEvent): WorldState {
+  if (event.type === "character.arrived") return leaveTracks(state, event.payload.tracks);
   if (
     !state.footprints ||
     (event.type !== "weather.changed" && event.type !== "weather.transitioned") ||

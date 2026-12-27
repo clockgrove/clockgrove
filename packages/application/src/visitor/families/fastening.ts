@@ -204,6 +204,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       );
     const payload: Recorded = {
       ...decision.change,
+      ...(decision.change.latch?.condition === "broken" &&
+        act.perception?.policy.deeds && { forceEvent: act.eventId }),
       outcome: decision.outcome,
       revision: (state.revision + 1n).toString(),
       simulationTime: state.simulationTime.toString(),

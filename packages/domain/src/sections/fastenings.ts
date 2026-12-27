@@ -6,6 +6,7 @@ import { validateOwnedPart } from "../state-checks.js";
 const name = z.string().min(1);
 const facts = z
   .strictObject({
+    forceEvents: z.record(name, name).readonly().optional(),
     latches: z.record(name, z.enum(["fastened", "open", "broken"])).readonly(),
     bars: z
       .array(z.strictObject({ objectId: name, targetId: name, spaceId: name }).readonly())

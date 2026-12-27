@@ -36,6 +36,7 @@ import {
   passiveSoundListener,
   RESOLVER_VERSION,
   resolveDelivery,
+  resolveElementAudience,
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
 import { sha256Hex } from "../perception/sha256.js";
@@ -52,6 +53,7 @@ import {
   perceivedOfDeed,
 } from "./deeds.js";
 import { formClashEpisode, formDeedEpisode, formEpisode } from "./episodes.js";
+import { readMarks } from "./traces.js";
 
 /** The pack policy resource that declares a world's cognitive actors and their perception policy. */
 // package-export
@@ -615,6 +617,10 @@ export function perceiveWorldEvent(
     !state.entities.some((one) => one.objectId === first.doerId)
       ? resolveVisitorSpeechAudience(state, spaceId, first.doerId, "sight", policy.policy)
       : undefined;
+  const silhouettes =
+    recognised && first?.height
+      ? resolveElementAudience(state, policy.policy, spaceId, undefined, "sight", {})
+      : [];
   const reasons = [...outcome.value.reasons]
     .filter(
       (reason) =>
@@ -699,9 +705,24 @@ export function perceiveWorldEvent(
           recognised
             ? recognised.has(reason.observerId)
             : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
+          silhouettes.some(
+            (one) => one.observerId === reason.observerId && one.detailLevel === "reduced",
+          ),
         ) ?? []
       );
     });
+    if (
+      "kernelEvent" in source &&
+      source.kernelEvent.type === "character.arrived" &&
+      source.kernelEvent.payload.objectId === reason.observerId &&
+      sense === "sight" &&
+      reason.detailLevel === "full" &&
+      policy.deeds
+    ) {
+      deeds.push(
+        ...readMarks(state, before, source.kernelEvent.payload, policy.policy, policy.deeds),
+      );
+    }
     const episode =
       "clash" in source && source.clash
         ? formClashEpisode(draft)

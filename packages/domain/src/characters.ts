@@ -4,6 +4,7 @@ import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { entityIsActive } from "./ecology/ecology.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
+import type { Track } from "./footprints.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import type { WorldEntity, WorldEvent, WorldState } from "./world.js";
@@ -38,6 +39,9 @@ export type CharacterEventData =
       payload: Readonly<{
         objectId: ObjectId;
         fromSpaceId: SpaceId;
+        tracks?: readonly Track[];
+        /** Local marks available for sight before the arriving walker covers any tracks. */
+        marks?: readonly { readonly eventId: string; readonly thingId?: string }[];
         spaceId: SpaceId;
         pose: SemanticPose;
         /** What it holds and whoever it leads, with what they hold; absent when there is none. */

@@ -16,6 +16,7 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { arrivalEvidence } from "../cognition/traces.js";
 import { invalid, type RegistrationResult } from "../execute/refusal.js";
 import type { HandlerOutput } from "../execute/registry.js";
 import { WORLD_OWNER } from "../reducers/world.js";
@@ -266,6 +267,7 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
     payload: {
       objectId,
       fromSpaceId: actor.spaceId,
+      ...arrivalEvidence(state, input.people, actor, spaceId),
       spaceId,
       pose: { frameId: frame.frameId, frameVersion: frame.version, coordinates: frame.origin },
       ...(along.length > 0 && { along }),
