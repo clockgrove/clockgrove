@@ -10,7 +10,7 @@ The Clockgrove name and this logo are the project's trademarks and are not cover
 
 | File | Use |
 | --- | --- |
-| `master/clockgrove-mark-512.png` | the mark, transparent |
+| `master/clockgrove-mark-1024.png` | the mark, transparent, with its margin |
 | `master/clockgrove-avatar-512.png` | the mark on a pale green square, for avatars and platforms that apply their own corner mask |
 | `master/clockgrove-approved-original.png` | the first mark, no longer used, stored in Git LFS |
 | `web/favicon.ico` | 16, 32 and 48 px favicon |
