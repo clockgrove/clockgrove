@@ -69,7 +69,10 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
               },
             ],
           };
-        if (room.id === "beacon.store") return { ...room, exits: [{ name: "west", to: hall }] };
+        if (room.id === "beacon.store") {
+          const { denyEntry: _, ...open } = room;
+          return { ...open, exits: [{ name: "west", to: hall }] };
+        }
         return room;
       }),
     }),
@@ -78,7 +81,7 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
   const act = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const go = (exit: string) => act({ kind: "go", exit });
   const ask = async () => (await call("play_hint", { token, backTo: gallery })).value.hint;
-  for (const exit of ["plank", "south", "stairs", "slide", "stairs", "visit", "west"])
+  for (const exit of ["plank", "south", "stairs", "visit", "west"])
     expect(await go(exit)).toMatchObject({ status: "committed" });
   expect(await act({ kind: "carry", act: "pickup", thingId: hammer })).toMatchObject({
     status: "committed",

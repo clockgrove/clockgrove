@@ -11,10 +11,7 @@ import {
   commonsVisitorMap,
   crossingHelpDenial,
   decideVisitorAction,
-  decideVisitorMobility,
   meetsExitRequirement,
-  type Possession,
-  previewLiftCrossing,
   type VisitorSenses,
   type VisitorTransition,
   visitorInventory,
@@ -30,8 +27,6 @@ import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { InstalledVisitorPolicy, VisitorFamily } from "../family.js";
 import {
-  frameOf,
-  handsMap,
   movePossessions,
   putDownPossessions,
   refusedMovement,
