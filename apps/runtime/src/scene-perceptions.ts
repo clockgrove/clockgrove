@@ -18,6 +18,7 @@ import {
   placeSpeedPercent,
   placeSpeedWords,
   roundNewsOf,
+  type MobilityPayload,
   type StoredEvent,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
@@ -78,7 +79,6 @@ import {
   isBroughtArchetype,
   knownVisitorItem,
   lookAsVisitor,
-  type MobilityAction,
   mediaModality,
   orderReport,
   PERCEIVABLE_EVENT_TYPES,
@@ -695,18 +695,14 @@ function noteHandling(
     if (fact.kind === "light-changed") handled(fact.objectId, fact.burning ? "lit" : "put out");
   }
   if (event.type === VISITOR_MOBILITY) {
-    const { action, asked, fitPart } = event.payload as {
-      action: MobilityAction;
-      asked?: string;
-      fitPart?: true;
-    };
+    const { action, asked, fitPart, acceptedGiftId } = event.payload as MobilityPayload;
     if (!asked && !fitPart && action.kind !== "crossSpace")
       handled(
         action.objectId,
         {
           pickup: "picked up",
           drop: "put down",
-          give: "gave away",
+          give: acceptedGiftId ? "accepted" : "gave away",
           placeInContainer: "put away",
           removeFromContainer: "took out",
         }[action.kind],
@@ -1501,6 +1497,7 @@ export async function readScenePerceptions(
             spaceId,
             detailLevel: "full",
             description: clipped(description),
+            ...(shown && { targetId: shown.id }),
           },
           { personId: from.personaId, placeId: gift.spaceId },
         );
