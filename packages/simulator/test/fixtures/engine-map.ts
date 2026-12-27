@@ -26,6 +26,7 @@ export async function engineMap(expedition = false) {
   manifest.actors.sort((a: Json, b: Json) => a.id.localeCompare(b.id));
   const lamp = read("actors/lantern.json");
   lamp.archetype.id = "cave.portable";
+  lamp.overrides = [];
   await replace("actors", "actors/lantern.json", lamp);
   await replace("archetypes", "archetypes/portable.json", {
     ...read("archetypes/portable.json"),

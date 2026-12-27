@@ -1,5 +1,5 @@
 import { DomainValidationError } from "../actor-process.js";
-import { withoutSpent } from "../amounts.js";
+import { withoutSpent, withResourceQuantity } from "../amounts.js";
 import {
   type BoundaryExchange,
   type BoundaryExchangeEventData,
@@ -60,12 +60,11 @@ const reduce: SectionReducer<"boundary"> = (state, event, advanced) => {
           holder.objectId,
           {
             ...holder,
-            resource: {
-              ...holder.resource!,
-              quantity:
-                holder.resource!.quantity +
+            resource: withResourceQuantity(
+              holder.resource!,
+              holder.resource!.quantity +
                 (payload.direction === "import" ? payload.quantity : -payload.quantity),
-            },
+            ),
           },
         ],
       ]);
@@ -105,10 +104,10 @@ const reduce: SectionReducer<"boundary"> = (state, event, advanced) => {
           holder.objectId,
           {
             ...holder,
-            resource: {
-              ...holder.resource!,
-              quantity: holder.resource!.quantity + payload.quantity,
-            },
+            resource: withResourceQuantity(
+              holder.resource!,
+              holder.resource!.quantity + payload.quantity,
+            ),
           },
         ],
       ]);

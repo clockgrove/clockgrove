@@ -334,7 +334,17 @@ export const resourceSchema = dataSchema(
     .strictObject({
       kind: resourceKindSchema,
       quantity: materialQuantitySchema,
+      capacity: materialQuantitySchema.refine((n) => n > 0).optional(),
+      lowReported: z.literal(true).optional(),
+      lightNotices: z
+        .strictObject({ lowAt: materialQuantitySchema.refine((n) => n > 0), low: name, out: name })
+        .readonly()
+        .optional(),
     })
+    .refine(
+      ({ quantity, capacity }) => capacity === undefined || quantity <= capacity,
+      "over capacity",
+    )
     .readonly(),
 );
 // package-export
