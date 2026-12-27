@@ -427,6 +427,7 @@ export async function runLocalWorld(
   );
   const testOwner = options.testOwner;
   let save: Awaited<ReturnType<typeof openLocalSave>> | undefined;
+  let memberPlay = false;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -512,6 +513,16 @@ export async function runLocalWorld(
       };
       const { openPrivateGames } = await import("./private-games.js");
       const { privateGameDesk } = await import("../src/private-game-media.js");
+      // A standalone private game has no living play tools for the local player.
+      const visitors = settings.definition.policy;
+      memberPlay =
+        !visitors.game ||
+        !!(
+          visitors.livingOnly ||
+          visitors.sharedGuests ||
+          visitors.privateGuests ||
+          visitors.games
+        );
       games = openPrivateGames({
         ...settings,
         scope,
@@ -852,6 +863,7 @@ export async function runLocalWorld(
               bindings: {
                 ...bindings,
                 LOCAL_TOWN_WORLD_ID: scope.worldId,
+                ...(memberPlay && { LOCAL_MEMBER_PLAY: "1" }),
                 ...(recorded && { LOCAL_REFEREE_SCRIPT: JSON.stringify(options.refereeScript) }),
                 ...telemetry,
                 WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),

@@ -1,11 +1,12 @@
 # Breakage in a living world
 
 `decideDamage` decides one visitor event on a locked world and its possessions. Pass the map and
-initiating event id. The graph keeps each support’s standing position after removal. A hit or mend
+initiating event id. Removed supports retain their standing position. A hit or mend
 needs a held tool and distinct reachable things. Pickup, drop and placement go through the ordinary mobility
 decision. Commit the result only on success. In a shared world supply the map with ownership and
-consent installed. The entire cascade needs permission, including the tool when it wears, the
+consent installed. The entire cascade needs permission, including each counted tool use, the
 material spent and the part a fall strikes. Bodies are protected unless the pack declares harm steps.
+Count extra falls from burning supports before they burn through.
 
 [word-budget]: # (103)
 

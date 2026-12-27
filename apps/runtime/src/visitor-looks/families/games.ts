@@ -187,9 +187,9 @@ export const gamesLookFamily: LookFamily<"games"> = {
   looks: [
     {
       order: 89,
-      async show({ playingGuest, state, client, authorization, visitor, sight }) {
+      playerOnly: true,
+      async show({ state, client, authorization, visitor, sight }) {
         if (
-          !playingGuest ||
           !state.games?.ended.length ||
           !sight.policy.games?.some((game) => game.endings.some((e) => e.carryover))
         )

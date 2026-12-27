@@ -169,7 +169,7 @@ definePlayTool({
         share,
       );
     }
-    if (retry !== undefined) return sharedRetry(shared, token, retry);
+    if (retry !== undefined) return sharedRetry(shared, token, retry, context.member?.subject);
     const unavailable = action && (await unavailableCare(shared, token, action));
     if (unavailable) return unavailable;
     const choice = action ??

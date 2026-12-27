@@ -221,7 +221,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     const append = acting.append(VISITOR_FASTENING, entry ? { ...payload, entry } : payload, {
       changed: next,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
-      receipt: { fastening: payload.outcome },
+      receipt: {
+        fastening: payload.outcome,
+        ...("explanation" in decision &&
+          decision.explanation && { fasteningReason: decision.explanation }),
+      },
       ...(force && {
         sound: {
           kind: "noise" as const,

@@ -7,7 +7,7 @@ declare module "../family.js" {
     moving: true;
   }
   interface LookFields {
-    /** For a guest looker: the exits a move through would be accepted now, in exit order. */
+    /** The exits a move through would be accepted now, in exit order. */
     readonly enterable: readonly string[];
   }
 }
@@ -17,15 +17,14 @@ export const movingLookFamily: LookFamily<"moving"> = {
   looks: [
     {
       order: 30,
+      playOnly: true,
       show(look) {
         const {
           view,
           state,
-          guest,
           watching,
           sight: { policy, observer },
         } = look;
-        if (!guest) return {};
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
         const enterable = livingLook(look)
           .ways.filter(

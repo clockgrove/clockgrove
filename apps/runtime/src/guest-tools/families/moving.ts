@@ -59,7 +59,7 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
           text: "You are on your way to another place of this world. Play with this token from now on, and look to see when you are there. Once you have left the world, the token you came with joins it again.",
         },
   commands: {
-    "visitor.join": { seen: arrive },
+    "visitor.join": { entering: true, seen: arrive },
     "visitor.move": {
       partitionRevision: true,
       seen: arrive,

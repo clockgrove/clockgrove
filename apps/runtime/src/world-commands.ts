@@ -718,14 +718,6 @@ class PreviewKernelProbe extends Error {
   }
 }
 
-/**
- * A caller `admit_world_guest` admitted: a guest of the world's shared space, by the authenticated
- * `world-guest` role of its membership, never by its persona's name.
- */
-export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
-  return context.roles.map(String).includes("world-guest");
-}
-
 /** A caller invited only to watch a private world: they see it from where visitors enter, and act nowhere. */
 export function isWorldWatcher(context: Pick<TrustedExecutionContext, "roles">) {
   return context.roles.map(String).includes("world-watcher");
@@ -1001,9 +993,7 @@ export class PostgreSqlCommandOwner {
     const resources = await this.reader.visitorResources(
       authorization,
       scope,
-      purpose === "hint" || (purpose === "look" && isWorldGuest(context))
-        ? ["policies", "spaces"]
-        : "policies",
+      purpose === "hint" || (purpose === "look" && !watching) ? ["policies", "spaces"] : "policies",
     );
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
@@ -1192,13 +1182,14 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     kept?: KeptLooks,
+    play = true,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
+    if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play);
     const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
-    return this.projectLook(read, context, sight);
+    return this.projectLook(read, context, sight, play);
   }
 
   /**
@@ -1297,9 +1288,10 @@ export class PostgreSqlCommandOwner {
   async lookWithState(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    play = true,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
     const read = await this.visitorRead(scope, context, "look");
-    const look = await this.projectLook(read, context, await this.visitorSight(read));
+    const look = await this.projectLook(read, context, await this.visitorSight(read), play);
     return { look, stored: read.state };
   }
 
@@ -1327,6 +1319,7 @@ export class PostgreSqlCommandOwner {
     },
     context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
+    play: boolean,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
@@ -1338,8 +1331,9 @@ export class PostgreSqlCommandOwner {
       sight.observer,
     );
     if (!view.ok) return view;
-    const guest = isWorldGuest(context);
+
     const fields = await lookFields({
+      play,
       client: this.client,
       authorization,
       visitor,
@@ -1349,12 +1343,17 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      guest,
-      ...(guest && !watching && { playingGuest: true, roles: context.roles }),
+      ...(!watching && { roles: context.roles }),
       watching,
       clockPolicy: state.clockPolicy,
     });
-    return { ...view, ...fields };
+    return {
+      ...view,
+      ...fields,
+      ...(!watching &&
+        "opening" in sight.policy &&
+        typeof sight.policy.opening === "string" && { premise: sight.policy.opening }),
+    };
   }
 
   async stored(input: WorldCommandInput, principalId: import("@clockgrove/contracts").PrincipalId) {
