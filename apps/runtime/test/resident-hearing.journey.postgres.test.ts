@@ -76,7 +76,7 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
         [
           "beacon.pilot",
           "PerceptionRecorded",
-          { spaceId: "beacon.gallery", regionIds: [], simulationTime: 0, standingSound },
+          { spaceId: "beacon.gallery", regionIds: [], simulationTime: 100000, standingSound },
         ],
         ["beacon.pilot", "EpisodeRecorded", null],
       ];

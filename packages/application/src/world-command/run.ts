@@ -494,6 +494,7 @@ export async function runWorldCommand(
                 hearingRange: {
                   ...worldScope,
                   partitionId: journalRequest.route!.partitionId,
+                  streamId: journalRequest.route!.streamId,
                   commandId: command.commandId,
                   from: locked.coveredHeadSequence,
                   to:
