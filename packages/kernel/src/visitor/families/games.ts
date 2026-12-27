@@ -108,7 +108,7 @@ type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | un
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
   readonly actor?: GamePerson;
-  readonly cause?: { readonly act: string; readonly commandId: string };
+  readonly cause?: { readonly eventId?: string | undefined; readonly act: string; readonly commandId: string };
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -446,10 +446,11 @@ export function settleGames(
   };
   if (games?.over !== undefined) return { games, facts };
   if (world.tried) record(world.tried);
-  const credit = (player: GamePerson, says: string) => ({
+  const credit = (player: GamePerson, says: string, shared?: boolean) => ({
     says,
     at: world.time.toString(),
-    ...(actor && samePerson(player, actor) && cause ? cause : { act: "world" }),
+    ...(actor && samePerson(player, actor) && cause ? {act:cause.act,commandId:cause.commandId} : { act: "world" }),
+    ...(actor && cause?.eventId && (shared || !samePerson(player,actor)) && {source:{eventId:cause.eventId,personaId:actor.personaId,act:cause.act}}),
   });
   const end = (
     game: GameDeclaration,
@@ -477,7 +478,7 @@ export function settleGames(
             points: ending,
             ending: true,
             worth: points,
-            credit: credit(player, says),
+            credit: credit(player, says, game.score?.shared),
           });
     const final = points ? games!.open.find((one) => one.gameId === open.gameId)! : open;
     const players = final.players.map((player) => ({
@@ -678,7 +679,7 @@ export function settleGames(
             gameId,
             points: id,
             worth,
-            credit: credit(player, says ?? id),
+            credit: credit(player, says ?? id, game.score?.shared),
           });
     for (const ending of game.endings) {
       const named = holding(ending.when);
@@ -720,6 +721,7 @@ function tableAfter(
   const count = (before?.games ?? 0) + 1;
   return {
     key,
+    fromGameId: open.gameId,
     games: count,
     scores,
     complete:
@@ -818,6 +820,7 @@ export function gamesView(
   person: GamePerson,
   nameOf: (personaId: string) => string,
   tableOf: FindTable = () => undefined,
+  witnessed: ReadonlyMap<string,{id:string; name:string; text:string}> = new Map(),
 ) {
   const is = (one: GamePerson) => samePerson(one, person);
   // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
@@ -830,17 +833,34 @@ export function gamesView(
     players: readonly (GamePerson & Pick<GamePlayer, "changes" | "score">)[],
   ) => {
     const mine = players.find(is)!;
+    const witness = (source: NonNullable<GamePlayer["changes"]>[number]["source"]) => {
+      const seen = source && witnessed.get(source.eventId);
+      if (seen && source && seen.id === source.personaId)
+        return {act:source.act, actor:{id:seen.id,name:seen.name},description:seen.text};
+    };
+    const changes = (mine.changes ?? []).map(({source,...change}) =>
+      change.commandId ? change : {...change,...witness(source)});
+    const others = score.shared ? players.filter(p=>!is(p)) : [];
+    const known = others.flatMap(p=>(p.changes ?? []).flatMap(({source,worth,at})=>{
+      const seen = witness(source);
+      if (!seen) return [];
+      return [{player:p.personaId,worth,at,...seen}];
+    }));
+    const otherScore = others.reduce((sum,p)=>sum+p.score,0);
+    const unseenWorth = otherScore - known.reduce((sum,c)=>sum+c.worth,0);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
     return {
       name: score.name,
       yours: mine.score,
-      changes: mine.changes ?? [],
+      changes,
+      ...(others.some(p=>p.changes?.length) && {sharedChanges:known, unseenWorth}),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(score.maximum !== undefined && { maximum: score.maximum }),
       ...(rank && { rank }),
     };
   };
-  const tabled = ({ games: played, scores, complete }: GameTable) => ({
+  const tabled = ({ games: played, scores, complete, fromGameId }: GameTable) => ({
+    ...(fromGameId && {fromGameId}),
     games: played,
     scores: scores.map(named),
     complete,

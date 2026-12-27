@@ -1,8 +1,12 @@
 import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { RuntimeScope } from "../types.js";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
 import type {
+  PostgreSqlWorldOwnerReader,
+  HydratedWorldOwner,
   InstalledWorldResources,
   PlaceGlance,
   PostgreSqlClient,
@@ -95,6 +99,10 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
+  readonly reader: PostgreSqlWorldOwnerReader;
+  readonly context: TrustedExecutionContext;
+  readonly scope: RuntimeScope;
+  readonly stored: HydratedWorldOwner;
   readonly installed: InstalledVisitorPolicy;
 }
 

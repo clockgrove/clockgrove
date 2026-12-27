@@ -94,6 +94,7 @@ const maxPayments = MAX_GAME_POINTS * GAME_HINT_LEVELS.length;
 const credit = z.strictObject({
   at: z.string().regex(/^[0-9]+$/u),
   act: id,
+  source: z.strictObject({eventId:id, personaId:id, act:id}).optional(),
   commandId: id.optional(),
   says: id,
 });
@@ -132,6 +133,7 @@ export interface GameScore extends GamePerson {
 
 /** The score several games between the same players have come to. */
 export interface GameTable {
+  readonly fromGameId?: string;
   /** The game and the players it is between (`gameTableKey`). */
   readonly key: string;
   readonly games: number;
@@ -240,6 +242,7 @@ const results = z.enum(["win", "loss", "neither"]);
 const seatFields = { ...personFields, ...fields("seat") };
 const people = (max: number) => distinct(z.strictObject(seatFields), max, personKey);
 const tableSchema = z.strictObject({
+  fromGameId:id.optional(),
   key: id,
   games: count.min(1),
   scores: distinct(z.strictObject({ ...personFields, score: points }), MAX_GAME_PLAYERS, personKey),
