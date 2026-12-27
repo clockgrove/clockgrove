@@ -342,7 +342,7 @@ export function spokenFastenings(
     }
     ids.push(item.id);
   }
-  if (ids.length) return { type: "fastenings.opened", payload: { ids } } as const;
+  return ids.length ? ({ type: "fastenings.opened", payload: { ids } } as const) : undefined;
 }
 
 /** The braces whose things still lie loose where they were set. */

@@ -980,6 +980,15 @@ it("opens a spoken fastening for visitors and residents while preserving who hea
   expect(said.speech).toEqual({ kind: "say", text, spaceId: hall, witnesses: ["keeper"] });
   const open = { gate: "open", lid: "open" };
   expect(said.state.fastenings?.latches).toEqual(open);
+  const away = with_("glass", {
+    spaceId: "yard",
+    pose: { frameId: "yard-floor", frameVersion: 1, coordinates: [0n, 0n] },
+  });
+  const here = await live("visitor.say", { text }, away, [], { map });
+  expect(here.state.fastenings?.latches).toEqual({ gate: "open" });
+  const blocked = await act("visitor.move", { exit: "north" });
+  expect(blocked.refusal?.[0]).toBe("fastened");
+  expect(blocked.refusal?.[1]?.toLowerCase()).not.toContain("silver");
   const quiet = await act("visitor.whisper", {
     text,
     recipient: { kind: "character", characterId: "keeper" },
