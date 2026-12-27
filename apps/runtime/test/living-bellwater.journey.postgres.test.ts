@@ -111,6 +111,9 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
           });
           return reply.value.outcome.reply;
         };
+        await take(fork);
+        await take(bell);
+        await walk("seep", "mouth", "hut");
         if (!together) {
           const tinker = "bellwater.tinker";
           const reply = await ask(tinker, "Where did you find the tide bell?");
@@ -122,9 +125,6 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
             "I left the pin in the Casting gallery.",
           );
         }
-        await take(fork);
-        await take(bell);
-        await walk("seep", "mouth", "hut");
         await act({ kind: "carry", act: "give", thingId: fork, toId: hermit });
         if (!together) {
           expect((await ask(hermit, "Where did you receive the tuning fork?")).text).toContain(
