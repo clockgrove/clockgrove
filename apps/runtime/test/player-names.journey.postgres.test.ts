@@ -197,13 +197,15 @@ it("refuses Unicode look-alikes without restricting scripts", async ({ onTestFin
   expect((await join("COP")).error).toBe(false);
   // A Cyrillic O among Latin letters, then an entirely Cyrillic spelling.
   for (const name of ["CОP", "СОР"]) {
-    expect(await join(name)).toMatchObject({ error: true, value: { error: "name-taken" } });
+    const { error, value } = await join(name);
+    expect([error, value.error], name).toEqual([true, "name-taken"]);
   }
   // Greek small nu looks like v, but its capital looks like N.
   expect((await join("Eva")).error).toBe(false);
   expect((await join("Ada")).error).toBe(false);
   for (const name of ["Eνa", "eνa", "aԁa"]) {
-    expect(await join(name)).toMatchObject({ error: true, value: { error: "name-taken" } });
+    const { error, value } = await join(name);
+    expect([error, value.error], name).toEqual([true, "name-taken"]);
   }
   for (const name of ["Лена", "花子", "ليلى"]) {
     expect((await join(name)).error).toBe(false);

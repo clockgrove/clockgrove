@@ -83,9 +83,9 @@ const readsAs = (name: string, skeleton: (text: string) => string) => {
     .normalize("NFKC")
     .trim()
     .replace(/\s+/gu, " ");
-  // Case conversion can change the shape of a letter, so compare both spellings.
+  // Fold after mapping too, since capitalizing Greek ν first loses its resemblance to v.
   const folded = normalized.toLowerCase().toUpperCase();
-  return { spelling: skeleton(normalized), folded: skeleton(folded) };
+  return { spelling: skeleton(normalized).toUpperCase(), folded: skeleton(folded) };
 };
 
 function unavailable(act: VisitorAct, chosen?: string) {
