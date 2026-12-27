@@ -109,7 +109,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
     directory,
     async (owner) => {
       const { sql, submit, scope, world } = owner;
-      await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-observe');
+      await sql(`UPDATE clockgrove.world_memberships SET grants=ARRAY(SELECT DISTINCT unnest(grants||
+          ARRAY['runtime:world-observe','runtime:world-command','runtime:world-inspect'])),
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","conversation","private_cognition","operator_evidence"]}';
     INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd) VALUES ('${scope.tenantId}','${scope.worldId}',true,1000000)`);
       const revision = async () =>
         BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
@@ -192,8 +194,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         ...pair("spread", stop),
       ]);
       const post = (path: string, fields: object) =>
-        owner.request("/v1/runtime/" + path, { version: 1, ...scope, ...fields });
+        owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
       const created = await post("conversations/create", { actorId: "beacon.pilot" });
+      expect(created.status,JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
       const reply = await post("talk", {
         sessionId,
