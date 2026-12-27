@@ -161,7 +161,7 @@ export const WORLD_KINDS = [
     ],
   ],
   [
-    "Private world entry, invitations and removal follow the entry rule and current group leader.",
+    "Private world entry, personal detail confirmation, invitations and removal follow the entry rule and current group leader.",
     [
       "apps/runtime/src/private-worlds.ts",
       "apps/runtime/src/routes/groups/looking.ts",
@@ -170,6 +170,7 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:copy_town_membership",
       "db/schema/28_world_entry.sql:enter_world",
       "db/schema/28_world_entry.sql:invite_to_world",
+      "db/schema/28_world_entry.sql:invited_players",
       "db/schema/28_world_entry.sql:kept_worlds",
       "db/schema/28_world_entry.sql:open_world",
       "db/schema/28_world_entry.sql:remove_player",
