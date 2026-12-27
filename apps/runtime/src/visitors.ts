@@ -106,6 +106,7 @@ export function installedVisitors(
       const policy = {
         ...(secretElements.size && { secretElements }),
         ...declared,
+        ...(declared.carrying && facts && { facts }),
         ...declaredThings(installed),
         ...(bodySenses.length < FACT_SENSES.length && { bodySenses }),
       };

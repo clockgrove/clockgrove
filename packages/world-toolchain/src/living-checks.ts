@@ -12,7 +12,16 @@ import { type Position, person, playWorld, seededPlayWorld } from "./play-world.
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
 const DEFAULT_POSITIONS = 1000;
 
-function steps(text: string): Step[] | undefined {
+type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
+type PlaySteps = (
+  pack: string,
+  acts: ToolStep[],
+  route: { game: string; players: number; start: boolean },
+) => Promise<{
+  failure?: { index: number; kind: string; difference: string } | undefined;
+  ending?: { ending: string; players: { result: string }[] };
+}>;
+function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -21,15 +30,30 @@ function steps(text: string): Step[] | undefined {
   }
   if (!Array.isArray(value)) return;
   const result: Step[] = [];
+  const acts: ToolStep[] = [];
   for (const step of value) {
     if (
       !step ||
       typeof step !== "object" ||
-      Object.keys(step).length !== 3 ||
+      Array.isArray(step) ||
       !Number.isSafeInteger(step.player) ||
       step.player < 1
     )
       return;
+    const { player, ...action } = step;
+    if (step.action) {
+      if (
+        typeof step.action.kind !== "string" ||
+        (step.seated !== undefined && (!Number.isSafeInteger(step.seated) || step.seated < player))
+      )
+        return;
+      acts.push(step);
+      continue;
+    }
+    if (typeof step.kind !== "string" || !step.kind) return;
+    acts.push({ player, action });
+    if (!["move", "pickup", "drop"].includes(step.kind)) continue;
+    if (Object.keys(step).length !== 3) return;
     if (step.kind === "move" && typeof step.exit === "string" && step.exit) result.push(step);
     else if (
       (step.kind === "pickup" || step.kind === "drop") &&
@@ -39,7 +63,7 @@ function steps(text: string): Step[] | undefined {
       result.push(step);
     else return;
   }
-  return result;
+  return result.length === acts.length ? result : { acts };
 }
 
 function failure(code: string, message: string, result: unknown = null) {
@@ -53,6 +77,7 @@ export const makeCommand = make(checkMadeGame);
 async function check(
   options: Options,
   made?: ReturnType<typeof seededPlayWorld>,
+  playSteps?: PlaySteps,
 ): Promise<Outcome> {
   const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
@@ -63,14 +88,18 @@ async function check(
   const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
   const { policy, act } = world;
+  const usesSolver = !replay || Array.isArray(replay);
   const turnGame = policy.games?.find(({ turns }) => turns);
-  if (turnGame)
+  if (usesSolver && turnGame)
     return failure("INCOMPLETE", `Turns were not enforced for game ${turnGame.id}.`, {
       complete: false,
       stopped: "unsupported-turns",
     });
-  const game = policy.games?.find(({ id }) => id === options["--game"]);
-  if (!game || game.start.on === "event" || game.players.roles)
+  const game =
+    replay && !options["--game"] && policy.games?.length === 1
+      ? policy.games[0]
+      : policy.games?.find(({ id }) => id === options["--game"]);
+  if (!game || (usesSolver && (game.start.on === "event" || game.players.roles)))
     return failure(
       "UNSUPPORTED_GAME",
       "Select a world- or player-start game open to ordinary players.",
@@ -82,6 +111,27 @@ async function check(
     .filter((e) => e.result === "win" || e.others === "win")
     .map((e) => e.id);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
+  if (!usesSolver) {
+    if (!playSteps) throw new Error("Walkthrough requires the guest tools");
+    const { acts } = replay;
+    const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
+    if (index >= 0) return failure("INVALID_STEP", "Player absent.", { index });
+    const { failure: problem, ending } = await playSteps(optionValue(options, "--pack"), acts, {
+      game: game.id,
+      players: acts.at(-1)?.seated ?? players,
+      start: game.start.on === "players",
+    });
+    if (problem)
+      return failure(
+        "STEP_FAILED",
+        `Step ${problem.index} (${problem.kind}): ${problem.difference}`,
+        { index: problem.index - 1 },
+      );
+    const result = { ending: ending?.ending ?? null, steps: acts.length };
+    return ending?.players.some((p) => p.result === "win")
+      ? succeed(result)
+      : failure("NOT_WON", "The walkthrough did not win.", result);
+  }
   let initial = world.initial;
   const ending = (p: Position) => p.document.state.games?.ended.find((e) => e.game === game.id);
   function awards(p: Position) {
@@ -259,14 +309,16 @@ async function check(
   return succeed(result);
 }
 
-export function livingCommands(commands: Map<string, CommandSpec>) {
+export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack make", makeCommand);
   const legacy = commands.get("pack winnability")!;
-  const run = (options: Options) => readingOption("--pack", () => check(options));
+  const run = (options: Options) =>
+    readingOption("--pack", () => check(options, undefined, playSteps));
   commands.set("pack winnability", {
     ...legacy,
-    optional: [...(legacy.optional ?? []), "--game"],
-    run: (options) => (options["--game"] ? run(options) : legacy.run(options)),
+    optional: [...(legacy.optional ?? []), "--game", "--steps"],
+    run: (options) =>
+      options["--game"] || options["--steps"] !== undefined ? run(options) : legacy.run(options),
   });
   commands.set("pack walkthrough", { options: ["--pack", "--game", "--steps"], run });
   return commands;

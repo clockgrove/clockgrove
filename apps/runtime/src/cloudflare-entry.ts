@@ -4716,13 +4716,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorGames(scope, context),
           );
         },
-        visitorHint: async (asked, caller, level, gameId) => {
+        visitorHint: async (asked, caller, level, gameId, backTo) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorHint(scope, context, level, gameId),
+            owner.visitorHint(scope, context, level, gameId, backTo),
           );
         },
         visitorWorld: async (asked, caller) => {

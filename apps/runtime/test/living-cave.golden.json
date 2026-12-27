@@ -6,6 +6,8 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
+      "light": "daylight",
+      "burning": ["cave.lantern"],
       "heard": [
         {
           "distanceM": 2,
@@ -25,7 +27,8 @@
         {
           "id": "cave.lantern",
           "name": "lantern",
-          "description": "lantern"
+          "description": "lantern",
+          "lit": true
         },
         {
           "id": "cave.key",
@@ -56,6 +59,8 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
+      "light": "daylight",
+      "burning": ["cave.lantern"],
       "heard": [
         {
           "distanceM": 2,
@@ -75,7 +80,8 @@
         {
           "id": "cave.lantern",
           "name": "lantern",
-          "description": "lantern"
+          "description": "lantern",
+          "lit": true
         },
         {
           "id": "cave.key",
@@ -106,6 +112,8 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
+      "light": "daylight",
+      "burning": ["cave.lantern"],
       "heard": [
         {
           "distanceM": 2,
@@ -125,7 +133,8 @@
         {
           "id": "cave.lantern",
           "name": "lantern",
-          "description": "lantern"
+          "description": "lantern",
+          "lit": true
         }
       ],
       "inventory": ["cave.key"],
@@ -152,6 +161,7 @@
         "name": "mouth",
         "description": "A cool draft slips through the cave mouth."
       },
+      "light": "daylight",
       "heard": [
         {
           "sound": "A low hum.",
@@ -204,6 +214,7 @@
         "name": "mouth",
         "description": "A cool draft slips through the cave mouth."
       },
+      "light": "daylight",
       "heard": [
         {
           "sound": "A low hum.",
@@ -251,6 +262,8 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
+      "light": "daylight",
+      "burning": ["cave.lantern"],
       "heard": [
         {
           "sound": "A low hum.",
@@ -268,7 +281,8 @@
         {
           "id": "cave.lantern",
           "name": "lantern",
-          "description": "lantern"
+          "description": "lantern",
+          "lit": true
         }
       ],
       "inventory": ["cave.key", "cave.stone"],
@@ -295,6 +309,8 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
+      "light": "daylight",
+      "burning": ["cave.lantern"],
       "heard": [
         {
           "sound": "A low hum.",
@@ -312,7 +328,8 @@
         {
           "id": "cave.lantern",
           "name": "lantern",
-          "description": "lantern"
+          "description": "lantern",
+          "lit": true
         },
         {
           "id": "cave.stone",

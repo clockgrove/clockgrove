@@ -53,7 +53,7 @@ defineSharedTool({
   },
   run: async (
     shared,
-    { token: resume, entry, time, key: chosen, operation, privateWorldId, confirmation },
+    { token: resume, name, entry, time, key: chosen, operation, privateWorldId, confirmation },
   ) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
@@ -68,7 +68,7 @@ defineSharedTool({
       });
       if (started.status !== undefined) return { ...started, token };
       const { world, invitation } = started;
-      const joined = await join(shared, await inWorld(shared, token, started));
+      const joined = await join(shared, await inWorld(shared, token, started), undefined, name);
       return {
         world,
         entry: started.entry,
@@ -80,13 +80,19 @@ defineSharedTool({
   optional: ["token", "entry", "time", "key", "operation", "privateWorldId", "confirmation"],
 });
 
-defineSharedTool<{ token?: string; invitation?: string; worldId?: string; allowSkip?: boolean }>({
+defineSharedTool<{
+  name?: string;
+  token?: string;
+  invitation?: string;
+  worldId?: string;
+  allowSkip?: boolean;
+}>({
   name: "enter_world",
   commands: ["visitor.join"],
   description:
     "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission.",
   properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
-  run: async (shared, { token: resume, invitation, worldId, allowSkip }) => {
+  run: async (shared, { token: resume, name, invitation, worldId, allowSkip }) => {
     const { token, town } = await townGuest(shared, resume);
     return carrying(token, async () => {
       const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
@@ -108,7 +114,7 @@ defineSharedTool<{ token?: string; invitation?: string; worldId?: string; allowS
                   "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
               }
             : {}),
-          ...(await join(shared, bound, allowSkip)),
+          ...(await join(shared, bound, allowSkip, name)),
         };
       const scope = await shared.authorizedScope(bound);
       const look = await shared.lookAt(bound, scope);

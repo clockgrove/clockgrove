@@ -858,6 +858,7 @@ export function visitorWitnessed(
             arrivals: [],
             departures: [],
           }),
+      ...(body.playerName && { playerName: body.playerName }),
       ...(event && { witnessed: event.payload.kind }),
       ...(speech &&
         speech.kind !== "whisper" && {

@@ -393,13 +393,13 @@ function describeSound(
     at?.kind === "persona"
       ? at.personaId === listenerId
         ? "you"
-        : publicVisitor(at.personaId).name
+        : publicVisitor(state, at.personaId).name
       : at?.kind === "exit"
         ? `the way “${at.exit}”`
         : at && shown(at.kind === "thing" ? at.objectId : at.characterId);
   return {
     maker: makerId,
-    text: `${publicVisitor(makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
+    text: `${publicVisitor(state, makerId).name} is ${doing}${target ? ` toward ${target}` : ""}.`,
   } as const;
 }
 
@@ -437,6 +437,7 @@ function pieceCaption(names: readonly string[], prefix: string): string {
  * where it was dealt, shown or passed to them, or played. `undefined` where it is none of theirs.
  */
 function describeHolding(
+  state: WorldState,
   payload: unknown,
   reader: Parameters<typeof samePerson>[0],
   spaceId: SpaceId,
@@ -464,7 +465,7 @@ function describeHolding(
   const people = ("to" in fact ? [fact.by, fact.to] : [fact.by])
     .filter((one) => !samePerson(one, reader))
     .map((one) => personaHolder(one.personaId as WorldPersonaId));
-  const who = own ? "You" : publicVisitor(fact.by.personaId as WorldPersonaId).name;
+  const who = own ? "You" : publicVisitor(state, fact.by.personaId as WorldPersonaId).name;
   if (fact.action === "laid" || fact.action === "drew") {
     const text =
       fact.action === "drew"
@@ -493,7 +494,7 @@ function describeHolding(
       text: `${who} ${did} you ${the(fact.piece)}.`,
       people,
     } as const;
-  const to = publicVisitor(fact.to.personaId as WorldPersonaId).name;
+  const to = publicVisitor(state, fact.to.personaId as WorldPersonaId).name;
   return {
     own,
     alone: own,
@@ -533,7 +534,7 @@ function describeRound(
     const { round, by, chosen } = fact;
     const told = (chosen?.results ?? []).map(({ name, by: who, amount }) => {
       const whose =
-        who && samePerson(who, reader) ? "you" : who && publicVisitor(who.personaId).name;
+        who && samePerson(who, reader) ? "you" : who && publicVisitor(state, who.personaId).name;
       if (amount !== undefined) return `${whose} won with a bid of ${amount}`;
       return whose ? `${name} went to ${whose}` : `${name} was chosen`;
     });
@@ -1183,7 +1184,7 @@ export async function readScenePerceptions(
           spaceId,
           at,
           (id) => shownThing(at, visitor, id),
-          publicVisitor,
+          (id) => publicVisitor(at, id),
           !!light,
         ));
       if (!act && !light) continue;
@@ -1271,7 +1272,7 @@ export async function readScenePerceptions(
         const item =
           visitors && speech.recipientActorId && visitorItemById(visitors, speech.recipientActorId);
         const name = recipient
-          ? publicVisitor(recipient).name
+          ? publicVisitor(at, recipient).name
           : item && visitorItem(visitors!, visitor, item, true)?.name;
         if (!name) continue;
         await emit(
@@ -1288,7 +1289,7 @@ export async function readScenePerceptions(
             simulationTime: event.simulationTime,
             spaceId,
             detailLevel: "full",
-            description: `${publicVisitor(speakerPersonaId).name} whispers to ${name}.`,
+            description: `${publicVisitor(at, speakerPersonaId).name} whispers to ${name}.`,
           },
           { personId: speakerPersonaId, placeId: spaceId },
           undefined,
@@ -1419,7 +1420,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (event.type === VISITOR_HOLDING) {
-      const told = describeHolding(event.payload, identity, spaceId, visitors);
+      const told = describeHolding(at, event.payload, identity, spaceId, visitors);
       // A shared guest is told of their own act by its answer.
       if (!told || (told.own && request.after !== undefined)) continue;
       // Whoever is dealt, shown or passed a piece has it in hand, whatever the light.
@@ -1556,7 +1557,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: `${publicVisitor(lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
+          description: `${publicVisitor(at, lookerId).name} looks closely at ${shown?.name ?? "something"}.`,
           ...(shown && { targetId: shown.id }),
         },
         { personId: lookerId, placeId: spaceId },
@@ -1637,7 +1638,7 @@ export async function readScenePerceptions(
           );
           if (request.after === undefined) continue;
           // Named as look names people and places; the ids travel only as the subject.
-          const person = publicVisitor(event.attribution.personaId).name;
+          const person = publicVisitor(at, event.attribution.personaId).name;
           const place = (
             visitors &&
             commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId)
@@ -1736,6 +1737,7 @@ export async function readScenePerceptions(
         return item && visitorItem(map!, visitor, item, !dark);
       };
       const line = describeTogether(kernelEvent, {
+        player: (id) => publicVisitor(at, id).name,
         personaId,
         spaceId,
         nameOf(id) {
