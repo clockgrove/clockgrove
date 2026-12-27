@@ -2,6 +2,7 @@ import { ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
+import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
 import { playClocks } from "./play-clocks.js";
@@ -314,6 +315,7 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
   const legacy = commands.get("pack winnability")!;
   const run = (options: Options) =>
     readingOption("--pack", () => check(options, undefined, playSteps));
+  commands.set("pack from-text", fromText(run));
   commands.set("pack winnability", {
     ...legacy,
     optional: [...(legacy.optional ?? []), "--game", "--steps"],

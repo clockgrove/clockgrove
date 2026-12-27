@@ -52,11 +52,7 @@ export async function authoredLighthouse(files: Record<string, Uint8Array>): Pro
   );
   await writeAuthoredLighthouse(pack, Object.fromEntries(media), Object.fromEntries(carried), {
     policy: {
-      game: {
-        points: [],
-        win: { kind: "moved", spaceId: "beacon.tower" },
-        visitors: { maximum: 2 },
-      },
+      maximumPlayers: 2,
       allowedMedia: ["picture", "voice", "video"],
       guestMedia: ["picture", "voice", "video"],
     },
