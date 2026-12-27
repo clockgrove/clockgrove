@@ -4,6 +4,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   buildWorldPack,
   decodeResource,
+  encodeResource,
   parseVisitorPolicy,
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
@@ -12,7 +13,7 @@ import { createPrivateGameWorld, createSimulatorPackPorts, seedGenesis } from ".
 import { explore, type Position } from "../../src/walkthrough.js";
 import { loadPack } from "../conformance/pack-source.js";
 import { engineMap } from "../fixtures/engine-map.js";
-import { type FixtureSource, sha256Hex } from "../fixtures/lamp-hall.js";
+import { type FixtureSource, type Json, sha256Hex } from "../fixtures/lamp-hall.js";
 import { editVisitorPolicy, lighthouseSource, writePack } from "../fixtures/winnability.js";
 import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./helpers.js";
 
@@ -20,6 +21,12 @@ import { readEnvelope, runExecutable, temporaryDirectory, unguarded } from "./he
 // from Orchard and give the solver its own moved-point rules.
 async function solverGraph(trap = false) {
   const { source } = await loadPack(join(import.meta.dirname, "../fixtures/orchard"));
+  const clock = "policies/clock.json";
+  const { time: _, ...rules } = decodeResource(source.resources[clock]!, clock) as Json;
+  source.resources[clock] = encodeResource(rules);
+  source.manifest.policies.find((p: Json) => p.path === clock).sha256 = await sha256Hex(
+    source.resources[clock],
+  );
   const goals = ["hives", "pond", "cellar", "press"];
   return editVisitorPolicy(source, ({ schemaVersion, type, entrySpaceId, entities, spaces }) => ({
     schemaVersion,

@@ -10,6 +10,7 @@ import {
   thingFasteningHold,
   withFastenings,
 } from "../fastenings.js";
+import { visitorDark } from "../light.js";
 import { type CarryingMap, visitorFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
 import {
@@ -22,7 +23,7 @@ import {
 import { type Here, resolveVisitorTarget, visitorInView } from "../reach.js";
 import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
-import { decideVisitorAction } from "../ways.js";
+import { decideVisitorAction, fasteningSense } from "../ways.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -161,6 +162,8 @@ export function decideFastening(
       brace: { objectId: found.objectId, spaceId, exit: target, support },
     } as const;
   }
+  if (!fasteningSense(policy, !visitorDark(policy, spaceId, state, visitor.senses)))
+    return no("unavailable", "You cannot tell what holds that shut.");
   const found = door ? undefined : resolveVisitorTarget(policy, current, visitor, target);
   if (found && !found.ok) return found;
   const id = found?.objectId;

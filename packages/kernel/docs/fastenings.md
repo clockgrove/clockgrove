@@ -16,3 +16,8 @@ where time moves with play. Other fastening acts take the ten seconds of handlin
 A pack can change [act lengths](../../../docs/protocols/time-with-play.md).
 The journal records the change and the sound separately. Replay uses the recorded
 effects and listeners.
+
+Trying a held way reveals its fastening by sight in light or by touch. A keyhole
+can suggest a key the visitor directly carries without naming it. The push clue
+compares unaided strength with the lock and far braces together. Without either
+sense the way only feels blocked, and no fastening operation is suggested.

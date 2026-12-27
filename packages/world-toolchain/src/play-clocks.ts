@@ -82,6 +82,8 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
       "score",
       "givingUp",
       "agreeing",
+      "tests",
+      "turns",
     ]);
     if (game.abandonAfterMs !== undefined) reasons.add(`abandonment of ${game.id}`);
     for (const ending of game.endings)

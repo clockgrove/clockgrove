@@ -168,7 +168,7 @@ doesn't link here.
 - [examples/world-packs/shared-lighthouse/README.md](../examples/world-packs/shared-lighthouse/README.md): a world open to guests
 - [packages/client/README.md](../packages/client/README.md): the client's clock and private-game calls
 - [packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md): programs that play for guests
-- [packages/create-clockgrove/plugin/skills/make-a-world/references/text.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/text.md): writing a private game with a win, a death and a recovery
+- [packages/create-clockgrove/plugin/skills/make-a-world/references/text.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/text.md): writing and checking a private living world with points and a winning ending
 - [packages/domain/docs/commons.md](../packages/domain/docs/commons.md): the record of guests' plots, rooms and votes
 - [packages/domain/docs/component-composition.md](../packages/domain/docs/component-composition.md): the form world time takes
 - [packages/domain/docs/ecology.md](../packages/domain/docs/ecology.md): water settled up to now, and work done on a schedule

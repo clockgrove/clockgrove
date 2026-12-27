@@ -70,6 +70,7 @@ const ENTRIES = 100;
 export interface NotebookQuery {
   /** The id or name of a person, place or thing. */
   readonly about?: string;
+  readonly thing?: string;
   /** Only entries before this place: a page's `earlier`. */
   readonly before?: NotebookPlace;
 }
@@ -330,7 +331,7 @@ export async function readNotebook(
   artifacts: ArtifactStore | undefined,
   scope: RuntimeScope,
   context: TrustedExecutionContext,
-  { about, before }: NotebookQuery,
+  { about, before, thing }: NotebookQuery,
 ): Promise<NotebookPage | typeof NO_NOTEBOOK> {
   const { personaId, worldMembershipId, principalId } = context;
   if (!personaId || !worldMembershipId)
@@ -339,7 +340,7 @@ export async function readNotebook(
   const installed = await reader.installedResources(authorization, scope, "policies");
   const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
   const policy = visitorPolicyOf(policies);
-  if (!policy?.notebook) return NO_NOTEBOOK;
+  if (!policy || (!policy.notebook && thing === undefined)) return NO_NOTEBOOK;
   const stored = await reader.hydrate(authorization, scope);
   const head = stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };
@@ -388,6 +389,20 @@ export async function readNotebook(
         notebook: {
           through,
           replay,
+          ...(thing !== undefined && {
+            handled(event: StoredEvent, item: { id: string; name: string }, verb: string) {
+              written.push({
+                sequence: event.partitionSequence,
+                entry: {
+                  kind: "perceived",
+                  eventId: event.eventId,
+                  at: event.simulationTime.toString(),
+                  text: `You ${verb} ${item.name}.`,
+                  about: [known.shown(item)],
+                },
+              });
+            },
+          }),
           stoodIn(id) {
             const { name } = known.stoodIn(id) ?? {};
             if (name !== undefined) rooms.set(id, name);
@@ -566,7 +581,18 @@ export async function readNotebook(
     const heard = await wholeSources(shown, after);
     const written = await placesSeen([...heard, ...answers], after);
     const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === about);
-    const concerns = about === undefined ? () => true : known.concerns(about, seen);
+    // A thing history cannot use the broader notebook's text search or secondhand reports.
+    const concerns =
+      thing !== undefined
+        ? (entry: NotebookEntry) =>
+            entry.kind === "perceived" &&
+            entry.about.some(
+              (subject) =>
+                subject.kind === "thing" && (subject.id === thing || subject.name === thing),
+            )
+        : about === undefined
+          ? () => true
+          : known.concerns(about, seen);
     return {
       gap: shown.gap,
       written: [...written]

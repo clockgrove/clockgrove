@@ -15,7 +15,6 @@ import { type CommandSpec, optionValue } from "../args.js";
 import { encodePackArtifact, readPackArtifact } from "../artifact.js";
 import { failed, succeed, usage } from "../envelope.js";
 import { fromBrief } from "../from-brief.js";
-import { fromText } from "../from-text.js";
 import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
 import { type PackFiles, readableSdkSource, readPackDirectory, sdkSource } from "../pack-source.js";
 import { buildPorts, packPorts, ports as simulatorPorts } from "../ports.js";
@@ -28,7 +27,10 @@ const validate: CommandSpec = {
   run: (options) =>
     readingOption("--pack", async () => {
       const source = readableSdkSource(await readPackDirectory(optionValue(options, "--pack")));
-      const validated = await validateWorldPack(source, packPorts);
+      const validated = await validateWorldPack(source, {
+        ...packPorts,
+        requireLivingObjectives: true,
+      });
       if (!validated.ok) return failed(validated.error);
       const { id: packId, version } = validated.value;
       return succeed({ packId, version, findings: lintWorldPack(validated.value) });
@@ -196,7 +198,6 @@ const test: CommandSpec = {
 
 export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack from-brief", fromBrief],
-  ["pack from-text", fromText],
   ["pack knowledge", knowledge],
   ["pack validate", validate],
   ["pack winnability", winnability],

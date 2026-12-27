@@ -246,6 +246,10 @@ it("plays one pack as a town and as a private world with the same tools", {
   const start = await guestWorlds(onTestFinished);
   const media = { kind: "recording", transcript: "Wind, then a bell." } as const;
   const host = await start("town", true, undefined, {
+    refereeScript: {
+      "Up: a nudge.": { kind: "act", act: {}, answers: { first: "no" } },
+      "Home: the answer.": { kind: "act", act: {}, answers: { first: "no" } },
+    },
     time: "either",
     policy: ({ entities }) => ({
       notebook: true,

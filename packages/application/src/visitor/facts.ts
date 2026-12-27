@@ -98,6 +98,23 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
   const { deeds, did, besidePartOf, ...payload } = event.payload as RecordedActs & {
     fact?: unknown;
   };
+  // The undo fact carries every player's retained points for replay. Their own receipt tells them theirs.
+  const undo = undoneFactOf(payload.fact);
+  if (undo) {
+    const shown = {
+      ...payload,
+      fact: {
+        ...undo,
+        kept: undo.kept.filter(
+          (point) =>
+            point.principalId === event.attribution.principalId &&
+            point.worldMembershipId === event.attribution.worldMembershipId &&
+            point.personaId === event.attribution.personaId,
+        ),
+      },
+    };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   // The participants and the seller identity are journal details.
   const privateFact = parseWayFact(payload.fact) ?? parseStallFact(payload.fact);
   if (privateFact) {

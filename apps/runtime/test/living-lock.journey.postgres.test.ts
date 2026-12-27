@@ -64,6 +64,14 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
     });
     return value;
   };
+  expect(await send({ kind: "move", exit: "north" })).toMatchObject({
+    status: "refused",
+    refusal: {
+      code: "fastened",
+      reason:
+        "The way north will not give: a lock holds it. You see a keyhole. It does not give at all when you lean on it.",
+    },
+  });
   const read = await play({ kind: "read", objectId: chest });
   expect(read.look.knowHow).toEqual([lock]);
   const taken = await play({ kind: "carry", act: "pickup", thingId: hammer });
@@ -77,7 +85,11 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   expect((await call("play_look", { token: bo.token })).value.look.knowHow).toEqual([lock]);
   expect(await send({ kind: "move", exit: "north" })).toMatchObject({
     status: "refused",
-    refusal: { code: "fastened" },
+    refusal: {
+      code: "fastened",
+      reason:
+        "The way north will not give: a lock holds it. You see a keyhole. It does not give at all when you lean on it. Something you carry might fit the keyhole.",
+    },
   });
   expect(await send({ kind: "unfasten", target: "north" })).toMatchObject({
     status: "committed",

@@ -384,7 +384,7 @@ import { PostgreSqlUsageInspector } from "./usage.js";
 import { admitSpaceSpend } from "./usage-admission.js";
 import { sweepUsageWebhooks } from "./usage-webhooks.js";
 import { PostgreSqlClientViewInspector } from "./view-trace.js";
-import type { refereeModel } from "./visitor-referee.js";
+import { refereeModel } from "./visitor-referee.js";
 import { clientSender } from "./visitor-webhooks.js";
 import { allowedMediaOf, bringingOf, guestMediaOf, visitorPolicyOf } from "./visitors.js";
 import { type RuntimeOwnerBindings, RuntimeWorker } from "./worker.js";
@@ -4722,7 +4722,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorHint(scope, context, level, gameId, backTo),
+            owner.visitorHint(
+              scope,
+              context,
+              level,
+              gameId,
+              backTo,
+              () => refereeModel(env)?.words,
+            ),
           );
         },
         visitorWorld: async (asked, caller) => {

@@ -64,6 +64,11 @@ asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared end
 [piece](private-holdings.md) decides it, never which) and `who` it must hold for, giving up with the number of players it needs
 (`fewerThan`), and agreeing. `turn` shows the [current phase](game-turns.md) or null for play without turns.
 
+In open and ended games the player's own `score.changes` explains `yours`, with a signed value, the
+author's words, the simulation time, act kind and command id. Another's act appears only as `world`.
+The shared total, maximum and attained title appear when declared. An ending bonus is a final
+`game-points` fact marked `ending`, separate from the declared points that can survive undo.
+
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
 `game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.

@@ -6,7 +6,7 @@
 //   its own deed, and food or a bandage given to someone is a kindness, and no return when it was
 //   theirs; and it perceives every thing a visitor picks up, puts down or puts away where a visitor
 //   there would, by the light the act leaves, a rule tells each act from the others, and only a
-//   deed is remembered
+//   deed is remembered, including a forced fastening when the pack installs a deed policy
 
 import type { PrincipalId, SpaceId, StreamId, WorldPersonaId } from "@clockgrove/contracts";
 import { createWorldState, madeAmountId, type WorldState } from "@clockgrove/domain";
@@ -84,7 +84,7 @@ const ownership = {
     theirs("mallet", "smith"),
   ],
 };
-const senses = (dark: boolean, access: readonly object[] = []) =>
+const senses = (dark: boolean, access: readonly object[] = [], deeds = false) =>
   perceptionPolicyOf([
     {
       id: "senses",
@@ -110,6 +110,9 @@ const senses = (dark: boolean, access: readonly object[] = []) =>
         },
       },
     },
+    ...(deeds
+      ? [{ id: "deeds", version: 1, value: { type: "clockgrove.deed-policy", schemaVersion: 1 } }]
+      : []),
     { id: "ways", version: 1, value: visitors(dark) },
     {
       id: "rules",
@@ -187,8 +190,9 @@ async function lived(
   rules = {},
   access: readonly object[] = [],
   burning: readonly string[] = [],
+  deeds = false,
 ) {
-  const perception = senses(dark, access);
+  const perception = senses(dark, access, deeds);
   const page: (WorldCommandAppend["events"][number] & { commandId: string })[] = [];
   const live: PerceivedCognition[] = [];
   let state: WorldState = start;
@@ -392,6 +396,42 @@ const next = [["broke", { ...heard, heard: { at: "yard", distance: 1, way: hall 
 const noise = [["broke", { ...heard, placeId: hall }]];
 const takenAndReturned = (deed: object) =>
   Object.entries({ took: deed, returned: { ...deed, atRevision: 9 } });
+
+it("remembers forced entry only as witnessed, live and on replay", async () => {
+  const force: Act = ["visitor.force", { target: "jar" }, []];
+  const policy = {
+    fastenings: [
+      { id: "lid", kind: "latch", on: { entityId: "jar" }, fastened: true, withstands: 1 },
+    ],
+  };
+  const visible = [["forced", what]];
+  const distant = [["forced", { ...heard, heard: { at: "yard", distance: 1, way: hall } }]];
+  const lit = await lived(false, [force], birth, policy, {}, [], [], true);
+  expect(lit.page.find((event) => event.type === "visitor.fastening")?.payload).toMatchObject({
+    outcome: "forced",
+    entry: { deed: { ownerId: "keeper", kind: "forced" } },
+  });
+  expect(lit.beliefs).toEqual({
+    keeper: visible,
+    smith: visible,
+    porter: distant,
+  });
+  const unseen = [["forced", { ...heard, placeId: hall }]];
+  expect(await acts(true, [force], birth, policy, {}, [], [], true)).toEqual({
+    keeper: unseen,
+    smith: unseen,
+    porter: distant,
+  });
+  const plain = await lived(false, [force], birth, policy);
+  expect(plain.beliefs).toEqual({ keeper: [], smith: [], porter: [] });
+  expect(plain.page.find((event) => event.type === "visitor.fastening")?.payload).toEqual({
+    latch: { id: "lid", condition: "broken" },
+    displaced: [],
+    outcome: "forced",
+    revision: "8",
+    simulationTime: "100",
+  });
+});
 
 it("knows a visitor by its deeds in the light, and by their noise in the dark, live and on replay", async () => {
   // Nobody hears a hand close on a jar, so the porter next door knows nothing of the first two.

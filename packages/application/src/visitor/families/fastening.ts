@@ -6,6 +6,7 @@ import {
   type FasteningAct,
   type FasteningChange,
   FORCING_RANGE,
+  fasteningSense,
   heardVisitorSound,
   livingDoor,
   thingFasteningHold,
@@ -17,6 +18,7 @@ import {
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { heldBy, refused, settling } from "../act.js";
+import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { handsMap, moveThing } from "../mobility.js";
 import { offer, type VisitorOffer } from "../offers.js";
@@ -30,6 +32,7 @@ declare module "../family.js" {
   }
 }
 interface Recorded extends FasteningChange {
+  readonly entry?: ReturnType<typeof forcedEntry>;
   readonly outcome: string;
   readonly revision: string;
   readonly simulationTime: string;
@@ -99,12 +102,13 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           (thing) => thing.loose && !thing.held && visitorFact(map, thing.objectId, "propulsion"),
         )
       : [];
+    const sensing = fasteningSense(map, !visitorDark(policy, spaceId, state, act.senses));
     const list = (
       target: string,
       name: string,
       hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
     ) => {
-      if (!hold) return;
+      if (!sensing || !hold) return;
       if (hold.condition === "fastened") add({ kind: "unfasten", target }, "unfasten " + name);
       if (hold.condition === "open") add({ kind: "fasten", target }, "fasten " + name);
       if (hold.condition === "fastened" || hold.far.length) {
@@ -171,7 +175,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       simulationTime: state.simulationTime.toString(),
     };
     const next = replay(state, payload);
-    const append = acting.append(VISITOR_FASTENING, payload, {
+    const entry =
+      payload.latch?.condition === "broken" && force
+        ? forcedEntry({ ...act, after: next }, payload.latch.id)
+        : undefined;
+    const append = acting.append(VISITOR_FASTENING, entry ? { ...payload, entry } : payload, {
       changed: next,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
       receipt: { fastening: payload.outcome },
@@ -200,6 +208,12 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     return act.perceiveEvents(append);
   },
   replay: { [VISITOR_FASTENING]: replay },
+  recover(event) {
+    const { entry } = event.payload as Recorded;
+    if (!entry) return;
+    const { deed, targetId, spaceId } = entry;
+    return perceiveDeeds(event, { deeds: [deed] }, { type: VISITOR_FASTENING, targetId, spaceId });
+  },
   receipt: fasteningReceipt,
 };
 

@@ -40,6 +40,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       | "withheld"
       | "trap"
       | "retrieval"
+      | "dark-retrieval"
       | "missing"
       | "loop"
       | "guest-loop"
@@ -55,7 +56,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       | "timed",
   ) {
     const trap = scenario === "trap";
-    const retrieval = scenario === "retrieval";
+    const retrieval = scenario === "retrieval" || scenario === "dark-retrieval";
     const pursuit = scenario === "visible" || scenario === "withheld";
     const source = await privateLighthouseSource(pursuit, scenario === "rules");
     if (pursuit) {
@@ -153,6 +154,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
         }),
         spaces: policy.spaces.map(({ denyEntry: _deny, ...s }) => ({
           ...s,
+          ...(scenario === "dark-retrieval" && s.id === "beacon.hall" && { dark: true }),
           ...(pursuit && s.id === "beacon.hall" && { lights: ["beacon.gallery"] }),
           exits: loop
             ? s.exits.map((e) => {
@@ -471,6 +473,9 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const hammer = [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }];
   expect(check()).toMatchObject({ status: "ok", result: { walkthrough: hammer } });
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
+  await pack(1, "dark-retrieval");
+  expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
+  expect(check()).toMatchObject({ status: "ok", result: { walkthrough: hammer } });
   await pack(2);
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
@@ -495,18 +500,22 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     result: { ending: "light", elapsedMs: "2468" },
   });
   await pack(2, "turns");
-  for (const reply of [check(), replay(together)]) {
-    expect(reply).toMatchObject({
-      status: "failed",
-      exitCode: 1,
-      refusal: {
-        code: "INCOMPLETE",
-        path: "game",
-        message: "Turns were not enforced for game race.",
-      },
-    });
-    expect(reply.result).toEqual({ complete: false, stopped: "unsupported-turns" });
-  }
+  // Moving without touching the hammer is free. Passing advances the ordered seat.
+  const ordered = check("--max-positions", "20");
+  expect(ordered.result.walkthrough).toEqual(solo);
+  expect(ordered.result.routes.edges).toContainEqual(
+    expect.objectContaining({
+      from: 0,
+      step: { kind: "game-pass", player: 1 },
+    }),
+  );
+  expect(replay(together)).toMatchObject({
+    status: "ok",
+    result: { ending: "light", elapsedMs: "2468" },
+  });
+  expect(replay([{ player: 2, kind: "game-pass" }])).toMatchObject({
+    refusal: { code: "STEP_FAILED", message: "out-of-turn" },
+  });
   await pack(1, "visible");
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });
   await pack(1, "withheld");
