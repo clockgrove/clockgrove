@@ -2,6 +2,9 @@
 
 The application accepts `visitor.join` with `{schemaVersion: 1}` and `visitor.move` with
 `{schemaVersion: 1, exit: string}` under the authenticated person's world-command grant.
+For a guest, `visitor.join` may also carry a [public name](mcp/guest-play.md).
+The first join records it on the visitor body. A conflicting name is refused under
+the entry lock as `name-taken`. Rejoining cannot change it (`name-fixed`).
 Trusted composition supplies the installed visitor policy and its pack content hash.
 The world's live partition remains the journal route, independent of the visitor entry space. The anchor can change without a physical avatar,
 a partition migration or a change to the kernel revision.
