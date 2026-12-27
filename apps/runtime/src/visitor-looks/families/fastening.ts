@@ -53,7 +53,16 @@ function available(look: Look) {
     const item = visitorItemById(policy, id);
     if (!item || thing.id !== visitorHandle(policy, item)) continue;
     const { entity, held, loose } = inView.get(id)!;
-    if (held || (loose && policy.carrying && visitorFact(map, id, "propulsion"))) brace = true;
+    if (held) brace = true;
+    if (loose && policy.carrying && visitorFact(map, id, "propulsion")) {
+      if (!held && exits.length) actions.push({ kind: "brace", objectId: thing.id });
+      if (
+        policy.mobility?.archetypes.some(
+          (a) => a.id === entity.archetypeId.split("@")[0] && a.container?.open,
+        )
+      )
+        actions.push({ kind: "put", containerId: thing.id });
+    }
     if (sensing) {
       offer(thing.id, thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
       if (

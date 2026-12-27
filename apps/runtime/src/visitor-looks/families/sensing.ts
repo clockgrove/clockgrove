@@ -3,19 +3,24 @@ import type { SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
+  decideVisitorShove,
   type HeardSound,
   hasVisitorLights,
   heardStandingSounds,
   hidesVisitorItems,
+  prepareClash,
   standingSoundHeard,
   usesVisitorSenses,
   type VisitorSenses,
   visitorBodySenses,
+  visitorHandle,
+  visitorItemById,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
+import { behaviorPolicy } from "../../visitor-plot.js";
 import { readVisitorTurn } from "../../visitor-turn.js";
-import { actsOf, type LookFamily } from "../family.js";
+import { actsOf, type Look, type LookFamily, type OpenAct } from "../family.js";
 import { peopleHere, visiblePeople } from "../people.js";
 
 declare module "../family.js" {
@@ -27,6 +32,7 @@ declare module "../family.js" {
     visitorTurn(): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
+    readonly playerActs: readonly OpenAct[];
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
     readonly burning: readonly string[];
@@ -86,6 +92,42 @@ function heardIn(
   };
 }
 
+function playerActs(look: Look): OpenAct[] {
+  const {
+    state,
+    sight: { policy, possessions, observer },
+    view: { spaceId },
+  } = look;
+  const { shown, inView, residents } = livingLook(look);
+  const current = { state, possessions };
+  const here = { ...observer, spaceId };
+  const actions: OpenAct[] = [];
+  for (const characterId of residents)
+    if (decideVisitorShove(policy, current, here, characterId).ok)
+      actions.push({ kind: "shove", characterId });
+  for (const [id, thing] of shown) {
+    const item = visitorItemById(policy, id);
+    if (!item || thing.id !== visitorHandle(policy, item)) continue;
+    const { entity, loose, held } = inView.get(id)!;
+    if (item.cover && loose && !held && !entity.heldBy)
+      actions.push({ kind: "hide", target: thing.id });
+    const parent = entity.containment?.containerId;
+    const container = parent && shown.get(parent);
+    if (container)
+      actions.push({ kind: "take-out", objectId: thing.id, containerId: container.id });
+  }
+  const behavior = policy.amounts && behaviorPolicy(look.resources);
+  if (behavior)
+    for (const { id, left, right } of behavior.amounts?.clashes ?? [])
+      if (
+        shown.has(left.objectId) &&
+        shown.has(right.objectId) &&
+        prepareClash(behavior, policy, current, here, id).ok
+      )
+        actions.push({ kind: "amount-clash", id });
+  return actions;
+}
+
 export const sensingLookFamily: LookFamily<"sensing"> = {
   id: "sensing",
   acts: ({ installed: { policy } }) => [
@@ -100,7 +142,8 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       order: 5,
       show(look) {
         const { view, lighting } = livingLook(look);
-        return { entities: view.entities, ...lighting };
+        const acts = look.playingGuest ? playerActs(look) : [];
+        return { entities: view.entities, ...lighting, ...(acts.length && { playerActs: acts }) };
       },
     },
     {
