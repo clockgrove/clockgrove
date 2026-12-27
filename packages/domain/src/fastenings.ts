@@ -92,15 +92,21 @@ export function canBraceAt(state: WorldState, objectId: string, spaceId: string)
 /** Displacing a brace ends it permanently, even if the thing returns to the same room. */
 export function bracesAfter(before: WorldState, next: WorldState): WorldState {
   const facts = next.fastenings;
-  if (!facts?.braces.length || (before.entities === next.entities && before.lifts === next.lifts))
+  if (
+    !facts ||
+    (!facts.braces.length && !facts.bars?.length) ||
+    (before.entities === next.entities && before.lifts === next.lifts)
+  )
     return next;
-  const braces = facts.braces.filter(
-    ({ objectId, spaceId }) =>
-      canBraceAt(next, objectId, spaceId) ||
-      // A place reduction sees the world's braces but only the things loaded for this event.
-      (!findEntity(next.entities, objectId) && !findEntity(before.entities, objectId)),
+  // Place reductions see all holds but only the entities loaded for this event.
+  const stays = (id: string, spaceId: string) =>
+    canBraceAt(next, id, spaceId) ||
+    (!findEntity(next.entities, id) && !findEntity(before.entities, id));
+  const braces = facts.braces.filter(({ objectId, spaceId }) => stays(objectId, spaceId));
+  const bars = facts.bars?.filter(
+    ({ objectId, targetId, spaceId }) => stays(objectId, spaceId) && stays(targetId, spaceId),
   );
-  return braces.length === facts.braces.length
+  return braces.length === facts.braces.length && bars?.length === facts.bars?.length
     ? next
-    : { ...next, fastenings: { ...facts, braces } };
+    : { ...next, fastenings: { ...facts, braces, ...(bars && { bars }) } };
 }

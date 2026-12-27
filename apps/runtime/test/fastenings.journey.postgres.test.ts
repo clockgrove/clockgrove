@@ -20,6 +20,8 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
     time: "play",
     facts: [
       { subject: "beacon.chair", fact: "mass", value: 24900 },
+      { subject: "beacon.chair", fact: "material", value: "oak" },
+      { subject: "beacon.chair", fact: "size", value: "armful" },
       { subject: "beacon.hammer", fact: "mass", value: 25100 },
     ],
     policy: (policy) => ({
@@ -29,7 +31,11 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
           ? { ...item, manner: { heeds: ["go"] } }
           : item.id === "beacon.axe-01"
             ? { ...item, toolUses: ["pry"] }
-            : item,
+            : item.id === "beacon.desk"
+              ? { ...item, targetUses: ["open"], visitorUses: ["open"] }
+              : item.id === "beacon.hammer"
+                ? { ...item, toolUses: ["open"] }
+                : item,
       ),
       fastenings: [
         { id: "catch", kind: "latch", on: { entityId: "beacon.hammer" }, withstands: 10 },
@@ -149,6 +155,35 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
         action: { ...put.action, kind: "removeFromContainer" },
       } as never),
     ).toMatchObject({ status: "committed" });
+    const bar = { kind: "bar", objectId: "beacon.chair", targetId: "beacon.chest" } as const;
+    expect(await ada({ ...bar, objectId: "beacon.hammer" })).toMatchObject({ status: "refused" });
+    expect(await ada(bar)).toMatchObject({ status: "committed", fastening: "barred" });
+    expect(await ada(put as never)).toMatchObject({
+      status: "refused",
+      refusal: { code: "inaccessible" },
+    });
+    const lift = { kind: "mobility", action: { kind: "pickup", objectId: bar.objectId } } as const;
+    expect(await ada(lift)).toMatchObject({ status: "committed" });
+    expect(await ada(put as never)).toMatchObject({ status: "committed" });
+    const open = {
+      kind: "use",
+      use: "open",
+      targetId: "beacon.desk",
+      toolId: "beacon.hammer",
+    } as const;
+    expect(await ada({ ...bar, targetId: open.targetId })).toMatchObject({
+      status: "committed",
+      fastening: "barred",
+    });
+    expect(
+      await ada({
+        kind: "mobility",
+        action: { ...put.action, kind: "removeFromContainer" },
+      } as never),
+    ).toMatchObject({ status: "committed" });
+    expect(await ada(open)).toMatchObject({ status: "refused", refusal: { code: "inaccessible" } });
+    expect(await ada(lift)).toMatchObject({ status: "committed" });
+    expect(await ada(open)).toMatchObject({ status: "committed" });
     expect(
       await ada({
         kind: "commons",

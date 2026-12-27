@@ -419,17 +419,26 @@ export function forceFastening(
 
 /** The map as this world's lids and ties leave it for sight, reach and handling. */
 export function withFastenings<Map extends VisitorMap>(policy: Map, state: WorldState): Map {
-  if (!policy.fastenings || !policy.mobility) return policy;
-  const lids = [],
-    ties = [];
-  for (const item of policy.fastenings) {
+  const bars = state.fastenings?.bars;
+  if ((!policy.fastenings && !bars?.length) || !policy.mobility) return policy;
+  const lids = new Map<string, boolean>();
+  const ties = [];
+  for (const item of policy.fastenings ?? []) {
     if (!("entityId" in item.on)) continue;
     const objectId = item.on.entityId;
     const open = fasteningCondition(state.fastenings ?? {}, item) !== "fastened";
-    if (item.to === undefined) lids.push({ objectId, open });
+    if (item.to === undefined) lids.set(objectId, open);
     else if (!open) ties.push({ objectId, to: item.to });
   }
-  return { ...policy, mobility: { ...policy.mobility, lids, ties } };
+  for (const bar of bars ?? []) lids.set(bar.targetId, false);
+  return {
+    ...policy,
+    mobility: {
+      ...policy.mobility,
+      lids: Array.from(lids, ([objectId, open]) => ({ objectId, open })),
+      ties,
+    },
+  };
 }
 
 /** Whether a fastened tie joins the thing, or what it holds, to something that would stay behind. */

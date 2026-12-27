@@ -8,6 +8,7 @@ import { visitorActKind } from "./play-time.js";
 
 /** The commands whose acts can be ordered. None carries words of a player's own (`readSealed`). */
 const ORDERED: ReadonlySet<string> = new Set([
+  "visitor.bar",
   "visitor.brace",
   "visitor.care",
   "visitor.commons",

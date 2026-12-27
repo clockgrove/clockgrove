@@ -1,4 +1,12 @@
-import { isBorne, type WorldState, withInside } from "@clockgrove/domain";
+import {
+  canBraceAt,
+  isBorne,
+  type WorldEntity,
+  type WorldState,
+  withInside,
+} from "@clockgrove/domain";
+import { canBar } from "../../breakage.js";
+import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
   type Brace,
@@ -14,6 +22,7 @@ import { visitorDark } from "../light.js";
 import { type CarryingMap, visitorFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
 import {
+  archetype,
   ceilingOf,
   type InstalledMap,
   type MobilityState,
@@ -32,16 +41,18 @@ declare module "../family.js" {
 }
 export const fasteningFamily: VisitorFamily<"fastening"> = {
   id: "fastening",
-  lengths: { fasten: 10_000, unfasten: 10_000, brace: 10_000, force: 60_000 },
+  lengths: { fasten: 10_000, unfasten: 10_000, bar: 10_000, brace: 10_000, force: 60_000 },
 };
 
 export type FasteningAct =
   | { kind: "fasten" | "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
+  | { kind: "bar"; objectId: string; targetId: string }
   | { kind: "brace"; objectId: string; exit: string };
 
 export interface FasteningChange {
   readonly latch?: { readonly id: string; readonly condition: FasteningCondition };
+  readonly bar?: { readonly objectId: string; readonly targetId: string; readonly spaceId: string };
   readonly tipped?: Brace;
   readonly displaced?: readonly string[];
 }
@@ -49,12 +60,14 @@ export interface FasteningChange {
 /** Apply only the effects of the recorded try, without consulting the pack again. */
 export function afterFastening(state: WorldState, change: FasteningChange): WorldState {
   const { latch, displaced, tipped } = change;
-  if (!latch && !displaced?.length && !tipped) return state;
+  if (!change.bar && !latch && !displaced?.length && !tipped) return state;
   const { latches = {}, braces = [] } = state.fastenings ?? {};
   const removed = new Set(displaced);
   return {
     ...state,
     fastenings: {
+      ...state.fastenings,
+      ...(change.bar && { bars: [...(state.fastenings?.bars ?? []), change.bar] }),
       latches: latch ? { ...latches, [latch.id]: latch.condition } : latches,
       braces: [...braces.filter((b) => !removed.has(b.objectId)), ...(tipped ? [tipped] : [])],
     },
@@ -62,6 +75,32 @@ export function afterFastening(state: WorldState, change: FasteningChange): Worl
 }
 
 const no = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
+
+/** A loose thing can play only one part in a hold at a time. */
+export function barRoles(
+  policy: CarryingMap,
+  state: WorldState,
+  thing: WorldEntity,
+  held: boolean,
+) {
+  const id = thing.objectId;
+  if (
+    thing.useCondition?.broken ||
+    thing.useCondition?.consumed ||
+    state.fastenings?.braces.some((b) => b.objectId === id) ||
+    state.fastenings?.bars?.some((b) => b.objectId === id || b.targetId === id) ||
+    (!held && !canBraceAt(state, id, thing.spaceId))
+  )
+    return;
+  const matter = substance(policy, thing);
+  return {
+    board: !!matter && matter.step !== "broken" && canBar(matter),
+    target:
+      !held &&
+      (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
+        (!thing.useCondition?.opened && visitorItemById(policy, id)?.targetUses?.includes("open"))),
+  };
+}
 
 export function decideFastening(
   policy: CarryingMap,
@@ -75,6 +114,36 @@ export function decideFastening(
 ) {
   const { state, possessions } = current;
   const { spaceId, personaId } = visitor;
+  if (action.kind === "bar") {
+    if (!fasteningSense(policy, !visitorDark(policy, spaceId, state, visitor.senses)))
+      return no("unavailable", "You cannot set that in place.");
+    const board = resolveVisitorTarget(policy, current, visitor, action.objectId);
+    if (!board.ok) return board;
+    const target = resolveVisitorTarget(policy, current, visitor, action.targetId);
+    if (!target.ok) return target;
+    const objectId = board.objectId,
+      targetId = target.objectId;
+    const local = visitorInView(policy, current, visitor, spaceId);
+    const source = local?.get(objectId),
+      dest = local?.get(targetId);
+    if (
+      objectId === targetId ||
+      !source?.loose ||
+      !dest?.loose ||
+      !barRoles(policy, state, source.entity, source.held)?.board ||
+      !barRoles(policy, state, dest.entity, dest.held)?.target
+    )
+      return no("unavailable", "You cannot bar that with this.");
+    const denied = consentDenial(policy, state, visitor, [objectId, targetId]);
+    if (denied) return denied;
+    const bar = { objectId, targetId, spaceId };
+    return {
+      ok: true,
+      change: { bar },
+      outcome: "barred",
+      dropBar: source.held ? bar : undefined,
+    } as const;
+  }
   const target = action.kind === "brace" ? action.exit : action.target;
   const door = livingDoor(policy, state, spaceId, target);
   if (door || action.kind === "brace") {
@@ -107,6 +176,7 @@ export function decideFastening(
           possessions.some((item) => item.objectId === id) ||
           isBorne(state, id) ||
           !visitorInView(policy, current, visitor, spaceId)?.has(id) ||
+          state.fastenings?.bars?.some((b) => b.objectId === id || b.targetId === id) ||
           state.fastenings?.braces.some((brace) => brace.objectId === id)
         )
           return no("unavailable", "Set the carrier down here before tipping it.");
