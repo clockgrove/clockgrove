@@ -8,7 +8,6 @@ import type {
   PostgreSqlClient,
   visitorHeard,
 } from "@clockgrove/persistence";
-import type { LivingScene as Scene } from "../visitor-look.js";
 
 /**
  * The families of visitor act that add to a player's look. Each file in `families/` adds its own id
@@ -28,9 +27,7 @@ export interface LookFields {}
 // biome-ignore lint/suspicious/noEmptyInterface: each family's file adds its reads
 export interface LookReads {}
 
-type View =
-  | Exclude<ReturnType<typeof lookAsVisitor>, { ok: true }>
-  | (Scene["view"] & Scene["lighting"]);
+type View = ReturnType<typeof lookAsVisitor>;
 
 export type VisitorLook = View & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
@@ -84,8 +81,7 @@ interface Read {
 
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
-  readonly shown: Scene["shown"];
-  readonly view: Scene["view"];
+  readonly view: Extract<View, { ok: true }>;
   /** The looker is a guest of the world's shared space. */
   readonly guest: boolean;
   /** The looker was invited only to watch. */

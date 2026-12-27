@@ -1,6 +1,7 @@
 // Where a visitor of a living world now is, as one answer the media desk makes a picture and a sound
 // clip from (issue 2187). It holds what their own look tells and nothing more.
 
+import { lookAsVisitor } from "@clockgrove/kernel";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
@@ -17,13 +18,13 @@ export async function readVisitorTurn(
   | { readonly ok: false; readonly code: string; readonly reason: string }
 > {
   const { authorization, visitor, state, sight } = read;
-  const scene = livingLook(state, sight);
-  if (!scene.ok) return scene;
+  const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
+  if (!base.ok) return base;
+  const scene = livingLook({ state, sight, view: base });
   const { view, lighting, residents, carried } = scene;
   const { personaId } = sight.observer;
   const people = await peopleHere({
     ...read,
-    shown: scene.shown,
     view,
     // A signed-in visitor's look never names another visitor.
     guest: isGuestPrincipal(authorization.principalId),

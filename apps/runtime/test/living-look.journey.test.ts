@@ -2,12 +2,12 @@
 // test-seconds: 0.2
 // test-claim: A living look and the desk share only perceived placements, light and contact.
 import "../src/world-commands.js";
-import { emptyVisitorSenses } from "@clockgrove/kernel";
+import { emptyVisitorSenses, lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { decodePrivateGameAnswer, decodeWorldLook } from "../../../packages/client/src/index.js";
-import { livingLook } from "../src/visitor-look.js";
 import { carryingLookFamily } from "../src/visitor-looks/families/carrying.js";
 import { elementsLookFamily } from "../src/visitor-looks/families/elements.js";
+import { sensingLookFamily } from "../src/visitor-looks/families/sensing.js";
 import type { Look, SightedRead } from "../src/visitor-looks/family.js";
 import { readVisitorTurn } from "../src/visitor-turn.js";
 
@@ -105,14 +105,15 @@ async function around({
     person: (await import("../src/world-commands.js")).publicVisitor,
     authorization: { principalId: "owner" },
   } as unknown as SightedRead;
-  const scene = livingLook(read.state, read.sight);
+  const { policy: map, anchor, possessions, observer } = read.sight;
+  const view = lookAsVisitor(map, anchor, read.state, possessions, observer);
   const turn = await readVisitorTurn(read);
-  if (!scene.ok || !turn.ok) throw Error("look refused");
-  const look = { ...read, ...scene } as unknown as Look;
+  if (!view.ok || !turn.ok) throw Error("look refused");
+  const look = { ...read, view } as unknown as Look;
   const fields = await Promise.all(
-    [carryingLookFamily, elementsLookFamily].map((f) => f.looks![0]!.show(look)),
+    [sensingLookFamily, carryingLookFamily, elementsLookFamily].map((f) => f.looks![0]!.show(look)),
   );
-  const raw = { ...scene.view, ...scene.lighting, ...Object.assign({}, ...fields) };
+  const raw = { ...view, ...Object.assign({}, ...fields) };
   return { raw, app: decodeWorldLook(raw), desk: decodePrivateGameAnswer(turn.answer) };
 }
 it("shows only perceived placements and light to apps and the desk", async () => {

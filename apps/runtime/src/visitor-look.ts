@@ -1,6 +1,5 @@
-import { isCharacter, type WorldState } from "@clockgrove/domain";
+import { isCharacter } from "@clockgrove/domain";
 import {
-  lookAsVisitor,
   UNSEEN,
   visitorBodySenses,
   visitorDark,
@@ -12,13 +11,11 @@ import {
   visitorItemsOf,
   visitorSpace,
 } from "@clockgrove/kernel";
-import type { Sight } from "./visitor-looks/family.js";
+import type { Look } from "./visitor-looks/family.js";
 
-type Base = ReturnType<typeof lookAsVisitor>;
-type Room = Extract<Base, { ok: true }>;
+type Room = Look["view"];
 type Thing = Room["entities"][number] & { lit?: boolean; container?: { id: string; name: string } };
 export type LivingScene = {
-  ok: true;
   view: Omit<Room, "entities"> & { entities: Thing[] };
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
@@ -26,13 +23,19 @@ export type LivingScene = {
   shown: ReadonlyMap<string, Thing>;
 };
 
+type Read = Pick<Look, "state" | "view" | "sight">;
+// Sensing and elements share one reach pass for this read.
+const scenes = new WeakMap<Read, LivingScene>();
+
 /** Public placements and lights for both the visitor and the media desk. */
-export function livingLook(
-  state: WorldState,
-  { policy, anchor, possessions, observer }: Sight,
-): LivingScene | Exclude<Base, { ok: true }> {
-  const base = lookAsVisitor(policy, anchor, state, possessions, observer);
-  if (!base.ok) return base;
+export function livingLook(read: Read): LivingScene {
+  const previous = scenes.get(read);
+  if (previous) return previous;
+  const {
+    state,
+    view: base,
+    sight: { policy, possessions, observer },
+  } = read;
   const dark = visitorDark(policy, base.spaceId, state, observer.senses);
   const sight = visitorBodySenses(policy).includes("sight");
   const light =
@@ -95,12 +98,13 @@ export function livingLook(
   // Inventory itself lists handles only. Include visible carried lights alongside room fires.
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
-  return {
-    ok: true,
+  const scene: LivingScene = {
     view: { ...base, entities: [...placements.values()] },
     lighting: { light, ...(flames.size && { burning: [...flames] }) },
     carried,
     residents,
     shown,
   };
+  scenes.set(read, scene);
+  return scene;
 }

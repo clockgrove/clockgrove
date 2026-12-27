@@ -10,6 +10,7 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import { installedPerceptionPolicy } from "../../scene-perceptions.js";
+import { livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
 import { actsOf, type LookFamily } from "../family.js";
 
@@ -34,15 +35,15 @@ export const elementsLookFamily: LookFamily<"elements"> = {
   looks: [
     {
       order: 71,
-      show({
-        state,
-        view,
-        shown,
-        authorization,
-        resources,
-        visitor,
-        sight: { policy, possessions, observer },
-      }) {
+      show(look) {
+        const {
+          state,
+          view,
+          authorization,
+          resources,
+          visitor,
+          sight: { policy, possessions, observer },
+        } = look;
         const senses = visitorBodySenses(policy);
         const touch = senses.includes("touch");
         const who = { ...visitor, principalId: authorization.principalId };
@@ -72,7 +73,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         const visible = !dark && senses.includes("sight");
         const held = new Set<string>(visitorInventory(possessions, observer.personaId));
         const elements: Reading[] = [];
-        for (const [id, thing] of shown) {
+        for (const [id, thing] of livingLook(look).shown) {
           if (!visible && !(touch && held.has(id))) continue;
           const reading = state.elements.things[id];
           const item = visitorItemById(policy, id);
