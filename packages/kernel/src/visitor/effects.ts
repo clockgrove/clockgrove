@@ -12,6 +12,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { sealed } from "./damage-matter.js";
 import { takesLast, useTakes } from "./amounts.js";
 import { knowHowDenial } from "./know-how.js";
 import type { VisitorSenses } from "./knowledge.js";
@@ -247,6 +248,8 @@ export function visitorUseDenial(
   const condition: UseCondition | undefined = lost
     ? { ...previous, ...consumed }
     : transition.condition;
+  if ((condition?.mark !== previous?.mark || condition?.broken !== previous?.broken) && sealed(policy, targetId, "condition"))
+    return { ok: false, code: "state-condition", reason: "That condition is final." } as const;
   for (const rule of visitorConditionsOf(policy, targetId)) {
     if (rule.state === "found" || rule.state === "picked-up") continue;
     const field = rule.state === "marked" ? "mark" : rule.state;
