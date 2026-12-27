@@ -214,6 +214,30 @@ const UNDO = ["visitor.commons", { action: { kind: "undo" } }] as const;
 /** A yes to the undo that the command `undo` asked for. */
 const AGREE = [UNDO[0], { action: { kind: "undo-agree", undoId: "undo" } }] as const;
 
+it.each(["crossing", "undo"])("keeps the original leader through %s", async (step) => {
+  await playPrivately(async ({ act, sql, provisioned }) => {
+    const { tenantId, worldId, timelineId } = provisioned.partition.target;
+    const leader = async () =>
+      (
+        await sql(`SET app.tenant_id = '${tenantId}'; SET app.principal_id = 'friend';
+      SELECT id FROM clockgrove.world_leader('${tenantId}', '${worldId}', '${timelineId}')`)
+      )
+        .split("\n")
+        .at(-1);
+    await act("friend", "visitor.join", {}, true);
+    if (step === "crossing") {
+      await act("walk", "visitor.move", { exit: "north" });
+    } else {
+      await act("say", "visitor.say", { text: "Hello" });
+      await act("out", "visitor.leave", {});
+      await act("back", "visitor.join", {});
+      expect(await leader()).toBe("friend-persona");
+      await act("undo", ...UNDO);
+    }
+    expect(await leader()).toBe("reader-persona");
+  });
+});
+
 it.each<[string, (played: Private) => Promise<void>]>([
   ["a traveller", ({ send }) => send()],
   [
