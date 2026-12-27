@@ -2375,13 +2375,13 @@ export async function readScenePerceptions(
       const sight = notice && (await sees());
       const hearing=(await bodySensesOf()).includes("hearing");
       const candidates = sides.flatMap(({ state, room, lit }) =>
-        (["sight", "sound"] as const).flatMap((modality) => {
+        (["sight", "sound"] as const).flatMap<NonNullable<ReturnType<typeof resolveAnchoredPerception>> & {room:SpaceId}>((modality) => {
           if (modality === "sight" ? !(sight && lit && room===spaceId) : !hearing) return [];
           if(!policy){
             if(!visitors || event.type!==VISITOR_USE || !actingPersona) return [];
             const local=room===spaceId;
             if(!local && !hearsBeyond(state,visitors,policy,anchor,room,actingPersona,VISITOR_SOUNDS.noise.carries)) return [];
-            return [{room, modality,detailLevel:local?"full" as const:"reduced" as const,
+            return [{room, spaceId, modality,detailLevel:local?"full" as const:"reduced" as const,
               simulationTime:event.simulationTime,resolverVersion:"visitor-handling@1",
               reasonCode:local?"space-contents":"nearby-peer"}];
           }

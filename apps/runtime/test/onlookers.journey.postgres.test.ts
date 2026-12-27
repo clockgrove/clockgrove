@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 24
+// test-seconds: 38
 // test-claim: Each visitor learns only the action, consequences and people they perceived.
 // test-reason: Independent player reads and discoveries cross the served tools and PostgreSQL journal.
 import {expect,it} from "vitest";
@@ -78,11 +78,14 @@ it("remembers what spilled in sight and names the presenter",async({onTestFinish
  const seen=(await look(b.token)).perceived;
  expect(seen).toEqual(expect.arrayContaining([`${who} plays a recording: Fog.`,`${who} shows a photograph: A gull.`,`${who} puts something in Chest.`]));
  await act({kind:"carry",act:"pickup",thingId:hammer});
+ await act({kind:"use",use:"strike",toolId:hammer,targetId:desk});
+ const marked=(await look(b.token)).perceived;
+ expect(marked,JSON.stringify(marked)).toContain(`${who} strikes Desk with Hammer. It bears a mark.`);
  for(let i=0;i<2;i++)await act({kind:"hit",toolId:hammer,targetId:chest});
  const spill=(await look(b.token)).perceived;expect(spill,JSON.stringify(spill)).toContain("Chest breaks. Pieces: board, board, splinters. Axe comes out.");
  await call("shared_go",{token:c.token,exit:"south"});
- expect(JSON.stringify((await look(b.token)).look.things)).toContain("visitor-object-9");
- expect(JSON.stringify((await look(c.token)).look.things)).not.toContain("visitor-object-9");
+ expect(JSON.stringify((await look(b.token)).things)).toContain("visitor-object-9");
+ expect(JSON.stringify((await look(c.token)).things)).not.toContain("visitor-object-9");
 });
 
 it("names the bearer who releases a load or leaves",async({onTestFinished})=>{
