@@ -375,12 +375,13 @@ export async function* choices(
 ): AsyncGenerator<Step[] | string> {
   const { state } = position.document;
   const open = state.games?.open.find((g) => g.game === game.id);
-  const spaceOf = (player: number) =>
-    state.visitors?.find((v) => v.personaId === person(player).personaId)?.spaceId;
+  const bodyOf = (player: number) =>
+    state.visitors?.find((v) => v.personaId === person(player).personaId);
+  const spaceOf = (player: number) => bodyOf(player)?.spaceId;
   for (let player = 1; player <= players; player++) {
     if (
       !spaceOf(player) &&
-      !state.visitors?.some((v) => v.personaId === person(player).personaId && v.needs?.diedBy)
+      !bodyOf(player)?.needs?.diedBy
     )
       yield [{ player, kind: "join" }];
   }
@@ -388,7 +389,7 @@ export async function* choices(
     const { personaId } = person(player);
     const space = spaceOf(player);
     if (!space) continue;
-    const needs = state.visitors?.find((v) => v.personaId === personaId)?.needs;
+    const needs = bodyOf(player)?.needs;
     if (needs?.diedBy) continue;
     if (needs?.health === 0 && policy.game?.harm) yield [{ player, kind: "fatal" }];
     const offers = scope.needed ? await menu(player) : [];
@@ -476,7 +477,7 @@ export async function* choices(
     for (let player = 1; player <= players; player++)
       if (
         spaceOf(player) &&
-        !state.visitors?.some((v) => v.personaId === person(player).personaId && v.needs?.diedBy)
+        !bodyOf(player)?.needs?.diedBy
       )
         yield [{ player, kind: "leave" }];
 }

@@ -438,6 +438,21 @@ export function scoreUtility(
   learned?: LearnedCognition,
   randomState?: NamedRandomState,
   explore?: WorldKernelInput["exploreOutcome"],
+): UtilityScoring {
+  return scoreTicket(state,actor,time,policy,commandId,learned,randomState,explore);
+}
+
+// An alternative ticket must pass through the same target and movement planning.
+// At most one rescore is needed, since it receives the selected ticket.
+function scoreTicket(
+  state: WorldState,
+  actor: WorldEntity,
+  time: SimTimeMs,
+  policy: WorldBehaviorPolicy,
+  commandId: string,
+  learned: LearnedCognition | undefined,
+  randomState: NamedRandomState | undefined,
+  explore: WorldKernelInput["exploreOutcome"],
   ticketOverride?: bigint,
 ): UtilityScoring {
   const utility = policy.utility;
@@ -841,7 +856,8 @@ export function scoreUtility(
       authored.length > 0 &&
       !isBeliefAct(selected?.action.kind)
     ) {
-      let ticket = unsigned % authored.reduce((sum, item) => sum + item.weight, 0n);
+      const totalWeight = authored.reduce((sum, item) => sum + item.weight, 0n);
+      let ticket = unsigned % totalWeight;
       const winner = authored.find((item) => {
         if (ticket < item.weight) return true;
         ticket -= item.weight;
@@ -849,44 +865,21 @@ export function scoreUtility(
       })!;
       if (explore && ticketOverride === undefined) {
         const key = String(choice.draw.drawIndex);
+        let alternative: bigint | undefined;
         if (ties === 1) {
           const selectedIndex = explore("routine", authored.length, authored.indexOf(winner), key);
-          if (authored[selectedIndex] !== winner) {
-            const first = authored.slice(0, selectedIndex).reduce((n, item) => n + item.weight, 0n);
-            return scoreUtility(
-              state,
-              actor,
-              time,
-              policy,
-              commandId,
-              learned,
-              randomState,
-              explore,
-              first,
-            );
-          }
+          if (authored[selectedIndex] !== winner)
+            alternative = authored.slice(0, selectedIndex).reduce((n, item) => n + item.weight, 0n);
         } else {
           // The same draw selects both the target and the ticket. A common
           // period covers both without inventing independent combinations.
-          const period = Math.min(
-            2 ** 32,
-            ties * Number(authored.reduce((n, item) => n + item.weight, 0n)),
-          );
+          const period = Math.min(2 ** 32, ties * Number(totalWeight));
           const ordinary = Number(unsigned) % period;
-          const alternative = explore("routine", period, ordinary, key);
-          if (alternative !== ordinary)
-            return scoreUtility(
-              state,
-              actor,
-              time,
-              policy,
-              commandId,
-              learned,
-              randomState,
-              explore,
-              BigInt(alternative),
-            );
+          const selectedTicket = explore("routine", period, ordinary, key);
+          if (selectedTicket !== ordinary) alternative = BigInt(selectedTicket);
         }
+        if (alternative !== undefined)
+          return scoreTicket(state,actor,time,policy,commandId,learned,randomState,explore,alternative);
       }
       // Keep trace ordering consistent with selection for ambiguity and Why consumers.
       selected = Object.freeze({ ...winner.candidate, score: (selected?.score ?? 0n) + 1n });

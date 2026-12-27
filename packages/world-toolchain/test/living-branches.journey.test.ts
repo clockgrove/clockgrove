@@ -117,6 +117,7 @@ it("checks seeded starts, resident replies and confirmed death through living co
     status: "ok",
     result: { ending: "home" },
   });
+  expect(await replay([{kind:"setup",player:1,outcomes:[2]}])).toMatchObject({refusal:{code:"INVALID_STEP"}});
   expect(await replay(draw.result.loss)).toMatchObject({ result: { ending: "lost" } });
   expect(await run("winnability", "--max-positions", "2")).toMatchObject({
     result: { complete: false, forcedWin: null },
@@ -191,5 +192,5 @@ it("checks seeded starts, resident replies and confirmed death through living co
     {sources:["timing","routine"],step:{kind:"setup",player:1,outcomes:[0,0]}},
     {sources:["timing","routine"],step:{kind:"setup",player:1,outcomes:[0,1]}},
   ]}}});
-  expect(await replay([routine.result.routes.edges[1].step,{player:1,kind:"move",exit:"north"}])).toEqual({status:"ok",refusal:null,result:{ending:"home",elapsedMs:"60000",steps:1}});
+  expect(await replay([routine.result.routes.edges[1].step,{player:1,kind:"move",exit:"north"}])).toEqual({status:"ok",refusal:null,result:{ending:"home",elapsedMs:"60000",steps:2}});
 });
