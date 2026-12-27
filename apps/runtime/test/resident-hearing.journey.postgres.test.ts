@@ -5,7 +5,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TalkReceipt } from "@clockgrove/contracts";
+import type { ContextInspection, TalkReceipt } from "@clockgrove/contracts";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
@@ -130,6 +130,34 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       const { reply } = talk.body as TalkReceipt;
       expect(reply.text).toContain(stop);
       expect(reply.text).toContain(start);
+      const inspection = await post("/v1/runtime/context/inspect", { sessionId, turn: 1 });
+      expect(inspection.status).toBe(200);
+      const { manifest, reassembledHash } = inspection.body as ContextInspection;
+      expect(reassembledHash).toBe(manifest.manifestHash);
+      const included = manifest.entries
+        .filter((e) => e.source === "episode" && e.decision === "included")
+        .map((e) => e.sourceId);
+      const memories = await owner.sql(
+        `SELECT string_agg(payload->>'episodeId',',') FROM clockgrove.cognitive_events WHERE event_type='EpisodeRecorded' AND command_id IN ('light','extinguish')`,
+      );
+      expect(included).toEqual(expect.arrayContaining(memories.split(",")));
+
+      // Open the same line a private world starts with, then take back just the next change.
+      await submit("south", "visitor.move", { exit: "south" });
+      const { tenantId, worldId, timelineId } = owner.scope;
+      await owner.sql(
+        `INSERT INTO clockgrove.undo_lines (tenant_id,world_id,timeline_id) VALUES ('${tenantId}','${worldId}','${timelineId}')`,
+      );
+      await submit("again", "visitor.sense", {
+        action: { kind: "light", target: "beacon.hammer" },
+      });
+      await scene("perception-passes");
+      const again = () =>
+        owner.sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id='again'");
+      expect(await again()).toBe("2");
+      await submit("back", "visitor.commons", { action: { kind: "undo" } });
+      expect(await again()).toBe("0");
+      expect(await heard()).toEqual([...pair(stop), ...pair(start)]);
     },
     { referenceModel: true },
   );
