@@ -3,6 +3,7 @@ import {
   characterHolder,
   isCharacter,
   openExchanges,
+  passedAlong,
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
@@ -98,14 +99,7 @@ function attempt(
   const senses = { ...emptyVisitorSenses, burning: visitors.burning() };
   const { self, theirs } = actingAs({ state, possessions: visitors.held() }, actorId);
   // A persona and a character may share the same opaque id. Never borrow that persona's hands.
-  if (
-    theirs.possessions.some(
-      (p) =>
-        p.holder.kind === "persona" &&
-        p.holder.personaId === self &&
-        state.entities.find((e) => e.objectId === p.objectId)?.heldBy?.kind === "persona",
-    )
-  )
+  if (visitors.held().some(({ holder }) => holder.kind === "persona" && holder.personaId === self))
     return;
   const visitor = {
     personaId: self,
@@ -140,7 +134,15 @@ function attempt(
       !tryAct({ kind: "give", objectId, recipient: characterHolder(recipientId) })
     )
       return;
-    actions.push({ type: "resident.gave", payload: { ...payload, recipientId } });
+    const passes = passedAlong(
+      state,
+      context.input.pack.pack.policy.ownership,
+      objectId,
+      person,
+      characterHolder(recipientId),
+      "gift",
+    );
+    actions.push({ type: "resident.gave", payload: { ...payload, recipientId, passes } });
   }
   if (step.kind === "take" || step.kind === "swap") {
     if (

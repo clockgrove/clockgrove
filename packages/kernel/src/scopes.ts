@@ -109,9 +109,24 @@ const goingBy = (input: WorldKernelInput, through: unknown, most?: number): read
   if (typeof through !== "bigint") return [];
   const { promises = [], orders = [] } = headerOf(input);
   return [
-    ...(input.search?.map.residentRounds?.length
-      ? input.search.map.entities.map((item) => item.id)
-      : []),
+    ...(input.search?.map.residentRounds ?? []).flatMap((round) => {
+      const cursor = headerOf(input).residentRounds?.find((row) => row.actorId === round.actorId);
+      const at = cursor ? cursor.nextAt : BigInt(round.intervalMs);
+      if (at === null || at > through) return [];
+      // Read participants and their rooms, including anything visitors put into their hands.
+      return [
+        round.actorId,
+        ...round.steps.flatMap((step) =>
+          step.kind === "go"
+            ? []
+            : step.kind === "give"
+              ? [step.objectId, step.recipientId]
+              : step.kind === "swap"
+                ? [step.objectId, step.leaveId]
+                : [step.objectId],
+        ),
+      ];
+    }),
     ...orders.flatMap((order) =>
       order.nextAt !== null && order.nextAt <= through ? orderReads(order, input.orderFacts) : [],
     ),

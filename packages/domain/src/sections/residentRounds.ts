@@ -3,11 +3,13 @@ import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import { declare } from "../events/declaration.js";
 import { bracesAfter } from "../fastenings.js";
+import { applyOwnershipPass, type OwnershipPass } from "../ownership.js";
 import { characterHolder, fitPart } from "../people.js";
 import type { WorldSection } from "../section.js";
 import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
 import { compareNames, validateOwnedPart } from "../state-checks.js";
 
+// package-export
 export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
@@ -24,7 +26,10 @@ type RoundEvent =
   | { readonly type: "resident.dropped"; readonly payload: Transfer }
   | {
       readonly type: "resident.gave";
-      readonly payload: Transfer & { readonly recipientId: ObjectId };
+      readonly payload: Transfer & {
+        readonly recipientId: ObjectId;
+        readonly passes: readonly OwnershipPass[];
+      };
     };
 
 declare module "../section.js" {
@@ -105,7 +110,7 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
               event.type === "resident.gave" ? event.payload.recipientId : actorId,
             ),
           };
-    return fitPart(
+    const after = fitPart(
       bracesAfter(state, {
         ...advanced,
         entities: state.entities.map((e) => (e === thing ? moved : e)),
@@ -113,5 +118,8 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
       objectId,
       event.type === "resident.dropped",
     );
+    return event.type === "resident.gave"
+      ? event.payload.passes.reduce(applyOwnershipPass, after)
+      : after;
   },
 };
