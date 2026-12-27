@@ -5,6 +5,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { ElementRefusal } from "../../elements.js";
+import { endangered } from "../../world/element-damage.js";
 import {
   actOnElements,
   elementScene,
@@ -63,7 +64,18 @@ export function decideVisitorElement(
   const ids = target ? [objectId, target.objectId] : [objectId];
   const denial = consentDenial(policy, state, visitor, ids);
   if (denial) return denial;
-  const scene = elementScene(state, behavior, { kind: "persona", personaId: visitor.personaId });
+  let protectedLoad: ReturnType<typeof consentDenial>;
+  const scene = elementScene(
+    state,
+    behavior,
+    { kind: "persona", personaId: visitor.personaId },
+    (id, _, alight) => {
+      if (!state.structure || !policy.consent) return false;
+      const affected = endangered({ ...policy, spaceDefinitions: [] }, current, id, alight);
+      protectedLoad = consentDenial(policy, state, visitor, affected, undefined, true);
+      return !!protectedLoad;
+    },
+  );
   if (ids.some((id) => scene.spared(id, scene.actor)))
     return { ok: false, code: "not-yours", reason: "You need the owner's permission." } as const;
   const fact: VisitorElementFact = {
@@ -85,6 +97,7 @@ export function decideVisitorElement(
           },
   };
   const step = actOnElements(worldElementRules(elements), elements, scene, fact.act);
+  if (!step.ok && protectedLoad) return protectedLoad;
   if (!step.ok) return { ok: false, code: step.code, reason: reasons[step.code] } as const;
   return {
     ok: true,

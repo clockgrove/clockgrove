@@ -1,0 +1,256 @@
+// test-tier: 0
+// test-seconds: 1
+// test-claim: Each lost support settles its own load at exposure, with consent, witnesses, replay and undo.
+import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  createWorldState,
+  findEntity,
+  reduceWorldEvent,
+  type WorldState,
+} from "@clockgrove/domain";
+import { expect, it } from "vitest";
+import { perceptionPolicyOf, worldPerceptions } from "../src/cognition/perceptions.js";
+import { executeWorldKernel, LiveWorld } from "../src/index.js";
+import { visitorsOf } from "../src/visitor/bodies.js";
+import { decideVisitorElement } from "../src/visitor/families/elements.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
+import { initialWorldElements } from "../src/world/elements.js";
+import { advanceInput, environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
+
+const description = (id: string) => ({ id, name: id, description: id });
+const names = ["base", "post", "deck", "prop", "roof", "lamp", "witness", "distant"];
+const facts = names.flatMap((subject) => [
+  { subject, fact: "mass", value: 5000, status: "confirmed" },
+  {
+    subject,
+    fact: "material",
+    value:
+      subject === "base" ? "glass" : subject === "post" || subject === "prop" ? "cloth" : "iron",
+    status: "confirmed",
+  },
+]);
+const map = {
+  entities: names.map(description),
+  spaces: [{ ...description("zone"), exits: [] }],
+  entrySpaceId: "zone",
+  spaceDefinitions: [],
+  facts,
+  consent: true as const,
+};
+const part = (id: string, ...restsOn: string[]) => ({
+  id,
+  part: "post" as const,
+  restsOn,
+  joinedTo: [],
+  bears: 50000,
+});
+const structure = [
+  part("base"),
+  part("post", "base"),
+  part("deck", "post"),
+  part("prop"),
+  part("roof", "prop"),
+];
+async function yard(mode: "fire" | "water" | "hold") {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: names.map((name) => [name, null]),
+    segments: [[24000, 0, "mild"]],
+  });
+  const elements = initialWorldElements(
+    {
+      entities: map.entities,
+      game: { fire: true },
+      elementClasses: [{ material: "cloth", class: "cloth" }],
+      facts: [
+        ...facts,
+        ...(mode === "water"
+          ? [{ subject: "zone", fact: "water", value: "deep", status: "confirmed" }]
+          : []),
+      ],
+    },
+    0n,
+    1000n,
+  )!;
+  const entities = base.state.entities.map(({ needs: _, ...thing }, index) => ({
+    ...thing,
+    pose: { ...thing.pose, coordinates: [BigInt(index), 0n] },
+    ...(thing.objectId === "distant" && { spaceId: "outside" as SpaceId }),
+  }));
+  const burning = (by: string) => ({
+    heat: "burning" as const,
+    wetness: "dry" as const,
+    burnt: 1,
+    by,
+  });
+  const state = createWorldState({
+    ...base.state,
+    entities,
+    structure,
+    elements:
+      mode === "fire"
+        ? { ...elements, things: { post: burning("persona:ann"), prop: burning("persona:bo") } }
+        : elements,
+  });
+  return { state, schedules: [], template: { ...base.template, search: { map } } };
+}
+it("settles each fire after burning, with impacts, local witnesses, replay and live undo", async () => {
+  const start = await yard("fire");
+  const live = LiveWorld.from(start.state);
+  const fingerprint = live.fingerprint;
+  const hold = live.hold();
+  const input = advanceInput(start, "fires", 1000n);
+  const outcome = executeWorldKernel(
+    { ...input, partition: { ...input.partition, state: live.current } },
+    { mode: "production", live },
+  );
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  const { events } = outcome.result;
+  expect(
+    events.flatMap((e) =>
+      e.type === "elements.changed"
+        ? e.payload.changes.map((c) => c.kind)
+        : e.type === "structure.damaged"
+          ? [e.payload.change?.to]
+          : [],
+    ),
+  ).toEqual(["burned", "burned", "fallen", "broken", "fallen"]);
+  const records = events.flatMap((e) => (e.type === "structure.damaged" ? [e.payload] : []));
+  expect(
+    records.map((r) => [r.loss, r.root, r.setter, r.change?.objectId, r.change?.by, r.change?.on]),
+  ).toEqual([
+    ["fire", "post", "persona:ann", "deck", "post", "base"],
+    ["fire", "post", "persona:ann", "base", "deck", undefined],
+    ["fire", "prop", "persona:bo", "roof", "prop", undefined],
+  ]);
+  expect(findEntity(live.state.entities, "deck")).toMatchObject({
+    pose: findEntity(start.state.entities, "base")!.pose,
+    damage: { fallen: records[0]!.cause },
+  });
+  expect(findEntity(live.state.entities, "base")).toBeUndefined();
+  expect(findEntity(live.state.entities, "base.piece-1")?.physics?.mass).toBe(2000);
+  expect(live.state.elements?.things.post?.ash).toBe(true);
+  const replay = LiveWorld.from(start.state);
+  for (const event of events) replay.replay(event);
+  expect(replay.state).toEqual(live.state);
+  expect(events.reduce(reduceWorldEvent, start.state)).toEqual(live.state);
+  const senses = perceptionPolicyOf([
+    {
+      id: "eyes",
+      version: 1,
+      value: {
+        type: "clockgrove.perception-policy",
+        schemaVersion: 1,
+        actors: ["witness", "distant"],
+        modality: "sight",
+        modalities: {},
+        policy: {
+          version: 3,
+          modalities: [
+            { modality: "sight", range: 10 },
+            { modality: "sound", range: 1 },
+          ],
+          viewers: [],
+          subscribers: [],
+          attention: [],
+          occlusions: [],
+          access: [],
+        },
+      },
+    },
+  ])!;
+  const seen = worldPerceptions(
+    start.state,
+    events.map((kernelEvent, i) => ({ kernelEvent, eventId: "event-" + i, commandId: "fires" })),
+    senses,
+  );
+  expect(
+    seen.flatMap(({ draft }) =>
+      draft.type === "PerceptionRecorded" && draft.payload.sourceEventType === "structure.damaged"
+        ? [draft.actorId]
+        : [],
+    ),
+  ).toEqual(["witness", "witness", "witness"]);
+  hold.undo();
+  expect(live.state).toEqual(start.state);
+  expect(live.fingerprint).toBe(fingerprint);
+});
+it("refuses a visible owner's load, allows consent and rechecks it at burnout", async () => {
+  const base = await yard("hold");
+  const personaId = "ann" as WorldPersonaId;
+  const holder = { kind: "persona", personaId } as const;
+  const visitors = ["ann", "bo"].map((id) => ({
+    principalId: id,
+    worldMembershipId: id,
+    personaId: id,
+    playerName: id === "bo" ? "Bo" : "Ann",
+    spaceId: "zone",
+    placedBy: id,
+    turn: 1,
+    discoveries: [],
+    crossings: [],
+  }));
+  const owned = (allow: boolean) =>
+    createWorldState({
+      ...base.state,
+      visitors,
+      entities: base.state.entities.map((t) =>
+        t.objectId === "lamp"
+          ? { ...t, heldBy: holder }
+          : t.objectId === "deck"
+            ? {
+                ...t,
+                ownership: {
+                  by: "claim",
+                  since: 0n,
+                  owner: { kind: "persona", personaId: "bo" },
+                  allows: allow ? [holder] : [],
+                },
+              }
+            : t,
+      ),
+    } as unknown as WorldState);
+  const ignite = (state: WorldState) =>
+    decideVisitorElement(
+      base.template.pack.pack.policy,
+      map,
+      { state, possessions: visitorsOf(state).held() },
+      {
+        personaId,
+        spaceId: "zone" as SpaceId,
+        senses: { ...emptyVisitorSenses, burning: ["lamp" as ObjectId] },
+      },
+      { kind: "hold", objectId: "lamp", targetId: "post" },
+    );
+  expect(ignite(owned(false))).toMatchObject({
+    ok: false,
+    code: "not-yours",
+    reason: "Deck belongs to Bo, who has not said you may. You could ask them first.",
+  });
+  const lit = ignite(owned(true));
+  if (!lit.ok) throw new Error(lit.reason);
+  const advance = (state: WorldState) => runChain({ ...base, state }, "hold", 2000n).world.state;
+  expect(findEntity(advance(lit.state).entities, "deck")?.damage?.fallen).toBeDefined();
+  expect(
+    advance({ ...owned(false), elements: lit.state.elements! }).elements?.things.post?.heat,
+  ).toBe("burning");
+});
+it("deep water wears a soaked support through and drops its load", async () => {
+  const start = await yard("water");
+  const run = runChain(start, "water", 9000n);
+  expect(
+    run.events.flatMap((e) =>
+      e.type === "structure.damaged" && e.payload.root === "post" && e.payload.change
+        ? [[e.simulationTime, e.payload.loss, e.payload.change.how, e.payload.change.to]]
+        : [],
+    ),
+  ).toEqual([
+    [3000n, "water", "wear", "marked"],
+    [6000n, "water", "wear", "cracked"],
+    [9000n, "water", "wear", "broken"],
+    [9000n, "water", "collapse", "fallen"],
+    [9000n, "water", "blow", "broken"],
+  ]);
+  expect(findEntity(run.world.state.entities, "post")).toBeUndefined();
+  expect(run.events.reduce(reduceWorldEvent, start.state)).toEqual(run.world.state);
+});

@@ -4,6 +4,7 @@ import {
   type CognitiveEventDraft,
   DEFAULT_DEED_POLICY,
   type DeedPolicy,
+  decodeCanonicalNode,
   decodeOpaqueId,
   decodePerceptionRecorded,
   PERCEPTION_RECORDED_SCHEMA_VERSION,
@@ -19,8 +20,10 @@ import {
   replayWorldEvents,
   sameCoordinates,
   shelterMatches,
+  type WorldEntity,
   type WorldEvent,
   type WorldState,
+  withEntities,
   worldEventRole,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
@@ -387,6 +390,7 @@ export interface UseSource {
   readonly clash?: boolean;
   /** Defaults to "visitor.use". */
   readonly type?:
+    | "structure.damaged"
     | "visitor.fastening"
     | "visitor.use"
     | "visitor.media"
@@ -485,6 +489,38 @@ export function perceiveWorldEvent(
   const perceptions: RecordedPerception[] = [];
   const formed: PerceivedEpisode[] = [];
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
+  if (lapsed?.type === "structure.damaged") {
+    const { change, notice } = lapsed.payload;
+    if (!change || !notice) return { perceptions, episodes: formed };
+    const prior = decodeCanonicalNode(notice.prior) as WorldEntity;
+    const sides = [];
+    const observe = (at: WorldState, spaceId: string, lit: boolean) =>
+      (lit ? (["sight", "sound"] as const) : (["sound"] as const)).map((modality) =>
+        perceiveWorldEvent(
+          at,
+          {
+            eventId: source.eventId,
+            commandId: source.commandId,
+            type: "structure.damaged",
+            targetId: change.objectId,
+            spaceId,
+            modality,
+          },
+          policy,
+          declared,
+        ),
+      );
+    if (change.to === "fallen") sides.push(...observe(state, change.spaceId, notice.lit));
+    if (change.to !== "fallen" || notice.origin !== change.spaceId)
+      sides.push(
+        ...observe(
+          { ...state, entities: withEntities(state.entities, [[prior.objectId, prior]]) },
+          notice.origin,
+          notice.originLit,
+        ),
+      );
+    return fullerObservations(sides);
+  }
   if (lapsed?.type === "elements.changed") {
     return perceiveElements(
       state,

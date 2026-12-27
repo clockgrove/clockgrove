@@ -125,6 +125,7 @@ import {
   waterAt,
   wellbeingAt,
 } from "./continuous.js";
+import { structuralExposure } from "./element-damage.js";
 import { advanceElements, elementScene, worldElementRules } from "./elements.js";
 import { handlerTypes, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
@@ -2517,15 +2518,29 @@ export function runWorld(
           }
           const state = current();
           const wet = advanceWaters(state, materials);
+          const at = { ...state, simulationTime: elementTime, elements: wet };
+          const exposure = structuralExposure(
+            at,
+            policy,
+            elementScene(at, policy),
+            input.search?.map,
+          );
           const step = advanceElements(
             worldElementRules(wet),
             wet,
-            elementScene({ ...state, elements: wet }, policy),
-            { ...state, simulationTime: elementTime },
+            exposure.scene,
+            at,
             policy,
             materials.integratedAt,
           );
           if (!step?.ok) invalid("state.elements");
+          exposure.wash?.(step.elements.things);
+          // A continuation may stop before this exposure, never between ash and its falls.
+          if (context.eventCount() + 1 + exposure.records.length > payload.maxEvents) {
+            if (!context.eventCount()) invalid("payload.maxEvents");
+            complete = false;
+            break;
+          }
           emit(
             event("elements.changed", elementTime, {
               ...step.elements,
@@ -2533,6 +2548,12 @@ export function runWorld(
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),
           );
+          for (const record of exposure.records)
+            emit(event("structure.damaged", elementTime, record));
+          if (exposure.records.length) {
+            redecideImpossible(elementTime);
+            engine = run = buildRun();
+          }
           continue;
         }
         if (surfaceTime !== undefined && drain.time === surfaceTime) {

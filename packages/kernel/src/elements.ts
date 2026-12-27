@@ -215,6 +215,12 @@ export interface ElementWorld {
    * Whether burning the part `id` away, with the things `alight` gone too, would bring down a part
    * another visitor claimed and has not let `by` damage.
    */
+  /** Reserve the consequences of a living support burning out before committing ash. */
+  readonly burnThrough?: (
+    id: string,
+    setter: string | undefined,
+    carrier: string | undefined,
+  ) => boolean;
   readonly upholds: (id: string, by: string, alight: readonly string[]) => boolean;
 }
 
@@ -602,6 +608,7 @@ export function stepElements(
       draft[id] = { ...thing, burnt };
       continue;
     }
+    if (world.burnThrough && !world.burnThrough(id, thing.by, world.placedBy(id))) continue;
     const { burnt: _, by, ...rest } = thing;
     draft[id] = { ...rest, heat: "charred", ash: true };
     const grams = world.mass(id);
