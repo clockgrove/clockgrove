@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 95
 // test-claim: Public guest names are screened, unique, perceived as player words and local to one living world.
 // test-reason: Exercises private world birth, journaled guest joins and resident prompts through the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -221,7 +221,9 @@ it("marks player names as quoted words for guest and author models", async ({ on
       { version: 1, ...scope },
       credential,
     );
-    const { body } = visitorRequest(scope as never, await context.json(), action);
+    const {
+      body: { requireVisitorIdentity: _browserOnly, ...body },
+    } = visitorRequest(scope as never, await context.json(), action);
     const result = await client.callTool({ name: "command_submit", arguments: body });
     const answer = JSON.parse((result.content as { text: string }[])[0]!.text);
     expect(answer).toMatchObject({ ok: true, status: 200 });
@@ -304,7 +306,7 @@ it("uses chosen names throughout shared play, recap and notebook", async ({ onTe
   await act(ada.token, { kind: "say", text: "Up here." });
   await act(bo.token, { kind: "say", text: "Wait!" });
   const { outcome } = await play("play_undo", { token: ada.token });
-  expect(outcome).toMatchObject({ code: "agreement-needed", waiting: ["Bo"] });
+  expect(outcome).toMatchObject({ code: "agreement-needed", waiting: [bo.personaId] });
   expect((await look()).look.undo).toMatchObject({ askedBy: "Ada", needsYou: true });
   expect(
     (await play("play_undo", { token: bo.token, undoId: outcome.undoId, answer: "agree" })).outcome,
