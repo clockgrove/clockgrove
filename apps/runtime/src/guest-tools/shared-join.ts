@@ -1,4 +1,5 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
+import type { GuestToolContext } from "./registry.js";
 import { text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
@@ -11,14 +12,15 @@ export async function join(
   resume?: string | { passToken: string },
   allowSkip?: boolean,
   name?: string,
+  member?: GuestToolContext["member"],
 ) {
   const { required, charge, command, lookAt, perceptions, placeActions } = shared;
   const existing = typeof resume === "object" ? resume.passToken : resume;
-  const identity = shared.member
+  const identity = member
     ? {
         scope: await shared.authorizedScope(existing ?? "town"),
         token: "town",
-        town: await shared.member.home(),
+        town: await member.home(),
         narrator: (await required("games", "/internal/guest-narrator")).narrator,
       }
     : existing === undefined

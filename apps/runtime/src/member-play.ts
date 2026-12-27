@@ -52,11 +52,7 @@ export function memberPlay(
       throw new SharedRefusal({ ok: false, status: 403, error: "invalid-destination" });
     }
   }
-  const shared = sharedPlay(
-    { ...port, member: { credential, bind, destination, home, subject } },
-    origin,
-    0,
-  );
+  const shared = sharedPlay({ ...port, member: { credential, destination, subject } }, origin, 0);
   return {
     shared,
     register(
@@ -76,6 +72,7 @@ export function memberPlay(
           server,
           fail,
           shared,
+          member: { home, bind, subject },
           sent,
           program: undefined,
           nextAct: () => shared,

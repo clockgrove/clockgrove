@@ -205,13 +205,13 @@ defineSharedTool<Entering>({
   optional: ["token"],
   programProperties,
   readOnly: true,
-  run: async (shared, args, context) => {
+  run: async (_shared, args, context) => {
     const token = await tokenOf(args.token, args.guest, context);
     if (!token) throw refuse("Use the player's token or program guest name.");
     const worlds = [];
-    for (const world of await playerWorlds(shared, token)) {
+    for (const world of await playerWorlds(context, token)) {
       const { name, worldId, keeper, lastVisit } = world;
-      const people = await visibleCompany(shared, token, world);
+      const people = await visibleCompany(context, token, world);
       worlds.push({ name, worldId, keeper, lastVisit, people });
     }
     return { private: true, worlds };
@@ -240,7 +240,7 @@ definePlayTool({
     if (worldName !== undefined) {
       if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
         throw refuse("Use worldName with the same guest or token and no other destination.");
-      const choices = (await playerWorlds(shared, resumed)).filter(
+      const choices = (await playerWorlds(context, resumed)).filter(
         (world) => world.name === worldName.trim().toLowerCase(),
       );
       if (choices.length !== 1)
@@ -250,7 +250,7 @@ definePlayTool({
       way.worldId = String(choices[0]!.worldId);
     }
     if (way.invitation === undefined && way.worldId === undefined)
-      return join(shared, resumed, way.allowSkip, chosenName(way.name).name);
+      return join(shared, resumed, way.allowSkip, chosenName(way.name).name, context.member);
     const entered = await sharedRun("enter_world")(
       shared,
       { ...way, ...chosenName(way.name), token: resumed },
@@ -447,7 +447,7 @@ definePlayTool({
         share,
       );
     }
-    if (retry !== undefined) return sharedRetry(shared, token, retry);
+    if (retry !== undefined) return sharedRetry(shared, token, retry, context.member?.subject);
     const unavailable = action && (await unavailableCare(shared, token, action));
     if (unavailable) return unavailable;
     const choice = action ??

@@ -20,7 +20,12 @@ const INVALID_RETRY = { ok: false, status: 422, error: "invalid-retry" };
  * Only a command one of these tools builds, for this guest in its own shared space, is resent:
  * any other bytes (another visitor's, another scope's, a command type no tool declares in `commands`) are refused.
  */
-export async function sharedRetry(shared: SharedPlay, token: string, retry: string) {
+export async function sharedRetry(
+  shared: SharedPlay,
+  token: string,
+  retry: string,
+  memberSubject?: string,
+) {
   const scope = await shared.scopeOf(token);
   let bytes: string;
   let listener: string | undefined;
@@ -32,7 +37,7 @@ export async function sharedRetry(shared: SharedPlay, token: string, retry: stri
     const { payload } = await jwtVerify(retry, encoder.encode(shared.retrySecret), {
       algorithms: ["HS256"],
       typ: RETRY_TYPE,
-      subject: retrySubject(token, shared.member?.subject),
+      subject: retrySubject(token, memberSubject),
       requiredClaims: ["exp"],
       currentDate: nowDate(),
     });

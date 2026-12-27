@@ -198,8 +198,6 @@ export interface SharedGuest {
     credential: string;
     subject: string;
     destination(token: string): Promise<Fields>;
-    home(): Promise<Fields>;
-    bind(world: Fields): Promise<string>;
   };
   readonly games?: ((request: Request) => Promise<Response>) | undefined;
   readonly runtime?: ((request: Request) => Promise<Response>) | undefined;
@@ -560,14 +558,15 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     payload?: Fields,
     listener?: string,
   ) {
-    const words = outcome.status === "committed" ? guestCommands.get(String(type)) : undefined;
+    const command = guestCommands.get(String(type));
+    const words = outcome.status === "committed" ? command : undefined;
     const sent = { payload, listener };
     const committed = outcome;
     if (words?.told) outcome = { ...outcome, text: words.told(sent) };
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
       return { outcome, unobserved: { ok: false, error: outcome.code } };
-    if (type === "visitor.join" && outcome.status === "pending") return { outcome };
+    if (command?.entering && outcome.status === "pending") return { outcome };
     // The old token no longer sees the player. Passage returns a token for the restored room.
     if (message(outcome.undone)?.spaceId !== undefined) return { outcome };
     // On the way to another place of the world there is nothing to see yet.
@@ -594,10 +593,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
         }
       }
-      if (
-        type === "visitor.join" &&
-        (outcome.status === "committed" || outcome.status === "waiting")
-      ) {
+      if (command?.entering && (outcome.status === "committed" || outcome.status === "waiting")) {
         const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
         return { ...(opening !== undefined && { opening }), outcome, look, ...unread };
       }
@@ -783,7 +779,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   // One stateless exchange can keep checking the same stream. It shares only its admission
   // charge (`charge` is once per exchange), never the guest authorization or the world scope.
   return {
-    member: guest.member,
     retrySecret: guest.retrySecret,
     required,
     observe,
@@ -955,7 +950,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         step: {
           schema: object({ tool: kind(name), ...fields }, optional),
           run: async (context, args) =>
-            withPassage(context.shared, String(args.token), (await invoke(context, args)).answered),
+            withPassage(context, String(args.token), (await invoke(context, args)).answered),
         },
       }),
     register: (context) =>
@@ -983,11 +978,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
-            if (context.shared.member && given.token === undefined) given.token = "town";
+            if (context.member && given.token === undefined) given.token = "town";
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(context, given);
-            const passed = await withPassage(context.shared, String(given.token), answered);
+            const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =
               opens && passed === answered
