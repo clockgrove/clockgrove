@@ -159,8 +159,8 @@ After staging approval, [Qualification](../../scripts/ci/hosted-qualification.mj
 
 ### Repository checks
 
-- `verify:docs` validates ADRs and wave plans only. Runbooks are not schema-checked.
-- `scripts/check-doc-links.mjs` (in `pnpm check`) requires every repository-relative Markdown link and `#anchor` to resolve. External links are never fetched.
+- `verify:docs` validates ADRs and wave plans. Runbooks are not schema-checked.
+- `scripts/check-doc-links.mjs` (in `pnpm check` and `verify:docs`) requires every repository-relative Markdown link and `#anchor` to resolve. External links are never fetched.
 - `scripts/check-doc-terms.mjs` (in `pnpm check`) keeps [the words worlds are described in](../world-and-play.md) in one place.
 - `.env.example` (operator and tooling names) and `.dev.vars.example` (Worker secret bindings) list every secret name of the catalog `requiredSecrets`, with no values. `local` and `ci` need none. `.env`, `.dev.vars` and their variants are git-ignored. `scripts/check-env-examples.mjs` generates both from the catalog and the secret table of [infrastructure.md](infrastructure.md); `pnpm check` refuses any drift. Run `node scripts/check-env-examples.mjs --write` after a reviewed catalog change.
 - `provenance.json` lists every file or directory that is not original Clockgrove work, with source, SPDX licence expression and reason. Add an entry in the change that brings such content in. npm dependencies are not listed; the CycloneDX SBOM covers them. `pnpm check` refuses an entry whose path is missing or that lacks a source, licence or reason.

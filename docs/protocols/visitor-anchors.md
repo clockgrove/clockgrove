@@ -86,7 +86,7 @@ with a null `spaceId`, so what they discovered and which doors they used stay kn
 
 ## A full world
 
-When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), a
+When the visitor policy sets [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitor-policy/guests.md), a
 `visitor.join` that would place one more visitor is refused with code `world-full` while that many
 other personas have a place. The decision records `policy-denied`. The count is taken under the
 partition lock, of visitors who may still visit. Resuming is never refused for it.
@@ -190,7 +190,7 @@ reads who looks closely at what, a divided amount or a brought thing by its publ
 
 After joining, send `visitor.play` with exactly `{schemaVersion: 1, target: string}` to
 play a recording, view a photograph or watch a film the pack declares
-([`media`](../../packages/world-pack-sdk/docs/visitors.md#found-media)). The target
+([`media`](../../packages/world-pack-sdk/docs/visitor-policy/found-media.md)). The target
 follows the speech text rules and names an object within reach, like `light`.
 Each refusal is a visitor denial with no event and no state change: `not-joined`,
 `unknown-target` (out of reach or unknown), `not-media`, `unplayable` (broken or

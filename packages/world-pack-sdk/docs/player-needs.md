@@ -20,7 +20,7 @@ A declaration can also name clothing and the knowledge used to interpret symptom
   no clothing. Listing a thing gives nobody possession of it.
 - `diagnosis` names a declared `knowHow` id for reading the cause of visible symptoms. Omission
   grants no diagnosis.
-- [Stepping out](visitors.md#stepping-out) uses the existing `steppedOutBody` field.
+- [Stepping out](visitor-policy/stepping-out.md) uses the existing `steppedOutBody` field.
 
 A pack cannot give a player's consent to lasting
 harm or death.
