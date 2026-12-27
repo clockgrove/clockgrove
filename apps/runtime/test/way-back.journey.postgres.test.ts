@@ -8,11 +8,22 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
   const start = await guestWorlds(onTestFinished);
   const { call } = await start("directions", true, undefined, {
     policy: ({ spaces }) => ({
-      spaces: spaces.map((room) =>
-        room.id === "beacon.tower"
-          ? { ...room, exits: [...room.exits, { name: "slide", to: "beacon.hall" }] }
-          : room,
-      ),
+      // The store comes first and also leads to the tower. Only the other guest visits it.
+      spaces: spaces.map(({ denyEntry, ...room }) => {
+        if (room.id === "beacon.store")
+          return { ...room, exits: [{ name: "ladder", to: "beacon.tower" }] };
+        if (room.id === "beacon.hall")
+          return {
+            ...room,
+            exits: [
+              { name: "east", to: "beacon.store" },
+              { name: "north", to: "beacon.gallery" },
+            ],
+          };
+        if (room.id === "beacon.tower")
+          return { ...room, exits: [...room.exits, { name: "slide", to: "beacon.hall" }] };
+        return { ...room, ...(denyEntry !== undefined && { denyEntry }) };
+      }),
     }),
   });
   const { token } = (await call("play_join")).value;
@@ -22,10 +33,11 @@ it("gives the shortest way back on this visitor's map", async ({ onTestFinished 
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
-  const go = async (exit: string) => {
-    const result = await call("play_act", { token, action: { kind: "go", exit } });
+  const go = async (exit: string, who = token) => {
+    const result = await call("play_act", { token: who, action: { kind: "go", exit } });
     expect(result.value.outcome).toMatchObject({ status: "committed" });
   };
+  await go("east", other);
   await go("north");
   await go("up");
   // The first exit leads down and then south. The slide takes just one move.
