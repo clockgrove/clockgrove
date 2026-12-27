@@ -15,7 +15,7 @@ import { recordTold } from "../bearing.js";
 import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";
-import { installedMap } from "../mobility.js";
+import { guardedPickup, installedMap } from "../mobility.js";
 import { movableKinds, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import {
@@ -172,6 +172,10 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       return lifting.kind === "lift" && other.kind === "character"
         ? answeredNo(act, lifting.personId, decided)
         : refused(decided);
+    }
+    if (lifting.kind !== "decline") {
+      const denial = guardedPickup(act,found.first);
+      if (denial) return denial;
     }
     const [asked] = decided.events;
     if (

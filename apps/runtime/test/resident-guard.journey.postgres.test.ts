@@ -52,7 +52,7 @@ it.each(["guard","unseen","undeclared"] as const)("leaves %s play unchanged unle
    expect(again.value).toEqual({status:"refused",refusal:{code:"guarded",reason:"The owner is here and guarding their belongings.",path:"payload"}});
   } else {
    expect(again.value).toMatchObject({status:"committed",eventCount:1});
-   expect(again.events.map(event=>event.type)).toEqual(first.events.map(event=>event.type));
+   expect(again.events).toMatchObject([{type:"visitor.mobility",payload:{kind:"pickup",objectIds:[hammer]}}]);
   }
  });
 });
