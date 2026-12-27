@@ -613,15 +613,16 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
     revision: state.revision + 1n,
   });
 }
-/** The first fall carries the physical delta once, after the act which caused it. */
+/** The first break or fall carries the physical delta once, after the act which caused it. */
 export function afterSupportChange(
   act: VisitorAct,
   state: WorldState,
   possessions = act.current.possessions,
   cause = act.eventId,
+  brokenId?: ObjectId,
 ) {
   const unchanged = { ok: true, state, notices: [] as DamageNotice[] } as const;
-  if (!state.structure?.length) return unchanged;
+  if (!brokenId && !state.structure?.length) return unchanged;
   const map = handsMap(act.installed);
   const result = settleSupports(
     map,
@@ -634,6 +635,7 @@ export function afterSupportChange(
     },
     { state, possessions },
     cause,
+    brokenId,
   );
   if (!result.ok) return result;
   if (!result.changes.length) return unchanged;

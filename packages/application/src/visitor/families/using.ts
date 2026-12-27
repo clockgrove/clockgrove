@@ -72,7 +72,7 @@ function recordUse(
   const result =
     facts.use === "shove"
       ? ({ ok: true, state: after, notices: [] } as const)
-      : afterSupportChange(act, after);
+      : afterSupportChange(act, after, act.current.possessions, act.eventId, facts.use !== "tear" && facts.condition?.broken ? facts.targetId : undefined);
   if (!result.ok) return refused(result);
   const warning = check?.(result.notices);
   if (warning) return warning;

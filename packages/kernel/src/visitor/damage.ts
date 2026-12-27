@@ -24,6 +24,7 @@ import {
 } from "@clockgrove/domain";
 import {
   blowSteps,
+  CONDITION_STEPS,
   type ConditionStep,
   fallSteps,
   loadSteps,
@@ -164,8 +165,9 @@ export function settleSupports(
   visitor: DamageVisitor,
   after: MobilityState,
   cause: EventId,
+  brokenId?: ObjectId,
 ) {
-  return settleDamage(policy, current, visitor, { kind: "settle", after }, cause);
+  return settleDamage(policy, current, visitor, { kind: "settle", after, ...(brokenId && { brokenId }) }, cause);
 }
 
 /** Environmental losses have no acting visitor. The caller checks every affected thing
@@ -193,7 +195,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   actor: (DamageVisitor | { personaId: undefined; spaceId: SpaceId }) & { personaId: P },
   act:
     | DamageAct
-    | { kind: "settle"; after: MobilityState }
+    | { kind: "settle"; after: MobilityState; brokenId?: ObjectId }
     | { kind: "exposure"; root: WorldEntity; loss: "fire" | "water"; absent: ReadonlySet<string> },
   cause: EventId,
   movement?: Extract<ReturnType<typeof decideVisitorMobility>, { ok: true }>,
@@ -582,7 +584,14 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   }
 
   if (act.kind === "settle") {
+    // The use already decided force. Break the original so a restoration
+    // recovers its prior condition and the tool is not used a second time.
+    const original = act.brokenId && get(act.brokenId);
     ({ state, possessions } = act.after);
+    if (original) {
+      const denied = strain(original, CONDITION_STEPS.length, "blow");
+      if (denied) return denied;
+    }
   } else if (act.kind === "exposure") {
     if (act.loss === "water") {
       const matter = substance(policy, act.root);
