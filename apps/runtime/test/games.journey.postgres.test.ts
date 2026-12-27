@@ -78,7 +78,7 @@ const GAMES = [
     id: "wardens",
     name: "Wardens' round",
     about: "For whoever keeps this world.",
-    players: { min: 1, max: 1, roles: ["operator"] },
+    players: { min: 1, max: 1, guests: false, roles: ["operator"] },
     start: { on: "players" },
     endings: [ending("done", at(HILL), "win")],
   },

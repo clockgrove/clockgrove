@@ -280,7 +280,8 @@ const deserted = (game: OpenGame, visitors: GameWorld["visitors"]) =>
 const beginsWithOneMore = (game: GameDeclaration, open: OpenGame) =>
   open.since === undefined && stillPlaying(open).length + 1 >= game.players.min;
 const mayPlay = ({ players }: GameDeclaration, roles: readonly string[]) =>
-  players.roles === undefined || players.roles.some((role) => roles.includes(role));
+  (players.guests !== false || !roles.includes("world-guest")) &&
+  (players.roles === undefined || players.roles.some((role) => roles.includes(role)));
 const runningOf = (games: GamesState | undefined, id: string) =>
   games?.open.filter(({ game }) => game === id) ?? [];
 const nextGameId = (games: GamesState | undefined) =>

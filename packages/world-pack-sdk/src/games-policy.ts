@@ -2,6 +2,7 @@ import {
   eventRefersToThings,
   type GameDeclaration,
   type GameReader,
+  GUEST_PLAYER_ROLES,
   gameOptions,
   type HoldingDeclaration,
   MAX_GAME_PLAYERS,
@@ -112,7 +113,11 @@ export function parseGames(
   const games = each(value, path, MAX_GAMES, (item, at): GameDeclaration => {
     const raw = record(item, at, required, optional);
     const name = told(raw.name, `${at}.name`);
-    const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles"]);
+    const id = text(raw.id, `${at}.id`, CODE);
+    const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles", "guests"]);
+    const guests = people.guests;
+    if (guests !== undefined && typeof guests !== "boolean")
+      return fail(CODE, `${at}.players.guests`, "expected a boolean");
     const min = whole(people.min, `${at}.players.min`, 1, MAX_GAME_PLAYERS);
     const max = whole(people.max, `${at}.players.max`, min, MAX_GAME_PLAYERS);
     const roles =
@@ -123,11 +128,17 @@ export function parseGames(
           );
     if (roles) distinct(roles, `${at}.players.roles`);
 
-    const players = { min, max, ...(roles && { roles }) };
+    if (guests === false) {
+      if (!roles || roles.includes("world-guest"))
+        fail(CODE, `${at}.players.roles`, `${id}: list signed-in roles without world-guest.`);
+    } else if (roles && !roles.some((role) => GUEST_PLAYER_ROLES.includes(role))) {
+      fail(CODE, `${at}.players.roles`,
+        `${id} (${name}) requires one of [${roles.join(", ")}]. Guests have only ${GUEST_PLAYER_ROLES.join(", ")}. Set players.guests to false for signed-in players.`);
+    }
+    const players = { min, max, ...(roles && { roles }), ...(guests !== undefined && { guests }) };
     const input = { ...policy, raw, at, name, players };
     const game: ReadingGame = { name, players, ...readGameStart(input) };
     for (const read of readers) Object.assign(game, read(input, game));
-    const id = text(raw.id, `${at}.id`, CODE);
     const about = told(raw.about, `${at}.about`);
     for (const option of gameOptions) Object.assign(game, option.finish?.(input, game));
     // Required outcomes and endings have now been supplied by the lifecycle reader.
