@@ -15,6 +15,7 @@ import {
   withContents,
   withEntities,
   withoutChoicesOf,
+  withoutLiftsOf,
   withoutThing,
 } from "@clockgrove/domain";
 import { holdersOf, nextFall, settlingOrder } from "../structures.js";
@@ -97,6 +98,7 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
     }
   }
   if (from === "fallen") {
+    state = withoutLiftsOf(state, { objectId });
     for (const id of withContents(state.entities, [objectId])) {
       const original = findEntity(state.entities, id)!;
       if (original.spaceId !== spaceId) moved.add(id);
@@ -172,7 +174,7 @@ export function decideRestore(
           part &&
           ((roots.has(t.objectId) && part.from === objectId) ||
             roots.has(part.from) ||
-            part.origin === objectId)
+            (part.origin === objectId && !part.whole))
         );
       })
       .map((t) => t.objectId);
@@ -236,24 +238,28 @@ export function decideRestore(
   } else if (live.damage?.fallen) {
     const site = state.structure?.find((p) => p.id === objectId)?.standingAt;
     if (!site) return no("missing-site", "The standing place is missing.");
-    if (
-      live.heldBy ||
-      live.containment?.containerId ||
-      isBorne(state, objectId) ||
-      possessions.some((p) => p.objectId === objectId)
-    )
-      return no("held", "Set the fallen part down first.");
+    const { heldBy: _, containment, ...rest } = live;
+    const { containerId: _box, ...loose } = containment ?? { kind: "object", capacity: 1 };
     const { fallen, ...damage } = live.damage;
     if (live.useCondition?.broken || live.useCondition?.consumed)
       return no("broken-part", "Repair the fallen part first.");
-    const thing = { ...live, pose: site.pose, spaceId: site.spaceId, damage: { ...damage, cause } };
+    const thing = {
+      ...rest,
+      ...(containment && { containment: loose }),
+      pose: site.pose,
+      spaceId: site.spaceId,
+      damage: { ...damage, cause },
+    };
     effect = { cause, personaId, from: "fallen", lostAt: fallen, thing, removed: [] };
   } else return unavailable;
 
   const after = replayRestore(state, effect);
+  const gone = new Set(effect.removed);
+  if (effect.from === "fallen") gone.add(objectId);
+  const remaining = possessions.filter((p) => !gone.has(p.objectId));
   const ordered = settlingOrder(after.structure ?? []);
   if (ordered.some((part) => part.id === objectId)) {
-    const held = new Set<string>(possessions.map((p) => p.objectId));
+    const held = new Set<string>(remaining.map((p) => p.objectId));
     const loose = new Set(
       after.structure?.filter((p) => p.build && !p.standingAt).map((p) => p.id),
     );
@@ -288,11 +294,10 @@ export function decideRestore(
       };
     }
   }
-  const gone = new Set(effect.removed);
   return {
     ok: true,
     state: after,
-    possessions: possessions.filter((p) => !gone.has(p.objectId)),
+    possessions: remaining,
     effect,
   } as const;
 }

@@ -86,6 +86,9 @@ function act(before: MobilityState, targetId: ObjectId, event: string, materialI
   const action: DamageAct = materialId
     ? { kind: "mend", toolId: hammer, targetId, materialId }
     : { kind: "hit", toolId: hammer, targetId };
+  return damage(before, action, event);
+}
+function damage(before: MobilityState, action: DamageAct, event: string) {
   const result = decideDamage(
     withDamage(policy, before.state),
     before,
@@ -112,7 +115,10 @@ it("returns the cracked chair to its box without undoing a mend, or sets it down
   const broken = act(cracked, chair, "second");
   const loss = decodeCanonicalNode(encodeCanonicalNode(broken.effects.losses![0]!)) as BreakLoss;
   const mended = act(act(broken, post, "mark"), post, "mend", id("chair.piece-1"));
-  const restored = restore(mended, chair, loss);
+  const carried = damage(mended, { kind: "pickup", objectId: id("chair.piece-2") }, "carry");
+  const restored = restore(carried, chair, loss);
+  expect(restored.possessions.map((p) => p.objectId)).toEqual([hammer]);
+  expect(restored.state.entities.map((t) => t.objectId)).toEqual([box, chair, floor, hammer, post]);
   expect(restored.state.assetBindings).toEqual([
     { bindingId: "seat", subjectId: chair, assetId: "oak" },
   ]);
@@ -164,7 +170,9 @@ it("stands the fallen floor at its old site only on a present post with enough c
     code: "overloaded",
     supports: [post],
   });
-  const back = restore(supported, floor);
+  const taken = damage(supported, { kind: "pickup", objectId: floor }, "take");
+  const back = restore(taken, floor);
+  expect(back.possessions.map((p) => p.objectId)).toEqual([hammer]);
   expect(back.effect.thing.pose).toEqual(mover(floor, [8n, 0n]).pose);
   expect(back.effect.thing.damage).toEqual({ cause: "return" });
   expect(stand(back)).toMatchObject({ ok: false, code: "not-lost" });
