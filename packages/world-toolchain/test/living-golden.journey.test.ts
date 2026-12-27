@@ -30,6 +30,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     entities: policy.entities.map((entity) => (entity.id === twin.id ? twin : entity)),
     games: policy.games?.map((game) => ({
       ...game,
+      players: { ...game.players, roles: ["warden", "world-guest"] },
       turns: {
         acts: ["take", "drop"],
         pieces: ["cave.key"],
@@ -132,6 +133,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   const text = await readFile(file, "utf8");
   expect(text).not.toMatch(/private-|cost|token|model/u);
   const golden = JSON.parse(text);
+  expect(golden.steps[0].town).toBe(true);
   expect(
     golden.steps.map(({ player, action }: { player: number; action: object }) => [player, action]),
   ).toEqual([
@@ -157,12 +159,15 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     throw new Error(error.stdout, { cause: error });
   });
   expect(JSON.parse(result.stdout).result).toMatchObject({ ending: "home", steps: 6 });
+  // The same acts in a private world require the same guest role.
+  delete golden.steps[0].town;
+  await writeFile(join(cwd, "cave/playtest-goldens/private.json"), JSON.stringify(golden));
   golden.steps[1].state.place = "harbor";
   await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(golden));
   await expect(replay()).rejects.toMatchObject({
     code: 1,
     stdout: expect.stringMatching(
-      /step 2 \(examine\): place expected harbor, got hut[\s\S]*win: passed, 6 steps/u,
+      /step 2 \(examine\): place expected harbor, got hut[\s\S]*private: passed, 6 steps[\s\S]*win: passed, 6 steps/u,
     ),
   });
 });
