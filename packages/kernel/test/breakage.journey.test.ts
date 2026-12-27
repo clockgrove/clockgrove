@@ -22,6 +22,7 @@ import { withDamage } from "../src/visitor/damage-matter.js";
 import { decideVisitorOwning } from "../src/visitor/families/owning.js";
 import { visitorFact } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import { initialWorldElements } from "../src/world/elements.js";
 import { checkWorldInvariants, executeWorldKernel } from "../src/world.js";
 import {
   climber,
@@ -541,4 +542,121 @@ it("keeps a personal claim tendable and side title effective on broken pieces", 
     expect(withheldFrom(after, undefined, objectId, holder)).toBeUndefined();
     expect(ownerOf({ entities: after.entities }, undefined, objectId)?.owner).toEqual(owner);
   }
+});
+
+const title = { owner, by: "claim", since: 0n } as const;
+const players = ["ann", "bo"].map((id) => ({
+  principalId: id,
+  worldMembershipId: id,
+  personaId: id,
+  playerName: id === "bo" ? "Bo" : "Ann",
+  spaceId: "zone",
+  placedBy: id,
+  turn: 1,
+  discoveries: [],
+  crossings: [],
+})) as unknown as NonNullable<WorldState["visitors"]>;
+
+it("protects a borrowed tool between visible wear steps for a blow, strike and repair", async () => {
+  const { partition } = await spatialFixture([
+    mover(hammer, [0n, 0n], { ...loose, ownership: title }),
+    mover(post, [0n, 0n], loose),
+    mover(chair, [0n, 0n], { ...loose, damage: { cause: "crack" as EventId, step: "cracked" } }),
+  ]);
+  const state = createWorldState({ ...partition.state, visitors: players });
+  const current = { state, possessions: [{ objectId: hammer, holder }] };
+  const actor = { ...visitor, contact: { actor: players[0]!, criticalHealth: 0 } };
+  const refused = {
+    ok: false,
+    code: "not-yours",
+    reason:
+      "The hammer belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
+  };
+  expect(decide(current, hit(post), "hit")).toEqual(refused);
+  expect(
+    decideDamage(
+      policy,
+      current,
+      actor,
+      { kind: "strike", toolId: hammer, targetId: owner.personaId },
+      "strike" as EventId,
+    ),
+  ).toEqual(refused);
+  expect(
+    decide(current, { kind: "mend", toolId: hammer, targetId: chair, materialId: post }, "repair"),
+  ).toEqual(refused);
+  const yes = decideVisitorOwning(
+    undefined,
+    policy,
+    current,
+    { ...visitor, personaId: owner.personaId },
+    { kind: "own-allow", objectId: hammer, to: personaId },
+  );
+  if (!yes.ok) throw new Error(yes.reason);
+  const first = decide({ ...current, state: yes.state }, hit(post), "allowed");
+  if (!first.ok) throw new Error(first.reason);
+  expect(findEntity(first.state.entities, hammer)?.damage).toEqual({ cause: "allowed", uses: 1 });
+  expect(first.changes.map((c) => c.how)).toEqual(["blow"]);
+});
+
+it("foresees a floor falling only if the other post burns away, without revealing unseen property", async () => {
+  const { partition } = await spatialFixture([
+    mover(post, [0n, 0n], loose),
+    mover(chair, [0n, 0n], loose),
+    mover(floor, [0n, 0n], { ...loose, ownership: title }),
+  ]);
+  const elements = initialWorldElements(
+    {
+      entities: policy.entities,
+      game: { fire: true },
+      elementClasses: [{ material: "wood", class: "wood" }],
+      facts: [{ subject: chair, fact: "material", value: "wood", status: "confirmed" }],
+    },
+    0n,
+    1000n,
+  )!;
+  const state = createWorldState({
+    ...partition.state,
+    visitors: players,
+    structure: [
+      structure[0],
+      { ...structure[0], id: chair },
+      { ...structure[1], restsOn: [post, chair] },
+    ],
+    elements: { ...elements, things: { [chair]: { heat: "burning", wetness: "dry", burnt: 1 } } },
+  });
+  const take = (state: WorldState) =>
+    decide({ state, possessions: [] }, { kind: "pickup", objectId: post }, "take");
+  expect(take({ ...state, elements })).toMatchObject({ ok: true, changes: [] });
+  expect(take(state)).toMatchObject({
+    ok: false,
+    code: "not-yours",
+    reason:
+      "The floor belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
+  });
+  expect(take({ ...state, visitors: players.slice(0, 1) })).toMatchObject({
+    reason:
+      "The floor belongs to another player, who has not said you may. Ask them to use own-allow for you on this thing.",
+  });
+  expect(
+    take({
+      ...state,
+      entities: state.entities.map((t) =>
+        t.objectId === floor ? { ...t, spaceId: "hall" as SpaceId } : t,
+      ),
+    }),
+  ).toMatchObject({
+    code: "not-yours",
+    reason:
+      "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
+  });
+  const yes = decideVisitorOwning(
+    undefined,
+    policy,
+    { state, possessions: [] },
+    { ...visitor, personaId: owner.personaId },
+    { kind: "own-allow", objectId: floor, to: personaId },
+  );
+  if (!yes.ok) throw new Error(yes.reason);
+  expect(take(yes.state)).toMatchObject({ ok: true, changes: [] });
 });

@@ -108,7 +108,9 @@ export function ownerInWords(
     return "another player";
   }
   if (owner.kind === "household") return "a household here";
-  return hidden(policy, state, taker, owner.objectId)
+  return (nameVisiblePlayer &&
+    !state.entities.some((t) => t.objectId === owner.objectId && t.spaceId === taker.spaceId)) ||
+    hidden(policy, state, taker, owner.objectId)
     ? "someone else"
     : thingName(policy, owner.objectId);
 }
@@ -128,7 +130,7 @@ export function consentDenial(
   ids: Iterable<string>,
   /** Whoever it would go to, or the thing it would go into. */
   to?: Holder | string,
-  nameVisiblePlayer = false,
+  nameVisiblePlayer: boolean | "damage" = false,
 ) {
   if (policy.consent === undefined) return undefined;
   const { ownership } = policy;
@@ -144,6 +146,10 @@ export function consentDenial(
         if (sameOwner(owner, receiver)) continue;
       } else if (owns(state, ownership, owner, receiver)) continue;
     }
+    const guidance =
+      nameVisiblePlayer === "damage" && owner.kind === "persona"
+        ? "Ask them to use own-allow for you on this thing."
+        : "You could ask them first.";
     return {
       ok: false,
       code: "not-yours",
@@ -156,7 +162,7 @@ export function consentDenial(
               (thing) => thing.objectId === id && thing.spaceId === taker.spaceId,
             )))
           ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
-          : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner, nameVisiblePlayer)}, who has not said you may. You could ask them first.`,
+          : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner, !!nameVisiblePlayer)}, who has not said you may. ${guidance}`,
     } as const;
   }
   return undefined;

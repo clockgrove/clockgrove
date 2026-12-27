@@ -1,7 +1,8 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { applyOwningFact, parseOwningFact } from "@clockgrove/domain";
+import { applyOwningFact, ownerOf, parseOwningFact } from "@clockgrove/domain";
 import {
   decideVisitorOwning,
+  knownVisitorItem,
   resolveVisitorParty,
   type VisitorOwningAction,
 } from "@clockgrove/kernel";
@@ -90,7 +91,26 @@ export const owningFamily: VisitorFamily<"owning"> = {
   run(act, { owning }) {
     // Whose hands it is in is read under the act's own lock, so it names no revision.
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
-    if (!found.ok) return refused(found);
+    if (!found.ok) {
+      // A known handle on the owner's own property still works across rooms.
+      // Never resolve a stranger's inventory or an undiscovered handle this way.
+      if (owning.kind === "own-allow") {
+        const item = [
+          ...act.policy.entities,
+          ...(act.policy.brought ?? []),
+          ...(act.policy.heaps ?? []),
+        ].find((item) => knownVisitorItem(act.policy, act, item)?.id === owning.objectId);
+        const title = item && ownerOf(act.state, act.behavior.policy.ownership, item.id);
+        if (
+          item &&
+          title?.on === item.id &&
+          title.owner?.kind === "persona" &&
+          title.owner.personaId === act.personaId
+        )
+          return recordFact(act, decide(act, { ...owning, objectId: item.id }));
+      }
+      return refused(found);
+    }
     const named = { ...owning, objectId: found.first };
     if (named.kind === "own-claim") {
       const decision = decide(act, named);

@@ -500,7 +500,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           return refuse("target-unreachable", "That player is out of reach.");
         contacts.push({ kind: "blow", actor, target: targets[0]!, toolId });
       } else contacts.push({ kind: "blow", actor, target: { objectId: action.targetId }, toolId });
-      affected.add(toolId);
       return wear(tool, weight);
     }
     const targetId = action.targetId;
@@ -576,6 +575,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const uses = (tool.damage?.uses ?? 0) + 1;
     if (!Number.isSafeInteger(uses))
       return refuse("too-many-uses", "That tool has reached its use limit.");
+    affected.add(tool.objectId);
     const worn = { ...tool, damage: { ...tool.damage, cause, uses } };
     replace(worn);
     return strain(worn, wearSteps(weight, uses), "wear");
@@ -669,8 +669,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         ? get(at)!
         : (state.structure?.find((p) => p.id === at)?.standingAt ?? falling);
     const position = { spaceId: place.spaceId, pose: place.pose };
-    for (const child of contents) affected.add(child.objectId);
     affected.add(part.id);
+    for (const child of contents) affected.add(child.objectId);
     changes.push({
       cause,
       personaId,
@@ -710,7 +710,12 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       }
     }
   }
-  const denied = visitor && consentDenial(policy, current.state, visitor, affected);
+  if (visitor && policy.consent && state.structure?.length && state.elements) {
+    const projected = additionalLosses(policy, current, { state, possessions }, cause);
+    for (const id of projected) affected.add(id);
+  }
+  const denied =
+    visitor && consentDenial(policy, current.state, visitor, affected, undefined, "damage");
   if (denied) return denied;
   if (visitor && act.kind === "mend" && policy.carrying) {
     const live = withDamage(policy, state);
@@ -757,6 +762,32 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   };
   state = trackBreaks(bracesAfter(current.state, state), wrecks);
   return { ok: true, state, possessions, changes, effects, affected } as const;
+}
+
+/** Fire may remove the last remaining brace later. Simulate both futures without
+ * committing either, so an unrelated act is never charged for an inevitable fall.
+ * Exposure has no visitor and therefore cannot start another forecast. */
+function additionalLosses(
+  policy: InstalledMap,
+  before: MobilityState,
+  after: MobilityState,
+  cause: EventId,
+): string[] {
+  const absent = new Set(
+    before.state.structure
+      ?.filter(({ id }) => {
+        const fuel = before.state.elements?.things[id];
+        return fuel?.heat === "burning" && !fuel.ash;
+      })
+      .map(({ id }) => id),
+  );
+  const first = absent.values().next().value;
+  const root = first && findEntity(before.state.entities, first);
+  if (!root) return [];
+  const future = settleExposure(policy, after, root, cause, "fire", absent);
+  if (!future.ok || !future.affected.size) return [];
+  const prior = settleExposure(policy, before, root, cause, "fire", absent);
+  return [...future.affected].filter((id) => !prior.ok || !prior.affected.has(id));
 }
 
 export interface DamageLight extends BodyLimits {

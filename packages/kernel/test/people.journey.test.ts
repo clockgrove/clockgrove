@@ -19,6 +19,7 @@ import {
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
+  decideLetGo,
   decideLiftAccept,
   decideLiftAsk,
   decideLiftCarried,
@@ -228,6 +229,7 @@ async function workshop(more: object = {}) {
       });
     },
     reserved: () => handsOnWays(state, ada),
+    letGo: (who: Holder) => commit(decideLetGo(state, at(who))),
     lift: () => openLifts(state)[0],
     later(ms: number) {
       const simulationTime = (state.simulationTime + BigInt(ms)) as SimTimeMs;
@@ -447,4 +449,20 @@ it("takes nobody through a way that leads them elsewhere, is shut to them, or th
   const free = await workshop(open);
   expect(free.ask(ada, loom, jo)).toContain("lift.raised");
   expect(free.carries(jo, "market", "market")).toBe(true);
+});
+
+it("keeps title when a bearer leaves or lets go", async () => {
+  for (const leave of [true, false]) {
+    const pair = await workshop({
+      consent: true,
+      ownership: { schemaVersion: 1, belongings: [{ objectId: loom, owner: ada }] },
+    });
+    expect(pair.ask(ada, loom, bo)).toEqual(["lift.asked"]);
+    pair.accept(bo, loom, ada);
+    expect(pair.lift()?.up).toBe(true);
+    if (leave) pair.visits("ada", "ada", { kind: "left", spaceId: zone });
+    else expect(pair.letGo(bo)).toEqual(["lift.set-down"]);
+    expect(pair.lift()).toBeUndefined();
+    expect(pair.picksUp("bo", loom)).toBe("not-yours");
+  }
 });

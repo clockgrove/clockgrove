@@ -61,8 +61,7 @@ export function decideVisitorElement(
     !visitorItemById(policy, target.objectId)?.discoverBy
   )
     return unknown;
-  const ids = target ? [objectId, target.objectId] : [objectId];
-  const denial = consentDenial(policy, state, visitor, ids);
+  const denial = consentDenial(policy, state, visitor, [objectId], undefined, "damage");
   if (denial) return denial;
   let protectedLoad: ReturnType<typeof consentDenial>;
   const scene = elementScene(
@@ -76,7 +75,7 @@ export function decideVisitorElement(
       return !!protectedLoad;
     },
   );
-  if (ids.some((id) => scene.spared(id, scene.actor)))
+  if (scene.spared(objectId, scene.actor))
     return { ok: false, code: "not-yours", reason: "You need the owner's permission." } as const;
   const fact: VisitorElementFact = {
     kind: "elements",
@@ -97,6 +96,24 @@ export function decideVisitorElement(
           },
   };
   const step = actOnElements(worldElementRules(elements), elements, scene, fact.act);
+  // Check the actual effect: filling a vessel, spilling another liquid or
+  // pouring on a sealed fire is not an extinguishing act.
+  if (
+    target &&
+    !(
+      action.kind === "pour" &&
+      step.ok &&
+      step.changes.some(
+        (change) =>
+          change.kind === "put-out" && change.objectId === target.objectId && change.by === "water",
+      )
+    )
+  ) {
+    const denied = consentDenial(policy, state, visitor, [target.objectId], undefined, "damage");
+    if (denied) return denied;
+    if (scene.spared(target.objectId, scene.actor))
+      return { ok: false, code: "not-yours", reason: "You need the owner's permission." } as const;
+  }
   if (!step.ok && protectedLoad) return protectedLoad;
   if (!step.ok) return { ok: false, code: step.code, reason: reasons[step.code] } as const;
   return {
