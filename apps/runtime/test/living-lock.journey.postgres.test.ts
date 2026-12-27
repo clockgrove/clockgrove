@@ -26,6 +26,18 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   const start = await guestWorlds(onTestFinished);
   const { world, call } = await start("lock", true, undefined, {
     time: "play",
+    facts: [
+      { subject: "beacon.axe-01", fact: "mass", value: 500 },
+      { subject: "beacon.axe-01", fact: "material", value: "wood" },
+      { subject: "beacon.chair", fact: "mass", value: 5000 },
+      { subject: "beacon.chair", fact: "material", value: "oak" },
+      { subject: "beacon.chair", fact: "size", value: "armful" },
+      { subject: desk, fact: "mass", value: 5000 },
+      { subject: desk, fact: "material", value: "wood" },
+      { subject: hammer, fact: "mass", value: 1000 },
+      { subject: hammer, fact: "material", value: "iron" },
+      { subject: "visitor", fact: "mends", value: ["wood"] },
+    ],
     policy: ({ entities }) => ({
       livingOnly: true,
       entities: entities.map((item) => ({ ...item, ...uses[item.id] })),
@@ -106,4 +118,35 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   expect(await send({ kind: "brace", objectId: hammer, exit: "north" })).toMatchObject({
     status: "committed",
   });
+
+  const rest = async () => {
+    expect(await send({ kind: "wait", minutes: 1 })).toMatchObject({ status: "committed" });
+  };
+  await rest();
+  const held = await play({ kind: "carry", act: "pickup", thingId: hammer });
+  const unlock = { kind: "unfasten", target: "north" };
+  const lockDoor = { kind: "fasten", target: "north" };
+  const force = { kind: "force", target: "north" };
+  expect(held.may.act).toEqual(
+    expect.arrayContaining([unlock, force, { kind: "hit" }, { kind: "bar" }, { kind: "brace" }]),
+  );
+  expect(held.may.act).not.toContainEqual(lockDoor);
+  const opened = await play(unlock);
+  expect(opened.outcome.fastening).toBe("open");
+  expect(opened.may.act).toContainEqual(lockDoor);
+  expect(opened.may.act).not.toContainEqual(force);
+  expect((await play(lockDoor)).outcome.fastening).toBe("fastened");
+  expect((await play(force)).outcome.fastening).toBe("held");
+  await rest();
+  const tools = { toolId: hammer, targetId: desk };
+  const hit = await play({ kind: "hit", ...tools });
+  expect(hit.may.act).toContainEqual({ kind: "mend" });
+  const repaired = await play({ kind: "mend", ...tools, materialId: "beacon.axe-01" });
+  expect(repaired.may.act).not.toContainEqual({ kind: "mend" });
+  await rest();
+  const barred = await play({ kind: "bar", objectId: "beacon.chair", targetId: chest });
+  expect(barred.outcome.fastening).toBe("barred");
+  expect(barred.may.act).not.toContainEqual({ kind: "bar" });
+  const braced = await play({ kind: "brace", objectId: hammer, exit: "north" });
+  expect(braced.may.act).not.toContainEqual({ kind: "brace" });
 });

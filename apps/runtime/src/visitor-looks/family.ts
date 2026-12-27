@@ -57,6 +57,7 @@ export interface MapSight {
 
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
+  readonly facts?: InstalledVisitorPolicy["facts"];
   readonly act: import("@clockgrove/domain").StandingAct | undefined;
   readonly policy: VisitorMap;
   readonly possessions: PlaceGlance["view"]["possessions"];
