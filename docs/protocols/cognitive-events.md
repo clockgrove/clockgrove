@@ -238,7 +238,9 @@ and actor. It holds:
 `clockgrove.cognitive_search_text` renders the text from the payload alone:
 
 - belief: `belief <subject> <relation> <object> (<status>, confidence <basis points>)`; one about a deed says who did what (`deedWords`);
-- episode: `episode <source event type> <participants> in <space>`.
+- episode: `episode <source event type> <participants> in <space>`. A witnessed
+  light change adds `light` after `visitor.sense` so the resident can find it by subject.
+  Its full sight perception records `lightAction`, the target and any identified actor.
 
 `clockgrove.cognitive_search_journal` renders the rows of every such event recorded by
 `system:world:<world>`; the pass and any rebuild insert from it. The writer policy admits a row only
