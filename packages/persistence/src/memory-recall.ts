@@ -74,6 +74,16 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
  */
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
+  if (type === "visitor.sense") {
+    const seen = object(object(recall.perception)?.perceived);
+    const actor = text(seen?.actorId);
+    const target = text(seen?.targetId);
+    const action = text(seen?.lightAction);
+    if (!target || !action) return indexed;
+    if (actor)
+      return `${indexed}. I saw ${seen?.lightActor === "resident" ? "resident" : "visitor"} ${actor} ${action} ${target}`;
+    return action === "cover" ? `${indexed}. I saw ${target} being covered` : indexed;
+  }
   if (type === "visitor.hearing") {
     const line = text(object(object(recall.perception)?.perceived)?.standingSound);
     return line ? `${indexed}. ${line}` : indexed;

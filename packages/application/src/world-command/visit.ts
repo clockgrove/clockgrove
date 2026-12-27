@@ -41,7 +41,7 @@ import { frameOf } from "../visitor/mobility.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
-import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
+import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
@@ -349,8 +349,7 @@ export function runVisit(
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
-    return append.outcome === "committed" &&
-      (ended || (installed.policy.standingSounds?.length && append.events.some(isResidentHearing)))
+    return append.outcome === "committed" && (ended || append.events.some(isResidentEvidence))
       ? perceived(append)
       : append;
   };

@@ -36,7 +36,7 @@ import { refused } from "../visitor/act.js";
 import { VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
-import { isResidentHearing } from "../visitor/senses.js";
+import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
 import { withPlayer } from "./arriving.js";
 import { actsAmongPeople } from "./changes.js";
@@ -157,7 +157,8 @@ export async function runWorldCommand(
     timedMap ||
     settles ||
     placementPolicy?.standingSounds?.length ||
-    (placeMessage && "crossing" in placeMessage && installed?.carrying)
+    (placeMessage && "crossing" in placeMessage && installed?.carrying) ||
+    (placementPolicy && command.type === "containment.put")
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =
@@ -532,9 +533,7 @@ export async function runWorldCommand(
                   ...(request.inLine && { inLine: request.inLine }),
                 }
               : undefined,
-            placementPolicy?.standingSounds?.length && facts
-              ? { ...placementPolicy, facts }
-              : placementPolicy,
+            placementPolicy && facts ? { ...placementPolicy, facts } : placementPolicy,
             pickFor(locked),
             timedMap && spaces
               ? { ...placementPolicy!, spaceDefinitions: spaces, ...(facts && { facts }) }
@@ -635,7 +634,7 @@ export async function runWorldCommand(
         if (
           perceptions &&
           ((locked.encounters && append.privateResponses?.length) ||
-            (installed?.standingSounds?.length && append.events.some(isResidentHearing)))
+            append.events.some(isResidentEvidence))
         ) {
           const { partitionId, streamId } = journalRequest.route!;
           const from = locked.coveredHeadSequence;
