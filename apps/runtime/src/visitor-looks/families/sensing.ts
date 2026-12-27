@@ -10,6 +10,7 @@ import {
   standingSoundHeard,
   usesVisitorSenses,
   type VisitorSenses,
+  visitorBodySenses,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
@@ -35,6 +36,7 @@ declare module "../family.js" {
     readonly watching: true;
     /** The place's own speed, in percent of the world's clock, while it isn't the world's (issue 1971). */
     readonly pace: { readonly speedPercent: number; readonly says: string };
+    readonly withoutHearing: true;
     readonly sounds: readonly string[];
     /** Each of `sounds` by its description, never its id, with the exit a distant one comes through. */
     readonly heard: readonly HeardSound[];
@@ -121,9 +123,12 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       order: 80,
       async show({ client, authorization, visitor, head, view, state, sight }) {
         const { policy, observer } = sight;
-        if (!usesVisitorSenses(policy)) return {};
+        const hearing = visitorBodySenses(policy).includes("hearing")
+          ? {}
+          : { withoutHearing: true as const };
+        if (!usesVisitorSenses(policy)) return hearing;
         const changes = await visitorHeard(client, authorization, visitor, head);
-        return heardIn(policy, view.spaceId, state, observer.senses, changes);
+        return { ...hearing, ...heardIn(policy, view.spaceId, state, observer.senses, changes) };
       },
     },
   ],

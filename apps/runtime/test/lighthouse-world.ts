@@ -41,7 +41,7 @@ export const hands = {
 };
 
 /** The lighthouse with a photograph and a cassette of its author's, and a dark gallery. */
-async function lighthouse(hum: boolean): Promise<string> {
+async function lighthouse(hum: boolean, effects: boolean, hearing: boolean): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   await cp(LIGHTHOUSE, pack, { recursive: true });
@@ -52,6 +52,7 @@ async function lighthouse(hum: boolean): Promise<string> {
   };
   const media: Record<string, object> = {
     "beacon.lamp": {
+      ...(effects && { light: true }),
       media: { kind: "photograph", description: PAINTED, assetId: "beacon.two-moons" },
     },
     "beacon.larder": {
@@ -66,12 +67,23 @@ async function lighthouse(hum: boolean): Promise<string> {
       space.id === "beacon.upper" ? { ...space, dark: true } : space,
     ),
     livingOnly: true,
+    ...(effects && {
+      fastenings: [
+        {
+          id: "catch",
+          kind: "latch",
+          on: { spaceId: "beacon.hall", exit: "east" },
+          withstands: 10,
+        },
+      ],
+    }),
     ...(hum && {
       standingSounds: [
         {
           id: "hum",
           spaceId: "beacon.upper",
           radius: 1,
+          ...(effects && { silentWhenBurningIn: ["beacon.hall"] }),
           description: "A low hum",
           fromByExit: { north: "from the north." },
           stopped: "The hum stops.",
@@ -81,7 +93,9 @@ async function lighthouse(hum: boolean): Promise<string> {
     }),
     allowedMedia: ["picture", "voice"],
     guestMedia: ["picture", "voice"],
-    mobility: hands,
+    mobility: effects
+      ? { ...hands, archetypes: [{ id: "beacon.lamp-kind", mobility: "world" }] }
+      : hands,
     bringing: {
       level: "full",
       photograph: { becomes: "a print", needsLight: true, perVisitor: 2, worldTotal: 3 },
@@ -90,6 +104,23 @@ async function lighthouse(hum: boolean): Promise<string> {
   });
   await writeFile(file, bytes);
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
+  if (!hearing)
+    manifest.facts = [
+      { subject: "visitor", fact: "senses", value: ["sight"], status: "confirmed" },
+    ];
+  if (effects) {
+    const type = "clockgrove.containment";
+    manifest.components.push({ type, version: 1 });
+    const lamp = manifest.archetypes.find(
+      (entry: { id: string }) => entry.id === "beacon.lamp-kind",
+    );
+    const file = path.join(pack, "resources", lamp.path);
+    const kind = decodeResource(await readFile(file), lamp.path) as Body;
+    kind.components[type] = { type, version: 1, state: { kind: "object", capacity: 1 } };
+    const bytes = encodeResource(kind);
+    await writeFile(file, bytes);
+    lamp.sha256 = createHash("sha256").update(bytes).digest("hex");
+  }
   manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
     "sha256",
   )
@@ -103,12 +134,12 @@ async function lighthouse(hum: boolean): Promise<string> {
 export async function lighthouseWorld(
   words: string,
   run: (world: LighthouseWorld) => Promise<void>,
-  { hum = false } = {},
+  { hum = false, effects = false, hearing = true } = {},
 ) {
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
   const settings = JSON.parse(desk.settings.MEDIA_DESK);
-  const pack = await lighthouse(hum);
+  const pack = await lighthouse(hum, effects, hearing);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
@@ -120,9 +151,15 @@ export async function lighthouseWorld(
         database: { fixture, mode: "provision" },
         pack,
         port: 0,
+        seed: effects ? "portable-lamp" : undefined,
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
         onRuntimeLog: (line) => logged.push(line),
+        ...(effects && {
+          refereeScript: {
+            "Undo the latch.": { kind: "act" as const, act: { kind: "unfasten", target: "east" } },
+          },
+        }),
         mediaDesk: {
           desk: settings,
           signingKey: JSON.parse(desk.settings.MEDIA_DESK_SIGNING_JWK),

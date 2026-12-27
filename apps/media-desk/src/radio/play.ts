@@ -192,6 +192,7 @@ function standingOf(turn: HeardTurn, script: readonly ScriptLine[]) {
  * when the turn has them, footsteps on arriving, a door that opened or shut, and each thing dropped.
  */
 export function wantsOf(turn: HeardTurn, radio: LookRadio, script: readonly ScriptLine[]): Want[] {
+  if (turn.withoutHearing) return [];
   const place = turn.dark ? undefined : radio.places.get(turn.place);
   const wants: Want[] = [];
   if (place?.ambience !== undefined)

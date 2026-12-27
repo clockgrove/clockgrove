@@ -22,7 +22,7 @@ import {
 } from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
-import { committedOutcome, lookedAct, plain, waitingOutcome } from "./outcomes.js";
+import { committedOutcome, lookedAct, performedOf, plain, waitingOutcome } from "./outcomes.js";
 import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
@@ -549,6 +549,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   ) {
     const words = outcome.status === "committed" ? guestCommands.get(String(type)) : undefined;
     const sent = { payload, listener };
+    const committed = outcome;
     if (words?.told) outcome = { ...outcome, text: words.told(sent) };
     // Nor can it be looked at yet: a look would wait as long again.
     if (outcome.status === "pending" && outcome.code === "world_catching_up")
@@ -584,7 +585,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // A wait may already have read past this command, or another act may still be unread.
       // Render only the command the receipt confirms, from the server-built or MAC-verified payload.
       if (words?.seen) outcome = { ...outcome, text: words.seen(sent, outcome, look) };
-      const performed = outcome.placeId === look.place.id ? words?.performed?.(sent) : undefined;
+      const performed =
+        outcome.status === "committed" && outcome.placeId === look.place.id
+          ? performedOf(words, sent, committed)
+          : undefined;
       return { outcome: performed ? { ...outcome, performed } : outcome, look, ...unread };
     } catch (error) {
       return {

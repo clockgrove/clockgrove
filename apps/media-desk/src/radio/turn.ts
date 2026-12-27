@@ -31,7 +31,8 @@ export interface HeardTurn {
   /** The visitor came here from another place this turn. */
   readonly moved: boolean;
   readonly fromDark: boolean;
-  readonly performed: PrivateGameAnswer["performed"];
+  readonly performed: WorldTurnRecord["performed"];
+  readonly withoutHearing?: true;
   /** Something that fastens a way or a thing in view opened or shut this turn. */
   readonly door: boolean;
   /** Things put down this turn that lie on the floor in view now. */
@@ -206,10 +207,16 @@ function worldTurn(
     performed: turn.performed,
     fromDark:
       before?.place.name === DARK_PLACE.name && before.place.description === DARK_PLACE.description,
-    door: false,
+    ...(turn.withoutHearing && { withoutHearing: true }),
+    door:
+      turn.performed?.kind === "fasten" ||
+      turn.performed?.kind === "unfasten" ||
+      turn.performed?.kind === "force",
     dropped:
-      before === undefined || moved
-        ? []
-        : putDown(turn.things, before.things, turn.carried, before.carried),
+      turn.performed?.kind === "drop"
+        ? turn.things.filter(({ id }) => id === turn.performed?.target)
+        : before === undefined || moved
+          ? []
+          : putDown(turn.things, before.things, turn.carried, before.carried),
   };
 }
