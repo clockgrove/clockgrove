@@ -351,7 +351,10 @@ async function check(
             break search;
           }
           if (!next.position) {
-            refused = true;
+            // A missing piece settles this skill outcome without advancing the world.
+            // It cannot guarantee progress and contributes no walkthrough step.
+            if (group.length > 1 && next.refusal === "needs-piece") successors.push(from);
+            else refused = true;
             if (step.kind === "move" && !step.result)
               report.blocked.push({ from, step, reason: next.refusal });
             continue;

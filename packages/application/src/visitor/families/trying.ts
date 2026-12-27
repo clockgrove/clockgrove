@@ -1,15 +1,8 @@
-import type { TestedAct } from "@clockgrove/domain";
 import { decideTry, type VisitorClaim } from "@clockgrove/kernel";
 import { refused } from "../act.js";
-import {
-  VISITOR_COMMONS,
-  VISITOR_MOBILITY,
-  VISITOR_SENSE,
-  VISITOR_SPEECH,
-  VISITOR_TRANSITION,
-  VISITOR_USE,
-} from "../events.js";
-import type { JudgedAct, VisitorFamily } from "../family.js";
+import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE } from "../events.js";
+import type { VisitorFamily } from "../family.js";
+import { doneBy, missingPiece } from "../needs.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
 
 /** One ordinary act, sent with the client's claim of how its player's test of skill went. */
@@ -28,25 +21,6 @@ const TRIED: ReadonlySet<unknown> = new Set([
   VISITOR_SENSE,
   VISITOR_USE,
 ]);
-
-/** The act as a pack's tests name one, by the world's own ids. */
-function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefined {
-  const facts = payload as Readonly<Record<string, string>> | null;
-  const did = record.settlement?.action;
-  // Whoever goes with what they bear with others is recorded by that alone.
-  if (type === VISITOR_TRANSITION && did?.kind === "move")
-    return { kind: "moved", spaceId: did.transition.spaceId };
-  if (type === VISITOR_USE) return { kind: "use", use: facts!.use!, targetId: facts!.targetId! };
-  // To listen or touch is recorded as the gesture others see; no other act tried is speech.
-  if (type === VISITOR_SENSE || type === VISITOR_SPEECH)
-    return { kind: "sensed", sense: record.settlement!.action.kind };
-  const moved = record.movement?.payload.action;
-  if (moved?.kind === "pickup" || moved?.kind === "drop")
-    return { kind: moved.kind, objectId: moved.objectId };
-  if (moved?.kind === "placeInContainer")
-    return { kind: "put", objectId: moved.objectId, containerId: moved.containerId };
-  return undefined;
-}
 
 export const tryingFamily: VisitorFamily<"trying"> = {
   id: "trying",
@@ -90,6 +64,8 @@ export const tryingFamily: VisitorFamily<"trying"> = {
         ? decision.refused
         : { ...refused(decision), visitorDenial: "policy-denied" };
     const { fact, words } = decision;
+    const denial = missingPiece(act, { kind: "skill", ...fact });
+    if (denial) return denial;
     // A result that does not happen leaves the claim alone on the record.
     const append = fact.happens ? carried.run() : act.append(VISITOR_COMMONS, null);
     if (append.outcome !== "committed") return append;
