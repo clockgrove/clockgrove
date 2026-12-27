@@ -53,6 +53,8 @@ export type FasteningAct =
   | { kind: "brace"; objectId: string; exit: string };
 
 export interface FasteningChange {
+  readonly toolId?: string;
+  readonly exit?: string;
   readonly forceEvent?: string;
   readonly latch?: { readonly id: string; readonly condition: FasteningCondition };
   readonly bar?: Bar;
@@ -252,11 +254,13 @@ export function decideFastening(
   if (!hold) return no("not-fastened", "Nothing holds that shut.");
   if (action.kind === "force") {
     if (!holdsFast(hold)) return no("not-fastened", "Nothing holds that shut.");
+    let toolId: string | undefined;
     let pry = false;
     if (action.toolId !== undefined) {
       const tool = resolveVisitorTarget(policy, current, visitor, action.toolId);
       if (!tool.ok) return tool;
       if (!carries(tool.objectId)) return no("not-held", "You are not carrying that.");
+      toolId = tool.objectId;
       pry = visitorItemById(policy, tool.objectId)?.toolUses?.includes("pry") === true;
     }
     const denied = consentDenial(policy, state, visitor, [
@@ -292,7 +296,7 @@ export function decideFastening(
       : {};
     return {
       ok: true,
-      change,
+      change: { ...change, ...(door && {exit:target}), ...(toolId && {toolId}) },
       // Without a latch change the act would otherwise leave no record of which thing held.
       ...(id && !change.latch && { targetId: id }),
       outcome: result.ok ? "forced" : "held",
@@ -320,7 +324,7 @@ export function decideFastening(
   }
   return {
     ok: true,
-    change: { latch: { id: result.fasteningId, condition: result.condition } },
+    change: { latch: { id: result.fasteningId, condition: result.condition }, ...(result.by === "key" && hold.fastening?.keyId && {toolId:hold.fastening.keyId}) },
     outcome: result.condition,
   } as const;
 }

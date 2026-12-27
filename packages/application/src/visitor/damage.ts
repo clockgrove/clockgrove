@@ -1,12 +1,13 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
-import { findEntity, type WorldEntity, type WorldState, withEntities } from "@clockgrove/domain";
+import type {ObjectId} from "@clockgrove/contracts";
+import { type VisitorIdentity, findEntity, type WorldEntity, type WorldState, withEntities } from "@clockgrove/domain";
 import {
   bodyLimits,
   type DamageChange,
   type DamageEffects,
   type DamageLight,
   perceiveVisitorSpeech,
-  replayDamage,
+  replayDamage, resolveAnchoredPerception, visitorBodySenses, visitorItemById,
   type VisitorMap,
   type VisitorSenses,
   visitorAudience,
@@ -40,6 +41,8 @@ export function damageReceipt<
 
 export interface DamageNotice extends DamageLight {
   readonly change: DamageChange;
+  readonly spilled?: readonly ObjectId[];
+  readonly discoveries?: { readonly items: readonly ObjectId[]; readonly witnesses: readonly VisitorIdentity[] };
   readonly cascade?: readonly unknown[];
   readonly prior: readonly unknown[];
 }
@@ -51,6 +54,7 @@ export function damageNotices(
   after: WorldState,
   changes: readonly DamageChange[],
   senses: VisitorSenses,
+  act: VisitorAct,
 ): DamageNotice[] {
   return changes.flatMap((change) => {
     if (change.to !== "fallen" && change.to !== "broken") return [];
@@ -61,9 +65,29 @@ export function damageNotices(
       spaceId: origin,
       containment,
     } = findEntity(before.entities, change.objectId)!;
+    const originLit = !visitorDark(map, origin, before, senses);
+    // Only direct contents now lying loose came into view. A nested box keeps its secrets.
+    const spilled = change.to === "broken" && !findEntity(after.entities, objectId)
+      ? before.entities.filter(e=>e.containment?.containerId===objectId).flatMap(e=>{
+          const loose=findEntity(after.entities,e.objectId);
+          return loose && !loose.containment?.containerId && loose.spaceId===change.spaceId ? [e.objectId] : [];
+        }) : [];
+    const items = spilled.filter(id=>visitorItemById(map,id)?.discoverBy);
+    const witnesses: VisitorIdentity[] = [];
+    if(items.length && originLit && visitorBodySenses(map).includes("sight")){
+      for(const {principalId,worldMembershipId,personaId,spaceId} of before.visitors??[]){
+        if(spaceId!==origin) continue;
+        if(act.perception && resolveAnchoredPerception(before,{
+          eventId:act.eventId,commandId:act.commandId,targetId:objectId,spaceId,modality:"sight"
+        },act.perception.policy,{observerId:`scene:${personaId}`,spaceId,ceiling:"full"})?.detailLevel!=="full") continue;
+        witnesses.push({principalId,worldMembershipId,personaId});
+      }
+    }
     return [
       {
         change,
+        ...(spilled.length && {spilled}),
+        ...(witnesses.length && {discoveries:{items,witnesses}}),
         prior: encodeCanonicalNode({
           objectId,
           archetypeId,
@@ -73,7 +97,7 @@ export function damageNotices(
         }),
         origin,
         ...bodyLimits(map, before),
-        originLit: !visitorDark(map, origin, before, senses),
+        originLit,
         lit: !visitorDark(map, change.spaceId, after, senses),
       },
     ];
