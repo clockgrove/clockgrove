@@ -210,3 +210,54 @@ it("restores a burned vessel whole and dry without its liquid", async () => {
   expect(back.effect.thing.damage).toEqual({ step: "whole", cause: "return" });
   expect(back.state.elements?.spilled).toEqual(burned.elements?.spilled);
 });
+
+async function stockedChair(made: boolean) {
+  const before = await start();
+  const thing = findEntity(before.state.entities, chair)!;
+  const stocked = {
+    ...thing,
+    ...(made && { made }),
+    resource: { kind: made ? "seat" : "food", quantity: 3 },
+  };
+  return {
+    ...before,
+    state: createWorldState({
+      ...before.state,
+      entities: withEntities(before.state.entities, [[chair, stocked]]),
+    }),
+  };
+}
+
+function breakWood(before: MobilityState, target: ObjectId) {
+  return act(act(before, target, `crack-${target}`), target, `break-${target}`);
+}
+
+it("removes the third-generation heap of one broken unit without taking the group", async () => {
+  const apart = act(await stockedChair(true), chair, "split");
+  const unit = apart.changes[0]!.made!;
+  const broken = act(apart, unit, "break");
+  const first = breakWood(broken, id(`${unit}.piece-1`));
+  const last = breakWood(first, id(`${unit}.piece-1.piece-1`));
+  const heap = id(`${unit}.piece-1.piece-1.heap`);
+  expect(findEntity(last.state.entities, heap)?.damage?.piece?.heap).toBe(true);
+  const back = restore(last, unit, broken.effects.losses![0]!);
+  expect(back.effect.removed).toContain(heap);
+  expect(back.state.entities.filter((t) => t.damage?.piece)).toEqual([]);
+  expect(findEntity(back.state.entities, chair)?.resource?.quantity).toBe(2);
+  expect(back.effect.thing.resource).toEqual({ kind: "seat", quantity: 1 });
+});
+
+it("recovers only the stores left on a descendant of the first fragment", async () => {
+  const broken = breakWood(await stockedChair(false), chair);
+  const first = id("chair.piece-1");
+  const piece = findEntity(broken.state.entities, first)!;
+  const remaining = { ...piece, resource: { kind: "food", quantity: 2 } };
+  const state = createWorldState({
+    ...broken.state,
+    entities: withEntities(broken.state.entities, [[first, remaining]]),
+  });
+  const again = breakWood({ ...broken, state }, first);
+  const back = restore(again, chair, broken.effects.losses![0]!);
+  expect(back.effect.thing.resource).toEqual({ kind: "food", quantity: 2 });
+  expect(back.state.entities.filter((t) => t.damage?.piece)).toEqual([]);
+});
