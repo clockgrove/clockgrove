@@ -62,6 +62,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
         if (
           hot &&
           elements.things[target.objectId] &&
+          !elements.things[target.objectId]?.ash &&
           !act.policy.secretElements?.has(target.objectId)
         )
           add(

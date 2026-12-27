@@ -12,6 +12,7 @@ import { decideVisitorElement } from "../src/visitor/families/elements.js";
 import { examineThing } from "../src/visitor/families/examining.js";
 import { decideFastening } from "../src/visitor/families/fastening.js";
 import { decideVisitorSense } from "../src/visitor/families/sensing.js";
+import { decideReading } from "../src/visitor/know-how.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { visitorDark } from "../src/visitor/light.js";
 import { thingMass } from "../src/visitor/loads.js";
@@ -69,6 +70,8 @@ const policy: InstalledMap = {
     visitorUses: ["open"],
   })),
   facts,
+  consent: true,
+  knowHow: [{ id: "craft", name: "Craft", opens: [], readIn: [box] }],
   fastenings: [{ ...tie, on: { entityId: tie.objectId }, kind: "chain", withstands: 1 }],
   mobility: {
     acceptsGifts: [],
@@ -173,6 +176,8 @@ it("ash has its own weight and appearance and cannot serve its former purposes",
       facts: expect.not.arrayContaining([expect.objectContaining({ fact: "writing" })]),
     },
   });
+  expect(decideReading(policy, before, holder, box).ok).toBe(true);
+  expect(decideReading(policy, after, holder, box)).toMatchObject({ code: "nothing-to-learn" });
   const use = (state: WorldState) =>
     visitorUseLimit(policy, current(state, box), visitor, {
       toolId: box,
@@ -227,7 +232,7 @@ it("spills the player's coin loose for pickup where the box burned", async () =>
 it("releases the passage, barred thing and both ends of a lost tie", async () => {
   const { before, after } = await burn();
   expect(pick(before, "post")).toMatchObject({ code: "fastened" });
-  expect(after.fastenings).toMatchObject({ bars: [], braces: [] });
+  expect(after.fastenings).toMatchObject({ bars: [], braces: [], latches: { chain: "broken" } });
   expect(pick(after, "post").ok).toBe(true);
   for (const [gone, left] of [
     [box, "post"],

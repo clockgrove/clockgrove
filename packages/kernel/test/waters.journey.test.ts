@@ -235,7 +235,13 @@ it("opens the mill sluice and crosses three marks", async () => {
     flooded.events.flatMap((e) => (e.type === "elements.changed" ? e.payload.changes : [])),
   ).toContainEqual({ kind: "put-out", objectId: "sack", by: "water" });
   const tie = { id: "chain", objectId: "sack", to: "post", fastened: true };
-  const tied = createWorldState({ ...balanced, elements: { ...balanced.elements!, ties: [tie] } });
+  const post = { ...entities[0]!, objectId: decodeOpaqueId("post", "ObjectId") };
+  const tied = createWorldState({
+    ...balanced,
+    entities: [...balanced.entities, post],
+    elements: { ...balanced.elements!, ties: [tie] },
+  });
+  expect(height({ ...tied, entities: balanced.entities })).toBe(3);
   expect(height(tied)).toBeUndefined();
   expect(height({ ...tied, fastenings: { latches: { chain: "open" }, braces: [] } })).toBe(3);
   expect(

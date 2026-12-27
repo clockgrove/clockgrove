@@ -29,7 +29,7 @@ import {
 import { ceilingOf, type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
-import { visitorItem, visitorItemById } from "../things.js";
+import { ASH_DESCRIPTION, visitorItem, visitorItemById } from "../things.js";
 
 /** One fact a player learned by the senses that told it. */
 export interface ExaminedFact {
@@ -83,7 +83,7 @@ function factsOf(
         fact: "condition",
         by: ["sight", "touch", "smell"],
         value: "ash",
-        words: "It has burned to dry ash.",
+        words: ASH_DESCRIPTION,
       },
     ];
   // What was divided off an amount is made of what that is made of.

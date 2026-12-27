@@ -64,6 +64,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         { action: { kind, objectId: thing.id, containerId: container.id } },
       );
     return things.flatMap((container) =>
+      !act.state.elements?.things[container.objectId]?.ash &&
       mobility.archetypes.some(
         (kind) => kind.container && kind.id === container.entity.archetypeId.split("@")[0],
       )

@@ -345,9 +345,10 @@ export function fitDenial(
   container: ObjectId,
 ): string | undefined {
   const outer = sizeOf(policy, container);
-  const inner = sizeOf(policy, thing);
+  const ash = state.elements?.things[thing]?.ash;
+  const inner = ash ? undefined : sizeOf(policy, thing);
   const what = thingName(policy, thing);
-  if (visitorFact(policy, thing, "propulsion"))
+  if (!ash && visitorFact(policy, thing, "propulsion"))
     return `${what} travels under its own power or with its crew.`;
   if (inner === "fixed") return `${capital(what)} is fixed in place.`;
   if (outer !== undefined && SIZE_RANK.indexOf(inner ?? "hand") >= SIZE_RANK.indexOf(outer))

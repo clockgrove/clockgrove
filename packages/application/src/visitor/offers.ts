@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
+  ASH_DESCRIPTION,
   commonsVisitorMap,
   decideVisitorAction,
   identifiableItem,
@@ -111,7 +112,14 @@ export function namedApart(
   lit: boolean,
   held = false,
 ): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
-  return identifiableItem(policy, visitor, objectId, lit, held);
+  const found = identifiableItem(policy, visitor, objectId, lit, held);
+  if (!found || !visitor.state.elements?.things[objectId]?.ash) return found;
+  const { id, name } = found.item;
+  return {
+    ...found,
+    description: ASH_DESCRIPTION,
+    item: { id, name, description: ASH_DESCRIPTION },
+  };
 }
 
 /** The kinds of thing the world lets anyone move. */

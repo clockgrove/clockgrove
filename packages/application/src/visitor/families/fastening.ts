@@ -106,6 +106,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       const { kind, ...payload } = act;
       offers.push(offer(act, says, "visitor." + kind, payload));
     };
+    things = things.filter((thing) => !state.elements?.things[thing.objectId]?.ash);
     const held = things.filter((thing) => thing.held);
     const map = handsMap(act.installed);
     const carriers = policy.carrying

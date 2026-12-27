@@ -176,12 +176,13 @@ export function decideTeaching(
 /** Reading a thing at hand for what it teaches. Nothing in it that is new is an answer, not an act. */
 export function decideReading(
   policy: PeopleMap,
-  state: People,
+  state: People & Pick<WorldState, "elements">,
   person: Holder,
   objectId: ObjectId,
 ) {
   const kinds = (policy.knowHow ?? []).filter(({ readIn }) => readIn?.includes(objectId));
-  if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
+  if (state.elements?.things[objectId]?.ash || kinds.length === 0)
+    return refuse("nothing-to-learn", "There is nothing to learn from that.");
   const known = knowledge(policy, state, person);
   const learned = kinds.filter(({ id }) => !known.includes(id));
   if (learned.length === 0) return refuse("already-known", "You already know what it says.");

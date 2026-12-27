@@ -95,6 +95,7 @@ function waterRefusal(
   const source = state.entities.find((entry) => entry.objectId === p.sourceObjectId);
   if (
     water === undefined ||
+    state.elements?.things[p.sourceObjectId]?.ash ||
     !water.sources.includes(p.sourceObjectId) ||
     source === undefined ||
     !stillThere(source) ||
@@ -710,6 +711,7 @@ function fill(
   if (
     declared === undefined ||
     sourceObjectId === undefined ||
+    state.elements?.things[sourceObjectId]?.ash ||
     !declared.sources.includes(sourceObjectId) ||
     !active(source) ||
     source.resource?.kind !== "water"
@@ -757,7 +759,12 @@ function water(
   const can = entityOf(state, plot.waterObjectId!);
   const away = misplaced(state, plot, "waterObjectId");
   if (away !== undefined) return away;
-  if (!active(can) || can.resource?.kind !== "water" || can.resource.quantity < quantity)
+  if (
+    !active(can) ||
+    state.elements?.things[can.objectId]?.ash ||
+    can.resource?.kind !== "water" ||
+    can.resource.quantity < quantity
+  )
     return refuse("short", `The watering can at ${plot.name} holds less than that.`);
   const growth = settledGrowth(policy, state, plot.plantId);
   const before = state.ecology!.plants.find((entry) => entry.objectId === plot.plantId)!;

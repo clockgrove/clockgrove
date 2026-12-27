@@ -8,6 +8,7 @@ import {
   type WorldState,
   withWaterBodies,
 } from "@clockgrove/domain";
+import { ashMass } from "../elements.js";
 import { active, containmentPath, entitiesById } from "./things.js";
 
 function fastened(state: WorldState, id: string, initial: boolean) {
@@ -68,6 +69,10 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
     let load = 0;
     if (root !== id && !units)
       load = entity.damage?.mass ?? masses.get(id) ?? entity.physics?.mass ?? Infinity;
+    if (elements.things[id]?.ash) {
+      if (root !== id) loads.set(root, (loads.get(root) ?? 0) + ashMass(load));
+      continue;
+    }
     if (resource && resource.quantity > 0)
       load += (units && entity.damage?.mass) || resource.quantity * (kind?.mass ?? Infinity);
     if (elements.things[id]?.amount) load = Infinity;

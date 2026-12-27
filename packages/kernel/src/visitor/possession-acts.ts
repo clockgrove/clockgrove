@@ -265,7 +265,13 @@ function begin(
       !entities.get(id)?.containment?.containerId &&
       state.entities.find((entity) => {
         const at = entity.objectId;
-        if (at === id || !local(entity) || !containerOpen(mobility, entity)) return false;
+        if (
+          at === id ||
+          state.elements?.things[at]?.ash ||
+          !local(entity) ||
+          !containerOpen(mobility, entity)
+        )
+          return false;
         // A bag the visitor holds, or one lying loose: never one inside another or another's.
         if (!entity.containment || entity.containment.containerId) return false;
         const holder = held.get(at);
@@ -344,7 +350,11 @@ function begin(
     const what = capital(thingName(policy, id));
     // One that says how many it takes is lifted by no fewer, however strong they are, and whether or
     // not this world weighs what is carried.
-    if (!shared.includes(id) && (visitorFact(policy, id, "people") ?? 1) !== 1)
+    if (
+      !state.elements?.things[id]?.ash &&
+      !shared.includes(id) &&
+      (visitorFact(policy, id, "people") ?? 1) !== 1
+    )
       return refuse(
         "too-much",
         `${what} is too much for you to carry: it takes ${peopleToLift(policy, id)} to lift. You could ask someone here to lift it with you.`,

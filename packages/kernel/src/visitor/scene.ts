@@ -19,7 +19,7 @@ import {
   type VisitorRefusal,
   visitorSpace,
 } from "./rooms.js";
-import { nameReading, visitorItem, visitorItemsOf } from "./things.js";
+import { ASH_DESCRIPTION, nameReading, visitorItem, visitorItemsOf } from "./things.js";
 
 type Look =
   | VisitorRefusal
@@ -126,13 +126,13 @@ function look(
       const entity = local.get(item.id)!;
       const view = visitorItem(policy, visitor, item, !sightless);
       if (!view) return [];
-      if (!sightless && state.elements?.things[item.id]?.ash)
-        return [{ ...view, description: "It has burned to dry ash." }];
       if (item.group && !sightless) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
         return [view];
       }
+      if (!sightless && state.elements?.things[item.id]?.ash)
+        return [{ ...view, description: ASH_DESCRIPTION }];
       // Its article may count an amount, and its condition is told by sight.
       if (sightless)
         return [
