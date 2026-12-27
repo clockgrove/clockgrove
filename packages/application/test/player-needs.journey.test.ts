@@ -235,6 +235,7 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
           executeWorldCommand: async (_: unknown, step: WorldCommandStep) => {
             append = step({
               document,
+              clockPolicy,
               revision,
               schedules: document.schedules,
               coveredHeadSequence: BigInt(journal.length),
@@ -497,4 +498,5 @@ it("journals only the caller's current harm choice and replays repeated withdraw
     });
     expect(!!body().harmAgreement).toBe(name === "sam");
   }
+  await expect(run("pat", { kind: "condition" })).rejects.toThrow("visitor is still busy");
 });
