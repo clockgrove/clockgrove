@@ -3,7 +3,8 @@
 Supply the persona and its timeline's `VisitorSenses` to `lookAsVisitor`, and include the
 visitor map in the final argument to `resolveAnchoredPerception`. A `dark` room blocks
 sight unless an exposed burning source is there or its room lists this neighbour in
-`lights`. Light does not propagate again. Pass the current world state with the observer
+`lights`. Opening a declared lid exposes the light directly inside its box.
+A floor cover blocks light through that passage. Light does not propagate again. Pass the current world state with the observer
 to `decideVisitorAction`. In darkness it allows a `lit` exit or a previously crossed
 passage in either direction, subject to ordinary entry checks. When there is just
 one exit each way between two rooms, those exits form a passage. For parallel routes,

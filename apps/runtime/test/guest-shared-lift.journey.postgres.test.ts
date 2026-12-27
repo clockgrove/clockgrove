@@ -68,8 +68,14 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
     status: "committed",
     placeId: "beacon.gallery",
   });
-  expect(await perceived(cy)).toEqual(["You hear heavy footsteps.",`${both} carry Chest out together, by the way north.`]);
-  expect(await perceived(di)).toEqual(["You hear heavy footsteps.",`${both} carry Chest in together.`]);
+  expect(await perceived(cy)).toEqual([
+    "You hear heavy footsteps.",
+    `${both} carry Chest out together, by the way north.`,
+  ]);
+  expect(await perceived(di)).toEqual([
+    "You hear heavy footsteps.",
+    `${both} carry Chest in together.`,
+  ]);
   expect(await perceived(bo)).toContain(`You and ${name(ada)} carry Chest through the way north.`);
 
   // Whoever was led in is in that room for all else: Bo reads there what a photo shows.

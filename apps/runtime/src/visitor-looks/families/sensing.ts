@@ -9,8 +9,8 @@ import {
   hidesVisitorItems,
   standingSoundHeard,
   usesVisitorSenses,
-  type VisitorSenses,
   type VisitorMap,
+  type VisitorSenses,
   visitorBodySenses,
 } from "@clockgrove/kernel";
 import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
@@ -61,7 +61,12 @@ function heardIn(
   senses: VisitorSenses,
   changes: readonly VisitorHeard[],
 ) {
-  const heard = heardStandingSounds(policy, spaceId, new Set(burningSpaces(state, senses,policy)), state);
+  const heard = heardStandingSounds(
+    policy,
+    spaceId,
+    new Set(burningSpaces(state, senses, policy)),
+    state,
+  );
   const declared = new Map(policy.standingSounds?.map((sound) => [sound.id, sound]));
   return {
     sounds: heard.map(({ text }) => text),

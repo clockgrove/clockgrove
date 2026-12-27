@@ -198,7 +198,10 @@ function settle(input: Settlement | PhysicalSettlement) {
         return { ok: false, code: "state-condition", reason: "There is no fuel left." } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");
       senses = replayVisitorSense(senses, fact);
-      append(VISITOR_SENSE, fact.kind === "light-changed" && input.asked ? {...fact, asked:input.asked} : fact);
+      append(
+        VISITOR_SENSE,
+        fact.kind === "light-changed" && input.asked ? { ...fact, asked: input.asked } : fact,
+      );
     }
   }
   if (policy.standingSounds?.length) {
@@ -220,8 +223,8 @@ function settle(input: Settlement | PhysicalSettlement) {
       policy,
       commandId,
       rooms,
-      new Set(burningSpaces(before, input.senses,policy)),
-      new Set(burningSpaces(after, senses,policy)),
+      new Set(burningSpaces(before, input.senses, policy)),
+      new Set(burningSpaces(after, senses, policy)),
       { before, after, ...residentListeners(input, after, resident) },
     )) {
       const { exit, distanceM } =
@@ -339,7 +342,13 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense {
   if (kind === "light-changed" && typeof burning === "boolean") {
     if (count === 4) return { kind, personaId, objectId, burning };
     if (count === 5 && payload.asked !== undefined)
-      return {kind,personaId,objectId,burning,asked:decodeOpaqueId(payload.asked,"ObjectId")};
+      return {
+        kind,
+        personaId,
+        objectId,
+        burning,
+        asked: decodeOpaqueId(payload.asked, "ObjectId"),
+      };
   }
   return malformed();
 }

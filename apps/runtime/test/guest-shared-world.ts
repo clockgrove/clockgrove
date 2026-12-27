@@ -137,7 +137,7 @@ export async function startWorld(
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;
-    if(extra.elementClasses)manifest.elementClasses=extra.elementClasses;
+    if (extra.elementClasses) manifest.elementClasses = extra.elementClasses;
     if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes);
     const rewrite = async (path: string, resource: unknown, entries = manifest.policies) => {

@@ -20,7 +20,7 @@ import {
 import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
-import { VISITOR_SENSE, VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
+import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -175,7 +175,7 @@ function judge(
 export const askingFamily: VisitorFamily<"asking"> = {
   id: "asking",
   commands: [VISITOR_ASK],
-  events: [VISITOR_MOBILITY, VISITOR_USE],
+  events: [VISITOR_MOBILITY, VISITOR_USE, VISITOR_SENSE],
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
@@ -241,10 +241,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
           }),
       ];
       return [
-        ...loose.flatMap(({id,objectId,item,name})=>{
-          if(!item.light) return [];
-          const kind=act.senses.burning.includes(objectId)?"extinguish":"light";
-          return ask({kind,objectId},{thingId:id},{objectId:id},`${kind} ${name}`);
+        ...loose.flatMap(({ id, objectId, item, name }) => {
+          if (!item.light) return [];
+          const kind = act.senses.burning.includes(objectId) ? "extinguish" : "light";
+          return ask({ kind, objectId }, { thingId: id }, { objectId: id }, `${kind} ${name}`);
         }),
         ...exits.flatMap(({ name: exit }) =>
           ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
@@ -328,8 +328,13 @@ export const askingFamily: VisitorFamily<"asking"> = {
     }
     if (decided.outcome === "switch") {
       return act.append(VISITOR_SENSE, null, {
-        settlement:{ ...settling(act), action:decided.action, asked:characterId, processes:act.behavior.policy.processes },
-        receipt:{answer:{characterId:asked.characterId,outcome:"done"}},
+        settlement: {
+          ...settling(act),
+          action: decided.action,
+          asked: characterId,
+          processes: act.behavior.policy.processes,
+        },
+        receipt: { answer: { characterId: asked.characterId, outcome: "done" } },
       });
     }
     if (decided.outcome === "later") {

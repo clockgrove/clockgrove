@@ -160,9 +160,19 @@ export function decideAskedAct(
 
   if (asked.kind === "light" || asked.kind === "extinguish") {
     const lamp = state.entities.find((thing) => thing.objectId === asked.objectId);
-    if (!lamp || lamp.spaceId !== spaceId || lamp.heldBy || lamp.containment?.containerId ||
-      !visitorItemById(policy, asked.objectId)?.light) return unable(`${who} cannot reach that light.`);
-    return {ok:true, outcome:"switch", action:{kind:asked.kind,target:asked.objectId}} as const;
+    if (
+      !lamp ||
+      lamp.spaceId !== spaceId ||
+      lamp.heldBy ||
+      lamp.containment?.containerId ||
+      !visitorItemById(policy, asked.objectId)?.light
+    )
+      return unable(`${who} cannot reach that light.`);
+    return {
+      ok: true,
+      outcome: "switch",
+      action: { kind: asked.kind, target: asked.objectId },
+    } as const;
   }
   if (asked.kind === "go") {
     const exit = policy.spaces

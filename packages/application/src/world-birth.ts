@@ -319,7 +319,7 @@ export function splitBirthState(input: SplitBirthStateInput): BirthState {
       revision: state.revision,
       simulationTime: state.simulationTime,
       weather: state.weather,
-      ...(state.fastenings && {fastenings: state.fastenings}),
+      ...(state.fastenings && { fastenings: state.fastenings }),
     }),
     clockPolicy: encodeCanonicalNode(input.clock),
     simulationEpoch: input.clock.epoch.toString(),
