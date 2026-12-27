@@ -82,6 +82,7 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
       ];
       await submit("join", "visitor.join");
       await change("light");
+      expect(await owner.sql(`SELECT string_agg(event_type || payload::text,',') FROM clockgrove.events WHERE command_id='light'`)).toContain("beacon.pilot");
       expect(await heard()).toEqual(pair(stop));
       await submit("between", "visitor.sound", { action: { kind: "sing" } });
       await scene("perception-fault", { on: "true" });
