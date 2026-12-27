@@ -666,7 +666,8 @@ function deliveryState(
     }
   }
   if (policy.weatherRanges.length) {
-    if (anchor || listener) addAll(observerCandidates(entities, { shelters: true }));
+    for (const placed of [anchor, listener])
+      if (placed) addAll(observerCandidates(entities, { shelters: placed.spaceId }));
     for (const entity of [...selected.values()]) add(entity.locationId);
   }
   return perceptionStateAtEvent({
@@ -695,13 +696,16 @@ function carriesSound(event: EventInput) {
   );
 }
 
+type Source = { world: WorldState } | { input: unknown };
+
 function resolve(
   event: EventInput,
-  stateValue: unknown,
+  source: Source,
   policyValue: unknown,
   options: ResolveAudienceOptions,
-  delivery?: WorldState,
 ): AudienceResolution {
+  const delivery = "world" in source ? source.world : undefined;
+  let stateValue = "input" in source ? source.input : undefined;
   const complete = delivery ? undefined : parseState(stateValue);
   const policy = parsePolicy(policyValue);
   if (delivery) stateValue = deliveryState(delivery, event, policy, options);
@@ -1076,13 +1080,12 @@ export function resolveElementAudience(
         modality,
         regionIds: [],
       },
-      state,
+      { world: state },
       policy,
       {
         ...options,
         ...(subjectId === undefined && { anchor: { observerId: origin, spaceId } }),
       },
-      state,
     ).reasons.filter(
       (reason) =>
         reason.observerKind === "actor" &&
@@ -1170,7 +1173,7 @@ function visitorAudience(
     regionIds: [],
   };
   try {
-    return resolve(event, state, policy, options, state).perceptions.filter(
+    return resolve(event, { world: state }, policy, options).perceptions.filter(
       ({ observerId }) => observerId !== actorId,
     );
   } catch (error) {
@@ -1190,7 +1193,7 @@ export function resolveAudience(
   policy: unknown,
   options: ResolveAudienceOptions = {},
 ): AudienceOutcome {
-  return outcome(event, sourceState, policy, options);
+  return outcome(event, { input: sourceState }, policy, options);
 }
 
 /** Included and inattentive observers for delivery in a canonical world. */
@@ -1200,20 +1203,19 @@ export function resolveDelivery(
   policy: unknown,
   options: ResolveAudienceOptions = {},
 ): AudienceOutcome {
-  return outcome(event, world, policy, options, world);
+  return outcome(event, { world }, policy, options);
 }
 
 function outcome(
   event: unknown,
-  sourceState: unknown,
+  source: Source,
   policy: unknown,
   options: ResolveAudienceOptions,
-  delivery?: WorldState,
 ): AudienceOutcome {
   try {
     return Object.freeze({
       ok: true,
-      value: deepFreeze(resolve(parseEvent(event), sourceState, policy, options, delivery)),
+      value: deepFreeze(resolve(parseEvent(event), source, policy, options)),
     });
   } catch (error) {
     try {

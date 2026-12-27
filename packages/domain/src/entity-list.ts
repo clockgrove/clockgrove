@@ -295,13 +295,13 @@ export function observerCandidates(
         readonly spaceId?: string;
       }
     | { readonly room: string; readonly first?: boolean }
-    | { readonly shelters: true }
+    | { readonly shelters: string }
     | { readonly burning: true },
 ): readonly string[] {
   const index = referencesOf(entities).observers;
   if ("pose" in request) return index.near(request.pose, request.radius, request.spaceId);
   if ("burning" in request) return [...index.burning];
-  if ("shelters" in request) return [...index.shelters];
+  if ("shelters" in request) return [...(index.shelters.get(request.shelters) ?? [])];
   const ids = index.rooms.get(request.room);
   if (!ids) return [];
   return request.first ? ids.slice(0, 1) : ids.slice();

@@ -96,15 +96,23 @@ function frame(pose: Pose, space?: string) {
 export class ObserverIndex {
   readonly #roots = new Map<string, Node>();
   readonly rooms = new Map<string, string[]>();
-  readonly shelters = new Set<string>();
+  readonly shelters = new Map<string, Set<string>>();
 
   readonly burning = new Set<string>();
 
   update(before: WorldEntity | undefined, after: WorldEntity | undefined) {
     if (before?.burning) this.burning.delete(before.objectId);
     if (after?.burning) this.burning.add(after.objectId);
-    if (before?.shelter) this.shelters.delete(before.objectId);
-    if (after?.shelter) this.shelters.add(after.objectId);
+    if (before?.shelter) {
+      const room = this.shelters.get(before.spaceId);
+      room?.delete(before.objectId);
+      if (!room?.size) this.shelters.delete(before.spaceId);
+    }
+    if (after?.shelter) {
+      const room = this.shelters.get(after.spaceId) ?? new Set<string>();
+      room.add(after.objectId);
+      this.shelters.set(after.spaceId, room);
+    }
     if (before?.spaceId !== after?.spaceId) {
       if (before) this.#room(before, false);
       if (after) this.#room(after, true);
