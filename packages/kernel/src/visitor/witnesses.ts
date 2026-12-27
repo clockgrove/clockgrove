@@ -100,7 +100,11 @@ export function visitorAudience(
     const id = actor.objectId;
     if (
       actor.spaceId !== spaceId ||
-      (!actor.conversationMode && !(targetId && actor.needs)) ||
+      (!actor.conversationMode &&
+        !(
+          actor.needs &&
+          (targetId || map.residentDecisions?.some((point) => point.actorId === id))
+        )) ||
       (actor.lifecycle && actor.lifecycle.status !== "active") ||
       (declared && !declared.has(id))
     )

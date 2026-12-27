@@ -20,7 +20,7 @@ export function meetResidents(
   step: WorldCommandAppend,
   learners: readonly string[],
 ) {
-  const { locked, request, behavior, installed, perception } = acting;
+  const { locked, installed, perception } = acting;
   const evidence = locked.encounters;
   const deeds = perception?.policy.deeds;
   if (
@@ -60,39 +60,7 @@ export function meetResidents(
     payload: object,
     cause = step.events[0]!.eventId,
   ) => {
-    const { command } = request;
-    const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
-    const act = runKernel(
-      {
-        ...request,
-        byActor: true,
-        command: {
-          ...command,
-          schemaVersion: 1,
-          simulationTime: after.state.simulationTime,
-          type,
-          payload,
-          expected: { partitionRevision: state.revision },
-          attribution: {
-            effectiveActorId: id,
-            immediateCauseId: cause,
-            causalRootActionId: command.attribution.causalRootActionId,
-          },
-        },
-      },
-      behavior,
-      executeWorldKernel,
-      {
-        ...snapshot,
-        document: after,
-        revision: state.revision,
-        schedules: state.schedules,
-        holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
-      },
-      { offset: events.length, map: installed },
-      undefined,
-      perception,
-    );
+    const act = residentResponse(acting, after, state, events.length, id, type, payload, cause);
     if (!act.after || !act.state || act.continuation || !act.events.length) return;
     after = act.after;
     state = act.state;
@@ -189,4 +157,50 @@ export function meetResidents(
       graph: { nodes: graphs.flatMap((g) => g.nodes), ops: graphs.flatMap((g) => g.ops) },
     }),
   };
+}
+
+/** A local response has the resident's authority and the visitor event as its immediate cause. */
+export function residentResponse(
+  { request, locked, behavior, installed, perception }: Parameters<typeof meetResidents>[0],
+  after: NonNullable<WorldCommandAppend["after"]>,
+  state: NonNullable<WorldCommandAppend["state"]>,
+  offset: number,
+  id: string,
+  type: "character.call" | "character.go" | "social.tell",
+  payload: object,
+  cause: string,
+) {
+  const { command } = request;
+  const { continuation: _, utilityAnswer: _answer, ...snapshot } = locked;
+  return runKernel(
+    {
+      ...request,
+      byActor: true,
+      command: {
+        ...command,
+        schemaVersion: 1,
+        simulationTime: after.state.simulationTime,
+        type,
+        payload,
+        expected: { partitionRevision: state.revision },
+        attribution: {
+          effectiveActorId: id,
+          immediateCauseId: cause,
+          causalRootActionId: command.attribution.causalRootActionId,
+        },
+      },
+    },
+    behavior,
+    executeWorldKernel,
+    {
+      ...snapshot,
+      document: after,
+      revision: state.revision,
+      schedules: state.schedules,
+      holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
+    },
+    { offset, map: installed },
+    undefined,
+    perception,
+  );
 }

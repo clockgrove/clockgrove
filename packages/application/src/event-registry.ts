@@ -7,7 +7,12 @@ import {
 import { compareUtf16 } from "@clockgrove/domain";
 import { worldRegistryIdentity } from "@clockgrove/kernel";
 import { CLOCK_POLICY_CHANGED } from "./timeline-clock.js";
-import { VISITOR_HEARING, VISITOR_HOLDING, VISITOR_SENSE } from "./visitor/events.js";
+import {
+  VISITOR_DECISION,
+  VISITOR_HEARING,
+  VISITOR_HOLDING,
+  VISITOR_SENSE,
+} from "./visitor/events.js";
 import { VISITOR_EVENT_TYPES } from "./visitor/registered.js";
 
 export const WORLD_GENESIS_CREATED = "WorldGenesisCreated";
@@ -71,6 +76,7 @@ export const JOURNAL_EVENT_TYPES: readonly string[] = Object.freeze(
           (type) =>
             !isCognitiveEventType(type) &&
             type !== VISITOR_SENSE &&
+            type !== VISITOR_DECISION &&
             type !== VISITOR_HEARING &&
             type !== VISITOR_HOLDING,
         ),
