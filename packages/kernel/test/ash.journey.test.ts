@@ -246,15 +246,27 @@ it("releases the passage, barred thing and both ends of a lost tie", async () =>
   expect(pick(after, hammer).ok).toBe(true);
   const { elements, fastenings, ...plain } = before;
   const hit = (state: WorldState, cause: string) => {
-    const blow = decideDamage(policy, current(state, hammer), visitor,
-      { kind: "hit", toolId: hammer, targetId: box }, cause as EventId);
+    const blow = decideDamage(
+      policy,
+      current(state, hammer),
+      visitor,
+      { kind: "hit", toolId: hammer, targetId: box },
+      cause as EventId,
+    );
     if (!blow.ok) throw new Error(blow.reason);
     return blow;
   };
   const cracked = hit(plain, "first");
   const smashed = hit(cracked.state, "second");
   expect(pick(smashed.state, "post").ok).toBe(true);
-  const back = decideRestore(policy, smashed, personaId, box, "return" as EventId, smashed.effects.losses![0]);
+  const back = decideRestore(
+    policy,
+    smashed,
+    personaId,
+    box,
+    "return" as EventId,
+    smashed.effects.losses![0],
+  );
   if (!back.ok) throw new Error(back.reason);
   expect(pick(replayRestore(smashed.state, back.effect), "post").ok).toBe(true);
   for (const [gone, left] of [

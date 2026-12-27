@@ -325,8 +325,12 @@ export function decideRestore(
   // Worlds without material integration have no compiled ties at the time of removal.
   if (effect.from !== "fallen") {
     const severedTies = policy.fastenings?.flatMap(({ id, on, to }) =>
-      to && "entityId" in on && (on.entityId === objectId || to === objectId) &&
-      state.fastenings?.latches[id] !== "broken" ? [id] : [],
+      to &&
+      "entityId" in on &&
+      (on.entityId === objectId || to === objectId) &&
+      state.fastenings?.latches[id] !== "broken"
+        ? [id]
+        : [],
     );
     if (severedTies?.length) effect = { ...effect, severedTies };
   }

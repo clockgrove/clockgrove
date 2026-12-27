@@ -442,7 +442,9 @@ export function stepElements(
   }
   if (act?.kind === "hold") {
     if (act.objectId === act.targetId) return { ok: false, code: "invalid-action" };
-    const hot = (exposure === "turn" || !draft[act.objectId]?.ash) && (act.lit || burning(draft[act.objectId]));
+    const hot =
+      (exposure === "turn" || !draft[act.objectId]?.ash) &&
+      (act.lit || burning(draft[act.objectId]));
     if (!hot || !rules.materials.has(act.targetId) || draft[act.targetId]?.ash)
       return { ok: false, code: "no-effect" };
     const lit = burning(draft[act.targetId]);

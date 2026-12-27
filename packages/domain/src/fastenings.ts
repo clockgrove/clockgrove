@@ -127,7 +127,11 @@ export function bracesAfter(before: WorldState, next: WorldState): WorldState {
   const severed = next.elements?.ties?.filter(
     (tie) => (lost(tie.objectId) || lost(tie.to)) && next.fastenings?.latches[tie.id] !== "broken",
   );
-  if (severed?.length) next = severTies(next, severed.map((tie) => tie.id));
+  if (severed?.length)
+    next = severTies(
+      next,
+      severed.map((tie) => tie.id),
+    );
   const facts = next.fastenings;
   if (!facts || (!facts.braces.length && !facts.bars?.length)) return next;
   // Place reductions see all holds but only the entities loaded for this event.
