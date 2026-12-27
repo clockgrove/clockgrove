@@ -46,6 +46,7 @@ const facts = names.flatMap((subject) =>
           material: "wood",
           size: "armful",
           heat: "burning",
+          wetness: "damp",
           capacity: 3,
           writing: "Lost words",
         }
@@ -163,6 +164,7 @@ async function burn() {
 
 it("ash has its own weight and appearance and cannot serve its former purposes", async () => {
   const { before, after, behavior } = await burn();
+  expect(before.elements?.things[box]?.wetness).toBe("damp");
   expect(thingMass(policy, after, box)).toBe(50);
   expect(after.elements?.things[box]).toEqual({ ash: true, heat: "charred", wetness: "dry" });
   expect(lookAsVisitor(policy, spaceId, after)).toMatchObject({
@@ -234,6 +236,7 @@ it("releases the passage, barred thing and both ends of a lost tie", async () =>
   expect(pick(before, "post")).toMatchObject({ code: "fastened" });
   expect(after.fastenings).toMatchObject({ bars: [], braces: [], latches: { chain: "broken" } });
   expect(pick(after, "post").ok).toBe(true);
+  expect(pick(after, hammer).ok).toBe(true);
   for (const [gone, left] of [
     [box, "post"],
     ["post", box],

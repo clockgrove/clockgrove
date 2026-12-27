@@ -1625,6 +1625,11 @@ export class LiveWorld implements LiveRows<WorldState> {
       if (elements)
         for (const part of (header.state as Partial<WorldState>).structure ?? [])
           want(part.id, true);
+      if (elements?.waters)
+        for (const tie of elements.ties ?? []) {
+          want(tie.objectId);
+          want(tie.to);
+        }
       // A lamp can reveal floodwater even when no actor is due to decide there.
       if (seeds.flames || elements?.waters || elements?.water.length)
         for (const id of this.#indexes.keys("burning", "burning")) want(id);

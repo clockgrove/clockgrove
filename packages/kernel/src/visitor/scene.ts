@@ -19,7 +19,13 @@ import {
   type VisitorRefusal,
   visitorSpace,
 } from "./rooms.js";
-import { ASH_DESCRIPTION, nameReading, visitorItem, visitorItemsOf } from "./things.js";
+import {
+  ASH_DESCRIPTION,
+  nameReading,
+  visitorHandle,
+  visitorItem,
+  visitorItemsOf,
+} from "./things.js";
 
 type Look =
   | VisitorRefusal
@@ -129,7 +135,7 @@ function look(
       if (item.group && !sightless) {
         if (groups.has(item.group)) return [];
         groups.add(item.group);
-        return [view];
+        if (view.id !== visitorHandle(policy, item)) return [view];
       }
       if (!sightless && state.elements?.things[item.id]?.ash)
         return [{ ...view, description: ASH_DESCRIPTION }];

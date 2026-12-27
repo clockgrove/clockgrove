@@ -81,7 +81,12 @@ export const containerActs: WorldActs = {
               const parent = state.entities.find(
                 (entity) => entity.objectId === value.containment!.containerId,
               );
-              if (parent === undefined || !active(parent) || parent.containment === undefined)
+              if (
+                parent === undefined ||
+                state.elements?.things[parent.objectId]?.ash ||
+                !active(parent) ||
+                parent.containment === undefined
+              )
                 return "payload.object.containment.containerId";
               if (parent.spaceId !== value.spatial.spaceId) return "payload.object.spatial.spaceId";
               if (children(state, parent.objectId).length >= parent.containment.capacity)
