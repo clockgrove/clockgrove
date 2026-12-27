@@ -72,14 +72,14 @@ const policy: InstalledMap = {
   fastenings: [{ ...tie, on: { entityId: tie.objectId }, kind: "chain", withstands: 1 }],
   mobility: {
     acceptsGifts: [],
-    archetypes: [{ id: "fixture.object", mobility: "world", container: { open: true } }],
+    archetypes: [{ id: "reference.weather", mobility: "world", container: { open: true } }],
     bindings: [
       {
         scopeType: "world",
         scopeId: "world",
         policyId: "carry",
         policyVersion: "1",
-        rules: { pickup: "allow", placeInContainer: "allow" },
+        rules: { pickup: "allow", moveWithinSpace: "allow", placeInContainer: "allow" },
       },
     ],
   },
@@ -114,8 +114,13 @@ async function burn() {
   )!;
   const entities = base.state.entities.map(({ needs, ...thing }) => ({
     ...thing,
-    archetypeId: "fixture.object@1",
-    physics: { movable: true, mass: 5000, material: "wood", shape: "box", breakable: true },
+    physics: {
+      movable: true,
+      mass: 5000,
+      material: "wood",
+      shape: "box" as const,
+      breakable: true,
+    },
     containment: {
       kind: "object" as const,
       capacity: 2,
