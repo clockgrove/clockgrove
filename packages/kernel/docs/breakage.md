@@ -77,3 +77,19 @@ All planned parts for an interior must stand before anyone can enter by a
 passage. Losing a part closes entry again. People inside can still leave.
 
 [word-budget]: # (121)
+
+## Returning one loss
+
+Keep `DamageEffects.losses` private in the initiating event. It captures each unit at impact,
+including its former container, ownership and claim deadline. Never take this data from a player.
+For `decideRestore`, supply the latest outstanding loss for an absent thing, or the live id of ash
+or a fallen part. The caller checks authority and confirmation against the locked world and
+supplies all affected places and possessions. A preview commits nothing.
+
+A break returns the unit where it broke. Surviving fragments go, even in other hands. Material
+already spent stays spent. Use the original container only if still there, loose and able to
+take it. Ash returns whole, cold, dry and empty. A fallen part returns to its standing site only
+if the resulting structure settles without a fall. Journal the accepted effect and apply
+`replayRestore` without another decision. No clock or exposure step runs during replay.
+
+[word-budget]: # (159)
