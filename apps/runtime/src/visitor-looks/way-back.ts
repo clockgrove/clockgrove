@@ -1,8 +1,7 @@
 import { previewVisitorMove } from "@clockgrove/application";
 import type { SpaceId } from "@clockgrove/contracts";
-import { borneBy, personaHolder, type WorldState } from "@clockgrove/domain";
+import type { WorldState } from "@clockgrove/domain";
 import { decideVisitorAction, visitorRoute, visitorSpace, visitorsOf } from "@clockgrove/kernel";
-import { visitorRoles, withClientTransaction } from "@clockgrove/persistence";
 import type { SightedRead } from "./family.js";
 
 interface Step {
@@ -12,8 +11,8 @@ interface Step {
 }
 
 /** Search only the caller's map. A guessed id cannot distinguish an unseen place from a missing one. */
-export async function wayBack(
-  { authorization, client, visitor, state, sight, installed, roles }: SightedRead,
+export function wayBack(
+  { authorization, visitor, state, sight, installed, roles }: SightedRead,
   backTo: string,
 ) {
   const { anchor, policy, observer, possessions } = sight;
@@ -26,17 +25,7 @@ export async function wayBack(
   const body = visitorsOf(state).body({ ...visitor, principalId: authorization.principalId });
   const visited = visitorRoute(body);
   if (!visited.has(backTo) || !visited.has(anchor)) return refused;
-  const lift = borneBy(state, personaHolder(visitor.personaId), anchor);
-  const bearers =
-    lift?.bearers.flatMap((one) =>
-      one.kind === "persona" ? visitorsOf(state).using(one.personaId) : [],
-    ) ?? [];
-  const bearerRoles = bearers.length
-    ? await withClientTransaction(client, { authorization }, () =>
-        visitorRoles(client, visitor, bearers),
-      )
-    : {};
-  const actor = { ...observer, possessions, roles, bearerRoles };
+  const actor = { ...observer, possessions, roles };
   const map = { ...installed, policy };
 
   function search(start: SpaceId, allowBlocked: boolean) {

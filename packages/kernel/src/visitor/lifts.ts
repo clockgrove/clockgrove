@@ -4,6 +4,7 @@ import { passageHeld } from "./fastenings.js";
 
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  afterJointCrossing,
   borneBy,
   type CharacterEventData,
   characterHolder,
@@ -494,6 +495,25 @@ const bodiesIn = ({ visitors = [] }: WorldState, person: Holder, spaceId: SpaceI
       person.kind === "persona" && body.personaId === person.personaId && body.spaceId === spaceId,
   );
 
+interface Crossing {
+  readonly spaceId: SpaceId;
+  readonly frameId: SpatialFrameId;
+  readonly exit: string;
+}
+
+/** A hint knows the caller's roles only. It can project the load, never authorize a party to move. */
+export function previewLiftCrossing(
+  policy: InstalledMap,
+  current: MobilityState,
+  lifter: Lifter,
+  crossing: Crossing,
+) {
+  const carried = liftCrossing(policy, current, lifter, crossing, "preview");
+  return carried.ok
+    ? { ok: true as const, state: afterJointCrossing(current.state, carried.events[0].payload) }
+    : carried;
+}
+
 /**
  * Taking what several bear through a way: any of them may lead, and all go with it or nobody does.
  * Each is judged by their own body, with their share of it and what they hold besides, and each
@@ -504,13 +524,18 @@ export function decideLiftCarried(
   policy: InstalledMap,
   current: MobilityState,
   lifter: Lifter,
-  crossing: {
-    readonly spaceId: SpaceId;
-    readonly frameId: SpatialFrameId;
-    readonly exit: string;
-  },
-  /** Of every visitor who goes; one not among them may not go. */
+  crossing: Crossing,
   rolesOf: VisitorRoles,
+) {
+  return liftCrossing(policy, current, lifter, crossing, rolesOf);
+}
+
+function liftCrossing(
+  policy: InstalledMap,
+  current: MobilityState,
+  lifter: Lifter,
+  crossing: Crossing,
+  rolesOf: VisitorRoles | "preview",
 ) {
   const { state, possessions } = current;
   const { person: by, spaceId: from } = lifter;
@@ -547,7 +572,10 @@ export function decideLiftCarried(
     if (denied) return refuse(denied.code, denied.reason);
     const roles = [...(own ? lifter.roles : [])];
     if (person.kind === "persona") {
-      const known = bodiesIn(state, person, from).map((body) => rolesOf[visitorKey(body)]);
+      const known =
+        rolesOf === "preview"
+          ? []
+          : bodiesIn(state, person, from).map((body) => rolesOf[visitorKey(body)]);
       // The same way may lead one of them elsewhere, or be shut to them.
       const open = map.spaces.find(({ id }) => id === crossing.spaceId);
       if (

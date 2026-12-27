@@ -40,7 +40,7 @@ declare module "../family.js" {
       gameId?: string,
       backTo?: string,
       model?: () => WordsModel | undefined,
-    ): Promise<Awaited<ReturnType<typeof screenedHint>> | Awaited<ReturnType<typeof wayBack>>>;
+    ): Promise<Awaited<ReturnType<typeof screenedHint>> | ReturnType<typeof wayBack>>;
   }
 }
 

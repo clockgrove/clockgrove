@@ -123,7 +123,6 @@ export {
   visitorBrought,
   visitorEvidenceEvents,
   visitorHeard,
-  visitorRoles,
   visitorsWhoMay,
   visitorWitnessed,
   withdrawnThings,
