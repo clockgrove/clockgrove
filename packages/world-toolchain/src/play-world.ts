@@ -26,7 +26,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
-import { GUEST_PLAYER_ROLES, gameFactOf } from "../../domain/src/index.js";
+import { GUEST_PLAYER_ROLES, gameFactOf, visitorKey } from "../../domain/src/index.js";
 import { perceptionPolicyOf } from "../../kernel/src/index.js";
 import {
   readableSdkSource,
@@ -271,6 +271,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
             ...(warningActHash && { warningActHash }),
             visitorAnchor: anchor,
             visitorListeners: bodies,
+            visitorRoles: Object.fromEntries(bodies.map((body) => [visitorKey(body), roles])),
             visitorSenses: sensesOf(visitors, identity),
             holdings: {
               possessions: state.entities.flatMap(({ objectId, heldBy }) =>
