@@ -23,6 +23,7 @@ const birthTables = [
   "birth_cognitive_seed_refs",
   "pack_births",
   "world_start_rules",
+  "guest_limits",
   "kept_worlds",
   "expired_objects",
   "world_invitations",

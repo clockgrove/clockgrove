@@ -194,12 +194,13 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
   ): Promise<void> {
     try {
       await withClientTransaction(this.client, { authorization }, () =>
-        this.client.query("SELECT clockgrove.configure_world_starts($1, $2, $3, $4, $5)", [
+        this.client.query("SELECT clockgrove.configure_world_starts($1, $2, $3, $4, $5, $6)", [
           authorization.tenantId,
           worldId,
           rule.worldsPerPerson,
           rule.guestIdleDays ?? null,
           rule.personIdleDays ?? null,
+          rule.guestLimit ?? null,
         ]),
       );
     } catch (error) {

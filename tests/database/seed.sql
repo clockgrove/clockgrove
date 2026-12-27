@@ -432,6 +432,9 @@ INSERT INTO clockgrove_birth.pack_births (
 INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person) VALUES
   ('tenant-a', 1), ('tenant-b', 2);
 
+INSERT INTO clockgrove_birth.guest_limits (tenant_id, guest_limit) VALUES
+  ('tenant-a', 10), ('tenant-b', 20);
+
 INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest) VALUES
   ('tenant-a', 'world-a', 'person-a', false),
   ('tenant-b', 'world-b', 'person-b', true);
