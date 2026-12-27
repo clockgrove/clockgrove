@@ -64,7 +64,7 @@ defineSharedTool({
   name: "start_world",
   commands: ["visitor.join"],
   description:
-    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and a new invitation in place of the last. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
+    "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. Pass a new key of your choosing, and that same key again only when unsure the first call went through: it answers with the same world and, while leading, a new invitation in place of the last. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation.",
   properties: {
     token: text,
     entry: kind(...WORLD_ENTRIES),
@@ -152,7 +152,7 @@ defineSharedTool<{
 defineSharedTool({
   name: "invite_to_world",
   description:
-    "Get a new invitation to the world you started, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
+    "Get a new invitation to the world you lead, to `play` in it (the default) or only to `watch`. It replaces the last invitation of that kind; people already in stay. Anyone who has its words may enter.",
   properties: { token: text, kind: kind("play", "watch") },
   run: async ({ required, scopeOf }, { token, kind: as }) =>
     required("runtime", "/v1/runtime/private-worlds/invite", token, {

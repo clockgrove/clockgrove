@@ -45,7 +45,23 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           name: "look",
           ask: async (read, scope, context) => {
             const answer = await read(scope, context);
-            return { answer, ok: answer.ok };
+            const leader =
+              answer.ok && (await server.bindings.privateWorlds?.leader(scope, context));
+            return {
+              answer: leader
+                ? {
+                    ...answer,
+                    leader: {
+                      id: leader.id,
+                      name: leader.name,
+                      ...(leader.self && {
+                        notice: "You lead this world. You can invite and remove players.",
+                      }),
+                    },
+                  }
+                : answer,
+              ok: answer.ok,
+            };
           },
         }),
     }),
