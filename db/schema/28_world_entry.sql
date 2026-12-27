@@ -203,6 +203,19 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       AND clockgrove.membership_in_force(m)
       AND 'runtime:world-command'=ANY(m.grants) AND NOT ('actor'=ANY(m.roles))
       AND m.principal_id NOT LIKE 'system:%'
+  ), placements AS (
+    -- Each place keeps its own body. Only the latest placement can be an
+    -- unfinished crossing, even when the player later leaves in another place.
+    SELECT DISTINCT ON (body.identity->>0) body.identity, body.partition_id, body.value,
+           e.payload->>'crossing'='departs' AS crossing
+    FROM (
+      SELECT partition_id, value, CASE WHEN collection='visitor' THEN row_key::jsonb END AS identity
+      FROM clockgrove.partition_state_rows
+      WHERE tenant_id=t AND timeline_id=tl AND collection='visitor'
+    ) body
+    JOIN clockgrove.events e ON e.tenant_id=t AND e.timeline_id=tl
+      AND e.event_id=(SELECT field->1->>1 FROM jsonb_array_elements(body.value->1) field WHERE field->>0='placedBy')
+    ORDER BY body.identity->>0, e.journal_position DESC
   ), players AS MATERIALIZED (
     SELECT m.principal_id, m.persona_id,
       (SELECT field->1->>1 FROM jsonb_array_elements(b.value->1) field WHERE field->>0='playerName') AS player_name,
@@ -212,19 +225,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     JOIN clockgrove.timelines l USING (tenant_id,world_id)
     JOIN members m USING (tenant_id,world_id,timeline_id)
     JOIN clockgrove.timeline_partitions p USING (tenant_id,world_id,timeline_id,space_id)
-    LEFT JOIN clockgrove.partition_state_rows b
-      ON (b.tenant_id,b.timeline_id,b.partition_id)=(t,l.timeline_id,p.partition_id)
-      AND b.collection='visitor'
-      AND CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END
-          =jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
+    LEFT JOIN placements b ON b.partition_id=p.partition_id
+      AND b.identity=jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
     CROSS JOIN LATERAL (
-      SELECT min(e.journal_position) AS first, max(e.journal_position) AS latest FROM clockgrove.journal_events e
+      SELECT min(e.journal_position) AS first, max(e.journal_position) AS latest FROM clockgrove.events e
       WHERE (e.tenant_id,e.timeline_id,e.principal_id)=(t,tl,m.principal_id)
         AND e.event_type='VisitorTransition' AND e.payload->>'kind'='joined'
     ) arrival
     WHERE clockgrove.has_runtime_context(t) AND k.tenant_id=t AND k.world_id=w AND l.timeline_id=tl AND NOT k.surrendered
       AND l.kind='live' AND l.state='active'
-      AND ((m.principal_id=k.person_id AND arrival.latest IS NULL)
+      AND ((m.principal_id=k.person_id AND arrival.latest IS NULL) OR b.crossing
         OR EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
           WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut'))
   )
