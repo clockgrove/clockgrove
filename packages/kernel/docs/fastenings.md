@@ -34,3 +34,19 @@ or two-person size against a loose container or unopened target of `open`.
 The bar blocks access even after a lock opens. Moving either thing releases
 the bar without changing the lock. A carried bar goes through the ordinary
 drop, so a thing that breaks on landing cannot hold the lid.
+
+## Marks in living worlds
+
+A broken fastening shows marks of force in sight, on either face of a door
+or on the thing itself, including close examination. A failed attempt leaves none.
+
+A visitor walking over soft footing leaves a trail at each soft end of the
+passage. It points toward the exit or in from the return way. Short, ordinary
+and tall bodies leave small, medium and large prints. Unspecified height counts
+as ordinary. For a shared lift the leader sets the trail. Prints name nobody. A local look requires sight and light.
+
+The last trail per space lasts one simulation day. A new walk replaces it.
+Rain washes exposed ground. Covered ground stays dry and a rainy sky never
+takes a print. The movement record carries the tracks so replay needs no pack.
+
+[word-budget]: # (116)
