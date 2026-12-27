@@ -167,7 +167,7 @@ Applications use `@clockgrove/client` to call the private-games HTTP API on the 
 A storyteller, the AI between a player and a world, plays over the local world's
 [guest tools](../../../docs/protocols/mcp/guest-play.md) at `/mcp`. A program that plays for guests,
 such as a storyteller reached by text message, can
-[resume a guest's game after a restart](../../../docs/protocols/private-games/programs.md).
+[return as the same guest after a restart](../../../docs/protocols/mcp/guest-play.md#programs).
 The local world trusts the ready line's `owner.credential`, so send it as the `Clockgrove-Program`
 header: `play_start` and `play_join` then take `guest`, its own name for the player, and after a restart
 the same name is the same guest, with a fresh token to use in memory. No guest token is stored.

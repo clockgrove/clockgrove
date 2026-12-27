@@ -187,7 +187,7 @@ const next = await games.act(answer.gameId, token, { kind: "move", exit: "north"
 if (next.refusal) console.log(await games.why(answer.gameId, token));
 ```
 
-A program that plays for guests starts and resumes games over [`/mcp`](../../docs/protocols/private-games/programs.md), not through this client.
+Programs can [play as a returning guest](../../docs/protocols/mcp/guest-play.md#programs) over `/mcp`.
 
 Trusted visitors: `start(token)`. Leaders `invite`/`withdrawInvitation`/`remove`; anyone `leave`s; `join(invitation, {name})` mirrors `start`. [Another app](../../docs/protocols/private-games/carry-on.md): `pass(gameId, token)`, `carryOn(pass)`.
 
