@@ -22,6 +22,59 @@ export interface PersonFacts {
 /** The most people one thing may take to lift, and the most one is asked of. */
 export const MOST_BEARERS = 16;
 
+/** A request at a particular way, and the hands committed when it is accepted. */
+export interface WaySupport {
+  readonly spaceId: SpaceId;
+  readonly exit: string;
+  readonly by: WorldPersonaId;
+  readonly helper: Holder;
+  readonly help: "leg-up" | "steady" | "hold-open";
+  readonly agreed: boolean;
+}
+
+const name = z.string().min(1).max(512);
+export const supportSchema = z.strictObject({
+  spaceId: name,
+  exit: name,
+  by: name,
+  helper: holderSchema,
+  help: z.enum(["leg-up", "steady", "hold-open"]),
+  agreed: z.boolean(),
+});
+export function validateSupport(value: unknown) {
+  if (value !== undefined && !z.array(supportSchema).min(1).safeParse(value).success)
+    throw new DomainValidationError("state.waySupport", "invalid way support");
+}
+
+export function withSupport(state: WorldState, support: readonly WaySupport[]): WorldState {
+  const { waySupport: _, ...rest } = state;
+  return support.length ? { ...rest, waySupport: support } : rest;
+}
+
+/** A steady hand stays at the way after the person who asked has crossed. */
+function leavingWay(state: WorldState, person: Holder, room?: string): WorldState {
+  if (!state.waySupport) return state;
+  const left = state.waySupport.filter(
+    (one) =>
+      (room !== undefined && one.spaceId !== room) ||
+      (!sameHolder(one.helper, person) &&
+        ((one.agreed && one.help !== "leg-up") ||
+          person.kind !== "persona" ||
+          one.by !== person.personaId)),
+  );
+  return left.length === state.waySupport.length ? state : withSupport(state, left);
+}
+
+export function handsOnWays(state: WorldState, person: Holder): number {
+  return (
+    state.waySupport?.reduce(
+      (n, one) =>
+        one.agreed && sameHolder(one.helper, person) ? n + (one.help === "leg-up" ? 2 : 1) : n,
+      0,
+    ) ?? 0
+  );
+}
+
 /** A lift of one thing by several people: asked for and agreed to, and then borne. */
 export interface Lift {
   readonly objectId: ObjectId;
@@ -224,6 +277,7 @@ export function withoutLiftsOf(
       }
     | { readonly objectId: string },
 ): WorldState {
+  if ("person" in gone) state = leavingWay(state, gone.person);
   if (state.lifts === undefined) return state;
   if ("objectId" in gone)
     return withLifts(
@@ -300,7 +354,7 @@ function carried(
     return { ...body, spaceId, turn, crossings: known ? crossings : [...crossings, way] };
   });
   return {
-    ...state,
+    ...bearers.reduce((next, person) => leavingWay(next, person, fromSpaceId), state),
     entities: withEntities(entities, changed),
     ...(visitors && { visitors }),
   };

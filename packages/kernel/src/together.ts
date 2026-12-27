@@ -1,7 +1,7 @@
 // package-export: *
 
 import type { ObjectId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { type Holder, sameHolder, standsIn, type WorldState } from "@clockgrove/domain";
 import {
   type Body,
   type CarryingMap,
@@ -43,6 +43,32 @@ export function wayHelpDenial(exit: Exit, help: WayHelp): CarryingRefusal | unde
       reason: `The way ${exit.name} will not hold still for one. You could ask someone here to steady it.`,
     };
   return;
+}
+
+/** A helper stays behind. A leg up is personal, a hand on the way steadies it for everyone. */
+export function crossingHelpDenial(
+  state: WorldState,
+  spaceId: string,
+  exit: Exit,
+  person: Holder,
+  crossing: readonly Holder[] = [person],
+) {
+  if (!exit.way?.high && !exit.way?.steady) return;
+  let legUp = false,
+    steadied = false;
+  for (const one of state.waySupport ?? []) {
+    if (
+      !one.agreed ||
+      one.spaceId !== spaceId ||
+      one.exit !== exit.name ||
+      crossing.some((other) => sameHolder(one.helper, other)) ||
+      !standsIn(state, one.helper, spaceId)
+    )
+      continue;
+    if (one.help !== "leg-up") steadied = true;
+    else if (person.kind === "persona" && one.by === person.personaId) legUp = true;
+  }
+  return wayHelpDenial(exit, { legUp, steadied });
 }
 
 /**

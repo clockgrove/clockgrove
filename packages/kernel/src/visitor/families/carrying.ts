@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { handsOnWays } from "@clockgrove/domain";
 import { giftDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -82,7 +83,7 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
       carriedLoad(
         policy,
         state,
-        freeHands(bodyOf(policy, kind), action.recipientSteadying),
+        freeHands(bodyOf(policy, kind), action.recipientSteadying ?? handsOnWays(state, recipient)),
         [...theirs, object.objectId],
         action.recipientShared ?? sharedBy(state, recipient),
       ).band === "too-much"

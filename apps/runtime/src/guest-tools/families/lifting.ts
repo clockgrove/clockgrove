@@ -6,6 +6,12 @@ declare module "../family.js" {
     lifting: true;
   }
   interface GuestLook {
+    readonly wayHelp?: readonly {
+      readonly exit: unknown;
+      readonly help: unknown;
+      readonly state: unknown;
+      readonly personId: unknown;
+    }[];
     /** What people here lift together, or ask this visitor to. */
     readonly lifts?: readonly {
       readonly objectId: unknown;
@@ -21,6 +27,18 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
   id: "lifting",
   look: {
     fields: {
+      wayHelp: {
+        order: 39,
+        value: ({ wayHelp }) =>
+          Array.isArray(wayHelp)
+            ? list(wayHelp).map(({ exit, help, state, personId }) => ({
+                exit,
+                help,
+                state,
+                personId,
+              }))
+            : undefined,
+      },
       lifts: {
         order: 39,
         value: ({ lifts }) =>
@@ -40,12 +58,15 @@ export const liftingGuestFamily: GuestFamily<"lifting"> = {
     order: 80,
     actions: {
       lift: { fields: ["objectId", "personId"] },
-      accept: { fields: ["personId", "help", "objectId"] },
-      decline: { fields: ["personId", "help", "objectId"] },
+      "leg-up": { fields: ["personId", "exit"] },
+      steady: { fields: ["personId", "exit"] },
+      "hold-open": { fields: ["personId", "exit"] },
+      accept: { fields: ["personId", "help"], optional: ["objectId", "exit"] },
+      decline: { fields: ["personId", "help"], optional: ["objectId", "exit"] },
       "let-go": { fields: [] },
     },
-    schemas: { help: kind("lift") },
+    schemas: { help: kind("lift", "leg-up", "steady", "hold-open") },
     description:
-      "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
+      "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers",
   },
 };

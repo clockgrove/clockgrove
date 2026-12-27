@@ -1,4 +1,4 @@
-import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
+import { type Holder, openLifts, personaHolder, sameHolder, visitorKey } from "@clockgrove/domain";
 import { visitorDark, visitorItem, visitorItemById } from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
@@ -7,6 +7,12 @@ declare module "../family.js" {
     lifting: true;
   }
   interface LookFields {
+    readonly wayHelp: readonly {
+      readonly help: string;
+      readonly exit: string;
+      readonly state: string;
+      readonly personId?: string;
+    }[];
     /**
      * What people here lift together: `carrying` once as many hold it as it takes, `asked` when this
      * visitor may accept or decline it, else `waiting` for the others' answers.
@@ -24,15 +30,27 @@ declare module "../family.js" {
 
 export const liftingLookFamily: LookFamily<"lifting"> = {
   id: "lifting",
-  acts({ installed: { policy }, state, visitor: { personaId } }) {
+  acts({ installed: { policy }, state, visitor }) {
+    const { personaId } = visitor;
     const isSelf = (one: Holder) => sameHolder(one, personaHolder(personaId));
     const lifts = openLifts(state);
+    const here = state.visitors?.find((body) => visitorKey(body) === visitorKey(visitor))?.spaceId;
+    const support = state.waySupport?.filter((one) => one.spaceId === here) ?? [];
+    const ways = policy.spaces.find((room) => room.id === here)?.exits ?? [];
+    const held = support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));
     return [
+      ...(ways.some((e) => e.way?.high) ? actsOf("leg-up") : []),
+      ...(ways.some((e) => e.way?.steady) ? actsOf("steady", "hold-open") : []),
+      ...support.flatMap((one) =>
+        !one.agreed && isSelf(one.helper)
+          ? ["accept", "decline"].map((kind) => ({ kind, help: one.help }))
+          : [],
+      ),
       ...(policy.mobility ? actsOf("lift") : []),
       ...(lifts.some(({ asked }) => asked.some(isSelf))
         ? ["accept", "decline"].map((kind) => ({ kind, help: "lift" }))
         : []),
-      ...(lifts.some(({ bearers }) => bearers.some(isSelf)) ? actsOf("let-go") : []),
+      ...(held || lifts.some(({ bearers }) => bearers.some(isSelf)) ? actsOf("let-go") : []),
     ];
   },
   looks: [
@@ -75,7 +93,29 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
             },
           ];
         });
-        return lifts.length > 0 ? { lifts } : {};
+        const wayHelp = (state.waySupport ?? []).flatMap(
+          ({ spaceId, by, helper, help, exit, agreed }) => {
+            if (spaceId !== view.spaceId || !(by === personaId || isSelf(helper))) return [];
+            const other = isSelf(helper) ? personaHolder(by) : helper;
+            const personId =
+              other.kind === "persona" ? person(other.personaId).id : seen(other.objectId)?.id;
+            return [
+              {
+                help,
+                exit,
+                state: isSelf(helper)
+                  ? agreed
+                    ? "helping"
+                    : "asked"
+                  : agreed
+                    ? "ready"
+                    : "waiting",
+                ...(personId && { personId }),
+              },
+            ];
+          },
+        );
+        return { ...(lifts.length && { lifts }), ...(wayHelp.length && { wayHelp }) };
       },
     },
   ],

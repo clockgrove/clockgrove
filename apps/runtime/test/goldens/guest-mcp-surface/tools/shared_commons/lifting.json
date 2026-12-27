@@ -1,8 +1,11 @@
 {
   "order": 80,
-  "description": "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
+  "description": "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers",
   "kinds": [
     "lift",
+    "leg-up",
+    "steady",
+    "hold-open",
     "accept",
     "decline",
     "let-go"
@@ -16,10 +19,28 @@
       "type": "string",
       "minLength": 1
     },
+    "exit": {
+      "type": "string",
+      "minLength": 1
+    },
     "help": {
       "type": "string",
-      "const": "lift"
+      "enum": [
+        "lift",
+        "leg-up",
+        "steady",
+        "hold-open"
+      ]
     }
   },
-  "optional": {}
+  "optional": {
+    "objectId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "exit": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
 }

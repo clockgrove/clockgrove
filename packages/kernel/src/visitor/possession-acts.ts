@@ -5,6 +5,7 @@ import {
   characterHolder,
   fitPart,
   type Holder,
+  handsOnWays,
   isBorne,
   personaHolder,
   type WorldEntity,
@@ -178,7 +179,7 @@ function begin(
 
   const visitorBody = freeHands(
     bodyOf(policy, visitor.asked?.body ?? VISITOR_BODY_KIND),
-    visitor.steadying,
+    visitor.steadying ?? handsOnWays(state, doerOf(visitor)),
   );
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {

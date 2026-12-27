@@ -1,3 +1,4 @@
+import { crossingHelpDenial, helperDenial } from "../together.js";
 import { passageHeld } from "./fastenings.js";
 // package-export: *
 
@@ -7,6 +8,7 @@ import {
   type CharacterEventData,
   characterHolder,
   type Holder,
+  handsOnWays,
   isCharacter,
   type Lift,
   openExchanges,
@@ -17,6 +19,7 @@ import {
   standsIn,
   type VisitorBody,
   visitorKey,
+  type WaySupport,
   type WorldEntity,
   type WorldState,
   withInside,
@@ -33,7 +36,14 @@ import {
 } from "./characters.js";
 import { commonsVisitorMap } from "./commons-map.js";
 import { tiredDenial, workDone } from "./know-how.js";
-import { bodyKind, peopleToLift, thingName, visitorFact } from "./loads.js";
+import {
+  bodyKind,
+  bodyOf,
+  peopleToLift,
+  thingName,
+  VISITOR_BODY_KIND,
+  visitorFact,
+} from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { consentDenial } from "./owning.js";
 import {
@@ -70,6 +80,50 @@ const heldIn = ({ possessions }: MobilityState, person: Holder) =>
   person.kind === "character"
     ? heldByCharacter(possessions, person.objectId)
     : visitorInventory(possessions, person.personaId);
+
+/** Judge the body that actually commits the hands, including its share of a lift. */
+export function wayHelperDenial(
+  policy: InstalledMap,
+  current: MobilityState,
+  { helper, help, spaceId }: WaySupport,
+) {
+  const { state } = current;
+  let kind = VISITOR_BODY_KIND;
+  if (helper.kind === "character") {
+    const id = helper.objectId;
+    const character = thingIn(state, id)!;
+    const manner = mannerOf(policy, id);
+    const ask = help === "hold-open" ? "hold" : help;
+    const who = personName(policy, id);
+    if (manner?.declines?.help.includes(ask)) return refuse("declined", manner.declines.line);
+    if (!manner?.heeds?.includes(ask))
+      return refuse("declined", who + " will not do that when asked.");
+    const promised = promisedDenial(policy, state, id);
+    if (promised) return refuse("declined", promised);
+    if (busyWith(character) || character.useCondition?.lead || character.containment?.containerId)
+      return refuse("declined", who + " is not free to.");
+    kind = bodyKind(character);
+  }
+  const shared = borneBy(state, helper, spaceId);
+  const why = helperDenial(
+    policy,
+    state,
+    bodyOf(policy, kind),
+    heldIn(current, helper),
+    help === "leg-up" ? "leg-up" : "steady",
+    undefined,
+    shared ? [shared.objectId] : [],
+    handsOnWays(state, helper),
+  );
+  if (why)
+    return refuse(
+      "cannot-help",
+      (helper.kind === "character" ? personName(policy, helper.objectId) : "The helper") +
+        " " +
+        why +
+        ".",
+    );
+}
 
 /** The map without whose things are whose, which is asked of all who lift at once (`withheld`). */
 const unowned = ({ consent: _whose, ...policy }: InstalledMap): InstalledMap => policy;
@@ -239,6 +293,8 @@ function characterDeclines(
   const { objectId: id } = character;
   const who = personName(policy, id);
   const declined = (reason: string) => refuse("declined", reason);
+  const line = mannerOf(policy, id)?.declines;
+  if (line?.help.includes("lift")) return declined(line.line);
   if (!mannerOf(policy, id)?.heeds?.includes("lift"))
     return declined(`${who} will not do that when asked.`);
   const promised = promisedDenial(policy, current.state, id);
@@ -477,6 +533,8 @@ export function decideLiftCarried(
       if (stays) return refuse("will-not-climb", stays);
     }
     const map = person.kind === "persona" ? mapOf(person) : led;
+    const denied = crossingHelpDenial(state, from, wayOn(map) ?? exit, person, bearers);
+    if (denied) return refuse(denied.code, denied.reason);
     const roles = [...(own ? lifter.roles : [])];
     if (person.kind === "persona") {
       const known = bodiesIn(state, person, from).map((body) => rolesOf[visitorKey(body)]);

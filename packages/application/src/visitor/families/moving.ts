@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
+  crossingHelpDenial,
   decideVisitorAction,
   type VisitorSenses,
   visitorInventory,
@@ -233,9 +234,13 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const moved = transition?.kind === "moved" ? transition : undefined;
     const inventory = moved ? visitorInventory(locked.holdings?.possessions ?? [], personaId) : [];
     if (moved) {
-      const requirement = act.policy.spaces
+      const exit = act.policy.spaces
         .find(({ id }) => id === moved.fromSpaceId)
-        ?.exits.find(({ name }) => name === moved.exit)?.requires;
+        ?.exits.find(({ name }) => name === moved.exit);
+      const denied =
+        exit && crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+      if (denied) return { ...refused(denied), visitorDenial: "policy-denied" };
+      const requirement = exit?.requires;
       if (requirement) {
         const { entityId, state: needed, reason } = requirement;
         const satisfied =
