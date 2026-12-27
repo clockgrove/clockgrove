@@ -51,7 +51,7 @@ function configure(mode: string) {
       type: "clockgrove.deed-policy",
       schemaVersion: 1,
       encounters: ["fetch", "forgive", mode === "tell" ? "tell" : "warn"],
-      regard: { took: { fear: 6667, trust: -6667 } },
+      regard: { took: { fear: 6667, trust: -6667, fadesOverMs: null } },
     });
   };
 }
