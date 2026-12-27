@@ -163,6 +163,13 @@ export const livingStart = fields({
   entry: choice("one", "invited", "anyone"),
   invitation: maybe(string),
 });
+const joinAnswer = fields({
+  ...joined,
+  as: maybe(choice("play", "watch")),
+  world: maybe(world),
+  worldName: maybe(string),
+  skipQuestion: maybe(string),
+});
 const change = fields({ ...state, token: string, status: choice("waiting", "agreed", "given-up") });
 const confirm = fields({
   ...state,
@@ -222,13 +229,7 @@ export const livingAnswers = {
     if (status === undefined) return livingStart(value, path);
     return status === "confirm" ? confirm(value, path) : change(value, path);
   },
-  play_join: fields({
-    ...joined,
-    as: maybe(choice("play", "watch")),
-    world: maybe(world),
-    worldName: maybe(string),
-    skipQuestion: maybe(string),
-  }),
+  play_join: joinAnswer,
   play_worlds: fields({
     private: flag,
     worlds: list(
@@ -298,7 +299,7 @@ export const livingAnswers = {
     return { ...fields(state)(value, path), ...page };
   },
   make_pass: fields({ pass: string, expiresAt: string }),
-  use_pass: fields(joined),
+  use_pass: joinAnswer,
 } satisfies Record<keyof LivingInputs, ReadField<object>>;
 
 /** A tool error may include the token needed to resume without creating a second identity. */
