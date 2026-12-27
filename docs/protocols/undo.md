@@ -165,6 +165,7 @@ ending again and write once more, the new writing takes the old one's place amon
 and writing again never crowds out what others left.
 
 **Stays: people and operators.** `world_memberships`, `member_news`, `actor_mutes`, `actor_mute_changes`,
+`living_reports`, `living_report_words`,
 `moderation_cases`, `moderation_case_audit`, `moderation_case_evidence`, `moderation_case_grants`,
 `moderation_case_keys`, `moderation_case_widenings`, `moderation_eval_labels`,
 `moderation_eval_label_settings`, `moderation_legal_holds`, `moderation_shadow`, `principal_sanctions`,
@@ -178,4 +179,4 @@ and writing again never crowds out what others left.
 `pack_installations`, `provisioning_cases`, `world_birth_states`, `birth_state_sections`,
 `birth_space_state`, `birth_schedules`, `birth_random_streams`, `birth_cognitive_seed_refs`.
 
-[word-budget]: # (465)
+[word-budget]: # (467)
