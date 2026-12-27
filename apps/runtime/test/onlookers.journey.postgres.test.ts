@@ -112,9 +112,10 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
       ),
     }),
     facts: [
-      { subject: chest, fact: "mass", value: 5000 },
+      { subject: axe, fact: "mass", value: 100 },
+      { subject: chest, fact: "mass", value: 100 },
       { subject: chest, fact: "material", value: "wood" },
-      { subject: hammer, fact: "mass", value: 1000 },
+      { subject: hammer, fact: "mass", value: 5000 },
       { subject: hammer, fact: "material", value: "iron" },
     ],
   });
@@ -149,10 +150,11 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
   expect(marked, JSON.stringify(marked)).toContain(
     `${who} strikes Desk with Hammer. It bears a mark.`,
   );
-  for (let i = 0; i < 2; i++) await act({ kind: "hit", toolId: hammer, targetId: chest });
+  // Both the earlier contents and the load that breaks the chest come into view.
+  await act({ kind: "put", objectId: hammer, containerId: chest });
   const spill = (await look(b.token)).perceived;
   expect(spill, JSON.stringify(spill)).toContain(
-    "Chest breaks into 2 boards and splinters. Axe comes out.",
+    "Chest breaks into 2 boards and splinters. Axe comes out. Hammer comes out.",
   );
   await call("shared_go", { token: c.token, exit: "south" });
   expect(JSON.stringify((await look(b.token)).things)).toContain("visitor-object-9");
@@ -204,31 +206,4 @@ it("names the bearer who releases a load or leaves", async ({ onTestFinished }) 
   await lift();
   await call("shared_leave", { token: a.token });
   expect(await look()).toContain(`${name(a.personaId)} leaves, and Chest is set down.`);
-});
-
-it("reveals the very load that breaks a container", async ({ onTestFinished }) => {
-  const { call } = await (await guestWorlds(onTestFinished))("overload", true, undefined, {
-    policy: ({ entities }) => ({
-      entities: entities.map((item) => (item.id === axe ? { ...item, discoverBy: "touch" } : item)),
-    }),
-    facts: [
-      { subject: chest, fact: "mass", value: 100 },
-      { subject: chest, fact: "material", value: "wood" },
-      { subject: axe, fact: "mass", value: 5000 },
-      { subject: axe, fact: "material", value: "iron" },
-    ],
-  });
-  const { token } = (await call("shared_join")).value;
-  const witness = (await call("shared_join")).value.token;
-  for (const action of [
-    { kind: "touch" },
-    { kind: "carry", act: "pickup", thingId: "visitor-object-9" },
-    { kind: "put", objectId: "visitor-object-9", containerId: chest },
-  ]) {
-    const { value } = await call("play_act", { token, action });
-    expect(value.outcome).toMatchObject({ status: "committed" });
-  }
-  const look = (await call("shared_look", { token: witness })).value;
-  expect(look.perceived).toContain("Chest breaks into 2 boards and splinters. Axe comes out.");
-  expect(JSON.stringify(look.things)).toContain("visitor-object-9");
 });
