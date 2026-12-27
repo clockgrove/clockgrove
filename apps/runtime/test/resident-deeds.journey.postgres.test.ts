@@ -41,7 +41,8 @@ function configure(mode: string) {
       ...read("archetypes/pilot.json"),
       traits: read("archetypes/keeper.json").traits,
     });
-    manifest.expectedSeedProjectionHash = "73078b1e3189ce931b7373100c98692390684cbac10c2ae19859dc220a8bbe97";
+    manifest.expectedSeedProjectionHash =
+      "73078b1e3189ce931b7373100c98692390684cbac10c2ae19859dc220a8bbe97";
     const perception = read("policies/perception.json");
     perception.policy.modalities.push({ modality: "sound", range: 20000 });
     if (mode !== "unknown") perception.knownSounds = { [pilot]: [keeper] };
@@ -124,23 +125,33 @@ it.each(["tell", "warn", "quiet", "unknown"])(
       expect(await account()).toBe("");
       await friendship(sql, target);
       const result = await submit("drop", { kind: "drop", objectId }, 1n);
-      const types = result.events.map((e) => e.type);
-      expect(types).toContain("character.called");
-      if (mode === "unknown") {
-        expect(types).not.toContain("character.arrived");
-      } else {
-        expect(types).toContain("character.arrived");
-      }
-      if (mode === "quiet" || mode === "unknown") {
-        expect(types).not.toContain("social.told");
-        expect(await account()).toBe("");
-      } else {
-        expect(types).toContain("social.told");
-        expect(await account()).toBe("told|beacon.master|reader-persona");
-        const again = await submit("again", take, BigInt((result.value as {revision:string}).revision));
-        expect(again.value).toMatchObject({ status: "committed" });
-        expect(again.events.map((e) => e.type)).not.toContain("social.told");
-      }
+      if (result.value.status !== "committed") throw new Error("Drop refused");
+      expect(result.events.map((e) => e.type)).toEqual(["visitor.mobility"]);
+      const responses = () =>
+        sql(
+          `SELECT string_agg(event_type,',' ORDER BY partition_sequence) FROM clockgrove.events WHERE event_type IN ('character.called','character.arrived','social.told')`,
+        );
+      const arrival = "character.called,character.arrived";
+      const expected =
+        mode === "unknown"
+          ? "character.called"
+          : mode === "quiet"
+            ? arrival
+            : arrival + ",social.told";
+      expect(await responses()).toBe(expected);
+      expect(await account()).toBe(
+        mode === "unknown" || mode === "quiet" ? "" : "told|beacon.master|reader-persona",
+      );
+      const again = await submit("again", take, BigInt(result.value.revision));
+      expect(again.value).toMatchObject({ status: "committed" });
+      // Dropping it before the keeper was a return. Forgiveness ends the warning
+      // and the call for help, but the keeper can still tell of the kindness.
+      expect(await responses()).toBe(mode === "tell" ? expected + ",social.told" : expected);
+      expect(
+        await sql(
+          `SELECT payload->'deed'->>'tellerId' FROM clockgrove.actor_beliefs WHERE actor_id='${pilot}' AND payload->'proposition'->>'relation'='returned'`,
+        ),
+      ).toBe(mode === "tell" ? keeper : "");
       await expectHistoryReplayInert({
         sql,
         scope: { ...target, ...route },

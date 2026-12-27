@@ -13,7 +13,9 @@ import type { WorldCommandAppend } from "./types.js";
 
 /** One meeting, from the private evidence held before play. Nothing heard here can cascade. */
 export function meetResidents(
-  acting: Acting,
+  acting: Pick<Acting, "locked" | "request" | "behavior" | "perception"> & {
+    readonly installed: Acting["installed"] | undefined;
+  },
   step: WorldCommandAppend,
   learners: readonly string[],
 ) {
@@ -41,10 +43,14 @@ export function meetResidents(
       return actor?.needs && entityIsActive(actor);
     })
     .sort();
+  const beliefs = Map.groupBy(evidence.beliefs, (b) => b.provenance.ownerActorId);
+  const ties = Map.groupBy(evidence.relationships, (edge) => edge.fromActorId);
   const known = new Map(
     actors.map((id) => [
       id,
-      new Set(evidence.beliefs.filter((b) => holdsDeed(b, id)).map((b) => b.proposition.subject)),
+      new Set(
+        (beliefs.get(id) ?? []).filter((b) => holdsDeed(b, id)).map((b) => b.proposition.subject),
+      ),
     ]),
   );
   const respond = (
@@ -79,21 +85,9 @@ export function meetResidents(
         schedules: state.schedules,
         holdings: { possessions: visitorsOf(after.state).held(), presentPersonas: [] },
       },
+      { offset: events.length, map: installed },
       undefined,
       perception,
-      undefined,
-      undefined,
-      undefined,
-      false,
-      [],
-      undefined,
-      undefined,
-      undefined,
-      installed.policy,
-      undefined,
-      undefined,
-      { spaces: installed.spaceDefinitions, message: undefined },
-      events.length,
     );
     if (!act.after || !act.state || act.continuation || !act.events.length) return;
     after = act.after;
@@ -105,7 +99,8 @@ export function meetResidents(
   const policy = perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY;
   const choices = (holderId: string, away: ReadonlySet<string>, listenerId?: string) =>
     deedChoices({
-      ...evidence,
+      beliefs: beliefs.get(holderId) ?? [],
+      relationships: ties.get(holderId) ?? [],
       holderId,
       deeds,
       policy,
@@ -115,7 +110,7 @@ export function meetResidents(
       ...(listenerId && { listenerId }),
     });
   const called = new Set<string>();
-  if (deeds.encounters?.includes("fetch"))
+  if (installed?.spaceDefinitions && deeds.encounters?.includes("fetch"))
     for (const holder of actors) {
       const toSpaceId = resident(holder)!.spaceId;
       const away = new Set(
@@ -162,7 +157,10 @@ export function meetResidents(
     after,
     state,
     events,
-    privateResponses: step.privateResponses ?? [],
+    privateResponses: [
+      ...(step.privateResponses ?? []),
+      ...events.slice(step.events.length).map((event) => event.eventId),
+    ],
   });
   const graphs = [step, ...acts].flatMap((act) => (act.graph ? [act.graph] : []));
   return {

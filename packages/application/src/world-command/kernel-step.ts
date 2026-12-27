@@ -163,6 +163,7 @@ export function runKernel(
   installed: WorldBehaviorPack,
   kernel: WorldKernel,
   locked: LockedPartitionState,
+  resident?: { readonly offset: number; readonly map: InstalledVisitorPolicy | undefined },
   runAt?: bigint,
   perception?: {
     readonly policy: WorldPerceptionPolicy;
@@ -182,7 +183,7 @@ export function runKernel(
   previewStartRevision?: string,
   previewRoots?: readonly CommandId[],
   visit?: Visit,
-  placementPolicy?: InstalledVisitorPolicy["policy"],
+  placementPolicy: InstalledVisitorPolicy["policy"] | undefined = resident?.map?.policy,
   pick?: UtilityPick,
   searchMap?: NonNullable<WorldKernelInput["search"]>["map"],
   /** What a place of many needs of the others: their rooms, or the event of one it answers. */
@@ -190,7 +191,6 @@ export function runKernel(
     readonly spaces: InstalledVisitorPolicy["spaceDefinitions"] | undefined;
     readonly message: PlaceMessage | undefined;
   },
-  residentOffset?: number,
 ): WorldCommandAppend {
   if (locked.packContentHash !== installed.contentHash) {
     throw new WorldBehaviorMismatchError(locked.packContentHash, installed.contentHash);
@@ -287,7 +287,8 @@ export function runKernel(
   const { schedules, randomState } = locked.document;
   // The live header carries the plan, but passage checks also need the parts' current rows.
   const parts = world?.current.structure?.flatMap(({ id, build }) => (build ? [id] : [])) ?? [];
-  const rooms = firing?.spaces ?? (residentOffset !== undefined ? places?.spaces : undefined);
+  const residentOffset = resident?.offset;
+  const rooms = firing?.spaces ?? resident?.map?.spaceDefinitions;
   const inputOf = (
     kernelCommand: CommandEnvelope<string, unknown>,
     state: WorldState,
@@ -449,8 +450,10 @@ export function runKernel(
   const possessions = locked.holdings?.possessions ?? [];
   const map = placementPolicy && {
     ...placementPolicy,
-    ...(firing?.facts && { facts: firing.facts }),
-    spaceDefinitions: firing?.spaces ?? places?.spaces ?? [],
+    ...((firing?.facts ?? resident?.map?.facts) && {
+      facts: firing?.facts ?? resident?.map?.facts,
+    }),
+    spaceDefinitions: rooms ?? places?.spaces ?? [],
   };
   const actor = attribution.effectiveActorId;
   const among = map && actor !== undefined && actsAmongPeople(command.type);

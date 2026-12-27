@@ -226,12 +226,20 @@ export async function runWorldCommand(
           perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
         }
       : undefined;
-  // A sealed round can settle someone else's pickup alongside the triggering act.
   const encounters =
     beliefs &&
     perception?.deeds?.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
       : [];
+  const fetchHelp =
+    encounters.length && installed && perception?.deeds?.encounters?.includes("fetch");
+  const meetingSpaces = fetchHelp
+    ? (spaces ?? ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
+    : undefined;
+  const meetingFacts = fetchHelp
+    ? (facts ?? ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
+    : undefined;
+  // A sealed round can settle someone else's pickup alongside the triggering act.
   const guards =
     (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
@@ -470,6 +478,7 @@ export async function runWorldCommand(
           behavior,
           kernel,
           locked,
+          undefined,
           request.runAt,
           visit === undefined || seen || pursuers ? perceived : undefined,
           folded.cognition,
@@ -526,15 +535,18 @@ export async function runWorldCommand(
             )
           : step;
         const result = settled(
-          locked.encounters && equipped && perceived && !locked.physicalBranch
+          locked.encounters && perceived && !locked.physicalBranch
             ? meetResidents(
                 {
                   request: journalRequest,
                   locked,
                   behavior,
-                  installed: equipped,
+                  installed: equipped && {
+                    ...equipped,
+                    ...(meetingSpaces && { spaceDefinitions: meetingSpaces }),
+                    ...(meetingFacts && { facts: meetingFacts }),
+                  },
                   perception: perceived,
-                  wallTime,
                 },
                 standing,
                 encounters,
@@ -565,9 +577,9 @@ export async function runWorldCommand(
         // the entire command, including any private hearings after its visible events.
         let perceptions = append.perceptions;
         if (
-          installed?.standingSounds?.length &&
           perceptions &&
-          append.events.some(isResidentHearing)
+          ((locked.encounters && append.privateResponses?.length) ||
+            (installed?.standingSounds?.length && append.events.some(isResidentHearing)))
         ) {
           const { partitionId, streamId } = journalRequest.route!;
           const from = locked.coveredHeadSequence;
