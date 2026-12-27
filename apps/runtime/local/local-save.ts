@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { discardUnpublishedWorld } from "../../../scripts/database/lib.mjs";
 import type { LocalWorldOptions } from "./world.js";
 
 /** The CLI alone opts in. The lookup key stays fixed when the author edits the pack. */
@@ -56,7 +58,11 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
     const root = path.join(directory, "world");
     // Only publish the save once provisioning and scenario setup have succeeded.
     // Never initialize over a previously published database.
-    if (!resume) await mkdir(root, { mode: 0o700 });
+    if (!resume) {
+      // Process death releases the lock without running close().
+      await discardUnpublishedWorld(root);
+      await mkdir(root, { mode: 0o700 });
+    }
     let published = resume;
     return {
       directory,
@@ -78,7 +84,7 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
       },
       async close() {
         try {
-          if (!published) await rm(root, { recursive: true, force: true });
+          if (!published) await discardUnpublishedWorld(root);
         } finally {
           lock.close();
         }

@@ -198,6 +198,50 @@ export async function abstractUnixSocketAvailable() {
   });
 }
 
+async function hasPostmasterPid(dataDirectory) {
+  return access(path.join(dataDirectory, "postmaster.pid")).then(
+    () => true,
+    (error) => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    },
+  );
+}
+
+async function stopPostmaster(pgCtl, dataDirectory, saved) {
+  // A timed-out journey has closed the output pipe. Progress writes can kill pg_ctl mid-stop.
+  await withoutSubprocessCancellation(() =>
+    run(
+      pgCtl,
+      [
+        "--pgdata",
+        dataDirectory,
+        saved ? "--mode=fast" : "--mode=immediate",
+        "--silent",
+        "--wait",
+        "--timeout=10",
+        "stop",
+      ],
+      { timeoutMs: 12_000 },
+    ),
+  );
+}
+
+// Only the save lock holder may stop a previous launcher's detached server.
+async function stopOrphan(dataDirectory, pgCtl) {
+  const status = await ownedSubprocess(pgCtl, ["--pgdata", dataDirectory, "status"]);
+  if (status.status === 0) await stopPostmaster(pgCtl, dataDirectory, true);
+  else if (status.status !== 3) assertCommandResult(pgCtl, status);
+}
+
+/** @param {string} root Unpublished world directory, under the launcher's exclusive lock. */
+export async function discardUnpublishedWorld(root) {
+  const dataDirectory = path.join(root, "data");
+  if (await hasPostmasterPid(dataDirectory))
+    await stopOrphan(dataDirectory, (await discoverPostgresTools()).pg_ctl);
+  await rm(root, { recursive: true, force: true });
+}
+
 /**
  * Starts a PostgreSQL cluster in a new owner-private temporary directory, with the Clockgrove roles
  * and an empty `clockgrove` database (the directory in `parent`). `environment` reaches its `postgres` database as
@@ -227,53 +271,17 @@ export async function startPostgresCluster({
   let port;
   let startAttempted = false;
   let active = true;
-  const stopServer = async () => {
-    // pg_ctl can time out after creating a live postmaster. Inspect our owned directory
-    // on every attempted start, including failure, before deciding it can be removed.
-    if (
-      startAttempted &&
-      (await access(path.join(dataDirectory, "postmaster.pid")).then(
-        () => true,
-        (error) => {
-          if (error.code === "ENOENT") return false;
-          throw error;
-        },
-      ))
-    ) {
-      // A timed-out journey has closed the output pipe. Progress writes can kill pg_ctl mid-stop.
-      await withoutSubprocessCancellation(() =>
-        run(
-          tools.pg_ctl,
-          [
-            "--pgdata",
-            dataDirectory,
-            save ? "--mode=fast" : "--mode=immediate",
-            "--silent",
-            "--wait",
-            "--timeout=10",
-            "stop",
-          ],
-          { timeoutMs: 12_000 },
-        ),
-      );
-    }
-  };
   const stop = async () => {
     active = false;
-    await stopServer();
+    // A timed-out pg_ctl may have started a live server.
+    if (startAttempted && (await hasPostmasterPid(dataDirectory)))
+      await stopPostmaster(tools.pg_ctl, dataDirectory, !!save);
     // A failed stop preserves the directory and its ownership evidence for diagnosis.
     if (!save) await rm(temporaryRoot, { recursive: true, force: true });
   };
   try {
     if (save?.resume) {
-      // A killed launcher can leave its detached postmaster running. Only the save lock
-      // holder comes here. A stale pid file is PostgreSQL's to recover on startup.
-      const status = await ownedSubprocess(tools.pg_ctl, ["--pgdata", dataDirectory, "status"]);
-      if (status.status === 0) {
-        startAttempted = true;
-        await stopServer();
-        startAttempted = false;
-      } else if (status.status !== 3) assertCommandResult(tools.pg_ctl, status);
+      await stopOrphan(dataDirectory, tools.pg_ctl);
       await rm(logPath, { force: true });
     } else if (password === undefined) {
       await run(tools.initdb, [

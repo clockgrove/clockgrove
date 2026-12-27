@@ -4,7 +4,7 @@
 // test-reason: Crosses CLI process lifetimes, real Worker guest credentials and PostgreSQL crash recovery.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -74,6 +74,20 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
     }
     return { play, stop, saveDirectory };
   }
+  // Die after taking the lock and creating the initdb password file, before publish().
+  await run(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `
+    import { openLocalSave } from "${new URL("../local/local-save.ts", import.meta.url)}";
+    import { writeFile } from "node:fs/promises";
+    process.env.XDG_STATE_HOME = process.argv[1];
+    const save = await openLocalSave(process.argv[2], "unfinished", {});
+    await writeFile(save.root + "/admin-password", "unfinished");
+  `,
+    home,
+    pack,
+  ]);
   const first = await launch();
   const directory = first.saveDirectory;
   expect(directory).toMatch(new RegExp("^" + join(home, "clockgrove", "worlds") + "/"));
@@ -95,7 +109,9 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   expect((await fresh.play("play_start")).look.place.id).toBe("cave.hut");
   expect(await fresh.stop()).toBe(0);
   await writePack(pack, original);
-  const second = await launch();
+  const script = join(home, "rulings.json");
+  await writeFile(script, "{}");
+  const second = await launch("--referee-script", script);
   expect(second.saveDirectory).toBe(directory);
   expect(await second.play("play_recap", { token })).toEqual(recap);
   expect((await second.play("play_look", { token: friend.token })).look.place.id).toBe("cave.hut");
@@ -104,17 +120,25 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   // passing as interruption, and leaves PostgreSQL to recover the unfinished transaction.
   const data = join(directory, "world", "data");
   const { password } = JSON.parse(await readFile(join(directory, "save.json"), "utf8"));
-  const port = Number((await readFile(join(data, "postmaster.pid"), "utf8")).split("\n")[3]);
-  const db = new pg.Client({
-    host: "127.0.0.1",
-    user: "clockgrove_admin",
-    database: "clockgrove",
-    password,
-    port,
-  });
-  await db.connect();
+  async function sessionDatabase() {
+    const port = Number((await readFile(join(data, "postmaster.pid"), "utf8")).split("\n")[3]);
+    const db = new pg.Client({
+      host: "127.0.0.1",
+      user: "clockgrove_admin",
+      database: "clockgrove",
+      password,
+      port,
+    });
+    await db.connect();
+    return db;
+  }
+  const budget = "SELECT enabled, limit_microusd, spent_microusd FROM clockgrove.referee_budgets";
+  const allowance = [{ enabled: true, limit_microusd: "1000000", spent_microusd: "0" }];
+  const db = await sessionDatabase();
   db.on("error", () => {});
   try {
+    expect((await db.query(budget)).rows).toEqual(allowance);
+    await db.query("UPDATE clockgrove.referee_budgets SET spent_microusd=limit_microusd");
     await db.query("BEGIN; LOCK TABLE clockgrove.journal_events IN SHARE MODE");
     const pending = second.play("play_act", move("hut")).catch(() => undefined);
     await vi.waitFor(
@@ -133,7 +157,13 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
     await db.end();
   }
   await second.stop();
-  const third = await launch();
+  const third = await launch("--referee-script", script);
+  const resumed = await sessionDatabase();
+  try {
+    expect((await resumed.query(budget)).rows).toEqual(allowance);
+  } finally {
+    await resumed.end();
+  }
   expect(await third.play("play_recap", { token })).toEqual(recap);
   expect((await third.play("play_act", move("hut"))).outcome.status).toBe("committed");
   expect(await third.stop()).toBe(0);

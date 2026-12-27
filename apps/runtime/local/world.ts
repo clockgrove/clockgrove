@@ -573,16 +573,6 @@ export async function runLocalWorld(
             [
               "UPDATE clockgrove.timeline_partitions SET routing_epoch=1;",
               localWorldPrincipalRows(issuer.issuer, scope, spaces, showcase),
-              // A scripted referee gets the same one-dollar allowance as
-              // referee.journey.postgres.test.ts; even a free scripted call reserves the owner's
-              // minimum of one microdollar. A keyed run opens the shared referee within its
-              // spending cap; the spend host still settles each call at the gateway's reported cost.
-              ...(recorded || (key && cap !== undefined)
-                ? [
-                    `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
-                    VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},true,${recorded ? 1000000 : cap});`,
-                  ]
-                : []),
               grant?.sql,
               ...(testOwner === undefined
                 ? []
@@ -605,6 +595,20 @@ export async function runLocalWorld(
               throw new Error("missing local grant receipt");
             process.stderr.write(`${grant.audit}\n`);
           }
+        }
+        // Session spend starts over even when world birth is skipped. An injected
+        // resume keeps its caller's budget. Scripted calls reserve at least one microdollar.
+        if (provided?.mode !== "resume") {
+          const allowance = recorded ? 1_000_000 : key ? cap : undefined;
+          if (allowance !== undefined || save?.resume)
+            await psqlQuery(
+              fixture.tools,
+              fixture.environment,
+              `INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
+               VALUES (${literal(scope.tenantId)},${literal(scope.worldId)},${allowance !== undefined},${allowance ?? 0})
+               ON CONFLICT (tenant_id,world_id) DO UPDATE SET
+                 enabled=excluded.enabled,limit_microusd=excluded.limit_microusd,spent_microusd=0`,
+            );
         }
         const entry = await bundling;
         const bindings = await runtimeBindings(pack);
