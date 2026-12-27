@@ -4,6 +4,7 @@ import {
   amountKind,
   countInWords,
   guestLabel,
+  personaHolder,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -12,6 +13,7 @@ import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { forceMarks, thingFasteningHold } from "../fastenings.js";
+import { examinedWriting } from "../know-how.js";
 import { visitorDark } from "../light.js";
 import {
   type CarryingMap,
@@ -127,16 +129,7 @@ function factsOf(
           },
         ]
       : []),
-    ...(canRead(policy, thing.objectId) ? tell("writing", ["sight"], authored("writing")) : []),
   ];
-}
-
-/** Whether every visitor's body knows how to read what is on a thing: anyone does, without a script. */
-function canRead(policy: CarryingMap, thingId: string): boolean {
-  const script = visitorFact(policy, thingId, "script");
-  if (script === undefined) return true;
-  const reads = visitorFact(policy, VISITOR_BODY_KIND, "reads");
-  return Array.isArray(reads) && reads.includes(script);
 }
 
 const PLACE = {
@@ -294,7 +287,12 @@ export function examineThing(
   visitor: Here,
   target: string,
 ):
-  | { readonly ok: true; readonly objectId: ObjectId; readonly examined: Examined }
+  | {
+      readonly ok: true;
+      readonly objectId: ObjectId;
+      readonly examined: Examined;
+      readonly learned?: ReturnType<typeof examinedWriting>["learned"];
+    }
   | { readonly ok: false; readonly code: string; readonly reason: string } {
   const found = resolveVisitorTarget(policy, current, visitor, target);
   if (!found.ok)
@@ -318,6 +316,11 @@ export function examineThing(
     },
   );
   const seen = senses.includes("sight");
+  const writing = seen
+    ? examinedWriting(policy, current.state, personaHolder(visitor.personaId), objectId)
+    : undefined;
+  if (writing?.words)
+    facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });
   // What an act made or divided off already says how many it is in its description.
   const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
   const marks =
@@ -330,11 +333,17 @@ export function examineThing(
     ...(marks ? [marks.trim()] : []),
     ...(more.length
       ? more.map(({ words }) => words)
-      : marks
+      : marks || writing?.notice
         ? []
         : ["You notice nothing more about it."]),
+    ...(writing?.notice ? [writing.notice] : []),
   ].join(" ");
-  return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
+  return {
+    ok: true,
+    objectId,
+    examined: { targetId: view.id, name: view.name, text, facts },
+    ...(writing?.learned.length && { learned: writing.learned }),
+  };
 }
 
 declare module "../family.js" {

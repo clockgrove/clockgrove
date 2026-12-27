@@ -18,6 +18,7 @@ import {
 } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
+import { memberPlay } from "./member-play.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { registerMediaTools } from "./world-mcp-media.js";
@@ -327,11 +328,28 @@ export async function handleWorldMcpRequest(
           },
         );
       }
+      const play =
+        subscriber &&
+        application.play &&
+        memberPlay(
+          application.play,
+          subscriber.principalId,
+          credential,
+          new URL(request.url).origin,
+        );
       for (const name of WORLD_MCP_OPERATION_TOOLS) {
+        const remove = name === "play_remove" && play;
         server.registerTool(
           name,
           {
-            inputSchema: fromJsonSchema(operationSchemas[name]),
+            inputSchema: fromJsonSchema(
+              remove
+                ? {
+                    ...envelope({ ...scoped, personId: id, token: id }, ["personId"]),
+                    oneOf: [operationSchemas[name], envelope({ token: id, personId: id })],
+                  }
+                : operationSchemas[name],
+            ),
             annotations: {
               readOnlyHint:
                 name !== "runtime_action" && name !== "play_remove" && !name.startsWith("world_"),
@@ -339,6 +357,29 @@ export async function handleWorldMcpRequest(
             ...(operationDescriptions[name] && { description: operationDescriptions[name] }),
           },
           async (args) => {
+            if (
+              remove &&
+              args &&
+              typeof args === "object" &&
+              "token" in args &&
+              typeof args.token === "string" &&
+              "personId" in args
+            ) {
+              const reply = await remove.shared.required(
+                "runtime",
+                "/v1/runtime/private-worlds/remove",
+                args.token,
+                {
+                  version: 1,
+                  ...(await remove.shared.scopeOf(args.token)),
+                  personId: args.personId,
+                },
+              );
+              return {
+                content: [{ type: "text" as const, text: JSON.stringify(reply) }],
+                structuredContent: reply,
+              };
+            }
             const result = await operateWorldMcpTool(
               application,
               { name, arguments: args },
@@ -350,6 +391,7 @@ export async function handleWorldMcpRequest(
           },
         );
       }
+      play?.register(server, fail, sent);
       registerMediaTools(server, { application, credential, fail, sent });
       server.registerTool(
         "command_submit",
@@ -369,6 +411,7 @@ export async function handleWorldMcpRequest(
     },
     {
       name: "clockgrove-world",
+      apps: subscriber && application.play?.apps,
       events: (call) =>
         worldMcpEvents(
           application,

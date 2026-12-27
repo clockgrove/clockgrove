@@ -1,6 +1,6 @@
 # Guest talk
 
-`POST /v1/runtime/guests/talk` (`version`, scope, `actorId`, `messageId`, `text`) lets a shared [guest](../world-and-play.md#player)
+`POST /v1/runtime/guests/talk` (`version`, scope, `actorId`, `messageId`, `text`) lets a [player](../world-and-play.md#player)
 talk with a resident aloud. Its words are an ordinary `visitor.say`, under the same moderation and
 personal-details checks. The resident then takes one Talk turn in a session it shares with that
 guest alone. Its answer is journaled as `VisitorSpeech` with `speakerActorId`, so whoever could hear
@@ -36,8 +36,8 @@ and by where it was heard. This holds for a member's Talk too.
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is
 the sound, and the turn gets the server's words for it.
 
-Over `/mcp` a guest calls [`play_act`](mcp/guest-play.md) with the act `talk`, for a character the look lists in
-`residents`. A `pending` answer carries the `talkId` to send again with the same words. Guests read
+Over `/mcp` a player calls [`play_act`](mcp/guest-play.md) with the act `talk`, for a character the look lists in
+`residents`. A `pending` answer carries the `talkId` to send again with the same words. Players read
 the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed.md) gives a signed-in
 visitor a description that names the resident. A member's Talk stays
 [private](conversations.md#talk-and-say).

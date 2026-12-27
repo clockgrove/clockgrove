@@ -12,6 +12,7 @@ import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refused, withPerceptions } from "../act.js";
+import { causedEvents, followed } from "../causing.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { holdsOnly, isRecord, isStringArray, joined, textsIn } from "../reading.js";
@@ -144,7 +145,13 @@ export const examiningFamily: VisitorFamily<"examining"> = {
         act.perception?.policy,
       ),
     };
+    const lifecycle = causedEvents(act, state, looked.learned ?? []);
     const append = act.append(VISITOR_EXAMINED, recorded, {
+      ...(lifecycle.length > 0 && {
+        lifecycle,
+        changed: followed(state, lifecycle),
+        remaining: act.locked.document.schedules,
+      }),
       receipt: { examined: looked.examined },
     });
     const source = seenBy(recorded, act.eventId, commandId);

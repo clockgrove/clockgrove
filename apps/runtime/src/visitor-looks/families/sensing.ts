@@ -36,7 +36,7 @@ declare module "../family.js" {
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
     readonly burning: readonly string[];
-    /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
+    /** Other visitors recognised by sight or sound. */
     readonly people: readonly PublicVisitor[];
     /** The looker was invited only to watch: no act is open to them. */
     readonly watching: true;
@@ -146,12 +146,21 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       order: 5,
       show(look) {
         const { view, lighting } = livingLook(look);
-        const acts = look.playingGuest ? playerActs(look) : [];
-        return { entities: view.entities, ...lighting, ...(acts.length && { playerActs: acts }) };
+        return { entities: view.entities, ...lighting };
+      },
+    },
+    {
+      order: 6,
+      playOnly: true,
+      playerOnly: true,
+      show(look) {
+        const acts = playerActs(look);
+        return acts.length ? { playerActs: acts } : {};
       },
     },
     {
       order: 10,
+      playOnly: true,
       async show(look) {
         const people = await peopleHere(look);
         return people.length > 0 ? { people: visiblePeople(look, people) } : {};

@@ -201,7 +201,14 @@ export function visitorUseLimit(
     return refuse("target-unsupported", "The target does not support that use.");
   if (!targetPolicy.visitorUses?.includes(use))
     return refuse("policy-denied", "Visitors may not use the target that way.");
-  const theirs = consentDenial(policy, state, { ...visitor, spaceId }, [targetId]);
+  const theirs = consentDenial(
+    policy,
+    state,
+    { ...visitor, spaceId },
+    [targetId],
+    undefined,
+    "damage",
+  );
   if (theirs) return theirs;
   if (!tool.physics || !target.physics)
     return refuse("missing-physics", "Both objects need physical properties.");
