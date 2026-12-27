@@ -11,6 +11,7 @@ export async function join(
   resume?: string,
   allowSkip?: boolean,
   name?: string,
+  admittedAs?: "play",
 ) {
   const { required, charge, command, lookAt, perceptions, placeActions } = shared;
   const identity =
@@ -21,6 +22,16 @@ export async function join(
   const scope = sharedScope(identity.scope);
   const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
   try {
+    // A resumed private token can belong to a watcher, who cannot issue visitor.join.
+    if (
+      admittedAs === undefined &&
+      identity.town &&
+      sharedScope(identity.town).worldId !== scope.worldId
+    ) {
+      const look = await lookAt(token, scope);
+      if (look.watching)
+        return { token, world: scope, as: "watch", look, ...(await perceptions(token, scope)) };
+    }
     await charge(token);
     const joined = await command(token, scope, "join", {
       ...(allowSkip !== undefined && { allowSkip }),

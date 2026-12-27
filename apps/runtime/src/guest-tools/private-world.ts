@@ -91,7 +91,13 @@ defineSharedTool({
       });
       if (started.status !== undefined) return { ...started, token };
       const { world, invitation } = started;
-      const joined = await join(shared, await inWorld(shared, token, started), undefined, name);
+      const joined = await join(
+        shared,
+        await inWorld(shared, token, started),
+        undefined,
+        name,
+        "play",
+      );
       return {
         world,
         worldName: started.worldName,
@@ -139,7 +145,7 @@ defineSharedTool<{
                   "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
               }
             : {}),
-          ...(await join(shared, bound, allowSkip, name)),
+          ...(await join(shared, bound, allowSkip, name, "play")),
         };
       const scope = await shared.authorizedScope(bound);
       const look = await shared.lookAt(bound, scope);
