@@ -53,7 +53,6 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { type CharacterModel, characterChoices } from "./game-character.js";
 import { dealHands } from "./holdings.js";
 import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
@@ -105,6 +104,13 @@ export function withoutGames<
       ? events.find(({ type }) => type === VISITOR_COMMONS)
       : undefined;
   return events.flatMap((event) => {
+    // A resident response has its own operands and audience, even in a visitor command.
+    if (
+      "attribution" in event &&
+      isRecord(event.attribution) &&
+      event.attribution.principalId === "game-character"
+    )
+      return [];
     if (event.type === CLOCK_POLICY_CHANGED) {
       if (visitorCommand === undefined) return [event];
       const change = event.payload;
@@ -189,6 +195,12 @@ function startsOf(
   });
 }
 
+export interface GameResponse {
+  readonly actor: GamePerson;
+  readonly kind: string;
+  readonly offset: number;
+}
+
 /**
  * The act with what it did to the world's games, each as an event of its own after the act's: the
  * games it started, the points it earned and the endings it brought. They are written with the act or
@@ -204,8 +216,7 @@ export function withGames(
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
   wallTime?: () => bigint,
-  model?: CharacterModel,
-  basis?: string,
+  response?: GameResponse,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
   const { tried, gameMoves, ...act } = append;
@@ -218,9 +229,9 @@ export function withGames(
     locked.physicalBranch
   )
     return act;
-  const earlier = locked.continuation?.record.games;
+  const earlier = response ? undefined : locked.continuation?.record.games;
   const from = earlier?.from ?? began;
-  const starts = startsOf(policy.games, events, earlier);
+  const starts = startsOf(policy.games, response ? events.slice(response.offset) : events, earlier);
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
   if (act.continuation)
@@ -253,16 +264,11 @@ export function withGames(
   const { principalId, worldMembershipId, personaId } = request.command.attribution;
   let earned = 0;
   const body = (who: GamePerson) => bodies.find((one) => samePerson(one, who));
-  const choices =
-    (model || locked.characterAnswers) &&
-    basis &&
-    policy.games.some((game) => game.turns?.characters)
-      ? characterChoices(request.command.commandId, basis, model, locked.characterAnswers)
-      : undefined;
-  const actor =
+  const sender =
     principalId && worldMembershipId && personaId
       ? personOf({ principalId, worldMembershipId, personaId })
       : undefined;
+  const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
   const settled = settleGames(
@@ -271,9 +277,8 @@ export function withGames(
     {
       time,
       ...(found.privateHoldings && { holdings: found.privateHoldings }),
-      ...(choices && { chooseCharacter: choices.chooseCharacter }),
       ...(gameMoves && { moves: gameMoves }),
-      inOrder: request.command.type === "world.game-deadline",
+      inOrder: !response && request.command.type === "world.game-deadline",
       ...(wallTime && (act.clockPolicy ?? locked.clockPolicy)?.running !== false && { wallTime }),
       present: (who) => {
         const visitor = body(who);
@@ -312,16 +317,20 @@ export function withGames(
       from,
       ...(actor && {
         actor,
-        ...(isVisitorCommand(type) && {
-          cause: { act: visitorActKind(type, payload), commandId: request.command.commandId },
+        ...((response || isVisitorCommand(type)) && {
+          cause: {
+            act: response?.kind ?? visitorActKind(type, payload),
+            commandId: request.command.commandId,
+          },
         }),
       }),
-      ...(arrived !== undefined && {
-        arrived: {
-          person: arrived,
-          roles: request.authorityDecision.inputs.roles.map(String),
-        },
-      }),
+      ...(!response &&
+        arrived !== undefined && {
+          arrived: {
+            person: arrived,
+            roles: request.authorityDecision.inputs.roles.map(String),
+          },
+        }),
       happened: (id) => starts.find(({ game }) => game === id)?.by,
       mayStop,
     },
@@ -331,7 +340,6 @@ export function withGames(
       return found ?? undefined;
     },
   );
-  choices?.prepare();
   if (!settled.facts.length) return act;
 
   const added: JournalEventDraft[] = [];
@@ -395,8 +403,8 @@ export function withGames(
   const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   const scoreChanges = settled.facts.flatMap((fact) => {
-    if (!actor) return [];
-    if (fact.action === "game-points" && fact.credit && samePerson(fact, actor))
+    if (!sender) return [];
+    if (fact.action === "game-points" && fact.credit && samePerson(fact, sender))
       return [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }];
     return [];
   });

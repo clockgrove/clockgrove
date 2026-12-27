@@ -14,7 +14,9 @@ import {
   fitPart,
   goneTo,
   type Holder,
+  isCharacter,
   type OwnershipPass,
+  ownerOf,
   passedAlong,
   reduceWorldEvent,
   type WorldBehaviorPolicy,
@@ -23,7 +25,10 @@ import {
 import {
   bodyOf,
   carriedLoad,
+  containerOpen,
+  DEFAULT_RELATIONSHIP_POLICY,
   decideVisitorMobility,
+  deedChoices,
   hidesVisitorItems,
   type MobilityAction,
   type MobilityState,
@@ -32,6 +37,7 @@ import {
   type Possession,
   settleSupports,
   spentDwells,
+  thingsInside,
   VISITOR_BODY_KIND,
   type VisitorMap,
   type VisitorObserver,
@@ -46,7 +52,7 @@ import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
 import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
-import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
+import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
 
@@ -102,6 +108,8 @@ export interface MobilityPayload extends RecordedActs {
   readonly action: MobilityAction;
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
+  /** Only this recipient learns a hidden gift. Kept out of receipts. */
+  readonly learnedBy?: import("@clockgrove/domain").VisitorIdentity;
   /** What a gift passed on: the giver's own things, which are the receiver's now. */
   readonly passes?: readonly OwnershipPass[];
   readonly witnesses: readonly ObjectId[];
@@ -134,6 +142,29 @@ export function installedMap(installed: InstalledVisitorPolicy): ReturnType<type
   if (!installed.spaceDefinitions)
     throw new TypeError("visitor mobility requires installed space definitions");
   return handsMap(installed);
+}
+
+/** A gift is felt by the one admitted recipient, even when someone else shares their persona. */
+export function giftDiscovery(
+  policy: VisitorMap,
+  { presentRecipient: to }: VisitorHoldings,
+  action: MobilityAction,
+) {
+  if (
+    action.kind !== "give" ||
+    action.recipient.kind !== "persona" ||
+    !to ||
+    to.recipientPersonaId !== action.recipient.personaId ||
+    !visitorItemById(policy, action.objectId)?.discoverBy
+  )
+    return {};
+  return {
+    learnedBy: {
+      personaId: to.recipientPersonaId,
+      principalId: to.recipientPrincipalId,
+      worldMembershipId: to.recipientWorldMembershipId,
+    },
+  };
 }
 
 /** Moves what the visitor holds: one thing at hand, or all of it into another space. */
@@ -217,6 +248,7 @@ export function movePossessions(
     ),
     payload: {
       action: resolved,
+      ...giftDiscovery(policy, holdings, resolved),
       ...(resolved.kind !== "crossSpace" &&
         state.structure?.some((p) => p.build && p.id === resolved.objectId) && { fitPart: true }),
       ...(broken && { prior: broken.prior }),
@@ -381,6 +413,38 @@ export function refusedMovement(
   return { ...refused(movement), mobility: movement.evidence };
 }
 
+/** Only a present owner who knows of harm to their property can intervene. */
+export function guardedPickup(act: VisitorAct, objectId: string, taking?: ObjectId) {
+  const deeds = act.perception?.policy.deeds;
+  const beliefs = act.locked.guardEvidence;
+  if (!deeds?.encounters?.includes("guard") || !beliefs?.length) return;
+  const inside = thingsInside(act.state, objectId, (container) =>
+    containerOpen(act.policy.mobility, container),
+  );
+  for (const thingId of [objectId, ...inside]) {
+    const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
+    if (owner?.kind !== "character" || owner.objectId === taking) continue;
+    const resident = findEntity(act.state.entities, owner.objectId);
+    if (!isCharacter(resident) || resident.spaceId !== act.spaceId) continue;
+    const choice = deedChoices({
+      holderId: owner.objectId,
+      at: Number(act.state.simulationTime),
+      deeds,
+      beliefs,
+      policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
+      relationships: [],
+      quiet: new Set(),
+      away: new Set(),
+    });
+    if (choice.guard)
+      return {
+        ...refused({ code: "guarded", reason: "The owner is here and guarding their belongings." }),
+        visitorDenial: "policy-denied",
+      };
+  }
+  return undefined;
+}
+
 /** Moves one thing within the visitor's room and records it. */
 export function moveThing(
   act: VisitorAct,
@@ -390,6 +454,17 @@ export function moveThing(
 ): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
+  if (
+    action.kind === "pickup" ||
+    action.kind === "removeFromContainer" ||
+    (action.kind === "placeInContainer" &&
+      act.locked.guardEvidence?.length &&
+      onDoer(act, held, action.containerId) &&
+      !onDoer(act, held, action.objectId))
+  ) {
+    const denial = guardedPickup(act, action.objectId);
+    if (denial) return { ...denial, mobility: moved.evidence };
+  }
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.
   const placed =

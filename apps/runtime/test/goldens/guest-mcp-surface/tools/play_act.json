@@ -64,7 +64,8 @@
                 "enum": [
                   "pickup",
                   "drop",
-                  "give"
+                  "give",
+                  "recall"
                 ]
               },
               "thingId": {
@@ -82,7 +83,7 @@
               "thingId"
             ],
             "additionalProperties": false,
-            "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. Ids are those a look listed."
+            "description": "Pick up a thing, drop one you hold, or give it to the person, character or animal `toId`, who may decline. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed."
           },
           {
             "type": "object",
@@ -794,6 +795,176 @@
             ],
             "additionalProperties": false,
             "description": "Put a thing you hold into a container."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "fasten"
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "target"
+            ],
+            "additionalProperties": false,
+            "description": "Fasten a way or thing."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "unfasten"
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "target"
+            ],
+            "additionalProperties": false,
+            "description": "Unfasten a way or thing."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "force"
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1
+              },
+              "toolId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "target"
+            ],
+            "additionalProperties": false,
+            "description": "Force a way or thing, optionally with a pry tool."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "brace"
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "exit": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "exit"
+            ],
+            "additionalProperties": false,
+            "description": "Brace an exit with a thing you hold or a carrier here."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "bar"
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "targetId"
+            ],
+            "additionalProperties": false,
+            "description": "Bar a container or closed thing (targetId) with a rigid object (objectId)."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "hit"
+              },
+              "toolId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "toolId",
+              "targetId"
+            ],
+            "additionalProperties": false,
+            "description": "Hit a thing with a tool you hold. Only after agreeing to a warning, repeat with its confirm."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "mend"
+              },
+              "toolId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "materialId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "toolId",
+              "targetId",
+              "materialId"
+            ],
+            "additionalProperties": false,
+            "description": "Mend a thing with a held tool and matching material. Only after agreeing to a warning, repeat with its confirm."
           }
         ]
       },

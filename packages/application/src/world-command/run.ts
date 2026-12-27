@@ -45,11 +45,12 @@ import {
   WorldBehaviorMismatchError,
 } from "./errors.js";
 import { CharactersPrepared } from "./game-character.js";
-import { refusedAfterTheEnd, withGames } from "./games.js";
+import { type GameResponse, refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
 import { appendControl, headOf, worldReactionDispatches } from "./record.js";
+import { playResidents } from "./resident-play.js";
 import { withRounds } from "./rounds.js";
 import { withStanding } from "./standing.js";
 import type {
@@ -130,9 +131,10 @@ export async function runWorldCommand(
   const pursuers = installed && pursuersOf(installed).length > 0;
   const timedMap = placementPolicy && (pursuers || placementPolicy.residentRounds?.length);
   // The world's own command settles a sealed round, whose orders are its players' acts.
-  const settles =
-    command.type === "world.game-deadline" &&
-    installed?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed"));
+  const sealed = installed?.games?.some((game) =>
+    game.turns?.phases.some(({ rule }) => rule === "sealed"),
+  );
+  const settles = command.type === "world.game-deadline" && sealed;
   const spaces =
     goes || timedMap || leaves || settles
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
@@ -223,10 +225,16 @@ export async function runWorldCommand(
           perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
         }
       : undefined;
+  // A sealed round can settle someone else's pickup alongside the triggering act.
+  const guards =
+    (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
+      ? perception.actors.filter((id) => learningOn(beliefs, id))
+      : [];
   const learning =
-    request.clockCommand === undefined && (learners.length > 0 || lead)
+    request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }
             : {}),
@@ -255,6 +263,12 @@ export async function runWorldCommand(
     ports.journal.executeWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
+        const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
+        if (residents && locked.live) {
+          // Trials share the same immutable document, as with standing acts.
+          const { live: _, ...snapshot } = locked;
+          locked = snapshot;
+        }
         decided = locked.utilityAnswer;
         if (
           changesetId !== undefined &&
@@ -294,23 +308,54 @@ export async function runWorldCommand(
             throw new PlaceMessageRefusedError(
               `${placeMessage.kind}: ${JSON.stringify(step.stableResult)}`,
             );
-          return withHoldings(
-            journalRequest,
-            locked,
-            withGames(
+          const settle = (step: WorldCommandAppend, response?: GameResponse) =>
+            withHoldings(
               journalRequest,
               locked,
-              step,
+              withGames(
+                journalRequest,
+                locked,
+                step,
+                games,
+                mayStop,
+                perceived,
+                began,
+                wallTime,
+                response,
+              ),
               games,
-              mayStop,
-              perceived,
-              began,
+              !!residents,
+            );
+          const first = settle(step);
+          if (
+            !residents ||
+            !installed ||
+            !behavior ||
+            !first.after ||
+            !first.events.length ||
+            first.continuation ||
+            locked.physicalBranch
+          )
+            return first;
+          const { after: _, ...played } = playResidents(
+            {
+              request: journalRequest,
+              locked,
+              behavior,
+              installed: ports.visitors ?? {
+                policy: installed,
+                contentHash: behavior.contentHash,
+                ...(spaces && { spaceDefinitions: spaces }),
+                ...(facts && { facts }),
+              },
+              perception: perceived,
               wallTime,
-              model,
-              String(revision),
-            ),
-            games,
+            },
+            first,
+            settle,
+            model,
           );
+          return played;
         };
         const anchor = locked.visitorAnchor;
         if (visit) {

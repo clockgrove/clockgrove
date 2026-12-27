@@ -242,6 +242,8 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
+  /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
+  readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];
 }
 
@@ -251,6 +253,8 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
+  /** Read guard evidence for these learners even between scheduled decisions. */
+  readonly guards?: readonly string[];
   readonly actorIds: readonly string[];
   /** Present when a decision may take a thing: the step then reads what visitors carry. */
   readonly possessions?: true;

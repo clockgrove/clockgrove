@@ -14,7 +14,7 @@ import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { HAWTHORN, HOUR, STILE, serving } from "./wickerfold-world.js";
+import { advanceWickerfold, HAWTHORN, HOUR, STILE, serving } from "./wickerfold-world.js";
 
 // Wickerfold with the Stile and Hawthorn beds' crop, can and basket, and Bettany, left out of the
 // visitor policy's entities: visitors are shown none of them, so nothing they read may name one. The
@@ -84,17 +84,7 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
       const done = { status: "committed", placeId: "wick.village", text: "Done." };
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("shared_commons", { token, ...args })).value.outcome;
-      const advance = async (throughMs: number) => {
-        const response = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await response.json()).toMatchObject({ complete: true });
-      };
+      const advance = advanceWickerfold(world);
       // Everything a guest reads: its plot, offers and report, every name and line checked.
       const reads: unknown[] = [];
       const read = async (token: string) => {

@@ -14,7 +14,9 @@ import { guestWorlds, poster, type World } from "./guest-shared-world.js";
 
 // A twenty-minute day: the local clock advance steps through every minute of it.
 const DAY_MS = 1_200_000;
-const short = { dayLengthMs: BigInt(DAY_MS) };
+// The pack's rules make it rain on each choice the keeper makes, and they run between advances. How many
+// advances a day takes depends on the machine, so without this the rain could fill the paper.
+const short = { dayLengthMs: BigInt(DAY_MS), steadyWeather: true } as const;
 const gazette = {
   name: "The Beacon Ledger",
   masthead: "Charts, weather and comings and goings on the point.",

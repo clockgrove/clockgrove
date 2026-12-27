@@ -282,16 +282,8 @@ export const toldText = ({ round, by, outcomes }: RoundTold): string =>
  * its seats, and a closed one those it closed with.
  */
 // package-export
-export function orderers(game: GameDeclaration, open: OpenGame, { from }: SealedRules) {
-  const characters = game.turns?.characters ?? [];
-  const playing = open.players.filter(
-    (one) =>
-      one.status === "playing" &&
-      !(
-        one.principalId === "game-character" &&
-        characters.some(({ actorId }) => actorId === one.personaId)
-      ),
-  );
+export function orderers(_game: GameDeclaration, open: OpenGame, { from }: SealedRules) {
+  const playing = open.players.filter((one) => one.status === "playing");
   return from === "everyone"
     ? playing
     : playing.filter((one) => playing.find(({ sideId }) => sideId === one.sideId) === one);

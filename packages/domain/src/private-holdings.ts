@@ -14,6 +14,8 @@ export interface HoldingPiece {
 
 /** Pieces a pack deals out, each for its holder alone. */
 export interface HoldingDeclaration {
+  /** On crossing to another place, keep here for return, hand back (default), or take along. */
+  readonly crossing?: "keep" | "return" | "carry";
   readonly piles?: readonly { readonly id: string; readonly face: "up" | "down" }[];
   readonly id: string;
   /** The named random stream of the world they are shuffled from. */

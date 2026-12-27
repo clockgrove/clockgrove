@@ -16,7 +16,7 @@ import { type VisitorHeard, visitorHeard } from "@clockgrove/persistence";
 import { type LivingScene, livingLook } from "../../visitor-look.js";
 import { readVisitorTurn } from "../../visitor-turn.js";
 import { actsOf, type LookFamily } from "../family.js";
-import { peopleHere } from "../people.js";
+import { peopleHere, visiblePeople } from "../people.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -107,7 +107,7 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       order: 10,
       async show(look) {
         const people = await peopleHere(look);
-        return people.length > 0 ? { people: people.map(look.person) } : {};
+        return people.length > 0 ? { people: visiblePeople(look, people) } : {};
       },
     },
     { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },

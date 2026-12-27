@@ -57,6 +57,7 @@ export interface MapSight {
 
 /** What the visitor sees by: the map as it is to them, where they stand, hold and have found. */
 export interface Sight extends Standing {
+  readonly facts?: InstalledVisitorPolicy["facts"];
   readonly act: import("@clockgrove/domain").StandingAct | undefined;
   readonly policy: VisitorMap;
   readonly possessions: PlaceGlance["view"]["possessions"];
@@ -84,6 +85,8 @@ export interface Look extends Read {
   readonly view: Extract<View, { ok: true }>;
   /** The looker is a guest of the world's shared space. */
   readonly guest: boolean;
+  /** Only the acting guest receives choices for play_act. */
+  readonly playingGuest?: true;
   /** The looker was invited only to watch. */
   readonly watching: boolean;
   /** The clock policy the place runs by; undefined for one that has none yet. */

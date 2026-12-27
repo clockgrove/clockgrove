@@ -19,6 +19,8 @@ import {
 } from "../local/world.js";
 import { eventClient, visitor } from "./guest-shared-world.js";
 
+import { advanceWickerfold } from "./wickerfold-world.js";
+
 const STILE = "wick.plot-green-1";
 const HOUR = 3_600_000;
 
@@ -76,17 +78,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
     };
 
     const before = await serve("provision", async (world, call) => {
-      const advance = async (throughMs: number) => {
-        const response = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await response.json()).toMatchObject({ complete: true });
-      };
+      const advance = advanceWickerfold(world);
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("shared_commons", { token, ...args })).value.outcome;
       const done = { status: "committed", placeId: "wick.village", text: "Done." };

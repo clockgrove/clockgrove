@@ -1,6 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import { findEntity, personaHolder } from "@clockgrove/domain";
-import { afterBar, type MobilityAction } from "@clockgrove/kernel";
+import { afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
 import { damageReceipt } from "../damage.js";
@@ -8,7 +8,7 @@ import { recoverActs } from "../deeds.js";
 import { VISITOR_MOBILITY } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { actorHolding, moveThing, replayMobility } from "../mobility.js";
+import { actorHolding, type MobilityPayload, moveThing, replayMobility } from "../mobility.js";
 import { giftTakers, movableKinds, offer } from "../offers.js";
 import { actionOf, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
@@ -52,6 +52,7 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
   commands: [VISITOR_MOBILITY],
   events: [VISITOR_MOBILITY],
   perceived: true,
+  checksGuards: true,
   decode: ({ payload, installed }) =>
     installed.spaceDefinitions && holdsOnly(payload, "action")
       ? joined({ action: decodeCarrying(payload.action) })
@@ -128,7 +129,12 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      const next = passingFacts(holderFacts(state, action.objectId, holder), payload);
+      const { learnedBy } = payload as MobilityPayload;
+      const passed = passingFacts(
+        holderFacts(state, action.objectId, holder, { gift: !!learnedBy }),
+        payload,
+      );
+      const next = learnedBy ? recordDiscovery(passed, learnedBy, action.objectId) : passed;
       if (action.kind !== "drop" || !isRecord(payload) || typeof payload.spaceId !== "string")
         return next;
       if (typeof payload.barTarget === "string")
