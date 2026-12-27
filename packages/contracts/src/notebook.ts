@@ -59,6 +59,9 @@ export type NotebookEntry =
     });
 
 export interface NotebookPage {
+  /** The whole readable damage account, oldest first, independent of handling pages. */
+  readonly changes?: readonly NotebookChange[];
+  readonly shows?: string;
   readonly version: 1;
   /** Oldest first. */
   readonly entries: readonly NotebookEntry[];
@@ -139,16 +142,68 @@ function entry(value: unknown, path: string): NotebookEntry {
   });
 }
 
+const details = [
+  "from",
+  "by",
+  "tool",
+  "used",
+  "made",
+  "after",
+  "on",
+  "place",
+  "cause",
+  "act",
+  "target",
+] as const;
+const groups = ["pieces", "spilled"] as const;
+export type NotebookChange =
+  | { readonly kind: "missed" }
+  | ({
+      readonly kind: "change";
+      readonly thing: string;
+      readonly how: string;
+      readonly to: string;
+    } & Partial<Readonly<Record<(typeof details)[number], string>>> &
+      Partial<Readonly<Record<(typeof groups)[number], readonly string[]>>>);
+
+export function decodeNotebookChange(value: unknown, path: string): NotebookChange {
+  const input = record(value, path);
+  if (input.kind === "missed") {
+    exactKeys(input, ["kind"], [], path);
+    return freeze({ kind: "missed" as const });
+  }
+  exactKeys(input, ["kind", "thing", "how", "to"], [...details, ...groups], path);
+  if (input.kind !== "change") throw new ContractDecodeError(path, "expected a change");
+  const fields: Partial<Record<(typeof details)[number], string>> = {};
+  for (const key of details)
+    if (input[key] !== undefined) fields[key] = string(input[key], path + "." + key);
+  const ids: Partial<Record<(typeof groups)[number], readonly string[]>> = {};
+  for (const key of groups)
+    if (input[key] !== undefined) ids[key] = freeze(array(input[key], path + "." + key, string));
+  return freeze({
+    kind: "change" as const,
+    thing: string(input.thing, path + ".thing"),
+    how: string(input.how, path + ".how"),
+    to: string(input.to, path + ".to"),
+    ...fields,
+    ...ids,
+  });
+}
+
 /** Decodes `POST /v1/runtime/visitors/notebook`. */
 export function decodeNotebookPage(value: unknown, path = "notebook"): NotebookPage {
   const input = record(value, path);
-  exactKeys(input, ["version", "entries"], ["earlier", "partial"], path);
+  exactKeys(input, ["version", "entries"], ["earlier", "partial", "changes", "shows"], path);
   literalVersion(input.version, 1, `${path}.version`);
   const earlier = optional(input, "earlier", string, path);
   if (input.partial !== undefined && input.partial !== true)
     throw new ContractDecodeError(`${path}.partial`, "expected true");
   return freeze({
     version: 1,
+    ...(input.changes !== undefined && {
+      changes: freeze(array(input.changes, path + ".changes", decodeNotebookChange)),
+    }),
+    ...(input.shows !== undefined && { shows: string(input.shows, path + ".shows") }),
     entries: freeze(array(input.entries, `${path}.entries`, entry)),
     ...(earlier !== undefined && { earlier }),
     ...(input.partial === true && { partial: true }),
