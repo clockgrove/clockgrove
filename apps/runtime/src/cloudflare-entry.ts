@@ -4763,7 +4763,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorLeft(scope, context, target, before),
+            owner.visitorLeft(
+              scope,
+              context,
+              (client) => composeArtifactStore(env, client),
+              target,
+              before,
+            ),
           );
         },
         notebook: async (asked, caller, query) => {

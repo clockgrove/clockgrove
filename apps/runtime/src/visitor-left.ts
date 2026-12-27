@@ -2,6 +2,7 @@
 // recorded events (issue 1931): the one that last put it down and the one that brought it in. Then who
 // wrote on it or tore it up, and what it answers or is answered by (issue 1932).
 
+import type { ArtifactStore } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
@@ -46,6 +47,7 @@ type Read = Pick<
 export async function perceivedMedia(
   client: PostgreSqlClient,
   reader: PostgreSqlWorldOwnerReader,
+  artifacts: ArtifactStore,
   context: TrustedExecutionContext,
   scope: RuntimeScope,
   stored: HydratedWorldOwner,
@@ -75,6 +77,7 @@ export async function perceivedMedia(
       audience: { ...scope, privacyClass: "public_scene", interest: NO_SCENE_INTEREST },
     },
     {
+      artifacts,
       after: since - 1n,
       stored,
       describe: false,
