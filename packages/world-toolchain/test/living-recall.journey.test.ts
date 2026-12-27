@@ -122,6 +122,13 @@ it("searches and replays recall only for a player who knows the thing at entry",
       from = edge.to;
     }
   }
+  const gift = { player: 1, kind: "offer", act: { kind: "give", objectId, to: "guest-2" } };
+  expect(
+    replay([pickup, gift, { ...move, player: 2 }, { ...recall, player: 1 }, pickup]),
+  ).toMatchObject({
+    status: "ok",
+    result: { ending: "returned", steps: 5 },
+  });
   for (const path of [
     [pickup, { ...recall, player: 1 }],
     [pickup, { ...move, player: 2 }, recall],
