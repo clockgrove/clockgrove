@@ -1,6 +1,12 @@
 import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
-import { relocated, type VisitorBody, type WorldState, withContents } from "@clockgrove/domain";
-import { clearExposure, withPlacedBody } from "./bodies.js";
+import {
+  clearExposure,
+  relocated,
+  type VisitorBody,
+  type WorldState,
+  withContents,
+} from "@clockgrove/domain";
+import { withPlacedBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
 
 /** The fall and the return are one transition. Only holdings here belong to this body. */

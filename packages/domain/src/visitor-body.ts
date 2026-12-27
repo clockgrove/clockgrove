@@ -135,6 +135,12 @@ const playerNeedsSchema = vitals
 
 export type PlayerNeeds = Readonly<z.infer<typeof playerNeedsSchema>>;
 
+export function clearExposure(needs: PlayerNeeds): PlayerNeeds {
+  if (needs.exposureMs === undefined) return needs;
+  const { exposureMs, ...rest } = needs;
+  return rest;
+}
+
 /** Only the time-dependent fields, in the order of the participating bodies. */
 export type PlayerVitals = Readonly<z.infer<typeof vitals>>;
 

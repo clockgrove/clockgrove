@@ -1,10 +1,10 @@
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
+  clearExposure,
   createWorldState,
   DomainValidationError,
   findEntity,
   type Holder,
-  type PlayerNeeds,
   sha256Hex,
   type VisitorBody,
   type VisitorIdentity,
@@ -174,12 +174,6 @@ export function withPlacedBody(state: WorldState, body: VisitorBody) {
       : { ...other, needs: { ...other.needs, worn } };
   }
   return withBody({ ...state, visitors: state.visitors?.map(dressed) ?? [] }, dressed(body));
-}
-
-export function clearExposure(needs: PlayerNeeds): PlayerNeeds {
-  if (needs.exposureMs === undefined) return needs;
-  const { exposureMs, ...rest } = needs;
-  return rest;
 }
 
 function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {

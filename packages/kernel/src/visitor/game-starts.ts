@@ -2,6 +2,7 @@ import type { SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   type AssignedStart,
   borneBy,
+  clearExposure,
   createWorldState,
   findEntity,
   type GameDeclaration,
@@ -14,7 +15,6 @@ import {
   samePerson,
   type WorldState,
 } from "@clockgrove/domain";
-import { clearExposure } from "./bodies.js";
 import { exposed } from "./light.js";
 
 export function availableStarts(game: GameDeclaration, open?: OpenGame) {

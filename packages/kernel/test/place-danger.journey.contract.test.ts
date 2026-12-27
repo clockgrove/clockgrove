@@ -7,6 +7,8 @@ import {
   applyVitals,
   createWorldState,
   elapsedVitals,
+  personaHolder,
+  reducePersonEvent,
   type VisitorIdentity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -72,7 +74,7 @@ async function setup(policy: Pick<VisitorMap, "playerNeeds"> = map) {
       rules,
     );
   }
-  return { state, advance };
+  return { state, advance, attribution: world.template.attribution };
 }
 
 it("leaves ordinary elapsed records unchanged", async () => {
@@ -91,6 +93,52 @@ it("leaves ordinary elapsed records unchanged", async () => {
       integratedAt: 1000n,
     },
   ]);
+});
+
+it("resets exposure for both bearers when a joint carry leaves danger", async () => {
+  const { state, advance, attribution } = await setup();
+  const joined = placeBody(
+    state,
+    friend,
+    { kind: "joined", spaceId: room },
+    "friend" as EventId,
+    map,
+  );
+  const warned = advance(joined, 900n, dangers);
+  const { pose, archetypeId } = state.entities[0]!;
+  const objectId = "chest" as ObjectId;
+  const by = personaHolder(player.personaId);
+  const bearers = [by, personaHolder(friend.personaId)];
+  const lifted = createWorldState({
+    ...warned,
+    entities: [...warned.entities, { objectId, spaceId: room, pose, archetypeId }].sort((a, b) =>
+      a.objectId < b.objectId ? -1 : 1,
+    ),
+    lifts: [{ objectId, people: 2, bearers, asked: [], up: true }],
+  });
+  function carry(before: WorldState, fromSpaceId: SpaceId, spaceId: SpaceId, exit: string) {
+    const { tenantId, worldId, timelineId, partitionId, simulationTime } = before;
+    return reducePersonEvent(before, {
+      tenantId,
+      worldId,
+      timelineId,
+      partitionId,
+      simulationTime,
+      attribution,
+      policyVersions: {},
+      schemaVersion: 1,
+      type: "lift.carried",
+      payload: { by, bearers, objectId, fromSpaceId, spaceId, exit, pose },
+    });
+  }
+  const away = carry(lifted, room, hut, "out");
+  for (const row of elapsedVitals(away.visitors!)) expect(row).not.toHaveProperty("exposureMs");
+  const back = advance(carry(away, hut, room, "in"), 1000n, dangers);
+  for (const who of [player, friend]) {
+    expect(body(warned, who).needs?.exposureMs).toBe(900);
+    expect(body(away, who).spaceId).toBe(hut);
+    expect(body(back, who).needs).toMatchObject({ health: 10000, exposureMs: 100 });
+  }
 });
 
 it("tracks exposure across elapsed events, replay and same-clock reentry", async () => {
