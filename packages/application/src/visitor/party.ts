@@ -5,12 +5,14 @@ import {
   personaHolder,
   type VisitorBody,
   visitorKey,
+  withContents,
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   crossingHelpDenial,
   decideLiftCarried,
   decideVisitorAction,
+  departureClearance,
   followBinding,
   meetsExitRequirement,
   sensesOf,
@@ -75,7 +77,16 @@ function permitted(act: VisitorAct, body: VisitorBody, moved: Move, joint: boole
     spaceId,
     exit,
   );
-  return going.ok ? going.payload.objectIds : undefined;
+  if (!going.ok) return;
+  const baggage = going.payload.objectIds;
+  const clearance = departureClearance(
+    state,
+    act.behavior.policy,
+    installed.policy,
+    withContents(state.entities, baggage),
+    new Set([personaId]),
+  );
+  return "path" in clearance ? undefined : baggage;
 }
 
 /** Only direct followers of a mover respond. Carrying commits every bearer to the same way. */
