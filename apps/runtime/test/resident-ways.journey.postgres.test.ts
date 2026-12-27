@@ -52,6 +52,18 @@ async function ways() {
       value.policy.occlusions.push({ observerId: "beacon.desk", modality: "sight" });
     },
   );
+  const disclosure = "policies/disclosure.json";
+  resources[disclosure] = encodeResource({
+    type: "clockgrove.disclosure-policy",
+    schemaVersion: 1,
+    actors: [{ actorId: keeper, withhold: [] }],
+  });
+  manifest.policies.push({
+    id: "beacon.disclosure",
+    version: 1,
+    path: disclosure,
+    sha256: await sha256Hex(resources[disclosure]),
+  });
   const rule = answer(keeper, "sound", "VisitorSpeech", null, "character.let-go", {});
   for (const { path } of manifest.rules) delete resources[path];
   const path = "rules/release.json";
@@ -200,7 +212,12 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
       ]);
       expect((await perceives()).perceived.join(" ")).toContain("lets go of gate.");
       const post = (path: string, fields: object) =>
-        owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
+        owner.request(`/v1/runtime/${path}`, {
+          version: 1,
+          ...scope,
+          spaceId: "beacon.hall",
+          ...fields,
+        });
       const created = await post("conversations/create", { actorId: keeper });
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
