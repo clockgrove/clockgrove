@@ -29,63 +29,67 @@ it("searches and replays recall only for a player who knows the thing at entry",
     return reply;
   };
   const objectId = "beacon.hammer";
-  await writePack(
-    cwd,
-    await editVisitorPolicy(await privateLighthouseSource(), (policy) => ({
-      ...policy,
-      livingOnly: true,
-      maximumPlayers: 2,
-      spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({
-        ...space,
-        exits: space.exits.filter((e) => e.name === "north"),
-      })),
-      mobility: {
-        ...policy.mobility,
-        acceptsGifts: [],
-        archetypes: policy.mobility!.archetypes.map((a) => ({
-          ...a,
-          mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
+  const gallery = async (event: boolean) =>
+    writePack(
+      cwd,
+      await editVisitorPolicy(await privateLighthouseSource(), (policy) => ({
+        ...policy,
+        livingOnly: true,
+        maximumPlayers: 2,
+        spaces: policy.spaces.map(({ denyEntry: _, ...space }) => ({
+          ...space,
+          exits: space.exits.filter((e) => e.name === "north"),
         })),
-      },
-      games: [
-        {
-          id: "race",
-          name: "Race",
-          about: "Bring the hammer back from the one-way gallery.",
-          players: { min: 2, max: 2 },
-          start: { on: "players" },
-          score: {
-            name: "Delivery",
-            points: [
+        mobility: {
+          ...policy.mobility,
+          acceptsGifts: [],
+          archetypes: policy.mobility!.archetypes.map((a) => ({
+            ...a,
+            mobility: a.id === "beacon.hammer-kind" ? "world" : "anchored",
+          })),
+        },
+        games: [
+          {
+            id: "race",
+            name: "Race",
+            about: "Bring the hammer back from the one-way gallery.",
+            players: { min: 2, max: 2 },
+            start: event
+              ? { on: "event", type: "visitor.mobility", thing: objectId }
+              : { on: "players" },
+            score: {
+              name: "Delivery",
+              points: [
+                {
+                  id: "delivered",
+                  worth: 1,
+                  when: { is: "thing-in", thing: objectId, space: "beacon.gallery" },
+                },
+              ],
+            },
+            endings: [
               {
-                id: "delivered",
-                worth: 1,
-                when: { is: "thing-in", thing: objectId, space: "beacon.gallery" },
+                id: "returned",
+                name: "Returned",
+                how: "Take the returned hammer.",
+                says: "Done.",
+                result: "win",
+                when: {
+                  is: "all",
+                  of: [
+                    { is: "score", atLeast: 1 },
+                    { is: "thing-in", thing: objectId, space: "beacon.hall" },
+                    { is: "player-holds", thing: objectId },
+                  ],
+                },
               },
             ],
           },
-          endings: [
-            {
-              id: "returned",
-              name: "Returned",
-              how: "Take the returned hammer.",
-              says: "Done.",
-              result: "win",
-              when: {
-                is: "all",
-                of: [
-                  { is: "score", atLeast: 1 },
-                  { is: "thing-in", thing: objectId, space: "beacon.hall" },
-                  { is: "player-holds", thing: objectId },
-                ],
-              },
-            },
-          ],
-        },
-      ],
-    })),
-  );
+        ],
+      })),
+    );
 
+  await gallery(false);
   const pickup = { player: 1, kind: "pickup", objectId };
   const move = { player: 1, kind: "move", exit: "north" };
   const recall = { player: 2, kind: "offer", act: { kind: "recall", objectId } };
@@ -141,4 +145,13 @@ it("searches and replays recall only for a player who knows the thing at entry",
       result: { index: path.length - 1 },
     });
   }
+
+  // The pickup itself seats the players, after the hammer has disappeared from view.
+  await gallery(true);
+  const triggered = run("winnability", "--max-positions", "350");
+  expect(triggered.result.walkthrough).toEqual([pickup, move, recall, take]);
+  expect(replay([pickup, move, leave, recall, take])).toMatchObject({
+    status: "ok",
+    result: { ending: "returned", steps: 5 },
+  });
 });
