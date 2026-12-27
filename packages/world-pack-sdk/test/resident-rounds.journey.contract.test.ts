@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 0.1
-// test-claim: A living pack declares a timed round with a loose exchange and delivery, bound to real exits and a placed character.
+// test-claim: Living rounds and decision menus bind to real exits and placed characters, with a usable decision fallback.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
@@ -71,7 +71,7 @@ const ports: WorldPackPorts = {
   },
 };
 
-async function pack(actorId: string, start: string, time = "play") {
+async function pack(actorId: string, start: string, time = "play", extra: object = {}) {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, value: unknown) {
     const path = id + ".json";
@@ -113,7 +113,11 @@ async function pack(actorId: string, start: string, time = "play") {
     ],
     policies: [
       await resource("unit.clock", { ...(fixture("policies/clock") as object), time }),
-      await resource("unit.visitors", { ...policy, residentRounds: [{ ...round, actorId }] }),
+      await resource("unit.visitors", {
+        ...policy,
+        ...extra,
+        residentRounds: [{ ...round, actorId }],
+      }),
     ],
     spaces: await Promise.all(policy.spaces.map(({ id }) => resource(id, { ...hall, id }))),
     archetypes: [
@@ -197,4 +201,77 @@ it("rejects impossible routes and ambiguous transfers at the offending field", (
         path: "visitorPolicy.residentRounds[0]." + field,
       }),
     );
+});
+
+it("validates resident decisions against the living pack and its local menu", async () => {
+  const flee = { id: "flee", label: "Run outside", effect: { kind: "go", exit: "outside" } };
+  const wait = { id: "wait", label: "Stay silent", effect: { kind: "quiet" } };
+  const point = {
+    id: "corner",
+    actorId: "port.keeper",
+    spaceId: "port.hall",
+    when: { kind: "act", label: "Corner the keeper" },
+    model: { alias: "resident", maxCostMicrousd: 500 },
+    choices: [
+      flee,
+      { id: "bluff", label: "Bluff", effect: { kind: "say", line: "I have the key." } },
+      wait,
+    ],
+    fallback: "wait",
+  };
+  const arrival = {
+    id: "arrival",
+    actorId: "port.courier",
+    spaceId: "port.pier",
+    when: { kind: "enter" },
+    choices: [point.choices[1], wait],
+    fallback: "bluff",
+  };
+  const residentDecisions = [point, arrival];
+  expect(parseVisitorPolicy({ ...policy, residentDecisions }).residentDecisions).toEqual(
+    residentDecisions,
+  );
+  const validate = (actorId: string, time = "play") =>
+    pack("port.courier", "port.hall", time, {
+      residentDecisions: [{ ...point, actorId }, arrival],
+    });
+  const valid = await validate("port.keeper");
+  expect(valid.ok || valid.error).toBe(true);
+  expect(await validate("port.box")).toMatchObject({
+    ok: false,
+    error: {
+      code: "INVALID_POLICY",
+      path: expect.stringContaining(".residentDecisions[0].actorId"),
+    },
+  });
+  expect(await validate("port.keeper", "own")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: expect.stringMatching(/\.residentDecisions$/u) },
+  });
+  for (const [change, field] of [
+    [{ choices: [wait] }, "choices"],
+    [{ choices: [wait, wait] }, "choices[1].id"],
+    [{ fallback: "unknown" }, "fallback"],
+    [{ fallback: "flee" }, "fallback"],
+    [{ model: { alias: "resident", maxCostMicrousd: 0 } }, "model.maxCostMicrousd"],
+    [{ spaceId: "port.pier" }, "choices[0].effect.exit"],
+    [{ choices: [{ ...wait, effect: { kind: "invent" } }, flee] }, "choices[0].effect.kind"],
+    [{ when: { kind: "turn" } }, "when.kind"],
+  ] as const)
+    expect(() =>
+      parseVisitorPolicy({ ...policy, residentDecisions: [{ ...point, ...change }] }),
+    ).toThrow(
+      expect.objectContaining({
+        code: "INVALID_POLICY",
+        path: "visitorPolicy.residentDecisions[0]." + field,
+      }),
+    );
+  expect(() =>
+    parseVisitorPolicy({ ...policy, residentDecisions: [arrival, { ...arrival, id: "again" }] }),
+  ).toThrow(
+    expect.objectContaining({
+      code: "INVALID_POLICY",
+      path: "visitorPolicy.residentDecisions[1].when",
+    }),
+  );
 });
