@@ -247,7 +247,8 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             WHERE timeline_id = '${mine.scope.timelineId}' AND partition_sequence <= ${head}`);
         const written = await record();
 
-        // A snapshot sweep reads the completed hour, but its write arrives after undo and the next act.
+        // Keep the sweep’s reference to the completed hour. A second writer of the same
+        // snapshot can finish after undo deletes the first writer’s row.
         const scope = {
           tenantId: decodeOpaqueId(mine.scope.tenantId, "TenantId"),
           worldId: decodeOpaqueId(mine.scope.worldId, "WorldId"),
@@ -264,8 +265,9 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
           privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
         };
-        const old = await withClient(fixture.environment, async client =>
-          (await new PostgreSqlSnapshotStore(client).list(system, scope)).at(-1));
+        const old = await withClient(fixture.environment, async (client) =>
+          (await new PostgreSqlSnapshotStore(client).list(system, scope)).at(-1),
+        );
         expect(old?.coveredPartitionSequence).toBe(BigInt(head));
         if (!old) throw new Error("missing snapshot");
 
@@ -292,19 +294,22 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           takenBack: true,
         });
 
+        const published = await withClient(fixture.environment, async (client) => {
+          try {
+            return await new PostgreSqlSnapshotStore(client).record(system, old);
+          } catch (error) {
+            if (!(error instanceof SnapshotConflictError)) throw error;
+            return undefined;
+          }
+        });
+
         // Play goes on as in the world that never saw it.
         await Promise.all(
           [mine, fresh].map(async (of) => {
-            await water(of);
+            expect(await water(of)).toMatchObject({ status: "committed" });
             if (of === mine) {
-              await withClient(fixture.environment, async (client) => {
-                try {
-                  await new PostgreSqlSnapshotStore(client).record(system, old);
-                } catch (error) {
-                  if (!(error instanceof SnapshotConflictError)) throw error;
-                }
-              });
               expect((await look(mine)).holding.pieces).toHaveLength(2);
+              expect(published).toBeUndefined();
             }
             await hours(of, 1);
           }),
@@ -437,7 +442,8 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         // She has not been told, and is not done with them: a closed conversation leaves its thread free.
         expect(await talk("What of the bed?")).toBe(LIE);
       };
-      await Promise.all([lastAct(), friends(), everyKind()]);
+      // The first clock advance sweeps all worlds. Take it in mine so its snapshot covers the hour.
+      await Promise.all([lastAct().then(friends), everyKind()]);
     });
   });
 }, 300_000);
