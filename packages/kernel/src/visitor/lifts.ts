@@ -123,6 +123,7 @@ export function wayHelperDenial(
         why +
         ".",
     );
+  return undefined;
 }
 
 /** The map without whose things are whose, which is asked of all who lift at once (`withheld`). */

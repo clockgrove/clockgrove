@@ -1,4 +1,4 @@
-import { type Holder, openLifts, personaHolder, sameHolder, visitorKey } from "@clockgrove/domain";
+import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import { visitorDark, visitorItem, visitorItemById } from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
@@ -34,7 +34,10 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
     const { personaId } = visitor;
     const isSelf = (one: Holder) => sameHolder(one, personaHolder(personaId));
     const lifts = openLifts(state);
-    const here = state.visitors?.find((body) => visitorKey(body) === visitorKey(visitor))?.spaceId;
+    const here = state.visitors?.find(
+      (body) =>
+        body.personaId === personaId && body.worldMembershipId === visitor.worldMembershipId,
+    )?.spaceId;
     const support = state.waySupport?.filter((one) => one.spaceId === here) ?? [];
     const ways = policy.spaces.find((room) => room.id === here)?.exits ?? [];
     const held = support.some((one) => one.by === personaId || (one.agreed && isSelf(one.helper)));

@@ -64,7 +64,7 @@ it("supports crossings only with consent, for one leg up or while a helper stays
   expect((await go("wall")).code).toBe("out-of-reach");
   expect((await answer("steady", "rope")).code).toBe("not-asked");
   expect((await answer("leg-up", "wall")).types).toEqual(["visitor.commons"]);
-  expect((await go("wall")).types).toEqual(["VisitorTransition"]);
+  expect(await go("wall")).toMatchObject({ code: undefined, types: ["VisitorTransition"] });
   expect(world.body("bo")?.spaceId).toBe("beacon.hall");
   await go("south");
   expect((await go("wall")).code).toBe("out-of-reach");
@@ -89,7 +89,7 @@ it("resident answers use the author's line for every declared refusal including 
   const ordinary = await yard();
   expect((await ordinary.ask("leg-up", "wall", keeper)).refusal).toMatchObject({
     code: "declined",
-    reason: "Keeper will not do that when asked.",
+    reason: "The keeper will not do that when asked.",
   });
 });
 it("letting go ends the named support and leaving cannot revive it", async () => {
