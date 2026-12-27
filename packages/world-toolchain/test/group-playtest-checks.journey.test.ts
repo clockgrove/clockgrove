@@ -33,7 +33,7 @@ it("checks names at a sentence's end and knows a private guest as itself", async
       player: 1,
       runId: "run-1",
       call: 3,
-      tool: "act",
+      tool: "play_act",
       id: "beacon.master",
       name: "Keeper",
       field: "observation",

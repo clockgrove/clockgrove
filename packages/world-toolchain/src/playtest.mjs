@@ -219,6 +219,7 @@ async function attempt(pack, interrupt, limit) {
   const { ready, secrets, close } = await startWorld(pack, interrupt);
   try {
     const policy = await readVisitorPolicy(pack);
+    const agentTimeout = AbortSignal.timeout(limit);
     const {
       agent,
       gameIds,

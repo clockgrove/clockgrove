@@ -229,7 +229,7 @@ combines agent, world and judges. Missing evidence reads `unknown`, or
 Run `clockgrove world playtest compare <before> <after>` to compare two sets.
 Each argument is a directory of run files or a `setId` in `playtests/`. A case
 is one pack ID and app. For each case and overall, a table gives win rate,
-`act` calls up to the first win, score reached, share of all `act` calls
+`play_act` calls up to the first win, score reached, share of all `play_act` calls
 refused, refusals per code and repeated calls whose answers changed only the
 turn. In a case, a measure is improved or worse only when the means differ by
 more than twice the combined standard error of both sets. Otherwise it is
