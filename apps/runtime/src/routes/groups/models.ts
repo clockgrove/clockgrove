@@ -1,19 +1,22 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { decodeLivingReport, REPORT_ROUTE } from "../../living-reports.js";
-import { stringLeaves } from "../../sensitive-text.js";
-import { WorldOwnerUnavailableError } from "../../world-commands.js";
-import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../../world-mcp-reads.js";
-import { jsonResponse, readBoundedText, readMetadata } from "../requests.js";
 import { INSPECT_GRANT } from "../../inspector.js";
+import { decodeLivingReport, REPORT_ROUTE } from "../../living-reports.js";
 import { decodeModelCallSearch } from "../../model-calls.js";
 import { decodeModelCostQuery } from "../../model-costs.js";
 import { decodeModelRerun, decodeRerunBudget } from "../../model-rerun.js";
+import { stringLeaves } from "../../sensitive-text.js";
+import { WorldOwnerUnavailableError } from "../../world-commands.js";
+import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../../world-mcp-reads.js";
 import { runRead } from "../audited-reads.js";
 import { type RouteGroup, route } from "../group.js";
+import { jsonResponse, readBoundedText, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteBindings {
-    livingReport?(context:TrustedExecutionContext, input:ReturnType<typeof decodeLivingReport>):Promise<void>;
+    livingReport?(
+      context: TrustedExecutionContext,
+      input: ReturnType<typeof decodeLivingReport>,
+    ): Promise<void>;
   }
   interface RouteGroups {
     models: true;
@@ -25,30 +28,42 @@ export const modelsRoutes: RouteGroup<"models"> = {
   id: "models",
   routes: [
     route({
-      path:REPORT_ROUTE,
-      logs:"runtime_action_answered",
-      right:{grant:"runtime:world-command",access:"command"},
-      async handle(server,request,note,right){
+      path: REPORT_ROUTE,
+      logs: "runtime_action_answered",
+      right: { grant: "runtime:world-command", access: "command" },
+      async handle(server, request, note, right) {
         try {
-          let input!:ReturnType<typeof decodeLivingReport>;
-          const identified=await server.authenticator.identifyWith(request,async()=>{
-            input=decodeLivingReport(JSON.parse((await readBoundedText(request,WORLD_MCP_READ_MAX_ARGUMENT_BYTES))??""));
+          let input!: ReturnType<typeof decodeLivingReport>;
+          const identified = await server.authenticator.identifyWith(request, async () => {
+            input = decodeLivingReport(
+              JSON.parse((await readBoundedText(request, WORLD_MCP_READ_MAX_ARGUMENT_BYTES)) ?? ""),
+            );
             return input.scope;
           });
-          const metadata=readMetadata(identified.correlationHeader);
-          note.ids={...input.scope,...metadata};
-          const context=await server.authenticator.authorize(identified,metadata,right.grant,right.access);
-          note.authorization="authorized";
-          const unsafe=server.freeTextSafety(context,note);
-          if(unsafe) return unsafe;
-          const sensitive=await server.sensitiveText(stringLeaves(input.report),input.scope,context,note);
-          if(sensitive) return sensitive;
-          if(!server.bindings.livingReport) throw new WorldOwnerUnavailableError();
-          await server.bindings.livingReport(context,input);
-          note.outcome="committed";
-          return jsonResponse({reportId:input.report.reportId},200);
-        }catch(error){
-          return server.worldCommandFailure(note,error,true,true);
+          const metadata = readMetadata(identified.correlationHeader);
+          note.ids = { ...input.scope, ...metadata };
+          const context = await server.authenticator.authorize(
+            identified,
+            metadata,
+            right.grant,
+            right.access,
+          );
+          note.authorization = "authorized";
+          const unsafe = server.freeTextSafety(context, note);
+          if (unsafe) return unsafe;
+          const sensitive = await server.sensitiveText(
+            stringLeaves(input.report),
+            input.scope,
+            context,
+            note,
+          );
+          if (sensitive) return sensitive;
+          if (!server.bindings.livingReport) throw new WorldOwnerUnavailableError();
+          await server.bindings.livingReport(context, input);
+          note.outcome = "committed";
+          return jsonResponse({ reportId: input.report.reportId }, 200);
+        } catch (error) {
+          return server.worldCommandFailure(note, error, true, true);
         }
       },
     }),

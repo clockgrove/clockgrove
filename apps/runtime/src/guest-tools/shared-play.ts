@@ -971,7 +971,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           annotations: { readOnlyHint: readOnly },
           ...(spec.appOnly && { _meta: appOnly }),
         },
-        async (args, {mcpReq}) => {
+        async (args, { mcpReq }) => {
           try {
             // The argument limit a signed-in visitor's command tools hold their input to.
             if (
@@ -982,18 +982,21 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
             // Metadata belongs to this request, never to a keyed action or its saved answer.
-            const report=mcpReq._meta?.[LIVING_REPORT_META];
-            if(report!==undefined && (name==="play_act" || name==="play_look")){
-              const token=String(given.token);
-              const scope=await context.shared.scopeOf(token);
-              const only=name==="play_act" && Object.keys(given).length===1;
-              const receipt=await context.shared.required("runtime",REPORT_ROUTE,token,{
-                scope,operation:only?"not-understood":name,report,
+            const report = mcpReq._meta?.[LIVING_REPORT_META];
+            if (report !== undefined && (name === "play_act" || name === "play_look")) {
+              const token = String(given.token);
+              const scope = await context.shared.scopeOf(token);
+              const only = name === "play_act" && Object.keys(given).length === 1;
+              const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
+                scope,
+                operation: only ? "not-understood" : name,
+                report,
               });
-              if(only) return {
-                content:[{type:"text" as const,text:JSON.stringify(receipt)}],
-                structuredContent:receipt,
-              };
+              if (only)
+                return {
+                  content: [{ type: "text" as const, text: JSON.stringify(receipt) }],
+                  structuredContent: receipt,
+                };
             }
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
