@@ -103,6 +103,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  type GamePerson,
   gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
@@ -924,12 +925,19 @@ function sightOf(
   { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
-  personaId: WorldPersonaId,
+  gameActor: GamePerson & { personaId: WorldPersonaId },
   brought: PlaceGlance["brought"],
 ) {
+  const { personaId } = gameActor;
   const standing = standingOf(view, personaId);
   const { anchor, observer } = standing;
-  const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
+  const policy = seenMap(state.games ? { ...installed, gameActor } : installed, {
+    state,
+    personaId,
+    anchor,
+    senses: observer.senses,
+    brought,
+  });
   const { possessions, beside } = view;
   return {
     policy,
@@ -1259,7 +1267,7 @@ export class PostgreSqlCommandOwner {
         visitor,
         watching,
       },
-      sight: sightOf(installed, state, glance.view, personaId, brought),
+      sight: sightOf(installed, state, glance.view, self, brought),
     };
   }
 
@@ -1295,8 +1303,8 @@ export class PostgreSqlCommandOwner {
   private async visitorSight(read: Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>) {
     const { authorization, state, installed, visitor } = read;
     const view = await this.reader.visitorView(authorization, visitor, state);
-    const { personaId } = visitor;
-    return sightOf(installed, state.document.state, view, personaId, view.brought);
+    const self = { ...visitor, principalId: authorization.principalId };
+    return sightOf(installed, state.document.state, view, self, view.brought);
   }
 
   private async projectLook(
