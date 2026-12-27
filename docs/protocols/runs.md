@@ -215,3 +215,38 @@ durable claim prevents repeat calls on recovery. Run abandonment closes unfinish
 Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, authorship and private source access. Supply the run, evaluation, child preview and one intervention. Only the preview records comparison evidence.
 
 [word-budget]: # (163)
+
+## Living client reports
+
+With `LivingWorldClient` from `@clockgrove/client`, pass `report` alongside a look or act.
+Use a new UUID per request and reuse it on retries. The first receipt wins for that
+player in that space, even if the act later fails. For example:
+
+```ts
+const report = {
+  reportId: crypto.randomUUID(), tool: "walk", app: "storyteller", version: "1",
+  words: "Go north",
+  modelCalls: [{
+    feature: "parse", requestedModel: "a", servedModel: "b",
+    inputTokens: 12, outputTokens: 2, costUsd: null, latencyMs: 15, firstTextMs: 10
+  }]
+};
+await play.act(token, { action: {kind: "go", exit: "north"}, report });
+```
+
+When interpretation fails, use `await play.notUnderstood(token, report)` instead.
+This sends only the token to `play_act`, with the report in MCP request
+`_meta["clockgrove.dev/client-report"]` as on ordinary acts and looks.
+It submits no act and reads no perceptions. Words are optional on ordinary reports.
+The runtime checks reported words under the world’s [personal-details policy](personal-details.md) before storing the report, even when no act follows.
+Send only provider-reported USD or null. Never estimate costs. Use null for
+unknown served model or first text time. Omit credentials, prompts and replies.
+
+Add `clientReports: {}` to model call search with optional time bounds and limit.
+Alongside engine calls, `clientReports.reports` lists the space's reports newest first,
+with `reportedBy: "client"`, operation, persona and recording time. For older reports
+pass non-null `nextBefore` as `clientReports.before`. Words require conversation access
+or appear as `redacted`. These unverified reports expire with the timeline and never
+enter engine costs, reservations or usage.
+
+[word-budget]: # (270)

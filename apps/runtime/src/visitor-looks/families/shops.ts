@@ -1,5 +1,6 @@
 import { amountKind } from "@clockgrove/domain";
 import {
+  isSightless,
   knownVisitorItem,
   shopPrice,
   shopStockTag,
@@ -66,6 +67,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
             !policy.shops?.listings.length &&
             !policy.shops?.playerOffers?.length &&
             !state.saleStories?.length) ||
+          isSightless(policy) ||
           visitorDark(policy, spaceId, state, observer.senses)
         )
           return {};

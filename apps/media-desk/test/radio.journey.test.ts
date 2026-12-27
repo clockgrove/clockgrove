@@ -471,14 +471,18 @@ it("a visitor of the world's shared space hears their turns: its people, and a h
   const lines = play.transcript.filter((l: { words?: string }) => l.words !== undefined);
   expect(lines.map(({ speaker, words }: Record<string, string>) => [speaker, words])).toEqual([
     ["Narrator", "Wet stone."],
+    ["Narrator", "Here: Cup."],
     ["Guest ada", "Light it."],
     ["Narrator", "The hum breaks off."],
     ["Narrator", "Guest ada waves"],
   ]);
-  expect(speechVoices(calls)).toEqual(["fable", "nova", "fable", "fable"]);
+  expect(speechVoices(calls)).toEqual(["fable", "fable", "nova", "fable", "fable"]);
   const hum = play.transcript.filter((l: { name?: string }) => l.name === HUM.text);
   expect(hum).toHaveLength(1);
-  expect(hum[0].end).toBeCloseTo(lines[2].start, 1);
+  expect(hum[0].end).toBeCloseTo(
+    lines.find(({ words }: { words: string }) => words === "The hum breaks off.").start,
+    1,
+  );
   // They lit a lantern where they stood and set the cup down: no footsteps, and the cup's fall.
   const effects = mixes[0]!.parts.filter(({ role }) => role === "effect");
   expect(effects.map((part) => "name" in part && part.name)).toEqual([
@@ -519,6 +523,7 @@ it("a visitor of the world's shared space hears their turns: its people, and a h
   const heard = (await member.play) as Record<string, any>;
   expect(heard.transcript.flatMap((l: { words?: string }) => l.words ?? [])).toEqual([
     "Wet stone.",
+    "Here: Cup.",
     "Light it.",
     "The hum breaks off.",
     "It stopped.",

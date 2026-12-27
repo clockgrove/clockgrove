@@ -226,6 +226,7 @@ import {
   type RuntimeStatePorts,
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
+import { storeLivingReport } from "./living-reports.js";
 import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
@@ -4626,6 +4627,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         deny: (input, principalId, denial, correlationId) =>
           operator((owner) => owner.deny(input, principalId, denial, correlationId)),
       },
+      livingReport: (context, input) =>
+        withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          storeLivingReport(client, context, input),
+        ),
       worldCommands: {
         look: async (asked, caller) => {
           const { scope, context } = await atHome(env, asked, caller);
@@ -4762,7 +4767,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorLeft(scope, context, target, before),
+            owner.visitorLeft(
+              scope,
+              context,
+              (client) => composeArtifactStore(env, client),
+              target,
+              before,
+            ),
           );
         },
         notebook: async (asked, caller, query) => {
