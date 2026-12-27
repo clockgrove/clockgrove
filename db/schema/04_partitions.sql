@@ -468,7 +468,7 @@ ALTER TABLE ONLY clockgrove.snapshots
 
 -- The first place holds visitor records for the whole world (readSharedWorld).
 CREATE INDEX partition_first_space ON clockgrove.partition_states
-  (tenant_id,world_id,timeline_id,space_id COLLATE "C") INCLUDE (partition_id);
+  (tenant_id,world_id,timeline_id,(space_id COLLATE "C")) INCLUDE (partition_id);
 
 CREATE INDEX partition_open_catch_up ON clockgrove.partition_states USING btree (catch_up_reconcile_attempted_at NULLS FIRST, tenant_id, timeline_id, partition_id) WHERE (catch_up_run_id IS NOT NULL);
 

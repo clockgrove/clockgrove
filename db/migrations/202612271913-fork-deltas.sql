@@ -74,86 +74,87 @@ BEGIN
   IF TG_OP='DELETE' AND clockgrove.expiring_worlds(r.tenant_id) THEN RETURN NULL; END IF;
   IF NOT EXISTS (SELECT FROM clockgrove.timelines l WHERE (l.tenant_id,l.timeline_id)=(r.tenant_id,r.timeline_id)
         AND l.kind='live') THEN RETURN NULL; END IF;
-  CASE TG_TABLE_NAME
-    WHEN 'timeline_partitions' THEN
-      identity_key := jsonb_build_array(r.partition_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'partition_id',r.partition_id, 'space_id',r.space_id,
-          'routing_epoch',r.routing_epoch, 'head_sequence',r.head_sequence);
-      END IF;
-    WHEN 'partition_states' THEN
-      identity_key := jsonb_build_array(r.partition_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'partition_id',r.partition_id, 'space_id',r.space_id,
-          'revision',r.revision, 'covered_head_sequence',r.covered_head_sequence,
-          'simulation_time',r.simulation_time, 'document_version',r.document_version,
-          'document',r.document, 'document_hash',r.document_hash,
-          'state_hash',r.state_hash, 'continuation',CASE WHEN r.continuation IS NOT NULL THEN true END,
-          'clock_policy',r.clock_policy, 'fork_clock_policy',r.fork_clock_policy);
-      END IF;
-    WHEN 'partition_cognition' THEN
-      identity_key := jsonb_build_array(r.partition_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'partition_id',r.partition_id, 'document_version',r.document_version,
-          'document',r.document, 'cognition_hash',r.cognition_hash);
-      END IF;
-    WHEN 'rule_pass_cursors' THEN
-      identity_key := jsonb_build_array(r.partition_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'partition_id',r.partition_id, 'covered_sequence',r.covered_sequence,
-          'carry',r.carry);
-      END IF;
-    WHEN 'rule_firings' THEN
-      identity_key := jsonb_build_array(r.firing_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'firing_id',r.firing_id, 'partition_id',r.partition_id,
-          'disposition',r.disposition);
-      END IF;
-    WHEN 'perception_cursors' THEN
-      identity_key := jsonb_build_array(r.partition_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'partition_id',r.partition_id, 'covered_sequence',r.covered_sequence);
-      END IF;
-    WHEN 'cognitive_events' THEN
-      identity_key := jsonb_build_array(r.event_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'event_id',r.event_id, 'actor_id',r.actor_id,
-          'actor_sequence',r.actor_sequence, 'command_id',r.command_id);
-      END IF;
-    WHEN 'actor_beliefs' THEN
-      identity_key := jsonb_build_array(r.actor_id,r.belief_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'actor_id',r.actor_id, 'belief_id',r.belief_id,
-          'revision',r.revision);
-      END IF;
-    WHEN 'actor_documents' THEN
-      identity_key := jsonb_build_array(r.document_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'document_id',r.document_id, 'current_version',r.current_version,
-          'kind',r.kind, 'session_id',CASE WHEN r.session_id IS NOT NULL THEN 'excluded' END);
-      END IF;
-    WHEN 'actor_policy_bindings' THEN
-      identity_key := jsonb_build_array(r.binding_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'binding_id',r.binding_id);
-      END IF;
-    WHEN 'actor_policy_retirements' THEN
-      identity_key := jsonb_build_array(r.binding_id)::text;
-      IF TG_OP <> 'INSERT' THEN
-        prior := jsonb_build_object(
-          'binding_id',r.binding_id);
-      END IF;
-  END CASE;
+  IF TG_TABLE_NAME = 'timeline_partitions' THEN
+    identity_key := jsonb_build_array(r.partition_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'partition_id',r.partition_id, 'space_id',r.space_id,
+        'routing_epoch',r.routing_epoch, 'head_sequence',r.head_sequence);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'partition_states' THEN
+    identity_key := jsonb_build_array(r.partition_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'partition_id',r.partition_id, 'space_id',r.space_id,
+        'revision',r.revision, 'covered_head_sequence',r.covered_head_sequence,
+        'simulation_time',r.simulation_time, 'document_version',r.document_version,
+        'document',r.document, 'document_hash',r.document_hash,
+        'state_hash',r.state_hash, 'continuation',CASE WHEN r.continuation IS NOT NULL THEN true END,
+        'clock_policy',r.clock_policy, 'fork_clock_policy',r.fork_clock_policy);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'partition_cognition' THEN
+    identity_key := jsonb_build_array(r.partition_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'partition_id',r.partition_id, 'document_version',r.document_version,
+        'document',r.document, 'cognition_hash',r.cognition_hash);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'rule_pass_cursors' THEN
+    identity_key := jsonb_build_array(r.partition_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'partition_id',r.partition_id, 'covered_sequence',r.covered_sequence,
+        'carry',r.carry);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'rule_firings' THEN
+    identity_key := jsonb_build_array(r.firing_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'firing_id',r.firing_id, 'partition_id',r.partition_id,
+        'disposition',r.disposition);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'perception_cursors' THEN
+    identity_key := jsonb_build_array(r.partition_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'partition_id',r.partition_id, 'covered_sequence',r.covered_sequence);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'cognitive_events' THEN
+    identity_key := jsonb_build_array(r.event_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'event_id',r.event_id, 'actor_id',r.actor_id,
+        'actor_sequence',r.actor_sequence, 'command_id',r.command_id);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'actor_beliefs' THEN
+    identity_key := jsonb_build_array(r.actor_id,r.belief_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'actor_id',r.actor_id, 'belief_id',r.belief_id,
+        'revision',r.revision);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'actor_documents' THEN
+    identity_key := jsonb_build_array(r.document_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'document_id',r.document_id, 'current_version',r.current_version,
+        'kind',r.kind, 'session_id',CASE WHEN r.session_id IS NOT NULL THEN 'excluded' END);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'actor_policy_bindings' THEN
+    identity_key := jsonb_build_array(r.binding_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'binding_id',r.binding_id);
+    END IF;
+  ELSIF TG_TABLE_NAME = 'actor_policy_retirements' THEN
+    identity_key := jsonb_build_array(r.binding_id)::text;
+    IF TG_OP <> 'INSERT' THEN
+      prior := jsonb_build_object(
+        'binding_id',r.binding_id);
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'unexpected fork input table %', TG_TABLE_NAME;
+  END IF;
   INSERT INTO clockgrove.fork_row_changes(tenant_id,timeline_id,partition_id,collection,row_key,was,store)
     VALUES (r.tenant_id,r.timeline_id,'','',identity_key,prior,TG_TABLE_NAME);
   RETURN NULL;
@@ -190,7 +191,7 @@ LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
     SELECT DISTINCT ON (partition_id,collection,row_key) partition_id,collection,row_key,was
       FROM clockgrove.fork_row_changes
       WHERE store='partition_state_rows' AND tenant_id=t AND timeline_id=tl
-        AND xid >= pg_snapshot_xmin(seen) AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
+        AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
       ORDER BY partition_id,collection,row_key,change_id
   ), held AS (
     SELECT partition_id,collection,row_key,was AS value FROM changed WHERE was IS NOT NULL
@@ -217,7 +218,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
     SELECT DISTINCT ON (store,row_key) store,row_key,was
       FROM clockgrove.fork_row_changes
       WHERE tenant_id=p_tenant AND timeline_id=p_timeline AND store<>'partition_state_rows'
-        AND xid >= pg_snapshot_xmin(seen) AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
+        AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
       ORDER BY store,row_key,change_id
   ), events AS NOT MATERIALIZED (
     SELECT * FROM clockgrove.events
@@ -454,7 +455,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.inspect_fork_point(text,text,text,text,text
 
 -- The first place holds visitor records for the whole world (readSharedWorld).
 CREATE INDEX partition_first_space ON clockgrove.partition_states
-  (tenant_id,world_id,timeline_id,space_id COLLATE "C") INCLUDE (partition_id);
+  (tenant_id,world_id,timeline_id,(space_id COLLATE "C")) INCLUDE (partition_id);
 
 ALTER POLICY tenant_isolation ON clockgrove.streams
   USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
