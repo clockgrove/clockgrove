@@ -44,6 +44,21 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
 [word-budget]: # (138)
 
+## Opening an earlier point
+
+An owner can add `"journalPosition": "123"` to a single fork. Use the positive decimal
+position of a visible event on live. The whole transaction is included across places.
+A journal inspection requires `runtime:world-inspect`, public scene access and world-wide
+private cognition in addition to fork authority. Conversation access stays separate.
+
+PostgreSQL retains the latest 100 live transaction cuts (the undo horizon, counted here in
+transactions). The cut keeps the recorded choices, schedules, rule carry and perceptions.
+Later commands and background work stay out. Current membership governs access. Open the
+returned branch as usual. A missing, unreadable, taken-back or incomplete point gives
+`fork_point_unavailable`.
+
+[word-budget]: # (112)
+
 ## The barrier
 
 The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. Snapshot and manifest writes follow lock release.

@@ -1,0 +1,118 @@
+// test-tier: 1
+// test-seconds: 12
+// test-claim: An owner reopens an earlier transaction on a playable, isolated and expiring branch.
+// test-reason: A native command must resume the historical queue and recorded random streams.
+
+import { AuthorizationRefusedError } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlBranchTimelines,
+  PostgreSqlTimelineForks,
+} from "@clockgrove/persistence";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { advanceCommand, withClient } from "./world-fixture.js";
+import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
+import { enablePreviewInspection } from "./world-owner/authoring.js";
+import { fixtureForkAuthor, fixtureForkRequest } from "./world-owner/fork.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("reopens a recorded choice without changing or notifying live play", async () => {
+  await runNativeWorldOwnerJourney(
+    "fixture/reference",
+    async (owner) => {
+      await enablePreviewInspection(owner);
+      const { timelineId: live, spaceId } = owner.scope;
+      const role = (role: string) =>
+        owner.sql(
+          `UPDATE clockgrove.world_memberships SET roles=ARRAY['${role}'] WHERE principal_id='principal-runtime'`,
+        );
+      await role("owner");
+      const context = constructTrustedExecutionContext({
+        ...fixtureForkAuthor(owner, "inspect"),
+        roles: ["owner"],
+        grants: ["runtime:world-author", "runtime:world-inspect", "runtime:world-command"],
+        spaceId,
+        worldMembershipId: await owner.sql(
+          `SELECT membership_id FROM clockgrove.world_memberships WHERE principal_id='principal-runtime' AND space_id='${spaceId}'`,
+        ),
+      });
+      const advance = async (timelineId: string, key: string, time: bigint) => {
+        const command = advanceCommand(owner.world, key, time, null, {
+          maxInputs: 1024,
+          maxEvents: 4096,
+        });
+        const response = await owner.submit(
+          {
+            ...command,
+            target: { ...command.target, timelineId: decodeOpaqueId(timelineId, "TimelineId") },
+          },
+          { timelineId },
+        );
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+      };
+      const boundary = 9_072_000_000n;
+      await advance(live, "kept-choice", boundary);
+      const position = await owner.sql(
+        `SELECT journal_position FROM clockgrove.events WHERE command_id='kept-choice' AND event_type='lifecycle.conceived'`,
+      );
+      const hash = () =>
+        owner.sql(
+          `SELECT state_hash FROM clockgrove.partition_states WHERE timeline_id='${live}' AND space_id='${spaceId}'`,
+        );
+      const original = await hash();
+      await advance(live, "later", boundary + 600000n);
+      expect(await hash()).not.toBe(original);
+      const unchanged = () =>
+        owner.sql(`SELECT jsonb_build_array(
+(SELECT jsonb_agg(state_hash ORDER BY partition_id) FROM clockgrove.partition_states WHERE timeline_id='${live}'),
+(SELECT count(*) FROM clockgrove.events WHERE timeline_id='${live}'),
+(SELECT count(*) FROM clockgrove.event_dispatches WHERE timeline_id='${live}'),
+(SELECT jsonb_agg(to_jsonb(m) ORDER BY membership_id) FROM clockgrove.world_memberships m WHERE timeline_id='${live}'),
+(SELECT jsonb_agg(to_jsonb(b)) FROM clockgrove.pilot_world_budgets b))`);
+      await withClient(owner.fixture.environment, async (client) => {
+        const artifacts = new PostgreSqlArtifactStore(client);
+        const forks = new PostgreSqlTimelineForks(client, { artifacts });
+        const fork = (id: string, journalPosition = position) =>
+          forks.fork(context, { ...fixtureForkRequest(owner, id), journalPosition });
+        await role("member");
+        await expect(fork("copy")).rejects.toBeInstanceOf(AuthorizationRefusedError);
+        await role("owner");
+        const before = await unchanged();
+        await expect(fork("missing", "9223372036854775807")).rejects.toMatchObject({
+          code: "fork_point_unavailable",
+        });
+        const copy = await fork("copy");
+        expect((await fork("copy")).manifestHash).toBe(copy.manifestHash);
+        await expect(fork("copy", "1")).rejects.toMatchObject({ code: "fork_request_conflict" });
+        expect(copy.manifest.partitionHeads.find((h) => h.spaceId === spaceId)?.stateHash).toBe(
+          original,
+        );
+        expect(
+          copy.manifest.randomState.flatMap((r) => r.streams).find((s) => s.name === "lifecycle"),
+        ).toMatchObject({ draws: "1", state: ["66453493", "-83558395", "160", "320"] });
+        expect(
+          await owner.sql(
+            `SELECT count(*) FROM clockgrove.inspector_accesses WHERE principal_id='principal-runtime' AND subject='journal' AND reason_code='served'`,
+          ),
+        ).toBe("1");
+        await advance(copy.branchTimelineId, "independent", boundary + 300000n);
+        expect(await unchanged()).toBe(before);
+        expect(
+          await owner.sql(
+            "SELECT count(*) FROM clockgrove.timelines WHERE kind='branch' AND state='active'",
+          ),
+        ).toBe("1");
+        const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
+        await branches.archive(context, copy.branchTimelineId);
+        expect(await branches.retireNextArchived()).toBe(false);
+        await owner.sql(fixtureArchiveAgeSql(copy.branchTimelineId, "7 days"));
+        expect(await branches.retireNextArchived()).toBe(true);
+        await expect(fork("copy")).rejects.toMatchObject({ code: "timeline_missing" });
+      });
+    },
+    { modelRoutes: false },
+  );
+});
