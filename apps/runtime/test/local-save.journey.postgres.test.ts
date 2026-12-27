@@ -1,0 +1,131 @@
+// test-tier: 1
+// test-seconds: 35
+// test-claim: Local living players resume together after shutdown and an interrupted act, isolated from edits and ephemeral play.
+// test-reason: Crosses CLI process lifetimes, real Worker guest credentials and PostgreSQL crash recovery.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import pg from "pg";
+import { expect, it, vi } from "vitest";
+import { writeHummingCave } from "../../../packages/simulator/test/fixtures/humming-cave.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { discoverPostgresTools, run } from "../../../scripts/database/lib.mjs";
+import { eventClient } from "./guest-shared-world.js";
+
+it("resumes private play at the last committed act", async ({ onTestFinished }) => {
+  const home = await mkdtemp(join(tmpdir(), "local-save-"));
+  onTestFinished(() => rm(home, { recursive: true, force: true }));
+  const pack = join(home, "pack");
+  await writeHummingCave(pack);
+  async function launch(...flags: string[]) {
+    const child = spawn(
+      process.execPath,
+      ["scripts/dev-world.mjs", "--pack", pack, "--port", "0", ...flags],
+      {
+        cwd: resolve(import.meta.dirname, "../../.."),
+        env: {
+          ...process.env,
+          XDG_STATE_HOME: home,
+          TMPDIR: home,
+          CLOCKGROVE_TEST_STOP_ON_EOF: "1",
+          VERCEL_AI_GATEWAY_API_KEY: "",
+        },
+      },
+    );
+    const exited = once(child, "exit");
+    const { client } = eventClient("guest");
+    async function stop() {
+      await client.close();
+      child.stdin.end();
+      return (await exited)[0];
+    }
+    onTestFinished(async () => {
+      if (child.exitCode === null) await stop();
+    });
+    let logs = "";
+    child.stderr.on("data", (chunk) => {
+      logs += chunk;
+    });
+    const lines = createInterface({ input: child.stdout });
+    const line = await lines[Symbol.asyncIterator]().next();
+    if (line.done) {
+      await exited;
+      throw new Error(logs);
+    }
+    const { origin, saveDirectory } = JSON.parse(line.value);
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", origin)));
+    async function play(name: string, args: Record<string, unknown> = {}) {
+      const result = await client.callTool({ name, arguments: args });
+      const { text } = (result.content as { text: string }[])[0]!;
+      return JSON.parse(text);
+    }
+    return { play, stop, saveDirectory };
+  }
+  const first = await launch();
+  const directory = first.saveDirectory;
+  expect(directory).toMatch(new RegExp("^" + join(home, "clockgrove", "worlds") + "/"));
+  const { token, invitation } = await first.play("play_start");
+  const friend = await first.play("play_join", { invitation });
+  const move = (exit: string) => ({ token, action: { kind: "go", exit } });
+  expect((await first.play("play_act", move("mouth"))).outcome.status).toBe("committed");
+  const recap = await first.play("play_recap", { token });
+  expect(recap.look.place.id).toBe("cave.mouth");
+  expect(recap.time.moves).toBe("play");
+  expect(await first.stop()).toBe(0);
+
+  const manifest = join(pack, "manifest.json");
+  const original = await readFile(manifest, "utf8");
+  await writeFile(manifest, JSON.stringify({ ...JSON.parse(original), version: "9.0.0" }));
+  await expect(launch()).rejects.toThrow("Pack changed");
+  const fresh = await launch("--ephemeral");
+  expect(fresh.saveDirectory).toBeUndefined();
+  expect((await fresh.play("play_start")).look.place.id).toBe("cave.hut");
+  expect(await fresh.stop()).toBe(0);
+  await writeFile(manifest, original);
+  const second = await launch();
+  expect(second.saveDirectory).toBe(directory);
+  expect(await second.play("play_recap", { token })).toEqual(recap);
+  expect((await second.play("play_look", { token: friend.token })).look.place.id).toBe("cave.hut");
+
+  // Hold the journal write until the database is stopped. This rules out an idle restart
+  // passing as interruption, and leaves PostgreSQL to recover the unfinished transaction.
+  const data = join(directory, "world", "data");
+  const { password } = JSON.parse(await readFile(join(directory, "save.json"), "utf8"));
+  const port = Number((await readFile(join(data, "postmaster.pid"), "utf8")).split("\n")[3]);
+  const db = new pg.Client({
+    host: "127.0.0.1",
+    user: "clockgrove_admin",
+    database: "clockgrove",
+    password,
+    port,
+  });
+  await db.connect();
+  db.on("error", () => {});
+  try {
+    await db.query("BEGIN; LOCK TABLE clockgrove.journal_events IN SHARE MODE");
+    const pending = second.play("play_act", move("hut")).catch(() => undefined);
+    await vi.waitFor(
+      async () => {
+        const { rows } = await db.query(
+          "SELECT 1 FROM pg_locks WHERE relation='clockgrove.journal_events'::regclass AND NOT granted",
+        );
+        expect(rows.length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+    const tools = await discoverPostgresTools();
+    await run(tools.pg_ctl, ["--pgdata", data, "--mode=immediate", "--wait", "stop"]);
+    await pending;
+  } finally {
+    await db.end();
+  }
+  await second.stop();
+  const third = await launch();
+  expect(await third.play("play_recap", { token })).toEqual(recap);
+  expect((await third.play("play_act", move("hut"))).outcome.status).toBe("committed");
+  expect(await third.stop()).toBe(0);
+});

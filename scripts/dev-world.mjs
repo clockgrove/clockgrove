@@ -1,19 +1,17 @@
 // `pnpm dev:world` (issue 666): the engine's one command for running a local world. It provisions a
-// world from a pack (the fixture world by default) in a disposable PostgreSQL cluster and serves it
+// world from a pack (the fixture world by default) in a local PostgreSQL cluster and serves it
 // over the protocol alone with the production Worker in workerd; apps/runtime/local/world.ts does
 // the work. When the world accepts connections it prints one JSON line on stdout, the only thing it
 // prints there, with the origin, the scene endpoint, the scope and an owner's and a player's
 // credential. With --scenario it first brings the world into one of the pack's named states
-// (apps/runtime/local/scenario.ts). SIGINT, SIGTERM and SIGHUP (a closed terminal) stop the world and remove the cluster
-// and every temporary directory; it then exits 0.
+// (apps/runtime/local/scenario.ts). SIGINT, SIGTERM and SIGHUP (a closed terminal) stop the world and remove temporary files; it then exits 0.
 //
 // The world runs in a child process of its own process group. Its stdout and stderr are this
 // launcher's stderr itself, not pipes through it, so its tools (initdb, psql, pg_ctl) never write
 // to stdout, which carries the ready line alone, and never lose their output when the launcher
 // dies. A signal reaches only this launcher, which asks the child to stop over IPC, so the child
 // tears down in order instead of being interrupted mid-step. A launcher killed outright (SIGKILL)
-// closes the IPC channel, and the child stops the world and removes everything it made all the
-// same; only a SIGKILL of the child itself leaves its database directory behind.
+// closes the IPC channel, and the child still stops the world.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -26,13 +24,14 @@ const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
 const root = fileURLToPath(new URL("../", import.meta.url));
 /** `SAFETY_RULES` in packages/application/src/safety-rules.ts. */
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
-const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
+const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
                      [--grant-player-move-object] [--referee-script <file>]
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs
               the non-reference Fixture World (clockgrove.test-world, the beacon hall)
+  --ephemeral start fresh and discard this run on exit, leaving any save untouched
   --seed      reseeds the pack's random streams; the same pack and seed start the same world
   --port      the loopback port the world listens on (default 8787; 0 picks a free one)
   --hours     how long the world and its credentials last (default 4)
@@ -55,7 +54,7 @@ With MEDIA_DESK and MEDIA_DESK_SIGNING_JWK set, as docs/protocols/media-desk.md 
 can bring photos and recordings through that media desk, into the shared world and private games.
 
 Prints one JSON line on stdout once the world accepts connections. Ctrl-C, SIGTERM or closing the
-terminal stops it and removes its database and temporary directories.
+terminal stops it. Restart with the same options to resume from saveDirectory.
 `;
 
 if (process.env[CHILD] !== undefined) await child(JSON.parse(process.env[CHILD]));
@@ -70,6 +69,7 @@ async function launch() {
       options: {
         pack: { type: "string" },
         example: { type: "string" },
+        ephemeral: { type: "boolean" },
         seed: { type: "string" },
         port: { type: "string" },
         hours: { type: "string" },
@@ -184,6 +184,7 @@ async function launch() {
           `--safety-rule must be one of ${SAFETY_RULE_NAMES.join(", ")}, not "${rule}"`,
         );
     options = {
+      storage: values.ephemeral ? "ephemeral" : "saved",
       pack,
       spendCapMicrousd,
       clientOrigins,
@@ -225,7 +226,7 @@ async function launch() {
   });
   const stop = () => {
     if (stopping) return;
-    relay("Stopping the world and removing its database…\n");
+    relay("Stopping the world…\n");
     stopping = true;
     if (world.connected) world.send("stop");
   };

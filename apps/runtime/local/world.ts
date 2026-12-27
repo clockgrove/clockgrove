@@ -1,5 +1,5 @@
 // The local world behind `pnpm dev:world` (issue 666): one world from a pack, provisioned in a
-// disposable PostgreSQL cluster and served by the production Worker, with the remote MCP installation
+// local PostgreSQL cluster and served by the production Worker, with the remote MCP installation
 // operator and its local MCP server composed (issue 670, ./world-entry.ts), in workerd (Miniflare) on
 // loopback. It imports no test code, so a client needs only the command, `@clockgrove/client` and
 // the protocol. With a scenario (issue 674, ./scenario.ts) it brings the world into that named
@@ -52,6 +52,7 @@ import {
   principalRows,
   TEST_OWNER_PRINCIPAL,
 } from "./hosted-fixture.js";
+import { openLocalSave } from "./local-save.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import type { openPrivateGames } from "./private-games.js";
 import {
@@ -106,6 +107,8 @@ export interface LocalDatabaseFixture {
 }
 
 export interface LocalWorldOptions {
+  /** Only the launcher selects a save. Injected test databases stay caller-owned. */
+  readonly storage?: "saved" | "ephemeral";
   /** Caller-owned disposable database with a schema already installed, for restart journeys. */
   readonly database?: { fixture: LocalDatabaseFixture; mode: "provision" | "resume" };
   readonly spendCapMicrousd?: number;
@@ -185,6 +188,7 @@ export interface LocalWorldOptions {
 
 /** What a client needs to connect, printed as the ready line. */
 export interface LocalWorldReady {
+  readonly saveDirectory?: string;
   readonly spendCapMicrousd?: number;
   readonly event: "clockgrove.world.ready";
   readonly version: 1;
@@ -408,6 +412,7 @@ export async function runLocalWorld(
     ),
   );
   const testOwner = options.testOwner;
+  let save: Awaited<ReturnType<typeof openLocalSave>> | undefined;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -421,6 +426,8 @@ export async function runLocalWorld(
     const showcase = await isReferenceShowcase(pack, options.scenario);
     const source = await localWorldSource(pack, options.seed, options.scenario);
     const { artifact, birth } = await localWorldBirth(source);
+    if (options.storage === "saved")
+      save = await openLocalSave(pack, artifact.contentHash, options);
     const scope = birth.world;
     const spaces = birth.spaces.map((space) => space.spaceId);
     const firstSpace = spaces[0];
@@ -456,6 +463,7 @@ export async function runLocalWorld(
       if (!validated.ok) throw new Error(validated.error.code);
       const root =
         options.privateGameDirectory ??
+        (options.storage ? path.join(save?.root ?? owner, "guests") : undefined) ??
         path.join(
           process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
           "clockgrove",
@@ -518,11 +526,11 @@ export async function runLocalWorld(
     const provided = options.database;
     const withDatabase = provided
       ? (run: (fixture: LocalDatabaseFixture) => Promise<void>) => run(provided.fixture)
-      : withDisposableDatabase;
+      : (save?.withDatabase ?? withDisposableDatabase);
     await withDatabase(
       async (fixture: LocalDatabaseFixture) => {
         if (!provided) await applyMigrations(fixture.tools, fixture.environment);
-        if (provided?.mode !== "resume") {
+        if (!save?.resume && provided?.mode !== "resume") {
           const sql = (text: string) => psqlQuery(fixture.tools, fixture.environment, text);
           await sql(
             `INSERT INTO clockgrove.tenants (tenant_id, display_name) VALUES (${literal(scope.tenantId)}, 'local');
@@ -677,7 +685,7 @@ export async function runLocalWorld(
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
-            keys: { "local-kek-1": randomBytes(32).toString("base64url") },
+            keys: { "local-kek-1": save?.artifact ?? randomBytes(32).toString("base64url") },
           });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
@@ -690,7 +698,7 @@ export async function runLocalWorld(
               scriptPath: entry,
               compatibilityDate: COMPATIBILITY_DATE,
               compatibilityFlags: COMPATIBILITY_FLAGS,
-              resourcePersistencePath: path.join(owner, "storage"),
+              resourcePersistencePath: path.join(save?.root ?? owner, "storage"),
               cf: false,
               ...(options.outbound && { outboundService: options.outbound }),
               ...(options.onRuntimeLog === undefined
@@ -849,9 +857,9 @@ export async function runLocalWorld(
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
                 // signs scene joins and connection tickets.
-                MCP_CREDENTIAL_KEY: randomBytes(32).toString("base64url"),
-                RUNTIME_SIGNING_SECRET: randomBytes(32).toString("hex"),
-                USAGE_WEBHOOK_SECRET: randomBytes(32).toString("hex"),
+                MCP_CREDENTIAL_KEY: save?.mcp ?? randomBytes(32).toString("base64url"),
+                RUNTIME_SIGNING_SECRET: save?.signing ?? randomBytes(32).toString("hex"),
+                USAGE_WEBHOOK_SECRET: save?.webhook ?? randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
@@ -886,7 +894,7 @@ export async function runLocalWorld(
               timelineId: scope.timelineId,
               spaceId: firstSpace,
             };
-            if (scenario !== undefined) {
+            if (scenario !== undefined && !save?.resume) {
               const stopping = new AbortController();
               void stop.then(
                 () => stopping.abort(),
@@ -900,7 +908,9 @@ export async function runLocalWorld(
               // Stopped before the scenario's state was reached: no ready line.
               if (stopping.signal.aborted) return;
             }
+            await save?.publish();
             ready({
+              ...(save && { saveDirectory: save.directory }),
               event: "clockgrove.world.ready",
               ...(spend && cap !== undefined ? { spendCapMicrousd: cap } : {}),
               version: 1,
@@ -982,7 +992,11 @@ export async function runLocalWorld(
       { deadlineMs: options.sessionMs + 5 * 60_000 },
     );
   } finally {
-    await games?.close();
+    try {
+      await games?.close();
+    } finally {
+      await save?.close();
+    }
     // wrangler writes into the directory until it exits.
     await bundling.catch(() => undefined);
     await rm(owner, { recursive: true, force: true });

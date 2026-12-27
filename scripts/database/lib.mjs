@@ -188,28 +188,31 @@ export async function abstractUnixSocketAvailable() {
  * and an empty `clockgrove` database (the directory in `parent`). `environment` reaches its `postgres` database as
  * `clockgrove_admin`; `fixture(database)` is the fixture callers receive for one of its databases;
  * `stop()` stops the server and removes the directory. The shared test server and an own server both
- * start here.
+ * start here. A local save supplies an exclusively held directory and password instead,
+ * retaining the synced cluster on stop.
  */
-/** @param {{maxConnections?: number | undefined, settings?: string[], parent?: string}} options */
+/** @param {{maxConnections?: number | undefined, settings?: string[], parent?: string, save?: {directory:string, password:string, resume:boolean}}} options */
 export async function startPostgresCluster({
   maxConnections,
   settings = [],
   parent = os.tmpdir(),
+  save,
 } = {}) {
-  const transport = await databaseTransport();
+  const transport = save ? "loopback" : await databaseTransport();
   const tools = await discoverPostgresTools();
-  const temporaryRoot = await mkdtemp(path.join(parent, "clockgrove-postgres-"));
+  const temporaryRoot =
+    save?.directory ?? (await mkdtemp(path.join(parent, "clockgrove-postgres-")));
   const dataDirectory = path.join(temporaryRoot, "data");
   const socketDirectory =
     transport === "socket" ? `@clockgrove-${process.pid}-${randomUUID()}` : undefined;
   // Loopback TCP is reachable by every local process on a shared host, so it is never trusted.
-  const password = transport === "loopback" ? randomBytes(32).toString("hex") : undefined;
+  const password =
+    save?.password ?? (transport === "loopback" ? randomBytes(32).toString("hex") : undefined);
   const logPath = path.join(temporaryRoot, "postgres.log");
   let port;
   let startAttempted = false;
   let active = true;
-  const stop = async () => {
-    active = false;
+  const stopServer = async () => {
     // pg_ctl can time out after creating a live postmaster. Inspect our owned directory
     // on every attempted start, including failure, before deciding it can be removed.
     if (
@@ -229,7 +232,7 @@ export async function startPostgresCluster({
           [
             "--pgdata",
             dataDirectory,
-            "--mode=immediate",
+            save ? "--mode=fast" : "--mode=immediate",
             "--silent",
             "--wait",
             "--timeout=10",
@@ -239,12 +242,26 @@ export async function startPostgresCluster({
         ),
       );
     }
+  };
+  const stop = async () => {
+    active = false;
+    await stopServer();
     // A failed stop preserves the directory and its ownership evidence for diagnosis.
-    await rm(temporaryRoot, { recursive: true, force: true });
+    if (!save) await rm(temporaryRoot, { recursive: true, force: true });
   };
   try {
     // These disposable clusters already run with -F and are removed on close; initdb needs no fsync.
-    if (password === undefined) {
+    if (save?.resume) {
+      // A killed launcher can leave its detached postmaster running. Only the save lock
+      // holder comes here. A stale pid file is PostgreSQL's to recover on startup.
+      const status = await ownedSubprocess(tools.pg_ctl, ["--pgdata", dataDirectory, "status"]);
+      if (status.status === 0) {
+        startAttempted = true;
+        await stopServer();
+        startAttempted = false;
+      } else if (status.status !== 3) assertCommandResult(tools.pg_ctl, status);
+      await rm(logPath, { force: true });
+    } else if (password === undefined) {
       await run(tools.initdb, [
         "--no-sync",
         "--pgdata",
@@ -261,7 +278,7 @@ export async function startPostgresCluster({
       await writeFile(passwordFile, `${password}\n`, { mode: 0o600, flag: "wx" });
       try {
         await run(tools.initdb, [
-          "--no-sync",
+          ...(save ? [] : ["--no-sync"]),
           "--pgdata",
           dataDirectory,
           "--username=clockgrove_admin",
@@ -277,7 +294,7 @@ export async function startPostgresCluster({
     }
     const serverOptions = () =>
       [
-        "-F",
+        ...(save ? [] : ["-F"]),
         "-c",
         "log_line_prefix=%m [%p] %d [%a] ",
         "-c",
@@ -317,7 +334,7 @@ export async function startPostgresCluster({
       }
     }
     const environment = clientEnvironment(socketDirectory ?? "127.0.0.1", port, password);
-    await bootstrapRolesAndDatabase(tools, environment, password);
+    if (!save?.resume) await bootstrapRolesAndDatabase(tools, environment, password);
     return {
       tools,
       environment,
