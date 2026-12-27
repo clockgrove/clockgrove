@@ -94,7 +94,7 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect((await play(restore(chair), friend.token)).outcome.code).toBe("policy-denied");
   expect((await play(restore(desk))).outcome).toMatchObject({
     code: "missing-support",
-    reason: expect.stringContaining("support"),
+    reason: expect.stringContaining("Check Chair."),
   });
   expect((await ask("play_look", { token })).may.act).toContainEqual({ kind: "restore" });
   expect((await ask("play_look", { token: friend.token })).may.act).not.toContainEqual({
@@ -106,11 +106,22 @@ it("returns a broken support and then its fallen part, with a witnessed record",
     reason: expect.stringContaining("Remaining pieces"),
   });
   expect(preview.reason).toContain("counts as help");
+  expect((await play({ ...restore(chair), confirm: warning.confirm })).outcome.code).toBe(
+    "invalid-input",
+  );
   const back = await act({ ...restore(chair), confirm: preview.confirm });
   const ids = back.things.map((t: { id: string }) => t.id);
   expect(ids).toContain(chair);
   expect(ids).not.toContain(chair + ".piece-1");
   expect((await ask("play_games", { token })).playing[0].players[0].assisted).toBe(true);
+  const seen = await ask("play_look", { token: friend.token });
+  const restored = seen.items.find(
+    (item: { text?: string }) => item.text === "Chair was restored.",
+  );
+  expect(restored).toBeDefined();
+  expect(
+    (await ask("play_why", { token: friend.token, eventIds: restored.eventIds })).events,
+  ).toMatchObject([{ text: "Chair was restored.", why: { modality: "sight" } }]);
   const why = await ask("play_why", { token: friend.token, thing: chair });
   expect(why.entries).toContainEqual(
     expect.objectContaining({ text: expect.stringContaining("was restored") }),
@@ -141,4 +152,15 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect(await journal({ replayTo: (await journal({})).journalHead })).toMatchObject({
     replay: { status: "replayed", matchesLive: true },
   });
+});
+
+it("honors the author's refusal even for the starter", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call } = await start("disabled", true, undefined, {
+    time: "play",
+    policy: { livingOnly: true, allowRestore: false },
+  });
+  const { token } = (await call("play_start")).value;
+  const tried = await call("play_act", { token, action: { kind: "restore", targetId: chair } });
+  expect(tried.value.outcome).toMatchObject({ status: "refused", code: "policy-denied" });
 });

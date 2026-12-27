@@ -280,7 +280,10 @@ function settleDamage(
       return;
     }
     const parts = fragments(policy, state, one, thing, cause, takenIds());
-    if (crowded(parts.length - (single ? 0 : 1), false))
+    if (
+      (state.breaks?.length ?? 0) + wrecks.length >= WORLD_MAX_THINGS ||
+      crowded(parts.length - (single ? 0 : 1), false)
+    )
       return refuse("world-full", "There is no room for the pieces.");
     for (const part of parts) takenIds().add(part.objectId);
     const broke = { ...change, pieces: parts.map((p) => p.objectId) };

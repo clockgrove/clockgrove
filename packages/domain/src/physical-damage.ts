@@ -23,7 +23,10 @@ export function trackBreaks(state: WorldState, losses: readonly OutstandingBreak
   if (!state.breaks && !losses.length) return state;
   const { breaks = [], ...rest } = state;
   const pending = new Map(breaks.map((loss) => [loss.thing.objectId, loss]));
-  for (const loss of losses) pending.set(loss.thing.objectId, loss);
+  for (const loss of losses) {
+    pending.delete(loss.thing.objectId);
+    pending.set(loss.thing.objectId, loss);
+  }
   for (const id of pending.keys()) if (findEntity(state.entities, id)) pending.delete(id);
   // Reassembling a whole also retires missing fragments of that whole.
   for (const [id, { thing }] of pending) {

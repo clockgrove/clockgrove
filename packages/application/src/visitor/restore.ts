@@ -34,7 +34,8 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
     ...refused({ code: "not-lost", reason: "There is nothing here to restore by that name." }),
     visitorDenial: "policy-denied",
   });
-  const choice = restoreTargets(policy, current, act, spaceId).get(target);
+  const targets = restoreTargets(policy, current, act, spaceId);
+  const choice = targets.get(target);
   if (!choice) return unavailable();
   const { id, name, loss } = choice;
   const result = decideRestore(
@@ -51,12 +52,18 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
       const item = visitorItemById(policy, id);
       return item && knownVisitorItem(policy, act, item);
     };
+    const lost = new Map([...targets.values()].map((t) => [String(t.id), t.name]));
     const names =
       "supports" in result
-        ? result.supports.flatMap((s) => (view?.has(s) ? (shown(s)?.name ?? []) : []))
+        ? result.supports.flatMap(
+            (s) => lost.get(s) ?? (view?.has(s) ? (shown(s)?.name ?? []) : []),
+          )
         : [];
     return {
-      ...refused({ code: result.code, reason: [result.reason, ...names].join(" ") }),
+      ...refused({
+        code: result.code,
+        reason: names.length ? `${result.reason} Check ${names.join(", ")}.` : result.reason,
+      }),
       visitorDenial: "policy-denied",
     };
   }

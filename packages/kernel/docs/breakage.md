@@ -93,3 +93,19 @@ if the resulting structure settles without a fall. Journal the accepted effect a
 `replayRestore` without another decision. No clock or exposure step runs during replay.
 
 [word-budget]: # (159)
+
+## Restoration in play
+
+In a living world the starter, or the owner in a town, can use
+`play_act` with `{kind: "restore", targetId}` in the room of the loss.
+Use the known handle of the original or a visible piece. A visitor who saw the
+break can still name the thing after the pieces are spent. Ash and fallen parts
+must be in view. Repeat with the returned `confirm` only after agreement.
+A changed scene needs a new preview. Witnesses can read the return with
+`play_why` by thing or perceived event.
+
+The visitor policy can set `allowRestore: false`. A game in `games` can set
+`restoreCountsAsHelp: true` to mark the restoring player's seat `assisted`
+in their own game record, without changing the score.
+
+[word-budget]: # (129)
