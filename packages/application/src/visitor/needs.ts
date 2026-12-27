@@ -8,9 +8,11 @@ import type { JudgedAct } from "./family.js";
 export function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefined {
   const facts = payload as Readonly<Record<string, string>> | null;
   const did = record.settlement?.action;
-  // Whoever goes with what they bear with others is recorded by that alone.
-  if (type === VISITOR_TRANSITION && did?.kind === "move")
-    return { kind: "moved", spaceId: did.transition.spaceId };
+  if (type === VISITOR_TRANSITION) {
+    // Joint moves have only a settlement, cross-place departures only a witnessed move.
+    if (did?.kind === "move") return { kind: "moved", spaceId: did.transition.spaceId };
+    if (facts?.kind === "moved") return { kind: "moved", spaceId: facts.spaceId! };
+  }
   if (type === VISITOR_USE) return { kind: "use", use: facts!.use!, targetId: facts!.targetId! };
   // To listen or touch is recorded as the gesture others see; no other act tried is speech.
   if ((type === VISITOR_SENSE || type === VISITOR_SPEECH) && did)
