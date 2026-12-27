@@ -139,6 +139,7 @@ const state = {
   unobserved: maybe(record),
 };
 const view = {
+  opening: maybe(string),
   ...state,
   perceived: maybe(list(string)),
   speech: maybe(list(speech)),
@@ -150,7 +151,6 @@ const joined = {
   ...view,
   token: string,
   personaId: maybe(string),
-  opening: maybe(string),
   howTo: maybe(string),
   look,
 };

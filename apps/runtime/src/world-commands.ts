@@ -720,13 +720,7 @@ class PreviewKernelProbe extends Error {
   }
 }
 
-/**
- * A caller `admit_world_guest` admitted: a guest of the world's shared space, by the authenticated
- * `world-guest` role of its membership, never by its persona's name.
- */
-export function isWorldGuest(context: Pick<TrustedExecutionContext, "roles">) {
-  return context.roles.map(String).includes("world-guest");
-}
+
 
 /** A caller invited only to watch a private world: they see it from where visitors enter, and act nowhere. */
 export function isWorldWatcher(context: Pick<TrustedExecutionContext, "roles">) {
@@ -1283,7 +1277,7 @@ export class PostgreSqlCommandOwner {
       sight.observer,
     );
     if (!view.ok) return view;
-    const guest = isWorldGuest(context);
+
     const fields = await lookFields({
       client: this.client,
       authorization,
@@ -1294,8 +1288,7 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      guest,
-      ...(guest && !watching && { playingGuest: true }),
+
       watching,
       clockPolicy: state.clockPolicy,
     });

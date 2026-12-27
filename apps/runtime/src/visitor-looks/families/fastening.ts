@@ -93,7 +93,7 @@ export const fasteningLookFamily: LookFamily<"fastening"> = {
     {
       order: 65,
       show(look) {
-        if (!look.playingGuest) return {};
+        if (look.watching) return {};
         const fasteningActs = available(look);
         return fasteningActs.length ? { fasteningActs } : {};
       },

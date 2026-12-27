@@ -22,7 +22,6 @@ import { DANGER, HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scen
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
 import {
-  isWorldGuest,
   isWorldWatcher,
   PostgreSqlCommandOwner,
   publicVisitor,
@@ -101,8 +100,8 @@ export async function readGuestPerceptions(
   const again = query && !("entering" in query) ? query : undefined;
   const eventIds = again && "eventIds" in again ? again.eventIds : undefined;
   const { personaId, worldMembershipId } = context;
-  if (!personaId || !worldMembershipId || !isWorldGuest(context))
-    throw new AuthorizationRefusedError("only a shared guest reads its perceptions here");
+  if (!personaId || !worldMembershipId || context.callerKind !== "person")
+    throw new AuthorizationRefusedError("only a visitor reads their perceptions here");
   const authorization = worldAuthorization(context);
   const stored = await reader.hydrate(authorization, scope);
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };

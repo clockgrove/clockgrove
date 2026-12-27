@@ -83,10 +83,7 @@ interface Read {
 /** A look that shows something, before the families add to it. */
 export interface Look extends Read {
   readonly view: Extract<View, { ok: true }>;
-  /** The looker is a guest of the world's shared space. */
-  readonly guest: boolean;
-  /** Only the acting guest receives choices for play_act. */
-  readonly playingGuest?: true;
+
   /** The looker was invited only to watch. */
   readonly watching: boolean;
   /** The clock policy the place runs by; undefined for one that has none yet. */

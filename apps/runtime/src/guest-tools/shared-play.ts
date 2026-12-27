@@ -581,6 +581,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
         }
       }
+      if (type === "visitor.join" && (outcome.status === "committed" || outcome.status === "waiting")) {
+        const { opening, ...unread } = await perceptions(token, scope, look, { entering: true });
+        return { ...(opening !== undefined && {opening}), outcome, look, ...unread };
+      }
       if (outcome.status !== "committed" && outcome.status !== "waited") return { outcome, look };
       const unread = await perceptions(token, scope, look);
       // A wait may already have read past this command, or another act may still be unread.

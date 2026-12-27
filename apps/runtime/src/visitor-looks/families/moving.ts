@@ -16,8 +16,8 @@ export const movingLookFamily: LookFamily<"moving"> = {
   looks: [
     {
       order: 30,
-      show({ view, state, guest, watching, sight: { policy, observer } }) {
-        if (!guest) return {};
+      show({ view, state, watching, sight: { policy, observer } }) {
+
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
         const enterable = (policy.spaces.find(({ id }) => id === view.spaceId)?.exits ?? [])
           .filter(
