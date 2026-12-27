@@ -31,7 +31,7 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
       logs: "scene_observation_answered",
       right: { grant: "runtime:world-command", access: "command" },
       handle: (server, request, note, right) =>
-        visitorRead<"notebook", { readonly about?: unknown; readonly before?: unknown }>(
+        visitorRead<"notebook", { readonly about?: unknown; readonly thing?: unknown; readonly before?: unknown }>(
           server,
           request,
           note,
@@ -39,7 +39,9 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
           {
             name: "notebook",
             scopeApart: true,
-            ask: async (read, scope, context, { about, before }) => {
+            ask: async (read, scope, context, { about, before, thing }) => {
+              if(thing!==undefined && (about!==undefined || typeof thing!=="string" || !thing.trim() || thing.length>256))
+                throw new ContractDecodeError("thing","expected a thing id or name");
               if (
                 about !== undefined &&
                 (typeof about !== "string" || !about.trim() || about.length > 256)
@@ -50,6 +52,7 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
                 throw new ContractDecodeError("before", "expected the `earlier` of a page");
               const answer = await read(scope, context, {
                 ...(about !== undefined && { about: about.trim() }),
+                ...(thing!==undefined && {thing:thing.trim()}),
                 ...(place && { before: place }),
               });
               return { answer, ok: !("ok" in answer) };

@@ -3,6 +3,7 @@ import {
   applyKeptPoints,
   createWorldState,
   keptThroughUndo,
+  samePerson,
   type UndoneFact,
   undoneFactOf,
   type WorldState,
@@ -81,9 +82,9 @@ function subjectName(act: VisitorAct, id: string) {
 }
 
 const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }: UndoneFact) => [
-  ...kept.map(({ game, points, worth }) => {
+  ...kept.filter(one=>samePerson(one,act)).map(({ game, points, worth, credit }) => {
     const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
-    return `${points}: ${worth} on ${name}`;
+    return `${credit?.says ?? points}: ${worth} on ${name}`;
   }),
   ...(closures ?? []).map(
     ({ subjectId }) => `the subject “${subjectName(act, subjectId)}” stays closed`,

@@ -1,0 +1,52 @@
+// test-tier: 1
+// test-seconds: 20
+// test-claim: A living game's private score explanations follow acts, perceptions and undo.
+// test-reason: Requires two authenticated guests in a private world, replay and actual command receipts.
+import {expect,it} from "vitest";
+import {guestWorlds} from "./guest-shared-world.js";
+
+it("explains only my points and what I perceived, through undo",async ({onTestFinished})=>{
+ const start=await guestWorlds(onTestFinished);
+ const when={is:"player-in",space:"beacon.gallery"};
+ const game={
+   id:"sights",name:"Sights",about:"Explore together.",players:{min:1,max:2},start:{on:"world"},
+   score:{name:"Finds",shared:true,maximum:8,ranks:[{score:0,title:"Visitor"},{score:2,title:"Scout"},{score:8,title:"Keeper"}],
+   points:[{id:"view",worth:3,says:"You reached the lookout.",when},
+   {id:"fee",worth:-1,says:"You paid the stair toll.",when},
+   {id:"secret",worth:6,says:"Hidden lantern.",when:{is:"elapsed",ms:3600000000}}]},
+   endings:[{id:"done",name:"Done",how:"Stay a long time.",says:"Time is up.",when:{is:"elapsed",ms:3600000000},result:"neither"}]
+ };
+ const {call}=await start("scores",true,undefined,{time:"either",policy:{games:[game]}});
+ const ask=async (tool:string,args:object={})=>{
+  const result=await call(tool,args);
+  expect(result.error,result.text).toBe(false);
+  return result.value;
+ };
+ const guest=await ask("play_join");
+ const {token,invitation}=await ask("play_start",{token:guest.token,key:"own",time:"play",entry:"invited"});
+ const other=(await ask("play_join",{invitation})).token;
+ const view=async(by=token)=>(await ask("play_games",{token:by})).playing[0];
+ const initial=await view();
+ const gameId=initial.id;
+ const zero={name:"Finds",yours:0,shared:0,maximum:8,rank:"Visitor",changes:[]};
+ expect(initial.score).toEqual(zero);
+ await ask("shared_examine",{token,target:"beacon.desk"});
+ const history=async(by:string)=>(await ask("play_why",{token:by,thing:"beacon.desk"})).entries;
+ expect(await history(token)).toContainEqual(expect.objectContaining({text:expect.stringContaining("You look closely at Desk")}));
+ expect(JSON.stringify(await history(other))).not.toContain("You look closely");
+ const move=()=>ask("play_act",{token,action:{kind:"go",exit:"north"}});
+ const answer=await move();
+ const changes=[{worth:3,says:"You reached the lookout."},{worth:-1,says:"You paid the stair toll."}].map(change=>({...change,act:"move",at:expect.stringMatching(/^\d+$/u)}));
+ expect(answer.outcome.scoreChanges).toEqual(changes.map(change=>({...change,gameId})));
+ const score={...zero,yours:2,shared:2,rank:"Scout",changes};
+ expect((await view()).score).toEqual(score);
+ const why=async(by=token)=>(await ask("play_why",{token:by,gameId})).score;
+ expect(await why()).toEqual(score);
+ expect(await why(other)).toEqual({...zero,shared:2});
+ expect(JSON.stringify(await view(other))).not.toMatch(/lookout|stair toll/u);
+ expect(JSON.stringify([initial,answer,await view()])).not.toMatch(/secret|Hidden lantern|Keeper/u);
+ expect((await ask("play_undo",{token})).outcome.status).toBe("committed");
+ expect(await why()).toEqual(zero);
+ await move();
+ expect(await why()).toEqual(score);
+});
