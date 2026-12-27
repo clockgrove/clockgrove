@@ -136,6 +136,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       // One decision interval after the fixture's birth. Only the crate catches exposed.
       const spread = await submit(advanceCommand(world, "spread", 160000n, await revision()));
       expect(spread.status, JSON.stringify(spread.body)).toBe(200);
+      await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
       await act("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
       await act("listen", "visitor.sense", { action: { kind: "listen" } });
       const blow = { toolId: lantern, targetId: "visitor-object-0", action: "Strike the keeper." };

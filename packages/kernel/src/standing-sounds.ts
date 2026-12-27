@@ -41,12 +41,7 @@ function source(sound: StandingSound, things?: WorldState | ThingLookup) {
       ? things(entityId)
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
-  if (
-    entity?.useCondition?.broken ||
-    entity?.useCondition?.consumed ||
-    entity?.damage?.step === "broken"
-  )
-    return undefined;
+  if (entity?.useCondition?.broken || entity?.useCondition?.consumed) return undefined;
   return entity?.spaceId;
 }
 
