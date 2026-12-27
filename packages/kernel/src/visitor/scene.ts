@@ -91,17 +91,12 @@ function look(
   const sightless = isSightless(policy);
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  for (const [id, seen] of visitorInView(
-    policy,
-    { state, possessions },
-    visitor,
-    anchor,
-    holders,
-  ) ?? [])
+  const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
+  for (const [id, seen] of visible ?? [])
     if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
       local.set(id, seen.entity);
   const nameOf = (id: string) => {
-    const item = local.has(id) && visitorItemById(policy, id);
+    const item = visible?.has(id) && visitorItemById(policy, id);
     return (item && knownVisitorItem(policy, visitor, item)?.name) || "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));

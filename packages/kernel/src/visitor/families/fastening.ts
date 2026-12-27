@@ -139,6 +139,8 @@ export function decideFastening(
     const source = local?.get(objectId),
       dest = local?.get(targetId);
     if (!source || !dest) return no("unavailable", "That is out of reach.");
+    if (isBorne(state, objectId) || isBorne(state, targetId))
+      return no("unavailable", "That is out of reach.");
     if (!source.loose) return no("unavailable", "That is inside something. Take it out first.");
     if (!dest.loose) return no("unavailable", "The target is inside something. Take it out first.");
     if (objectId === targetId) return no("unavailable", "You cannot bar a thing with itself.");
@@ -285,7 +287,7 @@ export function decideFastening(
       push: push(policy.facts, pry),
       holds: fastening.withstands,
     });
-    return barred ? words + " " + barred : words;
+    return barred ? `${words} ${barred}` : words;
   };
   if (action.kind === "force") {
     if (!holdsFast(hold)) return no("not-fastened", "Nothing holds that shut.");

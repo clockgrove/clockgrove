@@ -170,6 +170,24 @@ it("names visible holds and masks their unseen ends on looks and moves", async (
       `sea chest It is barred by ${board}.`,
     );
     expect(
+      decideFastening(map, { state, possessions: [] }, visitor, { kind: "force", target: "out" }),
+    ).toMatchObject({
+      outcome: "held",
+      explanation: expect.stringContaining(`${chair} is set against it`),
+    });
+    expect(
+      decideFastening(map, { state, possessions: [] }, visitor, {
+        kind: "unfasten",
+        target: "chest",
+      }),
+    ).toMatchObject({ reason: `It is barred by ${board}. Move the bar first.` });
+    expect(
+      decideVisitorMobility(map, { state, possessions: [] }, visitor, {
+        kind: "pickup",
+        objectId: id("chain"),
+      }),
+    ).toMatchObject({ reason: `A chain holds it to ${post}.` });
+    expect(
       decideVisitorAction(map, zone, { kind: "move", exit: "out" }, { ...visitor, state }),
     ).toMatchObject({
       reason: `The way out will not give: a latch holds it. ${chair} is set against it; take it away first. It is fastened from the other side.`,
@@ -223,6 +241,14 @@ it("gives perceptible opening clues and records what resisted a push", async () 
   const current = await room();
   const act = (kind: "fasten" | "unfasten" | "force", target: string) =>
     decideFastening(policy, current, visitor, { kind, target });
+  expect(
+    decideFastening({ ...policy, bodySenses: ["touch"] }, current, visitor, {
+      kind: "unfasten",
+      target: "chain",
+    }),
+  ).toMatchObject({
+    reason: expect.stringContaining("a chain holds it to something. You feel a keyhole."),
+  });
   expect(act("unfasten", "chain")).toMatchObject({
     reason: expect.stringContaining("a chain holds it to oak post. You see a keyhole."),
   });
@@ -230,7 +256,7 @@ it("gives perceptible opening clues and records what resisted a push", async () 
     reason: expect.stringContaining("fastened from the other side"),
   });
   expect(act("fasten", "stone")).toMatchObject({
-    reason: expect.stringContaining("waits for a word."),
+    reason: "Letters are cut around it, as if it waits for a word.",
   });
   expect(act("force", "box")).toMatchObject({
     outcome: "held",
@@ -258,6 +284,15 @@ it("distinguishes bar size, material, placement, reach and target", async () => 
 });
 it("stows a tied bell but cannot carry it away in the chest", async () => {
   const current = await room();
+  const { carrying, ...simple } = policy;
+  expect(decideVisitorMobility(simple, current, visitor, put)).toMatchObject({ ok: true });
+  const tight = {
+    ...policy,
+    facts: policy.facts.map((f) => (f.subject === "chest" ? { ...f, value: "hand" } : f)),
+  };
+  expect(decideVisitorMobility(tight, current, visitor, put)).toMatchObject({
+    code: "does-not-fit",
+  });
   const stowed = decideVisitorMobility(policy, current, visitor, put);
   if (!stowed.ok) throw Error(stowed.reason);
   expect(stowed.state.entities.find((e) => e.objectId === "chain")?.containment?.containerId).toBe(

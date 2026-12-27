@@ -192,13 +192,17 @@ function begin(
     }
     return;
   }
+  const tie =
+    action.kind !== "crossSpace" &&
+    policy.fastenings &&
+    mobility?.ties?.length &&
+    tiedAcross(action.objectId);
   if (action.kind !== "crossSpace") {
     const here = { spaceId, personaId: observer, senses };
     if (entities.get(action.objectId)?.containment?.containerId) {
       const reason = closedAround(policy, current, here, action.objectId);
       if (reason) return refuse("inaccessible", reason);
     }
-    const tie = policy.fastenings && mobility?.ties?.length && tiedAcross(action.objectId);
     if (tie) {
       const root = container && entities.get(outermostOf(entities, container.objectId) as ObjectId);
       if (
@@ -398,6 +402,7 @@ function begin(
     objects,
     container,
     visitorBody,
+    tied: !!tie,
     examine,
     refuse,
     accept,

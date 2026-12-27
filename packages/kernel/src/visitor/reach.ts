@@ -381,9 +381,25 @@ export function resolveVisitorTarget(
   const [objectId] = matches;
   if (matches.size === 1 && objectId) return { ok: true, objectId } as const;
   if (!matches.size) {
-    const item = visitorItemById(policy, target);
-    if (item && knownVisitorItem(policy, visitor, item)?.id === target) {
-      const reason = closedAround(policy, current, visitor, item.id);
+    // A remembered handle can still identify something behind a lid, never grant access.
+    const enclosed = current.state.entities.filter(
+      (e) => e.spaceId === visitor.spaceId && e.containment?.containerId,
+    );
+    for (const item of visitorItemsOf(
+      policy,
+      enclosed.map((e) => e.objectId),
+    )) {
+      const view = visitorItem(policy, visitor, item, lit);
+      if (
+        view &&
+        view.id === visitorHandle(policy, item) &&
+        (target === view.id || target === view.name)
+      )
+        matches.add(item.id as ObjectId);
+    }
+    const [inside] = matches;
+    if (matches.size === 1 && inside) {
+      const reason = closedAround(policy, current, visitor, inside);
       if (reason) return { ...unknown, reason } as const;
     }
   }
