@@ -39,10 +39,23 @@ const policy = {
   game: { harm: true },
 };
 
-function session(harm = true, offer = false, borrowed = false, harmSteps?: { blow: number }) {
+function session(
+  harm = true,
+  offer = false,
+  borrowed = false,
+  harmSteps?: { blow: number; fall?: number },
+) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
-  const coat = { objectId: "coat", spaceId: "zone", pose, archetypeId };
+  const coat = {
+    ...(harmSteps?.fall && {
+      physics: { mass: 500, material: "steel", shape: "box", movable: true, breakable: false },
+    }),
+    objectId: "coat",
+    spaceId: "zone",
+    pose,
+    archetypeId,
+  };
   const behavior = offer
     ? { ...pack, policy: { ...pack.policy, trading: { schemaVersion: 1 } } }
     : borrowed
@@ -113,7 +126,7 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
   const installed = {
     ...policy,
     ...(harmSteps && { playerNeeds: { ...policy.playerNeeds, harmSteps } }),
-    ...(offer && {
+    ...((offer || harmSteps?.fall) && {
       mobility: {
         acceptsGifts: [],
         archetypes: [{ id: archetypeId.split("@")[0], mobility: "world" }],
@@ -123,7 +136,11 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
             policyVersion: "1",
             scopeType: "world",
             scopeId: "world",
-            rules: { give: "allow", moveWithinSpace: "allow" },
+            rules: {
+              ...(harmSteps?.fall && { drop: "allow" }),
+              give: "allow",
+              moveWithinSpace: "allow",
+            },
           },
         ],
       },
@@ -132,19 +149,20 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
   };
   // During this journey Pat is still busy with an earlier act.
   const now = initial.simulationTime;
-  const clockPolicy = harmSteps && {
-    ...createTimelineClockPolicy(
-      {
-        epoch: now,
-        wallEpoch: "1970-01-01T00:00:00.000Z",
-        simulationMillisecondsPerWallMillisecond: 1,
-        decisionIntervalMs: 100n,
-      },
-      now,
-      0n,
-    ),
-    shared: { start: now, busy: [{ personaId: "pat", until: now + 100n }] },
-  };
+  const clockPolicy = harmSteps &&
+    !harmSteps.fall && {
+      ...createTimelineClockPolicy(
+        {
+          epoch: now,
+          wallEpoch: "1970-01-01T00:00:00.000Z",
+          simulationMillisecondsPerWallMillisecond: 1,
+          decisionIntervalMs: 100n,
+        },
+        now,
+        0n,
+      ),
+      shared: { start: now, busy: [{ personaId: "pat", until: now + 100n }] },
+    };
   let document = new LivePartition({
     state: initial,
     schedules,
@@ -499,4 +517,61 @@ it("journals only the caller's current harm choice and replays repeated withdraw
     expect(!!body().harmAgreement).toBe(name === "sam");
   }
   await expect(run("pat", { kind: "condition" })).rejects.toThrow("visitor is still busy");
+});
+
+it("refuses an unagreed strike, replays a blow and landing and waits for personal fatal care", async () => {
+  const { run, body } = session(true, false, false, { blow: 2500, fall: 7500 });
+  const agree = { kind: "harm-agreement", choice: "present" };
+  const strike = () =>
+    run(
+      "pat",
+      { action: { kind: "strike", targetId: "sam", toolId: "coat" } },
+      undefined,
+      "visitor.use",
+    );
+  const drop = () =>
+    run("pat", { action: { kind: "drop", objectId: "coat" } }, undefined, "visitor.mobility");
+  await run("pat", agree);
+  await run("sam", agree);
+  expect((await strike()).refusal?.code).toBe("no-harm");
+  await run("doc", agree);
+  const hit = await strike();
+  expect(hit.refusal).toBeUndefined();
+  expect(body("sam").needs).toMatchObject({
+    health: 7500,
+    injury: { cause: hit.events[0]!.eventId },
+  });
+  expect(withoutBeliefs(hit.events[0]!).payload).toEqual({});
+  expect(
+    decodeCanonicalNode((hit.events[0]!.payload as { damage: CanonicalNode }).damage),
+  ).toMatchObject({
+    harm: {
+      changes: [
+        {
+          kind: "blow",
+          from: 10000,
+          to: 7500,
+          actor: identity("pat"),
+          target: identity("sam"),
+          objectId: "coat",
+        },
+      ],
+    },
+  });
+  await run("sam", { ...agree, choice: "withdraw" });
+  expect((await drop()).refusal?.code).toBe("no-harm");
+  await run("sam", agree);
+  const landed = await drop();
+  expect(landed.refusal).toBeUndefined();
+  expect(body().needs?.health).toBe(2500);
+  expect(body("sam").needs).toMatchObject({
+    health: 0,
+    injury: { cause: landed.events[0]!.eventId },
+  });
+  const fatal = { kind: "fatal", agree: ["harm", "fatal"] };
+  const warned = await run("sam", fatal);
+  expect(warned.refusal?.code).toBe("confirmation-required");
+  expect(body("sam").needs?.diedBy).toBeUndefined();
+  const died = await run("sam", fatal, warned.id);
+  expect(body("sam").needs?.diedBy).toBe(died.events[0]!.eventId);
 });

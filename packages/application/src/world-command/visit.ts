@@ -94,6 +94,8 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
+  // A landing needs every voter and every body in the landing room.
+  if (policy.playerNeeds?.harmSteps) return undefined;
   if (
     locked.players?.some(
       (p) =>

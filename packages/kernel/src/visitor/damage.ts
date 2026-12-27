@@ -8,10 +8,12 @@ import {
   findEntity,
   hasCharacter,
   isBorne,
+  isCharacter,
   locateSupports,
   madeAmountId,
   physicalFields,
   replayPhysicalDamage,
+  type VisitorIdentity,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
@@ -48,6 +50,7 @@ import {
   withDamage,
 } from "./damage-matter.js";
 import { withFastenings } from "./fastenings.js";
+import { type HarmChange, type HarmIncident, replayHarm, settleHarm } from "./harm.js";
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
@@ -63,7 +66,11 @@ import { visitorInView, visitorTargetDenial } from "./reach.js";
 import type { BreakLoss } from "./restore.js";
 import { type BodyLimits, bodyLimits } from "./witnesses.js";
 
+type DamageVisitor = Visitor & {
+  readonly contact?: { readonly actor: VisitorIdentity; readonly criticalHealth: number };
+};
 export type DamageAct =
+  | { readonly kind: "strike"; readonly toolId: ObjectId; readonly targetId: WorldPersonaId }
   | { readonly kind: "hit"; readonly toolId: ObjectId; readonly targetId: ObjectId }
   | {
       readonly kind: "mend";
@@ -107,6 +114,7 @@ export { locateSupports };
 /** Only changed physical fields and newborn pieces travel with an act. */
 export interface DamageEffects<P extends WorldPersonaId | undefined = WorldPersonaId> {
   /** Private journal data, never part of a witness notice. */
+  readonly harm?: { readonly changes: readonly HarmChange[]; readonly criticalHealth: number };
   readonly losses?: readonly BreakLoss[];
   readonly changes: readonly DamageChange<P>[];
   readonly revised: readonly ReturnType<typeof physicalFields>[];
@@ -115,14 +123,17 @@ export interface DamageEffects<P extends WorldPersonaId | undefined = WorldPerso
 }
 
 export function replayDamage(before: WorldState, state: WorldState, effects: DamageEffects) {
-  return replayPhysicalDamage(before, state, effects);
+  const after = replayPhysicalDamage(before, state, effects);
+  return effects.harm
+    ? replayHarm(after, effects.harm.changes, effects.harm.criticalHealth)
+    : after;
 }
 
 /** Decide a single visitor event against the locked world. */
 export function decideDamage(
   policy: InstalledMap,
   current: MobilityState,
-  visitor: Visitor,
+  visitor: DamageVisitor,
   act: DamageAct,
   cause: EventId,
 ) {
@@ -133,7 +144,7 @@ export function decideDamage(
 export function moveWithDamage(
   policy: InstalledMap,
   current: MobilityState,
-  visitor: Visitor,
+  visitor: DamageVisitor,
   act: MobilityAction,
   cause: EventId,
   whole?: () => WorldState,
@@ -150,7 +161,7 @@ export function moveWithDamage(
 export function settleSupports(
   policy: InstalledMap,
   current: MobilityState,
-  visitor: Visitor,
+  visitor: DamageVisitor,
   after: MobilityState,
   cause: EventId,
 ) {
@@ -179,7 +190,7 @@ export function settleExposure(
 function settleDamage<P extends WorldPersonaId | undefined>(
   policy: InstalledMap,
   current: MobilityState,
-  actor: (Visitor | { personaId: undefined; spaceId: SpaceId }) & { personaId: P },
+  actor: (DamageVisitor | { personaId: undefined; spaceId: SpaceId }) & { personaId: P },
   act:
     | DamageAct
     | { kind: "settle"; after: MobilityState }
@@ -193,6 +204,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   const { personaId, spaceId } = actor;
   const visitor = "roles" in actor ? actor : undefined;
   const changes: DamageChange<P>[] = [];
+  const contacts: HarmIncident[] = [];
   const wrecks: BreakLoss[] = [];
   const revised = new Map<ObjectId, WorldEntity>();
   const removed: ObjectId[] = [];
@@ -408,13 +420,16 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     return undefined;
   }
 
-  function use(visitor: Visitor, action: Extract<DamageAct, { toolId: ObjectId }>) {
+  function use(visitor: DamageVisitor, action: Extract<DamageAct, { toolId: ObjectId }>) {
     const { targetId, toolId } = action;
-    const piece = get(targetId)?.damage?.piece;
+    const strike = action.kind === "strike";
+    const resident =
+      action.kind === "hit" && policy.playerNeeds?.harmSteps?.blow && isCharacter(get(targetId));
+    const piece = strike ? undefined : get(targetId)?.damage?.piece;
     const itself =
       action.kind === "mend" && action.materialId === targetId && !!piece?.whole && !piece.heap;
     const ids = [
-      targetId,
+      ...(strike ? [] : [targetId]),
       toolId,
       ...(action.kind === "mend" && !itself ? [action.materialId] : []),
     ];
@@ -431,12 +446,31 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         visitor.senses && { personaId: visitor.personaId, senses: visitor.senses },
       );
       if (denial) return denial;
-      if (protectedBody(get(id)!)) return body();
+      if (protectedBody(get(id)!) && !(resident && id === targetId)) return body();
     }
     if (!view?.get(toolId)?.held) return refuse("not-held", "Carry the tool first.");
     const tool = get(toolId)!;
-    const target = get(targetId)!;
     const weight = substance(policy, tool);
+    if (strike || resident) {
+      if (!weight) return refuse("no-matter", "The mass and material must be known.");
+      if (!visitor.contact) return body();
+      const actor = visitor.contact.actor;
+      if (strike) {
+        const targets = state.visitors?.filter(
+          (b) => b.personaId === targetId && b.spaceId === spaceId && !b.needs?.diedBy,
+        );
+        if (
+          targetId === personaId ||
+          targets?.length !== 1 ||
+          visitorDark(policy, spaceId, state, visitor.senses)
+        )
+          return refuse("target-unreachable", "That player is out of reach.");
+        contacts.push({ kind: "blow", actor, target: targets[0]!, toolId });
+      } else contacts.push({ kind: "blow", actor, target: { objectId: targetId }, toolId });
+      affected.add(toolId);
+      return wear(tool, weight);
+    }
+    const target = get(targetId)!;
     const struck = substance(policy, target);
     const unknown = refuse("no-matter", "The mass and material must be known.");
     if (!weight || !struck) return unknown;
@@ -536,6 +570,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const thing = get(act.kind === "drop" ? act.objectId : act.containerId)!;
       const matter = substance(policy, thing, act.kind === "placeInContainer");
       if (matter) {
+        if (act.kind === "drop" && visitor.contact && policy.playerNeeds?.harmSteps?.fall)
+          contacts.push({
+            kind: "fall",
+            actor: visitor.contact.actor,
+            objectId: thing.objectId,
+            spaceId,
+          });
         const load = () =>
           children(state, thing.objectId).reduce(
             (sum, t) => sum + loadOf(policy, t),
@@ -615,6 +656,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const left = new Set([falling, ...contents].map(({ objectId }) => objectId as string));
       state = withoutChoicesOf(state, left);
     }
+    if (visitor?.contact && policy.playerNeeds?.harmSteps?.collapse)
+      contacts.push({
+        kind: "collapse",
+        actor: visitor.contact.actor,
+        objectId: falling.objectId,
+        spaceId: place.spaceId,
+      });
     if (on) {
       affected.add(on);
       const below = get(on)!;
@@ -652,7 +700,19 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     if (findEntity(current.state.entities, thing.objectId)) fields.push(physicalFields(thing));
     else pieces.push(thing);
   }
+  const injuries: HarmChange[] = [];
+  if (visitor?.contact) {
+    for (const contact of contacts) {
+      const result = settleHarm(state, policy, contact, cause, visitor.contact.criticalHealth);
+      if (!result.ok) return result;
+      state = result.state;
+      injuries.push(...result.changes);
+    }
+  }
   const effects: DamageEffects<P> = {
+    ...(injuries.length && {
+      harm: { changes: injuries, criticalHealth: visitor!.contact!.criticalHealth },
+    }),
     changes,
     removed,
     pieces,
