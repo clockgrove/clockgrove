@@ -1426,6 +1426,12 @@ export async function validateWorldPackSource(
   const [clockPolicy] = clocks;
   if (clockPolicy === undefined)
     return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  if (visitorPolicy?.residentRounds && clockPolicy.time !== "play")
+    fail(
+      "INVALID_POLICY",
+      visitorPolicyLoc + ".residentRounds",
+      "resident rounds require time to move with play",
+    );
   const games = visitorPolicy?.games;
   games?.forEach((game, i) => {
     game.turns?.characters?.forEach(({ actorId }, j) => {

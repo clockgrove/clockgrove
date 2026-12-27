@@ -13,18 +13,35 @@ import {
   type WorldPackPorts,
 } from "../src/index.js";
 
-const doc = readFileSync(new URL("../docs/resident-rounds.md", import.meta.url), "utf8");
-const { residentRounds } = JSON.parse(doc.split("```json")[1]!.split("```")[0]!);
+const { residentRounds } = {
+  residentRounds: [
+    {
+      actorId: "port.courier",
+      startSpaceId: "port.hall",
+      intervalMs: 30000,
+      repeat: true,
+      steps: [
+        { kind: "take", objectId: "port.pin" },
+        { kind: "go", exit: "outside" },
+        { kind: "swap", objectId: "port.bell", leaveId: "port.pin" },
+        { kind: "go", exit: "inside" },
+        { kind: "drop", objectId: "port.bell" },
+        { kind: "take", objectId: "port.letter" },
+        { kind: "give", objectId: "port.letter", recipientId: "port.keeper" },
+      ],
+    },
+  ],
+};
 const [round] = residentRounds;
 const named = (id: string) => ({ id, name: id, description: "The " + id + "." });
 const policy = {
   type: "clockgrove.visitor-policy",
   schemaVersion: 1,
-  entrySpaceId: "hall",
+  entrySpaceId: "port.hall",
   livingOnly: true,
   carrying: true,
   mobility: {
-    archetypes: [{ id: "thing", mobility: "world" }],
+    archetypes: [{ id: "port.thing", mobility: "world" }],
     bindings: [
       {
         policyId: "walk",
@@ -34,13 +51,15 @@ const policy = {
         rules: { pickup: "allow", drop: "allow", give: "allow", crossSpace: "allow" },
       },
     ],
-    acceptsGifts: ["keeper"],
+    acceptsGifts: ["port.keeper"],
   },
   spaces: [
-    { ...named("hall"), exits: [{ name: "outside", to: "pier" }] },
-    { ...named("pier"), exits: [{ name: "inside", to: "hall" }] },
+    { ...named("port.hall"), exits: [{ name: "outside", to: "port.pier" }] },
+    { ...named("port.pier"), exits: [{ name: "inside", to: "port.hall" }] },
   ],
-  entities: ["courier", "keeper", "pin", "bell", "letter", "box"].map(named),
+  entities: ["port.courier", "port.keeper", "port.pin", "port.bell", "port.letter", "port.box"].map(
+    named,
+  ),
   residentRounds,
 };
 
@@ -52,7 +71,7 @@ const ports: WorldPackPorts = {
   },
 };
 
-async function pack(actorId: string, start: string) {
+async function pack(actorId: string, start: string, time = "play") {
   const resources: Record<string, Uint8Array> = {};
   async function resource(id: string, value: unknown) {
     const path = id + ".json";
@@ -93,29 +112,35 @@ async function pack(actorId: string, start: string) {
       },
     ],
     policies: [
-      await resource("unit.clock", { ...(fixture("policies/clock") as object), time: "play" }),
+      await resource("unit.clock", { ...(fixture("policies/clock") as object), time }),
       await resource("unit.visitors", { ...policy, residentRounds: [{ ...round, actorId }] }),
     ],
     spaces: await Promise.all(policy.spaces.map(({ id }) => resource(id, { ...hall, id }))),
     archetypes: [
-      await resource("person", {
-        id: "person",
+      await resource("port.person", {
+        id: "port.person",
         version: 1,
         traits: [],
         components: { [type]: { type, version: 1, state: { mode: "interpreted" } } },
       }),
-      await resource("thing", { id: "thing", version: 1, traits: [], components: {} }),
+      await resource("port.thing", { id: "port.thing", version: 1, traits: [], components: {} }),
     ],
     actors: await Promise.all(
       policy.entities.map(({ id }) =>
         resource(id, {
           id,
-          archetype: { id: id === "courier" || id === "keeper" ? "person" : "thing", version: 1 },
+          archetype: {
+            id: id === "port.courier" || id === "port.keeper" ? "port.person" : "port.thing",
+            version: 1,
+          },
           traits: [],
           overrides: [],
           capabilities: [],
           placement: {
-            space: { id: id === "courier" ? start : id === "bell" ? "pier" : "hall", version: 1 },
+            space: {
+              id: id === "port.courier" ? start : id === "port.bell" ? "port.pier" : "port.hall",
+              version: 1,
+            },
             coordinates: [100n, 100n],
           },
         }),
@@ -127,10 +152,17 @@ async function pack(actorId: string, start: string) {
 
 it("binds the documented walk and exchange to a placed resident", async () => {
   expect(parseVisitorPolicy(policy).residentRounds).toEqual(residentRounds);
-  expect(await pack("courier", "hall")).toMatchObject({ ok: true });
+  const doc = readFileSync(new URL("../docs/resident-rounds.md", import.meta.url), "utf8");
+  expect(JSON.parse(doc.split("```json")[1]!.split("```")[0]!)).toEqual({ residentRounds });
+  const valid = await pack("port.courier", "port.hall");
+  expect(valid.ok || valid.error).toBe(true);
+  expect(await pack("port.courier", "port.hall", "own")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: expect.stringMatching(/\.residentRounds$/u) },
+  });
   for (const [actor, start, field] of [
-    ["courier", "pier", "startSpaceId"],
-    ["box", "hall", "actorId"],
+    ["port.courier", "port.pier", "startSpaceId"],
+    ["port.box", "port.hall", "actorId"],
   ] as const)
     expect(await pack(actor, start)).toMatchObject({
       ok: false,
@@ -147,9 +179,15 @@ it("rejects impossible routes and ambiguous transfers at the offending field", (
     [{ steps: [] }, "steps"],
     [{ steps: [{ kind: "go", exit: "inside" }] }, "steps[0].exit"],
     [{ steps: [{ kind: "go", exit: "outside" }] }, "repeat"],
-    [{ steps: [{ kind: "swap", objectId: "bell", leaveId: "bell" }] }, "steps[0].leaveId"],
-    [{ steps: [{ kind: "give", objectId: "bell", recipientId: "pin" }] }, "steps[0].recipientId"],
-    [{ steps: [{ kind: "take", objectId: "missing" }] }, "steps[0].objectId"],
+    [
+      { steps: [{ kind: "swap", objectId: "port.bell", leaveId: "port.bell" }] },
+      "steps[0].leaveId",
+    ],
+    [
+      { steps: [{ kind: "give", objectId: "port.bell", recipientId: "port.pin" }] },
+      "steps[0].recipientId",
+    ],
+    [{ steps: [{ kind: "take", objectId: "port.missing" }] }, "steps[0].objectId"],
   ] as const)
     expect(() =>
       parseVisitorPolicy({ ...policy, residentRounds: [{ ...round, ...change }] }),

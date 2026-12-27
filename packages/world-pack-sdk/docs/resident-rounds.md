@@ -1,7 +1,7 @@
 # Resident rounds
 
 A living world's visitor policy can give a character a walk and things to do along the way.
-Set `livingOnly` and `carrying` to true and declare [mobility](visitors.md#object-mobility).
+Set the clock policy's `time` to `play`. Set `livingOnly` and `carrying` to true and declare [mobility](visitors.md#object-mobility).
 Add `residentRounds` beside `entities`. Here a courier takes a pin to the pier, leaves it
 for a loose bell and brings the bell home. The courier also tries to hand a letter to the keeper.
 
@@ -9,18 +9,18 @@ for a loose bell and brings the bell home. The courier also tries to hand a lett
 {
   "residentRounds": [
     {
-      "actorId": "courier",
-      "startSpaceId": "hall",
+      "actorId": "port.courier",
+      "startSpaceId": "port.hall",
       "intervalMs": 30000,
       "repeat": true,
       "steps": [
-        { "kind": "take", "objectId": "pin" },
+        { "kind": "take", "objectId": "port.pin" },
         { "kind": "go", "exit": "outside" },
-        { "kind": "swap", "objectId": "bell", "leaveId": "pin" },
+        { "kind": "swap", "objectId": "port.bell", "leaveId": "port.pin" },
         { "kind": "go", "exit": "inside" },
-        { "kind": "drop", "objectId": "bell" },
-        { "kind": "take", "objectId": "letter" },
-        { "kind": "give", "objectId": "letter", "recipientId": "keeper" }
+        { "kind": "drop", "objectId": "port.bell" },
+        { "kind": "take", "objectId": "port.letter" },
+        { "kind": "give", "objectId": "port.letter", "recipientId": "port.keeper" }
       ]
     }
   ]
