@@ -108,9 +108,10 @@ export interface GamePlayer extends GameSeat, Scored {
   /** They agree to stop. */
   readonly agrees: boolean;
   readonly score: number;
-  /** The points they already have in this game. */
+  /** Kept costs still due after undo also took earnings back. */
   readonly hintDue?: number;
   readonly paidHints?: readonly string[];
+  /** The points they already have in this game. */
   readonly awarded: readonly string[];
 }
 

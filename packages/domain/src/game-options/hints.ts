@@ -1,6 +1,5 @@
 // game-order: after lifecycle
 import { type GameOption, MAX_GAME_POINTS, MAX_GAME_WORTH, personOf } from "../game-option.js";
-
 import type { GameDeclaration, GamePlayer } from "../games.js";
 
 /** Help a player may ask for, from least to most told. */
@@ -17,9 +16,9 @@ export interface GameHint extends Readonly<Record<GameHintLevel, string>> {
 
 declare module "../games.js" {
   interface GameDeclaration {
-    /** In the order they help. */
     readonly hintCosts?: Partial<Readonly<Record<GameHintLevel, number>>>;
     readonly allowNegativeHintScore?: boolean;
+    /** In the order they help. */
     readonly hints?: readonly GameHint[];
     readonly hintFallback?: string;
     readonly noHints?: string;

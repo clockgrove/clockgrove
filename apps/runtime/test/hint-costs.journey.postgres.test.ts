@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 8
+// test-seconds: 19
 // test-claim: Guest hint purchases recheck the price, respect the score floor and survive undo.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -57,7 +57,10 @@ it("quotes a hint before charging and keeps the payment through undo", async ({
   const high = await ask("answer", id);
   expect(high.cost).toBe(2);
   expect((await playing())[0].players[0].score).toBe(2);
-  expect(await act(quote.action)).toMatchObject({ status: "committed" });
+  expect(await act(quote.action)).toMatchObject({
+    status: "committed",
+    scoreChanges: [{ gameId: id, act: "game-hint", worth: -1, says: "hint 1 pointer" }],
+  });
   expect((await playing())[0].players[0].score).toBe(1);
   const back = (await call("play_undo", { token, key: "back" })).value.outcome;
   expect(back).toMatchObject({
