@@ -246,3 +246,17 @@ Returning needs room again. Identity, history and bans persist. Errors are
 `{ok: false, status, error, reason?}`. Answers come as text and `structuredContent`.
 
 [word-budget]: # (57)
+
+## Caring for a body
+
+Where the pack declares player needs, `look.condition` gives the player's readings,
+feelings in `text` and the latest crossing of each threshold (`need`, `entered`, `at`
+in simulation milliseconds). Send a `look.care` entry's `says` as `words` or its
+`act` as `action`. Both work without a model. Wear, remove, eat and drink name
+an `objectId`. Observe and treat name a `personaId`. Observation returns visible
+`outcome.signs` and only a knowledgeable observer learns causes. Rest accepts
+`minutes`, as in “rest for 5 minutes”.
+
+A fatal step returns a warning. Read its reason to the player. Only on agreement
+repeat the fatal action with `outcome.confirm` as `confirm`, or send “confirm fatal”
+followed by that id.
