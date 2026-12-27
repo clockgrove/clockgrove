@@ -11,6 +11,13 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
 - `entities` lists public `id`, `name` and `description` records. Use current [world](../../../docs/world-and-play.md#world) placement
   to determine which described actors are present.
 
+Use one spelling for a name across spaces, entities, groups, amount kinds (both forms)
+and named individuals. The same rule applies to exits within each space. Comparison ignores
+default-ignorable characters, normalizes Unicode (NFKC), lowercases, collapses whitespace
+and drops an initial “a”, “an” or “the”. Different spellings that match produce
+`INVALID_POLICY` with both spellings and their paths. Identical labels can repeat, including
+a group shared by several things. Exit names still have to be unique in their space.
+
 All other strings are nonempty and trimmed. IDs are unique within each list and must identify exactly
 one manifest space or actor respectively, including across versions. Pack validation refuses
 ambiguous references and invalid routes with `INVALID_POLICY`, and a second policy with

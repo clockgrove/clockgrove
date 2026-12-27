@@ -9,6 +9,7 @@ import { fail } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { list, unique } from "./validation/policy-fields.js";
 import { exact, nonNegativeInteger, type Rec, text } from "./validation/shape.js";
+import { VisitorNames } from "./validation/visitor-names.js";
 
 // A visitor policy's own shape: its spaces, the ways between them and its things. Whatever else a
 // pack may say is typed and read in a file of `declarations/`, which adds its fields to these
@@ -252,6 +253,14 @@ function readEntity(value: unknown, path: string, ids: Set<string>): VisitorEnti
 
 /** Parse installed policy bytes after decodeResource. Pack validation checks manifest references. */
 export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): VisitorPolicy {
+  return readVisitorPolicy(value, path, new VisitorNames());
+}
+
+export function readVisitorPolicy(
+  value: unknown,
+  path: string,
+  names: VisitorNames,
+): VisitorPolicy {
   const raw = exact(
     value,
     ["type", "schemaVersion", "entrySpaceId", "spaces", "entities"],
@@ -263,6 +272,7 @@ export function parseVisitorPolicy(value: unknown, path = "visitorPolicy"): Visi
     fail("INVALID_POLICY", `${path}.type`, "expected visitor policy");
   if (raw.schemaVersion !== 1)
     fail("INVALID_POLICY", `${path}.schemaVersion`, "expected visitor policy schema version 1");
+  names.checkPolicy(raw, path);
   const entrySpaceId = text(raw.entrySpaceId, `${path}.entrySpaceId`, "INVALID_POLICY");
   const spaceIds = new Set<string>();
   const entityIds = new Set<string>();
