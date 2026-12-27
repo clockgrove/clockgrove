@@ -150,16 +150,23 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
           null,
         );
       const settle = async () => {
-        const passes = await owner.request(`/scene/perception-passes?${new URLSearchParams(scope)}`,null);
+        const passes = await owner.request(
+          `/scene/perception-passes?${new URLSearchParams(scope)}`,
+          null,
+        );
         expect(passes.status).toBe(200);
       };
       await settle();
       expect((await fault(true)).status).toBe(200);
       await heat(desk);
       await lamp("dark", "extinguish");
-      await act("douse", "visitor.commons", {action:{kind:"pour",objectId:jug,into:desk}});
+      await act("douse", "visitor.commons", {
+        action: { kind: "pour", objectId: jug, into: desk },
+      });
       await settle();
-      expect(await sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id='douse'")).toBe("0");
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id='douse'"),
+      ).toBe("0");
       expect((await fault(false)).status).toBe(200);
       await pick(stool);
       await act("stow", "visitor.mobility", {
@@ -203,7 +210,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
       const look = await post("visitors/look", {});
       expect(look.status).toBe(200);
-      expect(look.body).toMatchObject({sounds:["tick"]});
+      expect(look.body).toMatchObject({ sounds: ["tick"] });
       const created = await post("conversations/create", { actorId: "beacon.pilot" });
       expect(created.status, JSON.stringify(created.body)).toBe(200);
       const { sessionId } = created.body as { sessionId: string };
