@@ -52,13 +52,23 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const read = (token: string, objectId: string) => act(token, { kind: "read", objectId });
   const teach = (knowHow: string) => act(a.token, { kind: "teach", knowHow, to: b.personaId });
   const look = (token: string) => run(token, "shared_look");
-  const unreadable = "A high-backed oak chair. There is writing here you cannot read.";
-  expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [] });
+  const wood = {
+    fact: "material",
+    value: "wood",
+    senses: ["sight", "touch", "smell"],
+    words: "It is made of wood.",
+  };
+  const unreadable =
+    "A high-backed oak chair. It is made of wood. There is writing here you cannot read.";
+  expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
   expect(await read(b.token, chair)).toMatchObject({ status: "refused", code: "unreadable" });
   expect(await teach(note.id)).toMatchObject({ status: "refused", code: "not-known" });
   expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
   expect(await examine(a.token)).toMatchObject({
-    facts: [{ fact: "writing", value: words, words: `It reads: “${words}”`, senses: ["sight"] }],
+    facts: [
+      wood,
+      { fact: "writing", value: words, words: `It reads: “${words}”`, senses: ["sight"] },
+    ],
   });
   expect(await read(a.token, chair)).toMatchObject({ learned: [note.id] });
   expect((await look(a.token)).knowHow).toEqual([
@@ -69,7 +79,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(await teach(note.id)).toMatchObject({ status: "committed" });
   const told = { ...note, source: "told", writing: words };
   expect((await look(b.token)).knowHow).toEqual([told]);
-  expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [] });
+  expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
   await teach(cipher.id);
   expect((await examine(b.token)).text).toContain(words);
   expect(JSON.stringify(await examine(a.token, desk))).not.toContain(second);
