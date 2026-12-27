@@ -92,7 +92,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     entered: true,
     at: expect.any(String),
   });
-  expect(hungry.may.act).toEqual(
+  expect(hungry.may.act, JSON.stringify({ personaId, care: hungry.look.care })).toEqual(
     expect.arrayContaining([
       { kind: "eat", objectId: food },
       { kind: "drink", objectId: water },
