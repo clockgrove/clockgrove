@@ -1,5 +1,10 @@
 import type { AudienceInclusionReason, ElementCue, WaterReading } from "@clockgrove/contracts";
-import type { ElementChange, WorldState } from "@clockgrove/domain";
+import {
+  type ElementChange,
+  findEntity,
+  observerCandidates,
+  type WorldState,
+} from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { exposed } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
@@ -79,8 +84,10 @@ export function elementImpressions(
   const senses = policy && currentSenses(policy, state);
   const lit = new Set<string>();
   if (!listener && senses?.darkRooms && (elements.water.length || elements.waters?.length))
-    for (const entity of state.entities)
-      if (entity.burning && exposed(entity)) lit.add(entity.spaceId);
+    for (const id of observerCandidates(state.entities, { burning: true })) {
+      const entity = findEntity(state.entities, id);
+      if (entity && exposed(entity)) lit.add(entity.spaceId);
+    }
   function sense(
     spaceId: string,
     subject: string | undefined,
@@ -153,7 +160,7 @@ export function elementImpressions(
     }
   }
   if (typeof source === "string") {
-    const heated = state.entities.find((entity) => entity.objectId === source);
+    const heated = findEntity(state.entities, source);
     if (heated && exposed(heated) && elements.things[source]?.heat === "burning")
       sense(heated.spaceId, source, fire);
     return result;
@@ -161,14 +168,14 @@ export function elementImpressions(
   const consumed = new Set(
     source.flatMap((change) => (change.kind === "burned" ? [change.objectId] : [])),
   );
-  if (elements.fire)
-    for (const entity of state.entities) {
-      if (
-        exposed(entity) &&
-        (elements.things[entity.objectId]?.heat === "burning" || consumed.has(entity.objectId))
-      )
-        sense(entity.spaceId, entity.objectId, fire);
+  if (elements.fire) {
+    for (const [id, thing] of Object.entries(elements.things))
+      if (thing.heat === "burning") consumed.add(id);
+    for (const id of [...consumed].sort()) {
+      const entity = findEntity(state.entities, id);
+      if (entity && exposed(entity)) sense(entity.spaceId, id, fire);
     }
+  }
   const moving = new Set<string>();
   for (const { spaceId, level, levels } of elements.waters ?? []) {
     moving.add(spaceId);

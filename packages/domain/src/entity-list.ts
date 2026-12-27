@@ -119,7 +119,7 @@ function mention(
 
 function place(references: References, entity: WorldEntity | undefined, joins: boolean): void {
   if (entity === undefined) return;
-  references.observers.place(entity, joins);
+
   if (references.mention !== undefined) mention(references.mention, entity, joins);
   const { objectId, locationId, selectedAction, authoredComponentIds } = entity;
   if (locationId !== undefined) put(references.naming, locationId, objectId, joins);
@@ -153,7 +153,10 @@ function referencesIn(entities: Entities): References {
     component: new Map(),
     regional: new Set(),
   };
-  for (const entity of entities) place(references, entity, true);
+  for (const entity of entities) {
+    place(references, entity, true);
+    references.observers.update(undefined, entity);
+  }
   return references;
 }
 
@@ -181,7 +184,10 @@ export function indexChanged(from: Entities, entities: Entities, changes: Entity
 function move(references: References, changes: EntityChanges, to: "before" | "after"): void {
   const from = to === "after" ? "before" : "after";
   for (const change of changes.values()) place(references, change[from], false);
-  for (const change of changes.values()) place(references, change[to], true);
+  for (const change of changes.values()) {
+    place(references, change[to], true);
+    references.observers.update(change[from], change[to]);
+  }
 }
 
 /**
@@ -289,10 +295,12 @@ export function observerCandidates(
         readonly spaceId?: string;
       }
     | { readonly room: string; readonly first?: boolean }
-    | { readonly shelters: true },
+    | { readonly shelters: true }
+    | { readonly burning: true },
 ): readonly string[] {
   const index = referencesOf(entities).observers;
   if ("pose" in request) return index.near(request.pose, request.radius, request.spaceId);
+  if ("burning" in request) return [...index.burning];
   if ("shelters" in request) return [...index.shelters];
   const ids = index.rooms.get(request.room);
   if (!ids) return [];

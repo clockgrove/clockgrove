@@ -608,6 +608,8 @@ function deliveryState(
   options: ResolveAudienceOptions,
 ) {
   const { entities } = world;
+  // Unowned lists can change between reads and have no reusable revision index.
+  if (!Object.isFrozen(entities)) return perceptionStateAtEvent(world);
   const selected = new Map<string, WorldEntity>();
   const add = (id: string | null | undefined) => {
     if (id == null) return;
@@ -623,7 +625,7 @@ function deliveryState(
   const target = add(event.targetId);
   const subject = add(event.subjectId ?? event.actorId ?? event.targetId);
   add(subject?.containment?.containerId);
-  first(event.spaceId);
+  if (subject?.spaceId !== event.spaceId) first(event.spaceId);
   const { anchor, listener, soundNeighbors } = options;
   for (const placed of [anchor, listener]) {
     if (!placed) continue;
@@ -700,9 +702,10 @@ function resolve(
   options: ResolveAudienceOptions,
   delivery?: WorldState,
 ): AudienceResolution {
+  const complete = delivery ? undefined : parseState(stateValue);
   const policy = parsePolicy(policyValue);
   if (delivery) stateValue = deliveryState(delivery, event, policy, options);
-  const state = parseState(stateValue);
+  const state = complete ?? parseState(stateValue);
   if (event.sourceRevision !== state.revision)
     return stop("revision-conflict", "event.sourceRevision", PERCEPTION_CHECKS.sourceRevision);
 

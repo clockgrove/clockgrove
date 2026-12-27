@@ -98,8 +98,22 @@ export class ObserverIndex {
   readonly rooms = new Map<string, string[]>();
   readonly shelters = new Set<string>();
 
-  place(entity: WorldEntity, joins: boolean) {
-    const { spaceId, objectId: id, pose } = entity;
+  readonly burning = new Set<string>();
+
+  update(before: WorldEntity | undefined, after: WorldEntity | undefined) {
+    if (before?.burning) this.burning.delete(before.objectId);
+    if (after?.burning) this.burning.add(after.objectId);
+    if (before?.shelter) this.shelters.delete(before.objectId);
+    if (after?.shelter) this.shelters.add(after.objectId);
+    if (before?.spaceId !== after?.spaceId) {
+      if (before) this.#room(before, false);
+      if (after) this.#room(after, true);
+    } else if (before?.pose === after?.pose && before?.movement === after?.movement) return;
+    if (before) this.#position(before, false);
+    if (after) this.#position(after, true);
+  }
+
+  #room({ spaceId, objectId: id }: WorldEntity, joins: boolean) {
     // Anchor origins use the first occupant in canonical id order.
     const room = this.rooms.get(spaceId) ?? [];
     let lo = 0;
@@ -111,12 +125,27 @@ export class ObserverIndex {
     if (joins) {
       room.splice(lo, 0, id);
       this.rooms.set(spaceId, room);
-      if (entity.shelter) this.shelters.add(id);
     } else {
       room.splice(lo, 1);
       if (!room.length) this.rooms.delete(spaceId);
-      this.shelters.delete(id);
     }
+  }
+
+  #position(entity: WorldEntity, joins: boolean) {
+    const { spaceId, objectId: id, pose } = entity;
+    // Changed rows enter the reference index before validation. Leave malformed
+    // coordinates to the validator so a refusal can still unwind the index.
+    const points = entity.movement?.status === "active" ? entity.movement.segment?.waypoints : [];
+    if (
+      !Array.isArray(points) ||
+      ![pose?.coordinates, ...points].every(
+        (p) =>
+          Array.isArray(p) &&
+          p.length === pose.coordinates.length &&
+          p.every((v) => typeof v === "bigint"),
+      )
+    )
+      return;
     const box = extent(entity);
     // Interleave positive and negative magnitudes so keys are unsigned even for bigint poses.
     const key = [...box.low, ...box.high].map((v) => (v < 0n ? -2n * v - 1n : 2n * v));

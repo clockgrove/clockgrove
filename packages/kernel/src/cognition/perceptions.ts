@@ -164,6 +164,8 @@ export function perceptionPolicyOf(
     ({ value }) =>
       (value as { type?: unknown } | null)?.type === "clockgrove.world-behavior-policy",
   )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
+  const actors = Object.freeze([...value.actors] as string[]);
+  memberships.set(actors, new Set(actors));
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),
@@ -172,7 +174,7 @@ export function perceptionPolicyOf(
       coveredMap: { spaces: visitors.spaces },
     }),
     policyVersion: `${only.id}@${only.version}`,
-    actors: Object.freeze([...value.actors] as string[]),
+    actors,
     ...(value.knownSounds && { knownSounds: value.knownSounds }),
     modality: value.modality,
     modalities: modalities as Record<string, string>,
@@ -784,7 +786,7 @@ function observedArrivalTarget(
 ): { readonly kind: "shelter" | "empty-food"; readonly objectId: string } | null {
   const actor = actorId === null ? undefined : findEntity(state.entities, actorId);
   const action = actor?.selectedAction;
-  if (actor === undefined || action === undefined) return null;
+  if (actor === undefined || action?.targetObjectId === undefined) return null;
   if (action.kind === "seek-shelter" && state.weather.rainIntensity > 0) {
     const shelter = findEntity(state.entities, action.targetObjectId);
     return shelter !== undefined &&
