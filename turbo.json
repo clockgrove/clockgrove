@@ -102,7 +102,8 @@
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit"
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -124,7 +125,8 @@
         "transit",
         "@clockgrove/application#transit",
         "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit"
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -225,7 +227,8 @@
         "transit",
         "@clockgrove/application#transit",
         "@clockgrove/model-gateway#transit",
-        "@clockgrove/runtime#transit"
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -248,7 +251,8 @@
         "@clockgrove/application#transit",
         "@clockgrove/client#transit",
         "@clockgrove/contracts#transit",
-        "@clockgrove/runtime#transit"
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -271,7 +275,8 @@
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",
-        "@clockgrove/runtime#transit"
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
@@ -332,7 +337,12 @@
       "outputs": []
     },
     "@clockgrove/application#check": {
-      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
@@ -349,7 +359,12 @@
       "outputs": []
     },
     "@clockgrove/persistence#check": {
-      "dependsOn": ["transit", "@clockgrove/simulator#transit", "@clockgrove/runtime#transit"],
+      "dependsOn": [
+        "transit",
+        "@clockgrove/simulator#transit",
+        "@clockgrove/runtime#transit",
+        "clockgrove#transit"
+      ],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
@@ -529,6 +544,23 @@
         "GITHUB_RUN_ID",
         "GITHUB_RUN_ATTEMPT"
       ]
+    },
+    "@clockgrove/media-desk#check": {
+      "dependsOn": ["transit", "clockgrove#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/db/**",
+        "$TURBO_ROOT$/examples/**",
+        "$TURBO_ROOT$/scripts/**",
+        "$TURBO_ROOT$/tests/**",
+        "$TURBO_ROOT$/worlds/**",
+        "!$TURBO_ROOT$/worlds/**/goldens/*.actual.json",
+        "$TURBO_ROOT$/templates/**",
+        "!$TURBO_ROOT$/templates/**/node_modules/**",
+        "!$TURBO_ROOT$/templates/**/.turbo/**",
+        "!$TURBO_ROOT$/templates/**/dist/**"
+      ],
+      "outputs": []
     }
   }
 }
