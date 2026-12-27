@@ -15,20 +15,27 @@ definePlayTool({
     gameId: text,
     thing: text,
     before: text,
-    damage:{type:"boolean"},
+    damage: { type: "boolean" },
   },
-  optional: ["eventIds", "day", "gameId", "thing", "before","damage"],
+  optional: ["eventIds", "day", "gameId", "thing", "before", "damage"],
   readOnly: true,
   async run(shared, { token, eventIds, day, gameId, thing, before, damage }, context) {
-    const history=async (query:object)=>{
-      const {version:_version,...answer}=await shared.observe("/v1/runtime/visitors/notebook",token,{},{
-        scope:{version:1,...(await shared.scopeOf(token))},...query,
-      });
+    const history = async (query: object) => {
+      const { version: _version, ...answer } = await shared.observe(
+        "/v1/runtime/visitors/notebook",
+        token,
+        {},
+        {
+          scope: { version: 1, ...(await shared.scopeOf(token)) },
+          ...query,
+        },
+      );
       return answer;
     };
-    if(damage){
-      if([eventIds,day,gameId,thing,before].some(value=>value!==undefined)) throw refuse("Pass damage alone.");
-      return history({damage:true});
+    if (damage) {
+      if ([eventIds, day, gameId, thing, before].some((value) => value !== undefined))
+        throw refuse("Pass damage alone.");
+      return history({ damage: true });
     }
     if (gameId !== undefined) {
       if (
@@ -53,7 +60,7 @@ definePlayTool({
       } catch (error) {
         const code = shared.refusalOf(error)?.error;
         if (code !== "not-media" && code !== "unknown-target") throw error;
-        return history({thing,...(before!==undefined && {before})});
+        return history({ thing, ...(before !== undefined && { before }) });
       }
     }
     let asked = eventIds;

@@ -218,7 +218,7 @@ export async function startWorld(
         },
       }),
       workerScript,
-      ...(extra.database && {database:extra.database}),
+      ...(extra.database && { database: extra.database }),
       reuseSessions: true,
       port: 0,
       privateGameDirectory: state,
