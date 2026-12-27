@@ -64,9 +64,12 @@ export function playReport(points: string[], goals: string[], initialAwards: str
           : visits[0]!.won && visits[0]!.ending === goal;
       const targets: number[] = [];
       const possible = new Set<number>();
-      for (const [index, edge] of edges.entries()) {
+      const achieves = (edge: Edge) => {
         const next = visits[edge.to]!;
-        if (kind === "point" ? edge.awards.includes(goal) : next.won && next.ending === goal) {
+        return kind === "point" ? edge.awards.includes(goal) : next.won && next.ending === goal;
+      };
+      for (const [index, edge] of edges.entries()) {
+        if (achieves(edge)) {
           targets.push(index);
           possible.add(edge.from);
         }
@@ -75,9 +78,7 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         backwards(possible);
         for (const [index, edge] of edges.entries()) {
           if (!possible.has(edge.from) || possible.has(edge.to)) continue;
-          const next = visits[edge.to]!;
-          if (kind === "point" ? edge.awards.includes(goal) : next.won && next.ending === goal)
-            continue;
+          if (achieves(edge)) continue;
           closed.push({ edge: index, kind, goal });
         }
       }

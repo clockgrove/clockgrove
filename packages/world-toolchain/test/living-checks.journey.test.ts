@@ -21,7 +21,8 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const run = (command: string, ...args: string[]) => {
     const { status, stdout, stderr } = spawnSync(
       process.execPath,
-      [cli, "pack", command, "--pack", ".", ...args],
+      // Exercise the default position budget in a small heap with room for the bundled CLI.
+      ["--max-old-space-size=96", cli, "pack", command, "--pack", ".", ...args],
       { cwd, encoding: "utf8" },
     );
     expect(stderr).toBe("");
@@ -316,6 +317,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       result: {
         complete: true,
         positions: 6,
+        traps: [{ how: { stranded: "no path to a win" }, lasting: "rest of game" }],
         walkthrough: [solo[0]],
         loss: [{ player: 1, kind: "move", exit: "east" }],
         lostEnding: null,
@@ -359,7 +361,16 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   });
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "INCOMPLETE", message: expect.stringContaining("elements") },
-    result: { complete: false, stopped: "max-positions" },
+    result: {
+      complete: false,
+      stopped: "max-positions",
+      walkthrough: solo,
+      routes: {
+        blocked: expect.arrayContaining([
+          expect.objectContaining({ step: solo[1], reason: "fastened" }),
+        ]),
+      },
+    },
   });
   for (const [scenario, reason] of [
     ["environment", "environment"],
@@ -375,6 +386,12 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     expect(limited.refusal.message).not.toContain("beacon.master");
     expect(limited.result).not.toHaveProperty("unreachable");
   }
+  // The environment keeps histories distinct in a corridor without a win. Keep every edge of this long corridor.
+  await pack(1, "environment");
+  const bounded = check().result;
+  expect(bounded).toMatchObject({ complete: false, positions: 1000, stopped: "max-positions" });
+  expect(bounded.routes.edges).toHaveLength(999);
+  expect(bounded.routes.edges.at(-1)).toMatchObject({ from: 998, to: 999, durationMs: "1234" });
   await pack(1, "disconnected");
   expect(check("--max-positions", "20")).toMatchObject({
     refusal: { code: "UNREACHABLE" },

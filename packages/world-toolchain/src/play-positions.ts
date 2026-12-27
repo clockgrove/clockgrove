@@ -94,6 +94,7 @@ export function playPositions(clocks: Set<string>) {
     if (found !== undefined) return found;
     observe(parts);
     seen.set(key, index);
+    return undefined;
   }
   return { find, detail };
 }
