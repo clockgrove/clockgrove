@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 2
+// test-seconds: 9
 // test-claim: Only a present owner with a remembered wrong and a declared guard stops a pickup.
 
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
