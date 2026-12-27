@@ -66,7 +66,6 @@ import {
   personalDetailsSeen,
 } from "./personal-details.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
-import { gameEventQuery } from "./private-game-events.js";
 import {
   answerGameMedia,
   type ForgetGone,
@@ -1930,17 +1929,6 @@ export function openPrivateGames(options: {
       if (!viewer) {
         store.audit(actor, null, "list", "deny");
         return json({ error: "forbidden" }, 403);
-      }
-      if (searchParams.size === 1 && searchParams.has("events")) {
-        let query: unknown;
-        try {
-          query = JSON.parse(searchParams.get("events")!);
-        } catch {
-          // Use the same audited refusal as a malformed list page.
-        }
-        const parsed = gameEventQuery.safeParse(query);
-        if (parsed.success)
-          return json({ scope: guestScope(), ...store.events(actor, parsed.data) });
       }
       const input = listPage(searchParams);
       if (!input) {

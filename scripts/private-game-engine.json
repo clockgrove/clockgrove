@@ -32,7 +32,6 @@
       "completion.modelCalls"
     ]
   },
-  "apps/runtime/src/private-game-events.ts": {},
   "apps/runtime/src/private-game-media-store.ts": {
     "fields": [
       "game_media.erased_through",
@@ -125,13 +124,6 @@
       "game_action_answers.game_id",
       "game_action_answers.request",
       "game_action_answers.status",
-      "game_activity.active_at",
-      "game_activity.closed_at",
-      "game_activity.game_id",
-      "game_activity.playing",
-      "game_activity.sequence",
-      "game_activity.started",
-      "game_activity.won",
       "game_call_audit.after_sequence",
       "game_call_audit.conversation",
       "game_call_audit.game_id",

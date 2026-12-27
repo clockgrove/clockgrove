@@ -7,7 +7,6 @@ import { base64url } from "jose";
 import { type CostRow, costTotals } from "./cost-totals.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
-import { GAME_EVENT_PAGE, type GameEventQuery } from "./private-game-events.js";
 import { openGameMediaStore } from "./private-game-media-store.js";
 import {
   changedNews,
@@ -247,19 +246,6 @@ export function openGameStore(db: GameSql, now: () => number) {
       lifetime_ms INTEGER NOT NULL, expires_at INTEGER NOT NULL,
       started_at INTEGER NOT NULL, turn INTEGER NOT NULL, status TEXT NOT NULL
     ) STRICT;
-    CREATE TABLE IF NOT EXISTS game_activity (
-      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-      game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-      active_at INTEGER NOT NULL, closed_at INTEGER,
-      started INTEGER NOT NULL, won INTEGER NOT NULL, playing INTEGER NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS activity_game ON game_activity(game_id, closed_at);
-    CREATE INDEX IF NOT EXISTS activity_idle ON game_activity(active_at, sequence) WHERE playing = 1;
-    CREATE INDEX IF NOT EXISTS activity_start ON game_activity(sequence) WHERE started = 1;
-    CREATE INDEX IF NOT EXISTS activity_win ON game_activity(sequence) WHERE won = 1;
-    INSERT INTO game_activity(game_id, active_at, started, won, playing)
-      SELECT id, expires_at - lifetime_ms, 0, 0, status = 'playing' FROM games
-      WHERE NOT EXISTS (SELECT 1 FROM game_activity WHERE game_id = games.id);
     CREATE TABLE IF NOT EXISTS game_calls (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, record TEXT NOT NULL, completion TEXT, completed_at INTEGER,
@@ -438,25 +424,6 @@ export function openGameStore(db: GameSql, now: () => number) {
     INSERT INTO games (id, owner, state, lifetime_ms, expires_at, started_at, turn, status)
     SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM games) < ? RETURNING id
   `);
-  // Each player request closes the preceding interval. A later undo or read never
-  // overwrites a transition, even when several requests share one clock tick.
-  function recordActivity(id: string, previous: SqlValue = null) {
-    if (previous !== null)
-      db.query(
-        `UPDATE game_activity SET closed_at = (SELECT expires_at - lifetime_ms FROM games WHERE id = ?)
-        WHERE game_id = ? AND closed_at IS NULL`,
-        id,
-        id,
-      );
-    db.query(
-      `INSERT INTO game_activity(game_id, active_at, started, won, playing)
-      SELECT id, expires_at - lifetime_ms, ? IS NULL, status = 'won' AND ? IS NOT 'won', status = 'playing'
-      FROM games WHERE id = ?`,
-      previous,
-      previous,
-      id,
-    );
-  }
   const summaries = statement(`
     SELECT id, owner, started_at, expires_at - lifetime_ms AS active_at, turn, status
     FROM games WHERE (? IS NULL OR (expires_at - lifetime_ms, id) < (?, ?))
@@ -769,7 +736,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         putRows(id, rows);
         addMember(id, owner, name, time);
         if (host) addHost(id, host.host, host.subject);
-        recordActivity(id);
         return log(id, owner, call, response);
       });
     },
@@ -801,8 +767,7 @@ export function openGameStore(db: GameSql, now: () => number) {
           keepToolAnswer(actionKey(owner, actionId), request, answer, id, owner);
         const row = storedAnswer(id, actionKey(owner, actionId), owner);
         if (!row) return undefined;
-        const player = load(time, id, owner);
-        if (player) recordActivity(id, player.status);
+        load(time, id, owner);
         return { request: String(row.request), status: Number(row.status), body: String(row.body) };
       });
     },
@@ -934,7 +899,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         const prior = (player ?? inspected)?.state;
         if (typeof prior !== "string") return;
         if (actionId && taken(id, owner, actionId)) {
-          if (player) recordActivity(id, player.status);
           return Response.json(
             { error: "duplicate-action" },
             { status: 409, headers: { "cache-control": "no-store" } },
@@ -956,7 +920,6 @@ export function openGameStore(db: GameSql, now: () => number) {
               { status: 409, headers: { "cache-control": "no-store" } },
             );
         }
-        recordActivity(id, player.status);
         return log(id, owner, call, response, actionId, request);
       });
     },
@@ -1048,8 +1011,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (typeof game?.state !== "string") return "invitation-refused";
         if (isMember(found, viewer)) {
           // The member's request keeps the game alive; the invitation stays unused.
-          const player = load(time, found, viewer);
-          if (player) recordActivity(found, player.status);
+          load(time, found, viewer);
           return "already-member";
         }
         // A finished game says so: its invitation is still unused, but nobody more joins.
@@ -1074,7 +1036,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         )
           throw new Error("Game changed inside its transaction");
         load(time, found, viewer);
-        recordActivity(found, game.status);
         return log(found, viewer, call, response);
       });
     },
@@ -1098,7 +1059,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (id !== null) {
           const player = load(time, id, viewer);
           if (!player) return undefined;
-          recordActivity(id, player.status);
         }
         const expiresAt = time + PASS_MS;
         keepPass(viewer, digest, subject, id, asking, token.expiresAt, expiresAt);
@@ -1139,7 +1099,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         forgetPass(digest);
         if (endOld) endToken(row.token!, row.token_expires_at!);
         if (id === undefined || !player) return response;
-        recordActivity(id, player.status);
         return log(id, viewer, call, response);
       });
     },
@@ -1165,7 +1124,6 @@ export function openGameStore(db: GameSql, now: () => number) {
       return access((time) => {
         const player = load(time, id, viewer);
         if (!player) return undefined;
-        recordActivity(id, player.status);
         return { leads: leader(id) === viewer };
       });
     },
@@ -1208,7 +1166,6 @@ export function openGameStore(db: GameSql, now: () => number) {
           forgetNews(id, departed);
           forgetSignals(id, departed);
         }
-        recordActivity(id, player.status);
         return log(id, caller, call, response);
       });
     },
@@ -1226,7 +1183,6 @@ export function openGameStore(db: GameSql, now: () => number) {
       return access((time) => {
         const player = load(time, id, viewer);
         if (!player) return undefined;
-        recordActivity(id, player.status);
         if (change) {
           const { agreement, used } = newsOf(id, viewer);
           const next = changedNews(agreement, change, offered, used);
@@ -1297,50 +1253,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         const kept = media.reported(id, owner, sequence, JSON.stringify(value));
         if (finish(kept, time, id, sequence).length) return sequence;
         return exists(id, sequence) ? "call-completed" : "unknown-call";
-      });
-    },
-    events(viewer: string, { type, idleSeconds, after }: GameEventQuery) {
-      return access((time) => {
-        audit(viewer, null, "list", "allow");
-        const head = {
-          sequence: Number(first("SELECT max(sequence) AS head FROM game_activity")()?.head ?? 0),
-          at: time,
-        };
-        if (!after) return { next: head, events: [] };
-        // Idle events are ordered by deadline, breaking ties by immutable sequence.
-        // Closed intervals still count if activity resumed after the deadline.
-        const delay = (idleSeconds ?? 0) * 1000;
-        const rows =
-          type === "game.idle"
-            ? db.query(
-                `SELECT game_id, sequence, active_at FROM game_activity
-              WHERE playing = 1 AND (active_at, sequence) > (?, ?) AND active_at <= ?
-                AND (closed_at IS NULL OR closed_at - active_at >= ?)
-              ORDER BY active_at, sequence LIMIT ?`,
-                after.at - delay,
-                after.sequence,
-                time - delay,
-                delay,
-                GAME_EVENT_PAGE,
-              )
-            : db.query(
-                `SELECT game_id, sequence, active_at FROM game_activity
-              WHERE ${type === "game.started" ? "started" : "won"} = 1 AND sequence > ?
-              ORDER BY sequence LIMIT ?`,
-                after.sequence,
-                GAME_EVENT_PAGE,
-              );
-        const events = rows.map((row) => ({
-          gameId: String(row.game_id),
-          sequence: Number(row.sequence),
-          at: Number(row.active_at) + delay,
-        }));
-        const last = events.at(-1);
-        const next =
-          events.length === GAME_EVENT_PAGE && last
-            ? { sequence: last.sequence, at: last.at }
-            : head;
-        return { next, events };
       });
     },
     async list(viewer: string, limit: number, cursor?: { time: number; id: string }) {

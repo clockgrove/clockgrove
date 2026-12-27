@@ -3,7 +3,6 @@ import {
   type WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
-import type { PrincipalId } from "@clockgrove/contracts";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
@@ -67,9 +66,8 @@ export async function handleAdmittedWorldMcpRequest(
       );
     if (body instanceof Response) return body;
     if (invalidBody) return refusal(413, "invalid_request_body");
-    const admitted = admitWorldMcpGames(application, admission, credential, principalId);
     return await handleWorldMcpRequest(
-      admitted,
+      application,
       new Request(request.url, {
         method: "POST",
         headers: request.headers,
@@ -82,36 +80,4 @@ export async function handleAdmittedWorldMcpRequest(
   } catch (error) {
     return admissionFailure(error);
   }
-}
-
-export function admitWorldMcpGames(
-  application: WorldMcpApplication,
-  admission: WorldMcpAdmission,
-  credential: string,
-  principalId: PrincipalId,
-): WorldMcpApplication {
-  const { games } = application;
-  return games
-    ? {
-        ...application,
-        fetch: application.fetch.bind(application),
-        ...(application.submitCommand && {
-          submitCommand: application.submitCommand.bind(application),
-        }),
-        games: {
-          async fetch(input) {
-            // One subscription can make many owner list reads after the initial exchange.
-            if (input.method === "GET" && new URL(input.url).pathname === "/v1/private-games") {
-              try {
-                if ((await admission.begin(credential)) !== principalId)
-                  return refusal(403, "authorization_refused");
-              } catch (error) {
-                return admissionFailure(error);
-              }
-            }
-            return games.fetch(input);
-          },
-        },
-      }
-    : application;
 }

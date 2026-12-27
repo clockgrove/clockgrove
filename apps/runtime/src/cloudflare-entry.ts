@@ -2675,7 +2675,6 @@ export interface RuntimeComposition {
   readonly worldMcpResourceURL?: string | undefined;
   /** Local worlds restrict the entire endpoint to their owner. */
   readonly worldMcpOwner?: PrincipalId;
-  readonly worldMcpGames?: { fetch(request: Request): Promise<Response> };
   readonly privateRun?: (request: Request, input: RunInspectRequest) => Promise<RunWalk>;
   /** Management's identity links; absent, `IDENTITY_LINK_ROUTE` answers 503. */
   readonly identityLinking?: IdentityLinkPort | undefined;
@@ -3364,7 +3363,7 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
     if (!this.events) {
       const dependencies = composeRuntime(env);
       const admission = mcpAdmission(env, dependencies.authentication);
-      const authorize = (fetch: (request: Request) => Promise<Response>) => ({
+      const application = {
         async fetch(input: Request) {
           // A changed identity link cannot transfer an existing lease to a new principal.
           try {
@@ -3375,15 +3374,8 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
               status: error instanceof WorldMcpAdmissionRefusedError ? 429 : 401,
             });
           }
-          return fetch(input);
+          return withTrace({ traceId: freshTraceId() }, () => runtimeFetch(input, env));
         },
-      });
-      const games = dependencies.worldMcpGames;
-      const application = {
-        ...authorize((input) =>
-          withTrace({ traceId: freshTraceId() }, () => runtimeFetch(input, env)),
-        ),
-        ...(games && { games: authorize((input) => games.fetch(input)) }),
       };
       this.events = worldMcpEvents(application, webhookCredential, {
         principal: principalId,
@@ -4874,7 +4866,6 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         newsKeys: newsKeys(env),
         fetch: (input: Request) => worker.fetch(input),
         ...(dependencies.worldMcpOwner && { owner: dependencies.worldMcpOwner }),
-        ...(dependencies.worldMcpGames && { games: dependencies.worldMcpGames }),
         submitCommand: (input: Request) => worker.fetchMcpCommand(input, clientId),
       }),
     });

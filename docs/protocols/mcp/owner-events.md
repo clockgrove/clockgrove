@@ -12,12 +12,7 @@ The SDK verifies destinations and signs POSTs. Renew via `events/subscribe` befo
 Per-principal objects retain timers/leases/secrets in memory.
 Renewal replaces that lease's credential. Resubscribe after expiry/restart.
 
-[Private](../private-games.md) `game.started`, `game.won` (empty inputs) and `game.idle`
-(positive integer `idleSeconds` while playing) return `gameId` (`game_client_calls`)
-and entry scope `{tenantId,worldId,timelineId,spaceId}` (`runtime_state`).
-Checks spend principal quota scanning 100 [retained-game](../../world-and-play.md#game) transitions.
-
-Other events enforce scope/tool limits.
+Events enforce scope and tool limits.
 
 - `world.journal` scans 100 consecutive `world_journal` positions/check for exact
   `kind`, returning only scope, `eventId` (`event_why`), `commandId` (`command_receipt`).

@@ -24,12 +24,4 @@ Omit `cursor` for the first page. Set `limit` to an integer from 1 to 100
 last sort key. New activity can move a game ahead of that key, so restart from
 the first page to refresh the list. Invalid paging parameters yield 400.
 
-[Owner MCP events](../mcp/owner-events.md) use the same audited list route with
-only an `events` query parameter. Its JSON object supplies `type`, `idleSeconds`
-(null except for inactivity) and `after` (null to start at head, then the previous
-`next` position). The response includes entry `scope`, `next` and up to 100
-`events` with `gameId`, `sequence` and `at` in Unix milliseconds. Creation and
-player activity record transitions in the game transaction. Undo preserves a
-win, and renewed play preserves earlier idle crossings. Records expire with the game.
-
 [word-budget]: # (321)
