@@ -363,7 +363,7 @@ export function runVisit(
       (agreementChanged ||
         append.events.some(
           (event) =>
-            isResidentEvidence(event) || (state.waySupport && event.type === VISITOR_TRANSITION),
+            isResidentEvidence(event) || event.type === VISITOR_TRANSITION,
         ))
       ? perceived(append)
       : append;
