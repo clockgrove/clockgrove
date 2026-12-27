@@ -19,10 +19,18 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
     token,
     world: { worldId: privateWorldId },
   } = first;
+  const timeOf = (id: string) =>
+    sql(`SELECT min(simulation_time) FROM clockgrove.partition_states WHERE world_id='${id}'`);
+  const beginning = await timeOf(privateWorldId);
+  const restart = { token, operation: "restart", privateWorldId };
+  const stale = (await call("play_start", restart)).value.confirmation;
   const sleep = { token, action: { kind: "sleep", minutes: 5 } };
   expect((await call("play_act", sleep)).value.outcome.status).toBe("committed");
+  expect(await timeOf(privateWorldId)).not.toBe(beginning);
+  expect((await call("play_start", { ...restart, confirmation: stale })).value.error).toBe(
+    "change-refused",
+  );
   const friend = (await call("play_join", { invitation: first.invitation })).value.token;
-  const restart = { token, operation: "restart", privateWorldId };
   const give = { ...restart, operation: "give-up" };
   expect((await call("play_start", { ...give, token: friend })).value.error).toBe("change-refused");
   const question = (await call("play_start", restart)).value;
@@ -43,6 +51,7 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   const fresh = (await call("play_start", yes)).value;
   expect(fresh.time.moves).toBe("play");
   expect(fresh.world.worldId).not.toBe(privateWorldId);
+  expect(await timeOf(fresh.world.worldId)).toBe(beginning);
   expect(fresh.look.people).toEqual([]);
   expect((await call("play_join", { invitation: first.invitation })).value.error).toBe(
     "not-invited",

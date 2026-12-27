@@ -14,7 +14,11 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || person, 2164));
   SELECT c.request_hash INTO stored FROM clockgrove_birth.provisioning_cases c
    WHERE (c.tenant_id, c.case_id) = (t, case_);
-  IF FOUND THEN RETURN CASE WHEN stored = request THEN 'started' ELSE 'conflict' END; END IF;
+  IF FOUND THEN
+    IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id,k.world_id) = (t,w) AND k.surrendered)
+      THEN RETURN 'conflict'; END IF;
+    RETURN CASE WHEN stored = request THEN 'started' ELSE 'conflict' END;
+  END IF;
   SELECT r.worlds_per_person INTO allowed FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = t;
   IF NOT FOUND THEN RETURN 'no-rule'; END IF;
   IF (SELECT count(*) FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id, k.person_id) = (t, person) AND NOT k.surrendered) >= allowed THEN
@@ -222,6 +226,7 @@ BEGIN
         OR EXISTS (SELECT FROM clockgrove.authority_decisions d WHERE (d.tenant_id,d.world_id) = (t,w)
           AND d.outcome = 'allow' AND d.inputs ->> 'principalId' = m.principal_id));
   IF (who = ANY(players)) IS NOT TRUE THEN RETURN NULL; END IF;
+  -- Only acts by the players change the question. Clock work can continue.
   SELECT jsonb_build_array(players, count(*)) INTO progress FROM clockgrove.authority_decisions d
     WHERE (d.tenant_id,d.world_id) = (t,w) AND d.outcome = 'allow'
       AND d.inputs ->> 'principalId' = ANY(players);
@@ -247,9 +252,13 @@ BEGIN
   IF action = 'restart' AND NOT (ballot -> 'yes' ?& array_remove(players,who)) THEN
     RETURN '{"status":"waiting"}';
   END IF;
-  SELECT jsonb_build_object('status',action,'entry',kept.entry,'clock',b.clock_policy,'hash',b.content_hash)
-    INTO STRICT result FROM clockgrove_birth.world_birth_states b
-    WHERE (b.tenant_id,b.world_id,b.timeline_id) = (t,w,tl);
+  IF action = 'give-up' THEN
+    result := '{"status":"given-up"}';
+  ELSE
+    SELECT jsonb_build_object('status',action,'entry',kept.entry,'clock',b.clock_policy,'hash',b.content_hash)
+      INTO STRICT result FROM clockgrove_birth.world_birth_states b
+      WHERE (b.tenant_id,b.world_id,b.timeline_id) = (t,w,tl);
+  END IF;
   -- Expiry retains moderation evidence and owns all physical deletion.
   UPDATE clockgrove_birth.kept_worlds SET surrendered = true, proposal = NULL WHERE (tenant_id,world_id) = (t,w);
   UPDATE clockgrove.worlds SET lifecycle_status = 'archived' WHERE (tenant_id,world_id) = (t,w);

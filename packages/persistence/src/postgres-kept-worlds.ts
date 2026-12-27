@@ -74,11 +74,10 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         answer:
           | null
           | { status: "confirm"; confirmation: string }
-          | { status: "waiting" | "agreed" | "give-up" }
+          | { status: "waiting" | "agreed" | "given-up" }
           | { status: "restart"; entry: WorldEntry; clock: unknown; hash: string };
       };
       if (!answer) return { status: "refused" } as const;
-      if (answer.status === "give-up") return { status: "given-up" } as const;
       if (answer.status !== "restart") return answer;
       const clock = decodeCanonicalNode(answer.clock) as { time?: "play" | "own" };
       return restart(answer.entry, clock.time ?? "own", answer.hash, {

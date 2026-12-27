@@ -48,8 +48,6 @@ CREATE TABLE clockgrove_birth.kept_worlds (
   guest boolean NOT NULL,
   waiting boolean NOT NULL DEFAULT false,
   played_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-  surrendered boolean NOT NULL DEFAULT false,
-  proposal jsonb,
   expiring boolean NOT NULL DEFAULT false,
   PRIMARY KEY (tenant_id, world_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds ON DELETE CASCADE
@@ -126,7 +124,11 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || person, 2164));
   SELECT c.request_hash INTO stored FROM clockgrove_birth.provisioning_cases c
    WHERE (c.tenant_id, c.case_id) = (t, case_);
-  IF FOUND THEN RETURN CASE WHEN stored = request THEN 'started' ELSE 'conflict' END; END IF;
+  IF FOUND THEN
+    IF EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id,k.world_id) = (t,w) AND k.surrendered)
+      THEN RETURN 'conflict'; END IF;
+    RETURN CASE WHEN stored = request THEN 'started' ELSE 'conflict' END;
+  END IF;
   SELECT r.worlds_per_person INTO allowed FROM clockgrove_birth.world_start_rules r WHERE r.tenant_id = t;
   IF NOT FOUND THEN RETURN 'no-rule'; END IF;
   IF (SELECT count(*) FROM clockgrove_birth.kept_worlds k WHERE (k.tenant_id, k.person_id) = (t, person) AND NOT k.surrendered) >= allowed THEN
