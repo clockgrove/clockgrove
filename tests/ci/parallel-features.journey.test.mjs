@@ -27,6 +27,7 @@ const clone = path.join(scratch, "clone");
 const PARTS = [
   "apps/runtime/src",
   "db",
+  "docs/protocols/mcp/play",
   "package.json",
   "packages",
   "scripts",
