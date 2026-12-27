@@ -4,6 +4,10 @@ declare module "../map.js" {
     readonly manner?: {
       readonly wants?: readonly string[];
       readonly keeps?: readonly string[];
+      readonly declines?: {
+        readonly help: readonly import("../../together.js").HelpKind[];
+        readonly line: string;
+      };
       readonly heeds?: readonly AskedActKind[];
     };
   }
@@ -11,4 +15,11 @@ declare module "../map.js" {
 
 /** What a visitor may ask a character to do. */
 // package-export
-export type AskedActKind = "go" | "take" | "drop" | "give" | "use" | "teach" | "lift";
+export type AskedActKind =
+  | "go"
+  | "take"
+  | "drop"
+  | "give"
+  | "use"
+  | "teach"
+  | import("../../together.js").HelpKind;

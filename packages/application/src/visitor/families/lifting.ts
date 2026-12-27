@@ -18,6 +18,14 @@ import { findOperands, findPerson, othersIn } from "../finding.js";
 import { installedMap } from "../mobility.js";
 import { movableKinds, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
+import {
+  helpAtWay,
+  readWayAction,
+  releaseWay,
+  replayWay,
+  type WayAction,
+  wayOffers,
+} from "../way-help.js";
 
 type LiftingAction =
   | { readonly kind: "lift"; readonly objectId: ObjectId; readonly personId: string }
@@ -31,7 +39,7 @@ type LiftingAction =
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    lifting: { readonly lifting: LiftingAction };
+    lifting: { readonly lifting: LiftingAction | WayAction };
   }
 }
 
@@ -53,12 +61,15 @@ const lifterOf = (act: VisitorAct): Lifter => ({
 export const liftingFamily: VisitorFamily<"lifting"> = {
   id: "lifting",
   commands: [VISITOR_COMMONS],
-  events: [],
+  events: [VISITOR_COMMONS],
+  replay: { [VISITOR_COMMONS]: replayWay },
   perceived: true,
   decode({ payload, installed }) {
     const { action } = payload;
-    if (!installed.spaceDefinitions || !holdsOnly(payload, "action") || !isRecord(action))
-      return undefined;
+    if (!holdsOnly(payload, "action") || !isRecord(action)) return undefined;
+    const way = readWayAction(action);
+    if (way) return joined({ lifting: way });
+    if (!installed.spaceDefinitions && action.kind !== "let-go") return undefined;
     if (typeof action.kind !== "string" || !Object.hasOwn(FIELDS, action.kind)) return undefined;
     const lifting = decodeAction<LiftingAction>(FIELDS, action, (field, value) =>
       field === "help"
@@ -75,7 +86,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   },
   offers(scene) {
     const { act, policy, state, things } = scene;
-    if (!policy.mobility || !act.installed.spaceDefinitions) return [];
+    const ways = wayOffers(scene);
+    if (!policy.mobility || !act.installed.spaceDefinitions) return ways;
     const map = { ...installedMap(act.installed), spaces: policy.spaces };
     const lifter = lifterOf(act);
     const others = othersIn(scene);
@@ -83,6 +95,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const lifts = openLifts(state);
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
     return [
+      ...ways,
       ...things.flatMap(({ id, name, objectId, loose, held, entity }) =>
         !loose ||
         held ||
@@ -90,14 +103,13 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
         peopleToLift(map, objectId) < 2
           ? []
           : others.flatMap(({ id: personId, name: who, person }) => {
-              // Of characters only those who do such things when asked are listed.
-              if (
-                person.kind === "character" &&
-                !mannerOf(map, person.objectId)?.heeds?.includes("lift")
-              )
+              const manner =
+                person.kind === "character" ? mannerOf(map, person.objectId) : undefined;
+              const authored = manner?.declines?.help.includes("lift");
+              if (person.kind === "character" && !authored && !manner?.heeds?.includes("lift"))
                 return [];
-              if (!decideLiftAsk(map, act.current, lifter, objectId, person, undefined).ok)
-                return [];
+              const judged = decideLiftAsk(map, act.current, lifter, objectId, person, undefined);
+              if (!judged.ok && !(authored && judged.code === "declined")) return [];
               const action = { kind: "lift", objectId: id, personId } as const;
               const says = `ask ${who} to lift ${name} with you`;
               return [offer(action, says, VISITOR_COMMONS, { action })];
@@ -115,7 +127,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
             return offer(action, says, VISITOR_COMMONS, { action });
           });
         }),
-      ...(mine
+      ...(mine && !ways.some((one) => one.act.kind === "let-go")
         ? [
             offer(
               { kind: "let-go" },
@@ -138,9 +150,12 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const { state, current } = act;
     const lifter = lifterOf(act);
     if (lifting.kind === "let-go") {
+      const released = releaseWay(act);
+      if (released) return released;
       const free = decideLetGo(state, lifter);
       return free.ok ? recordTold(act, free.events) : refused(free);
     }
+    if ("exit" in lifting) return helpAtWay(act, lifting);
     const found = findOperands(act, lifting.objectId);
     if (!found.ok) return refused(found);
     const other = findPerson(act, lifting.personId);

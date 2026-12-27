@@ -1,6 +1,6 @@
 {
   "order": 80,
-  "description": "; ask a person or character here (`personId`) to `lift` a thing with you, one at a time until as many agree as it takes, answer such an ask (`help`: `lift`), or let go of it; while you carry it with others, going through an exit takes all of you",
+  "description": "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers",
   "acts": [
     {
       "type": "object",
@@ -30,6 +30,75 @@
       "properties": {
         "kind": {
           "type": "string",
+          "const": "leg-up"
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "personId",
+        "exit"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "steady"
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "personId",
+        "exit"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "hold-open"
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exit": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "personId",
+        "exit"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
           "const": "accept"
         },
         "personId": {
@@ -38,9 +107,18 @@
         },
         "help": {
           "type": "string",
-          "const": "lift"
+          "enum": [
+            "lift",
+            "leg-up",
+            "steady",
+            "hold-open"
+          ]
         },
         "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exit": {
           "type": "string",
           "minLength": 1
         }
@@ -48,8 +126,7 @@
       "required": [
         "kind",
         "personId",
-        "help",
-        "objectId"
+        "help"
       ],
       "additionalProperties": false
     },
@@ -66,9 +143,18 @@
         },
         "help": {
           "type": "string",
-          "const": "lift"
+          "enum": [
+            "lift",
+            "leg-up",
+            "steady",
+            "hold-open"
+          ]
         },
         "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "exit": {
           "type": "string",
           "minLength": 1
         }
@@ -76,8 +162,7 @@
       "required": [
         "kind",
         "personId",
-        "help",
-        "objectId"
+        "help"
       ],
       "additionalProperties": false
     },

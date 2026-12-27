@@ -23,7 +23,7 @@ A pack may include one policy resource of type `clockgrove.visitor-policy` with 
   cannot answer a [guest](../../../docs/protocols/guest-talk.md), for instance past the
   owner's budget. Without one it says "I can't talk just now."
 - Optional `opening` is a premise of one or two sentences, at most 512 characters (the scene
-  protocol's limit on spoken text). A private game's start response carries it.
+  protocol's limit on spoken text). Each player sees it verbatim before their first look in a town or private world and can reread it with `play_recap`.
 - Optional `maximumPlayers`, an integer from 1 to 1024, limits how many visitors have a place in the
   world at once. While it is full, a new visitor's join is refused until someone
   [leaves](../../../docs/protocols/visitor-anchors.md#leaving). Absent, any number may join.
@@ -403,8 +403,10 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 - `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
 - `keeps`: things it never gives up when asked.
-- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach` and `lift`. Without it, it
-  declines them all.
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach`, `lift`, `leg-up`, `steady` and `hold`. Without it, it
+  declines them all. A resident who heeds `hold` can hold a steady way open.
+- `declines: {help, line}` gives a resident's own refusal. The nonempty list `help` names
+  kinds of help from `lift`, `leg-up`, `steady` and `hold`. This answer takes priority over `heeds`.
 
 `wants` and `keeps` name listed entities or mobility archetypes.
 

@@ -18,6 +18,7 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
 | `start` | `key`, `entry?`, `time?` | `world` (its scope), `as`, `entry`, `invitation` |
+| `start` | `operation`, `privateWorldId`, `confirmation?` | See below |
 | `enter` | `invitation` or `privateWorldId` | `world`, `as`, `entry` |
 | `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?` | `kind`, `invitation` |
@@ -36,6 +37,25 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
 doesn't say why, or `not-yours`.
+
+## Starting again or giving up
+
+Use the town scope and the world's ID. Send `operation: "restart"` or `"give-up"` in place of
+the start key. Show the returned `question` to the player. Only on yes, repeat the request
+with the returned `confirmation`. A new request by the keeper replaces the question.
+A stale confirmation or an unauthorized request gets 409 `change-refused`.
+
+- Restart returns a normal start from the same pack with the original entry and time choices,
+  in the same quota slot. Everyone loses the previous play. Use the new scope and invitations.
+  If the answer was lost, the keeper can repeat the same confirmation for the same world.
+  This returns the active replacement with a new invitation where applicable.
+  If the pack has changed, 409 `pack-changed` leaves the original world intact.
+- If the keeper gets `status: "waiting"`, each other player must ask for restart on the same
+  world and confirm with their own answer. This returns `agreed`. The keeper repeats their
+  confirmation to finish. Further play, including conversation, or a change of players requires a fresh question.
+  Watchers and overseeing owners have no vote.
+- Give-up returns `given-up`. Only the keeper confirms. Everyone loses access immediately.
+  The [expiry sweep](kept-worlds.md#expiry) deletes the contents.
 
 ## Leaving a writing
 
