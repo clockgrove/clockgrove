@@ -16,7 +16,7 @@ const defaultPrompt = livingPrompt + " Solve the game and maximize your score. S
 
 /**
  * @param {{url:string, signal:AbortSignal, secrets:string[], tools?:string[], prompt?:string,
- *   maxTurns?:number, stopHook?:string}} options tools are MCP tool names without the server
+ *   maxTurns?:number, stopHook?:string, nextCall?:()=>number}} options tools are MCP tool names without the server
  *   prefix; stopHook is the source of a Node script Claude Code runs after each world call, whose
  *   `{"continue": false}` ends the session (its result event still carries tokens and cost)
  */
@@ -28,6 +28,7 @@ export async function playClaude({
   prompt = defaultPrompt,
   maxTurns,
   stopHook,
+  nextCall,
 }) {
   const tools = names.map((name) => `${prefix}${name}`);
   const home = await mkdtemp(join(tmpdir(), "clockgrove-claude-"));
@@ -132,28 +133,7 @@ export async function playClaude({
         reported.push(event.error);
       if (event?.type === "assistant" && typeof event.message?.model === "string")
         model = event.message.model;
-      if (!Array.isArray(event?.message?.content)) continue;
-      for (const block of event.message.content) {
-        if (
-          event.type === "assistant" &&
-          block?.type === "tool_use" &&
-          tools.includes(block.name)
-        ) {
-          calls.set(block.id, {
-            name: block.name.slice(prefix.length),
-            input: block.input,
-            answer: null,
-            error: false,
-          });
-        }
-        if (event.type === "user" && block?.type === "tool_result") {
-          const call = calls.get(block.tool_use_id);
-          if (call) {
-            call.answer = readAnswer(block.content);
-            call.error = block.is_error === true || call.answer?.ok === false;
-          }
-        }
-      }
+      collect(calls, event, tools, nextCall);
     }
     const ending = await finished;
     const credentials = new Set([...secrets, CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY]);
@@ -304,4 +284,36 @@ function redact(record, tokens, scrub) {
     return JSON.stringify(scrub(text));
   });
   return JSON.parse(cleaned);
+}
+
+/** @param {Map<string,any>} calls @param {any} event @param {string[]} tools @param {(()=>number)|undefined} nextCall */
+function collect(calls, event, tools, nextCall) {
+  if (!Array.isArray(event?.message?.content)) return;
+  for (const block of event.message.content) {
+    if (event.type === "assistant" && block?.type === "tool_use" && tools.includes(block.name)) {
+      calls.set(block.id, {
+        name: block.name.slice(prefix.length),
+        input: block.input,
+        answer: null,
+        error: false,
+      });
+    }
+    if (event.type === "user" && block?.type === "tool_result") {
+      const call = calls.get(block.tool_use_id);
+      if (call) {
+        if (nextCall) call.order = nextCall();
+        call.answer = readAnswer(block.content);
+        call.error = block.is_error === true || call.answer?.ok === false;
+      }
+    }
+  }
+}
+
+/** Read the same tool pairs the recorder counted, from a player's redacted transcript.
+ * @param {string} text @param {string[]} names */
+export function recordedCalls(text, names) {
+  const calls = new Map();
+  const tools = names.map((name) => prefix + name);
+  for (const line of text.split("\n")) collect(calls, parse(line), tools, undefined);
+  return [...calls.values()];
 }
