@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: One party crosses or returns intact with a joint load, eligible followers and private instructions.
-import { decodeCanonicalNode, type VisitorBody } from "@clockgrove/application";
+import { decodeCanonicalNode, type VisitorBody, withoutBeliefs } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -123,7 +123,9 @@ it("returns or admits a party with its load and private instructions", async () 
       const { messages, answer, deliver, records, replay } = placeOwners(client, provisioned, sql);
       const receipt = await act("try-up", cal, "up");
       const left = receipt.find((event) => event.type === "place.departed")!;
-      const envelope = decodeCanonicalNode((left.payload as { kernelEvent: never }).kernelEvent);
+      const envelope = decodeCanonicalNode(
+        (withoutBeliefs(left).payload as { kernelEvent: never }).kernelEvent,
+      );
       expect(envelope).not.toHaveProperty("payload.cargo.companions");
       expect(envelope).not.toHaveProperty("payload.cargo.visitor");
       expect(receipt.filter((event) => event.type === "VisitorTransition")).toHaveLength(1);
