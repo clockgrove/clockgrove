@@ -34,6 +34,9 @@ it("serves a player's picture and sound only to that player", async () => {
       const play = await member(live.origin, credential);
       const { token, personaId } = await play("play_join", { name: "Ada" });
       const friend = await tool("play_join", { name: "Ben" });
+      expect(JSON.stringify(friend)).not.toContain(issuer.issuer);
+      expect(JSON.stringify(friend)).not.toContain(subject);
+      expect(friend.look.people).toContainEqual({ name: "Ada", kind: "visitor", id: personaId });
       const seen = await play("play_look", { token, turnMedia: "both", presents: "both" });
       expect(seen.blocks).toContainEqual(
         expect.objectContaining({ type: "image", mimeType: "image/png" }),

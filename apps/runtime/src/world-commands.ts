@@ -1285,14 +1285,15 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-
       watching,
       clockPolicy: state.clockPolicy,
     });
     return {
       ...view,
       ...fields,
-      ...(!watching && sight.policy.opening && { premise: sight.policy.opening }),
+      ...(!watching &&
+        "opening" in sight.policy &&
+        typeof sight.policy.opening === "string" && { premise: sight.policy.opening }),
     };
   }
 

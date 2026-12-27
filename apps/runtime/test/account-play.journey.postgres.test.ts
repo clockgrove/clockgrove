@@ -2,6 +2,7 @@
 // test-seconds: 40
 // test-claim: Members and guests play together through the living tools, with the same public names, perceptions and game.
 // test-reason: Exercises issuer verification, the real Worker and PostgreSQL from two independent MCP connections.
+import { decodeObservationRequest } from "@clockgrove/contracts";
 import { expect, it, onTestFinished } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { member } from "./account-tools.js";
@@ -101,7 +102,10 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
     post("/v1/runtime/" + path, body, world.owner.credential);
   const scope = { version: 1, ...world.scope };
   const context = await (await asOwner("visitors/context", scope)).json();
-  const { body } = visitorRequest(world.scope, context as never, { kind: "join", name: "Ora" });
+  const { body } = visitorRequest(decodeObservationRequest(scope), context, {
+    kind: "join",
+    name: "Ora",
+  });
   expect((await asOwner("commands", body)).status).toBe(200);
   const first = (await (await asOwner("visitors/look", scope)).json()) as Body;
   expect(Object.keys(first)[0]).toBe("opening");
@@ -122,7 +126,8 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   expect((await play("play_hint", { gameId })).hint.text).toBe("Try north.");
   expect(await act({ kind: "go", exit: "missing" })).toMatchObject({
     status: "refused",
-    reason: expect.any(String),
+    code: "no-exit",
+    reason: "There is no such exit here.",
   });
   const home = await account("play_start", { name: "Amy", key: "home" });
   expect(home.opening).toBe(opening);
@@ -134,4 +139,14 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   expect((await owner("play_look", { token })).error).toBe("invalid-destination");
   expect((await account("play_join", { worldId: home.world.worldId })).opening).toBeUndefined();
   expect((await account("play_recap", { token })).opening).toBe(opening);
+  expect((await account("play_worlds")).worlds).toContainEqual(
+    expect.objectContaining({ worldId: home.world.worldId }),
+  );
+  const { invitation } = await account("play_invite", { token });
+  const invited = await owner("play_join", { invitation, name: "Ray" });
+  expect(invited).toMatchObject({ opening, look: { people: [{ name: "Amy" }] } });
+  expect((await owner("play_recap", { token: invited.token })).opening).toBe(opening);
+  expect(await account("play_remove", { token, personId: invited.personaId })).toMatchObject({
+    removed: true,
+  });
 });

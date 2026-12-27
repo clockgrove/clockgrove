@@ -30,7 +30,7 @@ declare module "../family.js" {
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
     readonly burning: readonly string[];
-    /** For a guest looker who can see: the other visitors here, guests and signed-in alike. */
+    /** Other visitors recognised by sight or sound. */
     readonly people: readonly PublicVisitor[];
     /** The looker was invited only to watch: no act is open to them. */
     readonly watching: true;

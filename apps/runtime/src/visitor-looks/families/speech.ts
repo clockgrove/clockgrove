@@ -5,7 +5,7 @@ declare module "../family.js" {
     speech: true;
   }
   interface LookFields {
-    /** For a guest looker who can see: the characters here it can talk with (`GUEST_TALK_ROUTE`). */
+    /** The visible characters a visitor can talk with (`GUEST_TALK_ROUTE`). */
     readonly residents: readonly { readonly id: string; readonly name: string }[];
   }
 }

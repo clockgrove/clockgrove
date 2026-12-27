@@ -6,7 +6,7 @@ declare module "../family.js" {
     moving: true;
   }
   interface LookFields {
-    /** For a guest looker: the exits a move through would be accepted now, in exit order. */
+    /** The exits a move through would be accepted now, in exit order. */
     readonly enterable: readonly string[];
   }
 }
