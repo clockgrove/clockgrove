@@ -375,6 +375,7 @@ async function play(client, steps, route) {
     matched,
   });
   const count = route?.players ?? Math.max(1, ...steps.map((step) => step.seated ?? 1));
+  /** @type {ReturnType<typeof visitorOf>[]} */
   const visitors = [];
   let invitation;
   let ending;
@@ -392,6 +393,34 @@ async function play(client, steps, route) {
       visitors.push(visitor);
       if (joined.value.look) livingLook(joined.value.look, visitor.known);
     }
+    if (index === 0 && route?.start && !steps.some((s) => s.action.kind === "game-start")) {
+      const host = visitors[0];
+      const start = await tool(client, "play_act", {
+        token: host.token,
+        action: { kind: "game-start", game: route.game },
+      });
+      if (start.error || start.value.outcome.code)
+        return fail(index, start.error ?? start.value.outcome.code);
+      const read = await tool(client, "play_games", { token: host.token });
+      const gameId = read.value?.playing.find(
+        (/** @type {any} */ g) => g.game.id === route.game,
+      )?.gameId;
+      if (!gameId) return fail(index, "game did not open");
+      for (const guest of visitors.slice(1)) {
+        const invite = await tool(client, "play_act", {
+          token: host.token,
+          action: { kind: "game-invite", gameId, personaId: guest.id },
+        });
+        if (invite.error || invite.value.outcome.code)
+          return fail(index, invite.error ?? invite.value.outcome.code);
+        const join = await tool(client, "play_act", {
+          token: guest.token,
+          action: { kind: "game-join", gameId },
+        });
+        if (join.error || join.value.outcome.code)
+          return fail(index, join.error ?? join.value.outcome.code);
+      }
+    }
     const visitor = visitors[(step.player ?? 1) - 1];
     if (!visitor) return fail(index, "player absent");
     const { token, known } = visitor;
@@ -401,6 +430,7 @@ async function play(client, steps, route) {
     remember(visitor, look.value, 0);
     let action;
     if (step.player) {
+      /** @type {any[]} */
       let games = [];
       if (step.action.gameId) {
         const read = await tool(client, "play_games", { token });
@@ -456,7 +486,7 @@ async function play(client, steps, route) {
             outcome.code ?? (player?.result === "win" ? "won" : (player?.result ?? "playing")),
           look: after?.place,
           inventory,
-          score: player?.score,
+          score: step.player && !step.observer ? null : player?.score,
         }),
       );
       if (found) return fail(index, found);

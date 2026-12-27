@@ -92,7 +92,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     [1, { kind: "drop", objectId: { name: "singing stone", description: "stone", carried: true } }],
   ]);
   const replay = () => run("world", "playtest", "replay", "--pack", "cave");
-  expect((await replay()).stdout).toContain("passed, 6 steps");
+
   const result = await run(
     "pack",
     "winnability",
@@ -105,9 +105,11 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   );
   expect(JSON.parse(result.stdout).result).toMatchObject({ ending: "home", steps: 6 });
   golden.steps[1].state.place = "harbor";
-  await writeFile(file, JSON.stringify(golden));
+  await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(golden));
   await expect(replay()).rejects.toMatchObject({
     code: 1,
-    stdout: expect.stringContaining("step 2 (examine): place expected harbor, got hut"),
+    stdout: expect.stringMatching(
+      /step 2 \(examine\): place expected harbor, got hut[\s\S]*win: passed, 6 steps/u,
+    ),
   });
 });

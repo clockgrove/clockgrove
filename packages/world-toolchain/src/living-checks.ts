@@ -4,7 +4,6 @@ import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
-import { walkthrough as playSteps } from "./golden.mjs";
 import { playClocks } from "./play-clocks.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
@@ -96,6 +95,14 @@ function cutoffDetail(queue: Branch[], overflow: Position) {
 const DEFAULT_POSITIONS = 1000;
 
 type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
+type PlaySteps = (
+  pack: string,
+  acts: ToolStep[],
+  route: { game: string; players: number; start: boolean },
+) => Promise<{
+  failure?: { index: number; kind: string; difference: string } | undefined;
+  ending?: { ending: string; players: { result: string }[] };
+}>;
 function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   let value: unknown;
   try {
@@ -152,6 +159,7 @@ export const makeCommand = make(checkMadeGame);
 async function check(
   options: Options,
   made?: ReturnType<typeof seededPlayWorld>,
+  playSteps?: PlaySteps,
 ): Promise<Outcome> {
   const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
@@ -182,6 +190,7 @@ async function check(
     .map((e) => e.id);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
   if (replay && !Array.isArray(replay)) {
+    if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
     const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
     if (index >= 0) return failure("INVALID_STEP", "Player absent.", { index });
@@ -197,7 +206,7 @@ async function check(
         { index: problem.index - 1 },
       );
     const result = { ending: ending?.ending ?? null, steps: acts.length };
-    return ending?.players.some((p: { result: string }) => p.result === "win")
+    return ending?.players.some((p) => p.result === "win")
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
   }
@@ -385,10 +394,11 @@ async function check(
   return succeed(result);
 }
 
-export function livingCommands(commands: Map<string, CommandSpec>) {
+export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack make", makeCommand);
   const legacy = commands.get("pack winnability")!;
-  const run = (options: Options) => readingOption("--pack", () => check(options));
+  const run = (options: Options) =>
+    readingOption("--pack", () => check(options, undefined, playSteps));
   commands.set("pack winnability", {
     ...legacy,
     optional: [...(legacy.optional ?? []), "--game", "--steps"],
