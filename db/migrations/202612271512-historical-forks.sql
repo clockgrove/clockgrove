@@ -128,10 +128,8 @@ CREATE TABLE clockgrove.fork_points (
   world_id text NOT NULL,
   timeline_id text NOT NULL,
   xid xid8 NOT NULL,
-  position bigint NOT NULL,
   barrier jsonb,
   PRIMARY KEY (tenant_id, timeline_id, xid),
-  UNIQUE (tenant_id, timeline_id, position),
   FOREIGN KEY (tenant_id, world_id, timeline_id) REFERENCES clockgrove.timelines (tenant_id,world_id,timeline_id) ON DELETE CASCADE
 );
 ALTER TABLE clockgrove.fork_points ENABLE ROW LEVEL SECURITY;
@@ -140,8 +138,8 @@ ALTER TABLE clockgrove.fork_points FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.queue_fork_point() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
-  INSERT INTO clockgrove.fork_points(tenant_id, world_id, timeline_id, xid, position)
-    SELECT tenant_id, world_id, timeline_id, transaction_id, min(journal_position)
+  INSERT INTO clockgrove.fork_points(tenant_id, world_id, timeline_id, xid)
+    SELECT tenant_id, world_id, timeline_id, transaction_id
       FROM appended JOIN clockgrove.timelines USING (tenant_id, world_id, timeline_id)
      WHERE kind = 'live'
      GROUP BY tenant_id, world_id, timeline_id, transaction_id
@@ -170,7 +168,7 @@ BEGIN
               AND e.partition_sequence <= s.covered_head_sequence
             ORDER BY e.partition_sequence DESC LIMIT 1),0)::text AS covered_sequence,
           installation.content_hash, s.revision::text AS revision, s.simulation_time::text AS simulation_time,
-          s.document_version, s.document, clockgrove.read_partition_rows(s.tenant_id,s.timeline_id,s.partition_id) AS rows,
+          s.document_version, s.document,
           s.document_hash, s.state_hash, s.continuation IS NOT NULL AS continuation_open
         FROM clockgrove.partition_states s
         JOIN clockgrove.streams stream USING (tenant_id,world_id,timeline_id,partition_id,space_id)
@@ -178,17 +176,69 @@ BEGIN
         WHERE (s.tenant_id,s.timeline_id) = (NEW.tenant_id,NEW.timeline_id)
       ) saved))
     WHERE (tenant_id,timeline_id,xid) = (NEW.tenant_id,NEW.timeline_id,NEW.xid);
-  -- Decision: keep a hundred transaction boundaries, matching the undo act horizon.
-  DELETE FROM clockgrove.fork_points p
-    WHERE (p.tenant_id,p.timeline_id) = (NEW.tenant_id,NEW.timeline_id)
-      AND p.position <= (SELECT position FROM clockgrove.fork_points
-        WHERE (tenant_id,timeline_id) = (NEW.tenant_id,NEW.timeline_id)
-        ORDER BY position DESC OFFSET 100 LIMIT 1);
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.save_fork_point() FROM PUBLIC;
 CREATE CONSTRAINT TRIGGER save_fork_point AFTER INSERT ON clockgrove.fork_points
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.save_fork_point();
+
+-- Physical collections dwarf the rest of a cut. Keep only the value before each write,
+-- as for undo. An insertion masks everything that follows it with an absent value.
+CREATE TABLE clockgrove.fork_row_changes (
+  tenant_id text NOT NULL,
+  timeline_id text NOT NULL,
+  partition_id text NOT NULL,
+  change_id bigint GENERATED ALWAYS AS IDENTITY,
+  xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+  collection text NOT NULL COLLATE pg_catalog."C",
+  row_key text NOT NULL COLLATE pg_catalog."C",
+  was jsonb,
+  PRIMARY KEY (tenant_id,timeline_id,xid,change_id),
+  FOREIGN KEY (tenant_id,timeline_id) REFERENCES clockgrove.timelines ON DELETE CASCADE
+);
+ALTER TABLE clockgrove.fork_row_changes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove.fork_row_changes FORCE ROW LEVEL SECURITY;
+
+CREATE FUNCTION clockgrove.keep_fork_row() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  r clockgrove.partition_state_rows := coalesce(OLD,NEW);
+BEGIN
+  IF TG_OP='DELETE' AND clockgrove.expiring_worlds(r.tenant_id) THEN RETURN NULL; END IF;
+  IF EXISTS (SELECT FROM clockgrove.timelines l WHERE (l.tenant_id,l.timeline_id)=(r.tenant_id,r.timeline_id)
+        AND l.kind='live') THEN
+    INSERT INTO clockgrove.fork_row_changes(tenant_id,timeline_id,partition_id,collection,row_key,was)
+      VALUES (r.tenant_id,r.timeline_id,r.partition_id,r.collection,r.row_key,OLD.value);
+  END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.keep_fork_row() FROM PUBLIC;
+CREATE TRIGGER keep_fork_row AFTER INSERT OR UPDATE OR DELETE ON clockgrove.partition_state_rows
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.keep_fork_row();
+
+-- For each key changed after the point its first before-image wins. All other keys still
+-- hold their original value. The point transaction sees itself, unlike pg_visible_in_snapshot.
+CREATE FUNCTION clockgrove.fork_rows_at(t text,tl text,point xid8,seen pg_snapshot) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+  WITH changed AS (
+    SELECT DISTINCT ON (partition_id,collection,row_key) partition_id,collection,row_key,was
+      FROM clockgrove.fork_row_changes
+      WHERE tenant_id=t AND timeline_id=tl AND xid>=pg_snapshot_xmin(seen)
+        AND xid<>point AND NOT pg_visible_in_snapshot(xid,seen)
+      ORDER BY partition_id,collection,row_key,change_id
+  ), held AS (
+    SELECT partition_id,collection,row_key,was AS value FROM changed WHERE was IS NOT NULL
+    UNION ALL
+    SELECT r.partition_id,r.collection,r.row_key,r.value FROM clockgrove.partition_state_rows r
+      LEFT JOIN changed c USING (partition_id,collection,row_key)
+      WHERE r.tenant_id=t AND r.timeline_id=tl AND c.partition_id IS NULL
+  )
+  SELECT jsonb_object_agg(partition_id,items) FROM (
+    SELECT partition_id,jsonb_agg(jsonb_build_array(collection,row_key,value) ORDER BY collection,row_key) items
+      FROM held GROUP BY partition_id
+  ) places
+$$;
+REVOKE ALL ON FUNCTION clockgrove.fork_rows_at(text,text,xid8,pg_snapshot) FROM PUBLIC;
 
 -- Lock the exact membership through publication. Author alone can fork the present only.
 CREATE FUNCTION clockgrove.fork_point_owner(t text,w text,tl text,s text,member text) RETURNS boolean
@@ -215,7 +265,11 @@ BEGIN
   IF clockgrove.fork_point_owner(t,w,tl,s,member) IS NOT TRUE THEN
     RAISE EXCEPTION 'owner inspection refused' USING ERRCODE='42501';
   END IF;
-  SELECT p.barrier INTO saved FROM clockgrove.events e
+  SELECT jsonb_set(p.barrier,'{states}',(
+      SELECT jsonb_object_agg(place.key, place.value || jsonb_build_object('rows',coalesce(held.items->place.key,'[]')))
+      FROM jsonb_each(p.barrier->'states') place
+      CROSS JOIN (SELECT clockgrove.fork_rows_at(t,tl,p.xid,(p.barrier #>> '{cut,snapshot}')::pg_snapshot) AS items) held
+    )) INTO saved FROM clockgrove.events e
     JOIN clockgrove.fork_points p ON (p.tenant_id,p.timeline_id,p.xid)=(e.tenant_id,e.timeline_id,e.transaction_id)
     WHERE (e.tenant_id,e.world_id,e.timeline_id,e.journal_position)=(t,w,tl,pos)
       AND clockgrove.privacy_allows(e.privacy_class)

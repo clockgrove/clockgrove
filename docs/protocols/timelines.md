@@ -51,8 +51,8 @@ position of a visible event on live. The whole transaction is included across pl
 A journal inspection requires `runtime:world-inspect`, public scene access and world-wide
 private cognition in addition to fork authority. Conversation access stays separate.
 
-PostgreSQL retains the latest 100 live transaction cuts (the undo horizon, counted here in
-transactions). The cut keeps the recorded choices, schedules, rule carry and perceptions.
+PostgreSQL keeps each transaction cut with its live timeline. It restores changed rows from
+their first later before-images. The cut keeps the recorded choices, schedules, rule carry and perceptions.
 Later commands and background work stay out. Current membership governs access. Open the
 returned branch as usual. A missing, unreadable, taken-back or incomplete point gives
 `fork_point_unavailable`.

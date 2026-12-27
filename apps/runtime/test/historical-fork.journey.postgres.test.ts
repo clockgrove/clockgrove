@@ -4,7 +4,11 @@
 // test-reason: A native command must resume the historical queue and recorded random streams.
 
 import { AuthorizationRefusedError } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  decodeConversationSession,
+  decodeConversationTranscript,
+  decodeOpaqueId,
+} from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   PostgreSqlArtifactStore,
@@ -60,6 +64,30 @@ it("reopens a recorded choice without changing or notifying live play", async ()
         );
         expect(response.status, JSON.stringify(response.body)).toBe(200);
       };
+      const post = (route: string, timelineId: string, fields: object) =>
+        owner.request("/v1/runtime/" + route, {
+          version: 1,
+          ...owner.scope,
+          timelineId,
+          ...fields,
+        });
+      const { sessionId } = decodeConversationSession(
+        (
+          await post("conversations/create", live, {
+            actorId: "fixture.keeper",
+            channel: "fake",
+            threadId: "private",
+          })
+        ).body,
+      );
+      const text = "fixture:breaker a quiet conversation";
+      const talk = await post("talk", live, { sessionId, messageId: "private-input", text });
+      expect(talk.status, JSON.stringify(talk.body)).toBe(200);
+      const transcript = await post("conversations/read", live, { sessionId });
+      expect(decodeConversationTranscript(transcript.body).messages[0]?.text).toBe(text);
+      await owner.sql(
+        `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(context.privacyCeiling)}' WHERE principal_id='principal-runtime'`,
+      );
       const boundary = 9_072_000_000n;
       await advance(live, "kept-choice", boundary);
       const position = await owner.sql(
@@ -105,6 +133,10 @@ it("reopens a recorded choice without changing or notifying live play", async ()
             `SELECT count(*) FROM clockgrove.inspector_accesses WHERE principal_id='principal-runtime' AND subject='journal' AND reason_code='served'`,
           ),
         ).toBe("1");
+        expect(JSON.stringify(copy)).not.toContain(text);
+        const hidden = await post("conversations/read", copy.branchTimelineId, { sessionId });
+        expect(hidden.status).toBe(403);
+        expect(JSON.stringify(hidden.body)).not.toContain(text);
         await advance(copy.branchTimelineId, "independent", boundary + 300000n);
         expect(await unchanged()).toBe(before);
         expect(
@@ -112,9 +144,12 @@ it("reopens a recorded choice without changing or notifying live play", async ()
             "SELECT count(*) FROM clockgrove.timelines WHERE kind='branch' AND state='active'",
           ),
         ).toBe("1");
+        for (let index = 1; index < 8; index++) await fork("slot-" + index);
+        await expect(fork("over-limit")).rejects.toMatchObject({ code: "branch_limit" });
         const branches = new PostgreSqlBranchTimelines(client, { artifacts, decodeResource });
         await branches.archive(context, copy.branchTimelineId);
         expect(await branches.retireNextArchived()).toBe(false);
+        await fork("released-slot");
         await owner.sql(fixtureArchiveAgeSql(copy.branchTimelineId, "7 days"));
         expect(await branches.retireNextArchived()).toBe(true);
         await expect(fork("copy")).rejects.toMatchObject({ code: "timeline_missing" });
