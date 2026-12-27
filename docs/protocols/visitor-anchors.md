@@ -68,7 +68,7 @@ With a setback the same body wakes in the declared space and still counts for gr
 In games with danger or setbacks, those who see the fall learn who fell, without the wake
 location or cost. Undo restores the body and possessions together.
 
-A body whose player [stepped out](mcp/guest-play.md#stepping-out-while-play-moves-time) follows the world's `steppedOutBody` rule.
+A body whose player [stepped out](mcp/play/play_leave.md#stepping-out-while-play-moves-time) follows the world's `steppedOutBody` rule.
 
 ## Leaving
 

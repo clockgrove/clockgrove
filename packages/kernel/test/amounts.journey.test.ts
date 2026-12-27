@@ -2,6 +2,7 @@
 // test-seconds: 3
 // test-claim: Declared kinds divide, join, are given, stored, made into things and sold by whole
 //   units, one leaves a group and joins it again, a group dies with its count told, and a month of rules settles as it is lived
+//   Refills rearm light notices and payment respects the receiving capacity.
 
 import {
   createWorldState,
@@ -593,4 +594,75 @@ it("settles a month of declared rules in one go as it is lived, each change with
       world.template.pack.pack.policy,
     ),
   ).toMatchObject({ code: "invariant-violated" });
+});
+
+it("rearms a low light on transfer and checks the full boundary payment against capacity", async () => {
+  const lightNotices = { lowAt: 3, low: "Fading", out: "Dark" };
+  const world = await amountsWorld(
+    [
+      ["stock", "log", 2],
+      ["lamp", "log", 1],
+      ["purse", "coin", 1],
+    ],
+    ({ pack, initialState }) => {
+      for (const { objectId, containment, resource } of initialState.entities) {
+        if (objectId === "lamp" || objectId === "purse") {
+          containment.containerId = "maker";
+          Object.assign(resource, { capacity: 3, lightNotices, lowReported: true });
+        }
+      }
+      pack.policy.boundaryExchanges = [
+        {
+          id: "market",
+          name: "The market",
+          kind: "log",
+          supply: 0,
+          absorb: 5,
+          actorIds: ["maker"],
+          payment: { kind: "coin", perUnit: 2, purse: 10 },
+        },
+      ];
+    },
+  );
+  const filled = applyCommand(
+    world,
+    command(world, "resource.transfer", {
+      fromObjectId: "stock",
+      toObjectId: "lamp",
+      kind: "log",
+      quantity: 1,
+    }),
+  ).world;
+  expect(filled.state.entities.find((e) => e.objectId === "lamp")!.resource).toEqual({
+    kind: "log",
+    quantity: 2,
+    capacity: 3,
+    lightNotices,
+  });
+  const sell = (quantity: number) =>
+    command(
+      filled,
+      "boundary.exchange",
+      {
+        boundaryId: "market",
+        actorId: "maker",
+        objectId: "lamp",
+        direction: "export",
+        kind: "log",
+        quantity,
+        paymentObjectId: "purse",
+      },
+      "maker",
+    );
+  expect(executeWorldKernel(sell(2), { mode: "test" })).toMatchObject({
+    ok: false,
+    error: { path: "payload.quantity", check: "boundary.exchange@1" },
+  });
+  const paid = applyCommand(filled, sell(1)).world;
+  expect(paid.state.entities.find((e) => e.objectId === "purse")!.resource).toEqual({
+    kind: "coin",
+    quantity: 3,
+    capacity: 3,
+    lightNotices,
+  });
 });

@@ -86,6 +86,16 @@ function declaredThings({ resources }: InstalledWorldResources): Pick<
   return {};
 }
 
+export function secretElementsOf(facts?: readonly CarryingFact[]) {
+  return new Set(
+    facts?.flatMap(({ subject, fact, secret }) =>
+      secret && ["material", "capacity", "amount", "holds", "heat", "wetness"].includes(fact)
+        ? [subject]
+        : [],
+    ),
+  );
+}
+
 /** The installed pack's visitors; given its plain `facts`, a look knows what their bodies sense. */
 export function installedVisitors(
   installed: InstalledWorldResources,
@@ -96,13 +106,7 @@ export function installedVisitors(
     const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
     if (declared) {
       const bodySenses = facts ? visitorBodySenses({ facts }) : FACT_SENSES;
-      const secretElements = new Set(
-        facts?.flatMap(({ subject, fact, secret }) =>
-          secret && ["material", "capacity", "amount", "holds", "heat", "wetness"].includes(fact)
-            ? [subject]
-            : [],
-        ),
-      );
+      const secretElements = secretElementsOf(facts);
       const policy = {
         ...(secretElements.size && { secretElements }),
         ...declared,

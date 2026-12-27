@@ -73,6 +73,7 @@ export async function screenedHint(
 ) {
   if (!candidate.ok) return candidate;
   const { hint, fallback, payment } = candidate;
+  if (candidate.incomplete) return { ok: true as const, hint };
   try {
     const words = model?.();
     if (words && (await safe(read, hint.text, words))) {

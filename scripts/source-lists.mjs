@@ -2,6 +2,7 @@
 // (issue 2301), so that two features that each add a file merge side by side:
 //
 // - checks, reads and policies beside world-command/visit.ts run in the order their files require;
+// - `play.list.ts` imports guest play tools in listing order, the numeric prefix then the tool name;
 // - `families.list.ts` beside each `families/` directory of visitor act exports every file in it;
 // - `index.list.ts` in packages/domain/src and packages/kernel/src exports what each module there
 //   says the package exports, in a comment of its own (packages/domain/docs/sections.md):
@@ -164,6 +165,14 @@ function visitList(root, kind, type) {
 export function sourceLists(root) {
   const lists = new Map();
   const held = (directory) => existsSync(path.join(root, directory));
+  const guest = "apps/runtime/src/guest-tools";
+  if (held(guest)) {
+    const tools = readdirSync(path.join(root, guest))
+      .filter((name) => /^play-\d+-.+\.ts$/u.test(name))
+      .sort(byText)
+      .map((name) => `import "./${name.slice(0, -3)}.js";\n`);
+    lists.set(`${guest}/play.list.ts`, HEADER + tools.join(""));
+  }
   if (held(VISITS))
     for (const [kind, type] of Object.entries({
       checks: "VisitCheck",
