@@ -374,6 +374,8 @@ const actSchemas = [...playedActs].map(([name, { description, properties, option
 interface Acting {
   readonly token: string;
   readonly words?: string;
+  readonly toolId?: string;
+  readonly targetId?: string;
   readonly action?: Fields & { readonly kind: string };
   readonly retry?: string;
   readonly ticket?: string;
@@ -392,12 +394,34 @@ definePlayTool<Acting>({
   keyed: true,
   opens: true,
   turns: true,
-  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; an AI picks the one act this world allows that fits, or none does and nothing happens. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
-  properties: { token: text, words: text, action: { oneOf: actSchemas }, retry: text, ticket },
-  optional: ["words", "action", "retry", "ticket"],
-  async run(shared, { token, words, action, retry, ticket: share }, context) {
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: one act as \`may.act\` lists it, with the fields it needs, by the ids a look gave. Pass one of the two. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  properties: {
+    token: text,
+    words: text,
+    action: { oneOf: actSchemas },
+    toolId: text,
+    targetId: text,
+    retry: text,
+    ticket,
+  },
+  optional: ["words", "action", "toolId", "targetId", "retry", "ticket"],
+  async run(shared, { token, words, action, toolId, targetId, retry, ticket: share }, context) {
     if ([words, action, retry].filter((given) => given !== undefined).length !== 1)
       throw refuse("Pass words, an action or a retry: one of them.");
+    if (toolId !== undefined || targetId !== undefined) {
+      if (words === undefined) throw refuse("Pass toolId or targetId only with words.");
+      return shared.act(
+        token,
+        "referee",
+        {
+          action: words,
+          onlyNamed: true,
+          ...(toolId !== undefined && { toolId }),
+          ...(targetId !== undefined && { targetId }),
+        },
+        share,
+      );
+    }
     if (retry !== undefined) return sharedRetry(shared, token, retry);
     const { kind: name, ...fields } = action ?? { kind: "attempt", text: words };
     const act = playedActs.get(name);
