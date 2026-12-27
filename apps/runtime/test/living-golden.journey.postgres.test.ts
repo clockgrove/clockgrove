@@ -12,10 +12,9 @@ it("saves and replays a market win and a travelling friend's win",async({onTestF
  const pointer="Take a closer look.";
  const {call,client}=await start("wins",true,undefined,{
  time:"play",
- behavior:{places:[{placeId:"beacon.below",spaces:["beacon.gallery","beacon.hall","beacon.store"]},{placeId:"beacon.above",spaces:["beacon.tower"]}]},
+ behavior:{trading:{schemaVersion:1},places:[{placeId:"beacon.below",spaces:["beacon.gallery","beacon.hall","beacon.store"]},{placeId:"beacon.above",spaces:["beacon.tower"]}]},
  refereeScript:{[pointer]:{kind:"act",act:{},answers:{first:"no"}}},
  policy:({spaces})=>({
- trading:{schemaVersion:1},
  spaces:spaces.map(s=>({...s,exits:s.id==="beacon.store"?[]:s.exits.filter(e=>e.to!=="beacon.store")})),
  commons:{builderRoles:["world-member"],residentRoles:["world-member"],lots:["beacon.store"],claimable:[],materials:[],recipes:[],quorum:2,
  settings:[{id:"hours",name:"Hours",spaceId:"beacon.gallery",initial:"day",dayLengthMs:86400000,closedReason:"Closed.",options:["day","night"].map(id=>({id,label:id,opensAtMs:0,closesAtMs:86400000}))}]},
