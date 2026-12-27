@@ -15,7 +15,7 @@ and hidden identities stay out of sight.
 Sight in the light reaches every declared place fact. Touch reaches ground, grip, footing and water.
 Smell reaches weather. Hearing reaches weather, passages and sky. Only senses the observer has count.
 
-## What is told of a thing
+## What is told
 
 The answer comes from the world's state and the pack's facts, never from who asks:
 
