@@ -321,6 +321,10 @@ it("breaks one cup of ten at a blow and cracks one at a lighter one", async () =
     damage: { step: "cracked" },
   });
   expect(trays.join(apart!, "trays")).toMatchObject({ ok: false });
+  const [broken] = trays.hit(apart!);
+  const choices = trays.targets();
+  expect(choices.get(apart!)).toMatchObject({ id: apart, name: "tray" });
+  expect(choices.get(broken!.pieces![0]!)).toBe(choices.get(apart!));
   // A fall meets all of them, and the pieces weigh what all of them did.
   const dropped = await yard([
     made("cups", "cup", 10, { damage: { cause: "before", step: "cracked" } }),

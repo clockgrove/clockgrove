@@ -83,7 +83,8 @@ export function restoreTargets(
     const piece = remains.get(id) ?? loss.pieces.find((p) => view.has(p));
     if (!piece && !loss.seenBy?.includes(key)) continue;
     const description =
-      visitorItemById(policy, loss.source) ?? (lost && visitorItemById(lost, loss.source));
+      visitorItemById(policy, loss.source) ??
+      (lost && (visitorItemById(lost, loss.source) ?? visitorItemById(lost, id)));
     const item = description && knownVisitorItem(policy, who, description);
     if (!item) continue;
     const choice = { id, name: item.name, loss };
