@@ -244,9 +244,11 @@ export async function living(
         visitorPolicyFor: async () => policy,
       },
       journal: {
-        async recordRefereeAnswer(_: unknown, answers: CharacterAnswers) {
-          characterAnswers = answers;
-        },
+        ...(characterModel && {
+          async recordRefereeAnswer(_: unknown, answers: CharacterAnswers) {
+            characterAnswers = answers;
+          },
+        }),
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
           const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
           // As in the journal, standing responses need the complete state after the triggering act.

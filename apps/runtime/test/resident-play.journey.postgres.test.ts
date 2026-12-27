@@ -15,7 +15,13 @@ for (const name of ["cards", "fight"])
     const start = await guestWorlds(onTestFinished);
     const fight = name === "fight";
     const when = fight
-      ? { is: "thing-state", thing: shield, state: "broken" }
+      ? {
+          is: "all",
+          of: [
+            { is: "player-holds", thing: hammer },
+            { is: "thing-state", thing: shield, state: "broken" },
+          ],
+        }
       : { is: "any", of: cards.map((piece) => ({ is: "player-laid", piece, pile: "attack" })) };
     const { call, fixture } = await start(name, true, undefined, {
       time: "play",
@@ -51,7 +57,8 @@ for (const name of ["cards", "fight"])
               characters: [
                 {
                   actorId,
-                  fallback: fight ? ["strike", "take"] : ["lay"],
+                  fallback: fight ? ["take", "strike"] : ["lay"],
+                  ...(fight && { model: { alias: "unconfigured", maxCostMicrousd: 1 } }),
                   moves: fight
                     ? [
                         {
@@ -72,7 +79,7 @@ for (const name of ["cards", "fight"])
                       })),
                 },
               ],
-              phases: [{ id: "duel", rule: "ordered", end: { count: 1 } }],
+              phases: [{ id: "duel", rule: "ordered", end: { count: fight ? 2 : 1 } }],
             },
             endings: [
               {
@@ -92,10 +99,20 @@ for (const name of ["cards", "fight"])
     const { token, world } = (await call("start_world", { entry: "one" })).value;
     const games = async () => (await call("shared_games", { token })).value;
     const gameId = (await games()).playing[0].id;
+    if (fight) {
+      const first = await call("shared_use", {
+        token,
+        toolId: hammer,
+        targetId: "beacon.desk",
+        use: "strike",
+      });
+      expect(first.value.outcome.status).toBe("committed");
+      expect((await games()).playing[0].turn).toMatchObject({ acts: 1, player: { you: true } });
+    }
     const {
       value: { outcome, perceived },
     } = fight
-      ? await call("shared_use", { token, toolId: hammer, targetId: "beacon.desk", use: "strike" })
+      ? await call("shared_commons", { token, gameId, kind: "game-pass" })
       : await call("shared_commons", {
           token,
           gameId,
@@ -107,7 +124,13 @@ for (const name of ["cards", "fight"])
     expect(outcome).toMatchObject({ status: "committed" });
     expect(perceived).toEqual(fight ? ["Hit."] : ["A visitor laid the red.", "Hit."]);
     const sql = truthOf(fixture as never);
-    expect((await games()).ended[0]).toMatchObject({ ending: "won" });
+    expect((await games()).ended[0]).toMatchObject({
+      ending: "won",
+      players: [
+        { you: true, result: "loss" },
+        { id: actorId, result: "win" },
+      ],
+    });
     expect(
       await sql(
         `SELECT count(*) FROM clockgrove.events WHERE world_id='${world.worldId}' AND attribution->>'personaId'='beacon.master' AND ${fight ? "payload->>'use'='strike'" : "payload#>>'{fact,action}'='play'"}`,

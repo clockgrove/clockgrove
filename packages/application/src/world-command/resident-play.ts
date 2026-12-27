@@ -18,6 +18,7 @@ import { visitorScene } from "../visitor/offers.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, actFor, admittedOrder, withActs } from "./acting.js";
 import { type CharacterModel, characterChoices } from "./game-character.js";
+import type { GameResponse } from "./games.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
 
@@ -267,10 +268,7 @@ function choicesFor(
 export function playResidents(
   acting: Acting,
   step: WorldCommandAppend,
-  settle: (
-    step: WorldCommandAppend,
-    response: { actor: GamePerson; kind: string; offset: number },
-  ) => WorldCommandAppend,
+  settle: (step: WorldCommandAppend, response: GameResponse) => WorldCommandAppend,
   model: CharacterModel | undefined,
 ) {
   const { request, locked, installed } = acting;

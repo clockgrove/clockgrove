@@ -45,7 +45,7 @@ import {
   WorldBehaviorMismatchError,
 } from "./errors.js";
 import { CharactersPrepared } from "./game-character.js";
-import { refusedAfterTheEnd, withGames } from "./games.js";
+import { type GameResponse, refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
@@ -301,7 +301,7 @@ export async function runWorldCommand(
             throw new PlaceMessageRefusedError(
               `${placeMessage.kind}: ${JSON.stringify(step.stableResult)}`,
             );
-          const settle = (step: WorldCommandAppend, response?: Parameters<typeof withGames>[8]) =>
+          const settle = (step: WorldCommandAppend, response?: GameResponse) =>
             withHoldings(
               journalRequest,
               locked,

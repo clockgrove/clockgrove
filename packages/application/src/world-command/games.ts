@@ -195,6 +195,12 @@ function startsOf(
   });
 }
 
+export interface GameResponse {
+  readonly actor: GamePerson;
+  readonly kind: string;
+  readonly offset: number;
+}
+
 /**
  * The act with what it did to the world's games, each as an event of its own after the act's: the
  * games it started, the points it earned and the endings it brought. They are written with the act or
@@ -210,7 +216,7 @@ export function withGames(
   perception: WorldCommandPerceptions | undefined,
   began: SimTimeMs,
   wallTime?: () => bigint,
-  response?: { actor: GamePerson; kind: string; offset: number },
+  response?: GameResponse,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
   const { tried, gameMoves, ...act } = append;
