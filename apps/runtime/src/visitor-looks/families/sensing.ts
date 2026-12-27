@@ -140,8 +140,15 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       order: 5,
       show(look) {
         const { view, lighting } = livingLook(look);
-        const acts = look.watching ? [] : playerActs(look);
-        return { entities: view.entities, ...lighting, ...(acts.length && { playerActs: acts }) };
+        return { entities: view.entities, ...lighting };
+      },
+    },
+    {
+      order: 6,
+      playerOnly: true,
+      show(look) {
+        const acts = playerActs(look);
+        return acts.length ? { playerActs: acts } : {};
       },
     },
     {
