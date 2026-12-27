@@ -89,12 +89,17 @@ const readsAs = (name: string, skeleton: (text: string) => string) => {
   return { spelling: skeleton(normalized).toUpperCase(), folded: skeleton(folded) };
 };
 
-function worldNameTaken({ policy, state }: VisitorAct, name: string) {
+function worldNameTaken({ behavior, policy, state }: VisitorAct, name: string) {
   const key = visitorNameKey(name);
   const matches = (label: string) => visitorNameKey(label) === key;
   return (
     policy.spaces.some((room) => matches(room.name)) ||
     policy.entities.some((item) => matches(item.name) || (item.group && matches(item.group))) ||
+    behavior.policy.amounts?.kinds.some(({ one, many }) => matches(one) || matches(many)) ||
+    state.entities.some(
+      ({ individual, damage }) =>
+        (individual && matches(individual.name)) || (damage?.piece && matches(damage.piece.name)),
+    ) ||
     state.commons?.rooms.some((room) => matches(room.name)) ||
     state.commons?.objects.some((item) => matches(item.name))
   );

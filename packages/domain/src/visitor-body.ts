@@ -226,6 +226,7 @@ export function applyVitals(
 /** Compare a world's public labels as a player might type them. */
 export function visitorNameKey(text: string) {
   return text
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .normalize("NFKC")
     .trim()
     .toLowerCase()

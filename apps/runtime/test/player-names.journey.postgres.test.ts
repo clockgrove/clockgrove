@@ -195,6 +195,23 @@ it("reserves world names and requires well-formed text in towns and private worl
   onTestFinished,
 }) => {
   const { call } = await (await guestWorlds(onTestFinished))("reserved", true, undefined, {
+    stacks: { hammer: ["coin", 3] },
+    behavior: {
+      amounts: {
+        schemaVersion: 1,
+        kinds: [
+          {
+            kind: "coin",
+            one: "coin",
+            many: "coins",
+            mass: 10,
+            splits: true,
+            archetypeId: "beacon.hammer-kind@1",
+            names: ["Lucky penny"],
+          },
+        ],
+      },
+    },
     policy: ({ entities }) => ({
       entities: entities.map((item) =>
         item.id === "beacon.glass" ? { ...item, group: "Drinking vessels" } : item,
@@ -203,8 +220,22 @@ it("reserves world names and requires well-formed text in towns and private worl
   });
   const started = await call("play_start", { name: "River 🌊" });
   expect(started.error).toBe(false);
+  const single = await call("play_act", {
+    token: started.value.token,
+    action: { kind: "amount-single", objectId: "beacon.hammer" },
+  });
+  expect(single.error, single.value.reason).toBe(false);
   for (const args of [{}, { invitation: started.value.invitation }]) {
-    for (const name of ["The  chart GALLERY", "Hammer", "Glass", "drinking vessels"]) {
+    for (const name of [
+      "The  chart GALLERY",
+      "Hammer",
+      "Ham\u200bmer",
+      "Glass",
+      "drinking vessels",
+      "Coin",
+      "Coins",
+      ...("invitation" in args ? ["Lucky penny"] : []),
+    ]) {
       expect(await call("play_join", { ...args, name }), name).toMatchObject({
         error: true,
         value: {
