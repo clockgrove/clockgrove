@@ -20,13 +20,13 @@ export const knowingLookFamily: LookFamily<"knowing"> = {
   looks: [
     {
       order: 72,
-      show({ state, visitor, authorization, sight: { policy } }) {
+      show({ state, visitor, authorization, sight: { policy, facts } }) {
         const self = personaHolder(visitor.personaId);
         const { knowHow, tiredness } = policy;
         return {
           ...(knowHow && {
             knowHow: knownTo(
-              { ...policy, gameActor: { ...visitor, principalId: authorization.principalId } },
+              { ...policy, ...(facts && { facts }), gameActor: { ...visitor, principalId: authorization.principalId } },
               state,
               self,
             ),

@@ -17,7 +17,7 @@ Smell reaches weather. Hearing reaches weather, passages and sky. Only senses th
 
 ## What is told
 
-The answer comes from the world's state and the pack's facts, never from who asks:
+The answer depends on the world's state, the pack's facts and the visitor's knowledge.
 
 - `material` is the thing's own, or that of the amount it was divided from.
 - `condition` is what visitors changed (marked, opened, broken, used up, bound, on a lead), and
@@ -28,7 +28,10 @@ The answer comes from the world's state and the pack's facts, never from who ask
   is `secret` is left out of it.
 - `heldBy` and `restsOn` are told only of a thing nobody can move, since they say where the
   pack first put it.
-- `writing` is told to a body that `reads` its `script`, or to anyone when it has none.
+- `writing` is told to anyone who sees it when there is no script. Otherwise the body must
+  list the script in `reads` or the visitor must know a matching `readsScript` lesson. Without
+  either, they see that there is writing they cannot read. Neither the fact nor its words
+  enter their answer. The same rule gates reading lessons and offers to read.
 
 Each fact comes with the senses that told it:
 
@@ -49,7 +52,7 @@ answer. Nor is a body without sight told what others there do in sight alone.
 
 ## What is not told
 
-A `secret` fact, one no sense there reaches and writing the visitor can't read are left out, and
+A `secret` fact or one no sense there reaches is left out, and
 nothing says so. A thing with nothing to tell reads "You notice nothing more about it." either way.
 In the dark, only a thing in the visitor's hands or one they
 [found](visitor-senses.md) can be examined. Any other is refused as `unknown-target`, as a thing

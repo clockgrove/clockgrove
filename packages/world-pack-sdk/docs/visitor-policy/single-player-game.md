@@ -303,6 +303,25 @@ its first source in the learner’s `look.knowHow`. The act form also keeps
 sources and defaults to `told`. Reading gives `read` and practice gives
 `worked-out`. Starting knowledge has no inferred source.
 
+In a living world, `readsScript` teaches the matching `script` phrase on any
+thing. The visitor body's `reads` still lists scripts everyone knows.
+To let a reader pass on the words, give the message a separate lesson with
+`writingIn` naming the thing. Keep labels, descriptions and media free of the
+answer. For example, put `script` “harbour hand” and the `writing` on the chair.
+
+```json
+[
+  { "id": "cipher", "name": "harbour hand", "opens": [], "readsScript": "harbour hand", "readIn": ["beacon.desk"] },
+  { "id": "note", "name": "the chair inscription", "opens": [], "writingIn": "beacon.chair" }
+]
+```
+
+Both forms allow empty `opens` and track sources. Examine to see the words,
+then use `read` on the chair to remember them, or just `read` directly.
+Only reading the visible writing or being told can teach a message.
+Use `teach` with `note` to pass it on. The listener's `look.knowHow` entry
+has the `writing` and source `told`. This gives no ability to read the script.
+
 Optional `knownBy` lists the characters who
 know it when a living world begins. [People](../../../domain/docs/people.md) says how it is taught there.
 

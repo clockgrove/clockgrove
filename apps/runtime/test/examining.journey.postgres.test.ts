@@ -140,11 +140,11 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
   expect(inTown).toEqual({
     lit: [
       axe,
-      // Its secret and the runes nobody here reads are in no part of the answer.
+      // The runes are visible, but their meaning and the secret condition stay private.
       {
         targetId: "beacon.chair",
         name: "Chair",
-        text: "A high-backed oak chair. It is made of wood.",
+        text: "A high-backed oak chair. It is made of wood. There is writing here you cannot read.",
         facts: [learned("material", "It is made of wood.")],
       },
       // A thing with nothing but untold facts reads as one with none.

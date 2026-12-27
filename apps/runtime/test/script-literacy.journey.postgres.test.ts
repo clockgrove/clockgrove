@@ -1,0 +1,73 @@
+// test-tier: 1
+// test-seconds: 16
+// test-claim: A visitor learns a script by reading, demonstration, practice or telling and can tell only the message.
+// test-reason: The installed facts, private guest answers and lasting lessons meet in the PostgreSQL visitor path.
+import { expect, it } from "vitest";
+import { guestWorlds } from "./guest-shared-world.js";
+
+it("keeps a cipher separate from the message a reader tells", async ({ onTestFinished }) => {
+  const chair = "beacon.chair";
+  const desk = "beacon.desk";
+  const words = "The tide turns at midnight";
+  const second = "The inlet is safe";
+  const cipher = { id: "cipher", name: "harbour hand" };
+  const runes = { id: "runes", name: "old runes" };
+  const note = { id: "note", name: "the chair inscription" };
+  const { call } = await (await guestWorlds(onTestFinished))("literacy", true, undefined, {
+    time: "play",
+    facts: [
+      { subject: chair, fact: "script", value: cipher.name },
+      { subject: chair, fact: "writing", value: words },
+      { subject: desk, fact: "script", value: runes.name },
+      { subject: desk, fact: "writing", value: second },
+    ],
+    policy: {
+      knowHow: [
+        { ...cipher, opens: [], readsScript: cipher.name, readIn: ["beacon.chest"], teaching: "shown" },
+        { ...runes, opens: [], readsScript: runes.name, workedOutBy: { kind: "act", act: "pickup" } },
+        { ...note, opens: [], writingIn: chair },
+      ],
+    },
+  });
+  const join = async () => (await call("shared_join")).value;
+  const a = await join();
+  const b = await join();
+  const run = async (token: string, tool: string, args = {}) =>
+    (await call(tool, { token, ...args })).value;
+  const examine = async (token: string, target = chair) =>
+    (await run(token, "shared_examine", { target })).outcome.examined;
+  const act = async (token: string, args: object) =>
+    (await run(token, "shared_commons", args)).outcome;
+  const read = (token: string, objectId: string) => act(token, { kind: "read", objectId });
+  const teach = (knowHow: string) => act(a.token, { kind: "teach", knowHow, to: b.personaId });
+  const look = (token: string) => run(token, "shared_look");
+  const unreadable = "A high-backed oak chair. There is writing here you cannot read.";
+  expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [] });
+  expect(await read(b.token, chair)).toMatchObject({ status: "refused", code: "unreadable" });
+  expect(await teach(note.id)).toMatchObject({ status: "refused", code: "not-known" });
+  expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
+  expect(await examine(a.token)).toMatchObject({
+    facts: [{ fact: "writing", value: words, words: `It reads: “${words}”`, senses: ["sight"] }],
+  });
+  expect(await read(a.token, chair)).toMatchObject({ learned: [note.id] });
+  expect((await look(a.token)).knowHow).toEqual([
+    { ...cipher, source: "read" }, { ...note, source: "read", writing: words },
+  ]);
+  expect(JSON.stringify(await look(b.token))).not.toContain(words);
+  expect(await teach(note.id)).toMatchObject({ status: "committed" });
+  const told = { ...note, source: "told", writing: words };
+  expect((await look(b.token)).knowHow).toEqual([told]);
+  expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [] });
+  await teach(cipher.id);
+  expect((await examine(b.token)).text).toContain(words);
+  expect(JSON.stringify(await examine(a.token, desk))).not.toContain(second);
+  await run(a.token, "shared_carry", { act: "pickup", thingId: "beacon.hammer" });
+  expect((await look(a.token)).knowHow).toContainEqual({ ...runes, source: "worked-out" });
+  expect((await examine(a.token, desk)).text).toContain(second);
+  expect(JSON.stringify(await look(b.token))).not.toContain(second);
+  await teach(runes.id);
+  expect((await look(b.token)).knowHow).toEqual([
+    { ...cipher, source: "shown" }, { ...runes, source: "told" }, told,
+  ]);
+  expect((await examine(b.token, desk)).text).toContain(second);
+});

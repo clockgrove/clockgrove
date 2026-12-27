@@ -16,6 +16,10 @@ export interface KnowHow {
   readonly name: string;
   /** The uses refused to whoever does not know it. */
   readonly opens: readonly KnownUse[];
+  /** Reading this script is one of the things this lesson enables. */
+  readonly readsScript?: string;
+  /** A lesson consisting of the words on one thing, which can be told on. */
+  readonly writingIn?: string;
   /** The things it can be read in. */
   readonly readIn?: readonly string[];
   /** The act that works it out for whoever does it. */
@@ -78,13 +82,22 @@ export function parseKnowHow(
     const rule = exact(
       raw,
       ["id", "name", "opens"],
-      ["readIn", "workedOutBy", "knownBy", "teaching"],
+      ["readIn", "workedOutBy", "knownBy", "teaching", "readsScript", "writingIn"],
       at,
       CODE,
     );
     const name = text(rule.name, `${at}.name`, CODE);
     if (name.length > NAME_LIMIT)
       fail(CODE, `${at}.name`, `expected at most ${NAME_LIMIT} characters`);
+    const readsScript = Object.hasOwn(rule, "readsScript")
+      ? text(rule.readsScript, at + ".readsScript", CODE)
+      : undefined;
+    const writingIn = Object.hasOwn(rule, "writingIn")
+      ? thing(rule.writingIn, at + ".writingIn")
+      : undefined;
+    if (writingIn && (readsScript || rule.readIn || rule.workedOutBy || rule.knownBy || (rule.teaching && rule.teaching !== "told")))
+      fail(CODE, at, "a written message can only be read there or told");
+    const opens = (readsScript || writingIn) && Array.isArray(rule.opens) ? rule.opens : list(rule.opens, at + ".opens");
     let workedOutBy: KnowHow["workedOutBy"];
     if (Object.hasOwn(rule, "workedOutBy")) {
       const where = `${at}.workedOutBy`;
@@ -104,7 +117,9 @@ export function parseKnowHow(
     return {
       id: text(rule.id, `${at}.id`, CODE),
       name,
-      opens: list(rule.opens, `${at}.opens`).map((entry, j) => {
+      ...(readsScript && { readsScript }),
+      ...(writingIn && { writingIn }),
+      opens: opens.map((entry, j) => {
         const where = `${at}.opens[${j}]`;
         return usedOn(exact(entry, ["use", "targetId"], [], where, CODE), where);
       }),

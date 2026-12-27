@@ -10,6 +10,7 @@ import {
   countInWords,
   guestLabel,
   isCharacter,
+  personaHolder,
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
@@ -19,6 +20,7 @@ import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { forceMarks, thingFasteningHold } from "../fastenings.js";
+import { readsWriting } from "../know-how.js";
 import { visitorDark } from "../light.js";
 import {
   type CarryingMap,
@@ -133,16 +135,7 @@ function factsOf(
           },
         ]
       : []),
-    ...(canRead(policy, thing.objectId) ? tell("writing", ["sight"], authored("writing")) : []),
   ];
-}
-
-/** Whether every visitor's body knows how to read what is on a thing: anyone does, without a script. */
-function canRead(policy: CarryingMap, thingId: string): boolean {
-  const script = visitorFact(policy, thingId, "script");
-  if (script === undefined) return true;
-  const reads = visitorFact(policy, VISITOR_BODY_KIND, "reads");
-  return Array.isArray(reads) && reads.includes(script);
 }
 
 const PLACE = {
@@ -321,6 +314,11 @@ export function examineThing(
     },
   );
   const seen = senses.includes("sight");
+  const writing = seen ? visitorFactRecord(policy, objectId, "writing") : undefined;
+  const visible = !writing?.secret && typeof writing?.value === "string";
+  const unreadable = visible && !readsWriting(policy, current.state, personaHolder(visitor.personaId), objectId);
+  if (visible && !unreadable)
+    facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.value) });
   // What an act made or divided off already says how many it is in its description.
   const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
   const marks =
@@ -333,9 +331,10 @@ export function examineThing(
     ...(marks ? [marks.trim()] : []),
     ...(more.length
       ? more.map(({ words }) => words)
-      : marks
+      : marks || unreadable
         ? []
         : ["You notice nothing more about it."]),
+    ...(unreadable ? ["There is writing here you cannot read."] : []),
   ].join(" ");
   return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
 }
