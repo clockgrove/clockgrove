@@ -26,3 +26,39 @@ The declaration accepts no other fields. A pack cannot give a player's consent t
 harm or death.
 
 [word-budget]: # (145)
+
+## Danger and recovery declarations
+
+With `game.harm` set to true, the SDK accepts either or both of these fields in
+`playerNeeds`. This describes the pack data. Runtime adoption follows separately.
+
+```json
+{
+  "dangers": [{
+    "spaceId": "mine.shaft",
+    "warnings": [
+      { "afterMs": 0, "text": "The air stings." },
+      { "afterMs": 5000, "text": "Leave now!" }
+    ],
+    "fatalAfterMs": 8000
+  }],
+  "setback": {
+    "wakeSpaceId": "mine.hut",
+    "drop": ["mine.lamp"],
+    "extinguish": true,
+    "healthCost": 2000
+  }
+}
+```
+
+Each space may appear once. Count continuous exposure in whole world milliseconds.
+Give at least one warning, in increasing order, before fatal risk. Zero means on
+entry. The threshold cannot confirm a death for the player.
+
+Omit `setback` for final death. Otherwise name an open visitor space outside the
+dangers. Drop all directly carried things with `"all"`, or list distinct visitor
+entity ids to drop if carried. An empty list keeps everything. Set `extinguish`
+to put out carried lights, including those dropped. Deduct `healthCost` from
+10000 on waking. A cost of 0 through 9999 leaves the player alive.
+
+[word-budget]: # (174)
