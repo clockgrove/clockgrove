@@ -22,6 +22,10 @@ asked is its own deed.
 | `gave` | gave something to, fed or bandaged another, even with theirs |
 | `returned` | put another's thing back with that other |
 
+A joined visitor can send `visitor.shove` with the visible resident’s `characterId`. This records
+a bare-handed `visitor.use` with `use: "shove"`. It leaves everyone in place and unharmed.
+The usual senses and deed policy apply. A pack can react to the perception or set a duration.
+
 A thing is whose its [ownership](../../domain/docs/ownership.md) says, a part whose the whole was. A loose thing nobody owns
 makes [no deed](visitor-acts.md), nor does an act on one's own thing, a settled trade, or moving or
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
@@ -30,7 +34,7 @@ What goes along inside a moved thing, or is used up with another to
 thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed. What several lift is their asker's deed.
 `part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
 
-[word-budget]: # (275)
+[word-budget]: # (322)
 
 ## The belief
 
