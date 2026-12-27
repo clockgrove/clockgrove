@@ -357,13 +357,14 @@ export async function* choices(
     function* actions(): Generator<Ordinary | string> {
       for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
         yield { kind: "move", exit: exit.name };
+      // Try the handoff before setting the item down. Both the next
+      // holder's departure and recall can matter at a tight cutoff.
+      const available = offers?.filter(scope.relevant) ?? [];
+      for (const offer of available)
+        if (!offer.asks && offer.act.kind === "give") yield { kind: "offer", act: offer.act };
       if (scope.needed) yield* handling(policy, position, player, space!, objects, scope);
-      // Explore transfers before changes to fixtures. This keeps the
-      // alternatives for the next holder near the front of the layer.
-      for (const offer of [...(offers ?? [])].sort(
-        (a, b) => Number(b.act.kind === "give") - Number(a.act.kind === "give"),
-      )) {
-        if (!scope.relevant(offer)) continue;
+      for (const offer of available) {
+        if (!offer.asks && offer.act.kind === "give") continue;
         if (!offer.asks) yield { kind: "offer", act: offer.act };
         else {
           const amount = amountField(offer);

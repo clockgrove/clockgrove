@@ -38,7 +38,7 @@ import {
   visitorInventory,
 } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
-import { recallChoices } from "./recall.js";
+import { canRecall } from "./recall.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -82,9 +82,7 @@ function begin(
     (!visitor.identity ||
       visitor.asked ||
       visitor.identity.personaId !== personaId ||
-      !recallChoices(policy, state, { ...visitor.identity, spaceId }).some(
-        (item) => item.objectId === action.objectId,
-      ))
+      !canRecall(policy, state, { ...visitor.identity, spaceId }, action.objectId))
   )
     return {
       ok: false,

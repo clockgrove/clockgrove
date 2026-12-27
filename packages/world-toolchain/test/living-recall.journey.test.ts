@@ -90,6 +90,7 @@ it("searches and replays recall only for a player who knows the thing at entry",
   const move = { player: 1, kind: "move", exit: "north" };
   const recall = { player: 2, kind: "offer", act: { kind: "recall", objectId } };
   const leave = { player: 1, kind: "leave" };
+  const drop = { ...pickup, kind: "drop" };
   const take = { ...pickup, player: 2 };
   const replay = (steps: object[]) => run("walkthrough", "--steps", JSON.stringify(steps));
   // Only the first few layers are needed to see the departure and return.
@@ -111,7 +112,12 @@ it("searches and replays recall only for a player who knows the thing at entry",
       );
       expect(
         edge,
-        JSON.stringify({ from, step, stopped: checked.result.stopped, acts: checked.result.acts }),
+        JSON.stringify({
+          from,
+          step,
+          stopped: checked.result.stopped,
+          acts: checked.result.scope.acts,
+        }),
       ).toBeDefined();
       from = edge.to;
     }
@@ -120,6 +126,7 @@ it("searches and replays recall only for a player who knows the thing at entry",
     [pickup, { ...recall, player: 1 }],
     [pickup, { ...move, player: 2 }, recall],
     [pickup, move, take],
+    [pickup, move, drop, recall],
     [{ ...leave, player: 2 }, pickup, { player: 2, kind: "join" }, recall],
   ]) {
     expect(replay(path)).toMatchObject({

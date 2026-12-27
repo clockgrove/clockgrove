@@ -1,4 +1,4 @@
-import type { SpaceId } from "@clockgrove/contracts";
+import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   findEntity,
   goneTo,
@@ -51,7 +51,12 @@ export function recallRecord(
   const games = gamesOf(state, who).filter((g) =>
     policy.games?.some((d) => d.id === g.game && d.players.max > 1),
   );
-  if (!games.length) return;
+  if (!games.length) {
+    if (!thing.recall) return;
+    // A new carrier outside the game ends the previous player's claim.
+    const { carrier: _, ...base } = thing.recall;
+    return base;
+  }
   const item = policy.entities.find((item) => item.id === objectId);
   if (!item) return;
   const visitors = visitorsOf(state);
@@ -92,28 +97,46 @@ export function recallChoices(policy: VisitorMap, state: WorldState, who: Observ
   if (who.spaceId !== policy.entrySpaceId) return [];
   const games = gamesOf(state, who).filter((g) => g.players.length > 1);
   if (!games.length) return [];
+  if (visitorsOf(state).body(who)?.spaceId !== who.spaceId) return [];
   const caller = visitorKey(who);
   const visitors = visitorsOf(state);
   const senses = sensesOf(visitors, who);
   return policy.entities.flatMap((item) => {
     const thing = findEntity(state.entities, item.id);
     const record = thing?.recall;
-    if (!thing || !record || thing.containment?.containerId || !record.seen.includes(caller))
-      return [];
+    if (!thing || !record?.seen.includes(caller)) return [];
     const view = visitorItem(policy, { ...who, senses }, item, false);
     if (!view || view.id !== visitorHandle(policy, item)) return [];
-    const holder = thing.heldBy;
-    const other = holder ? holder.kind === "persona" && holder.personaId : record.carrier;
-    if (
-      !other ||
-      other === who.personaId ||
-      !games.some((g) => g.players.some((p) => p.personaId === other))
-    )
-      return [];
-    const present = visitors.using(other).some((body) => body.spaceId !== null);
-    if (present !== !!holder || (holder && record.carrier !== other)) return [];
+    // The menu must not give away a distant drop, gift or departure.
+    if (thing.heldBy?.kind === "persona" && thing.heldBy.personaId === who.personaId) return [];
     return [{ id: view.id, name: view.name, objectId: thing.objectId }];
   });
+}
+
+/** Only the command sees whether the other player still has it or left it behind. */
+export function canRecall(
+  policy: VisitorMap,
+  state: WorldState,
+  who: Observer,
+  objectId: ObjectId,
+) {
+  if (!recallChoices(policy, state, who).some((item) => item.objectId === objectId)) return false;
+  const thing = findEntity(state.entities, objectId);
+  const carrier = thing?.recall?.carrier;
+  if (!thing || !carrier || carrier === who.personaId || thing.containment?.containerId)
+    return false;
+  const bodies = visitorsOf(state).using(carrier);
+  const player = bodies.find((body) =>
+    gamesOf(state, who).some((g) => g.players.some((p) => samePerson(p, body))),
+  );
+  if (!player) return false;
+  if (thing.heldBy)
+    return (
+      thing.heldBy.kind === "persona" &&
+      thing.heldBy.personaId === carrier &&
+      player.spaceId === thing.spaceId
+    );
+  return bodies.every((body) => body.spaceId === null && !body.steppedOut);
 }
 
 // Replay uses the very same frame and moves the whole subtree together.
