@@ -158,7 +158,12 @@ export async function runWorldCommand(
     settles ||
     placementPolicy?.standingSounds?.length ||
     (placeMessage && "crossing" in placeMessage && installed?.carrying) ||
-    (placementPolicy && command.type === "containment.put")
+    (placementPolicy &&
+      (command.type === "containment.put" ||
+        leaves ||
+        placeMessage ||
+        (command.type === "world.advance" &&
+          placementPolicy.entities.some((item) => item.manner?.heeds?.includes("go")))))
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =

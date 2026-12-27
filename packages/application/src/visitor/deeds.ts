@@ -21,7 +21,9 @@ import {
   type RecordedUse,
   screenedByCover,
   thingsInside,
+  VISITOR_BODY_KIND,
   visitorDark,
+  visitorFactRecord,
   visitorInventory,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -84,10 +86,18 @@ function circumstances(act: SettledAct, thingId: string | undefined) {
   };
 }
 
-const recorded = (act: SettledAct, done: Omit<DoneDeed, "doerId">): RecordedDeed => ({
-  ...done,
-  ...circumstances(act, done.thingId),
-});
+function visitorHeight(act: SettledAct): DoneDeed["height"] {
+  const fact = visitorFactRecord(act.installed, VISITOR_BODY_KIND, "height");
+  const height = fact?.value;
+  if (!fact?.secret && (height === "short" || height === "ordinary" || height === "tall"))
+    return height;
+  return undefined;
+}
+
+function recorded(act: SettledAct, done: Omit<DoneDeed, "doerId">): RecordedDeed {
+  const height = visitorHeight(act);
+  return { ...done, ...(height && { height }), ...circumstances(act, done.thingId) };
+}
 
 /** `deeds`, and `plain` on `thingId` itself when that was none of them, with what lay `beside` it. */
 function actsOf(
@@ -366,7 +376,8 @@ export function perceiveDeeds(
   },
   clash = false,
 ): PerceiveRecorded {
-  const doerId = (payload as { readonly asked?: string }).asked ?? attribution?.personaId;
+  const asked = (payload as { readonly asked?: string }).asked;
+  const doerId = asked ?? attribution?.personaId;
   if (doerId === undefined && deeds.length > 0)
     throw new TypeError("a visitor's deed names no doer");
   return (state, policy, options) =>
@@ -379,8 +390,16 @@ export function perceiveDeeds(
         withoutSight: (did ?? deeds[0])?.withoutSight,
         withoutHearing: (did ?? deeds[0])?.withoutHearing,
         deeds: deeds.map(
-          ({ withoutSight: _eyes, withoutHearing: _ears, lit: _lit, partOf: _of, ...deed }) => ({
+          ({
+            withoutSight: _eyes,
+            withoutHearing: _ears,
+            lit: _lit,
+            partOf: _of,
+            height,
+            ...deed
+          }) => ({
             ...deed,
+            ...(!asked && height && { height }),
             doerId: doerId!,
           }),
         ),

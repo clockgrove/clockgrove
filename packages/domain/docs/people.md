@@ -23,6 +23,7 @@ their facts:
 | --- | --- |
 | `person.learned` | who learned what, `by` whom they were taught, what they read, or their own work. Optional `source` stays in the persona’s `lessons` |
 | `person.worked` | the deadline `until` after work or declared `relief` from warmth or food |
+| `way.released` | a character lets go of all agreed ways here before considering a shared load. The exits are visible, the beneficiaries private |
 | `lift.asked` | who asked whom to lift what, and how many `people` it takes |
 | `lift.answered` | who agreed or not, with the `others` in it, who are told |
 | `lift.raised`, `lift.carried`, `lift.set-down` | one act by all its `bearers` |

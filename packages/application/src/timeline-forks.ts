@@ -33,6 +33,7 @@ export interface ForkRequest {
   readonly tenantId: TenantId;
   readonly worldId: WorldId;
   readonly parentTimelineId: TimelineId;
+  readonly journalPosition?: string;
   readonly modelCallLimit?: number;
 }
 
@@ -46,7 +47,10 @@ export function decodeForkRequest(value: unknown): ForkRequest {
   const keys = Object.keys(value);
   if (
     FORK_REQUEST_KEYS.some((key) => !keys.includes(key)) ||
-    keys.some((key) => key !== "modelCallLimit" && !FORK_REQUEST_KEYS.includes(key))
+    keys.some(
+      (key) =>
+        key !== "modelCallLimit" && key !== "journalPosition" && !FORK_REQUEST_KEYS.includes(key),
+    )
   ) {
     throw new ContractDecodeError("forkRequest", "expected exactly the fork request fields");
   }
@@ -58,6 +62,18 @@ export function decodeForkRequest(value: unknown): ForkRequest {
     throw new ContractDecodeError(
       "forkRequest.forkRequestId",
       "expected 1 through 200 characters of [A-Za-z0-9._:-]",
+    );
+  }
+  const position = record.journalPosition;
+  if (
+    "journalPosition" in record &&
+    (typeof position !== "string" ||
+      !/^[1-9][0-9]{0,18}$/u.test(position) ||
+      BigInt(position) > 9223372036854775807n)
+  ) {
+    throw new ContractDecodeError(
+      "forkRequest.journalPosition",
+      "expected a positive PostgreSQL bigint in decimal",
     );
   }
   const limit = record.modelCallLimit;
@@ -72,6 +88,7 @@ export function decodeForkRequest(value: unknown): ForkRequest {
   }
   return {
     version: 1,
+    ...(typeof position === "string" ? { journalPosition: position } : {}),
     ...(typeof limit === "number" ? { modelCallLimit: limit } : {}),
     forkRequestId: record.forkRequestId,
     tenantId: decodeOpaqueId(record.tenantId, "TenantId", "forkRequest.tenantId"),
@@ -414,6 +431,7 @@ export type ForkRefusalCode =
   | "fork_membership_changed"
   | "fork_barrier_timeout"
   | "branch_limit"
+  | "fork_point_unavailable"
   | "fork_not_live"
   | "fork_request_conflict";
 
@@ -421,6 +439,7 @@ const FORK_REFUSAL_CODES: readonly string[] = [
   "fork_membership_changed",
   "fork_barrier_timeout",
   "branch_limit",
+  "fork_point_unavailable",
   "fork_not_live",
   "fork_request_conflict",
 ];

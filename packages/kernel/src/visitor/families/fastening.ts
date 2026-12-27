@@ -53,6 +53,7 @@ export type FasteningAct =
   | { kind: "brace"; objectId: string; exit: string };
 
 export interface FasteningChange {
+  readonly forceEvent?: string;
   readonly latch?: { readonly id: string; readonly condition: FasteningCondition };
   readonly bar?: Bar;
   readonly tipped?: Brace;
@@ -70,6 +71,10 @@ export function afterFastening(state: WorldState, change: FasteningChange): Worl
     ...state,
     fastenings: {
       ...state.fastenings,
+      ...(latch &&
+        change.forceEvent && {
+          forceEvents: { ...state.fastenings?.forceEvents, [latch.id]: change.forceEvent },
+        }),
       latches: latch ? { ...latches, [latch.id]: latch.condition } : latches,
       braces: [...braces.filter((b) => !removed.has(b.objectId)), ...(tipped ? [tipped] : [])],
     },

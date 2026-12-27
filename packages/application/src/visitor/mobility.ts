@@ -16,10 +16,12 @@ import {
   goneTo,
   type Holder,
   isCharacter,
+  leaveTracks,
   type OwnershipPass,
   ownerOf,
   passedAlong,
   reduceWorldEvent,
+  type Track,
   type WorldBehaviorPolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -111,6 +113,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
+  readonly tracks?: readonly Track[];
   readonly recallWitnesses?: readonly string[];
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
@@ -597,7 +600,10 @@ export function replayMobility(state: WorldState, payload: unknown): WorldState 
   });
   if (moved.size) throw new PartitionStateIntegrityError("malformed-document");
   const simulationTime = BigInt(event.simulationTime) as WorldState["simulationTime"];
-  const movedThings = bracesAfter(state, { ...state, entities, simulationTime });
+  const movedThings = leaveTracks(
+    bracesAfter(state, { ...state, entities, simulationTime }),
+    event.tracks,
+  );
   const movedState =
     !event.fitPart || action.kind === "crossSpace"
       ? movedThings

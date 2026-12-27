@@ -201,6 +201,13 @@ const injurySources = new Set<unknown>([
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
   readonly injury?: "blow" | "fall" | "collapse";
+  readonly releasedWays?: readonly string[];
+  readonly wayHelp?: readonly {
+    readonly exit: string;
+    readonly help: "steady" | "hold-open" | "leg-up";
+    readonly beneficiary: string;
+    readonly state: "helping" | "ended";
+  }[];
   readonly lightActor?: "resident";
   readonly lightAction?: "light" | "put out" | "cover";
   readonly standingSound?: string;
@@ -294,6 +301,14 @@ export function decodePerceptionRecorded(
       !injurySources.has(input.sourceEventType))
   )
     throw new ContractDecodeError(path, "expected a witnessed injury");
+  if (
+    perceived?.releasedWays &&
+    (input.sourceEventType !== "way.released" ||
+      input.modality !== "sight" ||
+      !perceived.actorId ||
+      !perceived.releasedWays.length)
+  )
+    throw new ContractDecodeError(path, "expected a visible way release");
   if (perceived?.sound && input.modality !== "sound")
     throw new ContractDecodeError(path, "only hearing carries a sound");
   return freeze({
@@ -326,6 +341,8 @@ function decodePerceived(
           "actorIds",
           "targetId",
           "injury",
+          "wayHelp",
+          "releasedWays",
           "lightAction",
           "lightActor",
           "elementCues",
@@ -364,6 +381,23 @@ function decodePerceived(
     ...(input.injury === undefined
       ? {}
       : { injury: literal(input.injury, ["blow", "fall", "collapse"] as const, `${path}.injury`) }),
+    ...(input.releasedWays === undefined
+      ? {}
+      : { releasedWays: array(input.releasedWays, `${path}.releasedWays`, string) }),
+    ...(input.wayHelp === undefined
+      ? {}
+      : {
+          wayHelp: array(input.wayHelp, `${path}.wayHelp`, (value, at) => {
+            const item = record(value, at);
+            exactKeys(item, ["exit", "help", "beneficiary", "state"], [], at);
+            return freeze({
+              exit: string(item.exit, `${at}.exit`),
+              beneficiary: string(item.beneficiary, `${at}.beneficiary`),
+              help: literal(item.help, ["steady", "hold-open", "leg-up"] as const, `${at}.help`),
+              state: literal(item.state, ["helping", "ended"] as const, `${at}.state`),
+            });
+          }),
+        }),
     ...(input.lightActor === undefined
       ? {}
       : { lightActor: literal(input.lightActor, ["resident"] as const, `${path}.lightActor`) }),

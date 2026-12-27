@@ -886,6 +886,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "lift.raised",
   "lift.carried",
   "lift.set-down",
+  "way.released",
   "social.promised",
   "social.promise-kept",
   "social.promise-broken",
@@ -955,6 +956,7 @@ const HEADER_ONLY: ReadonlySet<string> = new Set([
 /** Whether an event changes the header alone, so every thing it names is only asked about. */
 const asksOnly = (type: string): boolean =>
   type.startsWith("social.") ||
+  type === "way.released" ||
   type.startsWith("lift.") ||
   type.startsWith("exchange.") ||
   HEADER_ONLY.has(type);
