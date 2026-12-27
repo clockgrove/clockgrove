@@ -1,8 +1,8 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   borneBy,
-  returnExit,
   personaHolder,
+  returnExit,
   type Track,
   type VisitorBody,
   type WorldState,
@@ -76,10 +76,13 @@ export function witnessedVisit(
         borneBy(state, personaHolder(act.personaId), transition.fromSpaceId);
       return lift ? [...held, lift.objectId] : held;
     };
-    const arrivalWay = act.perception && transition.kind === "moved" &&
+    const arrivalWay =
+      act.perception &&
+      transition.kind === "moved" &&
       (into.seen.length || heardArrivals.length) &&
-      (transition.crossing === "returns" ? transition.exit :
-        returnExit(act.policy.spaces, transition.fromSpaceId, transition.exit));
+      (transition.crossing === "returns"
+        ? transition.exit
+        : returnExit(act.policy.spaces, transition.fromSpaceId, transition.exit));
     return {
       ...transition,
       ...(arrivalWay && { arrivalWay }),
@@ -202,7 +205,8 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
       departures,
       spaceId,
       exit: payload.exit,
-      ...("arrivalWay" in payload && typeof payload.arrivalWay === "string" && { arrivalWay: payload.arrivalWay }),
+      ...("arrivalWay" in payload &&
+        typeof payload.arrivalWay === "string" && { arrivalWay: payload.arrivalWay }),
       ...(tracks && { tracks: tracks.data }),
       fromSpaceId,
       ...("laden" in payload && payload.laden === true && { laden: true as const }),

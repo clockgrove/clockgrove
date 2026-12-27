@@ -9,14 +9,14 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  perceiveVisitorSpeech,
-  visitorsOf,
   crossingHelpDenial,
   decideVisitorAction,
   meetsExitRequirement,
+  perceiveVisitorSpeech,
   type VisitorSenses,
   type VisitorTransition,
   visitorInventory,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
 import { PlacesUnreadError } from "../../world-command/errors.js";
@@ -27,7 +27,12 @@ import { crossPlaces, outOfPlace } from "../crossing.js";
 import { actsOfMove, perceivingActs } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
-import type { InstalledVisitorPolicy, VisitorFamily, PerceiveRecorded, RecordedVisitorEvent } from "../family.js";
+import type {
+  InstalledVisitorPolicy,
+  PerceiveRecorded,
+  RecordedVisitorEvent,
+  VisitorFamily,
+} from "../family.js";
 import {
   movePossessions,
   putDownPossessions,
@@ -153,8 +158,12 @@ function perceivePassage(event: RecordedVisitorEvent): PerceiveRecorded {
   return (state, policy, options) => {
     const name = visitorsOf(state).body(visitor)?.playerName ?? guestLabel(visitor.personaId);
     const witnessed = new Set<string>();
-    const side = (direction: "arrival" | "departure", modality: "sight" | "sound", ids: readonly string[] = []) => {
-      const observers = ids.flatMap(observerId => {
+    const side = (
+      direction: "arrival" | "departure",
+      modality: "sight" | "sound",
+      ids: readonly string[] = [],
+    ) => {
+      const observers = ids.flatMap((observerId) => {
         if (witnessed.has(observerId)) return [];
         witnessed.add(observerId);
         return [{ observerId, modality, reasonCode: "space-contents" as const }];
@@ -162,11 +171,23 @@ function perceivePassage(event: RecordedVisitorEvent): PerceiveRecorded {
       if (!observers.length) return [];
       const away = direction === "departure" && visit.kind === "moved";
       const way = away ? visit.exit : visit.arrivalWay;
-      return perceiveVisitorSpeech(state, {
-        eventId: event.eventId, commandId: event.commandId, type: event.type, observers,
-        spaceId: away ? visit.fromSpaceId : visit.spaceId,
-        passage: { direction, ...(way && { way }), ...(modality === "sight" && name && { name }) },
-      }, policy, options);
+      return perceiveVisitorSpeech(
+        state,
+        {
+          eventId: event.eventId,
+          commandId: event.commandId,
+          type: event.type,
+          observers,
+          spaceId: away ? visit.fromSpaceId : visit.spaceId,
+          passage: {
+            direction,
+            ...(way && { way }),
+            ...(modality === "sight" && name && { name }),
+          },
+        },
+        policy,
+        options,
+      );
     };
     return [
       ...side("departure", "sight", visit.departures),
@@ -183,7 +204,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
   events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
   perceived: true,
   unlearned: [VISITOR_JOIN, VISITOR_MOVE],
-  recover: (event) => event.type === VISITOR_TRANSITION ? perceivePassage(event) : undefined,
+  recover: (event) => (event.type === VISITOR_TRANSITION ? perceivePassage(event) : undefined),
   recordedDenials: ["entry-denied", "too-dark"],
   decode({ type, payload, installed, personaId }) {
     if (type === VISITOR_JOIN) {

@@ -288,9 +288,13 @@ export function decodePerceptionRecorded(
     (input.modality !== "sound" || input.sourceEventType !== "visitor.hearing")
   )
     throw new ContractDecodeError(path, "expected a standing sound hearing");
-  if (perceived?.passage && (input.sourceEventType !== "VisitorTransition" ||
-    (input.modality !== "sight" && input.modality !== "sound") ||
-    (input.modality === "sound" && (perceived.passage.name !== undefined || perceived.actorId !== undefined))))
+  if (
+    perceived?.passage &&
+    (input.sourceEventType !== "VisitorTransition" ||
+      (input.modality !== "sight" && input.modality !== "sound") ||
+      (input.modality === "sound" &&
+        (perceived.passage.name !== undefined || perceived.actorId !== undefined)))
+  )
     throw new ContractDecodeError(path, "expected a witnessed visitor passage");
   if (
     perceived?.lightAction &&
