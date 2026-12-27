@@ -118,7 +118,6 @@ export function playResidents(acting:Acting, step:WorldCommandAppend, settle:(st
        if(!menu?.fallback)break;
        const picked=!used.size && choices.chooseCharacter(seat,now.gameId,phase.id,menu.context,menu.options);
        const label=picked && Object.hasOwn(menu.options,picked)?picked:menu.fallback;
-       if(label==="game-pass")break;
        const {done}=menu.legal.get(label)!;
        used.add(label);
        current=settle(withActs(acting,current,[done],{after:done.after!,state:done.state!,events:[...current.events,...done.events.map(event=>event.type.startsWith("pursuit.")?event:{...event,causationId:decodeOpaqueId(current.events.at(-1)!.eventId,"CausationId")})],privateResponses:[...current.privateResponses??[],...done.events.map(event=>event.eventId)]}));
