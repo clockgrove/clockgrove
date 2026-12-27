@@ -1011,6 +1011,8 @@ it("preserves perception citations across a pickup in cognition rebuild and gap 
       const citations = [
         { sourceEventId: "join:event:0", sourceRevision: 0 },
         { sourceEventId: live.events[0]!.eventId, sourceRevision: 2 },
+        { sourceEventId: live.events[1]!.eventId, sourceRevision: 3 },
+        { sourceEventId: live.events[2]!.eventId, sourceRevision: 4 },
       ];
       expect(rebuilt.drafts.filter((draft) => draft.type === "PerceptionRecorded")).toMatchObject(
         citations.map((payload) => ({ payload })),
