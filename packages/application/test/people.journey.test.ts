@@ -782,25 +782,35 @@ it("teaches practice by act only on first success and only to the actor", async 
 });
 
 it("awards practice by act only when a skill claim performs the move", async () => {
-  const world = await living(knowing({
-    games: [climbGame()],
-    knowHow: [{ ...GLASS, workedOutBy: { kind: "act", act: "move" } }],
-  }), CARRIED);
+  const world = await living(
+    knowing({
+      games: [climbGame()],
+      knowHow: [{ ...GLASS, workedOutBy: { kind: "act", act: "move" } }],
+    }),
+    CARRIED,
+  );
   await world.join("ada");
   await world.act("ada", "visitor.commons", { action: { kind: "game-start", game: "climb" } });
-  const step = (result: string) => world.act("ada", "visitor.try", {
-    gameId: "game-1", result, type: "visitor.move", action: { exit: "north" },
-  });
-  expect((await step("poor")).append.tried?.fact.happens).toBe(false);
+  const step = (result: string) =>
+    world.act("ada", "visitor.try", {
+      gameId: "game-1",
+      result,
+      type: "visitor.move",
+      action: { exit: "north" },
+    });
+  expect(await step("poor")).toMatchObject({ skill: { happens: false } });
   expect(world.body("ada")?.knowHow).toBeUndefined();
   expect(await step("good")).toMatchObject({ learned: [GLASS.id] });
 });
 
 it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (release) => {
-  const world = await living((policy) => ({
-    ...knowing({ tiredness: { limit: 3, restMs: 600000, warm: ["beacon.gallery"] } })(policy),
-    ...mortal(policy),
-  }), CARRIED);
+  const world = await living(
+    (policy) => ({
+      ...knowing({ tiredness: { limit: 3, restMs: 600000, warm: ["beacon.gallery"] } })(policy),
+      ...mortal(policy),
+    }),
+    CARRIED,
+  );
   await world.join("ada");
   await world.join("bo");
   for (const kind of ["pickup", "drop"])
@@ -809,12 +819,18 @@ it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (rel
   const pending = await world.act("ada", "visitor.wait", { minutes: 1 }, playClock(world.now()));
   expect(world.body("ada")?.tiredUntil).toBe(world.now() + 600000n);
   const releaseWait = async () => {
-    if (release === "join") return world.act("bo", "visitor.join", { allowSkip: true }, pending.clock);
+    if (release === "join")
+      return world.act("bo", "visitor.join", { allowSkip: true }, pending.clock);
     if (release === "leave") return world.act("bo", "visitor.leave", {}, pending.clock);
     world.critical("bo");
     const action = { kind: "fatal", agree: ["harm", "fatal"] };
     const warning = await world.act("bo", "visitor.care", { action }, pending.clock);
-    return world.act("bo", "visitor.care", { action, confirmCommandId: warning.commandId }, pending.clock);
+    return world.act(
+      "bo",
+      "visitor.care",
+      { action, confirmCommandId: warning.commandId },
+      pending.clock,
+    );
   };
   const released = await releaseWait();
   expect(released.clock?.simulationAnchor).toBe(world.now() + 60000n);

@@ -1,19 +1,12 @@
-import { personaHolder } from "@clockgrove/domain";
-import {
-  decideVisitorWait,
-  MAXIMUM_WAIT_MS,
-  rested,
-  type VisitorWait,
-  visitorsOf,
-} from "@clockgrove/kernel";
+import { decideVisitorWait, MAXIMUM_WAIT_MS, type VisitorWait } from "@clockgrove/kernel";
 import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
 import { refused } from "../act.js";
-import { causedEvents, followed } from "../causing.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { joined } from "../reading.js";
+import { afterRest } from "../working.js";
 
 export const VISITOR_WAIT = "visitor.wait";
 
@@ -108,7 +101,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       if (!decided.ok) return denied(decided);
       choice = decided.until;
     }
-    const { pending, ready, end, waitingFor } = proposeSkip(
+    const { pending, ready, end, waitingFor, resting } = proposeSkip(
       clockPolicy,
       locked.players ?? visitorListeners,
       act,
@@ -121,22 +114,14 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       act,
       "wait",
     );
-    // A later vote can release several requests. Only the people actually waiting rest.
-    const warm = policy.tiredness?.warm;
-    const resting = new Set(
-      (ready && warm ? (pending.skip ?? []) : []).flatMap((choice) => {
-        if (choice.until === undefined) return [];
-        const room = visitorsOf(state).body(choice)?.spaceId;
-        return room && warm?.includes(room) ? [choice.personaId] : [];
+    return act.append(
+      CLOCK_POLICY_CHANGED,
+      clockChange(VISITOR_WAIT, clockPolicy, next),
+      afterRest(act, resting, {
+        clockPolicy: next,
+        visitorSpaceId: spaceId,
+        receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},
       }),
     );
-    const relief = [...resting].flatMap((id) => rested(policy, state, personaHolder(id), "warm"));
-    const lifecycle = causedEvents(act, state, relief);
-    return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
-      ...(lifecycle.length && { lifecycle, changed: followed(state, lifecycle) }),
-      clockPolicy: next,
-      visitorSpaceId: spaceId,
-      receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},
-    });
   },
 };

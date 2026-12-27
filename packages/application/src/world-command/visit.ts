@@ -42,7 +42,7 @@ import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentHearing, settleVisitorSenses } from "../visitor/senses.js";
-import { afterPractice } from "../visitor/working.js";
+import { afterPractice, afterRest } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
@@ -50,7 +50,7 @@ import { WorldContinuationPendingError } from "./errors.js";
 import { withActEvidence } from "./game-evidence.js";
 import { playingGame, type SettlingRound } from "./game-turns.js";
 import { commandPerceptions } from "./perceive.js";
-import { takingTime, visitorActKind } from "./play-time.js";
+import { rosterChoice, rosterSkip, takingTime, visitorActKind } from "./play-time.js";
 import { policies } from "./policies.list.js";
 import { reads as visitReads } from "./reads.list.js";
 import { appendControl, controlEventId } from "./record.js";
@@ -126,7 +126,10 @@ export function visitorPlace(
     receivers: new Set(named),
   };
   // A vote can start someone else’s requested rest in another room.
-  if (type === "visitor.wait" && policy.tiredness?.warm)
+  if (
+    policy.tiredness?.warm &&
+    (type === "visitor.wait" || rosterChoice(policy, { type, payload }) !== undefined)
+  )
     for (const choice of locked.clockPolicy?.skip ?? [])
       if (choice.until !== undefined) place.personas.push(choice.personaId);
   for (const read of visitReads) read(context, place);
@@ -246,7 +249,7 @@ export function runVisit(
             commandId,
           ),
         };
-  const actAt = (spaceId: SpaceId): VisitorAct => {
+  const actAt = (spaceId: SpaceId, performed = true): VisitorAct => {
     const { principalId, personaId, worldMembershipId } = standing?.visitor ?? player;
     const actor = { principalId, personaId, worldMembershipId };
     const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
@@ -306,10 +309,15 @@ export function runVisit(
               perception,
             }),
             simulationTime: state.simulationTime,
-            ...(policy.knowHow?.some((skill) => skill.workedOutBy && "act" in skill.workedOutBy) ||
-            policy.tiredness?.easeOnEat
-              ? afterPractice(act, timed, visitorActKind(timed.type, timed.payload), record)
-              : record),
+            ...afterRest(
+              act,
+              skip?.resting,
+              performed &&
+                (policy.knowHow?.some((skill) => skill.workedOutBy && "act" in skill.workedOutBy) ||
+                  policy.tiredness?.easeOnEat)
+                ? afterPractice(act, timed, visitorActKind(timed.type, timed.payload), record)
+                : record,
+            ),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
               ended ||= lapses.length > 0;
@@ -323,7 +331,9 @@ export function runVisit(
     };
     return act;
   };
-  const act = actAt(decided.spaceId);
+  // A carrier may record a claim alone. Only its inner act performs the command.
+  const act = actAt(decided.spaceId, !carried);
+  const skip = standing ? undefined : rosterSkip(act, timed);
   standing?.inspect?.(act);
   const sent = carried
     ? {
@@ -354,6 +364,7 @@ export function runVisit(
     // An act that carries another takes as long as that one.
     timed,
     run(),
+    skip,
     workTurn,
     behind,
   );

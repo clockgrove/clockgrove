@@ -1,5 +1,12 @@
-import { type Holder, personaHolder, personIn } from "@clockgrove/domain";
-import { practised, rested, tiredDenial, workDone, workedOut } from "@clockgrove/kernel";
+import { type Holder, personaHolder, personIn, type VisitorIdentity } from "@clockgrove/domain";
+import {
+  practised,
+  rested,
+  tiredDenial,
+  visitorsOf,
+  workDone,
+  workedOut,
+} from "@clockgrove/kernel";
 import type { ControlRecord } from "../world-command/record.js";
 import { refused, type VisitorAct } from "./act.js";
 import { causedEvents, followed } from "./causing.js";
@@ -91,5 +98,31 @@ export function afterPractice(
         ],
       },
     }),
+  };
+}
+
+/** Only the requests spent by a released skip can give warm rest. */
+export function afterRest(
+  act: VisitorAct,
+  resting: readonly VisitorIdentity[] | undefined,
+  record: ControlRecord = {},
+): ControlRecord {
+  const warm = act.policy.tiredness?.warm;
+  if (!warm || !resting) return record;
+  const state = record.changed ?? record.movement?.next ?? act.state;
+  const visitors = visitorsOf(state);
+  const people = new Set(
+    resting.flatMap((choice) => {
+      const room = visitors.body(choice)?.spaceId;
+      return room && warm.includes(room) ? [choice.personaId] : [];
+    }),
+  );
+  const relief = [...people].flatMap((id) => rested(act.policy, state, personaHolder(id), "warm"));
+  if (!relief.length) return record;
+  const events = causedEvents(act, state, relief);
+  return {
+    ...record,
+    lifecycle: [...(record.lifecycle ?? []), ...events],
+    changed: followed(state, events),
   };
 }
