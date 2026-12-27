@@ -10,9 +10,7 @@
 // When the runtime answers a Queue check's request with a server failure, the check's error also
 // carries that command's Workers Logs records, fixed-vocabulary fields only
 // (scripts/ci/workers-logs.mjs; the token needs Workers Observability Read).
-// A world whose pack declares a visitor policy and whose Worker binds `PRIVATE_GAME_DO` starts a
-// guest private game with no credential and plays one action; any other answers
-// `private-games-not-served`.
+// Play a guest's private living world, return and give it up, or verify the refusal.
 // With a world (CLOCKGROVE_CLOUD_WORLD), its cloud check (scripts/world/cloud-check.mjs) confirms
 // queues, recovery, the database and limits, the Worker's rate-limiting binding included: for each
 // of its environments on `local` and `ci`, for the deployed one otherwise.
@@ -33,7 +31,7 @@ import {
   privateGameDefinition,
   worldScope,
 } from "../../apps/runtime/local/world-pack.ts";
-import { guestGameProbe, privateGamesNotServed } from "../../apps/runtime/test/guest-game-probe.ts";
+import { guestWorldProbe } from "../../apps/runtime/test/guest-world-probe.ts";
 import { ownerJourney } from "../../apps/runtime/test/owner-journey.ts";
 import { queueDeliveries, reconcilePublication } from "../../apps/runtime/test/queue-delivery.ts";
 import { advanceCommand } from "../../apps/runtime/test/world-fixture.ts";
@@ -120,15 +118,13 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     expect(await response.json()).toEqual({ error: "authentication_refused" });
   });
 
-  // Hosted private games are served where the pack defines one and the Worker binds its store.
-  const servesPrivateGames = async () => {
+  // Guest credentials need both the visitor policy and the issuer binding.
+  const guestDefinition = async () => {
     const { wrangler } = await readWorldEnvironment(world, target);
     const bound = (wrangler.durable_objects?.bindings ?? []).some(
       ({ name }) => name === "PRIVATE_GAME_DO",
     );
-    return (
-      bound && (await privateGameDefinition(await localWorldSource(world.directory))) !== undefined
-    );
+    return bound ? privateGameDefinition(await localWorldSource(world.directory)) : undefined;
   };
 
   // Before any token: a credential that is no token. A runtime that trusts an issuer reads it and
@@ -137,7 +133,8 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   // its `identity_configuration_unavailable` record in Workers Logs names the cause.
   it("has the identity configuration its world declares: a credential that is no token is refused", async () => {
     const trustsNobody =
-      config?.authentication.trustedIssuers?.length === 0 && !(await servesPrivateGames());
+      config?.authentication.trustedIssuers?.length === 0 &&
+      (await guestDefinition()) === undefined;
     const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
       method: "POST",
       headers: { authorization: "Bearer not-a-token", "content-type": "application/json" },
@@ -156,17 +153,11 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
     ]);
   });
 
-  it("starts a guest private game and plays one action, or serves none", async () => {
-    if (!(await servesPrivateGames())) {
-      await privateGamesNotServed(origin);
-      return;
-    }
-    const { token, identity } = await guestGameProbe(origin);
-    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString());
-    expect({ aud: claims.aud, iss: claims.iss, issuer: identity.issuer }).toEqual({
+  it("plays, resumes and gives up a guest private world or verifies its refusal", async () => {
+    const guests = await guestDefinition();
+    await guestWorldProbe(origin, guests?.definition.policy.sharedGuests === true, {
       aud: origin,
       iss: `${origin}/private-games`,
-      issuer: `${origin}/private-games`,
     });
   }, 60_000);
 
