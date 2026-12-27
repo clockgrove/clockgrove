@@ -8,7 +8,6 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  canOfferMove,
   commonsVisitorMap,
   decideVisitorAction,
   moveDenial,
@@ -162,35 +161,24 @@ export const movingFamily: VisitorFamily<"moving"> = {
         context && { ...context, personaId },
       );
   },
-  offers: ({ exits, act, policy, spaceId }) => {
-    const walker = {
-      state: act.state,
-      senses: act.senses,
-      personaId: act.personaId,
-      possessions: act.current.possessions,
-    };
-    const inventory = visitorInventory(walker.possessions, walker.personaId);
-    return [
-      ...exits
-        .filter(({ name }) => canOfferMove(policy, spaceId, name, walker, inventory))
-        .map(({ name, description }) =>
-          offer(
-            { kind: "move", exit: name },
-            `take the way called ${name}, ${description}`,
-            VISITOR_MOVE,
-            {
-              exit: name,
-            },
-          ),
-        ),
+  offers: ({ exits }) => [
+    ...exits.map(({ name, description }) =>
       offer(
-        { kind: "leave" },
-        "leave this whole world and stop playing in it, which is never just going out of this room",
-        VISITOR_LEAVE,
-        {},
+        { kind: "move", exit: name },
+        `take the way called ${name}, ${description}`,
+        VISITOR_MOVE,
+        {
+          exit: name,
+        },
       ),
-    ];
-  },
+    ),
+    offer(
+      { kind: "leave" },
+      "leave this whole world and stop playing in it, which is never just going out of this room",
+      VISITOR_LEAVE,
+      {},
+    ),
+  ],
   reads({ type, payload }, { policy, anchor, personaId, world, behavior }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
     // The rooms visitors build have exits too.

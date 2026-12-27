@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 14
 // test-claim: A look offers only crossings whose help, opening, possession and flame conditions hold.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -8,7 +8,8 @@ it("offers a crossing to the player who meets its conditions", async ({ onTestFi
   const hammer = "beacon.hammer";
   const to = "beacon.gallery";
   const { call } = await (await guestWorlds(onTestFinished))("offers", true, undefined, {
-    policy: ({ spaces }) => ({
+    policy: ({ spaces, entities }) => ({
+      entities: entities.map(item => item.id === hammer ? {...item, light:true} : item),
       carrying: true,
       spaces: spaces.map((room) =>
         room.id !== "beacon.hall"

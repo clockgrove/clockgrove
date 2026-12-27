@@ -158,19 +158,3 @@ export function moveDenial(
     return { code: "state-condition", reason: exit.requires.reason };
   return undefined;
 }
-
-/** A perceived passage may still require help, an opened barrier or a particular load. */
-export function canOfferMove(
-  policy: CarryingMap,
-  from: SpaceId,
-  exit: string,
-  walker: Walker,
-  inventory: readonly string[],
-) {
-  const move = decideVisitorAction(policy, from, { kind: "move", exit }, walker);
-  return (
-    move.ok &&
-    move.transition?.kind === "moved" &&
-    !moveDenial({ ...walker, policy }, move.transition, inventory)
-  );
-}
