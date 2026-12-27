@@ -247,7 +247,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     };
     expect(await game(cy, { item: mine })).toEqual([200, "private, no-store", "a photo"]);
     expect((await game(di, { item: mine }))[0]).toBe(404);
-    expect((await game(cy, { thing: print }))[0]).toBe(404);
+    expect((await game(cy, { event: seen.outcome.eventId }))[0]).toBe(404);
     expect((await game(undefined, { item: mine }))[0]).toBe(401);
     expect((await view(di)).media).toMatchObject({
       words: WORDS,

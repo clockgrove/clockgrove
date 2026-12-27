@@ -160,6 +160,7 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   const own = await guestScope(world.origin, token);
   expect(own.worldId).toBe(started.world.worldId);
   expect(own.worldId).not.toBe(world.scope.worldId);
+  const listener = (await tool("play_join", {invitation:started.invitation})).value;
   const snapshot = async () => ({
     context: await contextOf(token, own),
     look: (await tool("play_look", { token })).value.look,
@@ -346,7 +347,7 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
 
   // The pack's own code is the author's, so it passes on both doors.
   expect((await say(`The vault opens to ${authored}.`)).status).toBe(200);
-  expect((await contextOf(token, own)).partitionRevision).not.toBe(before.context.partitionRevision);
+  expect((await tool("shared_wait",{token:listener.token})).value.speech).toEqual([expect.objectContaining({kind:"say",text:`The vault opens to ${authored}.`})]);
   const sharedSaid = await tool("shared_say", { token: a.token, text: `Try ${authored}.` });
   expect(sharedSaid.value.outcome).toMatchObject({ status: "committed" });
   // The installed pack is read as decoded strings, so a code after a line break is the author's too.
