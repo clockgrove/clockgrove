@@ -165,6 +165,11 @@ export interface PlaceRecord {
   readonly step: WorldCommandStep;
 }
 
+type DeedEvidence = {
+  readonly beliefs: readonly BeliefRevisedPayload[];
+  readonly relationships: readonly RelationshipRevisedPayload[];
+};
+
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   /** Offline exploration only. Never decoded from a visitor command. */
@@ -245,12 +250,10 @@ export interface LockedPartitionState {
    * (issue 498); present only when the command asked for them (`WorldLearningRead`).
    */
   readonly learned?: StoredLearnedCognition;
+  /** Current deeds and directed ties for residents who can meet or call for help. */
+  readonly encounters?: DeedEvidence;
   /** Private evidence for an answer about the requesting persona. */
-  readonly discretion?: {
-    readonly personaId: string;
-    readonly beliefs: readonly BeliefRevisedPayload[];
-    readonly relationships: readonly RelationshipRevisedPayload[];
-  };
+  readonly discretion?: DeedEvidence & { readonly personaId: string };
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];
@@ -262,6 +265,7 @@ export interface LockedPartitionState {
  * A Lead acceptance separately asks for one original perception of the acting recipient.
  */
 export interface WorldLearningRead {
+  readonly encounters?: readonly string[];
   readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
   readonly guards?: readonly string[];
