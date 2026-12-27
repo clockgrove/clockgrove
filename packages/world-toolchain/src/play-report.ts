@@ -13,6 +13,7 @@ interface Edge {
 }
 
 interface Visit {
+  awarded: string[];
   elapsedMs: string;
   ending?: string;
   won: boolean;
@@ -78,6 +79,8 @@ export function playReport(points: string[], goals: string[], initialAwards: str
         backwards(possible);
         for (const [index, edge] of edges.entries()) {
           if (!possible.has(edge.from) || possible.has(edge.to)) continue;
+          // Awards are per player, but the first award satisfies the shared point goal.
+          if (kind === "point" && visits[edge.from]!.awarded.includes(goal)) continue;
           if (achieves(edge)) continue;
           closed.push({ edge: index, kind, goal });
         }

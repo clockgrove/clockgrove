@@ -181,7 +181,9 @@ async function check(
     if (known !== undefined) return known;
     if (index >= limit) return;
     const end = ending(position);
+    const open = position.document.state.games?.open.find((g) => g.game === game?.id);
     visits.push({
+      awarded: open?.players.flatMap((player) => player.awarded) ?? [],
       elapsedMs: elapsed(position),
       won: won(position),
       ...(end && { ending: end.ending }),

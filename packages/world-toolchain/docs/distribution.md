@@ -71,6 +71,7 @@ holds at seating. Each edge gives the player's step, starting space, elapsed `du
 point awards, including those on the final act. `routes.blocked` records refused exits and why.
 
 On completion, `routes.closed` names goals that an edge puts out of reach without earning them.
+Once any player earns a point, later acts cannot close that point goal.
 `result.traps` identifies every edge from which all wins are lost for the rest of the game,
 with the ending or the reason play is stranded. Both lists use zero-based edge indices.
 A partial search omits both lists because unexplored paths could still recover.
