@@ -4,6 +4,7 @@ import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
+import { walkthrough as playSteps } from "./golden.mjs";
 import { playClocks } from "./play-clocks.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
@@ -94,7 +95,8 @@ function cutoffDetail(queue: Branch[], overflow: Position) {
 // A full command and world snapshot per branch make the old compact solver's bound impractical.
 const DEFAULT_POSITIONS = 1000;
 
-function steps(text: string): Step[] | undefined {
+type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
+function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -103,15 +105,30 @@ function steps(text: string): Step[] | undefined {
   }
   if (!Array.isArray(value)) return;
   const result: Step[] = [];
+  const acts: ToolStep[] = [];
   for (const step of value) {
     if (
       !step ||
       typeof step !== "object" ||
-      Object.keys(step).length !== 3 ||
+      Array.isArray(step) ||
       !Number.isSafeInteger(step.player) ||
       step.player < 1
     )
       return;
+    const { player, ...action } = step;
+    if (step.action) {
+      if (
+        typeof step.action.kind !== "string" ||
+        (step.seated !== undefined && (!Number.isSafeInteger(step.seated) || step.seated < player))
+      )
+        return;
+      acts.push(step);
+      continue;
+    }
+    if (typeof step.kind !== "string" || !step.kind) return;
+    acts.push({ player, action });
+    if (!["move", "pickup", "drop"].includes(step.kind)) continue;
+    if (Object.keys(step).length !== 3) return;
     if (step.kind === "move" && typeof step.exit === "string" && step.exit) result.push(step);
     else if (
       (step.kind === "pickup" || step.kind === "drop") &&
@@ -121,7 +138,7 @@ function steps(text: string): Step[] | undefined {
       result.push(step);
     else return;
   }
-  return result;
+  return result.length === acts.length ? result : { acts };
 }
 
 function failure(code: string, message: string, result: unknown = null) {
@@ -164,6 +181,26 @@ async function check(
     .filter((e) => e.result === "win" || e.others === "win")
     .map((e) => e.id);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
+  if (replay && !Array.isArray(replay)) {
+    const { acts } = replay;
+    const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
+    if (index >= 0) return failure("INVALID_STEP", "Player absent.", { index });
+    const { failure: problem, ending } = await playSteps(optionValue(options, "--pack"), acts, {
+      game: game.id,
+      players: acts.at(-1)?.seated ?? players,
+      start: game.start.on === "players",
+    });
+    if (problem)
+      return failure(
+        "STEP_FAILED",
+        `Step ${problem.index} (${problem.kind}): ${problem.difference}`,
+        { index: problem.index - 1 },
+      );
+    const result = { ending: ending?.ending ?? null, steps: acts.length };
+    return ending?.players.some((p: { result: string }) => p.result === "win")
+      ? succeed(result)
+      : failure("NOT_WON", "The walkthrough did not win.", result);
+  }
   let initial = world.initial;
   const ending = (p: Position) => p.document.state.games?.ended.find((e) => e.game === game.id);
   let seated = 0;
@@ -354,8 +391,9 @@ export function livingCommands(commands: Map<string, CommandSpec>) {
   const run = (options: Options) => readingOption("--pack", () => check(options));
   commands.set("pack winnability", {
     ...legacy,
-    optional: [...(legacy.optional ?? []), "--game"],
-    run: (options) => (options["--game"] ? run(options) : legacy.run(options)),
+    optional: [...(legacy.optional ?? []), "--game", "--steps"],
+    run: (options) =>
+      options["--game"] || options["--steps"] !== undefined ? run(options) : legacy.run(options),
   });
   commands.set("pack walkthrough", { options: ["--pack", "--game", "--steps"], run });
   return commands;

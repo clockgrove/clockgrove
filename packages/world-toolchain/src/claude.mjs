@@ -16,7 +16,7 @@ const defaultPrompt = livingPrompt + " Solve the game and maximize your score. S
 
 /**
  * @param {{url:string, signal:AbortSignal, secrets:string[], tools?:string[], prompt?:string,
- *   maxTurns?:number, stopHook?:string}} options tools are MCP tool names without the server
+ *   maxTurns?:number, stopHook?:string, nextCall?:()=>number}} options tools are MCP tool names without the server
  *   prefix; stopHook is the source of a Node script Claude Code runs after each world call, whose
  *   `{"continue": false}` ends the session (its result event still carries tokens and cost)
  */
@@ -28,6 +28,7 @@ export async function playClaude({
   prompt = defaultPrompt,
   maxTurns,
   stopHook,
+  nextCall,
 }) {
   const tools = names.map((name) => `${prefix}${name}`);
   const home = await mkdtemp(join(tmpdir(), "clockgrove-claude-"));
@@ -149,6 +150,7 @@ export async function playClaude({
         if (event.type === "user" && block?.type === "tool_result") {
           const call = calls.get(block.tool_use_id);
           if (call) {
+            if (nextCall) call.order = nextCall();
             call.answer = readAnswer(block.content);
             call.error = block.is_error === true || call.answer?.ok === false;
           }

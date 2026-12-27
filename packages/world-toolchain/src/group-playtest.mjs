@@ -367,6 +367,7 @@ export async function groupPlaytest(args) {
     const directory = join("playtests", setId);
     const mode = config.shared ? "shared" : "private";
     let sessions;
+    let order = 0;
     /** @type {{capMicrousd:number, spentMicrousd:number|null, pricedCalls:number|null, unpricedCalls:number|null, refusedCalls:number|null, worldSpentMicrousd:number|null, code:string|null}|null} */
     let referee = null;
     try {
@@ -394,6 +395,7 @@ export async function groupPlaytest(args) {
               tools: config.shared ? townTools : livingTools,
               prompt: promptFor(goal, parts, config.shared, odd),
               maxTurns: config.steps,
+              ...(config.shared && { nextCall: () => ++order }),
               // The session ends at the call that meets the goal, so the player changes
               // nothing in the world after it.
               stopHook: stopHookSource(parts),
@@ -478,6 +480,21 @@ export async function groupPlaytest(args) {
         calls,
       };
     });
+    // Keep the private record in the same directory as its per-player transcripts.
+    // A goal being met is independent of a game ending in a win.
+    if (config.shared && sessions.some(({ session }) => session?.won)) {
+      const calls = sessions
+        .flatMap(({ session, player }) =>
+          (session?.calls ?? [])
+            .filter((/** @type {any} */ call) => call.order !== undefined)
+            .map((/** @type {any} */ call) => ({ ...call, player })),
+        )
+        .sort((a, b) => a.order - b.order);
+      await writeFile(join(directory, "win.json"), JSON.stringify({ pack, won: true, calls }), {
+        flag: "wx",
+        mode: 0o600,
+      });
+    }
     const report = {
       setId,
       app: config.app,

@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { bind, livingSteps, remember, visitorOf } from "./living-record.mjs";
 import { openWorld, WorldStartError } from "./playtest.mjs";
 
 /**
@@ -19,10 +20,25 @@ const REPLAY_USAGE =
 const OPERANDS = ["objectId", "containerId", "toolId", "targetId", "characterId", "target"];
 // The agent's own words in an action, which a golden never keeps; the author may give wording.
 /** @type {Record<string, string>} */
-const WORDS = { attempt: "text", say: "text", talk: "topic" };
+const WORDS = {
+  attempt: "text",
+  say: "text",
+  talk: "topic",
+  emote: "text",
+  whisper: "text",
+  write: "text",
+  order: "words",
+};
 // Wording sent on replay for a step the author gave none; `talk` needs no topic.
 /** @type {Record<string, string>} */
-const PLACEHOLDER = { attempt: "Try it.", say: "Hello." };
+const PLACEHOLDER = {
+  attempt: "Try it.",
+  say: "Hello.",
+  talk: "Hello.",
+  emote: "Waves.",
+  whisper: "Hello.",
+  write: "Hello.",
+};
 
 /** @param {string} pack */
 const goldens = (pack) => join(pack, "playtest-goldens");
@@ -100,92 +116,6 @@ function self(answer) {
 /** @param {any} call @returns {string|undefined} */
 const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
 
-/** Pair each living act with the player's next score read, stopping at the first win.
- * @param {any[]} calls @returns {Step[]|null}
- */
-function livingSteps(calls) {
-  const win = calls.find(
-    (call) =>
-      call?.name === "play_games" &&
-      !call.error &&
-      Array.isArray(call.answer?.ended) &&
-      call.answer.ended.some(
-        (/** @type {any} */ game) =>
-          Array.isArray(game?.players) &&
-          game.players.some((/** @type {any} */ player) => player.you && player.result === "win"),
-      ),
-  );
-  if (!win?.worldId) return null;
-  /** @type {Map<string, Reference>} */
-  const known = new Map();
-  /** @type {Step[]} */
-  const steps = [];
-  let pending;
-  for (const call of calls) {
-    if (!call || (call.answer?.world?.worldId ?? call.worldId) !== win.worldId || call.error)
-      continue;
-    const { look, outcome } = call.answer ?? {};
-    if (call.name === "play_act") {
-      if (pending || !look || !outcome) return null;
-      const input = call.input?.action ?? { kind: "attempt" };
-      // Save only replayable fields. Never copy free-form words or credentials.
-      /** @type {Record<string,any>} */
-      let action;
-      switch (input.kind) {
-        case "go":
-          action = { kind: "move", exit: input.exit };
-          break;
-        case "carry":
-          if (!["pickup", "drop"].includes(input.act)) return null;
-          action = { kind: input.act, objectId: input.thingId };
-          break;
-        case "attempt":
-        case "touch":
-        case "listen":
-        case "wait":
-          action = { kind: input.kind };
-          break;
-        case "light":
-        case "extinguish":
-          action = { kind: input.kind, target: input.target };
-          break;
-        case "put":
-          action = { kind: "put", objectId: input.objectId, containerId: input.containerId };
-          break;
-        default:
-          return null;
-      }
-      for (const key of OPERANDS) {
-        const id = action[key];
-        if (typeof id !== "string") continue;
-        if (!known.has(id)) return null;
-        action[key] = { ...known.get(id) };
-      }
-      pending = { action, look, outcome };
-    }
-    if (look) learn(livingLook(look, known), known);
-    if (call.name !== "play_games" || !pending) continue;
-    if (!Array.isArray(call.answer?.playing) || !Array.isArray(call.answer?.ended)) return null;
-    const games = [...call.answer.playing, ...call.answer.ended];
-    if (games.length !== 1 || games[0]?.players?.length !== 1) return null;
-    const [player] = games[0].players;
-    const { action, look: after, outcome: receipt } = pending;
-    steps.push({
-      action,
-      ...(receipt.ruling && { ruled: true }),
-      ...observe({
-        outcome: receipt.code ?? (player.result === "win" ? "won" : "playing"),
-        look: after.place,
-        inventory: livingLook(after, known).answer.inventory,
-        score: player.score,
-      }),
-    });
-    if (call === win) return steps;
-    pending = undefined;
-  }
-  return null;
-}
-
 /**
  * The steps of the game that set the record's result: each `act` with its operands as references
  * and the agent's own words left out. Like the recorder, the result is the last call whose answer
@@ -194,8 +124,12 @@ function livingSteps(calls) {
  */
 export function goldenSteps(record) {
   const calls = Array.isArray(record.calls) ? record.calls : [];
-  if (calls.some((/** @type {any} */ call) => call?.name === "play_start"))
-    return livingSteps(calls);
+  if (
+    calls.some(
+      (/** @type {any} */ call) => call?.name === "play_start" || call?.name === "play_join",
+    )
+  )
+    return livingSteps(calls, livingLook, observe);
   const last = calls.findLast((/** @type {any} */ call) =>
     ["playing", "won"].includes(played(call?.answer)?.outcome),
   );
@@ -241,7 +175,8 @@ function word(steps, wordings) {
   for (const wording of wordings) {
     const match = /^([1-9]\d*)=([\s\S]+)$/u.exec(wording);
     const step = match && steps[Number(match[1]) - 1];
-    const field = step && WORDS[step.action.kind];
+    const field =
+      step && ("player" in step && step.action.kind === "talk" ? "text" : WORDS[step.action.kind]);
     if (!match || !field) return `--wording ${wording} names no attempt, say or talk step.`;
     step.action[field] = match[2];
   }
@@ -388,13 +323,6 @@ export function resolve(action, look, player) {
  */
 export function livingAction(action) {
   switch (action.kind) {
-    case "touch":
-    case "listen":
-    case "wait":
-    case "light":
-    case "extinguish":
-    case "put":
-      return action;
     case "attempt":
       return { kind: "attempt", text: action.text };
     case "move":
@@ -408,7 +336,7 @@ export function livingAction(action) {
         thingId: action.objectId,
       };
     default:
-      return undefined;
+      return action;
   }
 }
 
@@ -421,67 +349,136 @@ function livingLook(look, known) {
     id,
     ...known.get(id),
   }));
-  return { things: look.things, people: look.people, answer: { inventory } };
+  const here = {
+    things: look.things,
+    people: [...(look.people ?? []), ...(look.residents ?? [])],
+    answer: { inventory },
+  };
+  learn(here, known);
+  return here;
 }
 
-/**
- * Plays `steps` in a fresh game and stops at the first difference.
- * @param {Client} client @param {Step[]} steps
- * @returns {Promise<{failure?: Failure, matched: boolean[]}>}
+/** @typedef {{players:number,game:string,start:boolean}} Route */
+
+/** Play in a fresh world, joining visitors when they first entered the recording.
+ * @param {Client} client @param {any[]} steps @param {Route} [route]
  */
-async function play(client, steps) {
+async function play(client, steps, route) {
   /** @type {boolean[]} */
   const matched = [];
-  const fail = (/** @type {number} */ index, /** @type {string} */ text) => ({
+  const fail = (/** @type {number} */ index, /** @type {string} */ difference) => ({
     failure: {
       index: index + 1,
       kind: String(steps[index]?.action.kind ?? "play_start"),
-      difference: text,
+      difference,
     },
     matched,
   });
-  const start = await tool(client, "play_start", { entry: "one" });
-  const token = start.value?.token;
-  if (typeof token !== "string") return fail(0, start.error ?? "play_start gave no token");
-  const known = new Map();
+  const count = route?.players ?? Math.max(1, ...steps.map((step) => step.seated ?? 1));
+  const visitors = [];
+  let invitation;
+  let ending;
   for (const [index, step] of steps.entries()) {
+    while (visitors.length < (step.seated ?? count)) {
+      const joined = visitors.length
+        ? await tool(client, "play_join", { invitation })
+        : await tool(client, "play_start", {
+            entry: count === 1 ? "one" : "invited",
+            time: "play",
+          });
+      if (!joined.value?.token) return fail(index, joined.error ?? "could not join");
+      invitation ??= joined.value.invitation;
+      const visitor = visitorOf(joined.value);
+      visitors.push(visitor);
+      if (joined.value.look) livingLook(joined.value.look, visitor.known);
+    }
+    const visitor = visitors[(step.player ?? 1) - 1];
+    if (!visitor) return fail(index, "player absent");
+    const { token, known } = visitor;
     const look = await tool(client, "play_look", { token });
     if (look.error) return fail(index, look.error);
-    look.value = livingLook(look.value.look, known);
-    const { action, problem } = resolve(
-      step.action,
-      look.value,
-      self(look.value) ?? self(start.value),
-    );
-    if (!action) return fail(index, problem ?? "nothing to act on");
+    const here = livingLook(look.value.look, known);
+    remember(visitor, look.value, 0);
+    let action;
+    if (step.player) {
+      let games = [];
+      if (step.action.gameId) {
+        const read = await tool(client, "play_games", { token });
+        if (read.error) return fail(index, read.error);
+        games = [...read.value.playing, ...read.value.invitations];
+      }
+      try {
+        action = bind(step.action, visitor, visitors, games);
+      } catch (error) {
+        return fail(index, error.message);
+      }
+      if (PLACEHOLDER[action.kind]) action.text ??= PLACEHOLDER[action.kind];
+    } else {
+      const resolved = resolve(step.action, here, visitor.id);
+      if (!resolved.action) return fail(index, resolved.problem ?? "nothing to act on");
+      action = resolved.action;
+    }
     const act = livingAction(action);
-    if (!act) return fail(index, "unsupported living replay act");
-    const acted = await tool(client, "play_act", { token, action: act });
+    const acted = await tool(
+      client,
+      "play_act",
+      act.kind === "retry" ? { token, retry: act.retry } : { token, action: act },
+    );
     if (acted.error) return fail(index, acted.error);
     const { outcome, look: after } = acted.value;
-    if (!after || !outcome) return fail(index, "act gave no observation");
-    const games = await tool(client, "play_games", { token });
-    if (games.error) return fail(index, games.error);
-    const { playing, ended } = games.value;
-    if (playing.length + ended.length !== 1) return fail(index, "expected one game");
-    const { players } = playing[0] ?? ended[0];
-    if (players.length !== 1) return fail(index, "expected a solo game");
-    const [player] = players;
-    const found = difference(
-      step,
-      observe({
-        outcome: outcome.code ?? (player.result === "win" ? "won" : (player.result ?? "playing")),
-        look: after.place,
-        inventory: livingLook(after, known).answer.inventory,
-        score: player.score,
-      }),
-    );
-    if (found) return fail(index, found);
+    if (!outcome) return fail(index, "act gave no outcome");
+    remember(visitor, acted.value, index + 1);
+    const inventory = after && livingLook(after, known).answer.inventory;
+    if (step.status && step.status !== outcome.status)
+      return fail(index, `status expected ${step.status}, got ${outcome.status}`);
+    if (route && !step.state && outcome.code) return fail(index, outcome.code);
+    let player;
+    if (!step.player || step.observer || route) {
+      const observer = step.observer ? visitors[step.observer - 1] : visitor;
+      if (!observer) return fail(index, "observer absent");
+      const read = await tool(client, "play_games", { token: observer.token });
+      if (read.error) return fail(index, read.error);
+      const { playing, ended } = read.value;
+      const selected = route?.game ?? step.game;
+      const games = [...playing, ...ended].filter((g) => !selected || g.game?.id === selected);
+      if (!route && games.length !== 1) return fail(index, "expected one matching game");
+      player = games[0]?.players.find((/** @type {any} */ p) => p.you);
+      if (!player && !route) return fail(index, "missing player's score");
+      if (step.won && player?.result !== "win")
+        return fail(index, `outcome expected won, got ${player?.result ?? "playing"}`);
+      ending = ended.find((/** @type {any} */ game) => game.game?.id === selected);
+    }
+    if (step.state) {
+      const found = difference(
+        step,
+        observe({
+          outcome:
+            outcome.code ?? (player?.result === "win" ? "won" : (player?.result ?? "playing")),
+          look: after?.place,
+          inventory,
+          score: player?.score,
+        }),
+      );
+      if (found) return fail(index, found);
+    }
     matched[index] = true;
   }
-  return { matched };
+  return { matched, failure: undefined, ending };
 }
 
+/** @param {string} pack @param {any[]} steps @param {Route} route */
+export async function walkthrough(pack, steps, route) {
+  const world = await openWorld(pack, new AbortController().signal);
+  try {
+    const client = new Client({ name: "clockgrove-walkthrough", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
+    const result = await play(client, steps, route);
+    await client.close();
+    return result;
+  } finally {
+    await world.close();
+  }
+}
 /** @param {Failure} failure */
 const at = ({ index, kind, difference }) => `failed at step ${index} (${kind}): ${difference}`;
 
