@@ -216,6 +216,14 @@ function settle(input: Settlement | PhysicalSettlement) {
       }
     }
   }
+  // Match the living body's projection between acts, before the journal is folded.
+  if (senses.discoveries !== input.senses.discoveries)
+    senses = {
+      ...senses,
+      shown: senses.discoveries
+        .filter((d) => d.personaId === input.personaId)
+        .map((d) => d.objectId),
+    };
   if (input.perceivers?.actors.length && action.kind === "placeInContainer") {
     for (const id of input.senses.burning) {
       const now = typeof after === "function" ? after(id) : findEntity(after.entities, id);

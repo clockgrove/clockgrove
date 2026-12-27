@@ -23,9 +23,11 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
+  UNSEEN,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
+  visitorBodySenses,
   visitorDark,
   visitorInventory,
   visitorItem,
@@ -81,7 +83,9 @@ export interface VisitorRefereePair {
 
 function candidates({ policy, current, visitor }: Context) {
   const lit =
-    visitor.spaceId && !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
+    visitor.spaceId &&
+    visitorBodySenses(policy).includes("sight") &&
+    !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const held = new Set(visitorInventory(current.possessions, visitor.personaId));
   const look = lookAsVisitor(policy, visitor.spaceId, current.state, current.possessions, visitor);
   if (!look.ok) return [];
@@ -93,7 +97,14 @@ function candidates({ policy, current, visitor }: Context) {
     if (!item) return [];
     const view = visitorItem(policy, visitor, item, !!lit, entity);
     return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
-      ? [{ objectId, item, id: view.id, description: `${view.name}: ${view.description}` }]
+      ? [
+          {
+            objectId,
+            item,
+            id: view.id,
+            description: `${view.name}: ${lit ? view.description : UNSEEN}`,
+          },
+        ]
       : [];
   });
 }

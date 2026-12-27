@@ -190,7 +190,7 @@ it("remembers a member found by ear alongside the rest of its group", async () =
 
 it("counts by touch without revealing the colour of a pile", async () => {
   const policy: VisitorMap = {
-    ...map([{ ...thing("pile"), discoverBy: "touch" }]),
+    ...map([{ ...thing("pile"), discoverBy: "touch", group: "stacks" }]),
     bodySenses: ["touch"],
     amounts: {
       schemaVersion: 1,

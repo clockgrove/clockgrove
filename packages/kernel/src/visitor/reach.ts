@@ -560,7 +560,12 @@ export function visitorDiscoveryCandidates(
   const candidates: { item: Item; fact: Discovery; rule: Condition | undefined; thing: string }[] =
     [];
   for (const item of visitorItemsOf(policy, local.keys())) {
-    if (!item.discoverBy || (lit && item.group) || discovered(visitor, item.id)) continue;
+    if (
+      !item.discoverBy ||
+      (lit && item.group && visitorBodySenses(policy).includes("sight")) ||
+      discovered(visitor, item.id)
+    )
+      continue;
     const entity = local.get(item.id)!;
     const rule = foundCondition(policy, item.id);
     const fact: Discovery = {
