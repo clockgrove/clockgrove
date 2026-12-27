@@ -45,3 +45,27 @@ export async function storeLivingReport(client:PostgreSqlClient, context:Trusted
     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,[...key,words??null]);
   });
 }
+
+/** The left join runs under the inspector's transaction and conversation ceiling. */
+export async function reportedPage(client:PostgreSqlClient, input:import("./model-calls.js").ModelCallSearch) {
+ const {scope,limit,clientReports,fromMs,toMs}=input;
+ const result=await client.query(`
+ SELECT r.position::text AS position, r.report_id AS "reportId", r.persona_id AS "personaId",
+        r.operation,r.receipt, floor(extract(epoch FROM r.recorded_at)*1000)::bigint::text AS stamp,
+        CASE WHEN r.has_words THEN coalesce(w.words,'redacted') END AS words
+ FROM clockgrove.living_reports r LEFT JOIN clockgrove.living_report_words w
+ USING (tenant_id,world_id,timeline_id,space_id,principal_id,report_id)
+ WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4
+ AND ($5::bigint IS NULL OR r.position < $5)
+ AND ($6::double precision IS NULL OR r.recorded_at >= to_timestamp($6 / 1000))
+ AND ($7::double precision IS NULL OR r.recorded_at < to_timestamp($7 / 1000))
+ ORDER BY r.position DESC LIMIT $8`,
+ [scope.tenantId,scope.worldId,scope.timelineId,scope.spaceId,clientReports?.before??null,fromMs??null,toMs??null,limit+1]);
+ const rows=result.rows as {position:string;reportId:string;personaId:string;operation:string;stamp:string;receipt:unknown;words:string|null}[];
+ return {
+   reports:rows.slice(0,limit).map(({receipt:data,stamp,position,...entry})=>({
+     ...entry,...receipt.parse(data),reportedBy:"client",recordedAtMs:Number(stamp),
+   })),
+   nextBefore:rows.length>limit?rows[limit-1]!.position:null,
+ };
+}
