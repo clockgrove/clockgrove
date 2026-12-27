@@ -9,7 +9,7 @@ import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario
 
 async function walk(mass = 1) {
   const character = { conversationMode: "cognitive" } as const;
-  const object = { containment: { kind: "object", capacity: 0 } } as const;
+  const object = { containment: { kind: "object", capacity: 1 } } as const;
   const yard = { spaceId: "yard" as SpaceId };
   const base = await spatialFixture([
     mover("courier", [0n, 0n], character),
@@ -82,7 +82,7 @@ async function walk(mass = 1) {
   const answer = executeWorldKernel({ ...input, search: { map } } as WorldKernelInput, {
     mode: "test",
   });
-  if (!answer.ok) throw new Error(JSON.stringify(answer.refusal));
+  if (!answer.ok) throw new Error(JSON.stringify(answer.error));
   return { before: base.partition.state, ...answer.result };
 }
 

@@ -33,7 +33,7 @@ export function nextRound(state: WorldState, map: InstalledMap | undefined, thro
   if (!map?.residentRounds) return;
   const cursors = new Map(state.residentRounds?.map((row) => [row.actorId, row]));
   for (const round of map.residentRounds) {
-    const cursor = cursors.get(round.actorId);
+    const cursor = cursors.get(round.actorId as ObjectId);
     const interval = BigInt(round.intervalMs);
     const at = cursor ? cursor.nextAt : interval;
     if (at === null || at > through || !state.entities.some((e) => e.objectId === round.actorId))
@@ -115,7 +115,7 @@ function attempt(
   const objectId = step.objectId as ObjectId;
   const payload = { actorId, spaceId, objectId };
   if (step.kind === "drop" || step.kind === "swap") {
-    const leave = step.kind === "drop" ? objectId : (step.leaveId as ObjectId);
+    const leave = step.kind === "swap" ? (step.leaveId as ObjectId) : objectId;
     if (!tryAct({ kind: "drop", objectId: leave })) return;
     actions.push({ type: "resident.dropped", payload: { ...payload, objectId: leave } });
   }

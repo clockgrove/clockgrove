@@ -187,7 +187,7 @@ export function indexVisitorBindings({ mobility }: Pick<InstalledMap, "mobility"
 
 export function resolve(
   policy: InstalledMap,
-  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked">,
+  visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked" | "resident">,
   action:
     | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
     | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
