@@ -467,11 +467,23 @@ export function settleGames(
     named: (player: GamePlayer) => boolean,
     points = 0,
   ) => {
+    // Undo reads game-points facts. A final bonus is separate from a once-only point even if their ids coincide.
+    if (points)
+      for (const player of open.players)
+        if (named(player))
+          record({
+            action: "game-points",
+            ...personOf(player),
+            gameId: open.gameId,
+            points: ending,
+            ending: true,
+            worth: points,
+            credit: credit(player, says),
+          });
     const players = open.players.map((player) => ({
       ...personOf(player),
       ...(player.sideId && { sideId: player.sideId }),
       score: player.score + (named(player) ? points : 0),
-      ...(points && named(player) && { changes: [{ ...credit(player, says), worth: points }] }),
       result: player.status === "gave-up" ? game.givingUp.result : named(player) ? result : others,
     }));
     // An act can both finish a turn and win, or settle a round and win. Nobody is up in a game that ended.

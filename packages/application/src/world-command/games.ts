@@ -396,12 +396,6 @@ export function withGames(
     if (!actor) return [];
     if (fact.action === "game-points" && fact.credit && samePerson(fact, actor))
       return [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }];
-    if (fact.action === "game-ended")
-      return (
-        fact.players
-          .find((player) => samePerson(player, actor))
-          ?.changes?.map((change) => ({ gameId: fact.gameId, ...change })) ?? []
-      );
     return [];
   });
   // `eventCount` stays the act's own: its receipt never says that a game elsewhere went on or ended.

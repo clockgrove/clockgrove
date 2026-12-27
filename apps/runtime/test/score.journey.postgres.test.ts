@@ -130,6 +130,9 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   expect(undo.scoreChanges).toContainEqual(
     expect.objectContaining({ worth: -3, says: "You reached the lookout." }),
   );
+  expect(undo.scoreChanges).toContainEqual(
+    expect.objectContaining({ worth: -4, says: "First up!" }),
+  );
   expect(await why()).toEqual(zero);
   await move();
   expect(await why()).toEqual(score);

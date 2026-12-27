@@ -205,6 +205,7 @@ export type GameFact =
   | (GamePerson & { readonly gameId: string } & GameOptionFacts[keyof GameOptionFacts])
   | (GamePerson & {
       readonly action: "game-points";
+      readonly ending?: true;
       readonly gameId: string;
       readonly points: string;
       readonly credit?: z.infer<typeof credit> | undefined;
@@ -333,6 +334,7 @@ const factSchema = z.discriminatedUnion("action", [
   ...optionFacts.map((fact) => fact.schema),
   z.strictObject({
     action: z.literal("game-points"),
+    ending: z.literal(true).optional(),
     ...person,
     points: id,
     worth: points,
@@ -494,7 +496,7 @@ export function applyGameFact(
           at: time,
           players: ended.players.map((player) => {
             const prior = open.players.find((one) => samePerson(one, player))?.changes;
-            return prior ? { ...player, changes: [...prior, ...(player.changes ?? [])] } : player;
+            return prior ? { ...player, changes: prior } : player;
           }),
         },
       ].slice(-GAME_ENDINGS_KEPT),
@@ -533,7 +535,11 @@ export function applyGameFact(
   }
   const handler = factsByAction.get(fact.action);
   const playing =
-    open.players.find((one) => samePerson(one, fact) && one.status === "playing") ??
+    open.players.find(
+      (one) =>
+        samePerson(one, fact) &&
+        (one.status === "playing" || (fact.action === "game-points" && fact.ending)),
+    ) ??
     // No such fact changes a player's own seat (`became`, `leave`).
     (handler?.whoever ? player(fact, time) : refuse("personaId", "not playing the game"));
   const became = (next: Partial<GamePlayer>) =>
@@ -587,7 +593,7 @@ export function applyGameFact(
     case "game-points":
       return became({
         score: playing.score + fact.worth,
-        awarded: [...playing.awarded, fact.points],
+        ...(!fact.ending && { awarded: [...playing.awarded, fact.points] }),
         ...(fact.credit && {
           changes: [...(playing.changes ?? []), { ...fact.credit, worth: fact.worth }],
         }),
@@ -654,7 +660,7 @@ export function keptThroughUndo(
     const game = fact && games.get(fact.gameId);
     const found: readonly KeptPoints[] =
       fact?.action === "game-points"
-        ? game === undefined
+        ? fact.ending || game === undefined
           ? []
           : [
               {
