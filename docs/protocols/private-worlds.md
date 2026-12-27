@@ -60,7 +60,7 @@ A stale confirmation or an unauthorized request gets 409 `change-refused`.
 
 ## Leaving a writing
 
-After a [declared ending](../../packages/world-pack-sdk/docs/visitors.md#games), offer the
+After a [declared ending](../../packages/world-pack-sdk/docs/visitor-policy/games.md), offer the
 player a choice. To decline, send nothing. To share with strangers, post the finished game's
 instance id (such as `game-1`) and the player's words, even if the ending stopped the clock.
 Only the first consenting participant can leave a writing. The usual visitor writing screens,
@@ -103,7 +103,7 @@ others may skip ahead without them. Pass their boolean `allowSkip` with `visitor
 `play_join`). Omission leaves their choice alone, initially no permission. They can
 [change it](time-with-play.md#waiting) at any time.
 
-How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitors.md), the
+How many may play is the pack's [`maximumPlayers`](../../packages/world-pack-sdk/docs/visitor-policy/guests.md), the
 same in any of its worlds.
 
 Each member may ask for [news](world-news.md) of the world while they are away.

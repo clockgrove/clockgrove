@@ -175,7 +175,7 @@ stays in that mend. No game rule turns the record, the guard or restore off.
 ## Bodies
 
 Nobody's body is harmed unless the pack declares `"harm": true` in its game rules
-([visitors](../../world-pack-sdk/docs/visitors.md)). Then every player agrees when they come in:
+([visitors](../../world-pack-sdk/docs/visitor-policy/single-player-game.md)). Then every player agrees when they come in:
 - **Start:** `world.start(issuer, { agree: ["harm"] })`. `world.agreementRefusal(agree)` names a
   missing agreement, and `start` throws on one.
 - **Join:** `world.join(…, { agree: ["harm"] })` refuses one that does not agree with
