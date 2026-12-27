@@ -389,7 +389,7 @@ function describeSound(
     readonly dark: boolean;
   },
 ) {
-  const doing = sound.forcing ? "forcing something" : VISITOR_SOUNDS[sound.kind].doing;
+  const doing = VISITOR_SOUNDS[sound.kind].doing;
   const { spaceId } = anchor;
   if (sound.spaceId !== spaceId) {
     if (
@@ -398,12 +398,18 @@ function describeSound(
     )
       return undefined;
     const way = visitorSoundComesBy(visitors, state.commons, spaceId, sound.spaceId, state);
+    if(sound.forcing){
+      const distance=visitorSoundReach(visitors,state.commons,sound.spaceId,sound.carries,state).get(spaceId);
+      const what=distance && distance>1 ? "a distant crash":"a nearby crash";
+      return {far:true,text:`You hear ${what}${way?` from the way “${way}”`:""}.`} as const;
+    }
     return {
       far: true,
       text: `You hear someone ${doing}${way === undefined ? " somewhere near" : `, by the way “${way}”`}.`,
     } as const;
   }
   if (policy && !perceivesVisitor(state, policy, anchor, eventId, "sound")) return undefined;
+  if(sound.forcing) return {text:"You hear a crash here."} as const;
   if (dark || (policy && !perceivesVisitor(state, policy, anchor, eventId, "sight")))
     return { text: `You hear someone ${doing} here.` } as const;
   const { at } = sound;
@@ -1167,11 +1173,11 @@ export async function readScenePerceptions(
     if (known) return visitorItem(visitors!, visitor, known, true);
     // The thing is named only as this listener's own senses show it.
     let map: VisitorMap | undefined = visitors;
-    const thing = at.entities.find((entity) => entity.objectId === objectId);
+    const thing = findEntity(at.entities,objectId);
     // What an act divided off or made is named by the world's amounts, not by the pack.
     if (map && thing?.made)
       map = withAmounts(map, behaviorPolicyOf(resources.map(({ value }) => value))?.amounts, at);
-    if(map && thing?.damage?.piece) map=withDamage(map,at);
+    if(map && thing?.damage?.piece) map=withDamage(map,{entities:[thing]});
     // What a visitor brought is named by the bringing rules; the words on it are never read here.
     if (map && thing && isBroughtArchetype(thing.archetypeId)) {
       broughtHere ??= await unlessRefused(visitorBrought(client, caller, visitorScope, head));
@@ -1629,9 +1635,10 @@ export async function readScenePerceptions(
           },
           act ? { personId: act.resident ?? actor, placeId: spaceId } : undefined,
         );
+        return !!act;
       };
       // Thing history already recorded the break. Still project its physical notices below.
-      if (!change) await projectHandling();
+      if (!change && await projectHandling() && event.type===VISITOR_USE) continue;
       if (!element && event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
     if (event.type === "VisitorSpeech") {
@@ -1960,7 +1967,9 @@ export async function readScenePerceptions(
         event.attribution.worldMembershipId === worldMembershipId
       )
         continue;
-      const heard = describeSound(decodeVisitorSound(event), makerId, event.eventId, {
+      const sound=decodeVisitorSound(event);
+      if(sound.forcing && !(await bodySensesOf()).includes("hearing")) continue;
+      const heard = describeSound(sound, makerId, event.eventId, {
         state: at,
         policy,
         anchor,
@@ -2413,7 +2422,7 @@ export async function readScenePerceptions(
         reasonCode,
         detailLevel,
         description: modality==="sight" && notice
-          ? detailLevel==="full" ? clipped(await visibleNotice(notice,async id=>(await shownThing(at,visitor,id))??(prior && await shownThing(prior,visitor,id)))) : notice.change.to==="fallen"?"Something falls.":"Something breaks."
+          ? detailLevel==="full" ? clipped(await visibleNotice(notice,spaceId===actedAt,async id=>(await shownThing(at,visitor,id))??(prior && await shownThing(prior,visitor,id)))) : notice.change.to==="fallen"?"Something falls.":"Something breaks."
           : event.type===VISITOR_USE || notice ? `You hear ${soundOfUse(event.payload,notice)} ${from}.`
           : detailLevel === "full" ? captions.sound : describePerception(visitors, { ...heard, type: event.type }),
       });

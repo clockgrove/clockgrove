@@ -44,8 +44,9 @@ export async function visibleUse(payload:unknown,here:string,who:string,shown:Sh
   const material=materialId && await shown(materialId);
   const what=kind==="strike"?person(targetId).name:target?.name??"something";
   const withTool=toolId?` with ${tool?tool.name:"something"}`:"";
-  const using=materialId?`, using up ${material?material.name:"something"}`:"";
+  const using=materialId && materialId!==targetId?`, using up ${material?material.name:"something"}`:"";
   let text=`${who} ${actions[use]} ${what}${withTool}${using}.`;
+  if(use==="show") text=`${who} shows ${tool?tool.name:"something"} to ${what}.`;
   if(condition?.broken && use!=="tear") text+=" It breaks.";
   else if(condition?.mark && (use==="strike"||use==="pry")) text+=" It bears a mark.";
   if(toolCondition?.broken) text+=` ${tool?tool.name:"The tool"} breaks.`;
@@ -58,18 +59,19 @@ interface Notice {
   spilled?:readonly string[];
 }
 
-export async function visibleNotice(notice:Notice, shown:Shown){
+export async function visibleNotice(notice:Notice, atLanding:boolean, shown:Shown){
   const {change,spilled}=notice;
   const name=(await shown(change.objectId))?.name??"Something";
-  const on=change.on && await shown(change.on);
+  const on=atLanding && change.on && await shown(change.on);
   if(change.to==="fallen") return `${name} falls${on?` onto ${on.name}`:""}.`;
   let text=`${name} breaks.`;
-  const parts=[];
+  const parts=new Map<string,number>();
   for(const id of change.pieces??[]){
     const item=await shown(id);
-    if(item) parts.push(item.name);
+    if(item) parts.set(item.name,(parts.get(item.name)??0)+1);
   }
-  if(parts.length) text+=" Pieces: "+parts.join(", ")+".";
+  const remains=Array.from(parts,([part,count])=>count===1?part:`${count} ${part}s`);
+  if(remains.length) text=`${name} breaks into ${remains.join(" and ")}.`;
   for(const id of spilled??[]){
     const item=await shown(id);
     if(item) text+=` ${item.name} comes out.`;

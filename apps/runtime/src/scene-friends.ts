@@ -253,7 +253,7 @@ export async function describeHandling(
       resident: resident?.id,
     };
   }
-  const { action, barTarget, bracedAt, spaceId, personaId } = event.payload as MobilityPayload;
+  const { action, barTarget, bracedAt, spaceId, personaId,fitPart } = event.payload as MobilityPayload;
   if (personaId !== actor) return;
   if (action.kind === "crossSpace") {
     if (here !== spaceId && here !== action.spaceId) return;
@@ -290,6 +290,9 @@ export async function describeHandling(
       return { text: `${who} takes ${what}.`, targetId, resident: resident?.id };
     }
     case "drop":
+      if(fitPart && state.structure?.some(part=>part.id===action.objectId && part.standingAt?.spaceId===here)){
+        return {text:`${who} fits ${what} into place.`,targetId,resident:resident?.id};
+      }
       return { text: `${who} drops ${what}.`, targetId, resident: resident?.id };
     case "placeInContainer": {
       const box = await shown(action.containerId);

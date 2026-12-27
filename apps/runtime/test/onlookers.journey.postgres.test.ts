@@ -24,7 +24,7 @@ it("shows work and its results, leaving listeners only the sound and direction",
  });
  const actor=(await call("play_start")).value;
  const join=async()=>(await call("play_join",{invitation:actor.invitation})).value.token;
- const witness=await join(), away=await join(), who=name(actor.personaId);
+ const witness=await join(), away=await join(),far=await join(), who=name(actor.personaId);
  const play=async(action:object,token=actor.token)=>{
  let {value}=await call("play_act",{token,action});
  if(value.outcome?.confirm)value=(await call("play_act",{token,action:{...action,confirm:value.outcome.confirm}})).value;
@@ -35,6 +35,8 @@ it("shows work and its results, leaving listeners only the sound and direction",
  await play({kind:"carry",act:"pickup",thingId:hammer});
  await play({kind:"unfasten",target:"north"});
  await play({kind:"go",exit:"north"},away);
+ await play({kind:"go",exit:"north"},far);
+ await play({kind:"go",exit:"up"},far);
  await play({kind:"fasten",target:"north"});
  await play({kind:"force",target:"north"});
  await play({kind:"force",target:"north",toolId:hammer});
@@ -44,14 +46,16 @@ it("shows work and its results, leaving listeners only the sound and direction",
  await play({kind:"mend",...tools,materialId:axe});
  await play(hit);
  const broken=await play(hit);
- expect(broken,JSON.stringify(broken)).toContain("Desk breaks. Pieces: board, board, splinters.");
+ expect(broken,JSON.stringify(broken)).toContain("Desk breaks into 2 boards and splinters.");
  await play({kind:"brace",objectId:hammer,exit:"north"});
  expect(await look(witness)).toEqual(expect.arrayContaining([
  `${who} unfastens the way north with Hammer.`,`${who} fastens the way north with Hammer.`,
  `${who} tries to force the way north, but it holds.`,`${who} forces open the way north with Hammer.`,
  `${who} strikes Desk with Hammer. Desk cracks.`,`${who} mends Desk with Hammer, using up Axe.`,
- "Desk breaks. Pieces: board, board, splinters.",`${who} braces the way north with Hammer.`]));
+ "Desk breaks into 2 boards and splinters.",`${who} braces the way north with Hammer.`]));
+ expect(await look(far)).toContain("You hear a distant crash from the way “down”.");
  const distant=await look(away);
+ expect(distant).toContain("You hear a nearby crash from the way “south”.");
  expect(distant).toContain("You hear a sharp blow from the way “south”.");
  expect(JSON.stringify(distant)).not.toMatch(/Hammer|Desk|Axe/);
 });
@@ -82,7 +86,7 @@ it("remembers what spilled in sight and names the presenter",async({onTestFinish
  const marked=(await look(b.token)).perceived;
  expect(marked,JSON.stringify(marked)).toContain(`${who} strikes Desk with Hammer. It bears a mark.`);
  for(let i=0;i<2;i++)await act({kind:"hit",toolId:hammer,targetId:chest});
- const spill=(await look(b.token)).perceived;expect(spill,JSON.stringify(spill)).toContain("Chest breaks. Pieces: board, board, splinters. Axe comes out.");
+ const spill=(await look(b.token)).perceived;expect(spill,JSON.stringify(spill)).toContain("Chest breaks into 2 boards and splinters. Axe comes out.");
  await call("shared_go",{token:c.token,exit:"south"});
  expect(JSON.stringify((await look(b.token)).things)).toContain("visitor-object-9");
  expect(JSON.stringify((await look(c.token)).things)).not.toContain("visitor-object-9");

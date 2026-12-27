@@ -1,6 +1,6 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import type {ObjectId} from "@clockgrove/contracts";
-import { type VisitorIdentity, findEntity, type WorldEntity, type WorldState, withEntities } from "@clockgrove/domain";
+import { type VisitorIdentity, entitiesInside, findEntity, type WorldEntity, type WorldState, withEntities } from "@clockgrove/domain";
 import {
   bodyLimits,
   type DamageChange,
@@ -68,9 +68,9 @@ export function damageNotices(
     const originLit = !visitorDark(map, origin, before, senses);
     // Only direct contents now lying loose came into view. A nested box keeps its secrets.
     const spilled = change.to === "broken" && !findEntity(after.entities, objectId)
-      ? before.entities.filter(e=>e.containment?.containerId===objectId).flatMap(e=>{
-          const loose=findEntity(after.entities,e.objectId);
-          return loose && !loose.containment?.containerId && loose.spaceId===change.spaceId ? [e.objectId] : [];
+      ? [...entitiesInside(before.entities,objectId)].flatMap(id=>{
+          const loose=findEntity(after.entities,id);
+          return loose && !loose.containment?.containerId && loose.spaceId===change.spaceId ? [loose.objectId] : [];
         }) : [];
     const items = spilled.filter(id=>visitorItemById(map,id)?.discoverBy);
     const witnesses: VisitorIdentity[] = [];

@@ -345,7 +345,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       }
       await expect
         .poll(() => here.perceptions.at(-1))
-        .toMatchObject({ modality: "sight", description: "Desk breaks. Pieces: board, board, splinters." });
+        .toMatchObject({ modality: "sight", description: "Desk breaks into 2 boards and splinters." });
       await expect
         .poll(() => there.perceptions.map((event) => event.modality))
         .toEqual(["sound", "sound"]);
