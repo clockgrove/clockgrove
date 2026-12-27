@@ -76,9 +76,10 @@ async function check(
     return [...new Set(p.awards.filter((a) => a.gameId === instance?.gameId).map((a) => a.points))];
   }
   const initialAwards = new Set<string>();
-  // Earlier walkthroughs start with every seat occupied. An explicit arrival
-  // records that this route instead begins with just the required players.
-  const seated = replay && !replay.some((s) => s.kind === "join") ? players : game.players.min;
+  // A route that uses an optional player without an arrival starts fully seated.
+  const implicitSeats =
+    replay?.some((s) => s.player > game.players.min) && !replay.some((s) => s.kind === "join");
+  const seated = implicitSeats ? players : game.players.min;
   async function enter(player: number, action?: object) {
     const joined = action
       ? await act(initial, player, "visitor.commons", { action })
@@ -92,7 +93,6 @@ async function check(
   for (let player = 1; player <= seated; player++) {
     const failed = await enter(player);
     if (failed) return failed;
-
     if (ending(initial)) break;
   }
   if (game.start.on === "players") {
@@ -164,7 +164,7 @@ async function check(
     if (index >= limit) return;
     const end = ending(position);
     const open = position.document.state.games?.open.find((g) => g.game === game?.id);
-    started ||= !!open;
+    started ||= !!open || !!end;
     visits.push({
       awarded: open?.players.flatMap((player) => player.awarded) ?? [],
       elapsedMs: elapsed(position),
@@ -227,7 +227,7 @@ async function check(
     }
     if (!advanced) visits[from]!.deadEnd = true;
   }
-  if (!stopped && game.start.on === "event" && !visits.some((v) => v.ending) && !started)
+  if (!stopped && game.start.on === "event" && !started)
     stopped = `event not observed: ${game.start.type}`;
   const result = {
     scope: { game: game.id, players, seated, ...(role && { role }), acts: [...acts], objects },

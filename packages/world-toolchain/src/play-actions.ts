@@ -120,12 +120,13 @@ export function command(step: Step, gameId: string | undefined) {
 }
 
 // Only a name this player can distinguish may become an operand of a test.
-function* tested(
+function* handling(
   policy: VisitorPolicy,
   game: GameDeclaration,
   position: Position,
   player: number,
   space: string,
+  objects: string[],
 ): Generator<Ordinary> {
   const { state } = position.document;
   const identity = person(player);
@@ -144,6 +145,10 @@ function* tested(
     const name = visitorItem(policy, { ...identity, senses }, item, lit);
     return name?.id === visitorHandle(policy, item) ? [{ item, id: name.id }] : [];
   });
+  for (const { item, id } of things) {
+    if (objects.includes(item.id))
+      yield { kind: view?.get(item.id)?.held ? "drop" : "pickup", objectId: id };
+  }
   for (const { act } of game.tests ?? []) {
     switch (act.kind) {
       case "put": {
@@ -190,9 +195,8 @@ export function* choices(
     function* actions(): Generator<Ordinary> {
       for (const exit of policy.spaces.find((s) => s.id === space)?.exits ?? [])
         yield { kind: "move", exit: exit.name };
-      for (const objectId of objects)
-        for (const kind of ["pickup", "drop"] as const) yield { kind, objectId };
-      if (game.tests?.length) yield* tested(policy, game, position, player, space!);
+      if (objects.length || game.tests?.length)
+        yield* handling(policy, game, position, player, space!, objects);
     }
     for (const action of actions()) {
       yield [{ player, ...action }];
