@@ -15,7 +15,11 @@ import {
   gamesView,
   lookAsVisitor,
 } from "@clockgrove/kernel";
-import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
+import {
+  PostgreSqlWorldOwnerReader,
+  readGameTable,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { withGameWritings } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import { screenedHint } from "../../living-hints.js";
@@ -26,8 +30,7 @@ import { wayBack } from "../way-back.js";
 
 /** Match only events whose scene actually identified the performer to this player. */
 async function scoreWitnesses(read: SightedRead) {
-  const { client, reader, context, scope, stored, head, installed, state, visitor, authorization } =
-    read;
+  const { client, context, scope, stored, head, installed, state, visitor, authorization } = read;
   const player = { ...visitor, principalId: authorization.principalId };
   const wanted = new Set<string>();
   let after = head;
@@ -53,7 +56,7 @@ async function scoreWitnesses(read: SightedRead) {
   if (!wanted.size) return seen;
   await readScenePerceptions(
     client,
-    reader,
+    new PostgreSqlWorldOwnerReader(client),
     context,
     {
       principalId: context.principalId,

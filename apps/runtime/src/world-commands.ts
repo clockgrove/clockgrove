@@ -1129,7 +1129,6 @@ export class PostgreSqlCommandOwner {
       authorization,
       visitor,
       head: state.coveredHeadSequence,
-      reader: this.reader,
       context,
       scope,
       stored: state,
