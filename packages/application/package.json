@@ -17,7 +17,8 @@
   "dependencies": {
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/domain": "workspace:*",
-    "@clockgrove/kernel": "workspace:*"
+    "@clockgrove/kernel": "workspace:*",
+    "unicode-spoof-checker": "1.2.0"
   },
   "devDependencies": {
     "vitest": "5.1.2"

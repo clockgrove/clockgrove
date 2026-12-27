@@ -16,6 +16,7 @@ import {
   type VisitorTransition,
   visitorInventory,
 } from "@clockgrove/kernel";
+import { skeleton } from "unicode-spoof-checker";
 import { encodeCanonicalNode } from "../../canonical-node.js";
 import { PlacesUnreadError } from "../../world-command/errors.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
@@ -77,14 +78,16 @@ function worldFull({ policy, locked, principalId, worldMembershipId, personaId }
   return others.length + (locked.elsewhere?.players ?? 0) >= policy.maximumPlayers;
 }
 
-const readsAs = (name: string) =>
-  name
+const readsAs = (name: string) => {
+  const normalized = name
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .normalize("NFKC")
     .trim()
-    .replace(/\s+/gu, " ")
-    .toLowerCase()
-    .toUpperCase();
+    .replace(/\s+/gu, " ");
+  // Case conversion can change the shape of a letter, so compare both spellings.
+  const folded = normalized.toLowerCase().toUpperCase();
+  return [folded, skeleton(normalized), skeleton(folded)];
+};
 
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
@@ -106,7 +109,7 @@ function unavailable(act: VisitorAct, chosen?: string) {
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
-      return label && readsAs(label) === key;
+      return label && readsAs(label).some((form, index) => form === key[index]);
     })
   )
     return refused({

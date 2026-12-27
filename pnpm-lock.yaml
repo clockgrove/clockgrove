@@ -406,6 +406,9 @@ importers:
       '@clockgrove/kernel':
         specifier: workspace:*
         version: link:../kernel
+      unicode-spoof-checker:
+        specifier: 1.2.0
+        version: 1.2.0
     devDependencies:
       vitest:
         specifier: 5.1.2
@@ -3819,6 +3822,9 @@ packages:
     resolution: {integrity: sha512-yLSH4py7oFH3oG/9K+XWrz1pSi3dfUrWEnInbxMfArOfc1+33BlGPQtLsOYwvdMy11AwUBetYuaRxSPqgkq+8g==}
     engines: {node: '>=4'}
 
+  unicode-spoof-checker@1.2.0:
+    resolution: {integrity: sha512-FwnMBqAU8UpHcg27Y839erwk8FDesg3XLtG9oH3g2B9/3fw5zrNkDhiBPk+y14VeIZVRNV/bZW3mp5/yQyEnig==}
+
   universal-user-agent@7.0.3:
     resolution: {integrity: sha512-TmnEAEAsBJVZM/AADELsK76llnwcf9vMKuPz8JflO1frO8Lchitr0fNaN9d+Ap0BjKtqWqd/J17qeDnXh8CL2A==}
 
@@ -6843,6 +6849,8 @@ snapshots:
       pathe: 2.0.3
 
   unicode-emoji-modifier-base@1.0.0: {}
+
+  unicode-spoof-checker@1.2.0: {}
 
   universal-user-agent@7.0.3: {}
 
