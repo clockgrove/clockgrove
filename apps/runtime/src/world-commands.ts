@@ -866,7 +866,7 @@ function simulationAlarm(owner: AlarmFacts, wallTime: bigint): AlarmPlan {
 export function publicVisitor(
   state: WorldState,
   personaId: string,
-  playerNames?: PlaceGlance["playerNames"],
+  playerNames?: ReadonlyMap<string, string> | undefined,
 ) {
   const chosen = playerNames
     ? playerNames.get(personaId)
@@ -1261,7 +1261,7 @@ export class PostgreSqlCommandOwner {
       Awaited<ReturnType<PostgreSqlCommandOwner["visitorRead"]>>,
       "authorization" | "resources" | "visitor" | "watching"
     > & {
-      readonly playerNames?: PlaceGlance["playerNames"];
+      readonly playerNames?: ReadonlyMap<string, string> | undefined;
       readonly state: {
         readonly document: { readonly state: WorldState };
         readonly coveredHeadSequence: bigint;
