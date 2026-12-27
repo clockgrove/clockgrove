@@ -638,18 +638,20 @@ it("foresees a floor falling only if the other post burns away, without revealin
     reason:
       "The floor belongs to another player, who has not said you may. Ask them to use own-allow for you on this thing.",
   });
-  expect(
-    take({
-      ...state,
-      entities: state.entities.map((t) =>
-        t.objectId === floor ? { ...t, spaceId: "hall" as SpaceId } : t,
-      ),
-    }),
-  ).toMatchObject({
-    code: "not-yours",
-    reason:
-      "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
-  });
+  for (const unseen of [floor, chair]) {
+    expect(
+      take({
+        ...state,
+        entities: state.entities.map((t) =>
+          t.objectId === unseen ? { ...t, spaceId: "hall" as SpaceId } : t,
+        ),
+      }),
+    ).toMatchObject({
+      code: "not-yours",
+      reason:
+        "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
+    });
+  }
   const yes = decideVisitorOwning(
     undefined,
     policy,

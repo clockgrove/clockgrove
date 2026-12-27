@@ -57,7 +57,7 @@ import { type HarmChange, type HarmIncident, type HarmTarget, settleHarm } from 
 import { visitorDark } from "./light.js";
 import { thingMass, VISITOR_BODY_KIND, visitorFact } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
-import { consentDenial } from "./owning.js";
+import { consentDenial, fireDenial } from "./owning.js";
 import {
   ceilingOf,
   type InstalledMap,
@@ -710,13 +710,14 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       }
     }
   }
-  if (visitor && policy.consent && state.structure?.length && state.elements) {
-    const projected = additionalLosses(policy, current, { state, possessions }, cause);
-    for (const id of projected) affected.add(id);
+  if (visitor) {
+    const denied =
+      consentDenial(policy, current.state, visitor, affected, undefined, "damage") ??
+      fireDenial(policy, current.state, visitor, (alight) =>
+        additionalLosses(policy, current, { state, possessions }, cause, alight),
+      );
+    if (denied) return denied;
   }
-  const denied =
-    visitor && consentDenial(policy, current.state, visitor, affected, undefined, "damage");
-  if (denied) return denied;
   if (visitor && act.kind === "mend" && policy.carrying) {
     const live = withDamage(policy, state);
     if (!canCarry(live, { state, possessions }, visitor.personaId))
@@ -772,18 +773,9 @@ function additionalLosses(
   before: MobilityState,
   after: MobilityState,
   cause: EventId,
+  alight: readonly string[],
 ): string[] {
-  const { elements, structure } = before.state;
-  if (!elements || !structure?.length) return [];
-  const burning = new Set(
-    elements.fuels
-      .filter(({ id, sealed, unburnable }) => {
-        const fuel = elements.things[id];
-        return fuel?.heat === "burning" && !fuel.ash && !unburnable && !sealed.includes("heat");
-      })
-      .map(({ id }) => id),
-  );
-  const absent = new Set(structure.map((part) => part.id).filter((id) => burning.has(id)));
+  const absent = new Set(alight);
   const first = absent.values().next().value;
   const root = first && findEntity(before.state.entities, first);
   if (!root) return [];

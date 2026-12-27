@@ -19,6 +19,7 @@ import { capital, thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { containerOpen } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
+import { visitorItemById } from "./things.js";
 
 /** The visitor who would do it, or the character `asked` who would do it for them. */
 export interface Taker {
@@ -116,6 +117,65 @@ export function ownerInWords(
     : thingName(policy, owner.objectId);
 }
 
+const unseenProperty = {
+  ok: false,
+  code: "not-yours",
+  reason:
+    "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
+} as const;
+
+function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
+  return (
+    !!visitorItemById(policy, id) &&
+    visitorBodySenses(policy).includes("sight") &&
+    !visitorDark(policy, taker.spaceId, state, taker.senses) &&
+    state.entities.some((thing) => thing.objectId === id && thing.spaceId === taker.spaceId) &&
+    !hidden(policy, state, taker, id)
+  );
+}
+
+/** Check every fire, but explain only losses predictable from visible flames.
+ * An unseen second support must not disclose the fate of a visible load. */
+export function fireDenial(
+  policy: VisitorMap,
+  state: WorldState,
+  taker: Taker,
+  project: (absent: readonly string[]) => readonly string[],
+  igniting = false,
+) {
+  if (!policy.consent || !state.structure?.length || !state.elements) return;
+  const parts = new Set(state.structure.map((p) => p.id));
+  const { fuels, things } = state.elements;
+  const burning = fuels
+    .filter(
+      ({ id, sealed, unburnable }) =>
+        parts.has(id) &&
+        things[id]?.heat === "burning" &&
+        !things[id]?.ash &&
+        !unburnable &&
+        !sealed.includes("heat"),
+    )
+    .map(({ id }) => id);
+  if (!igniting && !burning.length) return;
+  const affected = project(burning);
+  const mode = igniting ? true : "damage";
+  const denied = consentDenial(policy, state, taker, affected, undefined, mode);
+  if (!denied) return;
+  const seen = burning.filter((id) => visible(policy, state, taker, id));
+  if (seen.length === burning.length) return denied;
+  const foreseeable = new Set(project(seen));
+  return (
+    consentDenial(
+      policy,
+      state,
+      taker,
+      affected.filter((id) => foreseeable.has(id)),
+      undefined,
+      mode,
+    ) ?? unseenProperty
+  );
+}
+
 /**
  * Refuses to harm any of `ids` that is another's without their yes: what every act that takes, locks
  * away, breaks, forces or uses up a thing asks first ([ownership](../../../domain/docs/ownership.md)).
@@ -138,6 +198,7 @@ export function consentDenial(
   const receiver =
     typeof to === "string" ? (ownerOf(state, ownership, to)?.owner ?? undefined) : to;
   const acting = doers(taker);
+  let withheld = false;
   for (const id of ids) {
     const theirs = withheldFromDoers(state, ownership, id, acting, policy.gameActor);
     if (theirs === undefined) continue;
@@ -147,26 +208,23 @@ export function consentDenial(
         if (sameOwner(owner, receiver)) continue;
       } else if (owns(state, ownership, owner, receiver)) continue;
     }
+    if (nameVisiblePlayer ? !visible(policy, state, taker, id) : hidden(policy, state, taker, id)) {
+      if (!nameVisiblePlayer) return unseenProperty;
+      withheld = true;
+      continue;
+    }
     const guidance =
       nameVisiblePlayer === "damage" && owner.kind === "persona"
         ? "Ask them to use own-allow for you on this thing."
         : "You could ask them first.";
+    const whose = ownerInWords(policy, state, taker, owner, !!nameVisiblePlayer);
     return {
       ok: false,
       code: "not-yours",
-      reason:
-        hidden(policy, state, taker, id) ||
-        (nameVisiblePlayer &&
-          (!visitorBodySenses(policy).includes("sight") ||
-            visitorDark(policy, taker.spaceId, state, taker.senses) ||
-            !state.entities.some(
-              (thing) => thing.objectId === id && thing.spaceId === taker.spaceId,
-            )))
-          ? "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may."
-          : `${capital(thingName(policy, id))} belongs to ${ownerInWords(policy, state, taker, owner, !!nameVisiblePlayer)}, who has not said you may. ${guidance}`,
+      reason: `${capital(thingName(policy, id))} belongs to ${whose}, who has not said you may. ${guidance}`,
     } as const;
   }
-  return undefined;
+  return withheld ? unseenProperty : undefined;
 }
 
 /**

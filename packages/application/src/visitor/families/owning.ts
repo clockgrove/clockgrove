@@ -5,6 +5,8 @@ import {
   knownVisitorItem,
   resolveVisitorParty,
   type VisitorOwningAction,
+  visitorHandle,
+  visitorItemById,
 } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "../act.js";
 import { actsOfClaim } from "../deeds.js";
@@ -13,7 +15,7 @@ import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { offer } from "../offers.js";
-import { decodeAction, holdsOnly, joined, textsIn } from "../reading.js";
+import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -87,7 +89,21 @@ export const owningFamily: VisitorFamily<"owning"> = {
       ];
     });
   },
-  reads: ({ payload }) => ({ named: textsIn(payload) }),
+  reads: ({ payload }, { policy }) => {
+    const { action } = payload;
+    const named = new Set(textsIn(payload));
+    // A discovered item's public handle can differ from its stored id.
+    if (
+      isRecord(action) &&
+      action.kind === "own-allow" &&
+      typeof action.objectId === "string" &&
+      !visitorItemById(policy, action.objectId)
+    ) {
+      const item = policy.entities.find((item) => visitorHandle(policy, item) === action.objectId);
+      if (item) named.add(item.id);
+    }
+    return { named };
+  },
   run(act, { owning }) {
     // Whose hands it is in is read under the act's own lock, so it names no revision.
     const found = findOperands(act, decodeOpaqueId(owning.objectId, "ObjectId"));
@@ -95,14 +111,13 @@ export const owningFamily: VisitorFamily<"owning"> = {
       // A known handle on the owner's own property still works across rooms.
       // Never resolve a stranger's inventory or an undiscovered handle this way.
       if (owning.kind === "own-allow") {
-        const item = [
-          ...act.policy.entities,
-          ...(act.policy.brought ?? []),
-          ...(act.policy.heaps ?? []),
-        ].find((item) => knownVisitorItem(act.policy, act, item)?.id === owning.objectId);
+        const item =
+          visitorItemById(act.policy, owning.objectId) ??
+          act.policy.entities.find((item) => visitorHandle(act.policy, item) === owning.objectId);
         const title = item && ownerOf(act.state, act.behavior.policy.ownership, item.id);
         if (
           item &&
+          knownVisitorItem(act.policy, act, item)?.id === owning.objectId &&
           title?.on === item.id &&
           title.owner?.kind === "persona" &&
           title.owner.personaId === act.personaId

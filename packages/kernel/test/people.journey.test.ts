@@ -25,6 +25,7 @@ import {
   decideLiftCarried,
   decideTeaching,
   decideVisitorMobility,
+  decideVisitorOwning,
   executeWorldKernel,
   knowHowDenial,
   placeBody,
@@ -229,6 +230,17 @@ async function workshop(more: object = {}) {
       });
     },
     reserved: () => handsOnWays(state, ada),
+    claim(personaId: WorldPersonaId, objectId: ObjectId) {
+      const claim = decideVisitorOwning(
+        undefined,
+        policy,
+        { state, possessions: [] },
+        { personaId, spaceId: zone, presentPersonas: [] },
+        { kind: "own-claim", objectId },
+      );
+      if (!claim.ok) throw new Error(claim.reason);
+      state = claim.state;
+    },
     letGo: (who: Holder) => commit(decideLetGo(state, at(who))),
     lift: () => openLifts(state)[0],
     later(ms: number) {
@@ -453,10 +465,8 @@ it("takes nobody through a way that leads them elsewhere, is shut to them, or th
 
 it("keeps title when a bearer leaves or lets go", async () => {
   for (const leave of [true, false]) {
-    const pair = await workshop({
-      consent: true,
-      ownership: { schemaVersion: 1, belongings: [{ objectId: loom, owner: ada }] },
-    });
+    const pair = await workshop({ consent: true });
+    pair.claim("ada" as WorldPersonaId, loom);
     expect(pair.ask(ada, loom, bo)).toEqual(["lift.asked"]);
     pair.accept(bo, loom, ada);
     expect(pair.lift()?.up).toBe(true);

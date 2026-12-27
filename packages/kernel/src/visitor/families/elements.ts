@@ -15,7 +15,7 @@ import {
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
-import { consentDenial } from "../owning.js";
+import { consentDenial, fireDenial } from "../owning.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
 import { visitorItemById } from "../things.js";
@@ -68,10 +68,14 @@ export function decideVisitorElement(
     state,
     behavior,
     { kind: "persona", personaId: visitor.personaId },
-    (id, _, alight) => {
-      if (!state.structure || !policy.consent) return false;
-      const affected = endangered({ ...policy, spaceDefinitions: [] }, current, id, alight);
-      protectedLoad = consentDenial(policy, state, visitor, affected, undefined, true);
+    (id) => {
+      protectedLoad = fireDenial(
+        policy,
+        state,
+        visitor,
+        (alight) => endangered({ ...policy, spaceDefinitions: [] }, current, id, alight),
+        true,
+      );
       return !!protectedLoad;
     },
   );
