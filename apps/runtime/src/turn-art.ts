@@ -22,6 +22,7 @@ async function story(reads: VisitorReads, scope: RuntimeScope, context: TrustedE
       caption: entry.text,
       ...(entry.kind === "told" && { speaker: entry.by.name }),
     }));
+  return undefined;
 }
 
 const text = (text: string) => ({ type: "text" as const, text });

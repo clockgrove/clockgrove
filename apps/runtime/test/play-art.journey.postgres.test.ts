@@ -27,8 +27,8 @@ it("paints the visitor's look and only their recent perceptions through the budg
           light: "daylight",
           pieces: [
             { kind: "place", words: "Lighthouse hall" },
-            { kind: "way", words: "north" },
-            { kind: "way", words: "east" },
+            { kind: "way", words: "Chart gallery" },
+            { kind: "way", words: "Oil store" },
             person("Keeper"),
             person("Pilot"),
             thing("Lamp"),
