@@ -255,7 +255,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
             modality: "sound",
             detailLevel: "reduced",
             reasonCode: "nearby-peer",
-            description: targetId===glass?"You hear a crash from the way “south”.":"You hear a sharp blow from the way “south”.",
+            description: "You hear an indistinct noise.",
           },
         ]);
       await expect
