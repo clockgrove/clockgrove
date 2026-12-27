@@ -204,6 +204,25 @@ function turn(value: unknown, path: string) {
   const seen = fields(view)(value, path);
   return { ...seen, outcome: outcome(record(value, path).outcome, path + ".outcome") };
 }
+const perceivedEvent = fields({
+  eventId: string,
+  text: maybe(string),
+  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+});
+const citation = { eventId: string, category: string, text: string };
+const publishedEvent = fields({ ...citation, why: fields({ causes: list(fields(citation)) }) });
+
+function explainedEvent(value: unknown, path: string) {
+  // A gazette citation has public causes, but no personal reason or sensory modality.
+  const { why } = record(value, path);
+  if (why !== undefined) {
+    const detail = record(why, path + ".why");
+    if (detail.reasonCode === undefined && detail.modality === undefined)
+      return publishedEvent(value, path);
+  }
+  return perceivedEvent(value, path);
+}
+
 const score = fields({
   name: string,
   yours: integer,
