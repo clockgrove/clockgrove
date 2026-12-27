@@ -18,15 +18,17 @@ import {
 import type { GameDeclaration, OpenGame } from "../games.js";
 import { readSealed, roundClosed, type SealedRules } from "./sealed.js";
 
-const replies = ["game-pass", "game-agree"] as const;
-type Reply = (typeof replies)[number];
 interface Character {
   readonly actorId: string;
-  readonly fallback: Reply;
+  readonly fallback: string | readonly string[];
+  readonly moves?: readonly {
+    readonly type: string;
+    readonly payload: Readonly<Record<string, unknown>>;
+  }[];
   readonly model?: {
     readonly alias: string;
     readonly maxCostMicrousd: number;
-    readonly options: readonly Reply[];
+    readonly options?: readonly string[];
   };
 }
 
@@ -321,31 +323,50 @@ export const option: GameOption = {
       const turns = { acts, pieces: owned, leaveOnExit: row.leaveOnExit, phases };
       if (row.characters === undefined) return { turns };
       const seats = path + ".characters";
-      if (raw.sides !== undefined || game.players.max < 2)
-        fail(CODE, seats, "expected a game without sides with room for another player");
-      const allowed = replies.filter((kind) => kind === "game-pass" || acts.includes(kind));
+      if (game.players.max < 2) fail(CODE, seats, "expected a game with room for another player");
+      const allowed = [...new Set([...acts, "game-pass", "game-choose", "game-orders"])];
       const characters = each(
         row.characters,
         seats,
         game.players.max - 1,
         (value, at): Character => {
-          const seat = record(value, at, ["actorId", "fallback"], ["model"]);
+          const seat = record(value, at, ["actorId"], ["fallback", "model", "moves"]);
           const actorId = thing(seat.actorId, at + ".actorId");
-          const fallback = input.oneOf(seat.fallback, at + ".fallback", allowed);
-          if (seat.model === undefined) return { actorId, fallback };
+          const preferences = (raw: unknown, path: string) => {
+            const list = each(raw, path, allowed.length, (value, field) =>
+              input.oneOf(value, field, allowed),
+            );
+            distinct(list, path);
+            return list;
+          };
+          const fallback =
+            seat.fallback === undefined
+              ? "game-pass"
+              : Array.isArray(seat.fallback)
+                ? preferences(seat.fallback, at + ".fallback")
+                : input.oneOf(seat.fallback, at + ".fallback", allowed);
+          const moves =
+            seat.moves === undefined
+              ? undefined
+              : each(seat.moves, at + ".moves", MAX_GAME_CONDITIONS, (value, field) => {
+                  const move = record(value, field, ["type", "payload"]);
+                  const type = told(move.type, field + ".type");
+                  if (!type.startsWith("visitor.") || !input.isRecord(move.payload))
+                    return fail(CODE, field, "expected a visitor command and payload");
+                  return { type, payload: move.payload };
+                });
+          const base = { actorId, fallback, ...(moves && { moves }) };
+          if (seat.model === undefined) return base;
           const key = at + ".model";
-          const model = record(seat.model, key, ["alias", "maxCostMicrousd", "options"]);
-          const options = each(model.options, key + ".options", allowed.length, (option, field) =>
-            input.oneOf(option, field, allowed),
-          );
-          distinct(options, key + ".options");
+          const model = record(seat.model, key, ["alias", "maxCostMicrousd"], ["options"]);
+          const options =
+            model.options === undefined ? undefined : preferences(model.options, key + ".options");
           return {
-            actorId,
-            fallback,
+            ...base,
             model: {
               alias: told(model.alias, key + ".alias"),
               maxCostMicrousd: input.whole(model.maxCostMicrousd, key + ".maxCostMicrousd", 1),
-              options,
+              ...(options && { options }),
             },
           };
         },
