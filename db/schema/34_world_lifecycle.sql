@@ -32,7 +32,9 @@ BEGIN
       JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
       WHERE (m.tenant_id,m.world_id,m.principal_id) = (t,town,who)
         AND l.kind = 'live' AND l.state = 'active' AND clockgrove.membership_in_force(m)
-        AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles)))
+        AND NOT ('actor' = ANY(m.roles))
+        AND ('runtime:world-command' = ANY(m.grants)
+          OR (action = 'give-up' AND 'runtime:private-world-entry' = ANY(m.grants))))
   THEN RETURN NULL; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || who, 2164));
   -- The replacement owns the receipt, so expiry of the source cannot strand a retry.
