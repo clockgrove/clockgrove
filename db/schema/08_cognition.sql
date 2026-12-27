@@ -209,9 +209,14 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
   -- bound live perception reads as for heard words, independently of the speech window.
   WITH passages AS MATERIALIZED (
     SELECT i.event_id, i.source_id
-      FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, 'VisitorTransition') m
-      JOIN clockgrove.cognitive_search i ON i.tenant_id = row_tenant_id AND i.event_id = m.event_id
-     WHERE i.source_kind = 'episode' AND i.content LIKE 'episode VisitorTransition %'
+      FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id) scope
+      JOIN clockgrove.cognitive_search i
+        ON i.tenant_id = row_tenant_id AND i.world_id = scope.world_id
+       AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
+       AND i.actor_sequence <= scope.through_sequence
+     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
+       AND i.search_vector @@ 'visitortransition'::tsquery
+       AND i.content LIKE 'episode VisitorTransition %'
      ORDER BY i.actor_sequence DESC LIMIT 512
   ), witnessed AS (
     SELECT p.event_id, clockgrove.cognitive_search_vector(concat_ws(' ',
@@ -220,8 +225,8 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
              r.perception #>> '{perceived,passage,way}',
              CASE WHEN r.perception ->> 'modality' = 'sight'
                THEN r.perception #>> '{perceived,passage,name}' END)) AS words
-      FROM clockgrove.actor_memory_recall(row_tenant_id, row_session_id,
-             ARRAY(SELECT source_id FROM passages)) r
+      FROM (SELECT array_agg(source_id) AS ids FROM passages HAVING count(*) > 0) batch
+      CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN passages p USING (source_id)
      WHERE r.source_event_type = 'VisitorTransition'
   ), matches AS (
