@@ -184,7 +184,14 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
         "SELECT attribution->>'effectiveActorId' FROM clockgrove.events WHERE event_type='way.released'",
       ),
     ).toBe(keeper);
-    expect(await notices()).toEqual([...earlier, ...gate]);
+    await expectHistoryReplayInert(owner);
+    const ended = await notices();
+    expect(
+      ended,
+      await sql(
+        "SELECT string_agg(actor_id||'/'||event_type||'/'||(payload->>'sourceEventType'),',') FROM clockgrove.cognitive_events",
+      ),
+    ).toEqual([...earlier, ...gate]);
     expect(
       JSON.parse(
         await sql(`SELECT json_agg(json_build_array(actor_id,payload#>>'{perceived,actorId}',payload#>'{perceived,releasedWays}') ORDER BY actor_id)
@@ -195,6 +202,5 @@ it("remembers support and sees a resident let go only here", async ({ onTestFini
       ["beacon.pilot", keeper, ["gate"]],
     ]);
     expect((await perceives()).perceived.join(" ")).toContain("lets go of gate.");
-    await expectHistoryReplayInert(owner);
   });
 });
