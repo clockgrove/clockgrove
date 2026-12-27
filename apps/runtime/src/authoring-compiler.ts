@@ -78,7 +78,8 @@ export function authoringView({ visitors = [], ...state }: WorldState): WorldSta
     if (value === null || typeof value !== "object") return value;
     return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, unnamed(part)]));
   };
-  const entities = world.entities.map(({ heldBy: _held, ...thing }) => thing);
+  // Carriage includes composite witness identities that exact ID replacement cannot redact.
+  const entities = world.entities.map(({ heldBy: _held, carriage: _carriage, ...thing }) => thing);
   return unnamed({ ...world, entities }) as WorldState;
 }
 

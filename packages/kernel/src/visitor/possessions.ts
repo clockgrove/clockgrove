@@ -190,6 +190,7 @@ export function resolve(
   policy: InstalledMap,
   visitor: Pick<Visitor, "spaceId" | "personaId" | "roles" | "asked" | "resident">,
   action:
+    | { readonly kind: "recall"; readonly from: SpaceId; readonly home: SpaceId }
     | { readonly kind: "moveWithinSpace" }
     | Exclude<MobilityAction, { readonly kind: "crossSpace" }>
     | { readonly kind: "crossSpace"; readonly spaceId: SpaceId },
@@ -221,6 +222,7 @@ export function resolve(
   }
   const known =
     includeAncestry(visitor.spaceId) &&
+    (action.kind !== "recall" || (includeAncestry(action.from) && includeAncestry(action.home))) &&
     (action.kind !== "crossSpace" || includeAncestry(action.spaceId));
   const matching = (type: Binding["scopeType"], ids: readonly string[]) =>
     [...new Set(ids)]
@@ -248,7 +250,8 @@ export function resolve(
     scopeId,
   }));
   if (!known) return { versions, denial: "The room hierarchy is unavailable." };
-  const rules: Rule[] = [action.kind];
+  const rules: Rule[] = action.kind === "recall" ? ["give", "drop"] : [action.kind];
+  if (action.kind === "recall" && action.from !== action.home) rules.push("crossSpace");
   if (action.kind !== "crossSpace" && action.kind !== "moveWithinSpace")
     rules.push("moveWithinSpace");
   for (const binding of chain) {

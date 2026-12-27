@@ -1,15 +1,13 @@
-import {
-  decodeOpaqueId,
-  type ObjectId,
-  type SpaceId,
-  type WorldPersonaId,
-} from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import {
   bracesAfter,
   createWorldState,
   DomainValidationError,
   goneTo,
   isBorne,
+  samePerson,
+  type VisitorIdentity,
+  visitorKey,
   type WorldEntity,
   type WorldState,
   withContents,
@@ -21,6 +19,7 @@ import { discovered, type VisitorObserver } from "../knowledge.js";
 import { fitDenial } from "../loads.js";
 import { consentDenial } from "../owning.js";
 import { ceilingOf, type InstalledMap, resolve } from "../possessions.js";
+import { sharedGamesOf } from "../recall.js";
 import { visitorHandle } from "../things.js";
 
 declare module "../family.js" {
@@ -35,7 +34,7 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
   lengths: { recall: 10_000 },
 };
 
-type Caller = VisitorObserver & { personaId: WorldPersonaId; spaceId: SpaceId };
+type Caller = VisitorObserver & VisitorIdentity & { spaceId: SpaceId };
 interface Recall {
   kind: "recalled";
   objectId: ObjectId;
@@ -68,9 +67,15 @@ function loose(
 }
 
 /** Only a name the caller can use may identify a hidden thing, even across rooms. */
-export function recallChoices(policy: InstalledMap, state: WorldState, caller: Caller) {
+export function recallChoices(
+  policy: InstalledMap,
+  state: WorldState,
+  caller: Caller,
+  mode: "menu" | "command" = "menu",
+) {
   if (caller.spaceId !== policy.entrySpaceId || (state.visitors?.length ?? 0) < 2) return [];
   const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
+  const games = sharedGamesOf(policy, state, caller);
   const present = new Set(
     state.visitors?.filter((v) => v.spaceId || v.steppedOut).map((v) => v.personaId),
   );
@@ -78,6 +83,27 @@ export function recallChoices(policy: InstalledMap, state: WorldState, caller: C
     const thing = entities.get(item.id);
     if (!thing?.carriage?.last || (item.discoverBy && !discovered(caller, item.id))) return [];
     const holder = thing.heldBy;
+    if (games.length || (thing.carriage.witnesses && state.games?.open.length)) {
+      if (
+        !thing.carriage.witnesses?.includes(visitorKey(caller)) ||
+        !games.some((g) => g.players.length > 1) ||
+        (holder?.kind === "persona" && holder.personaId === caller.personaId)
+      )
+        return [];
+      // A menu must not tell a witness about distant drops, gifts or departures.
+      if (mode === "menu") return [{ thing, item, id: visitorHandle(policy, item) }];
+      if (
+        thing.carriage.last === caller.personaId ||
+        (holder?.kind === "persona" && holder.personaId !== thing.carriage.last) ||
+        !state.visitors?.some(
+          (body) =>
+            body.personaId === thing.carriage?.last &&
+            (!holder || body.spaceId === thing.spaceId) &&
+            games.some((g) => g.players.some((p) => samePerson(p, body))),
+        )
+      )
+        return [];
+    }
     if (
       holder
         ? holder.kind !== "persona" || holder.personaId === caller.personaId
@@ -117,7 +143,7 @@ export function decideRecall(
   if ((state.visitors?.length ?? 0) < 2) return no("policy-denied", "Recall is for shared play.");
   if (caller.spaceId !== policy.entrySpaceId)
     return no("not-at-entry", "Call things back from the entry.");
-  const choices = recallChoices(policy, state, caller);
+  const choices = recallChoices(policy, state, caller, "command");
   const exact = policy.entities.find((item) => item.id === target);
   const names = choices.filter(({ item }) => item.name.toLowerCase() === target.toLowerCase());
   const choice = exact
@@ -132,11 +158,14 @@ export function decideRecall(
   const unavailable = no("unavailable", "That cannot be called back.");
   if (
     !thing.containment ||
-    objects.some((t) => t.lifecycle && t.lifecycle.status !== "active") ||
+    objects.some(
+      (t) => t.movement?.status === "active" || (t.lifecycle && t.lifecycle.status !== "active"),
+    ) ||
     consentDenial(policy, state, caller, moving) ||
     tiedToAnother(policy, state, objectId)
   )
     return unavailable;
+  const shared = sharedGamesOf(policy, state, caller).length > 0;
   const crossing = spaceId !== home.spaceId;
   if (
     objects.some((t) => {
@@ -145,8 +174,12 @@ export function decideRecall(
     }) ||
     resolve(
       policy,
-      { ...caller, spaceId, roles },
-      crossing ? { kind: "crossSpace", spaceId: home.spaceId } : { kind: "moveWithinSpace" },
+      { ...caller, spaceId: shared ? caller.spaceId : spaceId, roles },
+      shared
+        ? { kind: "recall", from: spaceId, home: home.spaceId }
+        : crossing
+          ? { kind: "crossSpace", spaceId: home.spaceId }
+          : { kind: "moveWithinSpace" },
       objects,
     ).denial
   )

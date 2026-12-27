@@ -86,10 +86,15 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
     });
   },
 
+  // Multiplayer pickups and gifts need the other visitors to record who saw the item.
   // A lost support can affect another room.
-  reads({ payload }, { world }) {
+  reads({ payload }, { world, policy }) {
     const kind = actionOf(payload)?.kind;
-    return world.structure && kind !== "give" ? undefined : { named: textsIn(payload) };
+    return ((kind === "pickup" || kind === "give") &&
+      policy.games?.some((game) => game.players.max > 1)) ||
+      (world.structure && kind !== "give")
+      ? undefined
+      : { named: textsIn(payload) };
   },
   run(act, { action }) {
     const held = heldBy(act);
@@ -129,9 +134,12 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           : action.kind === "give"
             ? action.recipient
             : actorHolding(payload);
-      const { learnedBy } = payload as MobilityPayload;
+      const { learnedBy, recallWitnesses: witnesses } = payload as MobilityPayload;
       const passed = passingFacts(
-        holderFacts(state, action.objectId, holder, { gift: !!learnedBy }),
+        holderFacts(state, action.objectId, holder, {
+          gift: !!learnedBy,
+          witnesses,
+        }),
         payload,
       );
       const next = learnedBy ? recordDiscovery(passed, learnedBy, action.objectId) : passed;
