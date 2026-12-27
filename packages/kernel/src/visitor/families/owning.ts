@@ -23,6 +23,7 @@ import type { VisitorMap } from "../map.js";
 import { ownerInWords } from "../owning.js";
 import type { MobilityState } from "../possessions.js";
 import { visitorInView, visitorTargetDenial } from "../reach.js";
+import { enterable } from "../rooms.js";
 import { visitorItemById } from "../things.js";
 
 /** What a visitor does about whose a thing is ([ownership](../../../../domain/docs/ownership.md)). */
@@ -71,9 +72,11 @@ export function decideVisitorOwning(
     const item = visitorItemById(policy, objectId);
     const holder = possessions.find((p) => p.objectId === objectId)?.holder;
     const held = holder?.kind === "persona" && holder.personaId === personaId;
-    // Check reach before naming an owner. Only open containers expose their contents.
+    // Check reach before naming an owner. Offers try every thing, so walk the container
+    // tree only when the target has a parent.
     if (
       !item ||
+      !enterable(policy, spaceId) ||
       thing.spaceId !== spaceId ||
       (thing.lifecycle && thing.lifecycle.status !== "active") ||
       (holder && !held) ||

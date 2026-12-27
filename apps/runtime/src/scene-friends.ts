@@ -24,11 +24,10 @@ export async function describeHandling(
   shown: (id: string) => Promise<ReturnType<typeof visitorItem>>,
   person: (id: string) => { name: string },
   lightChanged: boolean,
+  claim?: string,
 ) {
   const who = person(actor).name;
-  const claim = claimedThing(event.payload);
   if (claim) {
-    if (!state.entities.some((e) => e.objectId === claim && e.spaceId === here)) return;
     const thing = await shown(claim);
     if (!thing) return;
     return { text: `${who} claims ${thing.name}.`, targetId: thing.id };

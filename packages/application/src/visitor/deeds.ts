@@ -1,5 +1,11 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import type { AmountChange, PerceivedAct, VisitorAmountFact, WorldState } from "@clockgrove/domain";
+import type {
+  AmountChange,
+  OwningFact,
+  PerceivedAct,
+  VisitorAmountFact,
+  WorldState,
+} from "@clockgrove/domain";
 import {
   type ActDone,
   containerOpen,
@@ -380,9 +386,9 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
     readonly prior?: readonly unknown[];
     /** What a move moved. */
     readonly action?: { readonly objectId: string };
-    readonly fact?: VisitorAmountFact;
+    readonly fact?: VisitorAmountFact | OwningFact;
   };
-  if (fact?.clash && fact.action === "amounts") {
+  if (fact?.action === "amounts" && fact.clash) {
     const { spaceId, left } = fact.clash;
     return perceiveDeeds(
       event,
@@ -392,14 +398,16 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
     );
   }
   if (!acts.deeds && !acts.did) return undefined;
-  const change = fact?.changes?.[0];
+  const change = fact?.action === "amounts" ? fact.changes[0] : undefined;
   // What went in with another, or was used up, may be gone: it was done at what it went into.
   const targetId =
     change?.type === "amount.joined"
       ? change.payload.toObjectId
       : change?.type === "amount.made"
         ? change.payload.made.objectId
-        : (action?.objectId ?? acts.did?.thingId);
+        : fact?.action === "own-pass"
+          ? fact.objectId
+          : action?.objectId;
   return (state, policy, options) => {
     // The owner can see the return even when the thing breaks on impact.
     if (prior) state = beforeDamage(state, { prior });

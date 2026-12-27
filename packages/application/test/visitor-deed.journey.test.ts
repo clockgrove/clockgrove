@@ -927,12 +927,11 @@ it("replays a claim as a silent act for residents who saw it", async () => {
     ...birth,
     entities: [at("cup", hall, 5, thing("oak", 50)) as never, ...birth.entities],
   });
-  const { known } = await lived(
-    false,
-    [["visitor.commons", { action: { kind: "own-claim", objectId: "cup" } }, []]],
-    start,
-    { entities: [...visitors(false).entities, named("cup")] },
-  );
+  const map = { entities: [...visitors(false).entities, named("cup")] };
+  const action = { kind: "own-claim", objectId: "cup" };
+  const { known } = await lived(false, [["visitor.commons", { action }, []]], start, map);
   expect(told(known.keeper!)).toEqual([["claimed cup"]]);
   expect(known.porter).toEqual([]);
+  const dark = await lived(true, [["visitor.commons", { action }, ["cup"]]], start, map);
+  expect(dark.known.keeper).toEqual([]);
 });
