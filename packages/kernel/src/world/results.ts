@@ -106,7 +106,7 @@ export function immediateCommandResult(
 
 export function physicalEmitter(context: WorldContext) {
   const { state, input } = context;
-  return (data: { type: string; payload: unknown }) => {
+  return (data: { type: string; payload: unknown }): "harm.consent" | undefined => {
     const event = {
       schemaVersion: 1,
       tenantId: state.tenantId,
@@ -123,7 +123,7 @@ export function physicalEmitter(context: WorldContext) {
       map?.playerNeeds?.harmSteps?.deepWater &&
       (event.type === "character.arrived" ||
         event.type === "lift.carried" ||
-        event.type === "place.arrived")
+        (event.type === "place.arrived" && !input.crossing?.departure.fromDeepWater))
     ) {
       const criticalHealth = input.pack.pack.policy.wellbeing?.criticalHealth;
       const before = context.workingState();
@@ -133,19 +133,29 @@ export function physicalEmitter(context: WorldContext) {
           ([space, depth]) => space === event.payload.spaceId && depth === "deep",
         )
       ) {
+        // Arrival stages players at the threshold until their individual moves.
+        // Preview the party in the receiving room without changing that replay order.
+        const preview =
+          event.type === "place.arrived"
+            ? { ...event, payload: { ...event.payload, fromSpaceId: event.payload.spaceId } }
+            : event;
         const water = settleHarm(
-          reduceWorldEvent(before, event),
+          reduceWorldEvent(before, preview),
           map,
           { kind: "deepWater", before },
           ("water-" + before.revision) as EventId,
           criticalHealth,
         );
-        if (!water.ok)
+        if (!water.ok) {
+          if (event.type === "place.arrived") return "harm.consent";
           throw new RefusalSignal(
             refusal("precondition-failed", "payload.toSpaceId", "harm.consent"),
           );
-        if (water.changes.length)
-          return context.emit({ ...event, waterHarm: { changes: water.changes, criticalHealth } });
+        }
+        if (water.changes.length) {
+          context.emit({ ...event, waterHarm: { changes: water.changes, criticalHealth } });
+          return;
+        }
       }
     }
     context.emit(event);

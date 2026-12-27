@@ -77,11 +77,13 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
     readonly payload: {
       readonly cargo: Readonly<Record<string, unknown>>;
       readonly player?: object;
+      readonly fromDeepWater?: true;
     };
   };
-  const { player, ...told } = crossed.payload;
+  const { player, fromDeepWater, ...told } = crossed.payload;
   const { stances, visitor, companions, ...cargo } = told.cargo;
   if (
+    fromDeepWater === undefined &&
     stances === undefined &&
     visitor === undefined &&
     companions === undefined &&

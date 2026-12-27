@@ -81,7 +81,9 @@ export function settlePlayerClock(
       const changes = contact.changes.map((change) => {
         if ("objectId" in change.target) return change;
         const key = visitorKey(change.target);
-        const from = health.get(key);
+        // The incoming party spent the interval in transit. Its approved contact
+        // already carries cargo health under the destination identities.
+        const from = event.type === "place.arrived" ? change.from : health.get(key);
         const loss = change.kind !== "battle" ? rules.harmSteps?.[change.kind] : undefined;
         if (loss === undefined || from === undefined)
           throw new Error("Missing physical contact terms");

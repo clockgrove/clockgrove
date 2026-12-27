@@ -222,6 +222,10 @@ export function departTo(
   const theirs = decisionsOf(changes.schedules).filter(({ payload }) =>
     moving.has(payload.objectId),
   );
+  const fromSpaceId = player?.body.spaceId ?? traveller!.spaceId;
+  const fromDeepWater =
+    input.search?.map.playerNeeds?.harmSteps?.deepWater &&
+    state.elements?.water.some(([space, depth]) => space === fromSpaceId && depth === "deep");
   (settle as (event: PlaceEventData) => void)({
     type: "place.departed",
     payload: {
@@ -233,7 +237,8 @@ export function departTo(
       ...(isCharacter(traveller) &&
         residentTracks(input.ground, state, traveller, room.spaceId, along, "departs")),
       fromPlaceId: state.place!.placeId,
-      fromSpaceId: player?.body.spaceId ?? traveller!.spaceId,
+      fromSpaceId,
+      ...(fromDeepWater && { fromDeepWater: true }),
       toPlaceId: room.placeId,
       toSpaceId: room.spaceId,
       toFrameId: room.frameId,
@@ -323,7 +328,7 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
     crossing.departedAt > state.simulationTime
   )
     return refuse("payload.departureEventId");
-  const emit = physicalEmitter(context) as (event: PlaceEventData) => void;
+  const emit: (event: PlaceEventData) => "harm.consent" | undefined = physicalEmitter(context);
   const { departure, departedAt } = crossing;
   const { objectId, player, cargo, fromPlaceId, fromSpaceId } = departure;
   const answers = {
@@ -340,14 +345,15 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
       },
     });
   } else {
-    const check = turnedAway(state, crossing);
-    if (check !== undefined) {
+    const turnAway = (check: string) => {
       emit({ type: "place.refused", payload: { ...answers, fromPlaceId, check } });
       return immediateCommandResult(context);
-    }
+    };
+    const check = turnedAway(state, crossing);
+    if (check !== undefined) return turnAway(check);
     const frame = state.spatialFrames.find(({ frameId }) => frameId === departure.toFrameId)!;
     const actor = objectId && cargo.entities.find((one) => one.objectId === objectId);
-    emit({
+    const denied = emit({
       type: "place.arrived",
       payload: {
         ...answers,
@@ -370,6 +376,7 @@ function runAnswer(context: WorldContext): HandlerOutput<WorldState, WorldHandle
         cargo,
       },
     });
+    if (denied) return turnAway(denied);
   }
   let { schedules } = input;
   const scheduleMutations = [];
