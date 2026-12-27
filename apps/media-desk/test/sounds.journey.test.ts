@@ -284,3 +284,18 @@ it("plays the clip on a return and when the player asks, never on every message"
   expect(await quiet.message(answer, undefined, { asked: true }).clip).toBeNull();
   expect(sent).toHaveBeenCalledTimes(3);
 });
+
+it("gives a clip when one sharp sound stands over a faint bed", async () => {
+  const click = tone(0.001, 1000);
+  const parts = [
+    { id: "bed", file: "bed", role: "bed", start: 0, name: "wind", levelDb: -40 },
+    { id: "click", file: "click", role: "effect", start: 1, name: "a click" },
+  ] as const;
+  const files = new Map([
+    ["bed", tone(5, 220)],
+    ["click", click],
+  ]);
+  const clip = await assetgroveMixer().mix(parts, files, { signal: AbortSignal.timeout(20_000) });
+  expect(clip.mediaType).toBe("audio/mpeg");
+  expect(clip.transcript.map((entry) => "name" in entry && entry.name)).toContain("a click");
+});
