@@ -2746,9 +2746,6 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
   ) {
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
-    if (owner?.policy.time === "play")
-      throw new AuthorizationRefusedError("time here moves only with what the player does");
     return this.advanceTo(scope, target, ownerGeneration, onStep);
   }
 
@@ -2758,12 +2755,15 @@ export class PostgreSqlCommandOwner {
     target: ClockAdvanceTarget,
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
-    /** The undo line every step must still find the world on. */
-    undoLine?: bigint,
+    /** Only work brought by a place message may advance a played clock. */
+    message?: PlaceMessage,
   ) {
     const budget = newCatchUpBudget();
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    if (message === undefined && owner.policy.time === "play")
+      throw new AuthorizationRefusedError("time here moves only with what the player does");
+    const undoLine = message?.undoLine;
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
@@ -3066,7 +3066,7 @@ export class PostgreSqlCommandOwner {
           { throughMs },
           ownerGeneration,
           undefined,
-          message.undoLine,
+          message,
         );
         if (!complete) throw new WorldCatchingUpError();
       };
