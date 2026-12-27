@@ -44,7 +44,7 @@ const variants = {
     "propose",
     "vote",
   ],
-  damage: ["hit", "mend"],
+  damage: ["hit", "mend", "strike"],
   elements: ["pour", "hold"],
   fastening: ["fasten", "unfasten", "force", "bar", "brace"],
   games: [
@@ -104,6 +104,8 @@ it("covers every application visitor command and act with a play tool", () => {
   const tools = new Set(guestTools.flatMap((t) => t.names));
   expect(tools.has("play_act")).toBe(true);
   const acts = new Set(playedActs.keys());
+  // The object use named strike cannot target a player.
+  expect(acts.has("strike")).toBe(true);
   const choices = (act: string, field: string) =>
     (playedActs.get(act)?.properties[field]?.enum ?? []) as string[];
   const carrying = choices("carry", "act");

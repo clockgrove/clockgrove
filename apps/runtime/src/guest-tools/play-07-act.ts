@@ -72,6 +72,14 @@ definePlayedAct("bar", {
       ...(confirm !== undefined && { confirmCommandId: confirm }),
     }),
 });
+definePlayedAct("strike", {
+  description:
+    "Strike a player with a held tool where agreed harm is allowed. Use the player's id from the people in your look as targetId.",
+  properties: { toolId: text, targetId: text },
+  optional: [],
+  run: (shared, { token, toolId, targetId }) =>
+    shared.act(String(token), "use", { action: { kind: "strike", toolId, targetId } }),
+});
 for (const name of ["hit", "mend"]) {
   definePlayedAct(name, {
     description:

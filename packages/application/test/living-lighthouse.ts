@@ -4,6 +4,7 @@ import {
   createWorldState,
   type OwnershipPolicy,
   reduceWorldEvent,
+  splitIntoPlaces,
   visitorKey,
   type WorldEvent,
   type WorldState,
@@ -266,7 +267,15 @@ export async function living(
             attribution: byCharacter ? { effectiveActorId: who } : identity,
           } as never;
           const led = visitorsJudged(command, state.lifts, visitorsOf(state));
+          const remote = pack.policy.places?.[1]?.spaces[0];
           append = step({
+            ...(remote && {
+              elsewhere: {
+                memberships: [{ ...identity, spaceId: remote }],
+                present: false,
+                players: 0,
+              },
+            }),
             characterAnswers,
             warningActHash,
             clockPolicy,
@@ -365,6 +374,17 @@ export async function living(
     act,
     policy,
     state: () => state,
+    separate(spaceId: string) {
+      pack.policy.places = [
+        { placeId: "here", spaces: spaces.map(({ id }) => id).filter((id) => id !== spaceId) },
+        { placeId: "there", spaces: [spaceId] },
+      ];
+      state = splitIntoPlaces(
+        pack.policy,
+        state,
+        spaces.map(({ id, frame }) => ({ spaceId: id, frameId: frame.frameId })),
+      )[0]!.state;
+    },
     critical(who: Player) {
       state = createWorldState({
         ...state,
