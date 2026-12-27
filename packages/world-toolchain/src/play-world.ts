@@ -146,7 +146,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     player: number,
     type: string,
     payload: object,
-    role?: string,
+    roles: readonly string[],
     branches?: PlayBranches,
     warningActHash?: string,
   ) {
@@ -184,7 +184,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
       inputs: {
         ...authorization,
         ...identity,
-        roles: role ? [decodeOpaqueId(role, "RoleId")] : [],
+        roles: roles.map((role) => decodeOpaqueId(role, "RoleId")),
         grants: [decodeOpaqueId("runtime:world-command", "GrantRef")],
       },
     });
@@ -381,17 +381,17 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     player: number,
     type: string,
     payload: object,
-    role?: string,
+    roles: readonly string[],
     branches?: PlayBranches,
   ) {
-    const first = await submit(before, player, type, payload, role, branches);
+    const first = await submit(before, player, type, payload, roles, branches);
     if (first.warning === undefined) return first;
     const confirmed = await submit(
       { ...before, sequence: before.sequence + 1 },
       player,
       type,
       { ...payload, confirmCommandId: first.id },
-      role,
+      roles,
       branches,
       first.warning,
     );
@@ -402,11 +402,11 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
-  async function menu(position: Position, player: number, role?: string) {
+  async function menu(position: Position, player: number, roles: readonly string[]) {
     const cache = menus.get(position) ?? new Map<number, readonly VisitorOffer[]>();
     if (cache.has(player)) return cache.get(player);
     try {
-      await act(position, player, "visitor.referee", { action: "What now?" }, role);
+      await act(position, player, "visitor.referee", { action: "What now?" }, roles);
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
       const offers = error.prepared.request.menu?.acts;

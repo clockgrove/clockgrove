@@ -184,6 +184,7 @@ export function livingSteps(calls, lookAt, observe) {
   const game = win.answer.ended.find(winner);
   /** @type {Data[]} */
   const visitors = [];
+  let town = false;
   const slots = new Map();
   const steps = [];
   // A renamed object can reappear in another player's inventory or room.
@@ -198,6 +199,7 @@ export function livingSteps(calls, lookAt, observe) {
     const entering = ["play_start", "play_join"].includes(call.name);
     const identity = call.player ?? (entering ? answer.token : call.input?.token) ?? 1;
     if (entering && !slots.has(identity)) {
+      if (!visitors.length) town = call.name === "play_join";
       visitors.push(visitorOf(answer));
       slots.set(identity, visitors.length);
     }
@@ -222,6 +224,7 @@ export function livingSteps(calls, lookAt, observe) {
       const after = look && lookAt(look, visitor.known);
       steps.push({
         player,
+        ...(town && !steps.length && { town: true }),
         seated: visitors.length,
         action,
         ...(outcome.ruling && { ruled: true }),

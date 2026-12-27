@@ -1,3 +1,4 @@
+import { GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
@@ -52,7 +53,11 @@ async function check(
       ? policy.games[0]
       : policy.games?.find(({ id }) => id === options["--game"]);
   if (!game) return failure("UNSUPPORTED_GAME", "Select a declared game.");
-  const role = game.players.roles?.[0];
+  const guests = game.players.guests !== false;
+  const eligible = game.players.roles;
+  const role = eligible?.find((candidate) => !guests || GUEST_PLAYER_ROLES.includes(candidate));
+  const roles = guests ? GUEST_PLAYER_ROLES : [...new Set(["world-member", role!])];
+  const audience = { guests, roles, ...(eligible && { eligible }) };
   const residents = game.turns?.characters ?? [];
   const minimum = Math.max(1, game.players.min - residents.length);
   const players = Math.min(
@@ -65,6 +70,8 @@ async function check(
     .map((e) => e.id);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
   if (replay && !Array.isArray(replay)) {
+    if (!guests)
+      return failure("NOT_FOR_GUESTS", `${game.id} requires signed-in players with one of: ${eligible!.join(", ")}.`, audience);
     if (!playSteps) throw new Error("Walkthrough requires the guest tools");
     const { acts } = replay;
     const index = acts.findIndex((step) => step.player > players || (step.seated ?? 0) > players);
@@ -80,7 +87,7 @@ async function check(
         `Step ${problem.index} (${problem.kind}): ${problem.difference}`,
         { index: problem.index - 1 },
       );
-    const result = { ending: ending?.ending ?? null, steps: acts.length };
+    const result = { ...audience, ending: ending?.ending ?? null, steps: acts.length };
     return ending?.players.some((p) => p.result === "win")
       ? succeed(result)
       : failure("NOT_WON", "The walkthrough did not win.", result);
@@ -124,7 +131,7 @@ async function check(
     type: string,
     payload: object,
     branches: PlayBranches,
-  ) => world.act(before, player, type, payload, role, branches);
+  ) => world.act(before, player, type, payload, roles, branches);
   async function enter(player: number, action?: object) {
     const joined = action
       ? await act(initial, player, "visitor.commons", { action }, opening)
@@ -171,7 +178,7 @@ async function check(
     const cmd = command(
       step,
       gameId,
-      step.kind === "offer" ? ((await world.menu(position, step.player, role)) ?? []) : [],
+      step.kind === "offer" ? ((await world.menu(position, step.player, roles)) ?? []) : [],
     );
     if (!cmd) return { refusal: "Act not offered here." } as const;
     const { type, payload } = cmd;
@@ -199,6 +206,7 @@ async function check(
       position = next.position;
     }
     const result = {
+      ...audience,
       ending: ending(position)?.ending ?? null,
       elapsedMs: elapsed(position),
       steps: replay.length,
@@ -297,7 +305,7 @@ async function check(
       objects,
       scope,
       limit,
-      (player) => world.menu(position, player, role),
+      (player) => world.menu(position, player, roles),
     )) {
       if (typeof group === "string") {
         stopped = group;
@@ -380,7 +388,7 @@ async function check(
     stopped = `event not observed: ${game.start.type}`;
   const forced = outcomes.forced(visits, !stopped);
   const result = {
-    scope: { game: game.id, players, seated, ...(role && { role }), acts: [...acts], objects },
+    scope: { game: game.id, players, seated, ...audience, ...(role && { role }), acts: [...acts], objects },
     forcedWin: forced(0),
     positions: visits.length,
     attempts,
