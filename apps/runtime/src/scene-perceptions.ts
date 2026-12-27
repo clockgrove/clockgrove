@@ -1322,7 +1322,7 @@ export async function readScenePerceptions(
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
-    const doer = event.attribution.personaId;
+    const doer: WorldPersonaId | undefined = actingPersona;
     if ((handled || media) && visitors && doer) {
       const own =
         event.principalId === principalId &&
