@@ -6,11 +6,11 @@ type Entry = { token?: string; name?: string };
 /** Acts are supplied by the world's registered families. Fill in the fields of a may.act choice. */
 export type LivingAction = {
   kind: string;
-  exit?: string;
-  text?: string;
-  thingId?: string;
-  target?: string;
-  personId?: string;
+  exit?: string | undefined;
+  text?: string | undefined;
+  thingId?: string | undefined;
+  target?: string | undefined;
+  personId?: string | undefined;
   [field: string]: unknown;
 };
 

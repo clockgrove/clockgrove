@@ -141,7 +141,11 @@ function chosenName(name?: string) {
   return { name: parsed.data };
 }
 type Entering = LivingInputs["play_worlds"] & { readonly guest?: string };
-async function tokenOf({ token, guest }: Entering, { program }: GuestToolContext) {
+async function tokenOf(
+  token: string | undefined,
+  guest: string | undefined,
+  { program }: GuestToolContext,
+) {
   if (guest === undefined || program === undefined) return token;
   if (token !== undefined) throw refuse("Pass guest or token, not both.");
   return String((await accepted(await program.guest(guest))).token);
@@ -174,7 +178,7 @@ definePlayTool({
   ],
   programProperties,
   run: async (shared, { guest, token, ...args }, context) => {
-    const player = await tokenOf({ guest, token }, context);
+    const player = await tokenOf(token, guest, context);
     // A key is its player's own. One who has no token yet would be someone new on every repeat, and
     // each would start another world: they get their token first, and nothing is started.
     if (args.key !== undefined && player === undefined)
@@ -202,7 +206,7 @@ defineSharedTool<Entering>({
   programProperties,
   readOnly: true,
   run: async (shared, args, context) => {
-    const token = await tokenOf(args, context);
+    const token = await tokenOf(args.token, args.guest, context);
     if (!token) throw refuse("Use the player's token or program guest name.");
     const worlds = [];
     for (const world of await playerWorlds(shared, token)) {
@@ -232,7 +236,7 @@ definePlayTool({
   run: async (shared, { guest, token, worldName, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)
       throw refuse("Pass an invitation or a worldId, not both.");
-    const resumed = await tokenOf({ guest, token }, context);
+    const resumed = await tokenOf(token, guest, context);
     if (worldName !== undefined) {
       if (!resumed || way.invitation !== undefined || way.worldId !== undefined)
         throw refuse("Use worldName with the same guest or token and no other destination.");
