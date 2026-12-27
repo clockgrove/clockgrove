@@ -44,12 +44,32 @@ it("keeps private play, invitations, passes and page reloads outside town", asyn
   const { client: other } = eventClient("second app");
   await other.connect(new StreamableHTTPClientTransport(new URL("/mcp", world.origin)));
   onTestFinished(() => other.close());
-  const next = await other.callTool({ name: "use_pass", arguments: { pass: pass.value.pass } });
-  const answer = next.content[0];
-  if (next.isError || answer?.type !== "text") throw new Error("pass refused");
-  const resumed = JSON.parse(answer.text);
+  async function carry(words: string, endOld = false) {
+    const next = await other.callTool({ name: "use_pass", arguments: { pass: words, endOld } });
+    const answer = next.content[0];
+    if (next.isError || answer?.type !== "text") throw new Error("pass refused");
+    return JSON.parse(answer.text);
+  }
+  const resumed = await carry(pass.value.pass);
   expect(resumed.personaId).toBe(personaId);
   expect(await guestScope(world.origin, resumed.token)).toEqual(scope);
+  const watch = await call("play_invite", { token, kind: "watch" });
+  const watcher = await call("play_join", { invitation: watch.value.invitation });
+  expect(watcher).toMatchObject({ error: false, value: { as: "watch" } });
+  const original = watcher.value.token;
+  const watchingPass = await call("make_pass", { token: original });
+  expect(watchingPass.error).toBe(false);
+  const action = { kind: "say", text: "Welcome to the garden." };
+  expect((await call("play_act", { token, action })).error).toBe(false);
+  const watching = await carry(watchingPass.value.pass, true);
+  expect(watching).toMatchObject({
+    as: "watch",
+    look: { watching: true },
+    speech: [{ text: action.text }],
+  });
+  expect(await guestScope(world.origin, watching.token)).toEqual(scope);
+  expect((await call("play_look", { token: original })).error).toBe(true);
+  expect((await call("play_act", { token: watching.token, action })).error).toBe(true);
   const town = await poster(world.origin)("/v1/private-games/guest", { world: world.scope }, token);
   const back = (await town.json()) as { token: string };
   expect(await call("play_join", { token: back.token })).toMatchObject(closed);
