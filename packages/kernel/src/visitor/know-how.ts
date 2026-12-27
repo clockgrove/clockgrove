@@ -13,11 +13,9 @@ import {
 import { visitorBodySenses } from "./body-senses.js";
 import { ownStart } from "./game-starts.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
-import type { VisitorMap } from "./map.js";
 
 /** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
-type PeopleMap = Pick<VisitorMap, "knowHow" | "tiredness" | "gameActor" | "bodySenses"> &
-  Pick<CarryingMap, "facts">;
+type PeopleMap = Pick<CarryingMap, "knowHow" | "tiredness" | "gameActor" | "bodySenses" | "facts">;
 
 type People = Pick<WorldState, "entities" | "visitors" | "games">;
 
@@ -47,7 +45,7 @@ const nameOf = ({ knowHow }: PeopleMap, id: string) =>
   knowHow?.find((kind) => kind.id === id)?.name ?? id;
 
 /** Common literacy and a lesson held by this person are independent ways to read a script. */
-export function readsWriting(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
+function readsWriting(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
   const script = visitorFact(policy, objectId, "script");
   if (script === undefined) return true;
   const reads = visitorFact(policy, VISITOR_BODY_KIND, "reads");
@@ -62,6 +60,15 @@ export function readsWriting(policy: PeopleMap, state: People, person: Holder, o
 function message(policy: PeopleMap, objectId: string) {
   const record = visitorFactRecord(policy, objectId, "writing");
   return !record?.secret && typeof record?.value === "string" ? record.value : undefined;
+}
+
+/** The words and the notice are mutually exclusive, for examination and the read act alike. */
+export function writingFor(policy: PeopleMap, state: People, person: Holder, objectId: ObjectId) {
+  const words = message(policy, objectId);
+  if (words === undefined) return;
+  return readsWriting(policy, state, person, objectId)
+    ? { words }
+    : { notice: "There is writing here you cannot read." };
 }
 
 /** What someone knows, by name, in the pack's order. */
@@ -207,15 +214,16 @@ export function decideReading(
   person: Holder,
   objectId: ObjectId,
 ) {
-  const writing = visitorFactRecord(policy, objectId, "writing");
-  if (!visitorBodySenses(policy).includes("sight") || writing?.secret)
+  if (
+    !visitorBodySenses(policy).includes("sight") ||
+    visitorFactRecord(policy, objectId, "writing")?.secret
+  )
     return refuse("nothing-to-learn", "There is nothing to learn from that.");
-  if (writing?.value !== undefined && !readsWriting(policy, state, person, objectId))
-    return refuse("know-how", "There is writing here you cannot read.");
+  const writing = writingFor(policy, state, person, objectId);
+  if (writing?.notice) return refuse("know-how", writing.notice);
   const kinds = (policy.knowHow ?? []).filter(
     ({ readIn, writingIn }) =>
-      readIn?.includes(objectId) ||
-      (writingIn === objectId && message(policy, objectId) !== undefined),
+      readIn?.includes(objectId) || (writingIn === objectId && writing?.words !== undefined),
   );
   if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
   const known = knowledge(policy, state, person);

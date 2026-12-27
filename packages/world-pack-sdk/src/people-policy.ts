@@ -1,4 +1,5 @@
 import { fail } from "./errors.js";
+import { factValue } from "./facts.js";
 import { uses } from "./game/acts.js";
 import { exact, text } from "./validation/shape.js";
 
@@ -92,6 +93,8 @@ export function parseKnowHow(
     const readsScript = Object.hasOwn(rule, "readsScript")
       ? text(rule.readsScript, at + ".readsScript", CODE)
       : undefined;
+    if (readsScript && factValue("script", readsScript) === undefined)
+      fail(CODE, at + ".readsScript", "expected a script phrase");
     const writingIn = Object.hasOwn(rule, "writingIn")
       ? thing(rule.writingIn, at + ".writingIn")
       : undefined;

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 16
+// test-seconds: 18
 // test-claim: A visitor learns a script by reading, demonstration, practice or telling and can tell only the message.
 // test-reason: The installed facts, private guest answers and lasting lessons meet in the PostgreSQL visitor path.
 import { expect, it } from "vitest";
@@ -61,7 +61,13 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const unreadable =
     "A high-backed oak chair. It is made of wood. There is writing here you cannot read.";
   expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
-  expect(await read(b.token, chair)).toMatchObject({ status: "refused", code: "know-how" });
+  const refused = await run(b.token, "shared_commons", { kind: "read", objectId: chair });
+  expect(refused.outcome).toMatchObject({
+    status: "refused",
+    code: "know-how",
+    reason: "There is writing here you cannot read.",
+  });
+  expect(JSON.stringify(refused)).not.toContain(words);
   expect(await teach(note.id)).toMatchObject({ status: "refused", code: "not-known" });
   expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
   expect(await examine(a.token)).toMatchObject({

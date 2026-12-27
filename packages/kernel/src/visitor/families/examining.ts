@@ -20,7 +20,7 @@ import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { forceMarks, thingFasteningHold } from "../fastenings.js";
-import { readsWriting } from "../know-how.js";
+import { writingFor } from "../know-how.js";
 import { visitorDark } from "../light.js";
 import {
   type CarryingMap,
@@ -314,12 +314,11 @@ export function examineThing(
     },
   );
   const seen = senses.includes("sight");
-  const writing = seen ? visitorFactRecord(policy, objectId, "writing") : undefined;
-  const visible = !writing?.secret && typeof writing?.value === "string";
-  const unreadable =
-    visible && !readsWriting(policy, current.state, personaHolder(visitor.personaId), objectId);
-  if (visible && !unreadable)
-    facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.value) });
+  const writing = seen
+    ? writingFor(policy, current.state, personaHolder(visitor.personaId), objectId)
+    : undefined;
+  if (writing?.words)
+    facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.words) });
   // What an act made or divided off already says how many it is in its description.
   const more = facts.filter(({ fact }) => !(seen && thing.made && fact === "amount"));
   const marks =
@@ -332,10 +331,10 @@ export function examineThing(
     ...(marks ? [marks.trim()] : []),
     ...(more.length
       ? more.map(({ words }) => words)
-      : marks || unreadable
+      : marks || writing?.notice
         ? []
         : ["You notice nothing more about it."]),
-    ...(unreadable ? ["There is writing here you cannot read."] : []),
+    ...(writing?.notice ? [writing.notice] : []),
   ].join(" ");
   return { ok: true, objectId, examined: { targetId: view.id, name: view.name, text, facts } };
 }
