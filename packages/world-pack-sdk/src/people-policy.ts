@@ -95,9 +95,19 @@ export function parseKnowHow(
     const writingIn = Object.hasOwn(rule, "writingIn")
       ? thing(rule.writingIn, at + ".writingIn")
       : undefined;
-    if (writingIn && (readsScript || rule.readIn || rule.workedOutBy || rule.knownBy || (rule.teaching && rule.teaching !== "told")))
+    if (
+      writingIn &&
+      (readsScript ||
+        rule.readIn ||
+        rule.workedOutBy ||
+        rule.knownBy ||
+        (rule.teaching && rule.teaching !== "told"))
+    )
       fail(CODE, at, "a written message can only be read there or told");
-    const opens = (readsScript || writingIn) && Array.isArray(rule.opens) ? rule.opens : list(rule.opens, at + ".opens");
+    const opens =
+      (readsScript || writingIn) && Array.isArray(rule.opens)
+        ? rule.opens
+        : list(rule.opens, at + ".opens");
     let workedOutBy: KnowHow["workedOutBy"];
     if (Object.hasOwn(rule, "workedOutBy")) {
       const where = `${at}.workedOutBy`;

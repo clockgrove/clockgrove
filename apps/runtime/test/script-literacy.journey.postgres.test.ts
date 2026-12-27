@@ -23,8 +23,19 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
     ],
     policy: {
       knowHow: [
-        { ...cipher, opens: [], readsScript: cipher.name, readIn: ["beacon.chest"], teaching: "shown" },
-        { ...runes, opens: [], readsScript: runes.name, workedOutBy: { kind: "act", act: "pickup" } },
+        {
+          ...cipher,
+          opens: [],
+          readsScript: cipher.name,
+          readIn: ["beacon.chest"],
+          teaching: "shown",
+        },
+        {
+          ...runes,
+          opens: [],
+          readsScript: runes.name,
+          workedOutBy: { kind: "act", act: "pickup" },
+        },
         { ...note, opens: [], writingIn: chair },
       ],
     },
@@ -51,7 +62,8 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   });
   expect(await read(a.token, chair)).toMatchObject({ learned: [note.id] });
   expect((await look(a.token)).knowHow).toEqual([
-    { ...cipher, source: "read" }, { ...note, source: "read", writing: words },
+    { ...cipher, source: "read" },
+    { ...note, source: "read", writing: words },
   ]);
   expect(JSON.stringify(await look(b.token))).not.toContain(words);
   expect(await teach(note.id)).toMatchObject({ status: "committed" });
@@ -67,7 +79,9 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(JSON.stringify(await look(b.token))).not.toContain(second);
   await teach(runes.id);
   expect((await look(b.token)).knowHow).toEqual([
-    { ...cipher, source: "shown" }, { ...runes, source: "told" }, told,
+    { ...cipher, source: "shown" },
+    { ...runes, source: "told" },
+    told,
   ]);
   expect((await examine(b.token, desk)).text).toContain(second);
 });

@@ -316,7 +316,8 @@ export function examineThing(
   const seen = senses.includes("sight");
   const writing = seen ? visitorFactRecord(policy, objectId, "writing") : undefined;
   const visible = !writing?.secret && typeof writing?.value === "string";
-  const unreadable = visible && !readsWriting(policy, current.state, personaHolder(visitor.personaId), objectId);
+  const unreadable =
+    visible && !readsWriting(policy, current.state, personaHolder(visitor.personaId), objectId);
   if (visible && !unreadable)
     facts.push({ fact: "writing", senses: ["sight"], ...factInWords("writing", writing.value) });
   // What an act made or divided off already says how many it is in its description.

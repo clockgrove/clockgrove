@@ -11,12 +11,13 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { visitorBodySenses } from "./body-senses.js";
-import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
 import { ownStart } from "./game-starts.js";
+import { type CarryingMap, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 
 /** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
-type PeopleMap = Pick<VisitorMap, "knowHow" | "tiredness" | "gameActor" | "bodySenses"> & Pick<CarryingMap, "facts">;
+type PeopleMap = Pick<VisitorMap, "knowHow" | "tiredness" | "gameActor" | "bodySenses"> &
+  Pick<CarryingMap, "facts">;
 
 type People = Pick<WorldState, "entities" | "visitors" | "games">;
 
@@ -52,7 +53,10 @@ export function readsWriting(policy: PeopleMap, state: People, person: Holder, o
   const reads = visitorFact(policy, VISITOR_BODY_KIND, "reads");
   if (Array.isArray(reads) && reads.includes(script)) return true;
   const known = knowledge(policy, state, person);
-  return policy.knowHow?.some(skill => skill.readsScript === script && known.includes(skill.id)) ?? false;
+  return (
+    policy.knowHow?.some((skill) => skill.readsScript === script && known.includes(skill.id)) ??
+    false
+  );
 }
 
 function message(policy: PeopleMap, objectId: string) {
@@ -67,7 +71,8 @@ export function knownTo(policy: PeopleMap, state: People, person: Holder) {
   return (policy.knowHow ?? []).flatMap(({ id, name, writingIn }) => {
     const source = lessons?.find((one) => one.id === id)?.source;
     if (!known.includes(id)) return [];
-    const writing = writingIn && (source === "read" || source === "told") && message(policy, writingIn);
+    const writing =
+      writingIn && (source === "read" || source === "told") && message(policy, writingIn);
     return [{ id, name, ...(source && { source }), ...(writing && { writing }) }];
   });
 }
@@ -95,7 +100,10 @@ type Skill = NonNullable<PeopleMap["knowHow"]>[number];
 
 function tracks(skill: Skill) {
   return (
-    skill.readsScript !== undefined || skill.writingIn !== undefined || skill.teaching !== undefined || (skill.workedOutBy !== undefined && "act" in skill.workedOutBy)
+    skill.readsScript !== undefined ||
+    skill.writingIn !== undefined ||
+    skill.teaching !== undefined ||
+    (skill.workedOutBy !== undefined && "act" in skill.workedOutBy)
   );
 }
 
@@ -204,8 +212,10 @@ export function decideReading(
     return refuse("nothing-to-learn", "There is nothing to learn from that.");
   if (writing?.value !== undefined && !readsWriting(policy, state, person, objectId))
     return refuse("unreadable", "There is writing here you cannot read.");
-  const kinds = (policy.knowHow ?? []).filter(({ readIn, writingIn }) =>
-    readIn?.includes(objectId) || (writingIn === objectId && message(policy, objectId) !== undefined)
+  const kinds = (policy.knowHow ?? []).filter(
+    ({ readIn, writingIn }) =>
+      readIn?.includes(objectId) ||
+      (writingIn === objectId && message(policy, objectId) !== undefined),
   );
   if (kinds.length === 0) return refuse("nothing-to-learn", "There is nothing to learn from that.");
   const known = knowledge(policy, state, person);

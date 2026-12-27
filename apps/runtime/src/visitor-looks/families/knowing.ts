@@ -26,7 +26,11 @@ export const knowingLookFamily: LookFamily<"knowing"> = {
         return {
           ...(knowHow && {
             knowHow: knownTo(
-              { ...policy, ...(facts && { facts }), gameActor: { ...visitor, principalId: authorization.principalId } },
+              {
+                ...policy,
+                ...(facts && { facts }),
+                gameActor: { ...visitor, principalId: authorization.principalId },
+              },
               state,
               self,
             ),
