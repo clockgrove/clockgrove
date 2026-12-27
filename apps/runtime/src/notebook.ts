@@ -132,6 +132,7 @@ function names(text: string, name: string): boolean {
 
 /** People, places and things by the ids and names this player's own senses show them by. */
 class Known {
+  readonly #player: (id: string) => ReturnType<typeof publicVisitor>;
   readonly #items = new Map<string, NotebookSubject>();
   /** The places they have seen, by what each was called then: in the dark none has its name. */
   readonly #seen = new Map<string, string>();
@@ -143,6 +144,7 @@ class Known {
     { document: { state } }: HydratedWorldOwner,
     visitor: NonNullable<Parameters<typeof sensesOf>[1]>,
   ) {
+    this.#player = (id) => publicVisitor(state, id);
     const senses = sensesOf(visitorsOf(state), visitor);
     const observer = usesVisitorSenses(policy)
       ? { policy, personaId: visitor.personaId, senses }
@@ -205,7 +207,7 @@ class Known {
   }
 
   player(personaId: string): NotebookSubject {
-    const { id, name } = publicVisitor(personaId as Parameters<typeof publicVisitor>[0]);
+    const { id, name } = this.#player(personaId);
     return { kind: "person", id, name };
   }
 
@@ -421,7 +423,7 @@ export async function readNotebook(
             const by: NotebookTeller | undefined = resident
               ? { id: resident.id, name: resident.name, kind: "inhabitant" }
               : spoken && spoken.kind !== "emote"
-                ? publicVisitor(spoken.speakerPersonaId)
+                ? publicVisitor(state, spoken.speakerPersonaId)
                 : source.type === "character.called" || source.type === "exchange.ended"
                   ? known.teller(full?.actorId)
                   : undefined;

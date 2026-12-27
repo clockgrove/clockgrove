@@ -167,7 +167,7 @@ export async function readGuestPerceptions(
                     category,
                     ...forOnePlayer(speech.kind),
                     speech: {
-                      speaker: publicVisitor(speech.speakerPersonaId),
+                      speaker: publicVisitor(stored.document.state, speech.speakerPersonaId),
                       kind: speech.kind,
                       text: speech.text,
                       ...forOnePlayer(speech.kind),

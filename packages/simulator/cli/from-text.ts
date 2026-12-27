@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  BEHAVIOR_POLICY_TYPE,
   buildWorldPack,
   decodeResource,
   encodeResource,
@@ -11,7 +12,6 @@ import {
 import { previewSeedProjection, runScenario } from "../src/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
 import { BRIEF_DECISION_INTERVAL_MS } from "./brief-pack.js";
-import { winnability } from "./commands/winnability.js";
 import { failed, usage } from "./envelope.js";
 import { isFileSystemError, pathExists, readBytes } from "./input.js";
 import { packPorts, ports } from "./ports.js";
@@ -47,8 +47,36 @@ async function textSource(value: unknown) {
 
   if (!record(value.policy))
     throw new WorldPackError("invalid-input", "policy", "expected a visitor policy");
-  const visitor = { ...value.policy, presentation };
+  if ("game" in value.policy)
+    throw new WorldPackError(
+      "INVALID_POLICY",
+      "policy.game",
+      "Replace game with games[].endings for wins and games[].score.points for points.",
+    );
+  const visitor = {
+    livingOnly: true,
+    sharedGuests: true,
+    maximumPlayers: 1,
+    ...value.policy,
+    presentation,
+  };
   const policy = parseVisitorPolicy(visitor, "policy");
+  const game = policy.games?.[0];
+  if (
+    !policy.livingOnly ||
+    !policy.sharedGuests ||
+    policy.maximumPlayers !== 1 ||
+    policy.games?.length !== 1 ||
+    !game ||
+    game.start.on !== "world" ||
+    game.players.max !== 1 ||
+    !game.score?.points?.length
+  )
+    throw new WorldPackError(
+      "INVALID_POLICY",
+      "policy.games",
+      "Declare one solo game starting on world with games[].endings and games[].score.points. Keep livingOnly and sharedGuests true and maximumPlayers 1.",
+    );
   const places = new Set(policy.spaces.map((space) => space.id));
   if (!record(placements) || Object.keys(placements).length !== policy.entities.length)
     throw new WorldPackError("invalid-input", "placements", "place each entity exactly once");
@@ -113,10 +141,25 @@ async function textSource(value: unknown) {
   const policies = [
     await add("policies/clock.json", "text.clock", {
       type: "clockgrove.clock-policy",
+      time: "play",
       epoch: 0n,
       wallEpoch: "2026-01-01T00:00:00.000Z",
       simulationMillisecondsPerWallMillisecond: 1,
       decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
+    }),
+    // Match the baseline needs rates and weights of generated worlds.
+    await add("policies/behavior.json", "text.behavior", {
+      type: BEHAVIOR_POLICY_TYPE,
+      policy: {
+        schemaVersion: 1,
+        version: "text-1",
+        decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
+        hungerPerInterval: 100,
+        wetnessPerInterval: 100,
+        dryingPerInterval: 100,
+        hungerWeight: 5000,
+        shelterWeight: 5000,
+      },
     }),
     await add("policies/visitors.json", "text.visitors", visitor),
   ];
@@ -151,10 +194,14 @@ async function textSource(value: unknown) {
     ],
     expectedSeedProjectionHash: "0".repeat(64),
   };
-  return { source: { manifest, resources, dependencyArtifacts: [] }, presentation };
+  return {
+    gameId: game.id,
+    source: { manifest, resources, dependencyArtifacts: [] },
+    presentation,
+  };
 }
 
-export const fromText: CommandSpec = {
+export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
   options: ["--brief", "--out"],
   run: (options) =>
     readingOption("--brief", async () => {
@@ -164,7 +211,7 @@ export const fromText: CommandSpec = {
       const bytes = await readBytes(optionValue(options, "--brief"));
       let staging: string | undefined;
       try {
-        const { source, presentation } = await textSource(decodeResource(bytes, "--brief"));
+        const { gameId, source, presentation } = await textSource(decodeResource(bytes, "--brief"));
         const preview = await previewSeedProjection(source, ports);
         if (!preview.ok) return failed(preview.error);
         source.manifest.expectedSeedProjectionHash = preview.value.actual;
@@ -176,7 +223,7 @@ export const fromText: CommandSpec = {
           schemaVersion: 1,
           name: "opening",
           pack: { id, version },
-          // These packs have no behaviour policy, so replay genesis without kernel steps.
+          // Check genesis before the first player enters.
           steps: [],
           assertions: [
             {
@@ -213,7 +260,7 @@ export const fromText: CommandSpec = {
           await mkdir(dirname(file), { recursive: true });
           await writeFile(file, data);
         }
-        const checked = await winnability.run({ "--pack": staging });
+        const checked = await check({ "--pack": staging, "--game": gameId });
         if (checked.status !== "ok") return checked;
         if (await pathExists(out)) return exists();
         await rename(staging, out);
@@ -228,4 +275,4 @@ export const fromText: CommandSpec = {
         if (staging !== undefined) await rm(staging, { recursive: true, force: true });
       }
     }),
-};
+});

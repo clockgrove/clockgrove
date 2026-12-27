@@ -13,7 +13,9 @@ it("streams a private game's outcome only to its own player, through its end and
   timeout: 120_000,
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const open = await start("open", true);
+  const open = await start("open", false, undefined, {
+    policy: { game: { win: { kind: "moved", spaceId: "beacon.gallery" } } },
+  });
   const { call, world } = open;
   const [
     {

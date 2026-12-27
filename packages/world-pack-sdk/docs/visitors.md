@@ -475,6 +475,12 @@ on shared settings. Omit the record and nothing changes. Every field but `claims
 
 ## Games
 
+For a play or either clock, shared guests, a living-only policy or a policy with `games`, declare wins in
+`games[].endings` and points in `games[].score.points`. A win or points supplied only
+in `game` fail validation. The author command `pack validate` checks this even on
+packs without a declared living mode (`requireLivingObjectives`). Living fire and harm
+settings remain available.
+
 An optional `games` list declares up to 16 [games](../../domain/docs/games.md). Omit it and the world has none.
 
 - `id`, `name` and `about` say what it is.

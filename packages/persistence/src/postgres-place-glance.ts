@@ -23,6 +23,8 @@ export interface PlaceGlance {
   readonly state: LockedPartitionState["document"]["state"];
   /** The visitor who looks, at that head. */
   readonly view: VisitorView;
+  /** A vote may name a player outside the look's room. Only for resolving perceived ids. */
+  readonly playerNames?: ReadonlyMap<string, string>;
   readonly brought: Brought;
   /** The clock policy the place runs by, its own pace with it. */
   readonly clockPolicy: TimelineClockPolicy | undefined;
@@ -61,6 +63,13 @@ export function glanceAt(
     state && {
       ...at,
       state,
+      playerNames: new Map(
+        visitors
+          .all()
+          .flatMap(({ personaId, playerName }) =>
+            playerName ? [[personaId, playerName] as const] : [],
+          ),
+      ),
       view: visitorView(state, visitor, at.brought, visitors),
     }
   );

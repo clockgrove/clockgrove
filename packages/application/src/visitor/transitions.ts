@@ -31,7 +31,7 @@ export function witnessedVisit(transition: VisitorTransition, state: WorldState)
 }
 
 /** What stays with a person whichever place they next stand in. */
-export type PersonAsLeft = Pick<VisitorBody, "needs" | "knowHow" | "tiredUntil">;
+export type PersonAsLeft = Pick<VisitorBody, "playerName" | "needs" | "knowHow" | "tiredUntil">;
 
 function placeHalf(value: unknown): PlaceHalf {
   if (value !== "departs" && value !== "arrives" && value !== "returns")

@@ -46,6 +46,8 @@ export interface WorldPackArtifactRef {
 
 /** Composition ports: the SDK itself performs no hashing or I/O. */
 export interface WorldPackPorts {
+  /** Author checks also validate living objectives on packs with no guest or clock mode yet. */
+  readonly requireLivingObjectives?: boolean;
   /** Deterministic, type-preserving bytes for a plain value (strings, safe integers, bigint). */
   canonicalBytes(value: unknown): Uint8Array;
   /** Lowercase hexadecimal SHA-256 of the exact bytes. */

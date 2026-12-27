@@ -38,6 +38,8 @@ export interface VisitorCrossing {
  * may show it.
  */
 export interface VisitorBody extends VisitorIdentity {
+  /** Chosen on first join, local to this world. */
+  readonly playerName?: string;
   readonly needs?: PlayerNeeds;
   /** What they know and how tired they are: `PersonFacts`, shared by all who use the persona. */
   readonly knowHow?: readonly string[];
@@ -170,12 +172,27 @@ export function applyVitals(
   return visitors;
 }
 
+/** A short, single-line label for use in scene captions. */
+export const PLAYER_NAME_LIMIT = 64;
+export const playerNameSchema = z
+  .string()
+  .max(PLAYER_NAME_LIMIT)
+  .refine((text) => !/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(text))
+  .transform((text) => text.trim().replace(/\s+/gu, " "))
+  .refine((text) => /[\p{L}\p{N}\p{P}\p{S}]/u.test(text));
+
+export function guestLabel(personaId: string) {
+  const guest = /^persona-guest-([0-9a-f]{6})/u.exec(personaId)?.[1];
+  return guest && `Guest ${guest}`;
+}
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
   personaId: id,
   spaceId: id.nullable(),
   placedBy: id,
+  playerName: playerNameSchema.optional(),
   coverId: id.optional(),
   steppedOut: z
     .strictObject({
