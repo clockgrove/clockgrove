@@ -67,7 +67,13 @@ for (const time of ["own", "play"] as const)
             },
           ),
         );
-        expect(answer.status).toBe("advanced");
+        expect(
+          answer.status,
+          JSON.stringify(
+            answer.commands.map((c) => c.value),
+            (_, v) => (typeof v === "bigint" ? String(v) : v),
+          ),
+        ).toBe("advanced");
         expect(
           answer.commands
             .flatMap((c) => c.events)
