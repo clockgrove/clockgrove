@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 8
 // test-claim: MCP and HTTP page a live world's visible records in engine order under each place's inspection authority.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -121,6 +121,33 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
           "SELECT string_agg(decision,',' ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='journal' AND principal_id='principal-runtime'",
         ),
       ).toBe(["deny", "deny", "deny", ...Array(5 + 2 * expected.length).fill("allow")].join(","));
+      const burst = advanceCommand(owner.world, "journal-burst", 5n * 86_400_000n, null, {
+        maxInputs: 1024,
+        maxEvents: 4096,
+      });
+      expect((await owner.submit(burst)).status).toBe(200);
+      const full = { ...local, allPlaces: true };
+      const first = (await tool(full)).value as JournalPage;
+      expect(first.events).toHaveLength(100);
+      expect(first.cursor).toHaveLength(2);
+      const next = { ...full, cursor: first.cursor };
+      const second = (await http(next)).body as JournalPage;
+      expect(second.events.length).toBeGreaterThan(0);
+      expect(second.events.length).toBeLessThanOrEqual(100);
+      const townIds = [...first.events, ...second.events]
+        .filter((e) => e.spaceId === scope.spaceId)
+        .map((e) => e.eventId);
+      expect(townIds.length).toBeGreaterThan(100);
+      expect(townIds).toEqual(
+        JSON.parse(
+          await sql(`SELECT json_agg(event_id ORDER BY partition_sequence)
+        FROM clockgrove.journal_events WHERE space_id='${scope.spaceId}' AND partition_sequence<=${townIds.length}`),
+        ),
+      );
+      await sql(
+        `UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE space_id='${upper}'`,
+      );
+      expect(await tool(next)).toMatchObject({ ok: false, status: 403 });
       await sql(
         `INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,command_id,decision,reason_code) SELECT '${scope.tenantId}','principal-runtime','w','t','s','filler','deny','authority-mismatch' FROM generate_series(1,300)`,
       );

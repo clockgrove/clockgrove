@@ -16,7 +16,7 @@ import {
   PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { INSPECT_GRANT } from "./inspector.js";
+import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
 import type { JournalEventRow, JournalPage } from "./journal-inspector.js";
 import type { RuntimeScope } from "./types.js";
 
@@ -60,6 +60,7 @@ export function decodeMerged(input: Record<string, unknown>): { merged?: MergedR
           BigInt(after) > BigInt(head)
         )
           invalid();
+        assertIdLengths([spaceId]);
         return { spaceId, after, head };
       }),
     },
@@ -119,6 +120,28 @@ export async function mergedPage(
   { limit, cursor }: MergedRead,
 ): Promise<JournalPage> {
   const heads = await history.worldHeads(authorization, scope);
+  // Check every home before validating cursor positions against any of their heads.
+  const callers = new Map<string, RuntimeAuthorizationContext>();
+  for (const { spaceId } of heads) {
+    let caller = authorization;
+    if (spaceId !== scope.spaceId) {
+      const member = await reader?.resolveWorld(authorization.principalId, { ...scope, spaceId });
+      if (
+        !member ||
+        member.banned ||
+        member.principalId !== authorization.principalId ||
+        member.tenantId !== scope.tenantId ||
+        member.worldId !== scope.worldId ||
+        member.timelineId !== scope.timelineId ||
+        member.spaceId !== spaceId ||
+        !member.grants.some((grant) => grant === INSPECT_GRANT) ||
+        !member.privacyCeiling.allowedCategories.includes("operator_evidence")
+      )
+        throw new AuthorizationRefusedError("place inspection refused");
+      caller = { ...authorization, privacyCeiling: member.privacyCeiling };
+    }
+    callers.set(spaceId, caller);
+  }
   if (!heads.length || (cursor && cursor.length !== heads.length)) invalid();
 
   const windows = [];
@@ -129,19 +152,9 @@ export async function mergedPage(
     const head = saved ? BigInt(saved.head) : place.head;
     const after = saved ? BigInt(saved.after) : 0n;
     const partition = { ...scope, spaceId, partitionId };
-    let caller = authorization;
-    if (spaceId !== scope.spaceId) {
-      const member = await reader?.resolveWorld(authorization.principalId, partition);
-      if (
-        !member ||
-        member.banned ||
-        !member.grants.some((grant) => grant === INSPECT_GRANT) ||
-        !member.privacyCeiling.allowedCategories.includes("operator_evidence")
-      )
-        throw new AuthorizationRefusedError("place inspection refused");
-      caller = { ...authorization, privacyCeiling: member.privacyCeiling };
-    }
-    const end = after + BigInt(JOURNAL_WINDOW) < head ? after + BigInt(JOURNAL_WINDOW) : head;
+    const caller = callers.get(spaceId)!;
+    const through = after + BigInt(JOURNAL_WINDOW);
+    const end = through < head ? through : head;
     const window = await history.read(caller, partition, end + 1n, after);
     windows.push({
       partition,
