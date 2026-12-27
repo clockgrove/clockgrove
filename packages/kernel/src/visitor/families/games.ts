@@ -95,6 +95,7 @@ export interface GameWorld {
   /** Hands are a persona's, whoever uses it. */
   readonly holds: (personaId: string, thing: string) => boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
+  readonly restored?: boolean;
   readonly tried?: GameTry;
   /** Deals what these games call for, once every start is settled, and finds what each player holds. */
   readonly dealt?: (games: GamesState | undefined) => PiecesOf;
@@ -595,6 +596,13 @@ export function settleGames(
     // Its declaration is gone from the pack: nothing can judge it.
     if (!game) continue;
 
+    if (
+      world.restored &&
+      actor &&
+      game.restoreCountsAsHelp &&
+      current().players.some((p) => samePerson(p, actor) && !p.assisted)
+    )
+      record({ action: "game-assisted", gameId, ...personOf(actor) });
     const characters = game.turns?.characters ?? [];
     const character = (who: GamePerson) =>
       characters.some(({ actorId }) => samePerson(who, characterSeat(actorId)));

@@ -6,7 +6,9 @@ import {
   spatialTransformSchema,
   spatialTransformWireSchema,
 } from "../components/catalog/index.js";
+import { WORLD_MAX_THINGS } from "../lifecycle/lifecycle.js";
 import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS } from "../matter.js";
+import type { OutstandingBreak } from "../physical-damage.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
@@ -105,11 +107,12 @@ const damage = z
 
 declare module "../section.js" {
   interface WorldSections {
-    damage: { thing: "damage"; state: "structure"; command: "structure" };
+    damage: { thing: "damage"; state: "structure" | "breaks"; command: "structure" };
   }
 }
 declare module "../world.js" {
   interface WorldState {
+    readonly breaks?: readonly OutstandingBreak[];
     readonly structure?: z.infer<typeof structure>;
   }
   interface WorldEntity {
@@ -120,6 +123,16 @@ declare module "../world.js" {
 export const damageSection: WorldSection<"damage"> = {
   id: "damage",
   state: {
+    breaks: {
+      check(state) {
+        if (!state.breaks) return;
+        if (
+          state.breaks.length > WORLD_MAX_THINGS ||
+          new Set(state.breaks.map((b) => b.thing.objectId)).size !== state.breaks.length
+        )
+          throw new TypeError("Invalid outstanding breaks");
+      },
+    },
     structure: {
       check: (state) => validateOwnedPart(state.structure, structure.parse),
       decode: (value) => wireStructure.parse(value),

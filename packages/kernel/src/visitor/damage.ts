@@ -12,6 +12,7 @@ import {
   madeAmountId,
   physicalFields,
   replayPhysicalDamage,
+  trackBreaks,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
@@ -615,7 +616,7 @@ function settleDamage(
     revised: fields,
     ...(wrecks.length && { losses: wrecks }),
   };
-  state = bracesAfter(current.state, state);
+  state = trackBreaks(bracesAfter(current.state, state), wrecks);
   return { ok: true, state, possessions, changes, effects } as const;
 }
 

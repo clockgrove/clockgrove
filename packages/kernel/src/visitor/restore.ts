@@ -7,6 +7,8 @@ import {
   findEntity,
   hasCharacter,
   isBorne,
+  type OutstandingBreak,
+  trackBreaks,
   WORLD_MAX_THINGS,
   type WorldClaim,
   type WorldEntity,
@@ -32,13 +34,7 @@ interface Attachments {
 }
 
 /** Captured at impact, including when only one unit of source broke. */
-export interface BreakLoss extends Attachments {
-  readonly cause: EventId;
-  readonly source: ObjectId;
-  readonly thing: WorldEntity;
-  readonly pieces: readonly ObjectId[];
-  readonly claim?: WorldClaim;
-}
+export type BreakLoss = OutstandingBreak;
 
 export interface RestoreEffect extends Attachments {
   readonly cause: EventId;
@@ -106,7 +102,7 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
     }
   }
   const after = { ...state, entities: withEntities(state.entities, updates) };
-  return bracesAfter(before, withoutChoicesOf(after, moved));
+  return trackBreaks(bracesAfter(before, withoutChoicesOf(after, moved)));
 }
 
 function placement(policy: InstalledMap, current: MobilityState, original: WorldEntity) {

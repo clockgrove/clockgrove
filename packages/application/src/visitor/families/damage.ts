@@ -24,6 +24,7 @@ import { findOperands } from "../finding.js";
 import { handsMap, settlingGone } from "../mobility.js";
 import { offer } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
+import { applyRestoration, restore } from "../restore.js";
 import { tooTired, worked } from "../working.js";
 
 export { beforeDamage, type DamageNotice, damageReceipt } from "../damage.js";
@@ -31,10 +32,13 @@ export { beforeDamage, type DamageNotice, damageReceipt } from "../damage.js";
 type Strike = Extract<DamageAct, { toolId: ObjectId }>;
 declare module "../family.js" {
   interface VisitorFamilies {
-    damage: { readonly damage: Strike; readonly confirmCommandId?: string };
+    damage:
+      | { readonly restore: ObjectId; readonly confirmCommandId?: string }
+      | { readonly damage: Strike; readonly confirmCommandId?: string };
   }
 }
 interface Recorded {
+  readonly restoration?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly notice?: DamageNotice;
   readonly simulationTime: string;
@@ -51,6 +55,12 @@ export const damageFamily: VisitorFamily<"damage"> = {
   decode({ payload }) {
     const { confirmCommandId: _, ...rest } = payload;
     if (!holdsOnly(rest, "action")) return;
+    const back = decodeAction<{ kind: "restore"; targetId: ObjectId }>(
+      { restore: ["targetId"] },
+      rest.action,
+      (_, v) => !!decodeOpaqueId(v, "ObjectId"),
+    );
+    if (back) return joined({ restore: back.targetId, ...confirmationOf(payload) });
     const damage = decodeAction<Strike>(
       { hit: ["toolId", "targetId"], mend: ["toolId", "targetId", "materialId"] },
       rest.action,
@@ -110,7 +120,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
         }),
       );
   },
-  run(act, { damage, confirmCommandId }) {
+  run(act, input) {
+    if ("restore" in input) return restore(act, input.restore, input.confirmCommandId);
+    const { damage, confirmCommandId } = input;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
     const ids = findOperands(act, damage.toolId, damage.targetId);
@@ -170,10 +182,10 @@ export const damageFamily: VisitorFamily<"damage"> = {
   },
   replay: {
     [VISITOR_USE](state, payload) {
-      const { damage, notice, revision, simulationTime } = payload as Recorded;
+      const { restoration, damage, notice, revision, simulationTime } = payload as Recorded;
       if (notice)
         return notice.cascade ? createWorldState(applyDamage(state, state, notice.cascade)) : state;
-      if (!damage) return;
+      if (!damage && !restoration) return;
       if (revision !== String(state.revision + 1n) || BigInt(simulationTime) < state.simulationTime)
         throw new PartitionStateIntegrityError("revision-mismatch");
       // At its recorded time: a walk it ends stopped where it was then.
@@ -182,7 +194,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         simulationTime: BigInt(simulationTime) as typeof state.simulationTime,
       };
       return createWorldState({
-        ...applyDamage(at, at, damage),
+        ...(restoration ? applyRestoration(at, restoration) : applyDamage(at, at, damage!)),
         revision: state.revision + 1n,
       });
     },

@@ -699,7 +699,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         let caller: PlaceCaller | undefined;
         let admitted: Pick<
           LockedPartitionState,
-          "brought" | "bringing" | "marks" | "withdrawal" | "unsaid"
+          "brought" | "bringing" | "marks" | "withdrawal" | "unsaid" | "canRestore"
         > = {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
@@ -716,6 +716,22 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command,
             request.authorizedSpaceId ?? route.spaceId,
           );
+          if (
+            type === "visitor.use" &&
+            (request.command.payload as { action?: { kind?: unknown } })?.action?.kind === "restore"
+          ) {
+            // Read with the caller's identity, before the physical step assumes the world's.
+            const right = await this.client.query(
+              `SELECT CASE WHEN EXISTS (
+ SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2)
+ THEN $2=ANY(clockgrove.my_kept_worlds($1)) ELSE $3::boolean END AS allowed`,
+              [key.tenantId, place.worldId, roles.includes("owner")],
+            );
+            admitted = {
+              ...admitted,
+              canRestore: record(right.rows[0], "restore right").allowed === true,
+            };
+          }
           if (
             type === VISITOR_ANSWER &&
             (await talkTakenBack(this.client, key.tenantId, request.command.commandId))

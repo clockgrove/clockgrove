@@ -2069,7 +2069,8 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      if (!act || own) continue;
+      const restored = event.type === VISITOR_USE && "restoration" in (event.payload as object);
+      if (!act || (own && !restored)) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
       const { notice } = act;
@@ -2084,8 +2085,8 @@ export async function readScenePerceptions(
                 ? [{ state: at, room: actedAt, lit: notice.lit }]
                 : []),
             ]
-          : [{ state: at, room: actedAt, lit: false }];
-      const sight = notice && (await sees());
+          : [{ state: at, room: actedAt, lit: restored && !dark }];
+      const sight = (notice || restored) && (await sees());
       const candidates = sides.flatMap(({ state, room, lit }) =>
         (["sight", "sound"] as const).flatMap((modality) => {
           if (modality === "sight" && !(sight && lit)) return [];
@@ -2095,7 +2096,7 @@ export async function readScenePerceptions(
             policy,
             anchor,
             // Anonymous damage sight uses the recorded light, not the room after the fall.
-            modality === "sight" ? undefined : visitor,
+            modality === "sight" && notice ? undefined : visitor,
           );
           return result ? [result] : [];
         }),
@@ -2104,6 +2105,10 @@ export async function readScenePerceptions(
       const reasonCode = CANDIDATE_SOURCES.find((code) => code === heard?.reasonCode);
       if (!heard || !reasonCode) continue;
       const { modality, detailLevel, simulationTime, resolverVersion } = heard;
+      const returned =
+        restored && modality === "sight" && detailLevel === "full"
+          ? await shownThing(at, visitor, targetId)
+          : undefined;
       // The sound names neither who acted nor on what.
       await emit(partitionSequence, event, modality, {
         protocolVersion: 1,
@@ -2115,8 +2120,10 @@ export async function readScenePerceptions(
         resolverVersion,
         reasonCode,
         detailLevel,
-        description:
-          modality === "sight" && notice
+        ...(returned && { targetId: returned.id }),
+        description: returned
+          ? `${returned.name} was restored.`
+          : modality === "sight" && notice
             ? notice.change.to === "fallen"
               ? "Something falls."
               : "Something breaks."
