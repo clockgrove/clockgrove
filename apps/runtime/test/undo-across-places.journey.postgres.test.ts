@@ -25,7 +25,7 @@ const talk = async (call: Call, token: string, text: string) => {
   ).value;
   expect(outcome, JSON.stringify(outcome)).toMatchObject({
     status: "committed",
-    reply: { speaker: { id: bell } },
+    reply: { speaker: { id: pilot } },
   });
   return outcome.reply.text;
 };
