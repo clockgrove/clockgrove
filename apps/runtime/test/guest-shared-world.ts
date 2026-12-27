@@ -115,6 +115,7 @@ export async function startWorld(
     time?: ClockTime;
     /** The facts of its things, sorted by subject then fact; confirmed ones, unless they say. */
     facts?: readonly object[];
+    elementClasses?: readonly object[];
     /** The things that come in amounts, by archetype. */
     stacks?: Parameters<typeof comeInAmounts>[1];
     clashes?: Parameters<typeof comeInAmounts>[3];
@@ -137,6 +138,7 @@ export async function startWorld(
     const { manifest, resources } = source;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;
+    if (extra.elementClasses) manifest.elementClasses = extra.elementClasses;
     if (facts) manifest.facts = facts.map((fact) => ({ status: "confirmed", ...fact }));
     if (stacks) await comeInAmounts(source, stacks, recipes, extra.clashes);
     const rewrite = async (path: string, resource: unknown, entries = manifest.policies) => {
