@@ -4,6 +4,7 @@ import type {
   CarryingFact,
   decideVisitorAction,
   PerceivedCognition,
+  Possession,
   VisitorMap,
   VisitorSenses,
   WorldPerceptionPolicy,
@@ -56,7 +57,12 @@ export type VisitorDeclined = Extract<Decision, { ok: false }>;
 /** Whether the visitor may try the act from where they are, and what it is: `Fields`. */
 export type DecideVisitorAct<Fields> = (
   anchor: SpaceId | null,
-  context?: { readonly state: WorldState; readonly senses: VisitorSenses },
+  context?: {
+    readonly state: WorldState;
+    readonly senses: VisitorSenses;
+    readonly possessions?: readonly Possession[];
+    readonly amounts?: VisitorMap["amounts"];
+  },
 ) => VisitorDeclined | (VisitorAccepted & Fields);
 
 /** The payload of a visitor command: an object of schema version 1. */
