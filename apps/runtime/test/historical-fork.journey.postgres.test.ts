@@ -25,6 +25,13 @@ it("reopens a recorded choice without changing or notifying live play", async ()
     async (owner) => {
       await enablePreviewInspection(owner);
       const { timelineId: live, spaceId } = owner.scope;
+      // The native harness grants only the entry space. Inspection covers every place.
+      await owner.sql(`INSERT INTO clockgrove.world_memberships
+        SELECT (jsonb_populate_record(m,jsonb_build_object('space_id',p.space_id,
+          'membership_id','inspect-'||p.space_id))).*
+        FROM clockgrove.world_memberships m JOIN (SELECT DISTINCT tenant_id,timeline_id,space_id
+          FROM clockgrove.timeline_partitions) p USING(tenant_id,timeline_id)
+        WHERE m.principal_id='principal-runtime' AND m.space_id<>p.space_id ON CONFLICT DO NOTHING`);
       const role = (role: string) =>
         owner.sql(
           `UPDATE clockgrove.world_memberships SET roles=ARRAY['${role}'] WHERE principal_id='principal-runtime'`,
