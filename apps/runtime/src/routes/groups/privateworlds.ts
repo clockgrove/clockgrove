@@ -50,7 +50,7 @@ async function privateWorld(
     const context = await server.authenticator.authorize(
       identified,
       metadata,
-      right.grant,
+      action === "start" || action === "enter" ? "runtime:private-world-entry" : right.grant,
       right.access,
     );
     note.authorization = "authorized";

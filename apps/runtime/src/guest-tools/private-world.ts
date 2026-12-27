@@ -14,7 +14,7 @@ async function townGuest({ required, charge }: SharedPlay, resume?: string) {
   const town = sharedScope(identity.town ?? identity.scope);
   // A token for a private world is a town guest's already.
   if (JSON.stringify(town) === JSON.stringify(sharedScope(identity.scope)))
-    await required("runtime", GUEST_JOIN_ROUTE, token, town);
+    await required("runtime", GUEST_JOIN_ROUTE, token, { ...town, privateEntry: true });
   await charge(token);
   return { token, town };
 }

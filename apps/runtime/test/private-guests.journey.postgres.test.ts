@@ -1,0 +1,64 @@
+// test-tier: 1
+// test-seconds: 35
+// test-claim: Living private guests can invite, resume on the page and change apps without entering town.
+// test-reason: Policy, guest tokens, passes and admission cross MCP, the Worker and PostgreSQL.
+import { expect, it } from "vitest";
+import { openPlayView } from "../../../templates/play-view/index.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+
+const closed = { error: true, value: { error: "guests-not-shared" } };
+
+it("keeps private play, invitations, passes and page reloads outside town", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call, world, client } = await start("private", true, undefined, {
+    policy: { sharedGuests: false, privateGuests: true, livingOnly: true },
+  });
+  expect(await call("play_join")).toMatchObject(closed);
+  const mine = await call("play_start");
+  expect(mine.error, mine.value.error).toBe(false);
+  const { token, world: scope, personaId } = mine.value;
+  expect(scope.worldId).not.toBe(world.scope.worldId);
+  const invite = await call("play_invite", { token });
+  expect(invite.error).toBe(false);
+  expect(await call("play_join", { worldId: scope.worldId })).toMatchObject({
+    error: true,
+    value: { error: "not-invited" },
+  });
+  const friend = await call("play_join", { invitation: invite.value.invitation });
+  expect(friend).toMatchObject({ error: false, value: { world: scope, as: "play" } });
+  expect(friend.value.personaId).not.toBe(personaId);
+  const pass = await call("make_pass", { token });
+  expect(pass.error).toBe(false);
+  const next = await call("use_pass", { pass: pass.value.pass });
+  expect(next).toMatchObject({ error: false, value: { personaId } });
+  expect(await guestScope(world.origin, next.value.token)).toEqual(scope);
+  const town = await poster(world.origin)("/v1/private-games/guest", { world: world.scope }, token);
+  const back = (await town.json()) as { token: string };
+  expect(await call("play_join", { token: back.token })).toMatchObject(closed);
+  expect((await call("play_look", { token: back.token })).error).toBe(true);
+  expect(await call("make_pass", { token: back.token })).toMatchObject(closed);
+  onTestFinished(() => sessionStorage.removeItem("clockgrove.play.guest"));
+  const page = () =>
+    openPlayView(client, (result) => {
+      const block = result.content[0];
+      if (result.isError || block?.type !== "text") throw new Error("page entry failed");
+      return JSON.parse(block.text);
+    });
+  const first = await page();
+  expect((await guestScope(world.origin, first.token)).worldId).not.toBe(world.scope.worldId);
+  expect((await page()).personaId).toBe(first.personaId);
+});
+
+it("defaults to closed, preserves open towns and allows town alone", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const none = await start("none", false);
+  for (const tool of ["play_start", "play_join"])
+    expect(await none.call(tool)).toMatchObject(closed);
+  const both = await start("both", true);
+  for (const tool of ["play_start", "play_join"]) expect((await both.call(tool)).error).toBe(false);
+  const town = await start("town", true, undefined, { policy: { privateGuests: false } });
+  expect((await town.call("play_join")).error).toBe(false);
+  expect(await town.call("play_start")).toMatchObject(closed);
+});

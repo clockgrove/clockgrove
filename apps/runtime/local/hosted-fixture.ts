@@ -345,7 +345,12 @@ async function linkHostedTestOwner(
 export async function hostedPrivateGameDefinition(
   pack: string,
 ): Promise<
-  | { readonly bytes: Uint8Array; readonly digest: string; readonly sharedGuests: boolean }
+  | {
+      readonly bytes: Uint8Array;
+      readonly digest: string;
+      readonly sharedGuests: boolean;
+      readonly privateGuests: boolean;
+    }
   | undefined
 > {
   const { source, birth } = await packWorld(pack);
@@ -355,6 +360,8 @@ export async function hostedPrivateGameDefinition(
     bytes: serializePrivateGameDefinition(published.definition),
     digest: published.digest,
     // The definition's policy is the pack's parsed visitor policy, opt-in included.
+    privateGuests:
+      (published.definition.policy as { readonly privateGuests?: boolean }).privateGuests === true,
     sharedGuests:
       (published.definition.policy as { readonly sharedGuests?: boolean }).sharedGuests === true,
   };

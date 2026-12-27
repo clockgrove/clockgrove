@@ -841,7 +841,11 @@ export function openPrivateGames(options: {
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
   definition: PrivateGameDefinition & {
-    readonly policy: { readonly narrator?: Narrator; readonly sharedGuests?: boolean };
+    readonly policy: {
+      readonly narrator?: Narrator;
+      readonly sharedGuests?: boolean;
+      readonly privateGuests?: boolean;
+    };
   };
   worldId: string;
   telemetry: EngineEnvironment;
@@ -1083,6 +1087,9 @@ export function openPrivateGames(options: {
     ...guestWorld(claims.world),
   });
 
+  const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
+  const admits = (world?: GuestWorld) =>
+    world && world.worldId !== options.scope.worldId ? privateGuests : sharedGuests;
   const notShared = () =>
     json(
       {
@@ -1125,10 +1132,11 @@ export function openPrivateGames(options: {
     const { gameId = null, ...rest } = fields;
     if (Object.keys(rest).length || (gameId !== null && typeof gameId !== "string"))
       return json({ error: "invalid-body" }, 400);
-    if (gameId === null && options.definition.policy.sharedGuests !== true) return notShared();
+    const world = gameId === null ? guestWorld(verified.claims.world) : undefined;
+    if (gameId === null && !admits(world)) return notShared();
     const { subject, expiresAt } = verified;
     const issued = await store.issuePass(
-      { viewer: await viewerId(verified), subject, id: gameId },
+      { viewer: await viewerId(verified), subject, world, id: gameId },
       { credential, expiresAt },
     );
     if (!issued)
@@ -1168,13 +1176,19 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     const holder = await store.passHolder(pass);
     if (!holder) return refusedPass();
-    const token = await mintGuest(holder.subject);
+    const world = guestWorld(holder.world);
+    if (holder.id === null && !admits(world)) return notShared();
+    const token = await mintGuest(holder.subject, world);
     const { issuer, subject } = await verifier.verifyToken(token);
     const answered = await store.usePass(pass, endOld, (saved) => {
       const done = callRecord(call, "carried-on");
       if (!saved)
         return {
-          response: json({ token, scope: guestScope(), narrator: narrator ?? null }),
+          response: json({
+            token,
+            scope: { ...guestScope(), ...world },
+            narrator: narrator ?? null,
+          }),
           call: done,
         };
       const port = { issue: () => ({ gameId: crypto.randomUUID(), guestId: holder.viewer }) };
@@ -1203,7 +1217,7 @@ export function openPrivateGames(options: {
   async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
     if (request.method !== "POST" && request.method !== "GET")
       return json({ error: "method-not-allowed" }, 405);
-    if (options.definition.policy.sharedGuests !== true) return notShared();
+    if (!sharedGuests && !privateGuests) return notShared();
     const auth = request.headers.get("authorization");
     const minting = request.method === "POST";
     if (minting && auth === null)
@@ -1242,7 +1256,7 @@ export function openPrivateGames(options: {
    */
   async function programGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
     if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
-    if (options.definition.policy.sharedGuests !== true) return notShared();
+    if (!sharedGuests && !privateGuests) return notShared();
     const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
     const caller = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!caller || caller.callerKind === "service" || caller.issuer === guest.issuer)

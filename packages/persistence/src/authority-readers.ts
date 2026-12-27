@@ -346,12 +346,14 @@ export class PostgreSqlGuestAdmission {
       readonly worldId: string;
       readonly timelineId: string;
       readonly activityOnly?: boolean;
+      readonly privateEntry?: boolean;
     },
   ): Promise<
     { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
   > {
     try {
       const row = await withClientTransaction(this.client, {}, async () => {
+        if (scope.privateEntry) await this.client.query("SET LOCAL app.private_guest_entry = 'on'");
         if (scope.activityOnly) await this.client.query("SET LOCAL app.guest_activity = 'on'");
         return one(
           this.client,

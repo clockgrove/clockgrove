@@ -100,9 +100,10 @@ filter, a `words` or `full` level with neither kind, and a key of the other kind
 
 ## Guests in the shared space
 
-Set `sharedGuests: true` to let [guests](../../../docs/world-and-play.md#player) join the world's shared space through its
-`/mcp` ([guest play](../../../docs/protocols/mcp/guest-play.md)). Omitted or false,
-guests play only the older private games.
+Set `privateGuests: true` alone to let [guests](../../../docs/protocols/mcp/guest-play.md) start
+private worlds and invite friends while the town stays closed. Set `sharedGuests: true` to open the town.
+By default `privateGuests` follows `sharedGuests`, so an open town offers both unless you set
+`privateGuests: false`. With neither flag guests cannot enter living worlds.
 
 Set `livingOnly: true` to refuse starts through the old private-game engine. Players use `play_start` for a private world. This setting grants no access.
 

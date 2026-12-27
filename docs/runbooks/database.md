@@ -80,7 +80,7 @@ In `loopback` mode each run draws a fresh 256-bit password. The admin password r
 | `clockgrove_runtime` | Application traffic; not a superuser, no RLS bypass, cannot inherit the migrator |
 | `clockgrove_support`, `clockgrove_backup` | Read-only deployment duties |
 | `clockgrove_management_reader` | Reads scoped Management identities, principals and workspaces. Only `clockgrove_management.link_identity` (`SECURITY DEFINER`) writes, linking identities to live principals with attribution and timestamp |
-| `clockgrove_guest_admission` | Only executes `clockgrove_management.admit_world_guest`, for worlds whose visitor policy sets `sharedGuests`; no table privileges |
+| `clockgrove_guest_admission` | Only executes `clockgrove_management.admit_world_guest`, for guest towns or private worlds under the installed policy; no table privileges |
 | `clockgrove_world_reader` | Reads committed World participation through forced RLS: live memberships, and revoked ones only when banned |
 | `clockgrove_mcp_secrets` | See [MCP secret provider prerequisite](#mcp-secret-provider-prerequisite) |
 | `clockgrove_research_executor` | Fixture staging [grants](../../scripts/database/research-grants.sql) cover turn/policy lookup, encrypted conversation artifacts, admissions, effect attempts and external-effect dispatches. The partition clock view excludes event payloads. Runtime retains journal commands, dispatch leases and retry conversations. No self-approval, provider credentials or role inheritance. |
