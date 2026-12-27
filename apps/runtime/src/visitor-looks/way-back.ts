@@ -42,12 +42,13 @@ export async function wayBack(
         let frontier = new Map<SpaceId, WorldState | undefined>([[start, state]]);
         while (frontier.size) {
           const next = new Map<SpaceId, WorldState | undefined>();
+          const sameDistance = new Set<string>();
           for (const [from, projected] of frontier) {
             const room = visitorSpace(policy, from);
             if (!room || room.denyEntry !== undefined) continue;
             for (const { name, to } of room.exits) {
               const previous = reached.get(to);
-              if (!visited.has(to) || to === start || (previous && !next.has(to))) continue;
+              if (!visited.has(to) || to === start || (previous && !sameDistance.has(to))) continue;
               const step = judge(from, name, projected);
               if (!step || step.spaceId !== to || (!allowBlocked && step.reason !== undefined))
                 continue;
@@ -56,6 +57,7 @@ export async function wayBack(
               // Finish this distance before expanding it. A later path may need fewer changes.
               if (previous && previous.obstacles <= obstacles) continue;
               reached.set(to, { from, exit: name, reason: step.reason, obstacles });
+              sameDistance.add(to);
               next.delete(step.spaceId);
               next.set(step.spaceId, step.state);
             }
