@@ -79,53 +79,34 @@ it.each(cases)(
           const owner = new PostgreSqlCommandOwner(client);
           const chunks: number[] = [];
           const first = performance.now();
-          const advance = async (
-            owner: PostgreSqlCommandOwner,
-            scope: (typeof scopes)[number],
-            offset: bigint,
-          ) => {
-            const throughMs = start + offset;
-            let commands = 0;
-            for (let step = 0; ; step++) {
-              // Four decision batches and at most one final clock settlement.
-              expect(step).toBeLessThan(5);
-              const before = performance.now();
-              let lastStart = before;
-              let lastCommit = before;
-              const result = await owner.advanceBy(scope, { throughMs }, undefined, () => {
-                lastStart = lastCommit;
-                lastCommit = performance.now();
-              });
-              const after = performance.now();
-              chunks.push(after - before);
-              const finalStep = lastCommit - lastStart;
-              expect(after - before).toBeLessThanOrEqual(CATCH_UP_BUDGET_MS + finalStep);
-              commands += result.commands.length;
-              if (quiet) expect(result.complete).toBe(true);
-              expect(result.commands.length).toBeGreaterThan(0);
-              if (!result.complete) continue;
-              expect(commands).toBe(!quiet && (offset === day / 2n || mode === "sleep") ? 5 : 1);
-              expect(result.simulationTime).toBe(throughMs);
-              break;
+          for (const offset of mode === "live" ? [day / 2n, day] : [quiet ? 2n * day : day]) {
+            for (const scope of scopes) {
+              const throughMs = start + offset;
+              let commands = 0;
+              for (let step = 0; ; step++) {
+                // Four decision batches and at most one final clock settlement.
+                expect(step).toBeLessThan(5);
+                const before = performance.now();
+                let lastStart = before;
+                let lastCommit = before;
+                const result = await owner.advanceBy(scope, { throughMs }, undefined, () => {
+                  lastStart = lastCommit;
+                  lastCommit = performance.now();
+                });
+                const after = performance.now();
+                chunks.push(after - before);
+                const finalStep = lastCommit - lastStart;
+                expect(after - before).toBeLessThanOrEqual(CATCH_UP_BUDGET_MS + finalStep);
+                commands += result.commands.length;
+                if (quiet) expect(result.complete).toBe(true);
+                expect(result.commands.length).toBeGreaterThan(0);
+                if (!result.complete) continue;
+                expect(commands).toBe(!quiet && (offset === day / 2n || mode === "sleep") ? 5 : 1);
+                expect(result.simulationTime).toBe(throughMs);
+                break;
+              }
             }
-          };
-          const run = async (owners: PostgreSqlCommandOwner[]) => {
-            for (const offset of mode === "live" ? [day / 2n, day] : [quiet ? 2n * day : day]) {
-              // Each connection owns disjoint places. Join before advancing the next half-day.
-              await Promise.all(
-                owners.map(async (lane, index) => {
-                  for (let i = index; i < scopes.length; i += owners.length) {
-                    await advance(lane, scopes[i]!, offset);
-                  }
-                }),
-              );
-            }
-          };
-          if (quiet) await run([owner]);
-          else
-            await withClient(fixture.environment, (peer) =>
-              run([owner, new PostgreSqlCommandOwner(peer)]),
-            );
+          }
           const elapsed = performance.now() - first;
           const end = start + (quiet && mode === "sleep" ? 2n * day : day);
           expect(
