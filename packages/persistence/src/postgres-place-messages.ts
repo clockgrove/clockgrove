@@ -6,6 +6,7 @@ import type {
 import {
   type AnsweredOn,
   CLOCK_POLICY_CHANGED,
+  cargoAfterUndo,
   decodeCanonicalNode,
   encodeCanonicalNode,
   isForOtherPlaces,
@@ -18,7 +19,7 @@ import type { PlaceDeparture } from "@clockgrove/domain";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
-import { cargoAfterUndo, KEPT_ON_WAY } from "./undo-crossing.js";
+import { KEPT_ON_WAY } from "./undo-crossing.js";
 
 const WORLD_INPUTS = new Set<string>([CLOCK_POLICY_CHANGED, "weather.changed"]);
 

@@ -1,5 +1,3 @@
-import { applyKeptClosures, closuresHere, type PlaceCargo, undoneFactOf } from "@clockgrove/domain";
-
 /** A departure restored by undo travels with the closures the undo kept for its passengers.
  * Each place records a clock change in the same transaction as the world's undone fact. Look
  * back only as far as the departure, using events_clock_policy_idx and events_commit_order_idx.
@@ -13,7 +11,3 @@ export const KEPT_ON_WAY = `(SELECT undo.payload->'fact' FROM clockgrove.events 
          AND change.event_type = 'ClockPolicyChanged' AND change.payload->>'reason' = 'Undo'
        ORDER BY change.partition_sequence DESC LIMIT 1)
     AND undo.event_type = 'visitor.commons' AND undo.payload #>> '{fact,action}' = 'undone')`;
-
-export function cargoAfterUndo(cargo: PlaceCargo, fact: unknown) {
-  return applyKeptClosures(cargo, closuresHere(cargo, undoneFactOf(fact)?.closures));
-}

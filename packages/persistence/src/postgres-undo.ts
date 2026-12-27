@@ -1,6 +1,7 @@
 import {
   type CanonicalNode,
   ConversationRefusedError,
+  cargoAfterUndo,
   clockRunsOnItsOwn,
   decodeCanonicalNode,
   type RuntimeAuthorizationContext,
@@ -13,7 +14,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { EngineKept, GamesState, PlaceCargo, StancesState } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
-import { cargoAfterUndo, KEPT_ON_WAY } from "./undo-crossing.js";
+import { KEPT_ON_WAY } from "./undo-crossing.js";
 
 type Undone = Extract<TakenBack, { readonly acts: number }>;
 
