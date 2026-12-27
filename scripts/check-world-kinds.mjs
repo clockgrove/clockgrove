@@ -32,6 +32,7 @@ export const WORLD_KINDS = [
     "A game's voluntary writing goes only to later private worlds from the same town and pack.",
     [
       "db/schema/31_game_carryover.sql:freeze_game_writings",
+      "db/schema/31_game_carryover.sql:game_writing_offers",
       "db/schema/31_game_carryover.sql:game_writings_at_birth",
       "db/schema/31_game_carryover.sql:kept_worlds",
       "db/schema/31_game_carryover.sql:leave_game_writing",
@@ -161,9 +162,10 @@ export const WORLD_KINDS = [
     ],
   ],
   [
-    "Who may enter a private world: the person who started it, those they invite, or anyone in the town.",
+    "Private world entry, invitations and removal follow the entry rule and current group leader.",
     [
       "apps/runtime/src/private-worlds.ts",
+      "apps/runtime/src/routes/groups/looking.ts",
       "apps/runtime/src/routes/groups/privateworlds.ts",
       "db/schema/02_authority.sql:admit_world_guest",
       "db/schema/28_world_entry.sql:copy_town_membership",
@@ -173,6 +175,7 @@ export const WORLD_KINDS = [
       "db/schema/28_world_entry.sql:open_world",
       "db/schema/28_world_entry.sql:remove_player",
       "db/schema/28_world_entry.sql:world_invitations",
+      "db/schema/28_world_entry.sql:world_leader",
       "db/schema/35_player_worlds.sql:player_worlds",
       "packages/application/src/world-start.ts",
     ],

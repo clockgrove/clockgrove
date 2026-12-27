@@ -2,7 +2,7 @@ import type { JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import type { PrivateAnswers } from "./private-play.js";
 import type { Fields } from "./schema.js";
-import type { SharedPlay } from "./shared-play.js";
+import type { Claim, SharedPlay } from "./shared-play.js";
 
 /** What every guest tool registers with: one exchange's server and the guest's game and shared play. */
 export interface GuestToolContext extends PrivateAnswers {
@@ -31,6 +31,7 @@ export interface GuestToolContext extends PrivateAnswers {
   readonly shared: SharedPlay;
   /** The caller's key for a keyed action. */
   readonly key?: string;
+  readonly claim?: Claim;
   /** Shared play for one more act of this exchange, charged as an exchange of its own. */
   readonly nextAct: () => SharedPlay;
   /** The world's answer to the file this exchange carried, for the tool that sends one. */

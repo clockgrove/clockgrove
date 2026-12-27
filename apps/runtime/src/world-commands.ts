@@ -220,6 +220,7 @@ import {
   visitorPlaces,
   visitorPolicyOf,
 } from "./visitors.js";
+import { worldCommandBytes } from "./world-command-bytes.js";
 import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-kinds.js";
 
 export type { VisitorLook } from "./visitor-looks/family.js";
@@ -665,23 +666,7 @@ function builtFieldsOf(bytes: Uint8Array, commandId: CommandId): PreparedCommand
   };
 }
 
-/** Receipt identity includes authenticated principal and epoch preconditions, independently of grants. */
-export function worldCommandBytes(input: WorldCommandInput, principalId: string): Uint8Array {
-  return canonicalBytes({
-    schemaVersion: 1,
-    // The room asked for, wherever its place is run: a request is sealed alike before and after that
-    // is looked up.
-    scope: input.room === undefined ? input.scope : { ...input.scope, spaceId: input.room },
-    epochs: input.epochs,
-    ...(input.removePlayer && { removePlayer: input.removePlayer }),
-    command: input.command,
-    ...(input.effect === undefined ? {} : { effect: input.effect }),
-    principalId,
-    ...(input.mcpClientId === undefined ? {} : { mcpClientId: input.mcpClientId }),
-    ...(input.capturedWeather === true ? { capturedWeather: true } : {}),
-    ...(input.previewStep ? { previewStep: input.previewStep } : {}),
-  });
-}
+export { worldCommandBytes };
 
 export function worldAuthorization(context: TrustedExecutionContext): RuntimeAuthorizationContext {
   return {
@@ -926,7 +911,7 @@ function standingOf(
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  { policy: installed, facts }: InstalledVisitorPolicy,
+  { policy: installed, facts, spaceDefinitions }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
@@ -936,7 +921,16 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, facts, ...standing, possessions, beside, brought, act: view.body?.standing };
+  return {
+    policy,
+    facts,
+    spaceDefinitions,
+    ...standing,
+    possessions,
+    beside,
+    brought,
+    act: view.body?.standing,
+  };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -972,14 +966,22 @@ export class PostgreSqlCommandOwner {
     indexVisitorMap({ ...installed.policy, facts });
     return { ...installed, facts };
   }
-  private async visitorRead(scope: RuntimeScope, context: TrustedExecutionContext) {
+  private async visitorRead(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    forLook = false,
+  ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
     const state = await this.reader.hydrate(authorization, scope);
-    const resources = await this.reader.visitorResources(authorization, scope, "policies");
+    const resources = await this.reader.visitorResources(
+      authorization,
+      scope,
+      forLook && !watching ? ["policies", "spaces"] : "policies",
+    );
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
@@ -1117,6 +1119,8 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, installed, resources, visitor } = read;
     return {
       client: this.client,
+      scope,
+      context,
       authorization,
       visitor,
       head: state.coveredHeadSequence,
@@ -1135,11 +1139,11 @@ export class PostgreSqlCommandOwner {
     kept?: KeptLooks,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    if (glanced) return this.projectLook(glanced.read, glanced.sight);
-    const read = await this.visitorRead(scope, context);
+    if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
+    const read = await this.visitorRead(scope, context, true);
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
-    return this.projectLook(read, sight);
+    return this.projectLook(read, context, sight);
   }
 
   /**
@@ -1160,7 +1164,10 @@ export class PostgreSqlCommandOwner {
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
     const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
-      const resources = await this.reader.visitorResources(authorization, scope, "policies");
+      const resources = await this.reader.visitorResources(authorization, scope, [
+        "policies",
+        "spaces",
+      ]);
       const facts = await this.reader.installedFacts(authorization, scope, resources);
       return { resources, facts };
     });
@@ -1235,8 +1242,8 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
-    const read = await this.visitorRead(scope, context);
-    const look = await this.projectLook(read, await this.visitorSight(read));
+    const read = await this.visitorRead(scope, context, true);
+    const look = await this.projectLook(read, context, await this.visitorSight(read));
     return { look, stored: read.state };
   }
 
@@ -1262,6 +1269,7 @@ export class PostgreSqlCommandOwner {
           | undefined;
       };
     },
+    context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
@@ -1285,6 +1293,7 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
+      ...(!watching && { roles: context.roles }),
       watching,
       clockPolicy: state.clockPolicy,
     });

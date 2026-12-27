@@ -46,15 +46,21 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           name: "look",
           ask: async (read, scope, context) => {
             const { premise, ...answer } = await read(scope, context);
+            if (!answer.ok) return { answer, ok: false };
+            const leader = await server.bindings.privateWorlds?.leader(scope, context);
             // MCP combines the opening with unread perceptions only after its whole look succeeds.
-            if (
-              answer.ok &&
+            const opening =
               premise &&
               !request.headers.has("clockgrove-defer-opening") &&
-              (await server.bindings.worldCommands?.claimOpening?.(scope, context, premise))
-            )
-              return { answer: { opening: premise, ...answer }, ok: true };
-            return { answer, ok: answer.ok };
+              (await server.bindings.worldCommands?.claimOpening?.(scope, context, premise));
+            const look = opening ? { opening: premise, ...answer } : answer;
+            if (!leader) return { answer: look, ok: true };
+            const { id, name, self } = leader;
+            const notice = "You lead this world. You can invite and remove players.";
+            return {
+              answer: { ...look, leader: { id, name, ...(self && { notice }) } },
+              ok: true,
+            };
           },
         }),
     }),

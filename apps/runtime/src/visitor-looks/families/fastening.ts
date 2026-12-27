@@ -1,6 +1,8 @@
 import {
   barRoles,
   consentDenial,
+  containerOpen,
+  decideFastening,
   fasteningSense,
   livingDoor,
   substance,
@@ -53,7 +55,29 @@ function available(look: Look) {
     const item = visitorItemById(policy, id);
     if (!item || thing.id !== visitorHandle(policy, item)) continue;
     const { entity, held, loose } = inView.get(id)!;
-    if (held || (loose && policy.carrying && visitorFact(map, id, "propulsion"))) brace = true;
+    if (policy.carrying && visitorFact(map, id, "propulsion")) {
+      if (loose || held) {
+        const authority = {
+          roles: look.roles ?? [],
+          spaceDefinitions: look.sight.spaceDefinitions ?? [],
+        };
+        for (const { name: exit } of exits) {
+          const action = { kind: "brace", objectId: thing.id, exit } as const;
+          if (
+            decideFastening(
+              map,
+              { state, possessions: look.sight.possessions },
+              { ...observer, spaceId },
+              action,
+              authority,
+            ).ok
+          )
+            actions.push(action);
+        }
+        if (containerOpen(policy.mobility, entity))
+          actions.push({ kind: "put", containerId: thing.id });
+      }
+    } else if (held) brace = true;
     if (sensing) {
       offer(thing.id, thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
       if (

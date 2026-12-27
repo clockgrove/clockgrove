@@ -1758,7 +1758,9 @@ export function openPrivateGames(options: {
         const state = at({ claim });
         if (state.state !== "run") return json(state);
         await hook("claim", key);
-        return json({ ...state, holder: claim });
+        // A takeover changes the holder but keeps the original operation until the key expires.
+        const operation = fingerprint(JSON.stringify([owner, key, asked, state.createdAt]));
+        return json({ ...state, holder: claim, operation });
       }
       if (step === "bytes" && typeof holder === "string" && typeof bytes === "string") {
         const state = at({

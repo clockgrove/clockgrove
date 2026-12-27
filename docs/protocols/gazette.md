@@ -29,7 +29,7 @@ An item's `eventIds` work with `play_why {token,eventIds,day}` for any guest, wh
 or after the day. The events the guest perceived answer as before; the rest come from the paper.
 
 From the paper, each id that `day`'s public feed holds (all of it, not only the lead items) answers
-`{eventId,category,text,why:{causes}}`. `text` is that event's own sentence of its item, under the
+`{eventId,category,text,why:{reasonCode:"gazette",causes}}`. `text` is that event's own sentence of its item, under the
 same naming rule. `causes` follow each recorded cause while the same day's public feed holds it, as
 `{eventId,category,text}`. Other ids are left out, so hidden and unknown ids look the same.
 A day not finished is refused as below. The owner's `event_why` also takes the ids.

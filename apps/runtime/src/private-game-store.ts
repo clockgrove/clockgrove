@@ -184,7 +184,7 @@ export type GuestActionStep =
 export type GuestActionState =
   | { state: "reused" | "running" | "free" }
   | { state: "answer"; answer: string }
-  | { state: "run"; bytes?: string; listener?: string };
+  | { state: "run"; createdAt?: number; bytes?: string; listener?: string };
 
 const bodies = new WeakMap<Response, string>();
 
@@ -501,7 +501,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     "UPDATE guest_actions SET holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
   );
   const guestAction = first(
-    "SELECT request, bytes, listener, answer, holder, claimed_until FROM guest_actions WHERE owner = ? AND key = ?",
+    "SELECT request, bytes, listener, answer, holder, claimed_until, created_at FROM guest_actions WHERE owner = ? AND key = ?",
   );
   const putRow = statement(`
     INSERT INTO game_rows VALUES (?, ?, ?, ?)
@@ -808,7 +808,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         if ("claim" in step) {
           if (running) return { state: "running" };
           claimGuestAction(owner, key, request, step.claim, time + GUEST_ACTION_CLAIM_MS, time);
-          return { state: "run", ...kept() };
+          return { state: "run", createdAt: Number(row?.created_at ?? time), ...kept() };
         }
         // The holder works only within its request lifetime, a margin before its claim expires.
         const mine = (holding: string) =>

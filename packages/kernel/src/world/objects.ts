@@ -190,7 +190,9 @@ export const objectActs: WorldActs = {
             const departed = events.flatMap((event) =>
               event.type === "place.departed"
                 ? event.payload.cargo.entities.map(({ objectId }) => objectId)
-                : [],
+                : event.type === "structure.damaged"
+                  ? [...(event.payload.damage?.removed ?? [])]
+                  : [],
             );
             if (removedEntityDisagreement(initial, state, departed)) return "state.entities";
             // Entity scope is inherited exclusively from its immutable partition envelope.

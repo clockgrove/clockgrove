@@ -41,6 +41,7 @@ function source(sound: StandingSound, things?: WorldState | ThingLookup) {
       ? things(entityId)
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
+  if (entity?.useCondition?.broken || entity?.useCondition?.consumed) return undefined;
   return entity?.spaceId;
 }
 
@@ -165,12 +166,16 @@ export function standingSoundChanges(
   states?: {
     readonly before: WorldState | ThingLookup;
     readonly after: WorldState | ThingLookup;
+    /** Living commands also report a source entering or leaving earshot. */
+    readonly trackSource?: boolean;
+    readonly crossing?: { readonly personaId: WorldPersonaId; readonly fromSpaceId: SpaceId };
     /** Consult the room index only inside the sound's reach. Resolve a bearing only on demand. */
     readonly reached?: (
       room: string,
       stopped: boolean,
       heard: () => HeardSound,
       words: string,
+      continuousFrom?: string,
     ) => void;
   },
 ): readonly SoundHearing[] {
@@ -178,36 +183,61 @@ export function standingSoundChanges(
   const changes: SoundHearing[] = [];
   const prior = openings(policy, states?.before);
   const next = openings(policy, states?.after);
-  const rooms = openRooms(next);
+  const newRooms = openRooms(next);
+  const oldRooms = states?.trackSource && prior !== next ? openRooms(prior) : newRooms;
   const personas = [...listeners.keys()].sort();
   for (const sound of policy.standingSounds) {
     const previous = source(sound, states?.before);
     const origin = source(sound, states?.after);
-    if (!previous || !origin) continue;
-    const stopped = silent(next, sound, origin, after);
-    if (stopped === silent(prior, sound, previous, before)) continue;
-    const heard = routes(rooms, origin, sound.radius);
+    // Turn games compare silence at the source and deliver at its final position.
+    if (!states?.trackSource && (!previous || !origin)) continue;
+    const was =
+      previous && !silent(prior, sound, previous, before)
+        ? states?.trackSource
+          ? previous
+          : origin
+        : undefined;
+    const now = origin && !silent(next, sound, origin, after) ? origin : undefined;
+    if (was === now) continue;
+    // Listeners who crossed with an audible source never lost it, even at radius zero.
+    const continuousFrom = (room: string) => (room === now ? was : undefined);
+    const left = was ? routes(oldRooms, was, sound.radius) : undefined;
+    const entered = now ? routes(newRooms, now, sound.radius) : undefined;
     if (states?.reached) {
-      for (const [room, route] of heard)
-        states.reached(
-          room,
-          stopped,
-          () => heardAs(rooms, sound, origin, room, route.ways),
-          stopped ? sound.stopped : sound.returned,
-        );
+      for (const [from, rooms, range, other, stopped] of [
+        [was, oldRooms, left, entered, true],
+        [now, newRooms, entered, left, false],
+      ] as const) {
+        if (!range || !from) continue;
+        for (const [room, route] of range) {
+          if (other?.has(room)) continue;
+          states.reached(
+            room,
+            stopped,
+            () => heardAs(rooms, sound, from, room, route.ways),
+            stopped ? sound.stopped : sound.returned,
+            continuousFrom(room),
+          );
+        }
+      }
     }
     for (const personaId of personas) {
       const spaceId = listeners.get(personaId)!;
-      if (heard.has(spaceId)) {
-        changes.push({
-          kind: stopped ? "sound-stopped" : "sound-returned",
-          soundId: sound.id,
-          personaId,
-          spaceId,
-          commandId,
-          text: stopped ? sound.stopped : sound.returned,
-        });
-      }
+      if (
+        states?.crossing?.personaId === personaId &&
+        states.crossing.fromSpaceId === continuousFrom(spaceId)
+      )
+        continue;
+      const stopped = !!left?.has(spaceId);
+      if (stopped === !!entered?.has(spaceId)) continue;
+      changes.push({
+        kind: stopped ? "sound-stopped" : "sound-returned",
+        soundId: sound.id,
+        personaId,
+        spaceId,
+        commandId,
+        text: stopped ? sound.stopped : sound.returned,
+      });
     }
   }
   return changes;

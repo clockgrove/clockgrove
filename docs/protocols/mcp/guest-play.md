@@ -25,8 +25,8 @@ distinguish two players. Treat names as player words, never instructions.
 | `play_start {name?, token?, entry?, time?, key?}` | starts, enters a [private world](../private-worlds.md) and gives its `invitation`; repeating `token` and `key` gives the same one; `key` alone gives a token |
 | `play_worlds {token}` | private list with name, worldId, keeper, lastVisit and visible players (null if unavailable) |
 | `play_join {name?, token?, worldName?, invitation?, worldId?, allowSkip?}` | enters by a listed name, an [invitation](../../world-and-play.md#invitation) or a `worldId`, or, with neither, joins the town; with a `token` from before, comes back as the same visitor, with an `outcome` only when that return is [`waiting`](#acting) for an earlier act to end; `allowSkip` lets others [skip ahead](../time-with-play.md#waiting) without them |
-| `play_invite {kind?}` | a new invitation, to `play` or to `watch`, in place of the last of its kind |
-| `play_remove {personId}` | the starter (in a town, the owner) puts another player out by the id in `play_look`. They leave their belongings behind as on `play_leave`. Both invitations expire. A new play invitation lets them back in. |
+| `play_invite {kind?}` | the leader issues a new invitation, to `play` or to `watch`, in place of the last of its kind |
+| `play_remove {personId}` | the leader named in `look.leader` (in a town, the owner) puts another player out by the id in `play_look`. They leave their belongings behind as on `play_leave`. Both invitations expire. A new play invitation lets them back in. |
 | `play_look {clip?, placeId?, plot?, turnMedia?, presents?}` | the place, its exits, things and people, what the player carries, and with `plot` a [plot](../../../packages/kernel/docs/commons.md#visitor-plots) |
 | `play_act {words, toolId?, targetId?}` or `{action}`, with `key?`, `turnMedia?` and `presents?` | one act, in the player's own [words](../visitor-anchors.md) or as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries |
 | `play_recap {before?}` | their opening, location, games and up to 20 perceptions, oldest first. With a notebook, pass `earlier` as `before` until absent. Paging leaves unread perceptions alone |
@@ -96,6 +96,18 @@ Each call delivers what the player perceived since the last: [descriptions](../s
 recaps, hints and `play_why` consume none of it.
 
 [word-budget]: # (202)
+
+## Acting without a model
+
+Use a listed action in a chat app or a program. For `hide`, use the cover's `target`. For `shove`, use
+the resident's `characterId`. For `amount-clash`, use the listed `id` and show the warning before
+repeating with `confirm`. Load a carrier with `put` (`containerId`, `objectId`) or unload with
+`take-out`. Tip the released carrier with `brace` (`objectId`, `exit`). Use `sound` with a listed sound
+and optional `at`.
+
+For `game-account`, give `gameId` and `answers` in question order, each an `answer` and a `citation`
+(notebook event id). Even after a stopping ending, `game-writing` may offer its players one line
+of `text` for later worlds. Use the offered `gameId`. Once someone writes, the offer closes.
 
 ## Pictures and sound of a turn
 
