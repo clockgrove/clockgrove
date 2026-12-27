@@ -157,7 +157,11 @@ CREATE FUNCTION clockgrove.save_fork_point() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   UPDATE clockgrove.fork_points SET barrier =
-    clockgrove.read_fork_cut(NEW.tenant_id, NEW.world_id, NEW.timeline_id, ARRAY[]::text[])
+    -- The snapshot includes active transactions even in unrelated databases. Reserve
+    -- 256 characters for two bounds and ten full-width xid8s with separators so normal
+    -- concurrency doesn't vary the write size. format's minimum width never truncates.
+    jsonb_set(clockgrove.read_fork_cut(NEW.tenant_id, NEW.world_id, NEW.timeline_id, ARRAY[]::text[]),
+      '{cut,snapshot}', to_jsonb(format('%-256s', pg_current_snapshot())))
     || jsonb_build_object('states', (
       SELECT jsonb_object_agg(saved.partition_id, to_jsonb(saved)) FROM (
         SELECT s.tenant_id, s.world_id, s.timeline_id, s.partition_id, s.space_id, stream.stream_id,
@@ -265,12 +269,13 @@ BEGIN
   IF clockgrove.fork_point_owner(t,w,tl,s,member) IS NOT TRUE THEN
     RAISE EXCEPTION 'owner inspection refused' USING ERRCODE='42501';
   END IF;
-  SELECT jsonb_set(p.barrier,'{states}',(
+  SELECT jsonb_set(jsonb_set(p.barrier,'{cut,snapshot}',to_jsonb(point.seen::text)),'{states}',(
       SELECT jsonb_object_agg(place.key, place.value || jsonb_build_object('rows',coalesce(held.items->place.key,'[]')))
       FROM jsonb_each(p.barrier->'states') place
-      CROSS JOIN (SELECT clockgrove.fork_rows_at(t,tl,p.xid,(p.barrier #>> '{cut,snapshot}')::pg_snapshot) AS items) held
+      CROSS JOIN (SELECT clockgrove.fork_rows_at(t,tl,p.xid,point.seen) AS items) held
     )) INTO saved FROM clockgrove.events e
     JOIN clockgrove.fork_points p ON (p.tenant_id,p.timeline_id,p.xid)=(e.tenant_id,e.timeline_id,e.transaction_id)
+    CROSS JOIN LATERAL (SELECT btrim(p.barrier #>> '{cut,snapshot}')::pg_snapshot AS seen) point
     WHERE (e.tenant_id,e.world_id,e.timeline_id,e.journal_position)=(t,w,tl,pos)
       AND clockgrove.privacy_allows(e.privacy_class)
       AND jsonb_array_length(p.barrier->'cut'->'heads') > 0;
