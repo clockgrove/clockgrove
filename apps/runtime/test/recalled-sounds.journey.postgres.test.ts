@@ -73,21 +73,31 @@ it("remembers a sound as it was heard, live and recovered", async () => {
       expect(reply.text).toContain("I heard someone singing, faintly, and could not tell who");
       expect(reply.text).toContain("It came from south");
       // Check the cues at perception. Scripted Talk has no judge to release them.
-      const perceived = async (id: string) => JSON.parse(await owner.sql(
-        `SELECT json_build_object('witness', actor_id)::jsonb || (payload->'perceived'->'sound')
+      const perceived = async (id: string) =>
+        JSON.parse(
+          await owner.sql(
+            `SELECT json_build_object('witness', actor_id)::jsonb || (payload->'perceived'->'sound')
          FROM clockgrove.cognitive_events WHERE command_id='${id}' AND actor_id='beacon.pilot'
          AND event_type='PerceptionRecorded'`,
-      ));
+          ),
+        );
       expect(await perceived("near")).toEqual({
-        witness: "beacon.pilot", effect: "whistling", distance: 0, lengthMs: 3000,
+        witness: "beacon.pilot",
+        effect: "whistling",
+        distance: 0,
+        lengthMs: 3000,
       });
       expect(await perceived("lost")).toEqual({
-        witness: "beacon.pilot", effect: "singing", distance: 1, bearing: "south", lengthMs: 30000,
+        witness: "beacon.pilot",
+        effect: "singing",
+        distance: 1,
+        bearing: "south",
+        lengthMs: 30000,
       });
-      expect(reply.grounding?.sources?.some(s=>s.claim.includes("whistling"))).toBe(true);
-      expect(reply.grounding?.sources?.every(s=>s.memory===undefined)).toBe(true);
+      expect(reply.grounding?.sources?.some((s) => s.claim.includes("whistling"))).toBe(true);
+      expect(reply.grounding?.sources?.every((s) => s.memory === undefined)).toBe(true);
       const how = await say("how", "How do you know?");
-      expect(how.grounding?.sources?.every(s=>s.memory===undefined)).toBe(true);
+      expect(how.grounding?.sources?.every((s) => s.memory === undefined)).toBe(true);
       const sung = how.grounding?.sources?.filter(({ claim }) => claim.includes("singing"));
       expect(sung?.length).toBeGreaterThan(0);
       for (const source of sung ?? [])
