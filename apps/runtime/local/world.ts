@@ -814,6 +814,7 @@ export async function runLocalWorld(
                     },
               bindings: {
                 ...bindings,
+                LOCAL_TOWN_WORLD_ID: scope.worldId,
                 ...(recorded && { LOCAL_REFEREE_SCRIPT: JSON.stringify(options.refereeScript) }),
                 ...telemetry,
                 WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),

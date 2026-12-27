@@ -9,6 +9,9 @@ const prefix = "mcp__world__";
 // stderr bounds memory while still covering that message.
 const detailLength = 300;
 const stderrBytes = 8192;
+export const livingTools = ["play_start", "play_look", "play_act", "play_games"];
+export const livingPrompt =
+  'Play this world unaided. Call play_start once with entry "one". Pass its token to play_look, play_act and play_games. Use only ids from your look. Check play_games after each action for your score and ending.';
 const defaultPrompt =
   "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look. Explore, solve the game and maximize the score. Stop when you win.";
 
@@ -159,15 +162,37 @@ export async function playClaude({
     let toolErrors = 0;
     let last;
     const gameIds = new Set();
+    const worlds = new Map();
     for (const call of calls.values()) {
       if (call.name === "start_game" && typeof call.answer?.token === "string") {
         credentials.add(call.answer.token);
         if (typeof call.answer.gameId === "string") gameIds.add(call.answer.gameId);
       }
-      if (call.name === "shared_join" && typeof call.answer?.token === "string")
+      if (call.name === "play_start" && typeof call.answer?.world?.worldId === "string") {
+        gameIds.add(call.answer.world.worldId);
+        if (call.answer.token) worlds.set(call.answer.token, call.answer.world.worldId);
+      }
+      if (worlds.has(call.input?.token)) call.worldId = worlds.get(call.input.token);
+      if (call.name === "play_games" && !call.error) {
+        const { playing = [], ended = [] } = call.answer ?? {};
+        for (const game of [...playing, ...ended]) {
+          const player = game.players.find((/** @type {any} */ one) => one.you);
+          if (player && last?.outcome !== "won")
+            last = {
+              outcome: player.result === "win" ? "won" : "playing",
+              score: player.score,
+            };
+        }
+      }
+      if (call.name === "play_start" && typeof call.answer?.invitation === "string")
+        credentials.add(call.answer.invitation);
+      if (
+        (call.name === "shared_join" || call.name === "play_start") &&
+        typeof call.answer?.token === "string"
+      )
         credentials.add(call.answer.token);
       if (call.error) toolErrors++;
-      if (call.name === "act") actions++;
+      if (call.name === "act" || call.name === "play_act") actions++;
       const answer = call.answer?.answer ?? call.answer;
       if (answer?.outcome === "playing" || answer?.outcome === "won") last = answer;
     }

@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
-import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
+import { lighthouseGameSource } from "../../simulator/test/fixtures/private-lighthouse.js";
+import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
 
 const sdk = createRequire(new URL("../../../apps/runtime/package.json", import.meta.url)).resolve(
@@ -122,15 +123,16 @@ if (run.tools[0] === "mcp__world__shared_join") {
     stopped();
   }
 } else {
-  const {gameId, token} = await call("start_game", {});
+  const {token} = await call("play_start", {entry:"one"});
   writeFileSync(new URL("token-" + process.pid, dir), token);
-  await call("look", {gameId, token});
-  if (odd) for (const text of ${JSON.stringify(ODD)}) await call("act", {gameId, token, action:{kind:"attempt", text}});
+  await call("play_look", {token});
+  if (odd) for (const text of ${JSON.stringify(ODD)}) await call("play_act", {token, action:{kind:"attempt", text}});
   if (prompt.includes("gallery")) {
-    await call("act", {gameId, token, action:{kind:"move", exit:"north"}});
+    await call("play_act", {token, action:{kind:"go", exit:"north"}});
     if (!odd) stopped();
+    await call("play_games", {token});
   } else {
-    await call("look", {gameId, token:"forged"});
+    await call("play_look", {token:"forged"});
     limited = true;
   }
 }
@@ -140,22 +142,18 @@ if (limited) process.exitCode = 1;
 `;
 
 async function writeBrokenPack(dir: string) {
-  const game = {
-    points: [{ id: "charts", when: { kind: "moved", spaceId: "beacon.gallery" } }],
-    win: { points: ["charts"] },
-  };
-  const { manifest, resources } = await lighthouseSource((policy) => ({
-    ...policy,
-    game,
-    sharedGuests: true,
-    opening: "The Lamp burns overhead.",
-    // The lamp stands in the lantern room, out of sight of the hall that names it here.
-    spaces: policy.spaces.map((space) =>
-      space.id === "beacon.hall"
-        ? { ...space, description: `${space.description} The Lamp burns overhead.` }
-        : space,
-    ),
-  }));
+  const { manifest, resources } = await editVisitorPolicy(
+    await lighthouseGameSource("gallery"),
+    (policy) => ({
+      ...policy,
+      // The lamp stands in the lantern room, out of sight of the hall that names it here.
+      spaces: policy.spaces.map((space) =>
+        space.id === "beacon.hall"
+          ? { ...space, description: `${space.description} The Lamp burns overhead.` }
+          : space,
+      ),
+    }),
+  );
   // The visitor policy is known by its type, not its path.
   const entry = manifest.policies.find(
     (p: { path: string }) => p.path === "policies/visitors.json",
@@ -178,10 +176,12 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   await writeFile(join(cwd, "claude"), player, { mode: 0o755 });
   const postgres = execFileSync("pg_config", ["--bindir"], options).trim();
   const run = async (tag: string, pack: string, goals: unknown[], extra: string[]) => {
-    const steps = tag === "shared" ? 7 : 6;
+    const steps = 7;
     const players = Number(extra[extra.indexOf("--players") + 1]);
     const names =
-      tag === "shared" ? shared.map((n) => `shared_${n}`) : ["start_game", "look", "act"];
+      tag === "shared"
+        ? shared.map((n) => `shared_${n}`)
+        : ["play_start", "play_look", "play_act", "play_games"];
     const tools = names.map((name) => `mcp__world__${name}`);
     await mkdir(join(cwd, tag));
     await writeFile(join(cwd, "run.json"), JSON.stringify({ tag, players, steps, tools }));
@@ -335,17 +335,17 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   expect(together.stdout).not.toContain("Violation:");
   expect(together.code).toBe(0);
 
-  // Privately a place is shown by its position in the pack, and a move's answer by its look.
+  // The move shows the place. A separate game read shows the player's win.
   const apartGoals = [
     { goal: "Win by reaching the chart gallery.", reach: { won: true } },
     { goal: "Walk to the chart gallery.", reach: { place: "beacon.gallery" } },
     { goal: "Stall in the hall.", reach: { place: "beacon.store" } },
   ];
   const apart = await run("private", "broken", apartGoals, ["--players", "3"]);
-  expect(apart.report).toMatchObject({ mode: "private", steps: 6 });
+  expect(apart.report).toMatchObject({ mode: "private", steps: 7 });
   const [odd, walked, limited] = apart.report.players;
-  expect(odd).toMatchObject({ odd: true, outcome: "stopped", reached: false, toolCalls: 6 });
-  expect(odd.parts).toEqual([{ part: "won", met: true, call: 6 }, unruled]);
+  expect(odd).toMatchObject({ odd: true, outcome: "stopped", reached: false, toolCalls: 7 });
+  expect(odd.parts).toEqual([{ part: "won", met: true, call: 7 }, unruled]);
   expect(apart.report).toMatchObject({ oddActionsNotRuled: 3, referee: null });
   expect(apart.stdout).toContain("odd actions 0/3 (not met), 3 not ruled\n");
   expect(odd.oddActions).toEqual(
@@ -353,9 +353,9 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       call: i + 3,
       text,
       status: "refused",
-      code: "referee-off",
+      code: "unavailable",
       reply:
-        "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
+        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
       ruled: false,
     })),
   );
@@ -370,14 +370,24 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       `Violation: player ${v.player} run ${v.runId} call ${v.call} (${v.tool}) named beacon.lamp "Lamp" in ${v.field}\n`,
     );
   }
-  // The opening start_game gives, and the hall's description on a look, name the unseen Lamp;
+  // The opening look and the next look both name the unseen Lamp in the hall description;
   // the broken pack keeps its visitor policy at another path.
   for (const player of [1, 2, 3])
     expect(apart.report.violations).toContainEqual(
-      expect.objectContaining({ player, call: 1, tool: "start_game", field: "opening" }),
+      expect.objectContaining({
+        player,
+        call: 1,
+        tool: "play_start",
+        field: "look.place.description",
+      }),
     );
   expect(apart.report.violations).toContainEqual(
-    expect.objectContaining({ player: 3, call: 2, tool: "look", field: "answer.look.description" }),
+    expect.objectContaining({
+      player: 3,
+      call: 2,
+      tool: "play_look",
+      field: "look.place.description",
+    }),
   );
   expect(apart.code).toBe(1);
 });

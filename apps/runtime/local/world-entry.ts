@@ -204,6 +204,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
 }
 
 type LocalEnvironment = RuntimeEnvironment & {
+  readonly LOCAL_TOWN_WORLD_ID: string;
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
@@ -399,6 +400,9 @@ export default {
       const privateRequest = request.clone();
       const engine = await worker.fetch(request, env);
       if (!engine.ok) return engine;
+      // Only the town owns the local game ledger. A private world's costs are all in PostgreSQL.
+      const query = (await privateRequest.clone().json()) as { worldId: string };
+      if (query.worldId !== env.LOCAL_TOWN_WORLD_ID) return engine;
       const clients = await games.fetch(privateRequest);
       if (!clients.ok)
         return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => clients);

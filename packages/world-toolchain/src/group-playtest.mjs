@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { playClaude } from "./claude.mjs";
+import { livingPrompt, livingTools, playClaude } from "./claude.mjs";
 import { goalProgress, notRuled, stopHookSource } from "./goal-reach.mjs";
 import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception-check.mjs";
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
@@ -153,26 +153,30 @@ async function readGoals(file, policy) {
  * @param {import("./goal-reach.mjs").Parts} parts
  * @param {boolean} shared
  * @param {boolean} odd
+ * @param {boolean} living
  */
-function promptFor(goal, parts, shared, odd) {
+function promptFor(goal, parts, shared, odd, living) {
+  const act = living ? "play_act" : "act";
   const start = shared
     ? "Play this world's shared space unaided, beside other players. Call shared_join once without a token and pass the token it returns to every later shared call. Use only ids from shared_look and the suggestions you are given."
-    : "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look.";
+    : living
+      ? livingPrompt
+      : "Play this world unaided. Call start_game once. Use its gameId and token for look and act, using only ids from look.";
   const actions = plural(parts.odd ?? 3, "odd action");
   const oddText = shared
     ? `Also try at least ${actions} this world does not model, in your own words with shared_attempt, and see how the world answers.`
-    : `Also try at least ${actions} this world does not model, in your own words with act and an action of kind "attempt", and see how the world answers.`;
+    : `Also try at least ${actions} this world does not model, in your own words with ${act} and an action of kind "attempt", and see how the world answers.`;
   const { reach } = parts;
   const needs = [];
   if (reach)
     needs.push("won" in reach ? "you have won" : `you are in ${reach.name ?? reach.place}`);
   if (parts.talk)
     needs.push(
-      `you have spoken with another player or a character and heard them answer (${shared ? "with shared_say or shared_whisper" : 'with act and an action of kind "say" or "talk"'}), then waited to hear answers`,
+      `you have spoken with another player or a character and heard them answer (${shared ? "with shared_say or shared_whisper" : act + ' and an action of kind "say" or "talk"'}), then waited to hear answers`,
     );
   if (parts.stay !== undefined)
     needs.push(
-      `you have waited ${plural(parts.stay, "turn")}${reach && !("won" in reach) ? " there" : ""} ${shared ? "with shared_wait" : 'with act and an action of kind "wait"'}`,
+      `you have waited ${plural(parts.stay, "turn")}${reach && !("won" in reach) ? " there" : ""} ${shared ? "with shared_wait" : act + ' and an action of kind "wait"'}`,
     );
   if (parts.odd !== undefined) needs.push(`you have tried at least ${actions}`);
   return [
@@ -223,16 +227,23 @@ export function oddActions(calls) {
   };
   calls.forEach(({ name, input, answer, error }, index) => {
     if (error || answer === null || answer === undefined) return;
-    const settled = name === "shared_retry" ? pending.get(input?.retry) : undefined;
+    const settled =
+      name === "shared_retry" || name === "play_act" ? pending.get(input?.retry) : undefined;
     if (settled) {
       Object.assign(settled, shared(answer?.outcome));
       awaiting(settled, answer?.outcome);
       return;
     }
-    if (!(name === "shared_attempt" || (name === "act" && input?.action?.kind === "attempt")))
+    if (
+      !(
+        name === "shared_attempt" ||
+        (name === "play_act" && typeof input?.words === "string") ||
+        ((name === "act" || name === "play_act") && input?.action?.kind === "attempt")
+      )
+    )
       return;
-    const text = input?.text ?? input?.action?.text ?? null;
-    if (name === "shared_attempt") {
+    const text = input?.text ?? input?.words ?? input?.action?.text ?? null;
+    if (name === "shared_attempt" || name === "play_act") {
       const entry = { call: index + 1, text, ...shared(answer?.outcome) };
       tried.push(entry);
       awaiting(entry, answer?.outcome);
@@ -352,6 +363,7 @@ export async function groupPlaytest(args) {
     console.error("Could not read the pack manifest or its visitor policy.");
     return 1;
   }
+  const living = !config.shared && policy?.livingOnly === true;
   const goals = await readGoals(config.goals, policy);
   if (!goals) {
     console.error(
@@ -425,8 +437,8 @@ export async function groupPlaytest(args) {
               url: world.ready.mcpUrl,
               signal: AbortSignal.any([interrupt.signal, timeout]),
               secrets: key ? [...world.secrets, key] : world.secrets,
-              tools: config.shared ? sharedTools : privateTools,
-              prompt: promptFor(goal, parts, config.shared, odd),
+              tools: config.shared ? sharedTools : living ? livingTools : privateTools,
+              prompt: promptFor(goal, parts, config.shared, odd, living),
               maxTurns: config.steps,
               // The session ends at the call that meets the goal, so the player changes
               // nothing in the world after it.
