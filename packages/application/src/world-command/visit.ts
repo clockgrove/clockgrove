@@ -6,13 +6,18 @@ import {
 } from "@clockgrove/contracts";
 
 import {
+  borneBy,
   type CommandWorld,
+  personaHolder,
+  relocated,
+  sameHolder,
   type VisitorIdentity,
   visitorKey,
   type WorldBehaviorPack,
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  emptyVisitorSenses,
   type PlaceSeeds,
   returnBody,
   sensesOf,
@@ -32,6 +37,7 @@ import type {
   VisitorPayload,
 } from "../visitor/family.js";
 import { lostOffers } from "../visitor/lapsing.js";
+import { frameOf } from "../visitor/mobility.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { visitorFamilies } from "../visitor/registered.js";
@@ -454,7 +460,7 @@ export function visitorMoveJudge(
     ...request.command.attribution,
     authorityDecisionId: request.authorityDecision.authorityDecisionId,
   });
-  const senses = locked.visitorSenses ?? { burning: [], discoveries: [], crossings: [] };
+  const senses = locked.visitorSenses ?? emptyVisitorSenses;
   const possessions = locked.holdings?.possessions ?? [];
   const personaId = request.authorityDecision.inputs.personaId!;
   return (from: SpaceId, exit: string, projected?: WorldState) => {
@@ -500,7 +506,28 @@ export function visitorMoveJudge(
     );
     if (result.outcome === "committed") return { spaceId, state: result.after?.state };
     const answer = result.stableResult as { refusal?: { reason?: string } };
-    if (answer.refusal?.reason) return { spaceId, reason: answer.refusal.reason };
-    return undefined;
+    const reason = answer.refusal?.reason;
+    if (!reason) return undefined;
+    // Ask about the next exit with the same load. Never assume the player dropped a particular
+    // thing, acquired a key or received help to get past this one.
+    const person = personaHolder(personaId);
+    const lift = borneBy(state, person, from);
+    const party = lift?.bearers ?? [person];
+    const cargo = possessions
+      .filter(({ holder }) => party.some((one) => sameHolder(one, holder)))
+      .map(({ objectId }) => objectId);
+    if (lift) cargo.push(lift.objectId);
+    for (const one of party) if (one.kind === "character") cargo.push(one.objectId);
+    const entities = relocated(state, cargo, { spaceId, frameId: frameOf(installed, spaceId) });
+    if (!entities) return { spaceId, reason };
+    const visitors = state.visitors?.map((body) =>
+      body.spaceId === from &&
+      (lift
+        ? party.some((one) => sameHolder(one, personaHolder(body.personaId)))
+        : visitorKey(body) === visitorKey(actingPlayer(asked)))
+        ? { ...body, spaceId }
+        : body,
+    );
+    return { spaceId, reason, state: { ...state, entities, ...(visitors && { visitors }) } };
   };
 }
