@@ -2,6 +2,7 @@
 // test-seconds: 1
 // test-claim: A parsed latch, keyed lid and barred passage obey the same sides, keys and brace resistance through successive acts.
 
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createWorldState,
   reduceWorldEvent,
@@ -13,12 +14,15 @@ import { parseVisitorPolicy, VISITOR_POLICY_TYPE } from "@clockgrove/world-pack-
 import { expect, it } from "vitest";
 import {
   changeFastening,
+  decideVisitorAction,
   doorHold,
+  emptyVisitorSenses,
   type FasteningState,
   forceFastening,
   holdsFast,
   passageHeld,
   thingFasteningHold,
+  type VisitorMap,
 } from "../src/index.js";
 import { executeWorldKernel } from "../src/world.js";
 import { containmentFixture, containmentInput, fixturePayload } from "./containment.scenario.js";
@@ -181,4 +185,49 @@ it("clears both faces when a brace is put away, fetched, lifted or retired and s
     expect(state.fastenings?.braces).toEqual([other]);
     expect(held(state)).toEqual([false, false]);
   }
+});
+
+it("feels a weak lock by touch but tells a hearing-only walker nothing about it", async () => {
+  const state = (await containmentFixture()).partition.state;
+  const visitor = {
+    state,
+    senses: emptyVisitorSenses,
+    personaId: decodeOpaqueId("ada", "WorldPersonaId"),
+  };
+  const hall = decodeOpaqueId("hall", "SpaceId");
+  const walk = (bodySenses: NonNullable<VisitorMap["bodySenses"]>) =>
+    decideVisitorAction(
+      {
+        entrySpaceId: hall,
+        bodySenses,
+        entities: [],
+        spaces: [
+          { id: hall, name: "Hall", description: "A hall.", exits: [{ name: "out", to: "yard" }] },
+        ],
+        fastenings: [
+          {
+            id: "gate",
+            kind: "lock",
+            on: { spaceId: hall, exit: "out" },
+            keyId: "hidden",
+            fastened: true,
+            withstands: 15,
+          },
+        ],
+      },
+      hall,
+      { kind: "move", exit: "out" },
+      visitor,
+    );
+  expect(walk(["touch"])).toEqual({
+    ok: false,
+    code: "fastened",
+    reason:
+      "The way out will not give: a lock holds it. You feel a keyhole. It gives a little when you lean on it; force might break it.",
+  });
+  expect(walk(["hearing"])).toEqual({
+    ok: false,
+    code: "fastened",
+    reason: "That way is held shut.",
+  });
 });

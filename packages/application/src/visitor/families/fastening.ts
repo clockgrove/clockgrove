@@ -6,6 +6,7 @@ import {
   type FasteningAct,
   type FasteningChange,
   FORCING_RANGE,
+  fasteningSense,
   heardVisitorSound,
   livingDoor,
   thingFasteningHold,
@@ -99,12 +100,13 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
           (thing) => thing.loose && !thing.held && visitorFact(map, thing.objectId, "propulsion"),
         )
       : [];
+    const sensing = fasteningSense(map, !visitorDark(policy, spaceId, state, act.senses));
     const list = (
       target: string,
       name: string,
       hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
     ) => {
-      if (!hold) return;
+      if (!sensing || !hold) return;
       if (hold.condition === "fastened") add({ kind: "unfasten", target }, "unfasten " + name);
       if (hold.condition === "open") add({ kind: "fasten", target }, "fasten " + name);
       if (hold.condition === "fastened" || hold.far.length) {

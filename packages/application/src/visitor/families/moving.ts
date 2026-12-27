@@ -92,7 +92,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return undefined;
     return (anchor, context) =>
       decideVisitorAction(
-        mapFor(installed, personaId, anchor, context),
+        {
+          ...mapFor(installed, personaId, anchor, context),
+          ...(installed.facts && { facts: installed.facts }),
+        },
         anchor,
         { kind: "move", exit },
         context && { ...context, personaId },
