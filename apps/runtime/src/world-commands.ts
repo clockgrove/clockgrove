@@ -623,7 +623,11 @@ function undecidedAct(
           judgement: {
             call: judgeCall,
             world: () =>
-              judgedSpace(timelineKind, asked.invitedPlayers, resources?.filter(({ kind }) => kind === "policies") ?? []),
+              judgedSpace(
+                timelineKind,
+                asked.invitedPlayers,
+                resources?.filter(({ kind }) => kind === "policies") ?? [],
+              ),
             ...(admission === undefined
               ? {}
               : { admission: spaceAdmission(scope, "personal_details", admission) }),
