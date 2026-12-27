@@ -13,6 +13,13 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { RuntimeScope } from "./types.js";
+import { WorldCatchingUpError } from "./world-commands.js";
+
+/** Encode unfinished work before RPC can discard the error's prototype. */
+export function placeAnswerFailure(error: unknown): Pick<WorldCommandResult, "outcome"> {
+  if (error instanceof WorldCatchingUpError) return { outcome: "waiting" };
+  throw error;
+}
 
 /** One place's owner recording what a message means for it (`PostgreSqlCommandOwner.answerPlace`). */
 export type AnswerPlace = (
@@ -76,6 +83,9 @@ export async function deliverPlaceMessages(
   read: (after?: bigint) => Promise<PlaceMessages>,
   answer: AnswerPlace,
 ): Promise<bigint | undefined> {
+  // A retry should cost one round of catch-up across places. Never let a later message
+  // overtake unfinished work in its own place, including on a subsequent page.
+  const waiting = new Set<RuntimeScope["spaceId"]>();
   let page: PlaceMessages | undefined;
   let undoLine: bigint | undefined;
   do {
@@ -86,10 +96,13 @@ export async function deliverPlaceMessages(
     if (undoLine !== undefined && page.undoLine !== undefined && page.undoLine !== undoLine)
       throw new JournalRevisionConflictError("undo-line", undoLine, page.undoLine);
     for (const { scope, message } of page.messages) {
-      const { outcome } = await answer(scope, message);
+      if (waiting.has(scope.spaceId)) continue;
+      const { outcome } = await answer(scope, message).catch(placeAnswerFailure);
+      if (outcome === "waiting") waiting.add(scope.spaceId);
       if (outcome === "rejected")
         throw new Error(`a place did not take message ${message.eventId}`);
     }
   } while (page.after !== undefined);
+  if (waiting.size > 0) throw new WorldCatchingUpError();
   return undoLine;
 }

@@ -66,6 +66,7 @@ export async function placesSource({
   ownership,
   escaped = false,
   stocked = false,
+  quietTown,
 }: {
   readonly places: number;
   readonly declared?: boolean;
@@ -82,6 +83,8 @@ export async function placesSource({
   readonly escaped?: boolean;
   /** Each room has a larder and a basket too, with food in them. */
   readonly stocked?: boolean;
+  /** A town has only residents, with dry weather for measuring quiet days. */
+  readonly quietTown?: boolean;
 }): Promise<PackSource> {
   const { source } = await loadPack(`${WORLDS_ROOT}/fixture`);
   const { manifest, resources } = source;
@@ -142,11 +145,43 @@ export async function placesSource({
     capabilities: [],
     traits: [],
     overrides: [],
+    ...(quietTown && { lifecycle: { bornAt: 0n, generation: 0, householdId: id, parentIds: [] } }),
     placement: { coordinates: [100n, 100n], space: { id: room(index), version: 1 } },
   });
   const behavior = read("policies/behavior.json") as { policy?: object };
+  const interval = quietTown ? { decisionIntervalMs: 86_400_000n } : {};
+  if (quietTown) {
+    const { source: reference } = await loadPack(`${WORLDS_ROOT}/fixture/reference`);
+    Object.assign(manifest, { randomStreams: reference.manifest.randomStreams });
+    const path = "policies/behavior.json";
+    const { policy } = decodeResource(reference.resources[path]!, path) as {
+      policy: { lifecycle: { kinds: { reproduction: object }[] } };
+    };
+    const kind = policy.lifecycle.kinds[0]!;
+    const lifecycle = {
+      ...policy.lifecycle,
+      kinds: [
+        {
+          ...kind,
+          archetypes: ["places.traveller-kind@1"],
+          successorRule: null,
+          reproduction: { ...kind.reproduction, maxPopulation: 12_800 },
+        },
+      ],
+    };
+    const { environment } = behavior.policy as { environment: object };
+    const weatherSegments = [
+      { durationMs: 86_400_000n, rainIntensity: 0, temperatureBand: "mild" },
+    ];
+    behavior.policy = {
+      ...behavior.policy,
+      ...interval,
+      lifecycle,
+      environment: { ...environment, weatherSegments },
+    };
+  }
   const policies: [string, object][] = [
-    ["clock", read("policies/clock.json")],
+    ["clock", { ...read("policies/clock.json"), ...interval }],
     ["crisis-referral", read("policies/crisis-referral.json")],
     ["ai-disclosure", read("policies/ai-disclosure.json")],
     [
@@ -223,30 +258,24 @@ export async function placesSource({
       write(id, `archetypes/${id}.json`, { ...kind, id }),
     ),
     actors: (
-      await all(indexes, (index) =>
-        Promise.all([
+      await all(indexes, (index) => {
+        const resident = traveller(index);
+        const things = quietTown ? [] : [satchel(index), coin(index)];
+        const food = stocked ? [larder(index), basket(index)] : [];
+        return Promise.all([
           write(
-            traveller(index),
-            `actors/${traveller(index)}.json`,
-            actor(traveller(index), index, "places.traveller-kind"),
+            resident,
+            `actors/${resident}.json`,
+            actor(resident, index, "places.traveller-kind"),
           ),
-          write(
-            satchel(index),
-            `actors/${satchel(index)}.json`,
-            actor(satchel(index), index, "places.thing-kind"),
+          ...things.map((id) =>
+            write(id, `actors/${id}.json`, actor(id, index, "places.thing-kind")),
           ),
-          write(
-            coin(index),
-            `actors/${coin(index)}.json`,
-            actor(coin(index), index, "places.thing-kind"),
+          ...food.map((id) =>
+            write(id, `actors/${id}.json`, actor(id, index, "places.larder-kind")),
           ),
-          ...(stocked
-            ? [larder(index), basket(index)].map((id) =>
-                write(id, `actors/${id}.json`, actor(id, index, "places.larder-kind")),
-              )
-            : []),
-        ]),
-      )
+        ]);
+      })
     ).flat(),
     policies: await all(policies, ([id, policy]) =>
       write(`places.${id}`, `policies/${id}.json`, policy),

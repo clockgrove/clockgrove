@@ -140,6 +140,7 @@ export function runVisit(
     offset: number;
     roles: readonly string[];
     settling?: SettlingRound;
+    inspect?: (act: VisitorAct) => void;
   },
 ): WorldCommandAppend {
   const { admitted, installed, referee, accountEvidence } = visit;
@@ -300,6 +301,7 @@ export function runVisit(
     };
   };
   const act = actAt(decided.spaceId);
+  standing?.inspect?.(act);
   const sent = carried
     ? {
         ...act,

@@ -102,18 +102,30 @@ export function compareSchedules(left: ScheduledItem, right: ScheduledItem): num
   return left.tieBreakKey < right.tieBreakKey ? -1 : 1;
 }
 
+// Only our own frozen snapshots have validated metadata in canonical order.
+// Payloads remain caller-owned and play no part in that order.
+const orderedQueues = new WeakSet<ScheduleQueue>();
+
+function snapshot<T>(ordered: ScheduledItem<T>[]): ScheduleQueue<T> {
+  orderedQueues.add(ordered);
+  return Object.freeze(ordered);
+}
+
 /** Snapshot immutable metadata; payloads remain caller-owned readonly domain values. */
 export function createScheduleQueue<T>(items: ScheduleQueue<T> = []): ScheduleQueue<T> {
+  if (orderedQueues.has(items)) return items;
   const identities = new Set<ScheduleId>();
-  const first = items[0];
-  const ordered = items.map((item) => {
+  let first: ScheduledItem<T> | undefined;
+  const ordered = items.map((source) => {
+    const item = Object.freeze({ ...source });
+    first ??= item;
     validateItem(item);
-    if (first !== undefined && !sameScope(first, item)) {
+    if (!sameScope(first, item)) {
       throw new RangeError("a schedule queue must have one ownership scope");
     }
     if (identities.has(item.id)) throw new RangeError("duplicate schedule identity");
     identities.add(item.id);
-    return Object.freeze({ ...item });
+    return item;
   });
   ordered.sort(compareSchedules);
   for (let index = 1; index < ordered.length; index += 1) {
@@ -127,7 +139,7 @@ export function createScheduleQueue<T>(items: ScheduleQueue<T> = []): ScheduleQu
       throw new RangeError("ambiguous schedule ordering tuple");
     }
   }
-  return Object.freeze(ordered);
+  return snapshot(ordered);
 }
 
 export function upsertSchedule<T>(
@@ -135,18 +147,24 @@ export function upsertSchedule<T>(
   item: ScheduledItem<T>,
 ): ScheduleQueue<T> {
   const current = createScheduleQueue(queue);
-  validateItem(item);
-  if (current[0] !== undefined && !sameScope(current[0], item)) {
+  const next = Object.freeze({ ...item });
+  validateItem(next);
+  if (current[0] !== undefined && !sameScope(current[0], next)) {
     throw new RangeError("cannot change schedule ownership scope");
   }
-  return createScheduleQueue([
-    ...current.filter((entry) => entry.id !== item.id && entry.id !== item.supersedes),
-    item,
-  ]);
+  const ordered = current.filter((entry) => entry.id !== next.id && entry.id !== next.supersedes);
+  const index = ordered.findIndex((entry) => compareSchedules(entry, next) >= 0);
+  if (index < 0) ordered.push(next);
+  else {
+    if (compareSchedules(ordered[index]!, next) === 0)
+      throw new RangeError("ambiguous schedule ordering tuple");
+    ordered.splice(index, 0, next);
+  }
+  return snapshot(ordered);
 }
 
 export function cancelSchedule<T>(queue: ScheduleQueue<T>, id: ScheduleId): ScheduleQueue<T> {
-  return createScheduleQueue(createScheduleQueue(queue).filter((item) => item.id !== id));
+  return snapshot(createScheduleQueue(queue).filter((item) => item.id !== id));
 }
 
 /**

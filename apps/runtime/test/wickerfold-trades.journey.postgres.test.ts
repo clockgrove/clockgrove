@@ -14,7 +14,14 @@ import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { visitor } from "./guest-shared-world.js";
-import { type Call, HAWTHORN, HOUR, STILE, serving } from "./wickerfold-world.js";
+import {
+  advanceWickerfold,
+  type Call,
+  HAWTHORN,
+  HOUR,
+  STILE,
+  serving,
+} from "./wickerfold-world.js";
 
 it("lets Wickerfold guests trade their plots' food and water with each other and with a grower, all or nothing, with offers kept across a restart", {
   timeout: 300_000,
@@ -42,17 +49,7 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
     // A and B each claim, water and harvest a quickcress bed, then A makes two offers of the same
     // food: two to B for a water, and two to Bettany, a grower, for three of hers.
     const before = await serve("provision", async (world, call) => {
-      const advance = async (throughMs: number) => {
-        const response = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await response.json()).toMatchObject({ complete: true });
-      };
+      const advance = advanceWickerfold(world);
       const a = (await call("shared_join")).value;
       const b = (await call("shared_join")).value;
       for (const [guest, plotId] of [

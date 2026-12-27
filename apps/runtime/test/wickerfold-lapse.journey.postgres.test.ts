@@ -10,7 +10,7 @@ import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { type Call, HOUR, STILE, serving } from "./wickerfold-world.js";
+import { advanceWickerfold, type Call, HOUR, STILE, serving } from "./wickerfold-world.js";
 
 const DAY = 24 * HOUR;
 
@@ -30,17 +30,7 @@ it("lets one visitor claim the Wickerfold plot another left to lapse", {
       (await call("shared_plot", { token, ...args })).value;
 
     const before = await serve("provision", async (world, call) => {
-      const advance = async (throughMs: number) => {
-        const response = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await response.json()).toMatchObject({ complete: true });
-      };
+      const advance = advanceWickerfold(world);
       const a = (await call("shared_join")).value;
       const b = (await call("shared_join")).value;
       expect(await act(call, a.token, "plot-claim")).toMatchObject({ status: "committed" });

@@ -296,6 +296,7 @@ import { OWNER_SEAT_HEADER, OwnerMovedError } from "./owner-object.js";
 import type { ReplaceableOwner } from "./owner-replacement.js";
 import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
+import { placeAnswerFailure } from "./place-messages.js";
 import { PlacePacer } from "./place-pace.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
@@ -2804,7 +2805,7 @@ export class SpaceDO extends OwnerAdapter {
       this.hydrated([result]);
       await this.reconcile(scope, generation, plan);
       return { outcome: result.outcome };
-    });
+    }).catch(placeAnswerFailure);
   }
   /** Runs before each rule pass; production has nothing to do, a test owner injects faults. */
   protected async rulePass(): Promise<void> {}
