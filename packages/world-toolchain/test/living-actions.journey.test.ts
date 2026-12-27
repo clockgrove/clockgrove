@@ -133,6 +133,12 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
           players: { min: 1, max: 1 },
           start: { on: "players" },
           tests: [{ ...swingTest, act: put }],
+          score: {
+            name: "Packing",
+            points: [
+              { id: "neat", worth: 1, when: { is: "tried", test: "swing", result: "good" } },
+            ],
+          },
           endings: [
             {
               id: "packed",
@@ -140,7 +146,7 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
               how: "Pack neatly.",
               says: "Done.",
               result: "win",
-              when: { is: "tried", test: "swing", result: "good" },
+              when: { is: "score", atLeast: 1 },
             },
           ],
         },
