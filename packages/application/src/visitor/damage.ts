@@ -107,8 +107,14 @@ export function damageNotices(
     const items = spilled.filter((id) => visitorItemById(map, id)?.discoverBy);
     const witnesses: VisitorIdentity[] = [];
     if (items.length && originLit && visitorBodySenses(map).includes("sight")) {
-      for (const { principalId, worldMembershipId, personaId, spaceId } of before.visitors ?? []) {
-        if (spaceId !== origin) continue;
+      for (const {
+        principalId,
+        worldMembershipId,
+        personaId,
+        spaceId,
+        steppedOut,
+      } of before.visitors ?? []) {
+        if (steppedOut || spaceId !== origin) continue;
         if (
           act.perception &&
           resolveAnchoredPerception(

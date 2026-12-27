@@ -3,7 +3,7 @@
 // test-claim: Each visitor learns only the action, consequences and people they perceived.
 // test-reason: Independent player reads and discoveries cross the served tools and PostgreSQL journal.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
 const hammer = "beacon.hammer",
   desk = "beacon.desk",
@@ -99,7 +99,7 @@ it("shows work and its results, leaving listeners only the sound and direction",
 });
 
 it("remembers what spilled in sight and names the presenter", async ({ onTestFinished }) => {
-  const { call } = await (await guestWorlds(onTestFinished))("spill", true, undefined, {
+  const world = await (await guestWorlds(onTestFinished))("spill", true, undefined, {
     policy: ({ entities }) => ({
       entities: entities.map((item) =>
         item.id === axe
@@ -119,6 +119,7 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
       { subject: hammer, fact: "material", value: "iron" },
     ],
   });
+  const { call } = world;
   const join = async () => (await call("shared_join")).value;
   const a = await join(),
     b = await join(),
@@ -159,6 +160,7 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
   await call("shared_go", { token: c.token, exit: "south" });
   expect(JSON.stringify((await look(b.token)).things)).toContain("visitor-object-9");
   expect(JSON.stringify((await look(c.token)).things)).not.toContain("visitor-object-9");
+  await journalOf(world).replays();
 });
 
 it("names the bearer who releases a load or leaves", async ({ onTestFinished }) => {
