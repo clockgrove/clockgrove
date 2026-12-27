@@ -12,7 +12,7 @@ import {
   afterBar,
   type Bar,
   type Brace,
-  changeFastening,
+  changeFastening, refusalWords, fasteningResistance,push,
   type FasteningCondition,
   forceFastening,
   holdsFast,
@@ -31,10 +31,10 @@ import {
   resolve,
   visitorInventory,
 } from "../possessions.js";
-import { type Here, resolveVisitorTarget, visitorInView } from "../reach.js";
+import { holdView,type Here, resolveVisitorTarget, visitorInView } from "../reach.js";
 import { gapAt } from "../spans.js";
 import { visitorItemById } from "../things.js";
-import { decideVisitorAction, fasteningSense } from "../ways.js";
+import { decideVisitorAction, fasteningSense,heldWords } from "../ways.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -125,7 +125,7 @@ export function decideFastening(
     if (!fasteningSense(policy, !visitorDark(policy, spaceId, state, visitor.senses)))
       return no("unavailable", "You cannot set that in place.");
     const board = resolveVisitorTarget(policy, current, visitor, action.objectId);
-    if (!board.ok) return board;
+    if (!board.ok) return board.code==="unknown-target" && board.reason==="Try listening or feeling around here." ? no("unavailable","That is out of reach.") : board;
     const target = resolveVisitorTarget(policy, current, visitor, action.targetId);
     if (!target.ok) return target;
     const objectId = board.objectId,
@@ -133,14 +133,19 @@ export function decideFastening(
     const local = visitorInView(policy, current, visitor, spaceId);
     const source = local?.get(objectId),
       dest = local?.get(targetId);
-    if (
-      objectId === targetId ||
-      !source?.loose ||
-      !dest?.loose ||
-      !barRoles(policy, state, source.entity, source.held)?.board ||
-      !barRoles(policy, state, dest.entity, dest.held)?.target
-    )
-      return no("unavailable", "You cannot bar that with this.");
+    if(!source || !dest) return no("unavailable","That is out of reach.");
+    if(!source.loose) return no("unavailable","That is inside something. Take it out first.");
+    if(!dest.loose) return no("unavailable","The target is inside something. Take it out first.");
+    if(objectId===targetId) return no("unavailable","You cannot bar a thing with itself.");
+    const roles=barRoles(policy,state,source.entity,source.held);
+    if(!roles?.board) {
+      const matter=substance(policy,source.entity);
+      if(!roles || matter?.step==="broken") return no("unavailable","That cannot be set in place.");
+      if(matter && !canBar({...matter,size:"armful"})) return no("unavailable","That is too soft to serve as a bar.");
+      return no("unavailable","That is too small to serve as a bar.");
+    }
+    if(!barRoles(policy,state,dest.entity,dest.held)?.target)
+      return no("unavailable","There is nothing there to bar.");
     const denied = consentDenial(policy, state, visitor, [objectId, targetId]);
     if (denied) return denied;
     const bar = { objectId, targetId, spaceId };
@@ -193,12 +198,8 @@ export function decideFastening(
           { ...policy, spaceDefinitions: authority.spaceDefinitions },
           state,
         );
-        if (
-          map.mobility?.ties?.some(
-            ({ objectId, to }) => contents.has(objectId) !== contents.has(to),
-          )
-        )
-          return no("fastened", "The carrier or its load is tied down.");
+        const tie=map.mobility?.ties?.find(({objectId,to})=>contents.has(objectId)!==contents.has(to));
+        if(tie) return no("fastened",holdView(policy,current,visitor).tie(tie,contents.has(tie.to)?tie.to:tie.objectId));
         const moving = state.entities.filter((item) => contents.has(item.objectId));
         if (
           moving.some(
@@ -239,8 +240,8 @@ export function decideFastening(
       brace: { objectId: found.objectId, spaceId, exit: target, support },
     } as const;
   }
-  if (!fasteningSense(policy, !visitorDark(policy, spaceId, state, visitor.senses)))
-    return no("unavailable", "You cannot tell what holds that shut.");
+  const sensing=fasteningSense(policy,!visitorDark(policy,spaceId,state,visitor.senses));
+  if (!sensing) return no("unavailable", "You cannot tell what holds that shut.");
   const found = door ? undefined : resolveVisitorTarget(policy, current, visitor, target);
   if (found && !found.ok) return found;
   const id = found?.objectId;
@@ -249,7 +250,16 @@ export function decideFastening(
     (id === undefined
       ? undefined
       : thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, id));
+  const view=holdView(policy,current,visitor);
+  const barred=id && state.fastenings?.bars?.some(b=>b.targetId===id);
+  if (barred && (!hold || !holdsFast(hold)) && action.kind!=="fasten") return no("fastened",view.shut(id));
   if (!hold) return no("not-fastened", "Nothing holds that shut.");
+  function explanation(pry=false) {
+    if(door) return heldWords(policy,spaceId,target,{...visitor,state,possessions});
+    const fastening=hold!.fastening!;
+    const words=refusalWords({fastening,fastened:true,subject:"it",...(fastening.to && {to:view.name(fastening.to)}),braces:[],attempt:{inside:true,carries},sensing,push:push(policy.facts,pry),holds:fastening.withstands});
+    return barred ? words+" "+view.shut(id!) : words;
+  }
   if (action.kind === "force") {
     if (!holdsFast(hold)) return no("not-fastened", "Nothing holds that shut.");
     let pry = false;
@@ -296,6 +306,7 @@ export function decideFastening(
       // Without a latch change the act would otherwise leave no record of which thing held.
       ...(id && !change.latch && { targetId: id }),
       outcome: result.ok ? "forced" : "held",
+      ...(!result.ok && {explanation:explanation(pry)}),
     } as const;
   }
   const local = hold.fastening?.to ? visitorInView(policy, current, visitor, spaceId) : undefined;
@@ -309,7 +320,10 @@ export function decideFastening(
   if (!result.ok)
     return no(
       result.code,
-      result.code === "broken" ? "It is broken." : "The fastening will not turn that way.",
+      result.code === "broken" ? "It is broken." :
+      result.code==="apart" ? "Both ends must lie here first." :
+      hold.condition==="fastened" || hold.own.length || hold.far.length ? explanation() :
+      hold.fastening ? refusalWords({fastening:hold.fastening,fastened:true,subject:"the fastening",braces:[],attempt:{inside:hold.inside,carries},sensing,push:push(policy.facts,false),holds:hold.fastening.withstands}) : "Nothing holds that shut.",
     );
   if (action.kind === "fasten" && id) {
     const denied = consentDenial(policy, state, visitor, [

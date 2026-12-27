@@ -1,7 +1,8 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
-import { withFastenings } from "./fastenings.js";
+import { visitorBodySenses } from "./body-senses.js";
+import { describeHold, thingFasteningHold, withFastenings } from "./fastenings.js";
 import {
   type Discovery,
   discovered,
@@ -14,7 +15,7 @@ import {
 } from "./knowledge.js";
 import { lighting, visitorDark } from "./light.js";
 import type { VisitorMap } from "./map.js";
-import type { MobilityState } from "./possessions.js";
+import { containerOpen, type MobilityState } from "./possessions.js";
 import { enterable } from "./rooms.js";
 import { op, visit } from "./steps.js";
 import {
@@ -24,6 +25,7 @@ import {
   HANDLE,
   type Item,
   indexedItems,
+  knownVisitorItem,
   visitorHandle,
   visitorItem,
   visitorItemById,
@@ -184,6 +186,61 @@ export function visitorInView(
   return inView(policy, current, visitor?.personaId, rooms, holders);
 }
 
+/** A hold may be felt even when its other end cannot be identified. */
+export function holdView(policy: VisitorMap, current: MobilityState, here: {spaceId: SpaceId; personaId: WorldPersonaId; senses?:VisitorSenses | undefined}) {
+  const {state} = current;
+  const observer = {personaId:here.personaId,senses:here.senses ?? emptyVisitorSenses};
+  const senses = visitorBodySenses(policy);
+  const sight = senses.includes("sight") && !visitorDark(policy, here.spaceId,state,here.senses);
+  let view: ReturnType<typeof visitorInView>;
+  const local = () => view ??= visitorInView(policy,current,observer,here.spaceId);
+  function name(id:string) {
+    const item = sight && local()?.has(id) && visitorItemById(policy,id);
+    return (item && knownVisitorItem(policy,observer,item)?.name) || "something";
+  }
+  function shut(id:string) {
+
+    const hold = thingFasteningHold(policy.fastenings ?? [],state.fastenings ?? {},id);
+    const bar = state.fastenings?.bars?.find(b=>b.targetId===id);
+    if(!bar && (hold?.condition!=="fastened" || hold.fastening.to)) return "";
+    if (!sight && !senses.includes("touch")) return "Something holds it shut.";
+    const words = hold?.condition==="fastened" ? describeHold(hold,"it",name).trim() : "";
+    return [words,bar && `It is barred by ${name(bar.objectId)}. Move the bar first.`].filter(Boolean).join(" ");
+  }
+  function openFirst(id:string) {
+    const subject = name(id);
+    return [`Open ${subject} first.`, subject!=="something" && shut(id)].filter(Boolean).join(" ");
+  }
+  function tie(t:{objectId:string;to:string},from:string) {
+    if (!sight && !senses.includes("touch")) return "Something holds it fast.";
+    const hold=thingFasteningHold(policy.fastenings??[],state.fastenings??{},t.objectId);
+    const other=from===t.to?t.objectId:t.to;
+    return describeHold(hold,"it",()=>name(other)).trim() || `It is tied to ${name(other)}.`;
+  }
+  return {name,shut,openFirst,tie};
+}
+
+/** Start at the outermost container so an inner one cannot give away its name. */
+export function closedAround(policy:VisitorMap,current:MobilityState,here: {spaceId:SpaceId;personaId:WorldPersonaId;senses?:VisitorSenses | undefined},id:string) {
+  const {state}=current;
+  const thing=state.entities.find(e=>e.objectId===id);
+  if (thing?.spaceId!==here.spaceId || !thing.containment?.containerId) return;
+  const entities=new Map(state.entities.map(e=>[e.objectId,e]));
+  const seen=new Set<string>();
+  const mobility=withFastenings(policy,state).mobility;
+  let parent:WorldEntity|undefined=thing;
+  let closed:string|undefined;
+  while(parent?.containment?.containerId) {
+    const next:ObjectId=parent.containment.containerId;
+    if(seen.has(next)) return;
+    seen.add(next);
+    parent=entities.get(next);
+    if(!parent || parent.spaceId!==here.spaceId) return;
+    if(!containerOpen(mobility,parent)) closed=next;
+  }
+  if (closed) return holdView(policy,current,here).openFirst(closed);
+}
+
 type Media = NonNullable<Item["media"]>;
 
 /** Whether making a medium out takes light: what it says, else photographs and films do. */
@@ -286,8 +343,10 @@ export function resolveVisitorTarget(
   const local = reachable(policy, current, visitor, true);
   if (!local) return unknown;
   const issued = visitor.issued?.get(target);
-  if (issued !== undefined)
-    return local.has(issued) ? ({ ok: true, objectId: issued } as const) : unknown;
+  if (issued !== undefined) {
+    if(local.has(issued)) return {ok:true,objectId:issued} as const;
+    return {...unknown,reason:closedAround(policy,current,visitor,issued) ?? unknown.reason} as const;
+  }
   const lit = !visitorDark(policy, visitor.spaceId, current.state, visitor.senses);
   const matches = new Set<ObjectId>();
   for (const item of visitorItemsOf(policy, local.keys())) {
@@ -305,7 +364,15 @@ export function resolveVisitorTarget(
     } else if (target === view.id || target === view.name) matches.add(entity.objectId);
   }
   const [objectId] = matches;
-  return matches.size === 1 && objectId ? ({ ok: true, objectId } as const) : unknown;
+  if (matches.size === 1 && objectId) return {ok:true, objectId} as const;
+  if (!matches.size) {
+    const item = visitorItemById(policy,target);
+    if (item && knownVisitorItem(policy,visitor,item)?.id === target) {
+      const reason = closedAround(policy,current,visitor,item.id);
+      if(reason) return {...unknown,reason} as const;
+    }
+  }
+  return unknown;
 }
 
 /**

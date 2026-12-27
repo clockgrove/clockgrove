@@ -560,7 +560,7 @@ export function passageHeld(
   const hold = livingDoor(policy, state, spaceId, exit);
   return hold !== undefined && holdsFast(hold);
 }
-export function describeHold(hold: FasteningHold | undefined, subject: string) {
+export function describeHold(hold: FasteningHold | undefined, subject: string, name: (id:string)=>string = () => "something") {
   if (!hold) return "";
   const words =
     hold.fastening && hold.condition
@@ -569,13 +569,14 @@ export function describeHold(hold: FasteningHold | undefined, subject: string) {
           hold.fastening,
           hold.condition,
           subject,
-          hold.fastening.to && "another thing",
+          hold.fastening.to && name(hold.fastening.to),
         )
       : "";
   return (
     words +
     forceMarks(hold) +
-    (hold.own.length || hold.far.length ? ` Something braces ${subject}.` : "")
+    hold.own.map(b => ` ${capitalized(name(b.objectId))} braces ${subject}.`).join("") +
+    (hold.far.length ? ` Something braces ${subject} from the other side.` : "")
   );
 }
 
