@@ -8,7 +8,7 @@ import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { citations, paperDay } from "./paper.js";
-import { careWords, defineCare } from "./play-care.js";
+import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs, sharedRun } from "./played-acts.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, key, kind, list, message, OPENS, object, text, ticket } from "./schema.js";
@@ -426,6 +426,8 @@ definePlayTool<Acting>({
       );
     }
     if (retry !== undefined) return sharedRetry(shared, token, retry);
+    const unavailable = action && (await unavailableCare(shared, token, action));
+    if (unavailable) return unavailable;
     const choice = action ??
       (words ? await careWords(shared, token, words) : undefined) ?? {
         kind: "attempt",

@@ -26,7 +26,15 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     },
     stacks: { hammer: ["food", 100], "axe-01": ["water", 100] },
     policy: {
-      playerNeeds: { clothing: [axe] },
+      playerNeeds: { clothing: [axe], diagnosis: "aid" },
+      knowHow: [
+        {
+          id: "aid",
+          name: "First aid",
+          opens: [{ use: "pry", targetId: "beacon.chest" }],
+          readIn: ["beacon.desk"],
+        },
+      ],
       game: { harm: true },
       // Isolate the relief and treatment from the next interval of exposure.
       actLengths: { care: 0 },
@@ -119,6 +127,16 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     treated: false,
     dead: false,
     worn: [],
+  });
+  const typed = async (action: object) =>
+    (await call("play_act", { token: ben.token, action })).value.outcome;
+  expect(await typed({ kind: "observe", personaId: "absent" })).toMatchObject({
+    status: "refused",
+    code: "unavailable",
+  });
+  expect((await typed({ kind: "read", objectId: "beacon.desk" })).status).toBe("committed");
+  expect((await typed({ kind: "observe", personaId })).signs.causes).toEqual({
+    illness: expect.any(String),
   });
   expect((await friend("treat Ada")).status).toBe("committed");
   expect((await send("play_look")).look.condition.ill).toBe(false);

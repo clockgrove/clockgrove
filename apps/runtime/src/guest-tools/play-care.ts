@@ -2,8 +2,12 @@ import { definePlayedAct } from "./played-acts.js";
 import { type Fields, list, message, text } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
 
+const targeted = ["wear", "remove", "eat", "drink", "observe", "treat"];
+// Same one-day limit as shared_sleep.
+const dayMinutes = 1440;
+
 export function defineCare() {
-  for (const kind of ["wear", "remove", "eat", "drink", "observe", "treat"]) {
+  for (const kind of targeted) {
     definePlayedAct(kind, {
       properties: kind === "observe" || kind === "treat" ? { personaId: text } : { objectId: text },
       optional: [],
@@ -12,7 +16,7 @@ export function defineCare() {
     });
   }
   definePlayedAct("rest", {
-    properties: { minutes: { type: "integer", minimum: 1, maximum: 1440 } },
+    properties: { minutes: { type: "integer", minimum: 1, maximum: dayMinutes } },
     optional: ["minutes"],
     run: (shared, { token, minutes }) =>
       shared.act(String(token), "wait", { ...(minutes !== undefined && { minutes }) }),
@@ -27,6 +31,34 @@ export function defineCare() {
         action: { kind: "fatal", agree: ["harm", "fatal"] },
         ...(confirm !== undefined && { confirmCommandId: confirm }),
       }),
+  });
+}
+
+/** Guessed ids must not reveal who is here or what they need. The locked decision
+ * still checks the body and its surroundings after this look. */
+export async function unavailableCare(
+  shared: SharedPlay,
+  token: string,
+  action: Fields & { kind: string },
+) {
+  if (!targeted.includes(action.kind) && action.kind !== "rest") return;
+  const scope = await shared.scopeOf(token);
+  const look = await shared.lookAt(token, scope);
+  if (
+    list(look.care).some(({ act }) => {
+      const choice = message(act);
+      return (
+        choice?.kind === action.kind &&
+        choice.objectId === action.objectId &&
+        choice.personaId === action.personaId
+      );
+    })
+  )
+    return;
+  return shared.observed(token, scope, {
+    status: "refused",
+    code: "unavailable",
+    reason: "That action is not available here.",
   });
 }
 
@@ -45,12 +77,12 @@ export async function careWords(
     .replace(/^take off /u, "remove ");
   if (!/^(wear|remove|eat|drink|rest|treat|look at|take the fatal step|fatal)\b/u.test(lower))
     return;
-  const look = await shared.lookAt(token, await shared.authorizedScope(token));
+  const look = await shared.lookAt(token, await shared.scopeOf(token));
   const rest = /^rest (?:for )?([1-9]\d*) minutes?$/u.exec(lower);
   const matches = list(look.care).flatMap(({ act, says }) => {
     const choice = message(act);
     if (!choice || typeof says !== "string") return [];
-    if (choice.kind === "rest" && rest && Number(rest[1]) <= 1440)
+    if (choice.kind === "rest" && rest && Number(rest[1]) <= dayMinutes)
       return [{ ...choice, minutes: Number(rest[1]) }];
     const label = says.toLowerCase();
     return lower === label ||
