@@ -17,7 +17,7 @@ import {
   type WorldCommandStep,
   withoutBeliefs,
 } from "../src/index.js";
-import { visitorReceipt } from "../src/visitor/registered.js";
+import { damageReceipt } from "../src/visitor/damage.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const world = await wellbeingWorld({
@@ -50,6 +50,7 @@ function session(
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
   const coat = {
     ...(harmSteps?.fall && {
+      containment: { kind: "object", capacity: 1 },
       physics: { mass: 500, material: "steel", shape: "box", movable: true, breakable: false },
     }),
     objectId: "coat",
@@ -542,9 +543,7 @@ it("refuses an unagreed strike, replays a blow and landing and waits for persona
     health: 7500,
     injury: { cause: hit.events[0]!.eventId },
   });
-  expect(
-    withoutBeliefs(visitorReceipt(hit.events[0]! as Parameters<typeof visitorReceipt>[0])).payload,
-  ).toEqual({});
+  expect(withoutBeliefs(damageReceipt(hit.events[0]!)).payload).toEqual({});
   expect(
     decodeCanonicalNode((hit.events[0]!.payload as { damage: CanonicalNode }).damage),
   ).toMatchObject({
