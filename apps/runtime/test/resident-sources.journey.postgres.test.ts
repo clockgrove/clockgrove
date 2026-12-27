@@ -123,9 +123,16 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await act("south", "visitor.move", { exit: "south" });
       await pick(jug);
       await lamp("light", "light");
+      const fault = (on: boolean) =>
+        owner.request(
+          `/scene/perception-fault?${new URLSearchParams({ ...scope, on: String(on) })}`,
+          null,
+        );
+      await fault(true);
       await heat(desk);
       await lamp("dark", "extinguish");
       await pour(desk);
+      await fault(false);
       await pick(stool);
       await act("stow", "visitor.mobility", {
         action: { kind: "placeInContainer", objectId: stool, containerId: crate },
@@ -156,7 +163,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       ];
       const stop = "I heard a sound stop: hum below. Gone.";
       const start = "I heard a sound start again: hum below. Back.";
-      expect(JSON.parse(heard),JSON.stringify([passes.body,await sql("SELECT string_agg(command_id||'/'||coalesce(payload->>'standingSound',event_type),',' ORDER BY partition_sequence) FROM clockgrove.events"),await sql("SELECT string_agg(command_id||'/'||event_type,',') FROM clockgrove.cognitive_events"),owner.logs().filter(x=>x.includes("perception frames")).slice(0,2)])).toEqual([
+      expect(JSON.parse(heard)).toEqual([
         ...pair("north", "I heard a sound start again: tick Back."),
         ...pair("south", "I heard a sound stop: tick Gone."),
         ...pair("light", stop),

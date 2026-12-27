@@ -2,7 +2,7 @@ import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
 import {
   applyVisitorElementFact,
   decideVisitorElement,
-  perceiveElements,
+  perceiveVisitorElements,
   type VisitorElementAction,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
@@ -92,10 +92,9 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     const contact = heldToHeat(event.payload);
     if (!contact) return;
     const { type, eventId, commandId } = event;
-    return atRecordedTime(event, (state, policy) => {
-      const observed = perceiveElements(state, { type, eventId, commandId, contact }, policy);
-      return [...observed.perceptions, ...observed.episodes];
-    });
+    return atRecordedTime(event, (state, policy, options) =>
+      perceiveVisitorElements(state, { type, eventId, commandId, contact }, policy, options),
+    );
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
