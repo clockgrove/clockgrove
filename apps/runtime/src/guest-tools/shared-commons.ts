@@ -68,7 +68,7 @@ defineSharedTool<Args>({
       token,
       await scopeOf(token),
       "commons",
-      { action, ...(args.confirm !== undefined && {confirmCommandId:args.confirm}) },
+      { action, ...(args.confirm !== undefined && { confirmCommandId: args.confirm }) },
       undefined,
       args.ticket,
     );

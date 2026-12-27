@@ -289,7 +289,7 @@ export function appendControl(
   const state = live?.state ?? encodePartitionState(after!);
   return {
     outcome: "committed",
-    ...(privateResponses.length && {privateResponses}),
+    ...(privateResponses.length && { privateResponses }),
     ...(jointPersonas.size && { jointPersonas: [...jointPersonas] }),
     events,
     ...(clockPolicy === undefined ? {} : { clockPolicy }),

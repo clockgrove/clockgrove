@@ -51,7 +51,10 @@ export function confirming(
         personaId: act.personaId,
         membership: act.worldMembershipId,
         type: command.type,
-        act: command.type === "visitor.try" ? withoutConfirmation(command.payload as VisitorPayload) : named,
+        act:
+          command.type === "visitor.try"
+            ? withoutConfirmation(command.payload as VisitorPayload)
+            : named,
       }),
     );
   function warn(reason: string): WorldCommandAppend {
