@@ -591,8 +591,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     // So are writing on a thing and answering one.
     if (READ_AFRESH.has(request.command.type)) return alone();
     // An undo changes the whole place at once, which is read afresh after.
-    if (request.waitingTurn || undoActionOf(request.command.type, request.command.payload))
-      return alone();
+    if (undoActionOf(request.command.type, request.command.payload)) return alone();
     // An exact retry is the same bytes from the same visitor: another's answer is not theirs.
     const { principalId, worldMembershipId, personaId } = request.command.attribution;
     const commandHex = hex(request.commandBytes);
@@ -652,6 +651,9 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         (clockPolicyVersion !== undefined && clockPolicyVersion !== memory.clockPolicy.version)
       )
         return alone();
+      // Only a world with an undo line can cancel a queued turn in another place.
+      // Its lone transaction checks the waiting row under the undo lock.
+      if (memory.takesBack && request.waitingTurn) return alone();
       if (memory.embeddedCognition) return alone();
       // Whether a name is taken anywhere in the world is asked, and held, in the transaction that commits
       // what is made: one creation after another, so the second of a name finds the first.
