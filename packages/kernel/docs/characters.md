@@ -59,6 +59,7 @@ To send one on an errand, see [orders](orders.md).
 
 - `{kind:"go", exit}`
 - `{kind:"take", objectId}` or `{kind:"drop", objectId}`
+- `{kind:"light", objectId}` or `{kind:"extinguish", objectId}` for a loose light here
 - `{kind:"give", objectId, recipient}`
 - `{kind:"use", toolId, targetId, use}`, with `strike`, `pry`, `open` or `consume`
 - `{kind:"teach", knowHow}`: it [teaches](../../domain/docs/people.md#know-how) the asker, as `taught` says
@@ -67,7 +68,7 @@ The character does only what its `manner.heeds` lists, never parts with what `ke
 lists, and does nothing irreversible. The act is judged as the asker's own,
 with the character's body and hands. The receipt's `answer` is one of:
 
-- `done`: recorded as a `visitor.mobility` or `visitor.use` event whose `asked` names the character. An
+- `done`: recorded as a `visitor.mobility`, `visitor.sense` or `visitor.use` event whose `asked` names the character. An
   amount goes whole, and a blow at a group says what it `lost`.
 - `later`, with `reason` and the simulation time `at`: it was walking, resting, looking for food or
   water, or in an [exchange](#exchanges) with another player, and was asked to go. It goes when its

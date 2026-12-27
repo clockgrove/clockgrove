@@ -565,7 +565,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const action = message(payload?.action);
         const changedThings = [
           action?.objectId,
-          action?.target,
+          action?.target,action?.targetId,action?.toolId,action?.into,action?.exit,
+          payload?.exit,payload?.target,
           action?.containerId,
           payload?.targetId,
           payload?.toolId,

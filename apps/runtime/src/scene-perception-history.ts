@@ -23,7 +23,7 @@ import {
   VISITOR_EXAMINED,
   VISITOR_HOLDING,
   VISITOR_MEDIA,
-  VISITOR_MOBILITY,
+  VISITOR_MOBILITY,VISITOR_FASTENING,
   VISITOR_REFEREE,
   VISITOR_SENSE,
   VISITOR_SOUND,
@@ -44,7 +44,7 @@ import {
 import {
   clashOf,
   gameFactOf,
-  heldToHeat,
+
   reduceWorldEvent,
   type WorldEvent,
   type WorldState,
@@ -60,7 +60,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
-import { claimedThing } from "./scene-friends.js";
+import { claimedThing,contactOf } from "./scene-friends.js";
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
@@ -246,7 +246,7 @@ export function turnOpening(payload: unknown) {
  * only change the state.
  */
 const isShown = ({ type, payload }: StoredEvent) =>
-  type === VISITOR_MOBILITY ||
+  type === VISITOR_FASTENING || type === VISITOR_MOBILITY ||
   (type === VISITOR_SENSE && (payload as { kind: string }).kind === "light-changed") ||
   type === VISITOR_TRANSITION ||
   type === VISITOR_SPEECH ||
@@ -262,7 +262,7 @@ const isShown = ({ type, payload }: StoredEvent) =>
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
-      heldToHeat(payload) !== undefined ||
+      contactOf(payload) !== undefined ||
       claimedThing(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

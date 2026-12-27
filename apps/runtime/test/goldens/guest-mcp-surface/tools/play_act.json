@@ -802,6 +802,30 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "take-out"
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "containerId": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "kind",
+              "objectId",
+              "containerId"
+            ],
+            "additionalProperties": false,
+            "description": "Take a thing out of a container."
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "fasten"
               },
               "target": {

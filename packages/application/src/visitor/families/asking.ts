@@ -20,7 +20,7 @@ import {
 import { answeredNo, heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
-import { VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
+import { VISITOR_SENSE, VISITOR_MOBILITY, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -59,6 +59,8 @@ function decodeAsked(value: unknown): AskedAct | undefined {
   switch (kind) {
     case "go":
       return has("exit") && typeof exit === "string" ? { kind, exit } : undefined;
+    case "light":
+    case "extinguish":
     case "take":
     case "drop":
       return has("objectId") ? { kind, objectId: thing(objectId) } : undefined;
@@ -239,6 +241,11 @@ export const askingFamily: VisitorFamily<"asking"> = {
           }),
       ];
       return [
+        ...loose.flatMap(({id,objectId,item,name})=>{
+          if(!item.light) return [];
+          const kind=act.senses.burning.includes(objectId)?"extinguish":"light";
+          return ask({kind,objectId},{thingId:id},{objectId:id},`${kind} ${name}`);
+        }),
         ...exits.flatMap(({ name: exit }) =>
           ask({ kind: "go", exit }, { exit }, { exit }, `go ${exit}`),
         ),
@@ -318,6 +325,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
     if (named.asked.kind === "take") {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;
+    }
+    if (decided.outcome === "switch") {
+      return act.append(VISITOR_SENSE, null, {
+        settlement:{ ...settling(act), action:decided.action, asked:characterId, processes:act.behavior.policy.processes },
+        receipt:{answer:{characterId:asked.characterId,outcome:"done"}},
+      });
     }
     if (decided.outcome === "later") {
       const promise: WorldPromise = {

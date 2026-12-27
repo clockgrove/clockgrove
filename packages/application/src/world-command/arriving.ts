@@ -6,7 +6,7 @@ import {
   visitorKey,
   type WorldBehaviorPack,
 } from "@clockgrove/domain";
-import { followBinding, standingResponse, type VisitorTransition } from "@clockgrove/kernel";
+import {bodyOf,carriedLoad,VISITOR_BODY_KIND,visitorInventory,visitorsOf, followBinding, standingResponse, type VisitorTransition } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
 import type { ActPerception } from "../visitor/act.js";
@@ -64,7 +64,13 @@ export function withPlayer(
     const after = current.after!;
     const state = after.state;
     const from = body.spaceId!;
+    const policy = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
+    const laden = !departed && policy.carrying && (
+      state.lifts?.some(lift=>lift.up && lift.bearers.some(one=>one.kind==="persona" && one.personaId===visitor.personaId)) ||
+      carriedLoad(policy,state,bodyOf(policy,VISITOR_BODY_KIND),visitorInventory(visitorsOf(state).held(),visitor.personaId)).band!=="easy"
+    );
     const transition: VisitorTransition = {
+      ...(laden && {laden:true}),
       kind: "moved",
       fromSpaceId: back ? to : from,
       spaceId: back ? from : to,
@@ -83,7 +89,7 @@ export function withPlayer(
         VISITOR_TRANSITION,
         witnessedVisit(transition, state, {
           ...visitor,
-          policy: { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+          policy,
           perception,
         }),
         {

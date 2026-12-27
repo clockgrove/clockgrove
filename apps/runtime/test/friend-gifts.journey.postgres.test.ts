@@ -1,0 +1,31 @@
+// test-tier: 1
+// test-seconds: 20
+// test-claim: Identifies recipients, divided gifts and things taken from containers
+// test-reason: The served guest tools resolve each witness against PostgreSQL history.
+import {expect,it} from "vitest";
+import {guestWorlds} from "./guest-shared-world.js";
+it("Identifies recipients, divided gifts and things taken from containers",{timeout:60000},async({onTestFinished})=>{
+ const hammer="beacon.hammer", chest="beacon.chest";
+ const {call}=await (await guestWorlds(onTestFinished))("gifts",true,undefined,{time:"play",
+
+ stacks:{"axe-01":["log",20]}
+ });
+ const join=async()=>(await call("shared_join")).value;
+ const a=await join(),b=await join();
+ const name=(p:typeof a)=>"Guest "+p.personaId.slice(14,20);
+ const who=name(a);
+ const act=async(action:object,p=a)=>{
+ const out=(await call("play_act",{token:p.token,action})).value.outcome;
+ expect(out,JSON.stringify(action)).toMatchObject({status:"committed"});
+ };
+ const seen=async()=>(await call("shared_look",{token:b.token})).value.perceived;
+ const objectId="beacon.axe-01";
+ await act({kind:"pickup",objectId:hammer});
+ await act({kind:"put",objectId:hammer,containerId:chest});
+ await act({kind:"take-out",objectId:hammer,containerId:chest});
+ expect((await call("shared_carry",{token:a.token,act:"give",thingId:hammer,toId:"beacon.master"})).value.outcome.status).toBe("committed");
+ await act({kind:"pickup",objectId});
+ await act({kind:"amount-give",objectId,quantity:3,to:b.personaId});
+ expect(await seen()).toEqual(expect.arrayContaining([`${who} takes Hammer from Chest.`,`${who} gives Hammer to Keeper.`,`${who} gives three logs to ${name(b)}.`]));
+
+});
