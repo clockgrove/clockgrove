@@ -6,6 +6,8 @@ import {
   type PersonEventData,
   reducePersonEvent,
   validateLifts,
+  validateSupport,
+  type WaySupport,
   withoutLiftsOf,
 } from "../people.js";
 import { taskBodies } from "../promises.js";
@@ -17,9 +19,9 @@ import type { WorldEvent, WorldState } from "../world.js";
 declare module "../section.js" {
   interface WorldSections {
     people: {
-      state: "lifts";
+      state: "lifts" | "waySupport";
       thing: "knowHow" | "tiredUntil";
-      command: "lifts";
+      command: "lifts" | "waySupport";
       events: PersonEventData;
     };
   }
@@ -28,6 +30,7 @@ declare module "../world.js" {
   interface WorldState {
     /** Things several people lift together, by the thing's id; absent while there are none. */
     readonly lifts?: readonly Lift[];
+    readonly waySupport?: readonly WaySupport[];
   }
   interface WorldEntity {
     /** What a character knows and how tired it is: `PersonFacts`. */
@@ -38,7 +41,7 @@ declare module "../world.js" {
 
 /** `state` without the lifts of what `event` takes elsewhere or puts away: nobody lifts it there. */
 export function liftsAfter(state: WorldState, event: WorldEvent): WorldState {
-  if (state.lifts === undefined) return state;
+  if (state.lifts === undefined && state.waySupport === undefined) return state;
   switch (event.type) {
     case "entity.relocated":
     case "containment.put":
@@ -90,6 +93,15 @@ const reduce: SectionReducer<"people"> = (_state, event, advanced) =>
 export const peopleSection: WorldSection<"people"> = {
   id: "people",
   state: {
+    waySupport: {
+      order: 26,
+      ends: true,
+      check: (state) => validateOwnedPart(state.waySupport, validateSupport),
+      change(before, next) {
+        if (next.waySupport !== undefined && next.waySupport !== before.waySupport)
+          validateOwnedPart(next.waySupport, validateSupport);
+      },
+    },
     lifts: {
       order: 25,
       ends: true,

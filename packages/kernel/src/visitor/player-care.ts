@@ -89,6 +89,7 @@ export function applyPlayerCare(
     if (consent.warning !== warning) return { ok: false, code: "confirm-fatal", warning } as const;
     const { standing: _, ...rest } = body;
     const released = withoutLiftsOf(state, {
+      from: body.spaceId,
       person: { kind: "persona", personaId: body.personaId },
       others: visitors
         .using(body.personaId)

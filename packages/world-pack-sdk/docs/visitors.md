@@ -403,8 +403,10 @@ An entity that is a character may have a `manner`: how it answers visitors
 
 - `wants`: the only things it takes as gifts. Without it, a character in `acceptsGifts` takes any.
 - `keeps`: things it never gives up when asked.
-- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach` and `lift`. Without it, it
-  declines them all.
+- `heeds`: the acts it does when asked, of `go`, `take`, `drop`, `give`, `use`, `teach`, `lift`, `leg-up`, `steady` and `hold`. Without it, it
+  declines them all. A resident who heeds `hold` can hold a steady way open.
+- `declines: {help, line}` gives a resident's own refusal. The nonempty list `help` names
+  kinds of help from `lift`, `leg-up`, `steady` and `hold`. This answer takes priority over `heeds`.
 
 `wants` and `keeps` name listed entities or mobility archetypes.
 
