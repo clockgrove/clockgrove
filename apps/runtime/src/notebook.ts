@@ -408,7 +408,7 @@ export async function readNotebook(
                   kind: "perceived",
                   eventId: event.eventId,
                   at: event.simulationTime.toString(),
-                  text: `You ${verb} ${item.name}${other ? " with " + other.name : ""}.`,
+                  text: `${verb} ${item.name}${other ? " with " + other.name : ""}.`,
                   about: subjects(known.shown(item), other && known.shown(other)),
                 },
               });
@@ -489,7 +489,6 @@ export async function readNotebook(
                   ...others,
                   known.item(full?.actorId),
                   known.item(full?.targetId),
-                  known.item(subject?.otherThingId),
                   here,
                 ),
                 ...((category === DANGER ||

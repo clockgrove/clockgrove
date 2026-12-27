@@ -84,6 +84,7 @@ export function thingAct(event: StoredEvent, before: WorldState, after: WorldSta
       return;
     }
   }
+  return undefined;
 }
 
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */

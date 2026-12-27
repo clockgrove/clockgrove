@@ -85,11 +85,6 @@ export async function perceivedMedia(
           ids.push(event.eventId);
         },
       },
-      guestEvidence: {
-        page: { through: stored.coveredHeadSequence, complete: () => false },
-        joined() {},
-        perceived() {},
-      },
     },
   );
   return ids;

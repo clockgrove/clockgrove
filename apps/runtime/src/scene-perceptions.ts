@@ -632,7 +632,6 @@ function visitorAtOrigin(state: WorldState, anchor: PerceptionAnchor) {
 
 /** The visitor and place a join or movement perception is about. */
 export interface TransitionSubject {
-  readonly otherThingId?: string;
   readonly personId: string;
   readonly placeId: string;
 }
@@ -679,7 +678,7 @@ function noteHandling(
   const handled = (id: string, verb: string) => {
     const item = visitorItemById(visitors, id);
     const shown = item && visitorItem(visitors, visitor, item, true);
-    if (shown) write(event, shown, verb);
+    if (shown) write(event, shown, `You ${verb}`);
   };
   if (event.type === VISITOR_SENSE) {
     const fact = decodeVisitorSense(event);
@@ -705,7 +704,7 @@ function noteHandling(
   }
   if (event.type === VISITOR_USE) {
     const use = event.payload as VisitorUsePayload;
-    if (!use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
+    if (!use.asked && use.use && !("notice" in use)) handled(use.targetId, `used ${use.use} on`);
   }
 }
 
@@ -1070,7 +1069,7 @@ export async function readScenePerceptions(
     people?: readonly Holder[],
   ) {
     if (frame.modality === "sight" && !(await sees())) return;
-    if (!request.guestEvidence?.page) frames.push(frame);
+    if (!request.guestEvidence?.page && !request.mediaHistory) frames.push(frame);
     request.guestEvidence?.perceived(frame, sequence, source, category, subject, said, people);
   }
   const finish = () => ({ cursor, start: { cursor, state }, frames });
@@ -1312,78 +1311,47 @@ export async function readScenePerceptions(
     const visitor = observerIn(at, heard !== undefined);
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
     if (!dark) request.notebook?.stoodIn(spaceId);
-    const ownAct =
-      event.principalId === principalId &&
-      actingPersona === personaId &&
-      event.attribution.worldMembershipId === worldMembershipId;
-    const change = thingAct(event, entry.before, at);
     const media = request.mediaHistory;
-    const recordMedia = () => {
-      if (!media) return;
-      if (
-        change?.id === media.objectId ||
-        change?.other === media.objectId ||
-        (event.type === VISITOR_MOBILITY &&
-          (event.payload as { action: { objectId?: string } }).action.objectId === media.objectId)
-      )
-        media.perceived(event);
-    };
-    if (ownAct) {
-      recordMedia();
-      if (
-        request.notebook?.handled &&
-        visitors &&
-        !change &&
-        (!dark || event.type === VISITOR_SENSE)
-      )
-        noteHandling(event, visitors, visitor, request.notebook.handled);
-    }
-    if (change && visitors && actingPersona && change.spaceId === spaceId) {
-      const prior = observerIn(entry.before, heard !== undefined);
-      const visible =
-        ownAct ||
-        (!dark &&
-          (await sees()) &&
-          (!policy || perceivesVisitor(entry.before, policy, anchor, event.eventId, "sight")));
-      if (visible) {
-        const item =
-          (await shownThing(at, visitor, change.id)) ??
-          (await shownThing(entry.before, prior, change.id));
-        const other = change.other && (await shownThing(at, visitor, change.other));
-        if (item && (!change.other || other)) {
-          const what = item.name + (other ? " with " + other.name : "");
-          if (ownAct) {
-            request.notebook?.handled?.(event, item, change.past, other || undefined);
-          } else {
-            recordMedia();
-            await emit(
-              event.partitionSequence,
-              event,
-              "handling",
-              {
-                protocolVersion: 1,
-                type: "perception",
-                cursor: position(event.partitionSequence),
-                resolverVersion: "visitor-handling@1",
-                reasonCode: "space-contents",
-                modality: "sight",
-                simulationTime: event.simulationTime,
-                spaceId,
-                detailLevel: "full",
-                description:
-                  publicVisitor(at, actingPersona).name + " " + change.present + " " + what + ".",
-                targetId: item.id,
-              },
-              {
-                personId: actingPersona,
-                placeId: spaceId,
-                ...(other && { otherThingId: other.id }),
-              },
-            );
+    const handled = request.notebook?.handled;
+    if ((handled || media) && visitors && actingPersona) {
+      const own =
+        event.principalId === principalId &&
+        actingPersona === personaId &&
+        event.attribution.worldMembershipId === worldMembershipId;
+      const change = thingAct(event, entry.before, at);
+      if (change && change.spaceId === spaceId) {
+        const prior = observerIn(entry.before, heard !== undefined);
+        const visible =
+          own ||
+          (!dark &&
+            !(prior && visitorDark(prior.policy, spaceId, entry.before, prior.senses)) &&
+            (await sees()) &&
+            (!policy || perceivesVisitor(entry.before, policy, anchor, event.eventId, "sight")));
+        if (visible) {
+          const item =
+            (await shownThing(at, visitor, change.id)) ??
+            (await shownThing(entry.before, prior, change.id));
+          const other = change.other ? await shownThing(at, visitor, change.other) : undefined;
+          if (item && (!change.other || other)) {
+            if (media && (change.id === media.objectId || change.other === media.objectId))
+              media.perceived(event);
+            const verb = own
+              ? "You " + change.past
+              : publicVisitor(at, actingPersona).name + " " + change.present;
+            handled?.(event, item, verb, other);
           }
         }
+        if (event.type !== VISITOR_USE) continue;
+      } else if (own && handled && (!dark || event.type === VISITOR_SENSE)) {
+        noteHandling(event, visitors, visitor, handled);
       }
-      if (event.type !== VISITOR_USE) continue;
+      if (
+        media &&
+        own &&
+        event.type === VISITOR_MOBILITY &&
+        (event.payload as { action: { objectId?: string } }).action.objectId === media.objectId
+      )
+        media.perceived(event);
     }
     if (event.type === "visitor.care") {
       // A recovery may move the player and extinguish the only light. Resolve sight at the fall.
@@ -1460,7 +1428,14 @@ export async function readScenePerceptions(
           claim,
         ));
       if (!act && !light) continue;
-      if (act && act.targetId) recordMedia();
+      if (
+        media &&
+        act &&
+        act.targetId &&
+        event.type === VISITOR_MOBILITY &&
+        (event.payload as { action: { objectId?: string } }).action.objectId === media.objectId
+      )
+        media.perceived(event);
       await emit(
         event.partitionSequence,
         event,

@@ -71,6 +71,8 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
     expect(await history(witness, thing)).toEqual(
       expect.arrayContaining(seen.map((text) => name + " " + text)),
     );
-    expect(await history(away, thing)).toEqual([]);
+    expect(await history(away, thing)).toEqual([
+      expect.stringMatching(/^You come into Lighthouse hall\./u),
+    ]);
   }
 });
