@@ -10,6 +10,18 @@ import type { WorldSection } from "../section.js";
 import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
 import { compareNames, validateOwnedPart } from "../state-checks.js";
 
+import type { WorldEvent } from "../world.js";
+
+/** A round that applied harm needs elapsed vitals settled before its damage is replayed. */
+export function isResidentContact(event: WorldEvent): boolean {
+  return (
+    (event.type === "resident.stepped" ||
+      event.type === "resident.took" ||
+      event.type === "resident.dropped") &&
+    event.payload.damage?.harm !== undefined
+  );
+}
+
 // package-export
 export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
