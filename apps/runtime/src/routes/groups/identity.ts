@@ -67,7 +67,8 @@ async function joinAsGuest(
       (max) => readBoundedText(request, max),
     );
   } catch (error) {
-    if (!(error instanceof AuthenticationRefusedError)) throw error;
+    if (!(error instanceof AuthenticationRefusedError))
+      return server.worldCommandFailure(note, error, true, true);
     note.authorization = "unauthenticated";
     note.code = "authentication_refused";
     return jsonResponse(authenticationRefusalBody(error), 401, { "cache-control": "no-store" });

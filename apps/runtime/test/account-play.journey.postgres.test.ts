@@ -47,6 +47,11 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   const owner = await member(world.origin, world.owner.credential);
   const post = poster(world.origin);
   const a = await account("play_join", { name: "Ada" });
+  const identity = await post("/v1/runtime/guests/join", world.scope, world.player.credential);
+  expect(await identity.json()).toEqual({
+    principalId: world.player.principalId,
+    personaId: a.personaId,
+  });
   expect(a).toMatchObject({ opening, look: { place: { id: "beacon.hall" } } });
   expect(Object.keys(a).indexOf("opening")).toBeLessThan(Object.keys(a).indexOf("look"));
   expect(await account("play_join", { name: "Other" })).toMatchObject({ error: "name-fixed" });
@@ -54,6 +59,15 @@ it("plays a named game with a guest as a signed-in visitor", async () => {
   const b = (await call("play_join", { name: "Ben" })).value;
   expect(b.look.people).toEqual([{ name: "Ada", id: a.personaId, kind: "visitor" }]);
   expect(JSON.stringify(b)).not.toContain(world.player.principalId);
+  expect(JSON.stringify(b)).not.toContain("local-player");
+  const direct = await post(
+    "/v1/runtime/visitors/look",
+    { version: 1, ...world.scope },
+    world.player.credential,
+  );
+  expect(((await direct.json()) as Body).people).toEqual([
+    { name: "Ben", id: b.personaId, kind: "visitor" },
+  ]);
   const guest = async (name: string, args = {}) =>
     (await call(name, { token: b.token, ...args })).value;
   const play = async (name: string, args = {}) => account(name, { token: a.token, ...args });

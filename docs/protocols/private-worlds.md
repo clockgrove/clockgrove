@@ -75,14 +75,14 @@ arrival still shows the original selection.
 
 ## Over `/mcp`
 
-Guests use `play_start`, `play_join`, `play_invite`, `play_remove` and `play_leave`
+Guests and signed-in players use `play_start`, `play_join`, `play_invite`, `play_remove` and `play_leave`
 ([guest play](mcp/guest-play.md)). The first two answer with a token bound to that world,
 and every `play_*` tool then plays there. The binding is only a hint: the world lets in only someone
-who has entered it. A pass carries the same guest into the token's world.
+who has entered it. For a member the bearer authenticates each call. The returned token selects the destination for that member only. Guests can also use a pass.
 `play_worlds` privately lists their active private worlds, latest visit first, including temporary
 step-outs. Leaving, removal and surrender take worlds off the list. Only companions a look reveals
 are named. Use `play_join` with the listed `worldName` to return. Each world's three words
-derive from its identity. A limit refusal also pairs each kept world's name with its ID for give-up. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
+derive from its identity. A limit refusal also pairs each kept world's name with its ID for give-up. Members also have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 
 ## Who is there

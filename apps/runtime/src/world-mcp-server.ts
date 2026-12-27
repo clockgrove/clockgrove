@@ -348,7 +348,14 @@ export async function handleWorldMcpRequest(
             ...(operationDescriptions[name] && { description: operationDescriptions[name] }),
           },
           async (args) => {
-            if (remove && typeof args.token === "string") {
+            if (
+              remove &&
+              args &&
+              typeof args === "object" &&
+              "token" in args &&
+              typeof args.token === "string" &&
+              "personId" in args
+            ) {
               const reply = await remove.shared.required(
                 "runtime",
                 "/v1/runtime/private-worlds/remove",

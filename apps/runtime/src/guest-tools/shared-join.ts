@@ -26,9 +26,7 @@ export async function join(
       : await required("games", GUEST_PATH, existing);
   const token = existing ?? String(identity.token);
   const scope = sharedScope(identity.scope);
-  const admitted = shared.member
-    ? await shared.observe("/v1/runtime/visitors/context", token, scope, { revision: false })
-    : await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
   try {
     // A private pass can belong to a watcher, who cannot issue visitor.join.
     if (
