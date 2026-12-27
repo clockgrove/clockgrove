@@ -2,6 +2,7 @@
 // test-seconds: 24
 // test-claim: Only the starter can confirm restoration, with support checks, game help and witness history.
 // test-reason: Exercises MCP, kept-world authority, the command transaction and PostgreSQL journal replay.
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { guestWorlds, poster } from "./guest-shared-world.js";
 
@@ -13,6 +14,8 @@ const facts = [
   { subject: "beacon.axe-01", fact: "material", value: "paper" },
   { subject: chair, fact: "mass", value: 6000 },
   { subject: chair, fact: "material", value: "oak" },
+  { subject: "beacon.chest", fact: "mass", value: 2000 },
+  { subject: "beacon.chest", fact: "material", value: "glass" },
   { subject: desk, fact: "mass", value: 5000 },
   { subject: desk, fact: "material", value: "wood" },
   { subject: hammer, fact: "mass", value: 3000 },
@@ -46,7 +49,11 @@ it("returns a broken support and then its fallen part, with a witnessed record",
     steadyWeather: true,
     decisionAndTideIntervalMs: 30000n,
     elementClasses: [{ material: "paper", class: "tinder", status: "confirmed" }],
-    policy: {
+    policy: (base) => ({
+      mobility: {
+        ...base.mobility,
+        archetypes: [...base.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
+      },
       livingOnly: true,
       games: [game],
       game: {
@@ -57,7 +64,7 @@ it("returns a broken support and then its fallen part, with a witnessed record",
           { id: desk, part: "panel", restsOn: [chair], bears: 0 },
         ],
       },
-    },
+    }),
   });
   const ask = async (name: string, args: Record<string, unknown> = {}) => {
     const result = await call(name, args);
@@ -141,6 +148,16 @@ it("returns a broken support and then its fallen part, with a witnessed record",
     // A play interval in the sun warms the cold, dry thing after its return.
     { id: ash.targetId, wetness: "dry", heat: "warm" },
   );
+  const glass = "beacon.glass",
+    chest = "beacon.chest";
+  await act({ kind: "carry", act: "pickup", thingId: glass });
+  await act({ kind: "put", objectId: glass, containerId: chest });
+  await act({ ...hit, targetId: glass });
+  await act({ ...hit, targetId: chest });
+  const loose = (await play(restore(glass))).outcome;
+  expect(loose.reason).toContain("on the ground");
+  const floor = await act({ ...restore(glass), confirm: loose.confirm });
+  expect(floor.things).toContainEqual(expect.objectContaining({ id: glass }));
   const journal = async (body: object) => {
     const response = await poster(world.origin)(
       "/v1/runtime/journal",
@@ -152,6 +169,55 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect(await journal({ replayTo: (await journal({})).journalHead })).toMatchObject({
     replay: { status: "replayed", matchesLive: true },
   });
+  // A signed town member uses the same visitor commands as the play tools.
+  const post = poster(world.origin);
+  const { tenantId, worldId, timelineId } = world.scope;
+  const owner = async (type: string, payload: object) => {
+    const ctx = await post(
+      "/v1/runtime/visitors/context",
+      { version: 1, ...world.scope },
+      world.owner.credential,
+    );
+    const member = (await ctx.json()) as Record<string, string>;
+    const commandId = crypto.randomUUID();
+    const result = await post(
+      "/v1/runtime/commands",
+      {
+        schemaVersion: 1,
+        ...world.scope,
+        routingEpoch: member.routingEpoch,
+        authorityEpoch: member.authorityEpoch,
+        command: encodeCanonicalNode({
+          schemaVersion: 1,
+          commandId,
+          type,
+          target: { version: 1, tenantId, worldId, timelineId, kind: "world", id: worldId },
+          expected:
+            type === "visitor.join" ? {} : { partitionRevision: BigInt(member.partitionRevision!) },
+          issuedAt: new Date().toISOString(),
+          context: { version: 1, correlationId: commandId, requestId: commandId },
+          attribution: {
+            worldMembershipId: member.worldMembershipId,
+            personaId: member.personaId,
+            effectiveActorId: member.personaId,
+            causalRootActionId: commandId,
+          },
+          payload: { schemaVersion: 1, ...payload },
+        }),
+      },
+      world.owner.credential,
+    );
+    return decodeCanonicalNode(await result.json()) as {
+      commandId: string;
+      value: { status: string; refusal?: { code: string } };
+    };
+  };
+  expect((await owner("visitor.join", {})).value.status).toBe("committed");
+  const allowed = await owner("visitor.use", { action: ash });
+  expect(allowed.value.refusal?.code).toBe("confirmation-required");
+  expect(
+    (await owner("visitor.use", { action: ash, confirmCommandId: allowed.commandId })).value.status,
+  ).toBe("committed");
 });
 
 it("honors the author's refusal even for the starter", async ({ onTestFinished }) => {
