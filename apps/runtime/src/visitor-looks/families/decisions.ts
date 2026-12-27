@@ -17,7 +17,7 @@ export const decisionsLookFamily: LookFamily<"decisions"> = {
     return spaceId
       ? residentActs(
           { ...policy, ...(facts && { facts }) },
-          state,
+          { state, possessions: bodies.held() },
           { ...self, spaceId, senses: sensesOf(bodies, self) },
           installedPerceptionPolicy(resources),
         )

@@ -35,13 +35,13 @@ speech. A move names a local exit within the same place and grants no right of p
 Choose a speech or silence id as the fallback so it remains possible with every door shut.
 
 Omit `model` for the fallback alone. Otherwise name a configured model alias and set
-a positive integer ceiling in millionths of a US dollar per call. The example ceiling
-illustrates the units. A missing or unusable answer selects the fallback.
+a positive integer ceiling in millionths of a US dollar per call. The example matches the gateway’s default per-call reservation. A smaller ceiling
+can refuse the call before dispatch. A missing or unusable answer selects the fallback.
 
 Joining or moving into the room triggers an arrival if the resident sees or hears it.
 An act requires the visitor to recognize the resident and the resident to see the gesture.
 Use the offered `{ "kind": "encounter", "label": "Corner the keeper" }` as the
-`action` of `visitor.commons`. Like an emote, it takes no time by default. The
+`action` of `visitor.commons`. In the client, send `{ kind: "commons", action }`. Like an emote, it takes no time by default. The
 response happens with it. Only the perceived trigger and choice labels go to the model.
 It selects a response and a motive. If the exit is blocked the fallback applies.
 

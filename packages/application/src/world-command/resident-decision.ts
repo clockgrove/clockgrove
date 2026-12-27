@@ -1,5 +1,5 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { entityIsActive, findEntity, isCharacter } from "@clockgrove/domain";
+import { findEntity, isCharacter } from "@clockgrove/domain";
 import { passageHeld, type VisitorMap } from "@clockgrove/kernel";
 import { outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_DECISION, VISITOR_SPEECH, VISITOR_TRANSITION } from "../visitor/events.js";
@@ -109,10 +109,9 @@ export function decideEncounter(
     return step;
   const resident = findEntity(after.state.entities, actorId);
   if (
-    !resident ||
-    resident.spaceId !== point.spaceId ||
-    !entityIsActive(resident) ||
     !isCharacter(resident) ||
+    resident.spaceId !== point.spaceId ||
+    resident.heldBy ||
     resident.containment?.containerId
   )
     return step;

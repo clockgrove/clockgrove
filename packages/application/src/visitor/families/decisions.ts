@@ -12,7 +12,7 @@ declare module "../family.js" {
   }
 }
 function available(act: VisitorAct) {
-  return residentActs(act.policy, act.state, act, act.perception?.policy);
+  return residentActs(act.policy, act.current, act, act.perception?.policy);
 }
 export const decisionsFamily: VisitorFamily<"decisions"> = {
   id: "decisions",
