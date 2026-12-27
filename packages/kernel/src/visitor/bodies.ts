@@ -255,32 +255,36 @@ export function placeBody(
       integratedAt: state.simulationTime,
       worn: [],
     });
-  return withPlacedBody(withoutLiftsOf(state, { person, others, from: body?.spaceId ?? null }), {
-    ...identityOf(visitor),
-    ...(playerName && { playerName }),
-    ...(needs && {
-      needs: stays
-        ? body?.spaceId === placeAfter(transition)
-          ? needs
-          : clearExposure(needs)
-        : {
-            ...clearExposure(needs),
-            integratedAt: state.simulationTime,
-            worn: [],
-          },
-    }),
-    ...(knowHow && { knowHow }),
-    ...(tiredUntil !== undefined && { tiredUntil }),
-    spaceId: placeAfter(transition),
-    placedBy,
-    ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
-    ...(body?.standing &&
-      transition.kind !== "left" &&
-      crossing === undefined && { standing: body.standing }),
-    turn: turn > last ? turn : last + 1,
-    discoveries,
-    crossings: gone ? crossings : [...crossings, way],
-  });
+  return withPlacedBody(
+    crossing === "arrives" || crossing === "returns"
+      ? state
+      : withoutLiftsOf(state, { person, others, from: body?.spaceId ?? null }),
+    {
+      ...identityOf(visitor),
+      ...(playerName && { playerName }),
+      ...(needs && {
+        needs: stays
+          ? body?.spaceId === placeAfter(transition)
+            ? needs
+            : clearExposure(needs)
+          : {
+              ...clearExposure(needs),
+              integratedAt: state.simulationTime,
+              worn: [],
+            },
+      }),
+      ...(knowHow && { knowHow }),
+      ...(tiredUntil !== undefined && { tiredUntil }),
+      spaceId: placeAfter(transition),
+      placedBy,
+      ...(body?.steppedOut && stays && { steppedOut: body.steppedOut }),
+      ...(body?.standing && transition.kind !== "left" && stays && { standing: body.standing }),
+      ...(crossing === "returns" && body?.coverId && { coverId: body.coverId }),
+      turn: turn > last ? turn : last + 1,
+      discoveries,
+      crossings: gone ? crossings : [...crossings, way],
+    },
+  );
 }
 
 /** Keep a follow order bound to one player without publishing their membership. */

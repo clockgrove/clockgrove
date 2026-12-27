@@ -6,11 +6,11 @@ defineSharedTool({
   name: "shared_ask",
   commands: ["visitor.ask"],
   keyed: true,
-  description: `Ask a character here to do something: go through \`exit\`, take or drop \`thingId\`, give it to \`toId\` (your own personaId for yourself), use \`thingId\` on \`targetId\`, or teach you \`knowHow\`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason.${after}`,
+  description: `Ask a character here to do something: keep quiet about you (act quiet), go through \`exit\`, take or drop \`thingId\`, give it to \`toId\` (your own personaId for yourself), use \`thingId\` on \`targetId\`, or teach you \`knowHow\`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason.${after}`,
   properties: {
     token: text,
     characterId: text,
-    act: kind("go", "take", "drop", "give", "use", "teach"),
+    act: kind("quiet", "go", "take", "drop", "give", "use", "teach"),
     exit: text,
     thingId: text,
     toId: text,

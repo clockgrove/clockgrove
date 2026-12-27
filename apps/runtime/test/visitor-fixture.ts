@@ -127,14 +127,17 @@ export async function comeInAmounts(
   }
   const path = "policies/behavior.json";
   const { policy } = decodeResource(source.resources[path]!, path) as { policy: object };
-  const kinds = Object.entries(stacks).map(([archetype, [kind]]) => ({
-    kind,
-    one: kind,
-    many: `${kind}s`,
-    mass: 10,
-    splits: true,
-    archetypeId: `beacon.${archetype}-kind@1`,
-  }));
+  const kinds = Object.entries(stacks)
+    .filter(([, [kind]]) => kind !== "food" && kind !== "water")
+    .map(([archetype, [kind]]) => ({
+      kind,
+      one: kind,
+      many: `${kind}s`,
+      mass: 10,
+      splits: true,
+      archetypeId: `beacon.${archetype}-kind@1`,
+    }));
+  if (!kinds.length) return;
   await edit("policies", path, {
     policy: {
       ...policy,

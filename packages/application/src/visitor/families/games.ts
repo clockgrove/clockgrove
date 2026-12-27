@@ -259,6 +259,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
             restoreNamedRandomState(act.locked.document.randomState),
             allocation.stream,
             pool,
+            act.locked.exploreOutcome,
           )
         : undefined;
     const start =

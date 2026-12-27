@@ -120,6 +120,13 @@ export interface WorldKernelInput
   readonly retainUtilityInputs?: true;
   /** Host answers in matching point order for this call. Null means unavailable. */
   readonly utilityAnswers?: readonly UtilityAnswer[];
+  /** Offline play only. A repeated trial of the same draw gets the same answer. */
+  readonly exploreOutcome?: (
+    source: string,
+    size: number,
+    ordinary?: number,
+    key?: string,
+  ) => number;
   /** Verified against the durable run evaluation by the command transaction. */
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */

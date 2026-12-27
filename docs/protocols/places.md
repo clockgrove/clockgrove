@@ -71,13 +71,15 @@ A place refuses with `place.no-room`, `place.already-here`, `place.things-full`,
 or the check an arrival fails. Whoever returns is taken back even where the place has filled up since: it then holds more than its
 limit, and nobody arrives, is made or is conceived there until it is back within it. A departure is refused with `place.held-by-…` while the place's own business names
 who would leave: a plot, claim, trade, promise, stall, order, process, encounter, portal, surface, relationship,
-child on its way whose other parent stays, fastened tie, latch that drives its water, built structure or something several people hold up. No order or search sends anyone to another place.
+child on its way whose other parent stays, fastened tie, latch that drives its water, built structure or a load without its bearers. No order or search sends anyone to another place.
 A photo or recording a player brought stays too (`place.held-by-media`), where it can be shown and deleted.
 A player goes by a way out of a room that leads into another place, with what they hold; the act names the room they act by from
 then on (`crossing.spaceId`), and a guest is given a token for it. The events above hold their body, known in the other place by the membership they have of its first
 room; a `VisitorTransition` beside each says they went, came in or came back. They keep their needs, tiredness and
-know-how, and leave behind their standing instruction and what the pack deals unseen there. Without that membership the way is refused with `other-place`, as it is to an order in a sealed round, a
-follower and whoever lifts something with others. The same membership, of the same room, is checked again, and held, in the transaction that records the arrival: one lost on the way turns them back with `place.no-membership`, whatever others they hold. Nobody follows them out.
+know-how and standing acts. A bound act follows the same player and thing, or ends with a reason in its holder's private look.
+Direct followers who can take the same way go too. All bearers must pass together with their load.
+A missing membership or sealed order bars passage (`other-place`). Arrival locks and rechecks every exact room membership.
+One lost on the way returns the whole party with its original possessions and instructions (`place.no-membership`).
 What a player hands to a character goes where the character goes, and nowhere without them.
 
 Players enter by the first place, which the build requires to hold the entry space, by a membership of its first room or the

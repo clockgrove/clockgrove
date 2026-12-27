@@ -16,6 +16,7 @@ import {
   pendingTaskOf,
   type VisitorBody,
   WORLD_MAX_THINGS,
+  type WorldBehaviorPolicy,
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
@@ -52,6 +53,7 @@ export interface OtherRoom {
 
 /** A player as they leave for another place, by the way they take, and who they are there. */
 export interface LeavingPlayer extends PlayerCrossing {
+  readonly companions?: PlaceDeparture["cargo"]["companions"];
   readonly body: VisitorBody & { readonly spaceId: PlaceDeparture["fromSpaceId"] };
 }
 
@@ -108,6 +110,50 @@ const crossingScope: Scope = (payload, input) => {
   return { spaces: [refusal === undefined ? departure.toSpaceId : departure.fromSpaceId] };
 };
 
+/** Check a follower's baggage independently, then the entire cargo at departure. */
+export function departureClearance(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  passages: WorldKernelInput["passages"],
+  moving: ReadonlySet<string>,
+  party: ReadonlySet<string>,
+) {
+  if (!goesAsOne(state, moving)) return { path: "payload.toSpaceId", check: undefined };
+  const held = heldInPlace(policy, state, moving, party);
+  if (held !== undefined) return { path: "payload.objectId", check: `place.held-by-${held}` };
+  // What a player brought is shown, found and deleted by the place it was brought into.
+  if (
+    state.entities.some(
+      ({ objectId: id, archetypeId }) => moving.has(id) && isBroughtArchetype(archetypeId),
+    )
+  )
+    return { path: "payload.objectId", check: "place.held-by-media" };
+  const fastenings = (passages?.fastenings ?? []).flatMap(({ on, ...item }) =>
+    "entityId" in on ? [{ ...item, on }] : [],
+  );
+  // What is tied to a thing that stays, stays with it.
+  if (
+    fastenings.some(
+      (item) =>
+        item.to !== undefined &&
+        moving.has(item.on.entityId) !== moving.has(item.to) &&
+        fasteningCondition(state.fastenings ?? {}, item) === "fastened",
+    )
+  )
+    return { path: "payload.objectId", check: "place.held-by-fastening" };
+  // So does what a water of this place is let in or held back by.
+  const { waters = [] } = state.elements ?? {};
+  if (
+    fastenings.some(
+      ({ id, on }) =>
+        moving.has(on.entityId) &&
+        waters.some(({ driver }) => typeof driver === "object" && driver.fasteningId === id),
+    )
+  )
+    return { path: "payload.objectId", check: "place.held-by-water" };
+  return { fastenings };
+}
+
 /**
  * Sends `objectId`, or the player, with all they carry and `along`, to a room of another place. What is recorded of
  * them is settled to now and leaves with them in the one event, so they are nowhere else from here on.
@@ -132,54 +178,29 @@ export function departTo(
   const { policy } = input.pack.pack;
   const goer = objectId === undefined ? [] : [objectId];
   const moving = withContents(state.entities, [...goer, ...along]);
-  if (!goesAsOne(state, moving)) return refuse("payload.toSpaceId");
-  const held = heldInPlace(policy, state, moving);
-  if (held !== undefined) return refuse("payload.objectId", `place.held-by-${held}`);
-  // What a player brought is shown, found and deleted by the place it was brought into.
-  if (
-    state.entities.some(
-      ({ objectId: id, archetypeId }) => moving.has(id) && isBroughtArchetype(archetypeId),
-    )
-  )
-    return refuse("payload.objectId", "place.held-by-media");
-  const fastenings = (input.passages?.fastenings ?? []).flatMap(({ on, ...item }) =>
-    "entityId" in on ? [{ ...item, on }] : [],
+  const party = new Set<string>(
+    player
+      ? [player.body.personaId, ...(player.companions ?? []).map((one) => one.body.personaId)]
+      : [],
   );
-  // What is tied to a thing that stays, stays with it.
-  if (
-    fastenings.some(
-      (item) =>
-        item.to !== undefined &&
-        moving.has(item.on.entityId) !== moving.has(item.to) &&
-        fasteningCondition(state.fastenings ?? {}, item) === "fastened",
-    )
-  )
-    return refuse("payload.objectId", "place.held-by-fastening");
-  // So does what a water of this place is let in or held back by.
-  const { waters = [] } = state.elements ?? {};
-  if (
-    fastenings.some(
-      ({ id, on }) =>
-        moving.has(on.entityId) &&
-        waters.some(({ driver }) => typeof driver === "object" && driver.fasteningId === id),
-    )
-  )
-    return refuse("payload.objectId", "place.held-by-water");
+  const clearance = departureClearance(state, policy, input.passages, moving, party);
+  if ("path" in clearance) return refuse(clearance.path, clearance.check);
+  const { fastenings } = clearance;
   const traveller = objectId === undefined ? undefined : findThing(state, objectId)!;
-  const personaId = player?.body.personaId;
+
   const changes = settleLeaving(context, moving, [
     ...openExchanges(state).flatMap((open) =>
-      open.personaId === personaId
+      party.has(open.personaId)
         ? [
             {
               type: "exchange.ended" as const,
-              payload: { actorId: open.actorId, personaId, by: "player" as const },
+              payload: { actorId: open.actorId, personaId: open.personaId, by: "player" as const },
             },
           ]
         : [],
     ),
     ...exchangesBrokenOff(state, moving, objectId && { objectId, reason }).filter(
-      ({ payload }) => payload.personaId !== personaId,
+      ({ payload }) => !party.has(payload.personaId),
     ),
   ]);
   const settle = physicalEmitter(context);
@@ -220,6 +241,7 @@ export function departTo(
         theirs.map(({ payload, dueAt }) => ({ objectId: payload.objectId, dueAt })),
         fastenings.filter(({ on }) => moving.has(on.entityId)).map(({ id }) => id),
         player?.body,
+        player?.companions,
       ),
     },
   });
@@ -266,13 +288,15 @@ function turnedAway(state: WorldState, { departure, refuse: found }: PlaceCrossi
   const { cargo, toFrameId, toPlaceId } = departure;
   if (toPlaceId !== state.place?.placeId) return "place.other";
   if (!state.spatialFrames.some(({ frameId }) => frameId === toFrameId)) return "place.no-room";
-  const { principalId } = departure.player?.as ?? {};
+  const arriving = new Set([
+    departure.player?.as.principalId,
+    ...(cargo.companions ?? []).map((one) => one.as.principalId),
+  ]);
   if (
     cargo.entities.some(({ objectId }) => findThing(state, objectId) !== undefined) ||
     state.visitors?.some(
       (body) =>
-        body.principalId === principalId &&
-        (body.spaceId !== null || body.steppedOut !== undefined),
+        arriving.has(body.principalId) && (body.spaceId !== null || body.steppedOut !== undefined),
     )
   )
     return "place.already-here";

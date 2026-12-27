@@ -27,6 +27,7 @@ import {
 import { resourceSenses } from "../../perception/resolver.js";
 import { drawNamedRandomStream } from "../../random.js";
 import { planMovement } from "../../spatial/movement.js";
+import type { WorldKernelInput } from "../../world/input.js";
 import { harmsAnother, withheldFromCharacter } from "../../world/ownership.js";
 import { beliefActCandidates } from "./belief-acts.js";
 import { utilityPolicyVersion } from "./registry.js";
@@ -436,6 +437,23 @@ export function scoreUtility(
   commandId: string,
   learned?: LearnedCognition,
   randomState?: NamedRandomState,
+  explore?: WorldKernelInput["exploreOutcome"],
+): UtilityScoring {
+  return scoreTicket(state, actor, time, policy, commandId, learned, randomState, explore);
+}
+
+// An alternative ticket must pass through the same target and movement planning.
+// At most one rescore is needed, since it receives the selected ticket.
+function scoreTicket(
+  state: WorldState,
+  actor: WorldEntity,
+  time: SimTimeMs,
+  policy: WorldBehaviorPolicy,
+  commandId: string,
+  learned: LearnedCognition | undefined,
+  randomState: NamedRandomState | undefined,
+  explore: WorldKernelInput["exploreOutcome"],
+  ticketOverride?: bigint,
 ): UtilityScoring {
   const utility = policy.utility;
   const wellbeing = policy.wellbeing;
@@ -677,9 +695,25 @@ export function scoreUtility(
     const choice = drawNamedRandomStream(randomState, repertoire.choiceStream);
     const timing = drawNamedRandomStream(choice.randomState, repertoire.timingStream);
     updatedRandom = timing.randomState;
-    randomDraws.push(choice.draw, timing.draw);
-    const unsigned = choice.draw.rawValue + 2147483648n;
-    const jitter = routineJitter(timing.draw.rawValue, repertoire.timingJitterMs);
+    const unsigned = ticketOverride ?? choice.draw.rawValue + 2147483648n;
+    const seededJitter = routineJitter(timing.draw.rawValue, repertoire.timingJitterMs);
+    const jitter = explore
+      ? BigInt(
+          explore(
+            "timing",
+            Math.min(2 ** 32, Number(repertoire.timingJitterMs) + 1),
+            Number(seededJitter),
+            String(timing.draw.drawIndex),
+          ),
+        )
+      : seededJitter;
+    randomDraws.push(
+      ticketOverride === undefined
+        ? choice.draw
+        : { ...choice.draw, rawValue: unsigned - 2147483648n },
+      jitter === seededJitter ? timing.draw : { ...timing.draw, rawValue: jitter - 2147483648n },
+    );
+    let ties = 1;
     nextDecisionDelay = policy.decisionIntervalMs + jitter;
     const ordered = state.entities
       .filter((target) => {
@@ -760,6 +794,7 @@ export function scoreUtility(
         if (reachable.length === 0) continue;
         const best = [...reachable].sort(comparePlaces)[0]!;
         const preferred = reachable.filter((place) => comparePlaces(place, best) === 0);
+        ties *= preferred.length;
         target = preferred[Number(unsigned % BigInt(preferred.length))];
       }
       let travelMs = 0n;
@@ -821,12 +856,41 @@ export function scoreUtility(
       authored.length > 0 &&
       !isBeliefAct(selected?.action.kind)
     ) {
-      let ticket = unsigned % authored.reduce((sum, item) => sum + item.weight, 0n);
+      const totalWeight = authored.reduce((sum, item) => sum + item.weight, 0n);
+      let ticket = unsigned % totalWeight;
       const winner = authored.find((item) => {
         if (ticket < item.weight) return true;
         ticket -= item.weight;
         return false;
       })!;
+      if (explore && ticketOverride === undefined) {
+        const key = String(choice.draw.drawIndex);
+        let alternative: bigint | undefined;
+        if (ties === 1) {
+          const selectedIndex = explore("routine", authored.length, authored.indexOf(winner), key);
+          if (authored[selectedIndex] !== winner)
+            alternative = authored.slice(0, selectedIndex).reduce((n, item) => n + item.weight, 0n);
+        } else {
+          // The same draw selects both the target and the ticket. A common
+          // period covers both without inventing independent combinations.
+          const period = Math.min(2 ** 32, ties * Number(totalWeight));
+          const ordinary = Number(unsigned) % period;
+          const selectedTicket = explore("routine", period, ordinary, key);
+          if (selectedTicket !== ordinary) alternative = BigInt(selectedTicket);
+        }
+        if (alternative !== undefined)
+          return scoreTicket(
+            state,
+            actor,
+            time,
+            policy,
+            commandId,
+            learned,
+            randomState,
+            explore,
+            alternative,
+          );
+      }
       // Keep trace ordering consistent with selection for ambiguity and Why consumers.
       selected = Object.freeze({ ...winner.candidate, score: (selected?.score ?? 0n) + 1n });
       nextDecisionDelay = winner.duration + jitter;
