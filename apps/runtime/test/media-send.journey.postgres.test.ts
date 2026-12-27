@@ -385,7 +385,8 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const look = held.value.look as Body;
       const print = (held.value.outcome as Body).thingId;
       expect(look.inventory).toEqual([print]);
-      expect(look.things).toContainEqual(expect.objectContaining({id:print,name:"Print"}));
+      const dropped = await guestApp.tool("shared_carry",{...game,act:"drop",thingId:print});
+      expect((dropped.value.look as Body).things).toContainEqual(expect.objectContaining({id:print,name:"Print"}));
       const erase = { ...ownScope, item: own };
       expect((await media(member, "erase", erase)).status).toBe(403);
       expect(await media(live.owner.credential, "erase", erase)).toEqual({

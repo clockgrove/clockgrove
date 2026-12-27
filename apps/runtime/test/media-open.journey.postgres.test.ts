@@ -233,7 +233,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       expect(last.carried).toEqual(presents === "both" ? PHOTO : undefined);
     }
     await go(di, "south");
-    // Deleted at the desk before the game hears of it, a repeat holds none of its words.
+    // Deleted at the desk before the world hears of it, a repeat holds none of its words.
     await view(di, { key: "unheard" });
     const kept = desk.files.get(mine)!;
     desk.files.delete(mine);
@@ -242,7 +242,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(JSON.stringify(missing)).not.toContain(DOOR);
     desk.files.set(mine, kept);
     // Cy's own by its item; Di has no such item, and nobody opens it without a credential.
-    const game = async (who: Body | undefined, body: Body) => {
+    const privateFile = async (who: Body | undefined, body: Body) => {
       const response = await fetch(`${live.origin}/v1/runtime/media/file`, {
         method: "POST",
         ...(who && { headers: { authorization: `Bearer ${who.token}` } }),
@@ -250,10 +250,10 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       });
       return [response.status, response.headers.get("cache-control"), await response.text()];
     };
-    expect(await game(cy, { item: mine })).toEqual([200, "private, no-store", "a photo"]);
-    expect((await game(di, { item: mine }))[0]).toBe(404);
-    expect((await game(cy, { event: seen.outcome.eventId }))[0]).toBe(404);
-    expect((await game(undefined, { item: mine }))[0]).toBe(401);
+    expect(await privateFile(cy, { item: mine })).toEqual([200, "private, no-store", "a photo"]);
+    expect((await privateFile(di, { item: mine }))[0]).toBe(404);
+    expect((await privateFile(cy, { event: seen.outcome.eventId }))[0]).toBe(404);
+    expect((await privateFile(undefined, { item: mine }))[0]).toBe(401);
     expect((await view(di)).media).toMatchObject({
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
@@ -296,7 +296,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
 
     await view(di, { presents: "both", key: "last" });
     await tool("play_media_delete", { ...cy, thingId: print });
-    expect((await game(cy, { item: mine }))[0]).toBe(404);
+    expect((await privateFile(cy, { item: mine }))[0]).toBe(404);
     const after = await view(di, { presents: "both", key: "last" });
     expect(after.media.reason).toContain("nothing to open here now");
     expect(JSON.stringify(after)).not.toContain(DOOR);
