@@ -1,9 +1,11 @@
 import { canMergePlayState, canonicalSerialize, ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
+import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
+import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
 import { playClocks } from "./play-clocks.js";
-import { type Position, person, playWorld } from "./play-world.js";
+import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
 type Step = { player: number } & (
   | { kind: "move"; exit: string }
@@ -126,14 +128,21 @@ function failure(code: string, message: string, result: unknown = null) {
   return failed({ code, path: "game", message }, result);
 }
 
-async function check(options: Options): Promise<Outcome> {
+export const checkMadeGame: CheckMadeGame = (source, seed) =>
+  check({ "--game": "journey" }, seededPlayWorld(source, seed));
+export const makeCommand = make(checkMadeGame);
+
+async function check(
+  options: Options,
+  made?: ReturnType<typeof seededPlayWorld>,
+): Promise<Outcome> {
   const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
   const replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
   if (options["--steps"] !== undefined && !replay)
     return usage("MALFORMED_VALUE", "--steps", "expected a JSON array of walkthrough steps");
-  const world = await playWorld(optionValue(options, "--pack"));
+  const world = made ?? (await playWorld(optionValue(options, "--pack")));
   if (!world.ok) return failed(world.error);
   const { policy, act } = world;
   const turnGame = policy.games?.find(({ turns }) => turns);
@@ -340,6 +349,7 @@ async function check(options: Options): Promise<Outcome> {
 }
 
 export function livingCommands(commands: Map<string, CommandSpec>) {
+  commands.set("pack make", makeCommand);
   const legacy = commands.get("pack winnability")!;
   const run = (options: Options) => readingOption("--pack", () => check(options));
   commands.set("pack winnability", {

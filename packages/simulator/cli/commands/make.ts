@@ -4,7 +4,13 @@ import { decodeResource, encodeResource, WorldPackError } from "@clockgrove/worl
 import { type CommandSpec, optionValue } from "../args.js";
 import { failed, succeed, usage } from "../envelope.js";
 import { isFileSystemError, pathExists, readBytes, UnreadableInput } from "../input.js";
-import { type MadeWorldRecord, madeFiles, makeWorld, replayMadeWorld } from "../make-world.js";
+import {
+  type CheckMadeGame,
+  type MadeWorldRecord,
+  madeFiles,
+  makeWorld,
+  replayMadeWorld,
+} from "../make-world.js";
 import { readableSdkSource, readPackDirectory } from "../pack-source.js";
 import { readingOption } from "../reading.js";
 
@@ -36,7 +42,7 @@ async function publish(out: string, files: Record<string, Uint8Array>) {
   }
 }
 
-export const make: CommandSpec = {
+export const make = (checkGame: CheckMadeGame): CommandSpec => ({
   options: ["--pack", "--out"],
   optional: ["--seed", "--record"],
   run: async (options) => {
@@ -76,7 +82,7 @@ export const make: CommandSpec = {
         record = recorded;
         files = madeFiles(replayed.source);
       } else {
-        const made = await makeWorld(pack, Number(seedText));
+        const made = await makeWorld(pack, Number(seedText), checkGame);
         if (!made.ok) return failed(made.refusal, { skipped: made.skipped });
         record = made.record;
         files = madeFiles(made.source);
@@ -85,4 +91,4 @@ export const make: CommandSpec = {
       return written ?? succeed({ record, files: Object.keys(files).sort() });
     });
   },
-};
+});
