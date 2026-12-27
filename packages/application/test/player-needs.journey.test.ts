@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { COMFORT_SPEC, wellbeingWorld } from "../../kernel/test/wellbeing.scenario.js";
 import { type CanonicalNode, decodeCanonicalNode } from "../src/canonical-node.js";
 import {
+  createTimelineClockPolicy,
   decodePartitionState,
   executeWorldCommand,
   LivePartition,
@@ -128,6 +129,15 @@ function session(harm = true, offer = false, borrowed = false, harmSteps?: { blo
       },
     }),
     game: harm ? policy.game : {},
+  };
+  // During this journey Pat is still busy with an earlier act.
+  const now = initial.simulationTime;
+  const clockPolicy = harmSteps && {
+    ...createTimelineClockPolicy({
+      epoch: now, wallEpoch: "1970-01-01T00:00:00.000Z",
+      simulationMillisecondsPerWallMillisecond: 1, decisionIntervalMs: 100n,
+    }, now, 0n),
+    shared: {start: now, busy: [{personaId:"pat", until: now + 100n}]},
   };
   let document = new LivePartition({
     state: initial,
@@ -462,11 +472,13 @@ it("journals only the caller's current harm choice and replays repeated withdraw
   const { run, body } = session(true, false, false, { blow: 1500 });
   const accepted = await run("pat", action);
   const event = accepted.events[0]!;
-  expect(event.payload).toEqual({ action, terms: expect.stringMatching(/^[a-f0-9]{64}$/u) });
+  const terms = "e321dbc7af5cdaaedc714b1975b39fdb68557de51e505e6356810c42fab94e19";
+  expect(accepted.events).toHaveLength(1);
+  expect(event.payload).toEqual({ action, terms });
   expect(withoutBeliefs(event).payload).toEqual({});
   expect(body().harmAgreement).toEqual({
     away: true,
-    terms: (event.payload as { terms: string }).terms,
+    terms,
     cause: "act-1:event:0",
   });
   expect(body("sam").harmAgreement).toBeUndefined();
