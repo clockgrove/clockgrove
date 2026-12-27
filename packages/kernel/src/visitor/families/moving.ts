@@ -3,12 +3,12 @@ import { goneTo, validateWorldState, type WorldEntity, withContents } from "@clo
 import { carrierDenial } from "../carriers.js";
 import { climbDenial, heldByCharacter, onLead, personName, staysInRoom } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
-import {heldWords} from "../ways.js";
 import { passageHeld } from "../fastenings.js";
 import { bodyKind, bodyOf, wayDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
 import type { MobilityAction } from "../possessions.js";
 import { supportedExit } from "../spans.js";
+import { heldWords } from "../ways.js";
 
 /**
  * What a visitor carries goes with them into the next room, as do the animals they lead and all
@@ -45,7 +45,10 @@ function crossSpace(act: PossessionAct, action: MobilityAction & { readonly kind
     .find(({ id }) => id === spaceId)
     ?.exits.find(({ name }) => name === action.exit);
   if (exit && passageHeld(policy, state, spaceId, exit.name))
-    return refuse("fastened", heldWords(policy,spaceId,exit.name,{...visitor,state,possessions}));
+    return refuse(
+      "fastened",
+      heldWords(policy, spaceId, exit.name, { ...visitor, state, possessions }),
+    );
   const led = onLead(state, spaceId, inventory);
   const self = visitor.asked && entities.get(visitor.personaId as string as ObjectId);
   const walkers = self ? [self, ...led] : led;

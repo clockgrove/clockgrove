@@ -3,19 +3,24 @@ import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import { carriedLoad, fitDenial } from "../loads.js";
 import type { PossessionAct } from "../possession-acts.js";
-import {closedAround,holdView} from "../reach.js";
 import { containerOpen } from "../possessions.js";
+import { closedAround, holdView } from "../reach.js";
 
 /** Why the container can't be reached: it, or one it is inside, is shut, away or another's. */
 function inaccessible(act: PossessionAct) {
   const { policy, entities, held, inventory, moving, container, refuse, local } = act;
-  if(container && local(container)){
-    const current={state:act.state,possessions:act.possessions};
-    const here={...act.visitor,personaId:act.visitor.asked?.by??act.visitor.personaId};
-    const reason=closedAround(policy,current,here,container.objectId);
-    if(reason) return refuse("inaccessible",reason);
-    if(!containerOpen(policy.mobility,container) && policy.mobility?.archetypes.some(a=>a.id===container.archetypeId.split("@")[0] && a.container))
-      return refuse("inaccessible",holdView(policy,current,here).openFirst(container.objectId));
+  if (container && local(container)) {
+    const current = { state: act.state, possessions: act.possessions };
+    const here = { ...act.visitor, personaId: act.visitor.asked?.by ?? act.visitor.personaId };
+    const reason = closedAround(policy, current, here, container.objectId);
+    if (reason) return refuse("inaccessible", reason);
+    if (
+      !containerOpen(policy.mobility, container) &&
+      policy.mobility?.archetypes.some(
+        (a) => a.id === container.archetypeId.split("@")[0] && a.container,
+      )
+    )
+      return refuse("inaccessible", holdView(policy, current, here).openFirst(container.objectId));
   }
   let ancestor = container;
   const seen = new Set<ObjectId>();

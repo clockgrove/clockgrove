@@ -37,7 +37,7 @@ import {
   type Visitor,
   visitorInventory,
 } from "./possessions.js";
-import {closedAround,holdView, visitorTargetDenial } from "./reach.js";
+import { closedAround, holdView, visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -192,17 +192,29 @@ function begin(
     }
     return;
   }
-  if(action.kind!=="crossSpace") {
-    const here={spaceId,personaId:observer,senses};
-    if(entities.get(action.objectId)?.containment?.containerId) {
-      const reason=closedAround(policy,current,here,action.objectId);
-      if(reason) return refuse("inaccessible",reason);
+  if (action.kind !== "crossSpace") {
+    const here = { spaceId, personaId: observer, senses };
+    if (entities.get(action.objectId)?.containment?.containerId) {
+      const reason = closedAround(policy, current, here, action.objectId);
+      if (reason) return refuse("inaccessible", reason);
     }
-    const tie=policy.fastenings && mobility?.ties?.length && tiedAcross(action.objectId);
-    if(tie) {
-      const root=container && entities.get(outermostOf(entities,container.objectId) as ObjectId);
-      if(action.kind!=="placeInContainer" || !root || held.has(root.objectId) || root.heldBy || root.movement?.status==="active")
-        return refuse("fastened",holdView(policy,current,here).tie(tie,moving.has(tie.to as ObjectId)?tie.to:tie.objectId));
+    const tie = policy.fastenings && mobility?.ties?.length && tiedAcross(action.objectId);
+    if (tie) {
+      const root = container && entities.get(outermostOf(entities, container.objectId) as ObjectId);
+      if (
+        action.kind !== "placeInContainer" ||
+        !root ||
+        held.has(root.objectId) ||
+        root.heldBy ||
+        root.movement?.status === "active"
+      )
+        return refuse(
+          "fastened",
+          holdView(policy, current, here).tie(
+            tie,
+            moving.has(tie.to as ObjectId) ? tie.to : tie.objectId,
+          ),
+        );
     }
   }
   const theirs = consentDenial(policy, state, visitor, ...harmed());

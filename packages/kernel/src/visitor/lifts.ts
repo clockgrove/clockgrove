@@ -1,6 +1,6 @@
 import { crossingHelpDenial, helperDenial } from "../together.js";
-import {heldWords} from "./ways.js";
 import { passageHeld } from "./fastenings.js";
+import { heldWords } from "./ways.js";
 // package-export: *
 
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
@@ -531,7 +531,18 @@ export function decideLiftCarried(
   const exit = wayOn(led);
   if (frame === undefined || exit === undefined)
     return refuse("no-exit", "There is no such exit here.");
-  if (passageHeld(led, state, from, exit.name)) return refuse("fastened", by.kind==="persona" ? heldWords(led,from,exit.name,{personaId:by.personaId,senses:lifter.senses,state,possessions}) : "That way is held shut.");
+  if (passageHeld(led, state, from, exit.name))
+    return refuse(
+      "fastened",
+      by.kind === "persona"
+        ? heldWords(led, from, exit.name, {
+            personaId: by.personaId,
+            senses: lifter.senses,
+            state,
+            possessions,
+          })
+        : "That way is held shut.",
+    );
   const along = new Set<ObjectId>();
   for (const person of bearers) {
     const own = sameHolder(person, by);

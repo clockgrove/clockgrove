@@ -316,7 +316,7 @@ export function decodeOutcome(input: unknown): VisitorOutcome {
     }),
     ...(value.lightChanged === true && { lightChanged: true }),
     ...(value.fallen === true && { fallen: true }),
-    ...(typeof value.fasteningReason==="string" && {fasteningReason:value.fasteningReason}),
+    ...(typeof value.fasteningReason === "string" && { fasteningReason: value.fasteningReason }),
     ...((value.fastening === "barred" ||
       value.fastening === "fastened" ||
       value.fastening === "open" ||

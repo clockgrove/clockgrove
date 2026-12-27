@@ -31,7 +31,6 @@ import {
 } from "../characters.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
-import {heldWords} from "../ways.js";
 import { passageHeld } from "../fastenings.js";
 import { decideTeaching, tiredDenial } from "../know-how.js";
 import type { VisitorSenses } from "../knowledge.js";
@@ -42,6 +41,7 @@ import type { AskedActKind, ObjectUse } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
 import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "../possessions.js";
 import { visitorItemById } from "../things.js";
+import { heldWords } from "../ways.js";
 
 type Recipient = Extract<MobilityAction, { kind: "give" }>["recipient"];
 
@@ -150,7 +150,7 @@ export function decideAskedAct(
     asked: { by: personaId, body: bodyKind(character) },
   };
   const cannot = ({ code, reason }: { readonly code: string; readonly reason: string }) =>
-    code === "policy-denied" || code === "not-yours" || code==="fastened"
+    code === "policy-denied" || code === "not-yours" || code === "fastened"
       ? refuse(code, reason)
       : unable(`${who} ${CANNOT[code] ?? "cannot do that here"}.`);
   const back = (list: MobilityState["possessions"]): MobilityState["possessions"] =>
@@ -180,7 +180,8 @@ export function decideAskedAct(
       .find(({ id }) => id === spaceId)
       ?.exits.find(({ name }) => name === asked.exit);
     if (!exit || !crossing) return refuse("no-exit", "There is no such exit here.");
-    if (passageHeld(policy, state, spaceId, exit.name)) return unable(heldWords(policy,spaceId,exit.name,{...visitor,state,possessions}));
+    if (passageHeld(policy, state, spaceId, exit.name))
+      return unable(heldWords(policy, spaceId, exit.name, { ...visitor, state, possessions }));
     if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
     if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
     const climb = climbDenial(policy, character, exit);
