@@ -839,6 +839,15 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.renew_firings(text,text,timestamptz,bigint) FROM PUBLIC;
 
 -- Restores the world of the open command to just before its caller's last act, or says why not:
+-- A player may have acted under several names. Prefer the name in the room of the reply.
+CREATE FUNCTION clockgrove.undo_persona(t text, w text, tl text, room text, player text, fallback text)
+RETURNS text LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT coalesce((SELECT m.persona_id FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id) = (t, w, tl, room, player)
+      AND clockgrove.membership_in_force(m)), fallback)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.undo_persona(text,text,text,text,text,text) FROM PUBLIC;
+
 -- `refused` is a code, and `waiting` names the players who have yet to agree, but for any who only gave
 -- orders in secret. The caller then writes the undo as an event. `p_action` is the act's: undo, undo-agree or undo-decline; `p_running`, whether
 -- time runs on its own.
@@ -862,7 +871,8 @@ DECLARE
   target text;
   setting text;
   matching text;
-  facts jsonb := '[]';
+  facts jsonb := '{}';
+  room text := opened #>> '{route,spaceId}';
   -- What each changed row held at the point. No temporary table: a caller could have made one of its name, whose
   -- triggers would run as the schema's owner.
   firsts clockgrove.undo_images[];
@@ -897,25 +907,16 @@ BEGIN
       RETURN '{"refused": "undo-declined"}';
     END IF;
   END IF;
-  -- What follows knows players in the asker's place alone: where they stand after, the points they keep, and
-  -- the acts that wait in the memory of the place's owner. So it stops at a player of any other place.
-  IF EXISTS (SELECT FROM clockgrove.undo_images i WHERE (i.tenant_id, i.timeline_id, i.store) = (t, tl, 'partition_state_rows')
-        AND i.row_key ->> 'collection' = 'visitor' AND i.row_key ->> 'partition_id' <> part
-        AND (i.xid = point.xid OR NOT pg_visible_in_snapshot(i.xid, point.seen)))
-    OR EXISTS (SELECT FROM clockgrove.events e WHERE (e.tenant_id, e.timeline_id, e.event_type) = (t, tl, 'visitor.commons')
-        AND e.partition_id <> part AND e.payload #>> '{fact,action}' IN ('game-points', 'undone') AND e.transaction_id >= pg_snapshot_xmin(point.seen)
-        AND (e.transaction_id = point.xid OR NOT pg_visible_in_snapshot(e.transaction_id, point.seen)))
-    OR EXISTS (SELECT FROM clockgrove.waiting_acts w JOIN clockgrove.partition_states s USING (tenant_id, timeline_id, space_id)
-        WHERE (w.tenant_id, w.timeline_id) = (t, tl) AND s.partition_id <> part AND w.settled_at IS NULL AND w.asked_at >= point.acted_at) THEN
-    RETURN '{"refused": "other-place"}';
-  END IF;
   -- A yes covers what had been done when it was said: whoever has acted since must say it again.
   asked.agreed := asked.agreed || jsonb_build_object(who, latest);
   -- One who has only given orders in secret is waited for, and not named.
-  SELECT CASE WHEN count(*) > 0 THEN coalesce(jsonb_agg(DISTINCT coalesce(p.persona_id, p.principal_id)) FILTER (WHERE NOT p.secret), '[]') END
-    INTO waiting FROM clockgrove.undo_points p
-   WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id
-     AND p.point_id > coalesce((asked.agreed ->> p.principal_id)::bigint, 0);
+  SELECT CASE WHEN count(*) > 0 THEN coalesce(jsonb_agg(clockgrove.undo_persona(t, line.world_id, tl, room,
+      player, persona) ORDER BY player) FILTER (WHERE persona IS NOT NULL), '[]') END INTO waiting
+    FROM (SELECT p.principal_id AS player, min(p.persona_id) FILTER (WHERE NOT p.secret) AS persona
+      FROM clockgrove.undo_points p
+     WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id
+       AND p.point_id > coalesce((asked.agreed ->> p.principal_id)::bigint, 0)
+     GROUP BY p.principal_id) pending;
   IF waiting IS NOT NULL THEN
     INSERT INTO clockgrove.undo_requests SELECT asked.*
       ON CONFLICT (tenant_id, timeline_id) DO UPDATE SET request_id = EXCLUDED.request_id,
@@ -927,9 +928,11 @@ BEGIN
     RETURN '{"refused": "previewed"}';
   END IF;
 
-  SELECT jsonb_build_object('acts', count(*), 'players', coalesce(jsonb_agg(DISTINCT p.persona_id)
-      FILTER (WHERE NOT p.secret), '[]')) INTO taken
-    FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl) AND p.point_id >= point.point_id AND NOT p.entry;
+  SELECT jsonb_build_object('acts', sum(acts), 'players', coalesce(jsonb_agg(clockgrove.undo_persona(
+      t, line.world_id, tl, room, player, persona) ORDER BY player) FILTER (WHERE persona IS NOT NULL), '[]')) INTO taken
+    FROM (SELECT p.principal_id AS player, count(*) AS acts, min(p.persona_id) FILTER (WHERE NOT p.secret) AS persona
+      FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id) = (t, tl)
+       AND p.point_id >= point.point_id AND NOT p.entry GROUP BY p.principal_id) players;
   PERFORM set_config('app.taking_back', pg_current_xact_id()::text, true);
   PERFORM 1 FROM clockgrove.timeline_partitions h WHERE (h.tenant_id, h.timeline_id) = (t, tl) ORDER BY h.partition_id FOR UPDATE;
 
@@ -945,12 +948,12 @@ BEGIN
        AND e.transaction_id >= pg_snapshot_xmin(point.seen)
        AND (e.transaction_id = point.xid OR NOT pg_visible_in_snapshot(e.transaction_id, point.seen))
      GROUP BY e.partition_id, h.head_sequence LOOP
-    -- Each place numbers its games by itself, and only the asker's has players' points.
-    IF held.partition_id = part THEN
-      facts := (SELECT coalesce(jsonb_agg(e.payload -> 'fact' ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
-        WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, part) AND e.partition_sequence > held.after
-          AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'undone'));
-    END IF;
+    -- Game ids are local. A previous undo in a sibling place recorded its kept points with its clock.
+    facts := facts || jsonb_build_object(held.partition_id, (SELECT coalesce(jsonb_agg(e.payload -> 'fact'
+      ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
+      WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
+        AND e.event_type IN ('visitor.commons', 'ClockPolicyChanged')
+        AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'undone')));
     WITH joined AS (DELETE FROM clockgrove.taken_back b WHERE (b.tenant_id, b.timeline_id, b.partition_id) = (t, tl, held.partition_id)
       AND b.through_sequence >= held.after RETURNING b.after_sequence)
     INSERT INTO clockgrove.taken_back SELECT t, line.world_id, tl, held.partition_id,
@@ -1139,15 +1142,16 @@ GRANT EXECUTE ON FUNCTION clockgrove.conversation_taken_back(text,text,text) TO 
 
 -- The question open in a world, as its caller may see it: what to agree to, whose act it is about unless that
 -- was given in secret, and whether it waits for them.
-CREATE FUNCTION clockgrove.asked_undo(w text, tl text) RETURNS TABLE(undo_id text, asked_by text, needs_you boolean)
+CREATE FUNCTION clockgrove.asked_undo(w text, tl text, room text) RETURNS TABLE(undo_id text, asked_by text, needs_you boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT r.request_id, r.asked_by, EXISTS (SELECT FROM clockgrove.undo_points p
+  SELECT r.request_id, CASE WHEN r.asked_by IS NOT NULL THEN
+    clockgrove.undo_persona(r.tenant_id, w, tl, room, origin.principal_id, r.asked_by) END, EXISTS (SELECT FROM clockgrove.undo_points p
       WHERE (p.tenant_id, p.timeline_id, p.principal_id) = (r.tenant_id, r.timeline_id, clockgrove.runtime_principal_id())
         AND p.point_id >= r.point_id AND p.point_id > coalesce((r.agreed ->> p.principal_id)::bigint, 0))
-    FROM clockgrove.undo_requests r
+    FROM clockgrove.undo_requests r JOIN clockgrove.undo_points origin USING (tenant_id, timeline_id, point_id)
    WHERE (r.tenant_id, r.world_id, r.timeline_id) = (clockgrove.runtime_tenant_id(), w, tl)
      AND EXISTS (SELECT FROM clockgrove.world_memberships m WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
        = (r.tenant_id, r.world_id, r.timeline_id, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(m))
 $$;
-REVOKE ALL ON FUNCTION clockgrove.asked_undo(text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.asked_undo(text,text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.asked_undo(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.asked_undo(text,text,text) TO clockgrove_runtime;

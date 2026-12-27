@@ -11,9 +11,10 @@ export async function withPassage(
   token: string,
   result: Fields,
 ): Promise<Fields> {
-  const crossing = message(message(result.outcome)?.crossing);
-  if (crossing === undefined) return result;
+  const outcome = message(result.outcome);
+  const spaceId = message(outcome?.crossing)?.spaceId ?? message(outcome?.undone)?.spaceId;
+  if (spaceId === undefined) return result;
   const { worldId, timelineId } = await shared.authorizedScope(token);
-  const world = { worldId, timelineId, spaceId: crossing.spaceId };
+  const world = { worldId, timelineId, spaceId };
   return { ...result, token: (await shared.required("games", GUEST_PATH, token, { world })).token };
 }

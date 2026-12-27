@@ -12,6 +12,7 @@ import {
   executeStanceAnswer,
   executeWorldCommand,
   type JournalPostCommitNotifier,
+  WaitingActTakenBackError,
 } from "@clockgrove/application";
 import {
   mayUndo,
@@ -378,33 +379,6 @@ it.each([
   60_000,
 );
 
-it.each([
-  ["a body", ""],
-  ["points", "game-points"],
-  ["an undo", "undone"],
-])(
-  "refuses to take an act back past what a player left in another place: %s",
-  async (_, action) => {
-    await playPrivately(async ({ act, attempt, provisioned, sql }) => {
-      await act("north", "visitor.move", { exit: "north" });
-      // Nobody can be there yet, so what they would leave is put there.
-      const place = `FROM clockgrove.partition_states WHERE space_id <> '${provisioned.partition.route.spaceId}'`;
-      await sql(
-        action
-          ? `SET session_replication_role = replica;
-        INSERT INTO clockgrove.journal_events OVERRIDING SYSTEM VALUE SELECT (jsonb_populate_record(e, jsonb_build_object('event_id', 'left',
-            'partition_id', there.partition_id, 'stream_id', 'there', 'event_type', 'visitor.commons',
-            'payload', '{"fact": {"action": "${action}"}}'::jsonb, 'transaction_id', pg_current_xact_id()::text,
-            'journal_position', e.journal_position + 1000))).*
-          FROM clockgrove.journal_events e, (SELECT partition_id ${place}) there ORDER BY e.journal_position DESC LIMIT 1`
-          : `INSERT INTO clockgrove.partition_state_rows SELECT tenant_id, timeline_id, partition_id, 'visitor', 'crosser', '[]' ${place}`,
-      );
-      expect(await attempt("undo", ...UNDO)).toMatchObject({ refusal: { code: "other-place" } });
-    });
-  },
-  60_000,
-);
-
 /** How two acts end that wait for the world's lock together, each in its mode, one behind the other. */
 async function race(
   { environment, provisioned, sql }: Private,
@@ -763,11 +737,12 @@ it("ends undos and acts in two places at the same moment, with everyone in one o
   });
 }, 60_000);
 
-it("lets go of news of another place by what that place had recorded, and stops at an act that waits there", async () => {
-  await playPrivately(async ({ act, attempt, deliver, operate, provisioned, send, sql }) => {
+it("lets go of news of another place by what that place had recorded, and cancels only later acts waiting there", async () => {
+  await playPrivately(async ({ act, environment, deliver, operate, provisioned, send, sql }) => {
     const { tenantId, worldId, timelineId } = provisioned.partition.target;
     const mine = `'${tenantId}', '${worldId}', '${timelineId}'`;
-    const second = (await elsewhere(provisioned, sql)).partition.route.spaceId;
+    const tower = await elsewhere(provisioned, sql);
+    const second = tower.partition.route.spaceId;
     const wait = (id: string) =>
       sql(`INSERT INTO clockgrove.waiting_acts (tenant_id, world_id, timeline_id, space_id, command_id, principal_id, persona_id, act, takes, request_hash, request)
         VALUES (${mine}, '${second}', '${id}', 'reader', 'reader-persona', 'visitor.move', 1, repeat('0', 64), '{}')`);
@@ -790,9 +765,8 @@ it("lets go of news of another place by what that place had recorded, and stops 
         waiting = waiting || jsonb_build_object('since', jsonb_build_object('eventId', ${last})),
         looked_through = s.covered_head_sequence
       FROM clockgrove.partition_states s WHERE s.space_id = p.space_id`);
-    // The memory of that place's owner still has the act, and would do it.
-    expect(await attempt("early", ...UNDO)).toMatchObject({ refusal: { code: "other-place" } });
-    await sql("DELETE FROM clockgrove.waiting_acts WHERE command_id = 'sent-after'");
+    // Another owner still has this turn in memory when the first owner takes it back.
+    const turn = commandRequest(tower, advanceCommand(tower.world, "sent-after", 1_000n, null));
     await act("undo", ...UNDO);
     expect(
       await sql(`SELECT string_agg(concat_ws(' ', (SELECT string_agg(kind, ',') FROM jsonb_object_keys(waiting) kind), leased_until), ';')
@@ -801,7 +775,22 @@ it("lets go of news of another place by what that place had recorded, and stops 
     // It is looked at again from where that place stood, whatever this one's numbers are.
     expect(await sql(looked)).toBe(before);
     const waiting = `SELECT string_agg(concat_ws(' ', command_id, refusal ->> 'code'), ';' ORDER BY place) FROM clockgrove.waiting_acts`;
-    expect(await sql(waiting)).toBe("sent-before");
+    expect(await sql(waiting)).toBe("sent-before;sent-after taken-back");
+    await withClient(environment, async (client) => {
+      const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: 0n });
+      await expect(
+        executeWorldCommand(
+          { ...turn, inLine: { turn: true } },
+          {
+            journal,
+            behavior: provisioned.behavior,
+          },
+        ),
+      ).rejects.toBeInstanceOf(WaitingActTakenBackError);
+    });
+    expect(
+      await sql("SELECT count(*) FROM clockgrove.command_receipts WHERE command_id='sent-after'"),
+    ).toBe("0");
   });
 }, 60_000);
 

@@ -797,6 +797,32 @@ it("takes a private world back from the place a player walked to, with who came 
   const visitors = {
     ...walking.visitors,
     maximumPlayers: 2,
+    games: [
+      {
+        id: "garden",
+        name: "Garden",
+        about: "Visit the garden.",
+        players: { min: 1, max: 1 },
+        start: { on: "players" },
+        score: {
+          name: "Visits",
+          points: [
+            { id: "visited", worth: 2, when: { is: "player-in", space: room(2) } },
+            { id: "hint", worth: 1, undo: "kept", when: { is: "player-in", space: room(2) } },
+          ],
+        },
+        endings: [
+          {
+            id: "home",
+            name: "Home",
+            how: "Go home.",
+            says: "Home!",
+            when: { is: "player-in", space: room(0) },
+            result: "win",
+          },
+        ],
+      },
+    ],
     entities: [...walking.visitors.entities, { id: coin(2), name: "coin", description: "A coin." }],
   };
   await play({ ...walking, visitors }, async (played) => {
@@ -849,10 +875,68 @@ it("takes a private world back from the place a player walked to, with who came 
     await done(act("other", 2, "back", "move", { exit: "back" }));
     await deliver();
     expect((await where())[coin(2)]).toBe(room(0));
-    // An act cannot be taken back once its player has gone on to another place.
-    expect((await act("other", 0, "undo-there", "commons", undo)).value).toMatchObject({
-      refusal: { code: "other-place" },
+    const back = (await act("other", 0, "undo-there", "commons", undo)).value;
+    expect(back).toMatchObject({
+      status: "committed",
+      undone: { acts: 1, players: ["other-0-persona"], spaceId: room(2) },
     });
+    expect(await standing()).toBe(`${room(2)} ${room(2)}`);
+    expect((await where())[coin(2)]).toBe(room(2));
+    const returned = (back as { undone: { spaceId: string } }).undone.spaceId;
+    await done(
+      live.submit(
+        returned,
+        "put-down",
+        "visitor.mobility",
+        {
+          action: { kind: "drop", objectId: coin(2) },
+        },
+        await played.revisionOf(2),
+        "other",
+      ),
+    );
+    await done(act(me, 2, "before", "say", { text: "Before." }));
+    const start = { action: { kind: "game-start", game: "garden" } };
+    await done(act("other", 2, "start", "commons", start));
+    await done(act("other", 2, "again", "mobility", pickup));
+    await done(act("other", 2, "home", "move", { exit: "back" }));
+    await deliver();
+    await done(act("other", 0, "after", "say", { text: "After." }));
+    const points = () =>
+      sql(`SELECT string_agg(payload#>>'{fact,points}', ',' ORDER BY partition_sequence)
+      FROM clockgrove.events WHERE payload#>>'{fact,action}' = 'game-points'`);
+    expect(await points()).toBe("visited,hint");
+    expect((await act(me, 2, "ask", "commons", undo)).value).toMatchObject({
+      refusal: { code: "agreement-needed", waiting: ["other-2-persona"] },
+    });
+    const yes = { action: { kind: "undo-agree", undoId: "ask" } };
+    expect((await act(me, 2, "repeat", "commons", yes)).value).toMatchObject({
+      refusal: {
+        code: "agreement-needed",
+        reason:
+          "Everyone whose play would change must agree before the act can be taken back. Silence is not agreement.",
+      },
+    });
+    const agreed = (await act("other", 0, "agree", "commons", yes)).value;
+    expect(agreed).toMatchObject({
+      status: "committed",
+      undone: {
+        players: ["other-0-persona", "me-0-persona"],
+        kept: ["hint: 1 on Visits"],
+        spaceId: room(2),
+      },
+    });
+    await deliver();
+    expect(await points()).toBe("");
+    expect(await standing()).toBe(`${room(2)} ${room(2)}`);
+    expect(
+      await sql(
+        `SELECT count(*) FROM clockgrove.partition_state_rows WHERE collection='thing' AND row_key='${coin(2)}'`,
+      ),
+    ).toBe("1");
+    await done(act("other", 2, "restored", "mobility", pickup));
+    await done(act("other", 2, "restart", "commons", start));
+    expect(await points()).toBe("visited");
     for (const [mismatches] of await played.replay(await played.records()))
       expect(mismatches).toEqual([]);
   });

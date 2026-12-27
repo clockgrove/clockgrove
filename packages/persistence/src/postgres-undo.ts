@@ -10,7 +10,7 @@ import {
   type WorldPartitionScope,
 } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { EngineKept, StancesState } from "@clockgrove/domain";
+import type { EngineKept, GamesState, StancesState } from "@clockgrove/domain";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 import { clockPolicyOf, record, text } from "./postgres-world-command.js";
 
@@ -23,7 +23,7 @@ interface Answer {
   readonly aggregate?: unknown;
   readonly acts?: number;
   readonly players?: readonly string[];
-  readonly facts?: readonly unknown[];
+  readonly facts?: Readonly<Record<string, readonly unknown[]>>;
   readonly engine?: EngineKept;
   readonly wallTime?: string;
 }
@@ -57,21 +57,42 @@ export async function takeBack(
   // The world's clock is one, so it goes on from where the place that had got furthest stood.
   let reached = BigInt(text(record(aggregate, "partition state"), "simulationTime"));
   let line: bigint | undefined;
-  if (before.places.length > 0) {
+  let places = before.places;
+  if (places.length > 0) {
     const furthest = await client.query(
       `SELECT max(simulation_time)::text AS reached,
+              jsonb_object_agg(partition_id, jsonb_path_query_first(document,
+                'strict $[1][*] ? (@[0] == "header")[1][1][*] ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1]')) AS games,
               (SELECT line::text FROM clockgrove.undo_lines WHERE tenant_id = $1 AND timeline_id = $2) AS line
          FROM clockgrove.partition_states WHERE tenant_id = $1 AND timeline_id = $2`,
       [scope.tenantId, scope.timelineId],
     );
     const row = record(furthest.rows[0], "time reached");
+    const games = record(row.games, "restored games");
+    places = places.map((left) => {
+      const id = left.route.partitionId;
+      const node = games[id];
+      return {
+        ...left,
+        facts: facts[id] ?? [],
+        ...(node && { restoredGames: decodeCanonicalNode(node as CanonicalNode) as GamesState }),
+      };
+    });
     reached = BigInt(text(row, "reached"));
     line = BigInt(text(row, "line"));
   }
   // One that the world went back to with its character, in another place or on the way, is there already.
   const there = new Set((await closedElsewhere()).map(({ id }) => id));
   const lost = closed.filter(({ id }) => !there.has(id));
-  const taken = { acts, players, facts, engine, wallTime: BigInt(wallTime), closures: lost };
+  const taken = {
+    acts,
+    players,
+    places,
+    facts: facts[scope.partitionId] ?? [],
+    engine,
+    wallTime: BigInt(wallTime),
+    closures: lost,
+  };
   return {
     takenBack: { ...before, ...taken, reached, ...(line !== undefined && { line }) },
     aggregate,
@@ -238,12 +259,16 @@ export async function mayUndo(
 export async function readAskedUndo(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
-  scope: { readonly worldId: string; readonly timelineId: string },
+  scope: { readonly worldId: string; readonly timelineId: string; readonly spaceId?: string },
 ): Promise<
   { readonly undoId: string; readonly askedBy?: string; readonly needsYou: boolean } | undefined
 > {
   const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT * FROM clockgrove.asked_undo($1, $2)", [scope.worldId, scope.timelineId]),
+    client.query("SELECT * FROM clockgrove.asked_undo($1, $2, $3)", [
+      scope.worldId,
+      scope.timelineId,
+      scope.spaceId,
+    ]),
   );
   const row = rows[0] as
     | { undo_id: string; asked_by: string | null; needs_you: boolean }

@@ -46,9 +46,7 @@ const REASONS: Readonly<Record<string, string>> = {
   "no-such-undo": "Nobody is asking to take back an act, or they are asking about another one now.",
   "undo-declined": "You said no, so nothing is taken back.",
   "agreement-needed":
-    "Others have acted since, so this is taken back once each of them has agreed. Silence is not agreement.",
-  "other-place":
-    "Something has happened in another part of this world since, so it can't be taken back.",
+    "Everyone whose play would change must agree before the act can be taken back. Silence is not agreement.",
   previewed: "A preview was made of this world since that act, so it can't be taken back.",
 };
 
@@ -125,7 +123,10 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       };
     }
     const kept = keptThroughUndo(act.policy.games, state.games, back.facts);
-    const { acts, players, engine } = back;
+    const { acts, players, engine, returned } = back;
+    const otherKept = back.places.flatMap((place) =>
+      keptThroughUndo(act.policy.games, place.restoredGames, place.facts ?? []),
+    );
     const retained = new Set(
       act.behavior.policy.stances?.subjects
         .filter((subject) => subject.undo === "kept")
@@ -164,7 +165,14 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
         changed: next,
         clockPolicy,
         announced: back.places.length > 0,
-        receipt: { undone: { acts, players, kept: told(act, fact) } },
+        receipt: {
+          undone: {
+            acts,
+            players,
+            kept: told(act, { ...fact, kept: [...kept, ...otherKept] }),
+            ...(returned && { spaceId: returned }),
+          },
+        },
       },
     );
     // Time goes on from the moment the world went back to.
@@ -189,7 +197,11 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     [CLOCK_POLICY_CHANGED]: (state, payload) => {
       if (!isRecord(payload) || payload.reason !== UNDO || typeof payload.revision !== "string")
         return state;
-      return createWorldState({ ...state, revision: BigInt(payload.revision) });
+      const fact = undoneFactOf(payload.fact);
+      return createWorldState({
+        ...(fact ? applyKeptPoints(state, fact.kept) : state),
+        revision: BigInt(payload.revision),
+      });
     },
     [VISITOR_COMMONS]: (state, payload) => replayFact(state, payload, undoneFactOf, applyKept),
   },
