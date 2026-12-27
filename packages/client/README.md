@@ -196,7 +196,7 @@ else {
   if (move) {
     const turn = await play.act(token, { action: move });
     if (!turn.ok) console.log(turn.reason);
-    else if (turn.value.outcome.status === "refused") console.log(turn.value.outcome.reason);
+    else if (turn.value.outcome.status === "refused") console.log(turn.value.outcome.reason ?? turn.value.outcome.code);
     else console.log(turn.value.look);
   }
 }

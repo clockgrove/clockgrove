@@ -4,7 +4,15 @@ import { array, ContractDecodeError, integer, literal, record, string } from "./
 type Player = { token: string };
 type Entry = { token?: string; name?: string };
 /** Acts are supplied by the world's registered families. Fill in the fields of a may.act choice. */
-export type LivingAction = { kind: string; [field: string]: unknown };
+export type LivingAction = {
+  kind: string;
+  exit?: string;
+  text?: string;
+  thingId?: string;
+  target?: string;
+  personId?: string;
+  [field: string]: unknown;
+};
 
 /** Guest tool arguments before the MCP adapter adds program identity or presentation options. */
 export interface LivingInputs {
@@ -41,7 +49,7 @@ export interface LivingInputs {
     key?: string;
   };
   play_why: Player & {
-    eventIds?: string[];
+    eventIds?: readonly string[];
     day?: number;
     gameId?: string;
     thing?: string;
@@ -92,7 +100,7 @@ function speed(value: unknown, path: string) {
     throw new ContractDecodeError(path, "expected speed");
   return value;
 }
-const action = fields({ kind: string }) as ReadField<LivingAction>;
+const action: ReadField<LivingAction> = fields({ kind: string });
 const named = fields({ id: string, name: maybe(string), description: maybe(string) });
 const look = fields({
   place: named,
@@ -101,7 +109,19 @@ const look = fields({
   exits: list(named),
   inventory: maybe(list(string)),
 });
-const item = fields({ eventIds: list(string), text: maybe(string) });
+const speech = fields({
+  kind: string,
+  text: string,
+  private: maybe(flag),
+  speaker: fields({ id: string, name: string, kind: string }),
+});
+const item = fields({
+  eventIds: maybe(list(string)),
+  category: string,
+  private: maybe(flag),
+  text: maybe(string),
+  speech: maybe(speech),
+});
 const state = {
   may: maybe(fields({ act: list(action), undo: flag })),
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
@@ -110,7 +130,7 @@ const state = {
 const view = {
   ...state,
   perceived: maybe(list(string)),
-  speech: maybe(list(record)),
+  speech: maybe(list(speech)),
   look: maybe(look),
   items: maybe(list(item)),
   token: maybe(string),
@@ -143,12 +163,17 @@ const confirm = fields({
 const refused = fields({
   status: choice("refused"),
   code: string,
-  reason: string,
+  reason: maybe(string),
+  confirmation: maybe(string),
+  correction: maybe(string),
   confirm: maybe(string),
   undoId: maybe(string),
 });
 const accepted = fields({
-  status: choice("committed", "waiting", "pending"),
+  status: choice("committed", "waiting", "pending", "waited"),
+  text: maybe(string),
+  code: maybe(string),
+  reason: maybe(string),
   retry: maybe(string),
   id: maybe(string),
 });
@@ -157,9 +182,12 @@ function outcome(value: unknown, path: string) {
 }
 const turn = fields({ ...view, outcome });
 const score = fields({
-  yours: maybe(integer),
+  name: string,
+  yours: integer,
   shared: maybe(integer),
-  changes: maybe(list(fields({ worth: integer, says: maybe(string) }))),
+  changes: list(
+    fields({ worth: integer, says: maybe(string), act: string, at: string, commandId: string }),
+  ),
 });
 const game = fields({
   id: string,
@@ -204,13 +232,28 @@ export const livingAnswers = {
   play_act: turn,
   play_why: fields({
     ...state,
-    events: maybe(list(record)),
+    events: maybe(
+      list(
+        fields({
+          eventId: string,
+          text: maybe(string),
+          why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
+        }),
+      ),
+    ),
     entries: maybe(list(record)),
     score: maybe(nullable(score)),
   }),
   play_hint: fields({
     ...state,
-    hint: maybe(fields({ text: maybe(string), action: maybe(action) })),
+    hint: maybe(
+      fields({
+        text: string,
+        action: maybe(action),
+        cost: maybe(integer),
+        exits: maybe(list(string)),
+      }),
+    ),
     outcome: maybe(outcome),
   }),
   play_games: fields({ ...state, playing: list(game), ended: list(game) }),
@@ -225,7 +268,12 @@ export const livingAnswers = {
   play_notebook(value: unknown, path: string) {
     const { entries, earlier, partial } = record(value, path);
     const { version: _version, ...page } = decodeNotebookPage(
-      { version: 1, entries, earlier, partial },
+      {
+        version: 1,
+        entries,
+        ...(earlier !== undefined && { earlier }),
+        ...(partial !== undefined && { partial }),
+      },
       path,
     );
     return { ...fields(state)(value, path), ...page };
@@ -235,9 +283,16 @@ export const livingAnswers = {
 } satisfies Record<keyof LivingInputs, ReadField<object>>;
 
 /** A tool error may include the token needed to resume without creating a second identity. */
-export const livingRefusal = fields({
+const refusal = fields({
   error: string,
   reason: maybe(string),
   status: maybe(integer),
   token: maybe(string),
 });
+
+export function livingRefusal(value: unknown, path: string) {
+  const input = record(value, path);
+  // The MCP input validator uses code, while the guest handler uses error.
+  const detail = refusal({ ...input, error: input.error ?? input.code }, path);
+  return { ...detail, reason: detail.reason ?? detail.error };
+}

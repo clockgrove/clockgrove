@@ -18,6 +18,13 @@ export type LivingResult<T> =
   | { ok: false; code: string; reason: string; refusal: ReturnType<typeof livingRefusal> };
 
 type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token">;
+type Act = Options<"play_act">;
+type ActOptions = Pick<Act, "key" | "ticket"> &
+  (
+    | { action: NonNullable<Act["action"]>; words?: never; retry?: never }
+    | (Pick<Act, "toolId" | "targetId"> & { words: string; action?: never; retry?: never })
+    | { retry: string; action?: never; words?: never }
+  );
 
 function refusal(content: unknown): LivingResult<never> {
   const first = record(Array.isArray(content) ? content[0] : undefined, "content[0]");
@@ -27,7 +34,7 @@ function refusal(content: unknown): LivingResult<never> {
     text.startsWith("{") ? JSON.parse(text) : { error: "invalid_tool_input", reason: text },
     "refusal",
   );
-  return { ok: false, code: detail.error, reason: detail.reason ?? detail.error, refusal: detail };
+  return { ok: false, code: detail.error, reason: detail.reason, refusal: detail };
 }
 
 /** Private living worlds on the guest MCP endpoint. No identity or observations are cached. */
@@ -105,15 +112,7 @@ export class LivingWorldClient {
   }
 
   /** Inspect outcome.status even on success. A refused act carries its own code and reason. */
-  act(
-    token: string,
-    options: Options<"play_act"> &
-      (
-        | { action: NonNullable<LivingInputs["play_act"]["action"]> }
-        | { words: string }
-        | { retry: string }
-      ),
-  ) {
+  act(token: string, options: ActOptions) {
     return this.call("play_act", { ...options, token }, livingAnswers.play_act);
   }
 

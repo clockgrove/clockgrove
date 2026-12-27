@@ -44,6 +44,12 @@ it("wins the singing stone together through the living client", async ({ onTestF
       const two = await app("two");
       const first = await read(one.start());
       const id = first.world.worldId;
+      const refused = await read(one.act(first.token, { action: { kind: "say", text: " " } }));
+      expect(refused.outcome).toMatchObject({
+        status: "refused",
+        code: "invalid-speech",
+        reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
+      });
       expect((await read(one.list(first.token))).worlds).toMatchObject([
         { worldId: id, keeper: true },
       ]);
