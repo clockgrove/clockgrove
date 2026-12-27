@@ -160,10 +160,14 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   });
   expect(JSON.parse(result.stdout).result).toMatchObject({ ending: "home", steps: 6 });
   // The same acts in a private world require the same guest role.
-  delete golden.steps[0].town;
-  await writeFile(join(cwd, "cave/playtest-goldens/private.json"), JSON.stringify(golden));
-  golden.steps[1].state.place = "harbor";
-  await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(golden));
+  await writeFile(join(cwd, "private.json"), JSON.stringify({
+    pack: golden.pack, won: true, calls: [{...calls[0], name:"play_start"}, ...calls.slice(1)],
+  }));
+  await run("world", "playtest", "save", "--pack", "cave", "--record", "private.json");
+  const privateWin = JSON.parse(await readFile(join(cwd, "cave/playtest-goldens/private.json"), "utf8"));
+  expect(privateWin.steps[0].town).toBeUndefined();
+  privateWin.steps[1].state.place = "harbor";
+  await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(privateWin));
   await expect(replay()).rejects.toMatchObject({
     code: 1,
     stdout: expect.stringMatching(

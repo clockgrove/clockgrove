@@ -26,7 +26,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
-import { gameFactOf } from "../../domain/src/index.js";
+import { gameFactOf, GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { perceptionPolicyOf } from "../../kernel/src/index.js";
 import {
   readableSdkSource,
@@ -381,7 +381,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
     player: number,
     type: string,
     payload: object,
-    roles: readonly string[],
+    roles: readonly string[] = GUEST_PLAYER_ROLES,
     branches?: PlayBranches,
   ) {
     const first = await submit(before, player, type, payload, roles, branches);
@@ -402,7 +402,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue) {
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
-  async function menu(position: Position, player: number, roles: readonly string[]) {
+  async function menu(position: Position, player: number, roles: readonly string[] = GUEST_PLAYER_ROLES) {
     const cache = menus.get(position) ?? new Map<number, readonly VisitorOffer[]>();
     if (cache.has(player)) return cache.get(player);
     try {
