@@ -113,7 +113,7 @@ const jobs = new Set([
   "trade-withdraw",
 ]);
 
-function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
+export function ownDuration(policy: VisitorMap, kind: string, workTurn?: bigint) {
   if (kind === "read") return 0n;
   return workTurn !== undefined && jobs.has(kind)
     ? workTurn
