@@ -17,11 +17,11 @@ import { packWith, undoing } from "./private-world-undo-fixture.js";
 import { type Call, serving } from "./wickerfold-world.js";
 import { truthOf, withClient } from "./world-fixture.js";
 
-const bell = "tallowmere.bell";
-const yard = "tallowmere.yard";
+const pilot = "beacon.pilot";
+const store = "beacon.store";
 const talk = async (call: Call, token: string, text: string) => {
   const { outcome } = (
-    await call("play_act", { token, action: { kind: "talk", personId: bell, text } })
+    await call("play_act", { token, action: { kind: "talk", personId: pilot, text } })
   ).value;
   expect(outcome, JSON.stringify(outcome)).toMatchObject({
     status: "committed",
@@ -36,52 +36,64 @@ it("keeps a refusal across places, restart and replay and only offers undo after
   const directory = await mkdtemp(path.join(tmpdir(), "undo-places-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const worker = bundleLocalWorker(directory);
-  const source = path.resolve(import.meta.dirname, "../../../worlds/tallowmere");
+  const source = path.resolve(import.meta.dirname, "../../../worlds/fixture");
   const spaces: string[] = [];
-  const pack = await packWith(source, directory, {
-    visitors: (policy) => {
-      for (const room of policy.spaces) if (room.id !== yard) spaces.push(room.id);
+  const pack = await packWith(
+    source,
+    directory,
+    {
+      visitors: (policy) => {
+        policy.sharedGuests = true;
+        for (const room of policy.spaces) if (room.id !== store) spaces.push(room.id);
+      },
+      behavior: ({ policy }) => {
+        policy.places = [
+          { placeId: "town", spaces: spaces.sort() },
+          { placeId: "store", spaces: [store] },
+        ];
+        policy.stances = {
+          schemaVersion: 1,
+          subjects: [
+            {
+              id: "bell",
+              undo: "kept",
+              asked: ["the bell"],
+              facts: [
+                {
+                  id: "rang",
+                  claims: [
+                    { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
+                    { id: "no", says: "It was silent.", heard: ["it was silent"] },
+                  ],
+                },
+              ],
+            },
+          ],
+          characters: [
+            {
+              actorId: pilot,
+              believes: ["yes"],
+              subjects: [
+                {
+                  subject: "bell",
+                  stance: "tell",
+                  tell: { says: "It rang.", claims: ["yes"] },
+                  closed: { says: "No more about that.", claims: [] },
+                },
+              ],
+            },
+          ],
+        };
+      },
     },
-    behavior: ({ policy }) => {
-      policy.places = [
-        { placeId: "town", spaces: spaces.sort() },
-        { placeId: "yard", spaces: [yard] },
-      ];
-      policy.stances = {
-        schemaVersion: 1,
-        subjects: [
-          {
-            id: "bell",
-            undo: "kept",
-            asked: ["the bell"],
-            facts: [
-              {
-                id: "rang",
-                claims: [
-                  { id: "yes", says: "It rang.", heard: ["it rang"], true: true },
-                  { id: "no", says: "It was silent.", heard: ["it was silent"] },
-                ],
-              },
-            ],
-          },
-        ],
-        characters: [
-          {
-            actorId: bell,
-            believes: ["yes"],
-            subjects: [
-              {
-                subject: "bell",
-                stance: "tell",
-                tell: { says: "It rang.", claims: ["yes"] },
-                closed: { says: "No more about that.", claims: [] },
-              },
-            ],
-          },
-        ],
-      };
+    {
+      archetypes: {
+        pilot: (resource) => {
+          resource.components["clockgrove.conversation-mode"].state.mode = "interpreted";
+        },
+      },
     },
-  });
+  );
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const sql = truthOf(fixture);
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));
@@ -93,14 +105,14 @@ it("keeps a refusal across places, restart and replay and only offers undo after
       expect(await talk(call, token, "What about the bell?")).toBe("It rang.");
       expect(await talk(call, token, "It was silent.")).toBe("No more about that.");
       const moved = (
-        await call("play_act", { token: friend.token, action: { kind: "go", exit: "yard" } })
+        await call("play_act", { token: friend.token, action: { kind: "go", exit: "east" } })
       ).value;
-      expect(moved.outcome).toMatchObject({ crossing: { spaceId: yard } });
+      expect(moved.outcome).toMatchObject({ crossing: { spaceId: store } });
       expect(moved.may?.undo).toBe(false);
       const away = { token: moved.token };
       expect((await call("play_undo", away)).value.outcome).toMatchObject({
         status: "refused",
-        code: "not-joined",
+        code: "other-place",
       });
       const dispatch = await sql(
         `SELECT command_id FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='place.departed'`,
