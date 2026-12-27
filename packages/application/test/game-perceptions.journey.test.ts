@@ -54,7 +54,7 @@ it("scores only the listener or actor and wins with a subset of earned points", 
   await sense("light",lamp);
   await sense("extinguish",lamp);
   expect(awards()).toEqual([["heard","felt","quiet","back"],["quiet","back"]]);
-  const hit=()=>act("visitor.use",{use:"strike",toolId:lamp,targetId:"visitor-object-1"});
+  const hit=()=>act("visitor.use",{use:"strike",toolId:lamp,targetId:"visitor-object-2"});
   await hit();
   await hit();
   expect(awards()[0]).toEqual(["heard","felt","quiet","back","hit","again"]);
@@ -70,5 +70,5 @@ it("rejects unknown sound, thing, space and point names in a living pack",async(
     [{...strike,thing:"missing"},"thing"],
     [{is:"dropped",thing:lamp,space:"missing"},"space"],
     [{is:"earned",point:"missing"},"point"],
-  ] as const) await expect(living(await pack([point("bad",when)]))).rejects.toThrow(`when.${field}`);
+  ] as const) await expect(pack([point("bad",when)])).rejects.toThrow(`when.${field}`);
 });
