@@ -222,7 +222,7 @@ function settle(input: Settlement | PhysicalSettlement) {
       rooms,
       new Set(burningSpaces(before, input.senses)),
       new Set(burningSpaces(after, senses)),
-      { before, after, ...residentListeners(input, after, resident) },
+      { before, after, trackSource: true, ...residentListeners(input, after, resident) },
     )) {
       const { exit, distanceM } =
         standingSoundHeard(

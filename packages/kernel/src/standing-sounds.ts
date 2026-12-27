@@ -166,6 +166,8 @@ export function standingSoundChanges(
   states?: {
     readonly before: WorldState | ThingLookup;
     readonly after: WorldState | ThingLookup;
+    /** Living commands also report a source entering or leaving earshot. */
+    readonly trackSource?: boolean;
     /** Consult the room index only inside the sound's reach. Resolve a bearing only on demand. */
     readonly reached?: (
       room: string,
@@ -179,13 +181,17 @@ export function standingSoundChanges(
   const changes: SoundHearing[] = [];
   const prior = openings(policy, states?.before);
   const next = openings(policy, states?.after);
-  const oldRooms = openRooms(prior);
   const newRooms = openRooms(next);
+  const oldRooms = states?.trackSource && prior !== next ? openRooms(prior) : newRooms;
   const personas = [...listeners.keys()].sort();
   for (const sound of policy.standingSounds) {
     const previous = source(sound, states?.before);
     const origin = source(sound, states?.after);
-    const was = previous && !silent(prior, sound, previous, before) ? previous : undefined;
+    // Turn games compare silence at the source and deliver at its final position.
+    if (!states?.trackSource && (!previous || !origin)) continue;
+    const was = previous && !silent(prior, sound, previous, before)
+      ? states?.trackSource ? previous : origin
+      : undefined;
     const now = origin && !silent(next, sound, origin, after) ? origin : undefined;
     if (was === now) continue;
     // Test both ranges at each listener's final position. A moving source may leave
