@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
 import { withFastenings } from "./fastenings.js";
 import {
@@ -22,6 +22,7 @@ import {
   foundCondition,
   groupDenial,
   HANDLE,
+  hidesVisitorItems,
   type Item,
   indexedItems,
   visitorHandle,
@@ -160,8 +161,8 @@ function inView(
       continue;
     // Never expand a container the observer has yet to find, even for an issued child handle.
     if (light && contents.has(entity.objectId)) {
-      const item = visitorItemById(policy, entity.objectId);
-      if (!item || !visitorItem(policy, observer, item, !light.dark(entity.spaceId))) continue;
+      const item = index.itemsOf(entity.objectId)[0];
+      if (item?.discoverBy && !seenHidden(observer, item.id, !light.dark(entity.spaceId))) continue;
     }
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
@@ -231,7 +232,7 @@ export function visibleVisitorMedia(
       visit();
       if (space.denyEntry === undefined) op(rooms.add(space.id));
     }
-  const view = inView(policy, current, visitor.personaId, rooms);
+  const view = inView(policy, current, visitor.personaId, rooms, undefined, visitor);
   const light = lighting(policy, current.state, visitor.senses);
   const known = discoveries(visitor);
   const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
@@ -273,6 +274,28 @@ export const unknown = {
   reason: "Try listening or feeling around here.",
 } as const;
 
+/** Canonical operands and distant sources can bypass the local view traversal. */
+function hiddenWithin(
+  policy: VisitorMap,
+  state: WorldState,
+  id: string,
+  visitor: VisitorObserver | undefined,
+  lit: boolean,
+) {
+  if (!hidesVisitorItems(policy)) return false;
+  let parent = findEntity(state.entities, id)?.containment?.containerId;
+  if (!parent) return false;
+  const seen = new Set<string>();
+  while (parent) {
+    if (seen.has(parent)) return true;
+    seen.add(parent);
+    const item = visitorItemById(policy, parent);
+    if (item?.discoverBy && !seenHidden(visitor, parent, lit)) return true;
+    parent = findEntity(state.entities, parent)?.containment?.containerId;
+  }
+  return false;
+}
+
 /** Also enforce sensory restrictions on commands that already carry canonical IDs. */
 // package-export
 export function visitorTargetDenial(
@@ -285,6 +308,7 @@ export function visitorTargetDenial(
   const item = visitorItemById(policy, objectId);
   if (!item) return;
   const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  if (hiddenWithin(policy, state, objectId, visitor, lit)) return unknown;
   if (item.group && lit && !shownLit(visitor, objectId, lit)) return groupDenial(item.group);
   if (item.discoverBy && !seenHidden(visitor, objectId, lit)) return unknown;
   return;
@@ -337,7 +361,19 @@ export function resolveVisitorSource(
 ): string | undefined {
   const resolved = resolveVisitorTarget(policy, current, visitor, operand);
   if (resolved.ok) return resolved.objectId;
-  return visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group)?.id;
+  const item = visitorItemsOf(policy, [operand]).find((item) => !item.discoverBy && !item.group);
+  if (
+    !item ||
+    hiddenWithin(
+      policy,
+      current.state,
+      item.id,
+      visitor,
+      !visitorDark(policy, visitor.spaceId, current.state, visitor.senses),
+    )
+  )
+    return;
+  return item.id;
 }
 
 /**

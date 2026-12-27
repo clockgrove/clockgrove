@@ -17,6 +17,7 @@ import {
   type MobilityState,
   replayVisitorSense,
   resolveAnchoredPerception,
+  resolveVisitorSource,
   resolveVisitorTarget,
   standingSoundChanges,
   type VisitorMap,
@@ -315,6 +316,13 @@ it("answers as unknown for a child until its open container has been found", asy
       "offered",
     ),
   ).toEqual(find("missing"));
+  expect(resolveVisitorSource(policy, placed, visitor(), "lamp")).toBeUndefined();
+  expect(
+    decideVisitorMobility(policy, placed, visitor(), {
+      kind: "pickup",
+      objectId: "lamp" as ObjectId,
+    }),
+  ).toMatchObject({ ok: false, code: "unknown-target" });
   const touch = decideVisitorSense(policy, placed, visitor(), { kind: "touch" });
   if (!touch.ok) throw new Error(touch.reason);
   touch.facts.forEach(record);

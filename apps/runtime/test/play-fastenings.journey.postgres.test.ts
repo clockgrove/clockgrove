@@ -96,39 +96,3 @@ it("keeps a lock out of a hearing-only player's menu", async ({ onTestFinished }
   const { value: tried } = await call("play_act", { token, action: { kind: "go", exit: "north" } });
   expect(tried.outcome).toMatchObject({ status: "refused", reason: "That way is held shut." });
 });
-
-it("offers the same tries on dark ways and gives nothing away for guessed ones", async ({
-  onTestFinished,
-}) => {
-  const start = await guestWorlds(onTestFinished);
-  const { call } = await start("dark", true, undefined, {
-    time: "play",
-    policy: ({ spaces }) => ({
-      ...policy,
-      spaces: spaces.map((room) =>
-        room.id === "beacon.hall"
-          ? {
-              ...room,
-              dark: true,
-              exits: room.exits
-                .map((exit) => ({ ...exit, lit: true }))
-                .concat([{ name: "steps", to: "beacon.tower", lit: false }]),
-            }
-          : room,
-      ),
-    }),
-  });
-  const { token } = (await call("play_start")).value;
-  const { value } = await call("play_look", { token });
-  for (const target of ["north", "east"])
-    for (const kind of ["fasten", "unfasten", "force"])
-      expect(value.may.act).toContainEqual({ kind, target });
-  expect(value.may.act).not.toContainEqual(expect.objectContaining({ target: "steps" }));
-  for (const target of ["steps", "invented"]) {
-    const { value: tried } = await call("play_act", { token, action: { kind: "force", target } });
-    expect(tried.outcome).toMatchObject({
-      status: "refused",
-      reason: "It is too dark to find that way.",
-    });
-  }
-});

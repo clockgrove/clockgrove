@@ -7,7 +7,7 @@ declare module "../family.js" {
     moving: true;
   }
   interface LookFields {
-    /** For a guest looker: the exits a move through would be accepted now, in exit order. */
+    /** For a guest looker: ways to try in exit order. Darkness hides whether a way is held. */
     readonly enterable: readonly string[];
   }
 }
@@ -27,16 +27,18 @@ export const movingLookFamily: LookFamily<"moving"> = {
         } = look;
         if (!guest) return {};
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
-        const enterable = livingLook(look)
-          .ways.filter(
+        const { ways, lighting } = livingLook(look);
+        const enterable = ways
+          .filter(
             ({ name }) =>
               !watching &&
-              decideVisitorAction(
-                policy,
-                view.spaceId,
-                { kind: "move", exit: name },
-                { ...observer, state },
-              ).ok,
+              (lighting.light === "dark" ||
+                decideVisitorAction(
+                  policy,
+                  view.spaceId,
+                  { kind: "move", exit: name },
+                  { ...observer, state },
+                ).ok),
           )
           .map(({ name }) => name);
         return { enterable };
