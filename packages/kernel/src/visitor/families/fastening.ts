@@ -296,7 +296,7 @@ export function decideFastening(
       : {};
     return {
       ok: true,
-      change: { ...change, ...(door && {exit:target}), ...(toolId && {toolId}) },
+      change: { ...change, ...(door && { exit: target }), ...(toolId && { toolId }) },
       // Without a latch change the act would otherwise leave no record of which thing held.
       ...(id && !change.latch && { targetId: id }),
       outcome: result.ok ? "forced" : "held",
@@ -324,7 +324,10 @@ export function decideFastening(
   }
   return {
     ok: true,
-    change: { latch: { id: result.fasteningId, condition: result.condition }, ...(result.by === "key" && hold.fastening?.keyId && {toolId:hold.fastening.keyId}) },
+    change: {
+      latch: { id: result.fasteningId, condition: result.condition },
+      ...(result.by === "key" && hold.fastening?.keyId && { toolId: hold.fastening.keyId }),
+    },
     outcome: result.condition,
   } as const;
 }

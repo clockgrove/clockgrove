@@ -252,7 +252,11 @@ it("gives a brought thing's words, quoted, to each visitor in the room and to no
       targetId: sign.objectId,
       media: { kind: "photograph", text: SIGN },
     };
-    expect(await sign.seen()).toMatchObject([[frame], [{...frame,description:`A visitor shows a photograph: “${SIGN}”`}], []]);
+    expect(await sign.seen()).toMatchObject([
+      [frame],
+      [{ ...frame, description: `A visitor shows a photograph: “${SIGN}”` }],
+      [],
+    ]);
     expect(await holding(sql, [SIGN])).toBe("");
 
     // The database gives the words only to a caller who was in the room when it was shown: Bob, a
@@ -356,13 +360,15 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const play = { token: a.token, target: thingId, key: "show-1" };
   const shown = await call("shared_play", play);
   const text = `A photograph shows: “${SIGN}”`;
-  const by=(id:string)=>`Guest ${id.slice(14,20)} shows a photograph: “${SIGN}”`;
+  const by = (id: string) => `Guest ${id.slice(14, 20)} shows a photograph: “${SIGN}”`;
   expect(shown.value.outcome).toMatchObject({ status: "committed" });
   expect(shown.value.perceived).toEqual([text]);
   expect(shown.value.items).toEqual([
     { category: "brought", text, eventIds: [expect.any(String)] },
   ]);
-  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(by(a.personaId));
+  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(
+    by(a.personaId),
+  );
 
   // The kept answer is in the games' own store: it holds the events, never the words.
   const [directory] = await readdir(open.state);

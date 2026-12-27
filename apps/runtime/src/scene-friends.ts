@@ -23,14 +23,9 @@ import {
   returnExit,
   type WorldState,
 } from "@clockgrove/domain";
-import {
+import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
-  type VisitorMap,
-  type visitorItem,
-  visitorsOf,
-} from "@clockgrove/kernel";
-
-import {visibleUse} from "./scene-damage.js";
+import { visibleUse } from "./scene-damage.js";
 
 export function claimedThing(payload: unknown) {
   const fact = (payload as { fact?: { action?: unknown } })?.fact;
@@ -186,8 +181,8 @@ export async function describeHandling(
     return;
   }
   if (event.type === VISITOR_USE) {
-    const act=await visibleUse(event.payload,here,who,shown,person);
-    return act && {...act,resident:resident?.id};
+    const act = await visibleUse(event.payload, here, who, shown, person);
+    return act && { ...act, resident: resident?.id };
   }
   const brace = async (objectId: string, exit: string) => {
     const board = await shown(objectId);
@@ -217,21 +212,34 @@ export async function describeHandling(
     if (change.tipped) return brace(change.tipped.objectId, change.tipped.exit);
     const latch = change.latch;
     const on = map.fastenings?.find((f) => f.id === latch?.id)?.on;
-    const id=on && "entityId" in on ? on.entityId : change.targetId;
-    const exit=change.exit ?? (on && "spaceId" in on ? (on.spaceId===here ? on.exit : returnExit(map.spaces,on.spaceId,on.exit)) : undefined);
-    if(!id && !exit) return;
-    const target=id ? await shown(id):undefined;
-    const tool=change.toolId ? await shown(change.toolId):undefined;
-    const what=exit ? `the way ${exit}`:target?.name??"something";
-    const withTool=change.toolId ? ` with ${tool?.name??"something"}`:"";
-    const verb=change.outcome==="held"?"tries to force":change.outcome==="forced"?"forces open":latch?.condition==="open"?"unfastens":"fastens";
-    let text=`${who} ${verb} ${what}${withTool}${change.outcome==="held"?", but it holds":""}.`;
-    for(const displaced of change.displaced??[]){
-      if(before.entities.some(e=>e.objectId===displaced && e.spaceId===here)){
-        text+=` ${(await shown(displaced))?.name??"Something"} shifts aside.`;
+    const id = on && "entityId" in on ? on.entityId : change.targetId;
+    const exit =
+      change.exit ??
+      (on && "spaceId" in on
+        ? on.spaceId === here
+          ? on.exit
+          : returnExit(map.spaces, on.spaceId, on.exit)
+        : undefined);
+    if (!id && !exit) return;
+    const target = id ? await shown(id) : undefined;
+    const tool = change.toolId ? await shown(change.toolId) : undefined;
+    const what = exit ? `the way ${exit}` : (target?.name ?? "something");
+    const withTool = change.toolId ? ` with ${tool?.name ?? "something"}` : "";
+    const verb =
+      change.outcome === "held"
+        ? "tries to force"
+        : change.outcome === "forced"
+          ? "forces open"
+          : latch?.condition === "open"
+            ? "unfastens"
+            : "fastens";
+    let text = `${who} ${verb} ${what}${withTool}${change.outcome === "held" ? ", but it holds" : ""}.`;
+    for (const displaced of change.displaced ?? []) {
+      if (before.entities.some((e) => e.objectId === displaced && e.spaceId === here)) {
+        text += ` ${(await shown(displaced))?.name ?? "Something"} shifts aside.`;
       }
     }
-    return {text,targetId:target?.id,related:exit??tool?.id};
+    return { text, targetId: target?.id, related: exit ?? tool?.id };
   }
   if (claim) {
     const thing = await shown(claim);
@@ -252,7 +260,8 @@ export async function describeHandling(
       resident: resident?.id,
     };
   }
-  const { action, barTarget, bracedAt, spaceId, personaId,fitPart } = event.payload as MobilityPayload;
+  const { action, barTarget, bracedAt, spaceId, personaId, fitPart } =
+    event.payload as MobilityPayload;
   if (personaId !== actor) return;
   if (action.kind === "crossSpace") {
     if (here !== spaceId && here !== action.spaceId) return;
@@ -289,8 +298,13 @@ export async function describeHandling(
       return { text: `${who} takes ${what}.`, targetId, resident: resident?.id };
     }
     case "drop":
-      if(fitPart && state.structure?.some(part=>part.id===action.objectId && part.standingAt?.spaceId===here)){
-        return {text:`${who} fits ${what} into place.`,targetId,resident:resident?.id};
+      if (
+        fitPart &&
+        state.structure?.some(
+          (part) => part.id === action.objectId && part.standingAt?.spaceId === here,
+        )
+      ) {
+        return { text: `${who} fits ${what} into place.`, targetId, resident: resident?.id };
       }
       return { text: `${who} drops ${what}.`, targetId, resident: resident?.id };
     case "placeInContainer": {

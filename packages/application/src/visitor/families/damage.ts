@@ -3,7 +3,8 @@ import { createWorldState, isCharacter, personaHolder } from "@clockgrove/domain
 import {
   type DamageAct,
   decideDamage,
-  perceiveDamage, recordDiscovery,
+  perceiveDamage,
+  recordDiscovery,
   visitorBodySenses,
   visitorDark,
   visitorFact,
@@ -215,11 +216,13 @@ export const damageFamily: VisitorFamily<"damage"> = {
     return act.perceiveEvents(append);
   },
   facts: {
-    [VISITOR_USE](state,{payload}) {
-      const found=(payload as Recorded).notice?.discoveries;
-      if(found) for(const who of found.witnesses) for(const id of found.items) state=recordDiscovery(state,who,id);
+    [VISITOR_USE](state, { payload }) {
+      const found = (payload as Recorded).notice?.discoveries;
+      if (found)
+        for (const who of found.witnesses)
+          for (const id of found.items) state = recordDiscovery(state, who, id);
       return state;
-    }
+    },
   },
   replay: {
     [VISITOR_USE](state, payload) {
