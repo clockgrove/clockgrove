@@ -2534,9 +2534,9 @@ export function runWorld(
             materials.integratedAt,
           );
           if (!step?.ok) invalid("state.elements");
-          exposure.wash?.(step.elements.things);
+          const records = exposure.finish?.(step.elements) ?? [];
           // A continuation may stop before this exposure, never between ash and its falls.
-          if (context.eventCount() + 1 + exposure.records.length > payload.maxEvents) {
+          if (context.eventCount() + 1 + records.length > payload.maxEvents) {
             if (!context.eventCount()) invalid("payload.maxEvents");
             complete = false;
             break;
@@ -2548,9 +2548,8 @@ export function runWorld(
               ...(wet.waters && { levels: wet.waters.map((b) => b.level) }),
             }),
           );
-          for (const record of exposure.records)
-            emit(event("structure.damaged", elementTime, record));
-          if (exposure.records.length) {
+          for (const record of records) emit(event("structure.damaged", elementTime, record));
+          if (records.length) {
             redecideImpossible(elementTime);
             engine = run = buildRun();
           }

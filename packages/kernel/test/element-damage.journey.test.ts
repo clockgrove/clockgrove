@@ -237,6 +237,15 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
     code: "not-yours",
     reason: "The deck belongs to Bo, who has not said you may. You could ask them first.",
   });
+  const braced = owned(false);
+  const safe = ignite({
+    ...braced,
+    structure: structure.map((p) => (p.id === "deck" ? part("deck", "post", "prop") : p)),
+  });
+  if (!safe.ok) throw new Error(safe.reason);
+  const standing = runChain({ ...base, state: safe.state }, "redundant", 2000n).world.state;
+  expect(standing.elements?.things.post?.ash).toBe(true);
+  expect(findEntity(standing.entities, "deck")?.damage).toBeUndefined();
   const out = owned(false);
   expect(
     ignite({

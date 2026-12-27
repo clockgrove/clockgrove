@@ -1,6 +1,7 @@
 import { type EventId, encodeCanonicalNode } from "@clockgrove/contracts";
 import {
   type ElementChange,
+  type Elements,
   findEntity,
   isBorne,
   type WorldBehaviorPolicy,
@@ -52,14 +53,14 @@ export function structuralExposure(
   scene: ElementWorld,
   installed?: InstalledMap,
 ) {
-  const records: RecordOfLoss[] = [];
+  const notices: ((elements: Elements) => RecordOfLoss)[] = [];
   if (
     !state.structure?.length ||
     !state.elements ||
     (!state.elements.water.some(([, depth]) => depth === "deep") &&
       !state.elements.fuels.some(({ id }) => state.elements!.things[id]?.heat === "burning"))
   )
-    return { scene, records };
+    return { scene };
   const fires = new Map<string, { cause: EventId; setter?: string }>();
 
   const base = installed ?? { entrySpaceId: "", spaces: [], entities: [], spaceDefinitions: [] };
@@ -91,30 +92,35 @@ export function structuralExposure(
     if (!fields.revised.length && !changes.length) return true;
     const damage = { ...fields, changes: changes.map(({ personaId: _, ...change }) => change) };
     const source = { cause, root: id, loss: kind, ...(by && { setter: by }) };
-    if (!changes.length) records.push({ ...source, damage });
+    if (!changes.length) notices.push(() => ({ ...source, damage }));
     damage.changes.forEach((change, index) => {
       const prior = findEntity(before.entities, change.objectId)!;
-      const notice =
-        change.to === "fallen" || change.to === "broken"
-          ? {
-              prior: encodeCanonicalNode({
-                objectId: prior.objectId,
-                archetypeId: prior.archetypeId,
-                pose: prior.pose,
-                spaceId: prior.spaceId,
-                ...(prior.containment && { containment: prior.containment }),
-              }),
-              origin: prior.spaceId,
-              originLit: !visitorDark(map, prior.spaceId, before),
-              lit: !visitorDark(map, change.spaceId, result.state),
-            }
-          : undefined;
-      records.push({ ...source, change, ...(!index && { damage }), ...(notice && { notice }) });
+      // A landing is lit by the fires left after this exposure, including new fires.
+      notices.push((elements) => {
+        const notice =
+          change.to === "fallen" || change.to === "broken"
+            ? {
+                prior: encodeCanonicalNode({
+                  objectId: prior.objectId,
+                  archetypeId: prior.archetypeId,
+                  pose: prior.pose,
+                  spaceId: prior.spaceId,
+                  ...(prior.containment && { containment: prior.containment }),
+                }),
+                origin: prior.spaceId,
+                originLit: !visitorDark(map, prior.spaceId, before),
+                lit: !visitorDark(map, change.spaceId, {
+                  ...result.state,
+                  elements: { ...state.elements!, ...elements },
+                }),
+              }
+            : undefined;
+        return { ...source, change, ...(!index && { damage }), ...(notice && { notice }) };
+      });
     });
     return true;
   }
   return {
-    records,
     scene: {
       ...scene,
       soaked: (id: string) => soaked.add(id),
@@ -130,24 +136,25 @@ export function structuralExposure(
           )
         : changes;
     },
-    wash(things: NonNullable<WorldState["elements"]>["things"]) {
-      if (!soaked.size) return;
-      for (const part of state.structure ?? []) {
-        const at = scene.where.get(part.id);
-        const thing = findEntity(current.state.entities, part.id);
-        if (
-          !at ||
-          !thing ||
-          thing.damage?.fallen ||
-          (part.build && !part.standingAt) ||
-          at.container ||
-          at.holder ||
-          isBorne(state, part.id) ||
-          at.floatingAt !== undefined
-        )
-          continue;
-        if (soaked.has(part.id) && !things[part.id]?.ash) accept(part.id, "water");
-      }
+    finish(elements: Elements) {
+      if (soaked.size)
+        for (const part of state.structure ?? []) {
+          const at = scene.where.get(part.id);
+          const thing = findEntity(current.state.entities, part.id);
+          if (
+            !at ||
+            !thing ||
+            thing.damage?.fallen ||
+            (part.build && !part.standingAt) ||
+            at.container ||
+            at.holder ||
+            isBorne(state, part.id) ||
+            at.floatingAt !== undefined
+          )
+            continue;
+          if (soaked.has(part.id) && !elements.things[part.id]?.ash) accept(part.id, "water");
+        }
+      return notices.map((notice) => notice(elements));
     },
   };
 }

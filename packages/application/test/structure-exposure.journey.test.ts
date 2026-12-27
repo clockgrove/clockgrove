@@ -26,11 +26,7 @@ it("takes the weight and breaking point from the installed pack at a world deadl
     },
   );
   const world = await living(source);
-  let interval = 0n;
-  world.set((state) => {
-    interval = state.elements!.intervalMs;
-    return state;
-  });
+  const interval = world.state().elements!.intervalMs;
   const result = await world.act("ada", "world.advance", {
     targetTime: world.now() + interval,
     maxInputs: 64,
