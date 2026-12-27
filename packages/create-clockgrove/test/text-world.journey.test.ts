@@ -123,12 +123,8 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
 
   const when = { kind: "moved", spaceId: "press.kite" };
   const manifest = await read("manifest.json");
-  for (const game of [{ win: when }, { points: [{ id: "arrival", when }] }]) {
-    const old = policy();
-    delete old.games;
-    old.game = game;
-    const bytes = JSON.stringify(old);
-    const path = "policies/visitors.json";
+  const replace = async (path: string, value: unknown) => {
+    const bytes = JSON.stringify(value);
     manifest.policies.find((item: { path: string }) => item.path === path).sha256 = createHash(
       "sha256",
     )
@@ -136,11 +132,27 @@ it("replays a guided printworks brief, rejects a broken puzzle and checks the re
       .digest("hex");
     await writeFile(join(cwd, "text-pack/resources", path), bytes);
     await writeFile(join(cwd, "text-pack/manifest.json"), JSON.stringify(manifest));
-    const { refusal } = run(1, "validate", "--pack", "text-pack");
+  };
+  const old = policy();
+  delete old.games;
+  for (const game of [{ win: when }, { points: [{ id: "arrival", when }] }]) {
+    old.game = game;
+    await replace("policies/visitors.json", old);
+    const { refusal } = run(1, "build", "--pack", "text-pack", "--out", "refused.json");
     expect(refusal.code).toBe("INVALID_POLICY");
     expect(refusal.message).toContain("games[].endings");
     expect(refusal.message).toContain("games[].score.points");
   }
+  // An old text pack has neither a guest flag nor a clock mode.
+  const clock = await read("resources/policies/clock.json");
+  delete clock.time;
+  await replace("policies/clock.json", clock);
+  await replace("policies/visitors.json", {
+    ...draft.policy,
+    games: undefined,
+    game: { win: when },
+  });
+  expect(run(1, "validate", "--pack", "text-pack").refusal.message).toContain("games[].endings");
   const example = JSON.parse(guide.split("```json")[1]!.split("```")[0]!);
   expect((await compile(example, "guide")).result.walkthrough).toEqual([
     { player: 1, kind: "move", exit: "east" },

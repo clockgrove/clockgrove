@@ -1430,7 +1430,8 @@ export async function validateWorldPackSource(
   const legacy = visitorPolicy?.game;
   if (
     legacy &&
-    (visitorPolicy?.sharedGuests ||
+    (ports.requireLivingObjectives ||
+      visitorPolicy?.sharedGuests ||
       visitorPolicy?.livingOnly ||
       games ||
       clockPolicy.time === "play" ||
