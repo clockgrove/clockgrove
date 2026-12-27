@@ -312,6 +312,7 @@ export function withGames(
             live ? live.visitors : visitorsOf(found),
             games,
             locked.exploreOutcome,
+            { locked, events },
           );
           return piecesAsked(holdings, dealt.held);
         },

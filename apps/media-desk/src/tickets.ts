@@ -114,7 +114,7 @@ export interface TicketBook {
   /** The world asking whether the budget is spent; it learns one boolean, so it may come again. */
   verifyBudgetRequest(token: string): Promise<void>;
   /** The world asking which of its items the desk no longer keeps; accepted once only. */
-  verifyCompareRequest(token: string): Promise<void>;
+  verifyCompareRequest(token: string, inventory?: boolean): Promise<string>;
   /** Tells the world, for the item's sender, that the desk no longer keeps the item. */
   signGone(gone: ItemOrigin & { readonly item: string }): Promise<string>;
   signReceipt(receipt: {
@@ -327,16 +327,15 @@ export function createTicketBook(options: {
       ]);
     },
 
-    async verifyCompareRequest(token) {
-      const { jti, exp, at } = await verifyWorldSigned(token, COMPARE_TYPE, REQUEST_LIFETIME_S, [
-        "iss",
-        "aud",
-        "sub",
-        "iat",
-        "exp",
-        "jti",
-      ]);
+    async verifyCompareRequest(token, inventory = false) {
+      const { payload, jti, exp, at } = await verifyWorldSigned(
+        token,
+        inventory ? "media-inventory+jwt" : COMPARE_TYPE,
+        REQUEST_LIFETIME_S,
+        ["iss", "aud", "sub", "iat", "exp", "jti"],
+      );
       await useOnce(jti, exp, at);
+      return text(payload.iss, "iss");
     },
 
     async signGone({ world, sender, item }) {

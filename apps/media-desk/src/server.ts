@@ -477,7 +477,14 @@ export function createDeskServer(
         : send(response, 401, { error: "invalid-request" });
     }
     if (method === "POST" && path === "/items/missing") {
-      const items = (await readJson(request))?.items;
+      const body = await readJson(request);
+      if (body?.inventory === true) {
+        const inventory = await desk.inventory(bearer(request), MAX_COMPARED);
+        return inventory === undefined
+          ? send(response, 401, { error: "invalid-request" })
+          : send(response, 200, { inventory });
+      }
+      const items = body?.items;
       if (
         !Array.isArray(items) ||
         items.length > MAX_COMPARED ||

@@ -13,6 +13,7 @@ export * from "./deliveries.js";
 export * from "./ecology-observation.js";
 export * from "./flashback.js";
 export * from "./ids.js";
+export * from "./living-play.js";
 export * from "./media.js";
 export * from "./narrator.js";
 export * from "./notebook.js";

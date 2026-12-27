@@ -199,3 +199,16 @@ evidence. A `visitor.quiet` fact records agreement for the attributed persona
 on the resident. An agreement stands even if regard later changes.
 
 [word-budget]: # (108)
+
+## Living meetings
+
+After a successful physical step, residents can act on the deeds they held at
+its start. The command reads the most recent deeds up to the learned decision
+limit per learner. A frightened resident calls for help. A trusted neighbor
+who recognizes the call can come through an open exit by `character.go`.
+
+Residents together then use `social.tell` for reports and warnings. Ordinary
+range and perception checks apply. A listener who already knows that deed
+gets no repeat. New testimony can travel further on a later step.
+
+[word-budget]: # (89)

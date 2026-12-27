@@ -15,7 +15,7 @@ const policy = (extra: object) => ({
 });
 
 it("parses the documented declaration exactly", () => {
-  const doc = readFileSync(new URL("../docs/visitors.md", import.meta.url), "utf8");
+  const doc = readFileSync(new URL("../docs/visitor-policy/time.md", import.meta.url), "utf8");
   const [, fence] = /```json\n([^`]*"actLengths"[^`]*)```/u.exec(doc) ?? [];
   expect(parseVisitorPolicy(policy(JSON.parse(fence ?? "null")))).toMatchObject({
     actLengths: { "plot-water": 120000, move: 30000 },

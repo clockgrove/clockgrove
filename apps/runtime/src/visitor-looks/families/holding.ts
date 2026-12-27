@@ -44,7 +44,7 @@ export const holdingLookFamily: LookFamily<"holding"> = {
         const beside = sight.beside
           .filter(({ personaId }) => here.includes(personaId))
           .map((body) => ({ ...body, name: person(body.personaId).name }));
-        const holding = holdingView(holdings, state.privateHoldings, you, beside);
+        const holding = holdingView(holdings, state.privateHoldings, you, beside, !!state.place);
         return holding ? { holding } : {};
       },
     },

@@ -215,6 +215,11 @@ export interface Desk {
    * Undefined: nothing is kept under the id.
    */
   removeItem(id: string): Promise<{ readonly told: boolean } | undefined>;
+  /** Storage entries scoped to the signed runtime origin. */
+  inventory(
+    token: string,
+    limit: number,
+  ): Promise<readonly { digest: string; item: string }[] | undefined>;
   /**
    * Which of `items` the desk no longer keeps, for a world comparing its own ids with the desk's;
    * undefined without a valid request. It rejects when the store can't answer for every one.
@@ -1412,7 +1417,7 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
 
     async erase(worldRequestToken) {
       const request = await verified(() => tickets.verifyWorldRequest(worldRequestToken, "erase"));
-      if (request === undefined) return false;
+      if (request === undefined || working.has(request.item)) return false;
       await keeper.erase(request.item);
       // A pass's kept answer has a receipt, which holds the words.
       await answers.erase(request.item);
@@ -1429,6 +1434,21 @@ export async function createDesk(deps: DeskDeps): Promise<Desk> {
       if (origin === "unknown" || deps.tellWorld === undefined) return { told: false };
       const token = await tickets.signGone({ ...origin, item: id });
       return { told: await deps.tellWorld(origin.world, token).catch(() => false) };
+    },
+
+    async inventory(token, limit) {
+      const origin = await verified(() => tickets.verifyCompareRequest(token, true));
+      if (!origin) return undefined;
+      const prefix = origin + "#world-";
+      const page = (await keeper.inventory?.(limit)) ?? [];
+      return page.flatMap(({ world, item, sender }) => {
+        const digest = world.slice(prefix.length);
+        return world.startsWith(prefix) &&
+          /^[0-9a-f]{64}$/u.test(digest) &&
+          !/^game:[0-9a-f-]{36}:/u.test(sender)
+          ? [{ digest, item }]
+          : [];
+      });
     },
 
     async missing(worldRequestToken, items) {

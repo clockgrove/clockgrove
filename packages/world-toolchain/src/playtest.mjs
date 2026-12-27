@@ -163,7 +163,7 @@ export async function startWorld(pack, interrupt, { args = [], env: extra = {} }
   try {
     const world = spawn(
       process.execPath,
-      [process.argv[1], "world", "dev", "--pack", pack, "--port", "0", ...args],
+      [process.argv[1], "world", "dev", "--pack", pack, "--ephemeral", "--port", "0", ...args],
       { env: { ...env, ...extra }, stdio: ["ignore", "pipe", "ignore"] },
     );
     const closed = new Promise((resolve) => world.once("close", resolve));

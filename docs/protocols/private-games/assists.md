@@ -16,7 +16,7 @@ The path is empty here and null for unknown, ambiguous or unreachable names. A r
 the map even if a carried item prevents travel. Only the actions list checks current conditions.
 No assist uses a model or takes a [turn](../../world-and-play.md#words-with-no-special-meaning).
 
-POST /hint follows the [pack policy](../../../packages/world-pack-sdk/docs/visitors.md#single-player-game).
+POST /hint follows the [pack policy](../../../packages/world-pack-sdk/docs/visitor-policy/single-player-game.md).
 It takes no turn. A missing or disabled policy returns `hints-off`. An exhausted route
 returns `no-hint`. Neither refusal changes the game. Hints escalate from `nudge` to
 `pointer` to `answer` and repeat the answer until progress. Each shown hint journals

@@ -1,7 +1,7 @@
 # A player's notebook
 
 Private worlds keep a notebook for each [player](../world-and-play.md#player) by default. Towns opt in.
-The [visitor policy](../../packages/world-pack-sdk/docs/visitors.md#notebook) can override either default. It holds what
+The [visitor policy](../../packages/world-pack-sdk/docs/visitor-policy/notebook.md) can override either default. It holds what
 the player perceived and what they were told. The world writes it; nobody writes in it.
 
 ## Reading it
