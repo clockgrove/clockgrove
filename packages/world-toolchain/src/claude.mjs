@@ -147,7 +147,7 @@ export async function playClaude({
         gameIds.add(call.answer.world.worldId);
         if (call.answer.token) worlds.set(call.answer.token, call.answer.world.worldId);
       }
-      if (worlds.has(call.input?.token)) call.worldId = worlds.get(call.input.token);
+      if (worlds.has(call.input?.token)) { call.worldId = worlds.get(call.input.token); if (call.answer?.token) worlds.set(call.answer.token,call.worldId); }
       if (call.name === "play_games" && !call.error) {
         const { playing = [], ended = [] } = call.answer ?? {};
         for (const game of [...playing, ...ended]) {

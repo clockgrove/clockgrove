@@ -489,9 +489,9 @@ record is unreadable, not won, the golden exists or a wording is missing or misp
 usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
-with one step per played `play_act` or `act` call of the game whose answer set the win; the record's other
+with one step per `play_act`, `play_undo`, `play_leave` or `act` call of the game whose answer set the win; the record's other
 worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
-present), and the receipt's `status`. A score read adds the `observer` slot and game definition
+entered), and the receipt's `status`. `afterJoin` counts arrivals through the score read. A score read adds the `observer` slot and game definition
 when available. The last step checks that observer's win.
 `outcome` is the refusal code, or `playing` or `won`.
 `place` is the answer's look name, `carried` the sorted inventory names and `score` the
@@ -507,7 +507,10 @@ entity on replay fails that step rather than picking one. A player target uses i
 Tokens, game instance ids, model, costs and the agent's own words stay out of the golden.
 Use repeatable `--wording STEP=TEXT` for attempts, speech, whispers, talk, emotes, writing and
 orders. Ruled attempts require it. Other omitted wording and player-created labels use fixed substitutes.
-A change in effect fails the check. Media still needs to be available.
+Saving reports steps with substitute wording. Unsupported fields, personal uploads and ambiguous
+operands fail at save time with the step and field. Offers, votes and dealt pieces use the
+acting player's observations. A paid hint keeps its level and accepts a new quote during replay.
+A change in effect fails the check.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
 so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it

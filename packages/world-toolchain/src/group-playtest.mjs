@@ -663,7 +663,7 @@ export async function sharedCalls(directory, report) {
     if (!Number.isSafeInteger(player) || player !== players.length + 1)
       throw new Error("Invalid player");
     players.push(
-      recordedCalls(await readFile(join(directory, `player-${player}.jsonl`), "utf8"), townTools),
+      recordedCalls(await readFile(join(directory, `player-${player}.jsonl`), "utf8"), [...townTools,"play_hint","play_leave","play_undo","play_start"]),
     );
   }
   return report.callOrder.map((/** @type {[number,number]} */ [player, index]) => ({
