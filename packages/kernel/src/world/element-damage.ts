@@ -136,6 +136,12 @@ export function structuralExposure(
           )
         : changes;
     },
+    uncovered() {
+      return state.entities.filter(
+        (entity) =>
+          entity.locationId && !findEntity(current.state.entities, entity.objectId)?.locationId,
+      );
+    },
     finish(elements: Elements) {
       if (soaked.size)
         for (const part of state.structure ?? []) {

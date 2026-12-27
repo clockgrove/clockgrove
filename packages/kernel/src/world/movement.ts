@@ -297,7 +297,7 @@ export function registerMovementChecks(
         // events. Food appears and spoils only at the times its ecology owns. The frames, regions
         // and anchor graphs never change, and the weather only at a weather transition. An entity
         // leaves only as a dead actor moved to the lifecycle lineage, or evicted from a full one
-        // (#358), and the only new ones are those born.
+        // (#358). Structural damage also removes broken things and creates pieces.
         const unowned = passedTimeDisagreement(initial, events);
         if (unowned !== undefined) return unowned;
         const mover = (payload as { readonly objectId?: string }).objectId;
@@ -332,12 +332,21 @@ export function registerMovementChecks(
             canonicalSerialize(initial[key] ?? null) !== canonicalSerialize(state[key] ?? null)
           )
             return `state.${key}`;
-        const broken: string[] = [];
+        const broken = new Set<string>();
+        const gone = new Set<string>();
+        const choices = new Map<string, WorldEntity["selectedAction"]>();
         const released = new Map<string, Set<string>>();
         for (const event of events) {
+          if (event.type === "routine.selected")
+            choices.set(event.payload.objectId, event.payload.action);
           if (event.type === "structure.damaged" && event.payload.damage) {
             const { revised, removed, pieces } = event.payload.damage;
-            broken.push(...removed);
+            for (const id of removed) {
+              broken.add(id);
+              gone.add(id);
+            }
+            for (const { objectId, spaceId } of revised)
+              if (initialById.get(objectId)?.spaceId !== spaceId) gone.add(objectId);
             for (const piece of pieces) born.add(piece.objectId);
             for (const { objectId, ...fields } of revised)
               released.set(
@@ -406,14 +415,33 @@ export function registerMovementChecks(
           for (const field of fields) set.add(field);
           released.set(objectId, set);
         }
-        if (removedEntityDisagreement(initial, state, broken)) return "state.entities";
+        if (removedEntityDisagreement(initial, state, [...broken])) return "state.entities";
         for (const entity of state.entities) {
           const before = initialById.get(entity.objectId);
           if (before === undefined) {
             if (!born.has(entity.objectId)) return "state.entities";
             continue;
           }
-          const free = released.get(entity.objectId);
+          let free = released.get(entity.objectId);
+          // withoutThing reparents children. withoutChoicesOf also runs for cross-space falls.
+          if (gone.size) {
+            free ??= new Set<string>();
+            const holder = before.containment?.containerId;
+            if (holder && broken.has(holder)) free.add("containment");
+            if (before.locationId && gone.has(before.locationId)) free.add("locationId");
+            const chosen = [before.selectedAction, choices.get(entity.objectId)].some(
+              (action) =>
+                (action?.targetObjectId && gone.has(action.targetObjectId)) ||
+                (action?.thingId && gone.has(action.thingId)),
+            );
+            if (chosen) {
+              free.add("selectedAction");
+              if (before.movement?.status === "active" || moved.has(entity.objectId)) {
+                free.add("movement");
+                free.add("pose");
+              }
+            }
+          }
           const kept = (value: WorldEntity) =>
             canonicalSerialize(
               Object.fromEntries(Object.entries(value).filter(([key]) => free?.has(key) !== true)),

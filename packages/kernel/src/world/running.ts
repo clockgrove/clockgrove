@@ -2535,11 +2535,23 @@ export function runWorld(
           );
           if (!step?.ok) invalid("state.elements");
           const records = exposure.finish?.(step.elements) ?? [];
+          // Damage clears shelter references. Close the protected interval while cover still exists.
+          const uncovered = records.length ? (exposure.uncovered?.() ?? []) : [];
+          const plants = new Set(uncovered.length ? pendingPlants(elementTime) : []);
+          const integrations = uncovered.reduce(
+            (count, actor) =>
+              count + integrationEvents(actor, elementTime) + Number(plants.has(actor.objectId)),
+            0,
+          );
           // A continuation may stop before this exposure, never between ash and its falls.
-          if (context.eventCount() + 1 + records.length > payload.maxEvents) {
+          if (context.eventCount() + integrations + 1 + records.length > payload.maxEvents) {
             if (!context.eventCount()) invalid("payload.maxEvents");
             complete = false;
             break;
+          }
+          for (const actor of uncovered) {
+            integrateActor(actor, elementTime);
+            if (plants.has(actor.objectId)) integratePlant(actor.objectId, elementTime);
           }
           emit(
             event("elements.changed", elementTime, {
