@@ -219,7 +219,7 @@ export function describeRoom(
     spaceId,
     name: room.name,
     description: room.description,
-    exits: room.exits.map(({ name, to }) => ({ name, to })),
+    exits: room.exits.map(({ name, to }) => to === undefined ? { name } : { name, to }),
     entities: room.entities.map((entity) => {
       const visibleState = moving.has(entity.id) ? ["Moving."] : [];
       for (const zone of surfaces?.zones ?? []) {

@@ -118,10 +118,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
         spaceId: "beacon.gallery",
         name: "Chart gallery",
         description: "A brass rail holds old charts flat against the sea breeze.",
-        exits: [
-          { name: "south", to: "beacon.hall" },
-          { name: "up", to: "beacon.tower" },
-        ],
+
         entities: [
           {
             id: "beacon.pilot",
@@ -132,6 +129,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
         ],
       };
       expect(caretaker.room).toMatchObject(gallery);
+      expect(caretaker.room?.exits).toEqual([{name:"south"},{name:"up"}]);
       caretaker.socket.close();
       await submit("local", "visitor.join", {});
       await submit("guest", "visitor.join", {}, guest);
@@ -139,14 +137,12 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       await submit("other", "visitor.join", {}, nextDoor);
       await submit("north", "visitor.move", { exit: "north" }, nextDoor);
       const local = await open();
+      expect(local.room?.exits).toEqual([{name:"north"},{name:"east"}]);
       expect(local.room).toMatchObject({
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
         description: "Wet coats hang beside the iron stairs. A blue door opens onto the gallery.",
-        exits: [
-          { name: "north", to: "beacon.gallery" },
-          { name: "east", to: "beacon.store" },
-        ],
+
         entities: expect.arrayContaining([
           {
             id: "beacon.hammer",
@@ -168,6 +164,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       samePersona.socket.close();
       const adjacent = await open(nextDoor);
       expect(adjacent.room).toMatchObject(gallery);
+      expect(adjacent.room?.exits).toEqual([{name:"south",to:"beacon.hall"},{name:"up"}]);
       const say = { kind: "say", speakerPersonaId: "persona-runtime", text: "“West” <&>  east?" };
       const emote = {
         kind: "emote",

@@ -137,7 +137,7 @@ it("a builder adds, describes and guards a room off a plot they own, and the rul
   expect(enter(state, "bram", "wren-plot", "gate")).toEqual({
     ok: false,
     code: "entry-denied",
-    reason: "Kiln Room is open only to those its owners invite.",
+    reason: "That room is open only to those its owners invite.",
   });
   expect(enter(state, "ada", "lot-1", "out")).toMatchObject({ ok: true, spaceId: "wren-plot" });
 

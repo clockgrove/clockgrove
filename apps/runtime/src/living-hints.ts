@@ -13,7 +13,7 @@ function question({ sight, state, visitor }: SightedRead, text: string) {
   for (const item of livingLook({ state, sight, view }).carried) seen.add(item.name);
   for (const exit of view.exits) {
     seen.add(exit.name);
-    seen.add(exit.destination);
+    if (exit.destination !== undefined) seen.add(exit.destination);
   }
   // A pack entry alone says nothing about who has found it.
   const found = new Set<string>(

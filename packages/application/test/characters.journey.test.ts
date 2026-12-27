@@ -1031,6 +1031,11 @@ it("offers reading before and after learning and offers every try on lit ways in
     } as never;
     return visitorScene(act, "", { people: [], residents: [], passed: [] })!;
   }
+  const ways = {...map, spaces: map.spaces.map(room => ({
+    ...room, exits: room.exits.map(exit => exit.name === "north"
+      ? {...exit, destinationLesson:"knots"} : {...exit, showsDestination:true})
+  }))};
+  expect(sceneFor(ways).exits).toEqual([{name:"north",description:"a way out"},{name:"up",description:"to loft"}]);
   const read = (objectId: string) => ({ kind: "read", objectId });
   const offers = (state: WorldState) =>
     knowingFamily.offers(sceneFor(map, state)).map((o) => o.act);
@@ -1051,6 +1056,7 @@ it("offers reading before and after learning and offers every try on lit ways in
   const learned = await tryRead("rope");
   expect(learned.types).toContain("person.learned");
   expect(offers(learned.state)).toEqual(expected);
+  expect(sceneFor(ways,learned.state).exits[0]).toEqual({name:"north",description:"to yard"});
   expect((await tryRead("rope", learned.state)).refusal?.[0]).toBe("already-known");
   const dark = {
     ...map,

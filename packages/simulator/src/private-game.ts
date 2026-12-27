@@ -3740,11 +3740,11 @@ export function createPrivateGameWorld(
       const entities = [...look.entities, ...contained].map((entity) =>
         lights.has(entity.id) ? { ...entity, lit: lights.get(entity.id)! } : entity,
       );
-      if (!dark) return { ...look, entities };
+      // The separate private-game format names every visible destination.
       const room = policy.spaces.find(({ id }) => id === spaceId)!;
       const exits = room.exits
         .filter(
-          (exit) => exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
+          (exit) => !dark || exit.lit || remembersVisitorExit(policy, { personaId, senses }, room, exit),
         )
         .map(({ name, to }) => {
           const destination = policy.spaces.find(({ id }) => id === to)!;
