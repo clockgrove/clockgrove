@@ -6,6 +6,14 @@ const name = z.string().min(1);
 const facts = z
   .strictObject({
     latches: z.record(name, z.enum(["fastened", "open", "broken"])).readonly(),
+    bars: z
+      .array(z.strictObject({ objectId: name, targetId: name, spaceId: name }).readonly())
+      .refine(
+        (items) =>
+          new Set(items.flatMap((b) => [b.objectId, b.targetId])).size === 2 * items.length,
+      )
+      .readonly()
+      .optional(),
     braces: z
       .array(
         z

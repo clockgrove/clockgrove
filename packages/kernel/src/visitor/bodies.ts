@@ -412,6 +412,14 @@ export function recordHolder(
   holder: Holder | null,
 ): WorldState {
   const facts = state.fastenings;
+  if (facts?.bars?.some((b) => b.objectId === objectId || b.targetId === objectId))
+    state = {
+      ...state,
+      fastenings: {
+        ...facts,
+        bars: facts.bars.filter((b) => b.objectId !== objectId && b.targetId !== objectId),
+      },
+    };
   if (facts?.braces.some((b) => b.objectId === objectId))
     state = {
       ...state,

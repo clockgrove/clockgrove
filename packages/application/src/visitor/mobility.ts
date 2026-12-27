@@ -95,6 +95,7 @@ export interface MobilityPayload extends RecordedActs {
   readonly prior?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly bracedAt?: string;
+  readonly barTarget?: string;
   readonly support?: { readonly spanMm: number; readonly bears: number };
   /** Automatic releases (such as leaving the world) do not install loose stock. */
   readonly fitPart?: true;
@@ -385,15 +386,14 @@ export function moveThing(
   act: VisitorAct,
   held: Held,
   action: LocalAction,
-  bracedAt?: string,
-  support?: MobilityPayload["support"],
+  hold?: Pick<MobilityPayload, "bracedAt" | "barTarget" | "support">,
 ): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.
-  const braced =
-    bracedAt !== undefined &&
+  const placed =
+    hold !== undefined &&
     !moved.payload.prior &&
     canBraceAt(
       holderFacts(moved.next, action.objectId, null),
@@ -401,7 +401,7 @@ export function moveThing(
       moved.payload.spaceId,
     );
   const fell =
-    bracedAt !== undefined &&
+    hold !== undefined &&
     moved.notices?.some(
       ({ change }) => change.objectId === action.objectId && change.to === "fallen",
     );
@@ -412,7 +412,7 @@ export function moveThing(
     payload: {
       ...moved.payload,
       ...acts,
-      ...(braced && { bracedAt, ...(support && { support }) }),
+      ...(placed && hold),
     },
   };
   const append = act.append(VISITOR_TRANSITION, null, {
@@ -420,6 +420,7 @@ export function moveThing(
     ...(gone?.lifecycle && { lifecycle: gone.lifecycle, remaining: gone.remaining }),
     ...(moved.notices && { notices: moved.notices }),
     ...(fell && { receipt: { fallen: true } }),
+    ...(placed && hold.barTarget && { receipt: { fastening: "barred" } }),
     settlement: { ...settling(act), action: { kind: action.kind, after: movement.next } },
   });
   return moved.notices?.length
