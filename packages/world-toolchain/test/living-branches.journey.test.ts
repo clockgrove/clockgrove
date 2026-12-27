@@ -188,8 +188,8 @@ it("checks seeded starts, resident replies and confirmed death through living co
   })));
   const routine=await run("winnability","--max-positions","3");
   expect(routine).toMatchObject({result:{complete:false,forcedWin:null,routes:{edges:[
-    {sources:["timing","routine"],step:{kind:"move",exit:"north",outcomes:[0,0]}},
-    {sources:["timing","routine"],step:{kind:"move",exit:"north",outcomes:[0,1]}},
+    {sources:["timing","routine"],step:{kind:"setup",player:1,outcomes:[0,0]}},
+    {sources:["timing","routine"],step:{kind:"setup",player:1,outcomes:[0,1]}},
   ]}}});
-  expect(await replay([routine.result.routes.edges[1].step])).toEqual({status:"ok",refusal:null,result:{ending:"home",elapsedMs:"60000",steps:1}});
+  expect(await replay([routine.result.routes.edges[1].step,{player:1,kind:"move",exit:"north"}])).toEqual({status:"ok",refusal:null,result:{ending:"home",elapsedMs:"60000",steps:1}});
 });
