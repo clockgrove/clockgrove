@@ -15,7 +15,7 @@ it("opens on retry after the original join replies are lost", async () => {
   });
   const retrySecret = randomUUID();
   const attempt = async (name: string, args: object) => {
-    const request = new Request(world.origin + "/mcp", {
+    const request = new Request("https://world.example/mcp", {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -29,11 +29,11 @@ it("opens on retry after the original join replies are lost", async () => {
       }),
     });
     const response = await handleGuestMcpRequest(request, {
-      ownOrigin: world.origin,
+      ownOrigin: "https://world.example",
       retrySecret,
-      games: (r) => fetch(r),
+      games: (r) => fetch(new Request(world.origin + new URL(r.url).pathname, r)),
       runtime: async (r) => {
-        const result = await fetch(r);
+        const result = await fetch(new Request(world.origin + new URL(r.url).pathname, r));
         if (name === "play_join" && r.url.endsWith("/commands") && result.ok) {
           await result.text();
           throw new Error("reply lost");
@@ -41,7 +41,9 @@ it("opens on retry after the original join replies are lost", async () => {
         return result;
       },
     });
-    return JSON.parse(((await response.json()) as Body).result.content[0].text);
+    const reply = (await response.json()) as Body;
+    expect(reply.error).toBeUndefined();
+    return JSON.parse(reply.result.content[0].text);
   };
   const { token, retry } = await attempt("play_join", {});
   expect(retry).toEqual(expect.any(String));

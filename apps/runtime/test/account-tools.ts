@@ -11,7 +11,7 @@ export async function member(origin: string, credential: string) {
       requestInit: { headers: { authorization: "Bearer " + credential } },
     }),
   );
-  return async (name: string, args: object = {}) => {
+  return async (name: string, args: Record<string, unknown> = {}) => {
     const result = await client.callTool({ name, arguments: args });
     const [first, ...blocks] = result.content as { text: string }[];
     const value = JSON.parse(first!.text) as Body;
