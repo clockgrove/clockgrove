@@ -10,7 +10,6 @@ import {
 import { decodeCausalChainInput } from "./inspector.js";
 import { decodeJournalInput } from "./journal-inspector.js";
 import { decodeModelCallSearch } from "./model-calls.js";
-import type { GameEventQuery } from "./private-game-events.js";
 
 // Engineering decision for metadata reads: bound serialized arguments at 64 KiB in addition to
 // each application's strict decoder. This is not an MCP protocol limit.
@@ -145,32 +144,6 @@ export async function readWorldMcpTool(
     return { ok: false, status: 400, code: "invalid_tool_input" };
   }
   return dispatchRead(application, path, credential, body);
-}
-
-export function readGameEvents(
-  games: WorldMcpReadApplication,
-  credential: string,
-  query: GameEventQuery,
-) {
-  const params = new URLSearchParams({ events: JSON.stringify(query) });
-  return dispatchRead(games, `/v1/private-games?${params}`, credential);
-}
-
-/** Dispatch only to the bound private game service, which authorizes and audits each page. */
-export async function readGameClientCalls(
-  games: WorldMcpReadApplication,
-  args: unknown,
-  credential: string,
-): Promise<WorldMcpReadResult> {
-  if (typeof args !== "object" || args === null || Array.isArray(args))
-    return { ok: false, status: 400, code: "invalid_tool_input" };
-  const { gameId, after, limit } = args as Record<string, unknown>;
-  if (typeof gameId !== "string" || !/^[a-f0-9-]{36}$/u.test(gameId))
-    return { ok: false, status: 400, code: "invalid_tool_input" };
-  const page = new URLSearchParams();
-  if (after !== undefined) page.set("after", String(after));
-  if (limit !== undefined) page.set("limit", String(limit));
-  return dispatchRead(games, `/v1/private-games/${gameId}/calls?${page}`, credential);
 }
 
 async function dispatchRead(

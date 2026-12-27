@@ -140,8 +140,6 @@ receives HTTP 403 for every inspection tool.
 - Read `world_journal` and use `event_why` to follow an event’s causes.
 - Find a run with `run_search` and read its receipt with `run_receipt`.
 - Filter `model_call_search` by `traceId` to see the model calls for one trace.
-- Pass the private game’s `gameId` to `game_client_calls` to read client calls and notes.
-  Use `after` and `limit` to page through the records.
 
 ### Session spend
 

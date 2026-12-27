@@ -247,7 +247,6 @@ function compose(env: LocalEnvironment): Promise<void> {
         ...supplied,
         worldMcpOwner: decodeOpaqueId("principal-runtime", "PrincipalId"),
         ...(games && {
-          worldMcpGames: games,
           async privateRun(request: Request, { scope, entry }: RunInspectRequest) {
             const response = await games.fetch(
               new Request(request.url, {

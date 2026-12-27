@@ -216,6 +216,7 @@ async function inspection(line: string) {
   expect(listing.status).toBe(200);
   const { tools } = JSON.parse(await listing.text()).result;
   const names = tools.map((tool: { name: string }) => tool.name);
+  expect(names).not.toContain("game_client_calls");
   const denied = async (name: string, args: object) => {
     const response = await request(player.credential, "tools/call", { name, arguments: args });
     expect(response.status, name).toBe(403);
@@ -339,7 +340,11 @@ it("plays the installed local world through the packed client and shuts down cle
           look: { name: "Neighborhood" },
         });
         const note = { app: "journey", version: "1" };
-        expect(await read("game_client_calls", { gameId: answer.gameId })).toMatchObject({
+        const calls = await fetch(`${ready.origin}/v1/private-games/${answer.gameId}/calls`, {
+          headers: { authorization: `Bearer ${ready.owner.credential}` },
+        });
+        expect(calls.status).toBe(200);
+        expect(await calls.json()).toMatchObject({
           calls: [
             {
               ...note,

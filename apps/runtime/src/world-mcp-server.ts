@@ -26,7 +26,6 @@ import {
   type WorldMcpOperationTool,
 } from "./world-mcp-operations.js";
 import {
-  readGameClientCalls,
   readWorldMcpTool,
   WORLD_MCP_READ_TOOLS,
   type WorldMcpReadTool,
@@ -311,32 +310,6 @@ export async function handleWorldMcpRequest(
             const text = JSON.stringify(
               link === undefined ? result : { ...result, debugger: link },
             );
-            if (!result.ok) fail(text);
-            return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
-          },
-        );
-      }
-      const games = application.games;
-      if (games) {
-        server.registerTool(
-          "game_client_calls",
-          {
-            inputSchema: fromJsonSchema(
-              envelope(
-                {
-                  gameId: { type: "string", pattern: "^[a-f0-9-]{36}$" },
-                  after: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-                  limit: { type: "integer", minimum: 1, maximum: 100 },
-                },
-                ["gameId"],
-              ),
-            ),
-            annotations: { readOnlyHint: true },
-            description: "Inspect a private game's client calls after a sequence number.",
-          },
-          async (args) => {
-            const result = await readGameClientCalls(games, args, credential);
-            const text = JSON.stringify(result);
             if (!result.ok) fail(text);
             return { content: [{ type: "text", text }], ...(!result.ok && { isError: true }) };
           },

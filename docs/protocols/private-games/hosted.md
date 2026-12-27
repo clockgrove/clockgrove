@@ -37,7 +37,7 @@ settlement that fails is retried under the same call and, if it still fails, log
 
 Games live in a `PrivateGameDO` Durable Object with SQLite storage. It has the same tables
 as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `guest_passes`,
-`ended_tokens`, `game_activity`,
+`ended_tokens`,
 `game_calls`, `game_call_viewers`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
 bytes. Games persist across Worker restarts and redeploys of the same pack. An operator can
