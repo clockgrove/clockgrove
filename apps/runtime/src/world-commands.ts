@@ -934,7 +934,7 @@ function standingOf(
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  installed: InstalledVisitorPolicy["policy"],
+  { policy: installed, facts }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
@@ -944,7 +944,7 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, ...standing, possessions, beside, brought, act: view.body?.standing };
+  return { policy, facts, ...standing, possessions, beside, brought, act: view.body?.standing };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -1217,7 +1217,7 @@ export class PostgreSqlCommandOwner {
         visitor,
         watching,
       },
-      sight: sightOf(installed.policy, state, glance.view, personaId, brought),
+      sight: sightOf(installed, state, glance.view, personaId, brought),
     };
   }
 
@@ -1253,7 +1253,7 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, installed, visitor } = read;
     const view = await this.reader.visitorView(authorization, visitor, state);
     const { personaId } = visitor;
-    return sightOf(installed.policy, state.document.state, view, personaId, view.brought);
+    return sightOf(installed, state.document.state, view, personaId, view.brought);
   }
 
   private async projectLook(
@@ -1283,6 +1283,7 @@ export class PostgreSqlCommandOwner {
       sight.observer,
     );
     if (!view.ok) return view;
+    const guest = isWorldGuest(context);
     const fields = await lookFields({
       client: this.client,
       authorization,
@@ -1293,7 +1294,8 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      guest: isWorldGuest(context),
+      guest,
+      ...(guest && !watching && { playingGuest: true }),
       watching,
       clockPolicy: state.clockPolicy,
     });
