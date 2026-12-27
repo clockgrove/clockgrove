@@ -403,7 +403,7 @@ export type AskedAction =
   | { kind: "quiet" }
   | HandledThing
   | { kind: "go"; exit: string }
-  | { kind: "take"; objectId: string }
+  | { kind: "take" | "light" | "extinguish"; objectId: string }
   | { kind: "use"; toolId: string; targetId: string; use: ObjectUse };
 
 export type VisitorAction =

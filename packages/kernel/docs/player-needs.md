@@ -51,7 +51,7 @@ use the urgent lines, wetness the wet and discomfort lines, health the critical 
 Illness and injury are flags. No other player's reading includes these private numbers.
 
 A serving uses the utility policy's relief per unit, defaulting to the plain feeding amount
-for both food and water. Rest uses elapsed time like any other wait.
+for both food and water. Rest uses elapsed time like any other wait. Declared [work relief](../../domain/docs/people.md#tiredness) also shortens the work deadline after a meal or warm rest.
 
 ## External harm
 

@@ -18,8 +18,11 @@ export interface KnowHow {
   readonly opens: readonly KnownUse[];
   /** The things it can be read in. */
   readonly readIn?: readonly string[];
-  /** The use that works it out for whoever does it. */
-  readonly workedOutBy?: { readonly kind: "use" } & KnownUse;
+  /** The act that works it out for whoever does it. */
+  readonly workedOutBy?:
+    | ({ readonly kind: "use" } & KnownUse)
+    | { readonly kind: "act"; readonly act: string };
+  readonly teaching?: "shown" | "told";
   /** The characters who know it when the world begins. */
   readonly knownBy?: readonly string[];
 }
@@ -28,6 +31,8 @@ export interface KnowHow {
 export interface Tiredness {
   readonly limit: number;
   readonly restMs: number;
+  readonly warm?: readonly string[];
+  readonly easeOnEat?: boolean;
 }
 
 // Decision: the private game's bounds, which kept what one person can know or be to a few lines.
@@ -73,7 +78,7 @@ export function parseKnowHow(
     const rule = exact(
       raw,
       ["id", "name", "opens"],
-      ["readIn", "workedOutBy", "knownBy"],
+      ["readIn", "workedOutBy", "knownBy", "teaching"],
       at,
       CODE,
     );
@@ -83,10 +88,19 @@ export function parseKnowHow(
     let workedOutBy: KnowHow["workedOutBy"];
     if (Object.hasOwn(rule, "workedOutBy")) {
       const where = `${at}.workedOutBy`;
-      const done = exact(rule.workedOutBy, ["kind", "use", "targetId"], [], where, CODE);
-      if (done.kind !== "use") fail(CODE, `${where}.kind`, "expected use");
-      workedOutBy = { kind: "use", ...usedOn(done, where) };
+      const { kind } = exact(rule.workedOutBy, ["kind"], ["use", "targetId", "act"], where, CODE);
+      if (kind === "act") {
+        const done = exact(rule.workedOutBy, ["kind", "act"], [], where, CODE);
+        workedOutBy = { kind, act: text(done.act, where + ".act", CODE) };
+      } else {
+        const done = exact(rule.workedOutBy, ["kind", "use", "targetId"], [], where, CODE);
+        if (done.kind !== "use") fail(CODE, `${where}.kind`, "expected use");
+        workedOutBy = { kind: "use", ...usedOn(done, where) };
+      }
     }
+    const { teaching } = rule;
+    if (teaching !== undefined && teaching !== "shown" && teaching !== "told")
+      fail(CODE, at + ".teaching", "expected shown or told");
     return {
       id: text(rule.id, `${at}.id`, CODE),
       name,
@@ -95,6 +109,7 @@ export function parseKnowHow(
         return usedOn(exact(entry, ["use", "targetId"], [], where, CODE), where);
       }),
       ...(Object.hasOwn(rule, "readIn") && { readIn: things(rule.readIn, `${at}.readIn`) }),
+      ...(teaching && { teaching }),
       ...(workedOutBy && { workedOutBy }),
       ...(Object.hasOwn(rule, "knownBy") && { knownBy: things(rule.knownBy, `${at}.knownBy`) }),
     };
@@ -106,9 +121,34 @@ export function parseKnowHow(
   return kinds;
 }
 
-export function parseTiredness(value: unknown, path: string): Tiredness {
-  const { limit, restMs } = exact(value, ["limit", "restMs"], [], path, CODE);
+export function parseTiredness(
+  value: unknown,
+  path: string,
+  spaces: ReadonlySet<string>,
+): Tiredness {
+  const { limit, restMs, warm, easeOnEat } = exact(
+    value,
+    ["limit", "restMs"],
+    ["warm", "easeOnEat"],
+    path,
+    CODE,
+  );
+  if (easeOnEat !== undefined && typeof easeOnEat !== "boolean")
+    fail(CODE, path + ".easeOnEat", "expected a boolean");
+  const rooms =
+    warm === undefined
+      ? undefined
+      : list(warm, path + ".warm").map((value, i) => {
+          const at = path + ".warm[" + i + "]";
+          const id = text(value, at, CODE);
+          if (!spaces.has(id)) fail(CODE, at, "expected a visitor space");
+          return id;
+        });
+  if (rooms && new Set(rooms).size !== rooms.length)
+    fail(CODE, path + ".warm", "expected each space once");
   return {
+    ...(rooms && { warm: rooms }),
+    ...(easeOnEat !== undefined && { easeOnEat }),
     limit: wholeNumber(limit, `${path}.limit`, TIREDNESS_LIMIT),
     restMs: wholeNumber(restMs, `${path}.restMs`, MOST_REST_MS),
   };

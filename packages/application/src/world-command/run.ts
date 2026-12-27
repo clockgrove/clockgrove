@@ -154,6 +154,7 @@ export async function runWorldCommand(
     timedMap ||
     settles ||
     placementPolicy?.standingSounds?.length ||
+    (placeMessage && "crossing" in placeMessage && installed?.carrying) ||
     (placementPolicy && command.type === "containment.put")
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
@@ -531,7 +532,7 @@ export async function runWorldCommand(
               locked,
               kernelStep,
               placeMessage,
-              { behavior, installed: equipped },
+              { behavior, installed: facts ? { ...equipped, facts } : equipped },
               perceived,
             )
           : kernelStep;

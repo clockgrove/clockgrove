@@ -16,6 +16,7 @@ export interface GameHint extends Readonly<Record<GameHintLevel, string>> {
 
 declare module "../games.js" {
   interface GameDeclaration {
+    readonly hintCostSays?: Partial<Readonly<Record<GameHintLevel, string>>>;
     readonly hintCosts?: Partial<Readonly<Record<GameHintLevel, number>>>;
     readonly allowNegativeHintScore?: boolean;
     /** In the order they help. */
@@ -59,6 +60,7 @@ export const option: GameOption = {
             if (offer?.cost && offer.quote === action.quote)
               return {
                 ok: true,
+                says: game.hintCostSays?.[level] ?? offer.points,
                 fact: {
                   action: "game-points",
                   ...personOf(member),
@@ -74,7 +76,7 @@ export const option: GameOption = {
       },
     },
   ],
-  keys: ["hintCosts", "allowNegativeHintScore", "hints", "hintFallback", "noHints"],
+  keys: ["hintCosts", "hintCostSays", "allowNegativeHintScore", "hints", "hintFallback", "noHints"],
   reader:
     ({ record, fail, told, each, whole }) =>
     ({ raw, at }, { score }) => {
@@ -86,10 +88,18 @@ export const option: GameOption = {
           if (values[level] !== undefined)
             costs[level] = whole(values[level], path + "." + level, 0, MAX_GAME_WORTH);
       }
+      const lines: Partial<Record<GameHintLevel, string>> = {};
+      if (raw.hintCostSays !== undefined) {
+        const path = at + ".hintCostSays";
+        const values = record(raw.hintCostSays, path, [], [...GAME_HINT_LEVELS]);
+        for (const level of GAME_HINT_LEVELS)
+          if (values[level] !== undefined) lines[level] = told(values[level], path + "." + level);
+      }
       const negative = raw.allowNegativeHintScore;
       if (negative !== undefined && typeof negative !== "boolean")
         fail(CODE, at + ".allowNegativeHintScore", "expected a boolean");
       const replies = {
+        ...(raw.hintCostSays !== undefined && { hintCostSays: lines }),
         ...(raw.hintCosts !== undefined && { hintCosts: costs }),
         ...(typeof negative === "boolean" && { allowNegativeHintScore: negative }),
         ...(raw.hintFallback !== undefined && {
