@@ -228,8 +228,10 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     }
     await go(who, "back");
     const { worldId } = await guestScope(world.origin, who.token);
-    expect(await sql(`SELECT DISTINCT roles FROM clockgrove.world_memberships
-      WHERE world_id='${worldId}' AND persona_id='${who.personaId}'`)).toBe("{world-member,world-guest}");
+    expect(
+      await sql(`SELECT DISTINCT roles FROM clockgrove.world_memberships
+      WHERE world_id='${worldId}' AND persona_id='${who.personaId}'`),
+    ).toBe("{world-member,world-guest}");
     const kept =
       await sql(`SELECT json_agg(json_build_array(command_id, payload->'fact') ORDER BY partition_sequence)
           FROM clockgrove.events WHERE world_id='${worldId}' AND payload#>>'{fact,gameId}'='${gameId}'
@@ -368,9 +370,11 @@ it.concurrent(
         ...{ tenantId, principalId: table.scores[0].principalId },
         privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
       } as unknown as RuntimeAuthorizationContext;
-      expect(await sql(`SELECT DISTINCT roles FROM clockgrove.world_memberships
-      WHERE world_id='${worldId}' AND persona_id='${who.personaId}'`)).toBe("{world-member,world-guest}");
-    const kept = (key: string) =>
+      expect(
+        await sql(`SELECT DISTINCT roles FROM clockgrove.world_memberships
+      WHERE world_id='${worldId}' AND persona_id='${who.personaId}'`),
+      ).toBe("{world-member,world-guest}");
+      const kept = (key: string) =>
         withClient(environment, (client) =>
           withClientTransaction(client, { authorization }, () => readGameTable(client, place, key)),
         );
