@@ -131,13 +131,13 @@ it("recalls who changed the last light, live and recovered", async ({ onTestFini
       await move("removeFromContainer");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId } });
       for (const kind of ["light", "extinguish"]) {
+        if (kind === "extinguish") expect((await fault(true)).status).toBe(200);
         await act("ask-" + kind, "visitor.ask", {
           characterId: "beacon.pilot",
           action: { kind, objectId: containerId },
         });
       }
       await act("south", "visitor.move", { exit: "south" });
-      expect((await fault(true)).status).toBe(200);
       await act("physical", "containment.put", { objectId, containerId });
       expect((await fault(false)).status).toBe(200);
       await act("after", "visitor.sense", { action: { kind: "listen" } });
