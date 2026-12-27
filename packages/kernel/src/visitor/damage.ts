@@ -167,7 +167,13 @@ export function settleSupports(
   cause: EventId,
   brokenId?: ObjectId,
 ) {
-  return settleDamage(policy, current, visitor, { kind: "settle", after, ...(brokenId && { brokenId }) }, cause);
+  return settleDamage(
+    policy,
+    current,
+    visitor,
+    { kind: "settle", after, ...(brokenId && { brokenId }) },
+    cause,
+  );
 }
 
 /** Environmental losses have no acting visitor. The caller checks every affected thing

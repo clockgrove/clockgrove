@@ -4,6 +4,7 @@ import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contrac
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
+import { visibleInjury } from "./damage-matter.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
 import { describePrints } from "./footprints.js";
@@ -141,20 +142,23 @@ function look(
             description: UNSEEN,
           },
         ];
+      const { condition, injury } = visibleInjury(policy, entity);
       return [
         {
           ...view,
           description:
             view.description +
             describeAmount(policy, entity) +
-            describeUseCondition(entity.useCondition) +
+            (injury ? ` It is ${injury}.` : "") +
+            describeUseCondition(condition) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id),
               view.name,
             ),
-          ...(entity.useCondition?.damageEventId && {
-            damageEventId: entity.useCondition.damageEventId,
-          }),
+          ...(!injury &&
+            condition?.damageEventId && {
+              damageEventId: condition.damageEventId,
+            }),
         },
       ];
     }),

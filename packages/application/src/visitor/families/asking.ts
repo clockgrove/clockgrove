@@ -404,7 +404,9 @@ export const askingFamily: VisitorFamily<"asking"> = {
       decided.state,
       decided.outcome === "used" ? act.current.possessions : decided.possessions,
       act.eventId,
-      decided.outcome === "used" && decided.transition.condition?.broken ? decided.transition.targetId : undefined,
+      decided.outcome === "used" && decided.transition.condition?.broken
+        ? decided.transition.targetId
+        : undefined,
     );
     if (!result.ok) return refused(result);
     const warning = confirmFalls(act, result.notices);

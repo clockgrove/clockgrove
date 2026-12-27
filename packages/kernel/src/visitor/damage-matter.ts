@@ -109,10 +109,21 @@ export function substance(policy: CarryingMap, thing: WorldEntity, all = false) 
     ((kind && (all && group ? kind.many : kind.one)) || visitorItemById(policy, id)?.name) ??
     "thing";
   const size = damage?.piece?.size ?? FACT_SIZES.find((s) => s === visitorFact(policy, id, "size"));
-  const step =
-    damage?.step ??
-    (useCondition?.mark ? "marked" : authoredStep(visitorFact(policy, id, "condition")));
+  const physical = damage?.step ?? authoredStep(visitorFact(policy, id, "condition"));
+  const step = physical === "whole" && useCondition?.mark ? "marked" : physical;
   return { id, name, mass, material, step, ...(size && { size }) };
+}
+
+/** A visible crack supersedes the mark without hiding other changes such as opening. */
+export function visibleInjury(policy: CarryingMap, thing: WorldEntity, reveal = false) {
+  const condition = thing.useCondition;
+  if (!condition?.mark || condition.broken) return { condition };
+  const fact = visitorFactRecord(policy, thing.objectId, "condition");
+  if (fact?.secret && !reveal) return { condition };
+  const step = thing.damage?.step ?? authoredStep(fact?.value);
+  if (step !== "cracked" && step !== "broken") return { condition };
+  const { mark: _, ...rest } = condition;
+  return { condition: rest, injury: conditionValue(step, !!thing.damage?.mended) };
 }
 
 export function sealed(policy: CarryingMap, id: string, fact: string) {
@@ -213,7 +224,7 @@ export function withDamage<Map extends CarryingMap>(
       const value =
         fact === "condition"
           ? step || piece
-            ? conditionValue(step ?? "whole", !!mended)
+            ? conditionValue(matter.step, !!mended)
             : undefined
           : piece || (fact === "mass" && damage.mass !== undefined && !isAmount(policy, thing))
             ? matter[fact]

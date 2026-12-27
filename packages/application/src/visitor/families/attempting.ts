@@ -35,12 +35,12 @@ import {
   type WorldSemanticEvent,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
-import { afterSupportChange, settlingGone } from "../mobility.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
+import { afterSupportChange, settlingGone } from "../mobility.js";
 import { type Named, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
 import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
@@ -777,18 +777,29 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
     const result = transition?.condition?.broken
-      ? afterSupportChange(act, settled.state, act.current.possessions, act.eventId, transition.targetId)
-      : { ok: true, state: settled.state, notices: [] } as const;
+      ? afterSupportChange(
+          act,
+          settled.state,
+          act.current.possessions,
+          act.eventId,
+          transition.targetId,
+        )
+      : ({ ok: true, state: settled.state, notices: [] } as const);
     if (!result.ok) return { ...refused(result), referee: settled.evidence };
     const person = personaHolder(act.personaId);
     if (transition) {
       const tired = tooTired(act, person);
       if (tired) return { ...tired, referee: settled.evidence };
-      const warned = confirm.warning(transition.targetId, transition.condition, {
-        use: "strike",
-        breaking: true,
-        ...(transition.killed && { killed: true }),
-      }, result.notices);
+      const warned = confirm.warning(
+        transition.targetId,
+        transition.condition,
+        {
+          use: "strike",
+          breaking: true,
+          ...(transition.killed && { killed: true }),
+        },
+        result.notices,
+      );
       if (warned) return { ...warned, referee: settled.evidence };
     }
     const deed =
@@ -845,7 +856,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       ...("takesNoTime" in settled && { takesNoTime: true as const }),
     };
     if (!transition || append.outcome === "rejected") return append;
-    if (result.notices.length || (lifecycle.length && act.perception)) return act.perceiveEvents(append);
+    if (result.notices.length || (lifecycle.length && act.perception))
+      return act.perceiveEvents(append);
     const recorded = {
       payload,
       eventId: act.eventId,

@@ -8,6 +8,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { COUNTED_BY, sensesReaching, visitorBodySenses } from "../body-senses.js";
+import { visibleInjury } from "../damage-matter.js";
 import { useConditions } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { forceMarks, thingFasteningHold } from "../fastenings.js";
@@ -81,7 +82,8 @@ function factsOf(
   const material = visitorFactRecord(policy, source, "material")?.secret
     ? undefined
     : (thing.physics?.material ?? authored("material", source));
-  const changes = useConditions(thing.useCondition);
+  const { condition, injury } = visibleInjury(policy, thing);
+  const changes = useConditions(condition);
   const altered = changes.some(({ value }) => ALTERED.has(value));
   const kind =
     thing.individual === undefined ? amountKind(policy, thing.resource?.kind) : undefined;
@@ -96,8 +98,10 @@ function factsOf(
           : fact === "material"
             ? material
             : fact === "condition" && altered
-              ? undefined
-              : authored(fact),
+              ? injury
+              : fact === "condition"
+                ? (injury ?? authored(fact))
+                : authored(fact),
       ),
     ),
     ...changes.map((change) => ({
@@ -257,6 +261,7 @@ export function feltOnLift(
     if (value === undefined) continue;
     if (
       fact === "condition" &&
+      !visibleInjury(policy, reached.entity, true).injury &&
       useConditions(reached.entity.useCondition).some((change) => ALTERED.has(change.value))
     )
       continue;
