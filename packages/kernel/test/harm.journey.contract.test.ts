@@ -39,7 +39,8 @@ const blow = { kind: "blow", actor: a, target: b, toolId } as const;
 const fall = { kind: "fall", spaceId: room, objectId: toolId } as const;
 function success<T extends { ok: true; state: WorldState } | { ok: false; code: string }>(
   result: T,
-) {
+): Extract<T, { ok: true }>;
+function success(result: { ok: true; state: WorldState } | { ok: false; code: string }) {
   if (!result.ok) throw new Error(result.code);
   return result;
 }
