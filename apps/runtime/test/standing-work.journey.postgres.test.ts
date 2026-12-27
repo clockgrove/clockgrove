@@ -41,7 +41,9 @@ for (const time of ["own", "play"] as const)
           playerNeeds: {},
           workActs: ["amount-divide"],
           actLengths: { "amount-divide": 100 },
-          rousing: [{ event: "VisitorSpeech", text: "You hear a voice." }],
+          rousing: [
+            { event: "amount.divided", when: { quantity: 1 }, text: "You split off a log." },
+          ],
         }));
       });
       const { submit, sql, identity, provisioned, visitors, authorization, target, route } = world;
@@ -88,7 +90,7 @@ for (const time of ["own", "play"] as const)
       const cuts = async () =>
         JSON.parse(
           await sql(
-            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided'",
+            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided' AND causation_id IS NOT NULL AND causation_id LIKE '%:event:0'",
           ),
         );
       await submit("join");
@@ -124,8 +126,14 @@ for (const time of ["own", "play"] as const)
       await advance(350n);
       expect(await ended("deadline")).toBe("The time you set for work has come.");
       await stand("listen");
-      await submit("sound", { action: { kind: "listen" } }, null, identity, "visitor.sense");
-      expect(await ended("listen")).toBe("You hear a voice.");
+      await submit(
+        "sound",
+        { action: { ...action, quantity: 1 } },
+        null,
+        identity,
+        "visitor.commons",
+      );
+      expect(await ended("listen")).toBe("You split off a log.");
       await stand("thirst");
       await advance(60000n);
       expect(await ended("thirst")).toBe("You are too thirsty to keep working.");

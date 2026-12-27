@@ -35,6 +35,8 @@ function text(row: Row, key: string): string {
  * the two differ.
  */
 // Qualify the stored numeric columns: SELECT's text aliases otherwise sort lexically.
+
+export const DUE_ORDER = "schedule.due_at, schedule.priority, schedule.tie_break_key";
 /** The next standing job, alongside the partition's processes and schedules. Visitor
  * rows are canonical nodes, with each object represented as ordered name/value pairs. */
 export const STANDING_DUE = `(SELECT min((due->>1)::bigint)
@@ -43,8 +45,6 @@ export const STANDING_DUE = `(SELECT min((due->>1)::bigint)
    'strict $[1][*] ? (@[0] == "standing")[1][1][*] ? (@[0] == "due")[1]') AS due
  WHERE body.tenant_id = state.tenant_id AND body.timeline_id = state.timeline_id
  AND body.partition_id = state.partition_id AND body.collection = 'visitor')`;
-
-export const DUE_ORDER = "schedule.due_at, schedule.priority, schedule.tie_break_key";
 
 const SCHEDULE_COLUMNS = `schedule_id, idempotency_key, owner_partition_id, due_at::text AS due_at,
   priority::text AS priority, tie_break_key, kind, payload_version, catch_up_class, supersedes, item,
