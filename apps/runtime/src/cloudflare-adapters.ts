@@ -2579,6 +2579,7 @@ export class SpaceDO extends OwnerAdapter {
       try {
         await tracedPass(kind, trace, scope.worldId, work);
       } catch (error) {
+        if (kind==="perception" && error instanceof Error) console.warn("perception frames", error.name, error.stack?.split("\n").slice(1,9).map(line=>line.trim().split(" ")[1]));
         failureClass = queueFailureClass(error);
       }
       const outcome = failureClass === undefined ? "succeeded" : "failed";

@@ -156,7 +156,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       ];
       const stop = "I heard a sound stop: hum below. Gone.";
       const start = "I heard a sound start again: hum below. Back.";
-      expect(JSON.parse(heard),JSON.stringify([passes.body,await sql("SELECT string_agg(command_id||'/'||coalesce(payload->>'standingSound',event_type),',' ORDER BY partition_sequence) FROM clockgrove.events"),await sql("SELECT string_agg(command_id||'/'||event_type,',') FROM clockgrove.cognitive_events"),owner.logs().filter(x=>/perception|failed/.test(x)).slice(-4)])).toEqual([
+      expect(JSON.parse(heard),JSON.stringify([passes.body,await sql("SELECT string_agg(command_id||'/'||coalesce(payload->>'standingSound',event_type),',' ORDER BY partition_sequence) FROM clockgrove.events"),await sql("SELECT string_agg(command_id||'/'||event_type,',') FROM clockgrove.cognitive_events"),owner.logs().filter(x=>x.includes("perception frames")).slice(0,2)])).toEqual([
         ...pair("north", "I heard a sound start again: tick Back."),
         ...pair("south", "I heard a sound stop: tick Gone."),
         ...pair("light", stop),
