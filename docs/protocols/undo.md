@@ -143,13 +143,15 @@ said, in `conversation_messages`, `conversation_turns`, `conversation_turn_fiber
 `world_offers` and `offer_presentations`; the notes of undo itself, in `undo_lines`, `undo_points`,
 `undo_images`, `undo_requests`, `taken_back` and `taken_back_rows`.
 
-**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports), including Storyteller receipts, and
-their protected text in `living_reports` and `living_report_words`.
+**Stays: done outside the world.** Undo keeps [app reports](runs.md#living-client-reports) of calls already made,
+including Storyteller receipts, in `living_reports`. Their optional text stays separately protected in
+`living_report_words`.
 Model calls and costs include `model_calls`, `feature_model_calls`,
 `model_breaker_transitions`, `usage_events`, `usage_reservations`, `usage_tallies`, `usage_budgets`,
 `usage_webhooks`, `usage_admission_hooks`, `referee_budgets`, `rerun_budgets`, `pilot_turn_budgets`,
-`pilot_world_budgets`. Storyteller calls reported by clients stay in `living_reports` and
-their separately protected words in `living_report_words`. [News](world-news.md) counts once a post of it succeeded; any other loses the
+`pilot_world_budgets`.
+
+[News](world-news.md) counts once a post of it succeeded; any other loses the
 taken-back events: `member_news_signals`, `member_news_places`, `member_news_addresses`. Effects sent: `deliveries`, `delivery_consent`,
 `delivery_sink_receipts`, `model_delivery_heads`, `effect_intents`, `effect_attempts`, `effect_approvals`,
 `effect_resolutions`, `mcp_installations`, `mcp_bindings`, `mcp_read_admissions`,
