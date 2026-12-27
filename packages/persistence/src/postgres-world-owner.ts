@@ -255,6 +255,51 @@ export class PostgreSqlWorldOwnerReader {
       .find(({ wait }) => wait?.commandId === commandId);
   }
 
+  /** Points earned while the wait's time passed, in journal order even after undo. */
+  async waitedPoints(
+    authorization: RuntimeAuthorizationContext,
+    { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
+    commandId: string,
+    through: bigint,
+  ) {
+    // The next player command may start at the same instant the wait ended.
+    // A clock command can emit events attributed to a player acting on standing orders.
+    const points = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT e.payload -> 'fact' AS fact
+           FROM clockgrove.journal_events asked
+           LEFT JOIN LATERAL (
+             SELECT later.partition_sequence FROM clockgrove.journal_events later
+              WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
+                AND later.partition_id = asked.partition_id
+                AND later.partition_sequence > asked.partition_sequence
+                AND later.command_id <> asked.command_id
+                AND (later.simulation_time > $6 OR
+                     EXISTS (
+                       SELECT 1 FROM clockgrove.command_receipts receipt
+                        WHERE receipt.tenant_id = later.tenant_id AND receipt.command_id = later.command_id
+                          AND receipt.attribution ? 'worldMembershipId' AND receipt.attribution ? 'personaId'
+                     ))
+              ORDER BY later.partition_sequence LIMIT 1
+           ) AS boundary ON true
+           JOIN clockgrove.journal_events e
+             ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
+            AND e.partition_id = asked.partition_id AND e.partition_sequence > asked.partition_sequence
+          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
+            AND asked.command_id = $4 AND asked.event_type = $5
+            AND e.command_id <> asked.command_id AND e.simulation_time <= $6
+            AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-points'
+            AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
+            AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
+            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId'
+            AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
+          ORDER BY e.partition_sequence`,
+        [tenantId, worldId, timelineId, commandId, CLOCK_POLICY_CHANGED, through.toString()],
+      ),
+    );
+    return points.rows.map((row) => record(row, "points").fact);
+  }
+
   /** The games open in any place of the world, without the rest of the places' state documents. */
   async openGames(
     authorization: RuntimeAuthorizationContext,

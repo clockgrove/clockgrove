@@ -2170,11 +2170,19 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       if (event.type === VISITOR_USE) {
         // Physical observations may follow any act. Their source and prior pose are private.
         if ("notice" in (event.payload as object)) return damageReceipt(event);
-        if ("damage" in (event.payload as object)) {
+        // A command result has already shed the journal delta. Still project the caller's handles.
+        const use = event.payload as { kind?: string };
+        if (use.kind === "hit" || use.kind === "mend" || "damage" in use) {
           const { action } = command.payload as {
             action?: { kind: string; toolId: string; targetId: string; materialId?: string };
           };
-          if (!action) return damageReceipt(event);
+          if (!action)
+            return {
+              ...event,
+              policyVersions: {},
+              payload: {},
+              payloadHash: computePayloadHash({}),
+            };
           const { kind, toolId, targetId, materialId } = action;
           const payload = {
             kind,

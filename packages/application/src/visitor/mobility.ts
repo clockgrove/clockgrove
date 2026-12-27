@@ -56,6 +56,7 @@ import type { WorldCommandAppend } from "../world-command/types.js";
 import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
+import { confirmFalls } from "./confirming.js";
 import {
   applyDamage,
   beforeDamage,
@@ -501,6 +502,8 @@ export function moveThing(
     const denial = guardedPickup(act, action.objectId);
     if (denial) return { ...denial, mobility: moved.evidence };
   }
+  const warning = confirmFalls(act, moved.notices);
+  if (warning) return warning;
   const acts = actsOfMove({ ...act, after: moved.next }, held, action);
   // Holder facts are applied from the journal after movement. Check the released thing.
   const placed =

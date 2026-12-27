@@ -7,7 +7,7 @@ out of play. A town has no undo.
 
 The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
 `{ kind: "undo-decline", undoId }`. Guests send it with
-[`play_undo`](mcp/guest-play.md#taking-back-an-act).
+[`play_undo`](mcp/play/play_undo.md#taking-back-an-act).
 
 [word-budget]: # (88)
 
@@ -38,8 +38,8 @@ another place, `undone.spaceId` names the membership room there and guest play r
 ## What undo keeps
 
 A [stance subject](../../packages/kernel/docs/stances.md) marked `"undo": "kept"` stays closed to
-the group if a false claim closed it. The `undone` fact records the retained closures for replay.
-The reply names the subject. A true claim can still open it. So it is wherever the character has gone since.
+the group after a false claim. The reply names it. Replay applies the `undone` fact at the character's restored place
+or on arrival if travelling. A true claim can reopen it.
 
 A [game's](../../packages/domain/docs/games.md) points marked `"undo": "kept"` stay with the player
 who had them, such as hints counted against them. They are carried in the `undone` fact, so replay

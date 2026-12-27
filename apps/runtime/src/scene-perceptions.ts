@@ -20,6 +20,7 @@ import {
   type StoredEvent,
   VISITOR_COMMONS,
   VISITOR_EXAMINED,
+  VISITOR_FASTENING,
   VISITOR_HOLDING,
   VISITOR_MEDIA,
   VISITOR_MOBILITY,
@@ -50,6 +51,7 @@ import {
   characterHolder,
   clashOf,
   decodeHoldingFact,
+  findEntity,
   fixedPoint,
   gamePhase,
   type Holder,
@@ -133,12 +135,12 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { claimedThing, describeHandling } from "./scene-friends.js";
+import { claimedThing, contactOf, describeHandling } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
-import { behaviorPolicyOf } from "./visitors.js";
+import { behaviorPolicyOf, secretElementsOf } from "./visitors.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import {
   assertWorldCommandContext,
@@ -706,7 +708,7 @@ function noteHandling(
   }
   if (event.type === VISITOR_USE) {
     const use = event.payload as VisitorUsePayload;
-    if (!use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
+    if (!("notice" in use) && !use.asked && use.use) handled(use.targetId, `used ${use.use} on`);
   }
 }
 
@@ -811,6 +813,7 @@ export async function readScenePerceptions(
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
       joined(sequence: bigint): void;
+      changed?(text: string, ids: readonly (string | undefined)[]): void;
       perceived(
         frame: ScenePerception,
         sequence: bigint,
@@ -1041,13 +1044,15 @@ export async function readScenePerceptions(
   const position = (n: bigint) => `${n}.${sha256Hex(new TextEncoder().encode(`${key}:${n}`))}`;
   const cursor = position(head);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
+  const readFacts = () => reader.installedFacts(authorization, audience, installed);
+  let facts: ReturnType<typeof readFacts> | undefined;
+  const factsOf = () => (facts ??= readFacts());
+  let secretElements: ReadonlySet<string> | undefined;
   let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
   /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
   const bodySensesOf = () => {
     bodySenses ??= visitors
-      ? reader
-          .installedFacts(authorization, audience, installed)
-          .then((facts) => visitorBodySenses({ facts }))
+      ? factsOf().then((facts) => visitorBodySenses({ facts }))
       : Promise.resolve(FACT_SENSES);
     return bodySenses;
   };
@@ -1307,6 +1312,53 @@ export async function readScenePerceptions(
     if (!dark) request.notebook?.stoodIn(spaceId);
     if (request.notebook?.handled && visitors && !dark)
       noteHandling(event, identity, visitors, visitor, request.notebook.handled);
+    if (kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") {
+      // Resolve the last flicker while the flame itself still lights the room.
+      const { objectId, quantity, extinguish } = kernelEvent.payload;
+      const { before } = entry;
+      const lamp = findEntity(before.entities, objectId);
+      const fuel = lamp?.resource;
+      const words = fuel?.lightNotices;
+      if (
+        lamp?.burning &&
+        fuel &&
+        words &&
+        quantity > 0 &&
+        lamp.spaceId === spaceId &&
+        !lamp.containment?.containerId &&
+        (!lamp.lifecycle || lamp.lifecycle.status === "active")
+      ) {
+        const description = extinguish
+          ? words.out
+          : !fuel.lowReported && findEntity(at.entities, objectId)?.resource?.lowReported
+            ? words.low
+            : undefined;
+        if (
+          description &&
+          visitors &&
+          !(secretElements ??= secretElementsOf(await factsOf())).has(objectId) &&
+          identifiableItem(visitors, visitor, objectId, true) &&
+          (!policy ||
+            hasFullDetail(
+              senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
+              observerId,
+            ))
+        ) {
+          await emit(event.partitionSequence, event, "light", {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-light@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: clipped(description),
+          });
+        }
+      }
+    }
     if (event.type === "visitor.care") {
       // A recovery may move the player and extinguish the only light. Resolve sight at the fall.
       const { before } = entry;
@@ -1343,65 +1395,158 @@ export async function readScenePerceptions(
       );
       continue;
     }
-    const claim = event.type === VISITOR_COMMONS ? claimedThing(event.payload) : undefined;
-    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE || claim) {
-      const actor = actingPersona;
-      if (!visitors || !actor || actor === personaId || !(await sees())) continue;
-      if (claim) {
-        const thing = at.entities.find(({ objectId }) => objectId === claim);
-        if (!thing || thing.spaceId !== spaceId || dark) continue;
-        if (
-          policy &&
-          !hasFullDetail(
-            senseSubject(at, policy, anchor, thing, event.eventId, "sight"),
-            observerId,
-          )
-        )
-          continue;
-        const item = visitorItemById(visitors, claim);
-        if (item && !knownVisitorItem(visitors, visitor, item)) continue;
-      }
+    const illumination = () => {
       const prior = observerIn(entry.before, heard !== undefined);
       const wasDark = prior && visitorDark(prior.policy, spaceId, entry.before, prior.senses);
-      const light =
-        !!wasDark === !!dark ? undefined : dark ? "It is dark here now." : "Light reaches you now.";
-      const visible =
-        (!wasDark || !dark) &&
-        (!policy ||
-          perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
-      const act =
-        visible &&
-        (await describeHandling(
-          event,
-          actor,
-          spaceId,
-          at,
-          (id) => shownThing(at, visitor, id),
-          (id) => publicVisitor(at, id),
-          !!light,
-          claim,
-        ));
-      if (!act && !light) continue;
-      await emit(
+      return !!wasDark === !!dark
+        ? undefined
+        : dark
+          ? "It is dark here now."
+          : "Light reaches you now.";
+    };
+    const seesChange = async (light: string | undefined) =>
+      (!dark || !!light) &&
+      (await sees()) &&
+      (!policy ||
+        perceivesVisitor(dark ? entry.before : at, policy, anchor, event.eventId, "sight"));
+    const tellChange = (description: string, modality: "sight" | "sound", personId?: string) =>
+      emit(
         event.partitionSequence,
         event,
-        act ? "handling" : "light",
+        modality === "sound" ? "footsteps" : "light",
         {
           protocolVersion: 1,
           type: "perception",
           cursor: position(event.partitionSequence),
-          resolverVersion: "visitor-handling@1",
+          resolverVersion: "visitor-transition@1",
           reasonCode: "space-contents",
-          modality: "sight",
+          modality,
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: act ? act.text + (light ? " " + light : "") : light!,
-          ...(act && act.targetId && { targetId: act.targetId }),
+          description,
         },
-        act ? { personId: actor, placeId: spaceId } : undefined,
+        personId ? { personId, placeId: spaceId } : undefined,
       );
-      continue;
+    if (
+      kernelEvent?.type === "character.arrived" ||
+      kernelEvent?.type === "order.moved" ||
+      (kernelEvent?.type === "social.promise-kept" && kernelEvent.payload.task)
+    ) {
+      const light = illumination();
+      if (light) {
+        const id =
+          kernelEvent.type === "social.promise-kept"
+            ? kernelEvent.payload.promisorId
+            : kernelEvent.payload.objectId;
+        const from = entry.before.entities.find((e) => e.objectId === id)?.spaceId;
+        const to = at.entities.find((e) => e.objectId === id)?.spaceId;
+        const who =
+          (from === spaceId || to === spaceId) &&
+          (await seesChange(light)) &&
+          (await shownThing(at, visitor, id));
+        await tellChange(
+          who ? `${who.name} carries a light ${to === spaceId ? "in" : "away"}. ${light}` : light,
+          "sight",
+          who ? who.id : undefined,
+        );
+      }
+    }
+    if (kernelEvent?.type === "place.arrived" || kernelEvent?.type === "place.departed") {
+      const light = illumination();
+      if (light && anchorIn(entry.before) === spaceId) {
+        const incoming = kernelEvent.type === "place.arrived";
+        const { cargo, player, objectId } = kernelEvent.payload;
+        const room = incoming ? kernelEvent.payload.spaceId : kernelEvent.payload.fromSpaceId;
+        const mover = incoming ? player?.as : cargo.visitor;
+        if (mover?.personaId === personaId) continue;
+        const visible = room === spaceId && (await seesChange(light));
+        const who =
+          visible &&
+          (mover
+            ? publicVisitor(incoming ? at : entry.before, mover.personaId).name
+            : objectId &&
+              (await shownThing(incoming ? at : entry.before, visitor, objectId))?.name);
+        await tellChange(
+          who ? `${who} carries a light ${incoming ? "in" : "away"}. ${light}` : light,
+          "sight",
+          who ? mover?.personaId : undefined,
+        );
+      }
+    }
+    const claim = event.type === VISITOR_COMMONS ? claimedThing(event.payload) : undefined;
+    const element = event.type === VISITOR_COMMONS && contactOf(event.payload);
+    if (
+      event.type === VISITOR_MOBILITY ||
+      event.type === VISITOR_SENSE ||
+      claim ||
+      element ||
+      event.type === VISITOR_FASTENING ||
+      event.type === VISITOR_USE
+    ) {
+      const projectHandling = async () => {
+        const actor = actingPersona;
+        if (!visitors || !actor || !(await sees())) return;
+        if (
+          actor === personaId &&
+          !(event.type === VISITOR_SENSE && (event.payload as { asked?: string }).asked)
+        )
+          return;
+        if (claim) {
+          const thing = at.entities.find(({ objectId }) => objectId === claim);
+          if (!thing || thing.spaceId !== spaceId || dark) return;
+          if (
+            policy &&
+            !hasFullDetail(
+              senseSubject(at, policy, anchor, thing, event.eventId, "sight"),
+              observerId,
+            )
+          )
+            return;
+          const item = visitorItemById(visitors, claim);
+          if (item && !knownVisitorItem(visitors, visitor, item)) return;
+        }
+        const light = illumination();
+        const visible = await seesChange(light);
+        const act =
+          visible &&
+          (await describeHandling(
+            event,
+            actor,
+            spaceId,
+            at,
+            entry.before,
+            visitors,
+            (id) => shownThing(at, visitor, id),
+            (id) => publicVisitor(at, id),
+            !!light,
+            claim,
+          ));
+        if (!act && !light) return;
+        const description = clipped(act ? act.text + (light ? " " + light : "") : light!);
+        if (act) request.guestEvidence?.changed?.(description, [act.targetId, act.related]);
+        await emit(
+          event.partitionSequence,
+          event,
+          act ? "handling" : "light",
+          {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-handling@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description,
+            ...(act && act.targetId && { targetId: act.targetId }),
+          },
+          act ? { personId: act.resident ?? actor, placeId: spaceId } : undefined,
+        );
+      };
+      await projectHandling();
+      if (!element && event.type !== VISITOR_USE && event.type !== VISITOR_FASTENING) continue;
     }
     if (event.type === "VisitorSpeech") {
       const speech = decodeVisitorSpeech(event);
@@ -1941,7 +2086,7 @@ export async function readScenePerceptions(
       continue;
     }
     if (isTogether(kernelEvent)) {
-      // A guest's answer to its own act already tells it what came of it.
+      // A guest's receipt describes its own act, but strips the physical notices.
       if (
         request.after !== undefined &&
         !request.notebook &&
@@ -1950,10 +2095,33 @@ export async function readScenePerceptions(
         event.attribution.worldMembershipId === worldMembershipId
       )
         continue;
+      const carry = kernelEvent.type === "lift.carried" ? kernelEvent.payload : undefined;
+      const light = carry && anchorIn(entry.before) === spaceId ? illumination() : undefined;
+      if (carry && (await bodySensesOf()).includes("hearing")) {
+        const local = spaceId === carry.fromSpaceId || spaceId === carry.spaceId;
+        const heardSteps = local
+          ? !policy || perceivesVisitor(at, policy, anchor, event.eventId, "sound")
+          : visitors &&
+            carry.by.kind === "persona" &&
+            hearsBeyond(
+              at,
+              visitors,
+              policy,
+              anchor,
+              carry.spaceId,
+              carry.by.personaId,
+              VISITOR_SOUNDS.noise.carries,
+            );
+        if (heardSteps)
+          await tellChange(
+            local ? "You hear heavy footsteps." : "You hear heavy footsteps nearby.",
+            "sound",
+          );
+      }
       const map = visitors ?? visitor?.policy;
       const shown = (id: string) => {
         const item = map?.entities.find((one) => one.id === id);
-        return item && visitorItem(map!, visitor, item, !dark);
+        return item && visitorItem(map!, visitor, item, !dark || !!light);
       };
       const unknown =
         kernelEvent.type === "lift.asked" &&
@@ -1971,7 +2139,10 @@ export async function readScenePerceptions(
         knowHow: (id) => map?.knowHow?.find((one) => one.id === id)?.name,
         here: (id) => at.entities.some((one) => one.objectId === id && one.spaceId === spaceId),
       });
-      if (!line) continue;
+      if (!line) {
+        if (light) await tellChange(light, "sight");
+        continue;
+      }
       const { text, modality, people } = line;
       const bears =
         "bearers" in kernelEvent.payload &&
@@ -1979,14 +2150,19 @@ export async function readScenePerceptions(
           (one) => one.kind === "persona" && one.personaId === personaId,
         );
       // Whoever has a hand on it knows of it in the dark too.
-      if (
-        modality === "sight" &&
-        !bears &&
-        (dark || (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")))
-      )
+      if (modality === "sight" && !bears && !(await seesChange(light))) {
+        if (light) await tellChange(light, "sight");
         continue;
+      }
       const objectId = "objectId" in kernelEvent.payload ? kernelEvent.payload.objectId : undefined;
       const targetId = !unknown && objectId && (map ? shown(objectId)?.id : objectId);
+      if (
+        targetId &&
+        !bears &&
+        modality === "sight" &&
+        (carry || kernelEvent.type === "lift.raised")
+      )
+        request.guestEvidence?.changed?.(text, [targetId]);
       await emit(
         event.partitionSequence,
         event,
@@ -2001,7 +2177,7 @@ export async function readScenePerceptions(
           simulationTime: event.simulationTime,
           spaceId,
           detailLevel: "full",
-          description: text,
+          description: light ? text + " " + light : text,
           ...(targetId && { targetId }),
         },
         undefined,
@@ -2092,7 +2268,7 @@ export async function readScenePerceptions(
         event.principalId === principalId &&
         event.attribution.personaId === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      if (!act || (own && !kernelEvent)) continue;
+      if (!act || (own && !kernelEvent && !act.notice)) continue;
       const { eventId, commandId, partitionSequence } = event;
       const { targetId, spaceId: actedAt } = act;
       const { notice } = act;

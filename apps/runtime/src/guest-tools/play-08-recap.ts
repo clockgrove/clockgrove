@@ -1,0 +1,37 @@
+import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { definePlayTool } from "./play.js";
+import { text } from "./schema.js";
+
+/** How much of the past a recap tells: enough to pick up a scene, in one short answer. */
+const RECAP_ITEMS = 20;
+
+definePlayTool({
+  name: "play_recap",
+  description: `Where the player is and what they were doing, to pick up after a break: \`look\`, the \`games\` they play with their score and what would end each, and \`latest\`, the last ${RECAP_ITEMS} things they perceived, oldest first, with eventIds for play_why. It takes no time, and what is new since your last call still comes with the next look. With a notebook, pass \`earlier\` as \`before\` to read the preceding page.`,
+  properties: { token: text, before: text },
+  optional: ["before"],
+  readOnly: true,
+  async run(shared, { token, before }) {
+    const scope = await shared.scopeOf(token!);
+    const look = await shared.lookAt(token!, scope);
+    const {
+      opening,
+      items: latest,
+      earlier,
+    } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
+      latest: RECAP_ITEMS,
+      ...(before !== undefined && { before }),
+    });
+    // Someone invited only to watch plays no game.
+    const { playing } = look.watching
+      ? { playing: [] }
+      : await shared.observe("/v1/runtime/visitors/games", token!, scope);
+    return {
+      ...(typeof opening === "string" && { opening }),
+      look,
+      games: playing,
+      latest,
+      ...(typeof earlier === "string" && { earlier }),
+    };
+  },
+});

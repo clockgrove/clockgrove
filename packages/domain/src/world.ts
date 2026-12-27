@@ -17,7 +17,7 @@ import type {
 } from "@clockgrove/contracts";
 import { decodeAttributionEnvelope } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
-import { withoutSpent } from "./amounts.js";
+import { withoutSpent, withResourceQuantity } from "./amounts.js";
 import {
   applyBeliefAct,
   type BeliefActEventData,
@@ -1146,10 +1146,10 @@ function reduceCoreEvent(
           holder.objectId,
           {
             ...holder,
-            resource: {
-              ...holder.resource!,
-              quantity: holder.resource!.quantity + (granted ? 1 : -1) * payload.quantity,
-            },
+            resource: withResourceQuantity(
+              holder.resource!,
+              holder.resource!.quantity + (granted ? 1 : -1) * payload.quantity,
+            ),
           },
         ],
       ]);
@@ -1398,7 +1398,7 @@ function reduceCoreEvent(
             id,
             {
               ...entity,
-              resource: { ...entity.resource, quantity: entity.resource.quantity + amount },
+              resource: withResourceQuantity(entity.resource, entity.resource.quantity + amount),
             },
           ];
         }),

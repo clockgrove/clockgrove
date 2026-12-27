@@ -104,6 +104,7 @@ function sameVisitor(a: Attribution, b: Attribution) {
 }
 
 type Settlement = Visitor & {
+  readonly asked?: ObjectId;
   readonly perceivers?: WorldPerceptionPolicy;
   readonly processes?: WorldBehaviorPolicy["processes"];
   readonly policy: VisitorMap;
@@ -198,7 +199,10 @@ function settle(input: Settlement | PhysicalSettlement) {
         return { ok: false, code: "state-condition", reason: "There is no fuel left." } as const;
       if (fact.kind === "moved") throw new TypeError("Unexpected sensory crossing");
       senses = replayVisitorSense(senses, fact);
-      append(VISITOR_SENSE, fact);
+      append(
+        VISITOR_SENSE,
+        fact.kind === "light-changed" && input.asked ? { ...fact, asked: input.asked } : fact,
+      );
     }
   }
   if (policy.standingSounds?.length) {
@@ -224,8 +228,8 @@ function settle(input: Settlement | PhysicalSettlement) {
       policy,
       commandId,
       rooms,
-      new Set(burningSpaces(before, input.senses)),
-      new Set(burningSpaces(after, senses)),
+      new Set(burningSpaces(before, input.senses, policy)),
+      new Set(burningSpaces(after, senses, policy)),
       {
         before,
         after,
@@ -363,8 +367,17 @@ export function decodeVisitorSense(event: VisitorFactEvent): Sense {
   if (personaId !== event.attribution?.personaId) return malformed();
   if ((kind === "discovered" || kind === "hid") && count === 3)
     return { kind, personaId, objectId };
-  if (kind === "light-changed" && count === 4 && typeof burning === "boolean")
-    return { kind, personaId, objectId, burning };
+  if (kind === "light-changed" && typeof burning === "boolean") {
+    if (count === 4) return { kind, personaId, objectId, burning };
+    if (count === 5 && payload.asked !== undefined)
+      return {
+        kind,
+        personaId,
+        objectId,
+        burning,
+        asked: decodeOpaqueId(payload.asked, "ObjectId"),
+      };
+  }
   return malformed();
 }
 

@@ -1,13 +1,16 @@
 import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
 import type {
+  HydratedWorldOwner,
   InstalledWorldResources,
   PlaceGlance,
   PostgreSqlClient,
   visitorHeard,
 } from "@clockgrove/persistence";
+import type { RuntimeScope } from "../types.js";
 
 /**
  * The families of visitor act that add to a player's look. Each file in `families/` adds its own id
@@ -97,8 +100,10 @@ export interface Look extends Read {
 
 /** What a family's own read is answered from. */
 export interface SightedRead extends Read {
-  readonly scope: import("../types.js").RuntimeScope;
-  readonly context: import("@clockgrove/contracts/trusted").TrustedExecutionContext;
+  readonly roles: readonly string[];
+  readonly context: TrustedExecutionContext;
+  readonly scope: RuntimeScope;
+  readonly stored: HydratedWorldOwner;
   readonly installed: InstalledVisitorPolicy;
 }
 

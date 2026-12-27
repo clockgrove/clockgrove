@@ -209,7 +209,7 @@ export function placeBody(
   placedBy: EventId,
   policy?: Pick<VisitorMap, "playerNeeds">,
   /** How they were when they left the world from another of its places. */
-  from?: Pick<VisitorBody, "playerName" | "needs" | "knowHow" | "tiredUntil">,
+  from?: Pick<VisitorBody, "playerName" | "needs" | "knowHow" | "lessons" | "tiredUntil">,
 ): WorldState {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -239,7 +239,7 @@ export function placeBody(
   const person: Holder = { kind: "persona", personaId: visitor.personaId };
   // Whoever comes to a persona others have used knows what it knows, and is as tired.
   const playerName = from?.playerName ?? body?.playerName;
-  const { knowHow, tiredUntil } = from ?? body ?? others[0] ?? {};
+  const { knowHow, lessons, tiredUntil } = from ?? body ?? others[0] ?? {};
   const needs =
     from?.needs ??
     body?.needs ??
@@ -274,6 +274,7 @@ export function placeBody(
             },
       }),
       ...(knowHow && { knowHow }),
+      ...(lessons && { lessons }),
       ...(tiredUntil !== undefined && { tiredUntil }),
       spaceId: placeAfter(transition),
       placedBy,

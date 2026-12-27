@@ -182,7 +182,11 @@ export function joinAmounts(
     return refuse("payload.toObjectId", "One alone is not a group; join it to a group instead.");
   if (to.entity.spaceId !== from.entity.spaceId)
     return refuse("payload.toObjectId", "They are not in the same place.");
-  if (!Number.isSafeInteger(to.count + from.count))
+  const limit = to.entity.resource?.capacity;
+  const quantity = limit === undefined ? from.count : Math.min(from.count, limit - to.count);
+  if (quantity < from.count && !from.kind.splits)
+    return refuse("payload.toObjectId", "It cannot fit the whole amount.");
+  if (quantity <= 0 || !Number.isSafeInteger(to.count + quantity))
     return refuse("payload.toObjectId", "It can hold no more.");
   const { individual } = from.entity;
   return {
@@ -193,7 +197,7 @@ export function joinAmounts(
         fromObjectId: from.entity.objectId,
         toObjectId: to.entity.objectId,
         kind: from.kind.kind,
-        quantity: from.count,
+        quantity,
         ...(individual !== undefined && { name: individual.name }),
       },
     },
@@ -275,7 +279,8 @@ export function mostTimes(
   sources: readonly WorldEntity[],
   into?: WorldEntity,
 ): number {
-  const room = Number.MAX_SAFE_INTEGER - (into?.resource?.quantity ?? 0);
+  const room =
+    (into?.resource?.capacity ?? Number.MAX_SAFE_INTEGER) - (into?.resource?.quantity ?? 0);
   return Math.min(
     Math.floor(room / makes.quantity),
     ...uses.map(({ kind, quantity }) => {
@@ -293,6 +298,7 @@ function roomFor(state: WorldState, holder: WorldEntity, quantity: number): bool
   const held = holder.resource?.quantity ?? 0;
   return (
     Number.isSafeInteger(held + quantity) &&
+    held + quantity <= (holder.resource?.capacity ?? Number.MAX_SAFE_INTEGER) &&
     (held === 0 || !state.ecology?.perishables.some((entry) => entry.objectId === holder.objectId))
   );
 }
@@ -326,7 +332,9 @@ export function settleAmount(
   )
     return refuse("payload.objectId", "That can take no more.");
   const room =
-    change === "use" ? spare(holder) : Number.MAX_SAFE_INTEGER - holder.resource.quantity;
+    change === "use"
+      ? spare(holder)
+      : (holder.resource.capacity ?? Number.MAX_SAFE_INTEGER) - holder.resource.quantity;
   const settled = Math.min(due, room);
   return {
     ok: true,
@@ -360,6 +368,11 @@ export function passAmountPath<Field extends string>(
   const find = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
   const from = find(passed.from);
   const to = find(passed.to);
+  if (
+    to?.resource?.capacity !== undefined &&
+    passed.quantity > to.resource.capacity - to.resource.quantity
+  )
+    return fields.quantity;
   const kind = amountKind(policy, from?.resource?.kind);
   if (from !== undefined && kind !== undefined) {
     if (!kind.splits && passed.quantity !== from.resource!.quantity) return fields.quantity;

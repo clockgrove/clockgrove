@@ -17,6 +17,7 @@ import { CanonicalNodeError, decodeCanonicalNode } from "../canonical-node.js";
 import { HOLDINGS_READ, RULE_CONTROL_CHANGED } from "../event-registry.js";
 import { READ_HOLDINGS } from "../holdings-read.js";
 import type { JournalExecuteRequest } from "../journal.js";
+import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { decodeUtilityDecisions, encodeUtilityDecisions } from "../replay.js";
 import type { RuleControl } from "../rule-controls.js";
@@ -32,6 +33,7 @@ import {
   transitionTimelineClockPolicy,
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
+import { VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
 import { isResidentHearing } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
@@ -148,7 +150,11 @@ export async function runWorldCommand(
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
       : undefined;
   const facts =
-    goes || timedMap || settles || placementPolicy?.standingSounds?.length
+    goes ||
+    timedMap ||
+    settles ||
+    placementPolicy?.standingSounds?.length ||
+    (placeMessage && "crossing" in placeMessage && installed?.carrying)
       ? (ports.visitors?.facts ?? (await ports.behavior.visitorFactsFor?.()))
       : undefined;
   const games =
@@ -527,7 +533,7 @@ export async function runWorldCommand(
               locked,
               kernelStep,
               placeMessage,
-              { behavior, installed: equipped },
+              { behavior, installed: facts ? { ...equipped, facts } : equipped },
               perceived,
             )
           : kernelStep;
@@ -656,7 +662,14 @@ export async function runWorldCommand(
       told && recorded && value.status === "committed"
         ? { ...value, holdings: told.holdings }
         : value,
-    events: result.events,
+    // The journal needs the physical delta for replay. Even the actor learns falls through senses.
+    events: result.events.map((event) => {
+      if (event.type !== VISITOR_MOBILITY && event.type !== VISITOR_USE) return event;
+      const recorded = event.payload as Record<string, unknown>;
+      if (!("damage" in recorded)) return event;
+      const { damage: _damage, ...payload } = recorded;
+      return { ...event, payload, payloadHash: computePayloadHash(payload) };
+    }),
   };
 }
 

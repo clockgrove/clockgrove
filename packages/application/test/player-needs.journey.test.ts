@@ -44,7 +44,10 @@ function session(
   harm = true,
   offer = false,
   borrowed = false,
-  harmSteps?: { blow: number; fall?: number; collapse?: number },
+  {
+    tired = false,
+    harmSteps,
+  }: { tired?: boolean; harmSteps?: { blow: number; fall?: number; collapse?: number } } = {},
 ) {
   const { state, schedules } = world;
   const { pose, archetypeId } = state.entities.find((e) => e.objectId === "shelter-10000")!;
@@ -131,11 +134,13 @@ function session(
     }),
     visitors: start.visitors!.map((b) => ({
       ...b,
+      ...(tired && b.personaId === "pat" && { tiredUntil: 20000n as typeof state.simulationTime }),
       ...(b.personaId === "doc" && { knowHow: ["aid"] }),
       ...(offer && b.personaId === "pat" && { needs: { ...b.needs!, health: 0 } }),
     })),
   });
   const installed = {
+    ...(tired && { tiredness: { limit: 2, restMs: 10000, easeOnEat: true } }),
     ...policy,
     ...(parts.length && {
       entities: [
@@ -238,9 +243,8 @@ function session(
           },
           payload: {
             schemaVersion: 1,
-            ...(type === "visitor.care"
-              ? { action, ...(confirmCommandId && { confirmCommandId }) }
-              : action),
+            ...(type === "visitor.care" ? { action } : action),
+            ...(confirmCommandId && { confirmCommandId }),
           },
         },
       } as never,
@@ -509,10 +513,20 @@ it("ends the offers of a player who dies", async () => {
   expect(offers()).toEqual([]);
 });
 
+it("relieves one work interval for eating food without losing elapsed rest", async () => {
+  const { body, run, advance } = session(true, false, false, { tired: true });
+  await advance(1333n);
+  expect((await run("pat", { kind: "eat", objectId: "water" })).status).toBe("refused");
+  await run("pat", { kind: "drink", objectId: "water" });
+  expect(body().tiredUntil).toBe(20000n);
+  expect((await run("pat", { kind: "eat", objectId: "food" })).status).toBe("committed");
+  expect(body().tiredUntil).toBe(10000n);
+});
+
 it("journals only the caller's current harm choice and replays repeated withdrawal", async () => {
   const action = { kind: "harm-agreement", choice: "including-away" };
   expect((await session().run("pat", action)).refusal?.code).toBe("no-harm");
-  const { run, body } = session(true, false, false, { blow: 1500 });
+  const { run, body } = session(true, false, false, { harmSteps: { blow: 1500 } });
   const accepted = await run("pat", action);
   const event = accepted.events[0]!;
   const terms = "e321dbc7af5cdaaedc714b1975b39fdb68557de51e505e6356810c42fab94e19";
@@ -538,7 +552,7 @@ it("journals only the caller's current harm choice and replays repeated withdraw
 });
 
 it("refuses an unagreed strike, replays a blow and landing and waits for personal fatal care", async () => {
-  const { run, body } = session(true, false, false, { blow: 2500, fall: 7500 });
+  const { run, body } = session(true, false, false, { harmSteps: { blow: 2500, fall: 7500 } });
   const agree = { kind: "harm-agreement", choice: "present" };
   const strike = () =>
     run(
@@ -595,9 +609,9 @@ it("refuses an unagreed strike, replays a blow and landing and waits for persona
 });
 
 it("requires agreement before lifting a support and charges one landing per body", async () => {
-  const { run, body } = session(true, false, false, { blow: 2500, collapse: 1250 });
-  const lift = () =>
-    run("pat", { action: { kind: "pickup", objectId: "post" } }, undefined, "visitor.mobility");
+  const { run, body } = session(true, false, false, { harmSteps: { blow: 2500, collapse: 1250 } });
+  const lift = (confirm?: string) =>
+    run("pat", { action: { kind: "pickup", objectId: "post" } }, confirm, "visitor.mobility");
   const agree = { kind: "harm-agreement", choice: "present" };
   await run("pat", agree);
   await run("sam", agree);
@@ -606,7 +620,13 @@ it("requires agreement before lifting a support and charges one landing per body
     reason: "Everyone present must agree before a player can be hurt.",
   });
   await run("doc", agree);
-  const lifted = await lift();
+  const warned = await lift();
+  expect(warned.refusal).toMatchObject({
+    code: "confirmation-required",
+    reason: "This will bring down panel.",
+  });
+  for (const name of ["pat", "sam", "doc"]) expect(body(name).needs?.health).toBe(10000);
+  const lifted = await lift(warned.id);
   expect(lifted.refusal).toBeUndefined();
   for (const name of ["pat", "sam", "doc"])
     expect(body(name).needs).toMatchObject({

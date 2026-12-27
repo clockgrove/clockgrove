@@ -6,6 +6,7 @@ import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
 import { offer } from "../offers.js";
 import { joined } from "../reading.js";
+import { afterRest } from "../working.js";
 
 export const VISITOR_WAIT = "visitor.wait";
 
@@ -21,7 +22,7 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
   visitorDenial: "policy-denied",
 });
 
-/** The wait's clock change is its whole record: only players whose word is needed perceive a request. */
+/** Only players whose word is needed perceive a wait request. */
 export const waitingFamily: VisitorFamily<"waiting"> = {
   id: "waiting",
   commands: [VISITOR_WAIT],
@@ -58,7 +59,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
         : [];
     return [
-      ...(policy.playerNeeds ? ["wait", "rest"] : ["wait"]).map((kind) =>
+      ...(policy.playerNeeds || policy.tiredness?.warm ? ["wait", "rest"] : ["wait"]).map((kind) =>
         offer(
           { kind },
           kind + " some minutes or hours",
@@ -100,7 +101,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       if (!decided.ok) return denied(decided);
       choice = decided.until;
     }
-    const { pending, ready, end, waitingFor } = proposeSkip(
+    const { pending, ready, end, waitingFor, resting } = proposeSkip(
       clockPolicy,
       locked.players ?? visitorListeners,
       act,
@@ -113,10 +114,14 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       act,
       "wait",
     );
-    return act.append(CLOCK_POLICY_CHANGED, clockChange(VISITOR_WAIT, clockPolicy, next), {
-      clockPolicy: next,
-      visitorSpaceId: spaceId,
-      receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},
-    });
+    return act.append(
+      CLOCK_POLICY_CHANGED,
+      clockChange(VISITOR_WAIT, clockPolicy, next),
+      afterRest(act, resting, {
+        clockPolicy: next,
+        visitorSpaceId: spaceId,
+        receipt: typeof wait === "boolean" ? { allowSkip: wait } : waitingFor ? { waitingFor } : {},
+      }),
+    );
   },
 };

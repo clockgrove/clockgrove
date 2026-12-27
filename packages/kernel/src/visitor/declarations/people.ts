@@ -9,9 +9,17 @@ declare module "../map.js" {
       /** The uses only those who know it may do. */
       readonly opens: readonly { readonly use: ObjectUse; readonly targetId: string }[];
       readonly readIn?: readonly string[];
-      readonly workedOutBy?: { readonly use: ObjectUse; readonly targetId: string };
+      readonly teaching?: "shown" | "told";
+      readonly workedOutBy?:
+        | { readonly use: ObjectUse; readonly targetId: string }
+        | { readonly kind: "act"; readonly act: string };
     }[];
     /** Each act of work takes `restMs` of world time to rest from, and `limit` of them wear one out. */
-    readonly tiredness?: { readonly limit: number; readonly restMs: number };
+    readonly tiredness?: {
+      readonly limit: number;
+      readonly restMs: number;
+      readonly warm?: readonly string[];
+      readonly easeOnEat?: boolean;
+    };
   }
 }

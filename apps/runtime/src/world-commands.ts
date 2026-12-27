@@ -103,6 +103,7 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   CONTAINMENT_COMMAND_TYPES,
+  gameFactOf,
   guestLabel,
   MOVEMENT_COMMAND_TYPES,
   materialWorldEvent,
@@ -123,6 +124,7 @@ import {
   STANCE_ANSWER,
   sensesOf,
   sha256Hex,
+  standingIn,
   usesVisitorSenses,
   type VisitorMap,
   visitorDark,
@@ -964,7 +966,7 @@ export class PostgreSqlCommandOwner {
   ) {
     Object.assign(
       this,
-      ownerReads((scope, context) => this.sightedRead(scope, context)),
+      ownerReads((scope, context, name) => this.sightedRead(scope, context, name)),
     );
   }
   /**
@@ -985,7 +987,7 @@ export class PostgreSqlCommandOwner {
   private async visitorRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-    forLook = false,
+    purpose?: "look" | "hint",
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
@@ -996,7 +998,9 @@ export class PostgreSqlCommandOwner {
     const resources = await this.reader.visitorResources(
       authorization,
       scope,
-      forLook && isWorldGuest(context) ? ["policies", "spaces"] : "policies",
+      purpose === "hint" || (purpose === "look" && isWorldGuest(context))
+        ? ["policies", "spaces"]
+        : "policies",
     );
     const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
@@ -1081,7 +1085,11 @@ export class PostgreSqlCommandOwner {
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
     const stored = state.document.state;
-    const steppedOut = visitorsOf(stored).body(self)?.steppedOut?.mode === "out";
+    const body = visitorsOf(stored).body(self);
+    const steppedOut = body?.steppedOut?.mode === "out";
+    // Match standsNow under the undo lock, including someone taking back their death.
+    const present =
+      (body?.steppedOut?.returnTo ?? standingIn(body)) !== null || !!body?.needs?.diedBy;
     const current = steppedOut ? returnBody(stored, self) : stored;
     // More than one family may ask who is here, side by side: they share one read.
     let here: ReturnType<ActsRead["visitors"]> | undefined;
@@ -1104,7 +1112,7 @@ export class PostgreSqlCommandOwner {
       version: 1,
       ...scope,
       time: timeOf(policy),
-      undo: undo && !watching,
+      undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
       acts: watching ? [] : await openActs(world),
@@ -1130,16 +1138,23 @@ export class PostgreSqlCommandOwner {
   private async sightedRead(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
+    name: string,
   ): Promise<SightedRead> {
-    const read = await this.visitorRead(scope, context);
+    const read = await this.visitorRead(
+      scope,
+      context,
+      name === "visitorHint" ? "hint" : undefined,
+    );
     const { authorization, state, installed, resources, visitor } = read;
     return {
+      roles: context.roles,
       client: this.client,
       scope,
       context,
       authorization,
       visitor,
       head: state.coveredHeadSequence,
+      stored: state,
       state: state.document.state,
       resources,
       installed,
@@ -1156,7 +1171,7 @@ export class PostgreSqlCommandOwner {
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
     if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
-    const read = await this.visitorRead(scope, context, true);
+    const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
     return this.projectLook(read, context, sight);
@@ -1258,7 +1273,7 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
-    const read = await this.visitorRead(scope, context, true);
+    const read = await this.visitorRead(scope, context, "look");
     const look = await this.projectLook(read, context, await this.visitorSight(read));
     return { look, stored: read.state };
   }
@@ -3227,19 +3242,30 @@ export class PostgreSqlCommandOwner {
 
   /** When a player's wait ended and what roused them, from the clock changes on the record. */
   async waited(scope: RuntimeScope, commandId: CommandId) {
-    const clock = await this.reader.waitedClock(
-      await this.clockAuthorization(scope),
+    const authorization = await this.clockAuthorization(scope);
+    const clock = await this.reader.waitedClock(authorization, scope, commandId);
+    if (!clock) return;
+    const points = await this.reader.waitedPoints(
+      authorization,
       scope,
       commandId,
+      clock.simulationAnchor,
     );
-    return (
-      clock && {
+    const scoreChanges = points.flatMap((value) => {
+      const fact = gameFactOf(value);
+      if (fact?.action !== "game-points" || !fact.credit) return [];
+      const { at, act, says } = fact.credit;
+      return [{ gameId: fact.gameId, worth: fact.worth, at, act, says }];
+    });
+    return {
+      scoreChanges,
+      waited: {
         simulationTime: clock.simulationAnchor.toString(),
         ...(clock.wait?.roused && {
           roused: { eventId: clock.wait.roused.eventId, text: clock.wait.roused.text },
         }),
-      }
-    );
+      },
+    };
   }
 
   /** The acts waiting in this place, kept as the world's own system principal. */

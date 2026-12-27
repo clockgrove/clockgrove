@@ -114,7 +114,11 @@ type PiecesOf = (player: GamePerson, game: OpenGame) => ReadonlySet<string> | un
 /** What just happened, as the declared starts read it. */
 export interface GameHappenings {
   readonly actor?: GamePerson;
-  readonly cause?: { readonly act: string; readonly commandId: string };
+  readonly cause?: {
+    readonly event?: { id: string; sequence: string };
+    readonly act: string;
+    readonly commandId: string;
+  };
   /** The world time the act began at: that of the world's birth, for its first. */
   readonly from: bigint;
   /** Whoever came into the world with the act. */
@@ -362,7 +366,7 @@ export function decideGame(
   },
   action: GameAction,
   evidence?: AccountEvidence,
-): Refusal | { readonly ok: true; readonly fact: GameFact } {
+): Refusal | { readonly ok: true; readonly says?: string; readonly fact: GameFact } {
   const { roles, visitors } = who;
   const person = personOf(who);
   const alreadyPlays = (id: string) =>
@@ -494,10 +498,22 @@ export function settleGames(
   };
   if (games?.over !== undefined) return { games, facts };
   if (world.tried) record(world.tried);
-  const credit = (player: GamePerson, says: string) => ({
+  const credit = (player: GamePerson, says: string, shared?: boolean) => ({
     says,
     at: world.time.toString(),
-    ...(actor && samePerson(player, actor) && cause ? cause : { act: "world" }),
+    ...(actor && samePerson(player, actor) && cause
+      ? { act: cause.act, commandId: cause.commandId }
+      : { act: "world" }),
+    ...(actor &&
+      cause?.event &&
+      (shared || !samePerson(player, actor)) && {
+        source: {
+          eventId: cause.event.id,
+          sequence: cause.event.sequence,
+          ...personOf(actor),
+          act: cause.act,
+        },
+      }),
   });
   const end = (
     game: GameDeclaration,
@@ -525,7 +541,7 @@ export function settleGames(
             points: ending,
             ending: true,
             worth: points,
-            credit: credit(player, says),
+            credit: credit(player, says, game.score?.shared),
           });
     const final = points ? games!.open.find((one) => one.gameId === open.gameId)! : open;
     const players = final.players.map((player) => ({
@@ -727,7 +743,7 @@ export function settleGames(
             points: id,
             worth:
               repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
-            credit: credit(player, says ?? id),
+            credit: credit(player, says ?? id, game.score?.shared),
           });
     for (const ending of game.endings) {
       const named = holding(ending.when);
@@ -769,6 +785,7 @@ function tableAfter(
   const count = (before?.games ?? 0) + 1;
   return {
     key,
+    fromGameId: open.gameId,
     games: count,
     scores,
     complete:
@@ -794,13 +811,14 @@ export const forgottenTables = (
     return key && !games?.tables.some((table) => table.key === key) ? [key] : [];
   });
 
-/** The hint a game's player is at: the first for a point they have not earned, or for none. */
+/** Select the player's written hint or request a walkthrough only for their current game. */
 export function gameHint(
   declared: readonly GameDeclaration[] = [],
   games: GamesState | undefined,
   person: GamePerson,
   level: GameHintLevel,
   gameId?: string,
+  walkthrough?: (game: GameDeclaration, open: OpenGame) => string | undefined,
 ) {
   const mine = (games?.open ?? []).flatMap((open) => {
     const game = declared.find(({ id }) => id === open.game);
@@ -812,18 +830,22 @@ export function gameHint(
   if (!mine.length) return no("not-playing", "You are not playing a game here to be helped with.");
   for (const { open, game, player } of mine) {
     const hint = currentHint(game, player, level);
-    if (hint)
-      return {
-        ok: true as const,
-        fallback: game.hintFallback ?? "Take another look around.",
-        hint: { gameId: open.gameId, game: game.name, level, text: hint.text },
-        ...(hint.cost > 0 && {
+    if (!hint) continue;
+    const fallback = game.hintFallback ?? "Take another look around.";
+    const text = game.walkthroughHints ? walkthrough?.(game, open) : hint.text;
+    return {
+      ok: true as const,
+      fallback,
+      ...(text === undefined && { incomplete: true }),
+      hint: { gameId: open.gameId, game: game.name, level, text: text ?? fallback },
+      ...(text !== undefined &&
+        hint.cost > 0 && {
           payment: {
             cost: hint.cost,
             action: { kind: "game-hint" as const, gameId: open.gameId, quote: hint.quote },
           },
         }),
-      };
+    };
   }
   return no("no-hint", mine[0]!.game.noHints ?? "Nobody here has a hint to give.");
 }
@@ -867,6 +889,7 @@ export function gamesView(
   person: GamePerson,
   nameOf: (personaId: string) => string,
   tableOf: FindTable = () => undefined,
+  witnessed: ReadonlyMap<string, { id: string; name: string; text: string }> = new Map(),
 ) {
   const is = (one: GamePerson) => samePerson(one, person);
   // Two people may use one persona: `you` says which of them is asking, and no other id is shown.
@@ -879,17 +902,44 @@ export function gamesView(
     players: readonly (GamePerson & Pick<GamePlayer, "changes" | "score">)[],
   ) => {
     const mine = players.find(is)!;
+    const witness = (source: NonNullable<GamePlayer["changes"]>[number]["source"]) => {
+      if (source && samePerson(source, person))
+        return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
+      const seen = source && witnessed.get(source.eventId);
+      if (seen && source && seen.id === source.personaId)
+        return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
+      return undefined;
+    };
+    const changes = (mine.changes ?? []).map(({ source, ...change }) =>
+      change.commandId ? change : { ...change, ...witness(source) },
+    );
+    const others = score.shared ? players.filter((p) => !is(p)) : [];
+    const known = others.flatMap((p) =>
+      (p.changes ?? []).flatMap(({ source, worth, at }) => {
+        const seen = witness(source);
+        if (!seen || !source) return [];
+        return [{ sequence: BigInt(source.sequence), player: p.personaId, worth, at, ...seen }];
+      }),
+    );
+    // Each player keeps their own ledger. Interleave visible entries in journal order.
+    const sharedChanges = known
+      .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
+      .map(({ sequence: _sequence, ...change }) => change);
+    const otherScore = others.reduce((sum, p) => sum + p.score, 0);
+    const unseenWorth = otherScore - known.reduce((sum, c) => sum + c.worth, 0);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
     return {
       name: score.name,
       yours: mine.score,
-      changes: mine.changes ?? [],
+      changes,
+      ...(others.some((p) => p.changes?.length) && { sharedChanges, unseenWorth }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(score.maximum !== undefined && { maximum: score.maximum }),
       ...(rank && { rank }),
     };
   };
-  const tabled = ({ games: played, scores, complete }: GameTable) => ({
+  const tabled = ({ games: played, scores, complete, fromGameId }: GameTable) => ({
+    ...(fromGameId && { fromGameId }),
     games: played,
     scores: scores.map(named),
     complete,
