@@ -190,6 +190,14 @@ export const PERCEPTION_MODALITIES = [
 ] as const;
 export type PerceptionModality = (typeof PERCEPTION_MODALITIES)[number];
 
+const injurySources = new Set<unknown>([
+  "visitor.use",
+  "visitor.mobility",
+  "resident.stepped",
+  "resident.dropped",
+  "resident.took",
+]);
+
 /** What the actor perceived of the event; present unless the detail level is `none`. */
 export interface PerceivedEvent {
   readonly injury?: "blow" | "fall" | "collapse";
@@ -283,13 +291,7 @@ export function decodePerceptionRecorded(
     (input.modality !== "sight" ||
       !perceived.actorId ||
       !perceived.targetId ||
-      !new Set<unknown>([
-        "visitor.use",
-        "visitor.mobility",
-        "resident.stepped",
-        "resident.dropped",
-        "resident.took",
-      ]).has(input.sourceEventType))
+      !injurySources.has(input.sourceEventType))
   )
     throw new ContractDecodeError(path, "expected a witnessed injury");
   if (perceived?.sound && input.modality !== "sound")

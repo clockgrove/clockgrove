@@ -67,6 +67,10 @@ cognition is never broadcast.
 | `resolverVersion` | E.g. `clockgrove-audience-resolver@3` |
 | `perceived` | Unless `none`, includes `simulationTime`, `spaceId` and `regionIds`. Full adds `actorId` and `targetId` where known. Bystanders omit distant participants. Reduced may identify familiar sounds by `recognizedId`. |
 
+A resident with full sight of who hurt them can remember a witnessed
+`perceived.injury` of `blow`, `fall` or `collapse` with the actor and target.
+The private health change and agreement stay out of the perception.
+
 A standing sound stopping or returning carries `perceived.standingSound` on a
 `visitor.hearing` perception. The episode recalls those words alone, without the
 source room, maker or cause. Hearing it at a distance still forms an episode.

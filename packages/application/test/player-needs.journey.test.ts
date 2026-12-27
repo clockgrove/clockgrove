@@ -850,3 +850,31 @@ it("refuses a guard's drop atomically and remembers the subsequent agreed landin
     ]),
   );
 });
+
+it("a resident remembers who dropped the thing that hurt them", async () => {
+  const { run, resident } = session(true, false, false, {
+    harmSteps: { blow: 1500, fall: 800, residents: true },
+  });
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
+  const drop = await run(
+    "pat",
+    { action: { kind: "drop", objectId: "coat" } },
+    undefined,
+    "visitor.mobility",
+  );
+  expect(drop.refusal).toBeUndefined();
+  expect(resident()).toBe(9200);
+  expect(drop.memories).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "EpisodeRecorded",
+        actorId: "exposed-weather",
+        payload: expect.objectContaining({
+          participants: ["pat", "exposed-weather"],
+          sourceEventType: "visitor.mobility",
+        }),
+      }),
+    ]),
+  );
+});

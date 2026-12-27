@@ -2,13 +2,13 @@
 
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
+  replayHarm as applyHarm,
   createWorldState,
   findEntity,
   type GameFact,
   type HarmChange,
   type HarmTarget,
   isCharacter,
-  replayHarm,
   samePerson,
   sha256Hex,
   type VisitorIdentity,
@@ -22,7 +22,14 @@ import type { VisitorMap } from "./map.js";
 type Rules = Pick<VisitorMap, "playerNeeds">;
 type Steps = NonNullable<NonNullable<Rules["playerNeeds"]>["harmSteps"]>;
 export type HarmChoice = "present" | "including-away" | "withdraw";
-export { type HarmChange, type HarmTarget, replayHarm } from "@clockgrove/domain";
+export type { HarmChange, HarmTarget } from "@clockgrove/domain";
+export function replayHarm(
+  state: WorldState,
+  changes: readonly HarmChange[],
+  criticalHealth: number,
+) {
+  return createWorldState(applyHarm(state, changes, criticalHealth));
+}
 
 type Ending = Extract<GameFact, { action: "game-ended" }>;
 
@@ -209,6 +216,6 @@ export function settleHarm(
   return {
     ok: true,
     changes,
-    state: createWorldState(replayHarm(state, changes, criticalHealth)),
+    state: replayHarm(state, changes, criticalHealth),
   } as const;
 }

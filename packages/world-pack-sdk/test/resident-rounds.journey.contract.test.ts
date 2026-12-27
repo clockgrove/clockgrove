@@ -291,3 +291,17 @@ it("reads a strike with a declared tool on a resident round", () => {
     }).residentRounds,
   ).toEqual(rounds);
 });
+
+it("requires resident harm permission to name a resident as a strike target", () => {
+  const steps = [{ kind: "strike", objectId: "port.pin", targetId: "port.keeper" }];
+  const residentRounds = [{ ...round, steps }];
+  const read = (residents: boolean) =>
+    parseVisitorPolicy({
+      ...policy,
+      game: { harm: true },
+      playerNeeds: { harmSteps: { blow: 1500, residents } },
+      residentRounds,
+    });
+  expect(() => read(false)).toThrow(/permission/u);
+  expect(read(true).residentRounds).toEqual(residentRounds);
+});

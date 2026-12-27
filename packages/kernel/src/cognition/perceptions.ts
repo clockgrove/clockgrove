@@ -489,10 +489,9 @@ export function perceiveWorldEvent(
   const ordinary = ordinaryObservations(state, source, policy, declared, done, before);
   const lapsed = "kernelEvent" in source ? source.kernelEvent : undefined;
   if (
-    "kernelEvent" in source &&
-    (lapsed?.type === "resident.stepped" ||
-      lapsed?.type === "resident.dropped" ||
-      lapsed?.type === "resident.took")
+    lapsed?.type === "resident.stepped" ||
+    lapsed?.type === "resident.dropped" ||
+    lapsed?.type === "resident.took"
   ) {
     const { damage, actorId } = lapsed.payload;
     const personal = damage?.harm?.changes.flatMap(({ target, recognizedActor, kind, spaceId }) => {

@@ -23,7 +23,7 @@ export function settlePlayerClock(
   let state = before;
   const events = batch.map((event, index) => {
     const previous = state;
-    const cause = controlEventId(request, offset + index);
+
     // The kernel decided contact before the application integrated the interval.
     // Charge the same approved steps against health at impact, in journal order.
     if (
@@ -33,6 +33,7 @@ export function settlePlayerClock(
     ) {
       const damage = event.payload.damage;
       if (damage?.harm) {
+        const cause = controlEventId(request, offset + index);
         const at = settlePlayerNeeds(
           previous,
           { ...previous, simulationTime: event.simulationTime },
@@ -70,7 +71,13 @@ export function settlePlayerClock(
     }
     state = reduceWorldEvent(previous, event);
     if (state.simulationTime === previous.simulationTime) return event;
-    state = settlePlayerNeeds(previous, state, policy, cause, rules.dangers);
+    state = settlePlayerNeeds(
+      previous,
+      state,
+      policy,
+      controlEventId(request, index),
+      rules.dangers,
+    );
     return { ...event, playerVitals: elapsedVitals(state.visitors!) };
   });
   return { visitors: state.visitors!, events };
