@@ -23,20 +23,15 @@ const call = async (name, args) => {
   const { content } = await client.callTool({ name, arguments: args });
   return JSON.parse(content[0].text);
 };
-// Start a guest's game. Keep only gameId, for example beside the conversation thread.
-const { gameId, token } = await call("start_game", {});
-await call("act", { gameId, token, action: { kind: "wait" } });
+// Keep a stable name for each player in this program.
+const guest = "player-1";
+const { token } = await call("play_join", { guest });
+await call("play_act", { token, action: { kind: "wait" } });
 
-// After the program restarts: the same game, the same guest, a fresh token kept in memory.
-const resumed = await call("resume_game", { gameId });
-await call("look", { gameId, token: resumed.token });
+// After a restart, use that name again.
+const resumed = await call("play_join", { guest });
+await call("play_look", { token: resumed.token });
 ```
 
-`resume_game` refuses with `{ok: false, status, error, reason}`:
-
-- 409 `game-finished`: the game has ended.
-- 403 `not-host`: this program did not start the game, or the game is unknown.
-- 401 `untrusted-host`: the world does not trust the caller. `start_game` refuses this too.
-
-A program without a trusted credential sends no header and keeps the guest token that
-`start_game` returns.
+An untrusted credential gets 401 `untrusted-host`. Without a credential, omit
+the header and `guest`. Use the token from `play_join` for subsequent calls.

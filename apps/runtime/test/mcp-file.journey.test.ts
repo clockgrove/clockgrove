@@ -21,7 +21,7 @@ const EXCHANGE = 128 * 1024;
 const PLAYER = { token: "guest" };
 const ARGUMENTS = { ...PLAYER, kind: "photo", agree: "a".repeat(64) };
 
-/** Posts `body` in chunks of `size`; answers with what the games were asked and how much was read. */
+/** Posts `body` in chunks of `size`; answers with what the world was asked and how much was read. */
 async function post(body: string, size: number, refuses = false, changed: object = {}) {
   const bytes = new TextEncoder().encode(body);
   let read = 0;

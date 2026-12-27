@@ -34,7 +34,6 @@ Packs without a visitor policy serve only the existing shared routes.
 - [News while away](private-games/news.md)
 - [Perceptions](private-games/perceptions.md)
 - [Play together](private-games/play-together.md)
-- [Programs that play for guests](private-games/programs.md)
 - [Referee](private-games/referee.md)
 - [Refusals](private-games/refusals.md)
 - [Play requests](private-games/requests.md)

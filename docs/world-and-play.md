@@ -133,7 +133,6 @@ doesn't link here.
 - [docs/protocols/private-games/news.md](protocols/private-games/news.md): news while a player is away
 - [docs/protocols/private-games/perceptions.md](protocols/private-games/perceptions.md): following what a player notices
 - [docs/protocols/private-games/play-together.md](protocols/private-games/play-together.md): inviting, joining and leaving
-- [docs/protocols/private-games/programs.md](protocols/private-games/programs.md): programs that play for guests
 - [docs/protocols/private-games/referee.md](protocols/private-games/referee.md): acts in a player's own words, and which take a turn
 - [docs/protocols/private-games/refusals.md](protocols/private-games/refusals.md): refused acts, which take no turn
 - [docs/protocols/private-games/requests.md](protocols/private-games/requests.md): reading, acting, undoing and starting over

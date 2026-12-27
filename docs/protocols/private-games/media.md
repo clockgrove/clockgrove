@@ -8,20 +8,6 @@
 
 [word-budget]: # (58)
 
-## Turn pictures and sound in MCP
-
-Ask the app to turn pictures or sound on or off. It calls `turn_media` with the game's
-`gameId` and `token` and either or both booleans `pictures` and `sound`. Each player starts
-with both off. The game remembers them until the player leaves or the game expires.
-
-On `look` and `act`, pass `presents` each time. The adapter asks the desk for the enabled
-picture and ambient clip from that player's answer. It returns their description and
-transcript as text, adding inline image or audio only when the app presents it.
-The default is text. If the desk cannot supply them within two seconds, the words
-still arrive with a notice for each missing item.
-
-[word-budget]: # (125)
-
 ## Bring a photo or recording
 
 Where the pack's [bringing rules](../../../packages/world-pack-sdk/docs/visitors.md#bringing-photographs-and-recordings)
@@ -30,8 +16,7 @@ brings their own photo or recording into their game. The desk's routes are the s
 ([Routes](../media-desk.md#routes)) at `POST /v1/private-games/{gameId}/media/{route}`, `route` being
 `status`, `consent`, `send`, `collect`, `open`, `file` or `erase`, with the same fields without the
 four scope ids. A player in the game [sends a file](../media-desk.md#sending-a-file) with their own token.
-Over `/mcp` they are `game_media`, `game_media_send` (the app's alone), `game_media_bring` and
-`game_media_delete`. A world without a desk answers 503 `media_desk_off`. Caves and expeditions take nothing in.
+A world without a desk answers 503 `media_desk_off`. Caves and expeditions take nothing in.
 
 The desk knows a player as `game:<game id>:<player id>`, so an item and its receipt belong to one
 game. The rules' `perVisitor` and `worldTotal` count within that game.
@@ -54,10 +39,8 @@ gets the words of any play of the caller's own. It gives `file` only for that la
 play's `media` gave, which lasts five minutes. Another's file opens only while its bringer's yes is
 to the notice as it stands; the author's, whose pack carries it, needs no yes. `POST …/media/file` gives the file itself to the same request, or to one
 with the caller's own `item` in place of `thing` and `pass`, each time decided anew.
-`act` over `/mcp` asks both and adds the answer to `media`, with the picture or sound in its own answer;
-a repeated `key` gets all the words still, or none once the item is deleted.
 
-**Who left it.** `GET /why?left=ID`, or `why` with `thing` over `/mcp`, `ID` being the thing's id in
+**Who left it.** `GET /why?left=ID`, `ID` being the thing's id in
 the caller's look: `{thing, by, turn, text, causes}` from the journal's acts still in play, `by` null
 where the author put it. A thing out of reach is refused `unknown-target`, any other thing `not-media`.
 
