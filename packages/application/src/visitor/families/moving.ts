@@ -164,8 +164,10 @@ export function previewVisitorMove(
   const denial = moveDenial({ ...visitor, policy, state }, move.transition, inventory);
   if (denial) return { spaceId, reason: denial.reason };
   const person = personaHolder(visitor.personaId);
+  const together = borneBy(state, person, from);
+  if (!together && !inventory.length) return { spaceId, state };
   const destination = { spaceId, exit, frameId: frameOf(installed, spaceId) };
-  if (borneBy(state, person, from)) {
+  if (together) {
     const carried = previewLiftCrossing(
       policy,
       { state, possessions: visitor.possessions },
@@ -174,7 +176,6 @@ export function previewVisitorMove(
     );
     return carried.ok ? { spaceId, state: carried.state } : { spaceId, reason: carried.reason };
   }
-  if (!inventory.length) return { spaceId, state };
   // Carry the projected possessions forward so later steps judge the same load in their own room.
   const crossing = decideVisitorMobility(
     policy,

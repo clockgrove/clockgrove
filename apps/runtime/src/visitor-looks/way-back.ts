@@ -29,11 +29,11 @@ export function wayBack(
   const map = { ...installed, policy };
 
   function search(start: SpaceId, allowBlocked: boolean) {
-    const queue: { from: SpaceId; projected: WorldState | undefined }[] = [
-      { from: start, projected: state },
-    ];
+    // Insertion order keeps ties in pack order. Release each projection as its room is expanded.
+    const queue = new Map<SpaceId, WorldState | undefined>([[start, state]]);
     const reached = new Map<string, Step>();
-    for (const { from, projected } of queue) {
+    for (const [from, projected] of queue) {
+      queue.delete(from);
       if (from === backTo) {
         const steps: Step[] = [];
         for (let step = reached.get(from); step; step = reached.get(step.from)) steps.push(step);
@@ -61,7 +61,7 @@ export function wayBack(
           );
           if (!step.ok) continue;
           reached.set(to, { from, exit: name });
-          queue.push({ from: step.spaceId, projected: undefined });
+          queue.set(step.spaceId, undefined);
           continue;
         }
         const step = previewVisitorMove(map, actor, projected, from, name);
@@ -71,7 +71,7 @@ export function wayBack(
           exit: name,
           ...(step.reason !== undefined && { reason: step.reason }),
         });
-        queue.push({ from: step.spaceId, projected: step.state });
+        queue.set(step.spaceId, step.state);
       }
     }
     return undefined;

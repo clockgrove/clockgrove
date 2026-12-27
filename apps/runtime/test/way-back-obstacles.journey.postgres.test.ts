@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 10
+// test-seconds: 20
 // test-claim: Directions avoid all six blocked crossings and quote a refused move when no detour works.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -61,7 +61,7 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
       }),
     }),
   });
-  const { token } = (await call("play_join")).value;
+  const { token, personaId } = (await call("play_join")).value;
   const act = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const go = (exit: string) => act({ kind: "go", exit });
   const ask = async () => (await call("play_hint", { token, backTo: gallery })).value.hint;
@@ -93,8 +93,18 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
     exits: ["stairs", "path"],
     text: "stairs → path",
   });
-  for (const exit of ["stairs", "path"])
+  for (const exit of ["stairs", "path", "south"])
     expect(await go(exit)).toMatchObject({ status: "committed" });
+  const helper = (await call("play_join")).value;
+  expect(await act({ kind: "steady", exit: "rope", personId: helper.personaId })).toMatchObject({
+    status: "committed",
+  });
+  const action = { kind: "accept", help: "steady", exit: "rope", personId: personaId };
+  expect((await call("play_act", { token: helper.token, action })).value.outcome).toMatchObject({
+    status: "committed",
+  });
+  expect(await ask()).toEqual({ backTo: gallery, exits: ["rope"], text: "rope" });
+  expect(await go("rope")).toMatchObject({ status: "committed" });
 });
 
 it("weighs a shared load at the exit later in the route", async ({ onTestFinished }) => {

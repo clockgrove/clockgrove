@@ -508,7 +508,7 @@ export function previewLiftCrossing(
   lifter: Lifter,
   crossing: Crossing,
 ) {
-  const carried = liftCrossing(policy, current, lifter, crossing, "preview");
+  const carried = liftCrossing(policy, current, lifter, crossing);
   return carried.ok
     ? { ok: true as const, state: afterJointCrossing(current.state, carried.events[0].payload) }
     : carried;
@@ -527,7 +527,7 @@ export function decideLiftCarried(
   crossing: Crossing,
   rolesOf: VisitorRoles,
 ) {
-  return liftCrossing(policy, current, lifter, crossing, rolesOf);
+  return liftCrossing(policy, current, lifter, crossing, (body) => rolesOf[visitorKey(body)]);
 }
 
 function liftCrossing(
@@ -535,7 +535,7 @@ function liftCrossing(
   current: MobilityState,
   lifter: Lifter,
   crossing: Crossing,
-  rolesOf: VisitorRoles | "preview",
+  rolesOf?: (body: VisitorBody) => readonly string[] | undefined,
 ) {
   const { state, possessions } = current;
   const { person: by, spaceId: from } = lifter;
@@ -572,10 +572,7 @@ function liftCrossing(
     if (denied) return refuse(denied.code, denied.reason);
     const roles = [...(own ? lifter.roles : [])];
     if (person.kind === "persona") {
-      const known =
-        rolesOf === "preview"
-          ? []
-          : bodiesIn(state, person, from).map((body) => rolesOf[visitorKey(body)]);
+      const known = rolesOf ? bodiesIn(state, person, from).map(rolesOf) : [];
       // The same way may lead one of them elsewhere, or be shut to them.
       const open = map.spaces.find(({ id }) => id === crossing.spaceId);
       if (
