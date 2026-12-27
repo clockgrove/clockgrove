@@ -8,7 +8,7 @@ import {
   type VisitorClaim,
   visitorDark,
 } from "@clockgrove/kernel";
-import { refused, type VisitorAct, withPerceptions } from "../act.js";
+import { refused, type VisitorAct } from "../act.js";
 import {
   VISITOR_COMMONS,
   VISITOR_MOBILITY,
@@ -77,7 +77,7 @@ function takesFromAnother(act: VisitorAct, { record }: JudgedAct) {
   const children = new Map<string, string[]>();
   for (const { objectId, heldBy, containment } of act.state.entities) {
     if (heldBy) protect({ objectId, holder: heldBy });
-    if (containment) {
+    if (containment?.containerId) {
       const list = children.get(containment.containerId) ?? [];
       list.push(objectId);
       children.set(containment.containerId, list);
@@ -90,7 +90,7 @@ function takesFromAnother(act: VisitorAct, { record }: JudgedAct) {
     state.entities.filter(
       (e) =>
         protectedIds.has(e.objectId) ||
-        (e.containment && protectedIds.has(e.containment.containerId)),
+        (e.containment?.containerId && protectedIds.has(e.containment.containerId)),
     );
   return canonicalSerialize(held(act.state)) !== canonicalSerialize(held(after));
 }
@@ -250,11 +250,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
     if (append.outcome !== "committed") return append;
     const { test, result, happens } = fact;
     return {
-      ...(miss
-        ? withPerceptions(act, append, state, (policy, options) =>
-            perceiveVisitorSpeech(state, missed(miss, act.eventId, act.commandId), policy, options),
-          )
-        : append),
+      ...append,
       tried: { fact, at: state.simulationTime, ...(miss && { miss }) },
       stableResult: {
         ...(append.stableResult as object),

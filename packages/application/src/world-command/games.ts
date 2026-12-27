@@ -54,6 +54,7 @@ import {
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
 import { dealHands } from "./holdings.js";
+import { commandPerceptions } from "./perceive.js";
 import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
@@ -445,6 +446,18 @@ export function withGames(
       toRevision: next.revision.toString(),
     },
     // Who perceives an ending is worked out over the whole world, from the journal, after the commit.
-    ...(ended && perception && { perceptions: perception }),
+    ...((ended || tried?.miss) &&
+      perception && {
+        perceptions:
+          live || ended
+            ? perception
+            : commandPerceptions(
+                perception,
+                locked.document.state,
+                next,
+                all,
+                request.command.commandId,
+              ),
+      }),
   };
 }

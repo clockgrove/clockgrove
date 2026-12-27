@@ -95,7 +95,7 @@ export const option: GameOption = {
     }
 
     function test(input: unknown, at: string): GameTest {
-      const raw = record(input, at, ["id", "act", "does", "preview", ...TRY_RESULTS]);
+      const raw = record(input, at, ["id", "act", "does", ...TRY_RESULTS], ["preview"]);
       const outcome = (result: (typeof TRY_RESULTS)[number]) => {
         const { happens, words } = record(raw[result], `${at}.${result}`, ["happens", "words"]);
         if (typeof happens !== "boolean")
@@ -207,7 +207,6 @@ export function decideTry<Refused>(
   return {
     ok: true,
     words,
-    test,
     fact: {
       action: "game-try",
       ...personOf(who),
