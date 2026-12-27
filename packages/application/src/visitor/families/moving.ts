@@ -5,6 +5,7 @@ import {
   personaHolder,
   placeOfSpace,
   playerNameSchema,
+  visitorNameKey,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -88,6 +89,17 @@ const readsAs = (name: string, skeleton: (text: string) => string) => {
   return { spelling: skeleton(normalized).toUpperCase(), folded: skeleton(folded) };
 };
 
+function worldNameTaken({ policy, state }: VisitorAct, name: string) {
+  const key = visitorNameKey(name);
+  const matches = (label: string) => visitorNameKey(label) === key;
+  return (
+    policy.spaces.some((room) => matches(room.name)) ||
+    policy.entities.some((item) => matches(item.name) || (item.group && matches(item.group))) ||
+    state.commons?.rooms.some((room) => matches(room.name)) ||
+    state.commons?.objects.some((item) => matches(item.name))
+  );
+}
+
 function unavailable(act: VisitorAct, chosen?: string) {
   const fallback = guestLabel(act.personaId);
   if (!fallback && chosen === undefined) return;
@@ -101,7 +113,14 @@ function unavailable(act: VisitorAct, chosen?: string) {
   }
   const skeleton = act.installed.playerNameSkeleton;
   if (!skeleton) throw new TypeError("player name comparison unavailable");
-  const key = readsAs(chosen ?? fallback ?? "A visitor", skeleton);
+  const label = chosen ?? fallback ?? "A visitor";
+  // Check the whole world without disclosing which unseen thing has the name.
+  if (worldNameTaken(act, label))
+    return refused({
+      code: "name-taken",
+      reason: "That name is taken in this world. Choose a different name.",
+    });
+  const key = readsAs(label, skeleton);
   if (
     visitors.some(({ personaId, playerName }) => {
       const label = playerName ?? guestLabel(personaId);
