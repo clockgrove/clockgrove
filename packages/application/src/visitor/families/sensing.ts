@@ -1,9 +1,9 @@
-import {personOf} from "@clockgrove/domain";
 import { ContractDecodeError } from "@clockgrove/contracts";
+import { personOf } from "@clockgrove/domain";
 import {
-  heardStandingSounds,
   burningSpaces,
   type decideLivingSense,
+  heardStandingSounds,
   perceiveVisitorSpeech,
   witnessedSpeech,
 } from "@clockgrove/kernel";
@@ -135,11 +135,16 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
               spaceId,
               new Set(burningSpaces(state, senses)),
               state,
-              id => heardSoundIds.push(id),
-            ).map(sound => sound.text),
+              policy.games?.length ? (id) => heardSoundIds.push(id) : undefined,
+            ).map((sound) => sound.text),
           },
         }),
     });
-    return append.outcome === "committed" ? perceivedSpeech(act, seen, {...append, gameEvidence: heardSoundIds.map(sound=>({...personOf(act),is:"sensed",sound}))}) : append;
+    return append.outcome === "committed"
+      ? perceivedSpeech(act, seen, {
+          ...append,
+          gameEvidence: heardSoundIds.map((sound) => ({ ...personOf(act), is: "sensed", sound })),
+        })
+      : append;
   },
 };

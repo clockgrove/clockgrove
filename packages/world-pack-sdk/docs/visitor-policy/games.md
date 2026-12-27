@@ -17,7 +17,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
 - `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth, when, undo?, says?, repeat?}` and is earned once per
   player. On a direct `acted` point, set `repeat: true` to score each matching act instead.
-  Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
+  The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
   Give a nonzero integer `worth` (negative for a loss) and the words to tell that player in `says` (default `id`).
   Set `maximum` to show a personal maximum and `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Only the highest reached title is shown.

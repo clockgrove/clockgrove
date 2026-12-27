@@ -13,7 +13,6 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  
   isPlaced,
   piecesAsked,
   settleGames,
@@ -54,8 +53,8 @@ import {
 } from "../world-continuation.js";
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { GameTableForgottenError } from "./errors.js";
-import { dealHands } from "./holdings.js";
 import { listenerEvidence } from "./game-evidence.js";
+import { dealHands } from "./holdings.js";
 import { visitorActKind } from "./play-time.js";
 import { followingEvent, headOf, worldReactionDispatches } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
@@ -245,7 +244,13 @@ export function withGames(
         games: { from, starts },
       }),
     };
-  if (!events.length && !gameEvidence?.length && !earlier && !tried && request.command.type !== "world.game-deadline")
+  if (
+    !events.length &&
+    !gameEvidence?.length &&
+    !earlier &&
+    !tried &&
+    request.command.type !== "world.game-deadline"
+  )
     return act;
   const live = rowChanges && locked.live;
   if (!live && !after) throw new TypeError("an act's state is unavailable to its games");
@@ -274,7 +279,6 @@ export function withGames(
   const actor = response?.actor ?? sender;
   const { payload, type } = request.command;
 
-  const verb = response?.kind ?? (isVisitorCommand(type) ? visitorActKind(type, payload) : undefined);
   const settled = settleGames(
     policy.games,
     found.games,
@@ -324,9 +328,9 @@ export function withGames(
       from,
       ...(actor && {
         actor,
-        ...(verb && {
+        ...((response || isVisitorCommand(type)) && {
           cause: {
-            act: verb,
+            act: response?.kind ?? visitorActKind(type, payload),
             commandId: request.command.commandId,
           },
         }),

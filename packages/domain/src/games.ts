@@ -100,10 +100,7 @@ const credit = z.strictObject({
 const change = credit.extend({ worth: z.number().int() });
 // Repeated awards keep the most recent breakdown within the existing snapshot budget.
 const maxChanges = MAX_GAME_POINTS + maxPayments + 1;
-const changes = z
-  .array(change)
-  .max(maxChanges)
-  .optional();
+const changes = z.array(change).max(maxChanges).optional();
 type Scored = { readonly changes?: readonly z.infer<typeof change>[] };
 export interface GamePlayer extends GameSeat, Scored {
   readonly status: "playing" | "gave-up";
@@ -463,9 +460,12 @@ function award(
     ...((player.hintDue || due > paid) && { hintDue: due - paid }),
     ...(fact.hint
       ? { paidHints: [...(player.paidHints ?? []), fact.points] }
-      : !fact.ending && !player.awarded.includes(fact.points) && { awarded: [...player.awarded, fact.points] }),
+      : !fact.ending &&
+        !player.awarded.includes(fact.points) && { awarded: [...player.awarded, fact.points] }),
     ...(fact.credit && {
-      changes: [...(player.changes ?? []), { ...fact.credit, worth: fact.worth }].slice(-maxChanges),
+      changes: [...(player.changes ?? []), { ...fact.credit, worth: fact.worth }].slice(
+        -maxChanges,
+      ),
     }),
   };
 }

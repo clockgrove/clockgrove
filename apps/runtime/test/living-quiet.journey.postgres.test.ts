@@ -24,7 +24,7 @@ it("wins Quiet for both guests when the lantern silences the hum in the hut", as
   const pack = join(work, "pack");
   const thing = "cave.lantern";
   const space = "cave.hut";
-  const when = {is:"sound-stopped", sound:"hum"};
+  const when = { is: "sound-stopped", sound: "hum" };
   const source = await editVisitorPolicy(await hummingCaveSource(), (policy) => ({
     ...policy,
     // The guest-together recording walks to the stairs by daylight.

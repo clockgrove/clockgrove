@@ -21,7 +21,14 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
     games: {
       order: 160,
       read: (value, at, { spaceIds, entityIds, policy }) =>
-        parseGames(value, at, spaceIds, entityIds, policy.holdings, new Set(policy.standingSounds?.map(sound => sound.id))),
+        parseGames(
+          value,
+          at,
+          spaceIds,
+          entityIds,
+          policy.holdings,
+          new Set(policy.standingSounds?.map((sound) => sound.id)),
+        ),
     },
   },
   agrees: {

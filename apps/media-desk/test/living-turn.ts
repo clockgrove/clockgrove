@@ -58,7 +58,10 @@ export async function cave(hum = false): Promise<Play> {
   const source = await editVisitorPolicy(await hummingCaveSource(), (policy) => ({
     ...policy,
     // These audio walks replace the cave sound, so keep only the shelf point.
-    games: policy.games!.map(game => ({...game, score:{...game.score!, points:game.score!.points.filter(point=>point.id==="home")}})),
+    games: policy.games!.map((game) => ({
+      ...game,
+      score: { ...game.score!, points: game.score!.points.filter((point) => point.id === "home") },
+    })),
     standingSounds: hum
       ? [
           {

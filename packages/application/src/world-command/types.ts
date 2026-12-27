@@ -35,8 +35,8 @@ import {
 import {
   type BeliefPolicy,
   type GameMove,
-  type GameWorld,
   type GameTry,
+  type GameWorld,
   type HoldingsRead,
   MAX_EVENTS_PER_CALL,
   type RelationshipPolicy,
