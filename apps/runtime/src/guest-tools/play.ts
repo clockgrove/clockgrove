@@ -330,13 +330,14 @@ definePlayTool({
 definePlayTool({
   name: "play_hint",
   description:
-    "Ask for help with a game the player is in, only when they want it. Start with level nudge (the default), then pointer, and answer only if they ask for more. gameId, from play_games, says which game. Returns hint, or a refused outcome when nobody here has one to give. It takes no time.",
-  properties: { token: text, level: kind(...GAME_HINT_LEVELS), gameId: text },
-  optional: ["level", "gameId"],
+    "Ask for help with a game the player is in, only when they want it. Start with level nudge (the default), then pointer, and answer only if they ask for more. gameId, from play_games, says which game. For directions instead, pass only backTo with the id of a place you visited, to get the shortest known sequence of exits. Returns hint, or a refused outcome when nobody here has one to give. It takes no time.",
+  properties: { token: text, level: kind(...GAME_HINT_LEVELS), gameId: text, backTo: text },
+  optional: ["level", "gameId", "backTo"],
   readOnly: true,
-  async run(shared, { token, level, gameId }) {
+  async run(shared, { token, level, gameId, backTo }) {
     const scope = await shared.scopeOf(token!);
     const asked = {
+      ...(backTo !== undefined && { backTo }),
       ...(level !== undefined && { level }),
       ...(gameId !== undefined && { gameId }),
     };
