@@ -31,17 +31,28 @@ export function registerPlayerActs() {
     description: "Leave a line after an ending for later worlds from this pack.",
     properties: { gameId: text, text, ticket },
     optional: ["ticket"],
-    async run(shared, { token, gameId, text, ticket }) {
+    async run(shared, { token, gameId, text, ticket }, { claim }) {
       const who = String(token);
       const scope = await shared.scopeOf(who);
       const response = await shared.send(
         "runtime",
         "/v1/runtime/private-worlds/carryover",
         who,
-        { version: 1, ...scope, gameId, text },
+        { version: 1, ...scope, gameId, text, operation: claim?.operation },
         typeof ticket === "string" ? ticket : undefined,
       );
-      if (response.status >= 500) await accepted(response);
+      if (response.status >= 500) {
+        if (claim)
+          return {
+            outcome: {
+              status: "pending",
+              code: "writing-unknown",
+              reason: "Repeat this writing with the same key to learn its outcome.",
+            },
+          };
+        await accepted(response);
+      }
+      await claim?.held();
       const outcome = response.ok
         ? { status: "committed", text: "Writing left." }
         : shared.refused(response.status, await parsed(response));

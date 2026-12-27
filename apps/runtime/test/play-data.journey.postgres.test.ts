@@ -28,8 +28,18 @@ const gameId = "game-1";
 it("lists and commits plain acts in an app and a text program with models off", {
   timeout: 120_000,
 }, async ({ onTestFinished }) => {
+  const saving = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let skew = 0;
   const start = await guestWorlds(onTestFinished);
   const { world, call } = await start("data", true, undefined, {
+    privateGameNow: () => Date.now() + skew,
+    onGuestAction: async (step, key) => {
+      if (step === "answer" && key === "writing-1" && !skew) {
+        saving.resolve();
+        await resume.promise;
+      }
+    },
     time: "play",
     modelsOff: true,
     stacks: { "axe-01": ["guard", 20], hammer: ["rider", 14] },
@@ -142,7 +152,23 @@ it("lists and commits plain acts in an app and a text program with models off", 
     expect(current.may.act).toEqual([writing]);
     await play(writing, { text: "Too many words" }, "refused");
     expect(current.outcome.code).toBe("writing-refused");
-    await play(writing, { text: "Lamp" });
+    if (text) await play(writing, { text: "Lamp" });
+    else {
+      // Publication committed, but the holder stopped before saving the keyed answer.
+      const args = { token, key: "writing-1", action: { ...writing, text: "Lamp" } };
+      const interrupted = send("play_act", args);
+      await saving.promise;
+      skew = 6 * 60_000 + 1_000;
+      try {
+        current = await send("play_act", args);
+      } finally {
+        resume.resolve();
+      }
+      expect(current.outcome).toMatchObject({ status: "committed", text: "Writing left." });
+      expect((await interrupted).outcome).toEqual(current.outcome);
+      const other = await send("play_act", { ...args, key: "writing-2" });
+      expect(other.outcome).toMatchObject({ status: "refused", code: "writing-refused" });
+    }
     expect(current.may.act).toEqual([]);
   }
 });

@@ -133,25 +133,6 @@ const item = fields({
   text: maybe(string),
   speech: maybe(speech),
 });
-const published = { eventId: string, category: string, text: string };
-const citation = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
-const perceived = fields({
-  eventId: string,
-  text: maybe(string),
-  why: maybe(fields({ reasonCode: string, modality: maybe(string), causes: list(record) })),
-});
-
-// A single answer can mix perceived events with public gazette citations.
-function explainedEvent(value: unknown, path: string) {
-  const { why } = record(value, path);
-  if (why !== undefined) {
-    const explanation = record(why, path + ".why");
-    if (explanation.reasonCode === undefined && explanation.modality === undefined)
-      return citation(value, path);
-  }
-  return perceived(value, path);
-}
-
 const state = {
   may: maybe(fields({ act: list(action), undo: flag })),
   time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
