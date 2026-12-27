@@ -6,9 +6,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ContextInspection, TalkReceipt } from "@clockgrove/contracts";
-import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
   editVisitorPolicy,
@@ -26,6 +26,15 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
     const pack = await mkdtemp(join(tmpdir(), "resident-hearing-"));
     onTestFinished(() => rm(pack, { recursive: true, force: true }));
     const fixture = await buildVisitorWorldSource(true);
+    // The lamp is in the tower with the hum, but cannot hear it.
+    const perceptionPath = "policies/perception.json";
+    const perception = decodeResource(fixture.resources[perceptionPath]!, perceptionPath) as Json;
+    perception.actors.unshift("beacon.lamp");
+    perception.policy.occlusions.push({ observerId: "beacon.lamp", modality: "sound" });
+    const updated = encodeResource(perception);
+    fixture.resources[perceptionPath] = updated;
+    fixture.manifest.policies.find((entry: Json) => entry.path === perceptionPath).sha256 =
+      await sha256Hex(updated);
     const path = "policies/disclosure.json";
     const bytes = encodeResource({
       type: "clockgrove.disclosure-policy",

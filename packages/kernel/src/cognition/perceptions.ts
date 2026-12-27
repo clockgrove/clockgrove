@@ -30,6 +30,7 @@ import {
   type AudienceReason,
   PERCEIVABLE_EVENT_TYPES,
   PERCEPTION_EVENT_VERSION,
+  passiveSoundListener,
   RESOLVER_VERSION,
   resolveDelivery,
   resolveVisitorSpeechAudience,
@@ -112,6 +113,13 @@ export function declaredActors({ actors }: WorldPerceptionPolicy): ReadonlySet<s
   return ids;
 }
 
+const soundListeners = new WeakMap<object, (id: string) => boolean>();
+
+// package-export
+export function standingSoundListener({ policy }: WorldPerceptionPolicy) {
+  return soundListeners.get(policy) ?? passiveSoundListener(policy);
+}
+
 /**
  * The perception declaration among a world's installed policies, or undefined when it has none. The
  * world-pack SDK validated it at install; a malformed one here throws rather than perceives.
@@ -159,7 +167,7 @@ export function perceptionPolicyOf(
   // Installed resources have already passed the pack validator.
   const visitors = installed.find(
     ({ value }) => (value as { type?: unknown } | null)?.type === "clockgrove.visitor-policy",
-  )?.value as Pick<VisitorMap, "spaces"> | undefined;
+  )?.value as Pick<VisitorMap, "spaces" | "standingSounds"> | undefined;
   const deeds = installedDeedPolicy(installed);
   const behavior = installed.find(
     ({ value }) =>
@@ -167,6 +175,7 @@ export function perceptionPolicyOf(
   )?.value as { readonly policy: { readonly ownership?: OwnershipPolicy } } | undefined;
   const actors = Object.freeze([...value.actors] as string[]);
   memberships.set(actors, new Set(actors));
+  if (visitors?.standingSounds?.length) soundListeners.set(policy, passiveSoundListener(policy));
   return {
     ...(deeds === undefined ? {} : { deeds }),
     ...(behavior?.policy.ownership && { ownership: behavior.policy.ownership }),

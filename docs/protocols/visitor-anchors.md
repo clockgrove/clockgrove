@@ -559,7 +559,9 @@ while envelope attribution stays with the actor. The hearing's
 event ID can be cited by later rules.
 
 After the visitor hearings, each changed sound leaves a private `visitor.hearing`
-in each reached room with active declared observers. It holds their ids, their room,
+in each reached room with active declared listeners. Sound occlusion, inattention
+to sound and denied access exclude a listener before recording. The standing
+sound supplies the reach. The record holds the listeners’ ids, their room,
 whether the sound was distant and the words they heard, including the direction
 when known. It has no visitor identity or act. Only the visitor variant goes to
 the player feed. Replay uses the recorded audience and words.

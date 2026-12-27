@@ -23,6 +23,7 @@ import {
   type SoundHearing,
   standingSoundChanges,
   standingSoundHeard,
+  standingSoundListener,
   type ThingLookup,
   type VisitorMap,
   type VisitorSenseFact,
@@ -249,8 +250,9 @@ function residentListeners(
   after: WorldState | ThingLookup,
   evidence: ResidentHearing[],
 ) {
-  if (!input.perceivers?.actors.length) return {};
+  if (!input.policy.standingSounds?.length || !input.perceivers?.actors.length) return {};
   const declared = declaredActors(input.perceivers);
+  const listens = standingSoundListener(input.perceivers);
   const occupants =
     "occupants" in input
       ? input.occupants
@@ -263,7 +265,7 @@ function residentListeners(
     reached(room: string, stopped: boolean, heard: () => HeardSound, words: string) {
       const observers = occupants(room)
         .filter((id) => {
-          if (!declared.has(id)) return false;
+          if (!declared.has(id) || !listens(id)) return false;
           const entity = typeof after === "function" ? after(id) : findEntity(after.entities, id);
           return entity && entityIsActive(entity);
         })
