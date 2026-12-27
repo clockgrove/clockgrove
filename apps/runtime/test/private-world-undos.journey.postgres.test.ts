@@ -160,6 +160,8 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         const work = async () => {
           await look(mine);
           await new Promise((done) => setTimeout(done, 2000));
+          // Again: a connection opened since then also reads the catalogs, which hides what grows.
+          await look(mine);
           await sql("SELECT pg_stat_statements_reset()");
           await look(mine);
           return JSON.parse(

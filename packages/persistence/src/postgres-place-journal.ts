@@ -101,6 +101,7 @@ import {
   readHeldLearnedCognition,
   readTimelineClockPolicy,
   readWitnessedLead,
+  restoring,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
 import { currentTrace, type TraceContext, withTrace } from "./trace-context.js";
@@ -2156,6 +2157,7 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
     request.authorityDecision.inputs.promotion === undefined &&
     // Both read what an earlier act's receipt holds: a referee's answer, or the act warned of.
     type !== "visitor.referee" &&
+    !restoring(request.command) &&
     !(
       isVisitorCommand(type) &&
       (request.command.payload as { confirmCommandId?: unknown } | null)?.confirmCommandId !==

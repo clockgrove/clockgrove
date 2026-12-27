@@ -1,6 +1,6 @@
 # Clockgrove logo package
 
-Mark: **The Living Rings**. Tree rings stand for persistent history, a bare hour twig and a leafy minute branch for a world that keeps growing.
+Mark: **The Living Rings**. A slice of tree with a friendly face is the clock: its rings stand for persistent history, a bare hour twig and a leafy minute branch for a world that keeps growing. It belongs to one set of icons with the marks of the other Clockgrove repositories.
 
 The Clockgrove name and this logo are the project's trademarks and are not covered by the repository's MIT license. Use them to refer to Clockgrove, not to brand a fork or derivative.
 
@@ -10,17 +10,15 @@ The Clockgrove name and this logo are the project's trademarks and are not cover
 
 | File | Use |
 | --- | --- |
-| `master/clockgrove-approved-original.png` | untouched approved artwork, stored in Git LFS |
-| `master/clockgrove-icon-cream-1024.png` | primary icon on warm cream |
-| `master/clockgrove-icon-slate-1024.png` | full-bleed square icon for platforms that apply their own corner mask |
-| `master/clockgrove-mark-transparent-1024.png` | isolated mark with alpha |
-| `preview/clockgrove-logo-preview.png` | preview sheet |
+| `master/clockgrove-mark-1024.png` | the mark, transparent, with its margin |
+| `master/clockgrove-avatar-512.png` | the mark on a pale green square, for avatars and platforms that apply their own corner mask |
+| `master/clockgrove-approved-original.png` | the first mark, no longer used, stored in Git LFS |
 | `web/favicon.ico` | 16, 32 and 48 px favicon |
 | `web/favicon-16.png`, `web/favicon-32.png`, `web/favicon-48.png` | PNG favicons |
 | `web/apple-touch-icon.png` | 180 px |
 | `web/icon-192.png`, `web/icon-512.png` | web-app manifest icons |
 
-Every file except the approved original is an ordinary Git blob.
+Every file except the first mark is an ordinary Git blob.
 
 ```html
 <link rel="icon" href="/favicon.ico" sizes="any">
@@ -41,10 +39,8 @@ Every file except the approved original is an ordinary Git blob.
 
 ## Usage notes
 
-- Cream is the primary browser, app and avatar treatment; slate is the alternate for dark backgrounds.
-- Put the transparent mark on quiet cream, off-white or slate.
-- Do not add clock numerals, robot or AI motifs, gloss or geometric cleanup.
-- Keep the irregular ring spacing, organic bark, bare hour twig and leafy minute branch.
-- Do not auto-trace the raster into a vector; its printed texture is part of the identity.
+- Use the transparent mark on light and dark backgrounds alike; use the pale green square where a platform wants a full square.
+- Do not add clock numerals, robot or AI motifs, or gloss.
+- Keep the dark green outline, the irregular bark, the bare hour twig, the leafy minute branch and the face.
 
 [word-budget]: # (112)

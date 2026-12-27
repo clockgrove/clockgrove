@@ -1,5 +1,6 @@
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
 import {
   materialQuantitySchema,
   physicsSchema,
@@ -8,8 +9,13 @@ import {
   spatialTransformWireSchema,
 } from "../components/catalog/index.js";
 import { declare } from "../events/declaration.js";
+import { WORLD_MAX_THINGS } from "../lifecycle/lifecycle.js";
 import { FACT_SIZES, PART_KINDS, STRUCTURE_PARTS } from "../matter.js";
-import { type PhysicalDamage, replayPhysicalDamage } from "../physical-damage.js";
+import {
+  type OutstandingBreak,
+  type PhysicalDamage,
+  replayPhysicalDamage,
+} from "../physical-damage.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 
@@ -110,7 +116,7 @@ declare module "../section.js" {
   interface WorldSections {
     damage: {
       thing: "damage";
-      state: "structure";
+      state: "structure" | "breaks";
       command: "structure";
       events: {
         readonly type: "structure.damaged";
@@ -142,6 +148,7 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldState {
+    readonly breaks?: readonly OutstandingBreak[];
     readonly structure?: z.infer<typeof structure>;
   }
   interface WorldEntity {
@@ -157,6 +164,20 @@ export const damageSection: WorldSection<"damage"> = {
     return damage ? replayPhysicalDamage(state, advanced, damage) : advanced;
   },
   state: {
+    breaks: {
+      ends: true,
+      check(state) {
+        if (!state.breaks) return;
+        if (
+          state.breaks.length > WORLD_MAX_THINGS ||
+          new Set(state.breaks.map((b) => b.thing.objectId)).size !== state.breaks.length
+        )
+          throw new DomainValidationError(
+            "state.breaks",
+            "expected distinct outstanding breaks within the world limit",
+          );
+      },
+    },
     structure: {
       check: (state) => validateOwnedPart(state.structure, structure.parse),
       decode: (value) => wireStructure.parse(value),

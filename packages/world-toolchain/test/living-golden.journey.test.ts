@@ -30,6 +30,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
     entities: policy.entities.map((entity) => (entity.id === twin.id ? twin : entity)),
     games: policy.games?.map((game) => ({
       ...game,
+      players: { ...game.players, roles: ["warden", "world-guest"] },
       turns: {
         acts: ["take", "drop"],
         pieces: ["cave.key"],
@@ -132,6 +133,7 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   const text = await readFile(file, "utf8");
   expect(text).not.toMatch(/private-|cost|token|model/u);
   const golden = JSON.parse(text);
+  expect(golden.steps[0].town).toBe(true);
   expect(
     golden.steps.map(({ player, action }: { player: number; action: object }) => [player, action]),
   ).toEqual([
@@ -144,25 +146,62 @@ it("replays a shared win with each visitor's own acts and identifies drift", asy
   ]);
   const replay = () => run("world", "playtest", "replay", "--pack", "cave");
 
-  const result = await run(
-    "pack",
-    "winnability",
-    "--pack",
-    "cave",
-    "--game",
-    "stone",
-    "--steps",
-    JSON.stringify(golden.steps),
-  ).catch((error) => {
-    throw new Error(error.stdout, { cause: error });
-  });
-  expect(JSON.parse(result.stdout).result).toMatchObject({ ending: "home", steps: 6 });
-  golden.steps[1].state.place = "harbor";
-  await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(golden));
+  async function verifyGuestWin(command: string, steps: unknown[]) {
+    const result = await run(
+      "pack",
+      command,
+      "--pack",
+      "cave",
+      "--game",
+      "stone",
+      "--steps",
+      JSON.stringify(steps),
+    ).catch((error) => {
+      throw new Error(error.stdout, { cause: error });
+    });
+    expect(JSON.parse(result.stdout).result).toMatchObject({
+      ending: "home",
+      steps: 6,
+      guests: true,
+      roles: ["world-member", "world-guest"],
+      eligible: ["warden", "world-guest"],
+    });
+  }
+  await verifyGuestWin("winnability", golden.steps);
+  // The same acts in a private world require the same guest role.
+  await writeFile(
+    join(cwd, "private.json"),
+    JSON.stringify({
+      pack: golden.pack,
+      won: true,
+      calls: [{ ...calls[0], name: "play_start" }, ...calls.slice(1)],
+    }),
+  );
+  await run("world", "playtest", "save", "--pack", "cave", "--record", "private.json");
+  const privateWin = JSON.parse(
+    await readFile(join(cwd, "cave/playtest-goldens/private.json"), "utf8"),
+  );
+  expect(privateWin.steps[0].town).toBeUndefined();
+  for (const destination of ["invitation", "worldId", "worldName"]) {
+    const file = `${destination}.json`;
+    const first = { ...calls[0], input: { [destination]: "private-destination" } };
+    await writeFile(
+      join(cwd, file),
+      JSON.stringify({ pack: golden.pack, won: true, calls: [first, ...calls.slice(1)] }),
+    );
+    await run("world", "playtest", "save", "--pack", "cave", "--record", file);
+    const path = join(cwd, "cave/playtest-goldens", file);
+    expect(JSON.parse(await readFile(path, "utf8")), destination).toEqual(privateWin);
+    // Replay the identical private route once.
+    await rm(path);
+  }
+  await verifyGuestWin("walkthrough", privateWin.steps);
+  privateWin.steps[1].state.place = "harbor";
+  await writeFile(join(cwd, "cave/playtest-goldens/drift.json"), JSON.stringify(privateWin));
   await expect(replay()).rejects.toMatchObject({
     code: 1,
     stdout: expect.stringMatching(
-      /step 2 \(examine\): place expected harbor, got hut[\s\S]*win: passed, 6 steps/u,
+      /step 2 \(examine\): place expected harbor, got hut[\s\S]*private: passed, 6 steps[\s\S]*win: passed, 6 steps/u,
     ),
   });
 });

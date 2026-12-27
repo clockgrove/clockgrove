@@ -2174,9 +2174,9 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
         if ("notice" in (event.payload as object)) return damageReceipt(event);
         // A command result has already shed the journal delta. Still project the caller's handles.
         const use = event.payload as { kind?: string };
-        if (use.kind === "hit" || use.kind === "mend" || "damage" in use) {
+        if (use.kind === "hit" || use.kind === "mend" || "damage" in use || "restoration" in use) {
           const { action } = command.payload as {
-            action?: { kind: string; toolId: string; targetId: string; materialId?: string };
+            action?: { kind: string; toolId?: string; targetId: string; materialId?: string };
           };
           if (!action)
             return {
@@ -2189,7 +2189,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
           const payload = {
             kind,
             use: kind,
-            toolId,
+            ...(toolId && { toolId }),
             targetId,
             ...(materialId && { materialId }),
             ...((event.payload as VisitorUsePayload).confirmed && { confirmed: true }),
