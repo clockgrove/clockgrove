@@ -17,6 +17,7 @@ import {
   type MobilityAction,
   ownerToDoers,
   perceiveVisitorDeed,
+  perceiveVisitorSpeech,
   perceiveVisitorUse,
   type RecordedUse,
   screenedByCover,
@@ -32,6 +33,7 @@ import { type Held, type VisitorAct, withPerceptions } from "./act.js";
 import { beforeDamage, witnessedInjuries } from "./damage.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY } from "./events.js";
 import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
+import { moveDetail } from "./handling.js";
 
 /** The character that did the act because the visitor asked; absent, the visitor did it. */
 type Asked = ObjectId | undefined;
@@ -65,6 +67,8 @@ export interface RecordedAct extends BodyLimits {
 
 /** What an act's own event says it did: its deeds, and the act itself when that was none. */
 export interface RecordedActs {
+  readonly handling?: ReturnType<typeof moveDetail>;
+  readonly exchange?: { readonly spaceId: string; readonly seen: readonly string[] };
   readonly deeds?: readonly RecordedDeed[];
   readonly did?: RecordedAct;
   /** The amount that what the thing went into or came out of was divided from, when it is part of one. */
@@ -281,7 +285,10 @@ export function actsOfMove(
 ): RecordedActs {
   const deeds = deedsOfMove(act, held, action, asked);
   const beside = "containerId" in action ? action.containerId : undefined;
-  return actsOf(act, deeds, action.objectId, PLAIN[action.kind], beside);
+  return {
+    ...actsOf(act, deeds, action.objectId, PLAIN[action.kind], beside),
+    ...(act.perception && { handling: moveDetail(act, held, action, asked) }),
+  };
 }
 
 /**
@@ -368,7 +375,7 @@ export function perceiveDeeds(
     attribution,
     payload,
   }: Pick<RecordedVisitorEvent, "eventId" | "commandId" | "attribution" | "payload">,
-  { deeds = [], did }: RecordedActs,
+  { deeds = [], did, handling }: RecordedActs,
   where: {
     readonly type?: "visitor.fastening" | typeof VISITOR_MOBILITY | typeof VISITOR_COMMONS;
     readonly targetId: string;
@@ -385,6 +392,10 @@ export function perceiveDeeds(
       state,
       {
         ...where,
+        ...(handling && {
+          handling,
+          witnesses: (payload as { witnesses: readonly string[] }).witnesses,
+        }),
         eventId,
         commandId,
         withoutSight: (did ?? deeds[0])?.withoutSight,
@@ -421,6 +432,26 @@ export function recoverActs(event: RecordedVisitorEvent): PerceiveRecorded | und
 }
 function recoverDeeds(event: RecordedVisitorEvent): PerceiveRecorded | undefined {
   const acts = event.payload as RecordedActs;
+  const { handling, exchange } = acts;
+  if (handling && exchange)
+    return (state, policy, options) =>
+      perceiveVisitorSpeech(
+        state,
+        {
+          type: event.type,
+          eventId: event.eventId,
+          commandId: event.commandId,
+          spaceId: exchange.spaceId,
+          handling,
+          observers: exchange.seen.map((observerId) => ({
+            observerId,
+            modality: "sight",
+            reasonCode: "space-contents",
+          })),
+        },
+        policy,
+        options,
+      );
   const { action, fact, prior } = event.payload as {
     readonly prior?: readonly unknown[];
     /** What a move moved. */

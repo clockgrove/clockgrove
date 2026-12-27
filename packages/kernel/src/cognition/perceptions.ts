@@ -389,6 +389,8 @@ function deedIsIn(
 }
 
 export interface UseSource {
+  readonly handling?: PerceivedEvent["handling"];
+  readonly witnesses?: readonly string[];
   readonly eventId: string;
   readonly commandId: string;
   readonly targetId: string;
@@ -746,6 +748,10 @@ function ordinaryObservations(
       spaceId,
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
+      ...("handling" in source &&
+        source.handling &&
+        sense === "sight" &&
+        source.witnesses?.includes(reason.observerId) && { handling: source.handling }),
       ...(bearers && { actorIds: bearers }),
       ...(lapsed?.type === "way.released" &&
         sense === "sight" && { releasedWays: lapsed.payload.exits }),
@@ -890,6 +896,7 @@ export interface SpeechObserver {
 
 // package-export
 export interface SpeechSource {
+  readonly handling?: PerceivedEvent["handling"];
   readonly passage?: PerceivedEvent["passage"];
   readonly lightActor?: PerceivedEvent["lightActor"];
   readonly lightAction?: PerceivedEvent["lightAction"];
@@ -953,6 +960,7 @@ export function perceiveRecordedSpeech(
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
         actorId: source.actorId ?? null,
+        handling: source.handling,
         passage: source.passage,
         lightAction: source.lightAction,
         injury: source.injury,
@@ -1125,6 +1133,7 @@ function perceptionDraft(input: {
     readonly actorId: string | null;
     readonly actorIds?: readonly string[];
     readonly targetId: string | null;
+    readonly handling?: PerceivedEvent["handling"];
     readonly passage?: PerceivedEvent["passage"];
     readonly lightActor?: PerceivedEvent["lightActor"];
     readonly lightAction?: PerceivedEvent["lightAction"];
@@ -1154,6 +1163,8 @@ function perceptionDraft(input: {
             }),
           ...(reason.detailLevel === "full" &&
             perceived.releasedWays && { releasedWays: perceived.releasedWays }),
+          ...(reason.detailLevel === "full" &&
+            perceived.handling && { handling: perceived.handling }),
           ...(reason.detailLevel === "full" && perceived.passage && { passage: perceived.passage }),
           ...(perceived.wayHelp && { wayHelp: perceived.wayHelp }),
           ...(input.standingSound && { standingSound: input.standingSound }),

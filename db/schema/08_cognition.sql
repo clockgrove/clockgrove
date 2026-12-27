@@ -218,6 +218,16 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
        AND i.search_vector @@ clockgrove.actor_memory_query('VisitorTransition')
        AND i.content LIKE 'episode VisitorTransition %'
      ORDER BY i.actor_sequence DESC LIMIT 512
+  ), handled AS MATERIALIZED (
+    SELECT i.event_id, i.source_id
+      FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id) scope
+      JOIN clockgrove.cognitive_search i
+        ON i.tenant_id = row_tenant_id AND i.world_id = scope.world_id
+       AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
+       AND i.actor_sequence <= scope.through_sequence
+     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
+       AND (i.content LIKE 'episode visitor.mobility %' OR i.content LIKE 'episode visitor.commons %')
+     ORDER BY i.actor_sequence DESC LIMIT 512
   ), witnessed AS (
     SELECT p.event_id, clockgrove.cognitive_search_vector(format('%s %s %s',
              CASE r.perception #>> '{perceived,passage,direction}'
@@ -229,6 +239,19 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
       CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN passages p USING (source_id)
      WHERE r.source_event_type = 'VisitorTransition'
+    UNION ALL
+    SELECT h.event_id, clockgrove.cognitive_search_vector(format('%s %s %s %s %s %s',
+             r.perception #>> '{perceived,handling,act}',
+             r.perception #>> '{perceived,handling,name}',
+             r.perception #>> '{perceived,handling,thing}',
+             r.perception #>> '{perceived,handling,container}',
+             r.perception #>> '{perceived,handling,recipient}',
+             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted' END))
+      FROM (SELECT array_agg(source_id) AS ids FROM handled HAVING count(*) > 0) batch
+      CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
+      JOIN handled h USING (source_id)
+     WHERE r.source_event_type IN ('visitor.mobility', 'visitor.commons')
+       AND r.perception ->> 'modality' = 'sight' AND r.perception #> '{perceived,handling}' IS NOT NULL
   ), matches AS (
     SELECT event_id, NULL::integer AS passage_rank
       FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query)

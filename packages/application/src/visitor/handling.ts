@@ -1,0 +1,79 @@
+import type { PerceivedEvent } from "@clockgrove/contracts";
+import { guestLabel, type VisitorIdentity } from "@clockgrove/domain";
+import {
+  type MobilityAction,
+  visitorAudience,
+  visitorItem,
+  visitorItemById,
+  visitorsOf,
+} from "@clockgrove/kernel";
+import type { Held, VisitorAct } from "./act.js";
+
+type Handling = NonNullable<PerceivedEvent["handling"]>;
+
+// Discovery belongs to a visitor body. A watching character has only the public lit view,
+// including a group's appearance, never the handler's private handle.
+function thing(act: VisitorAct, id: string) {
+  const item = visitorItemById(act.policy, id);
+  return (item && visitorItem(act.policy, undefined, item, true)?.name) || "something";
+}
+
+function person(act: VisitorAct, who: VisitorIdentity) {
+  return visitorsOf(act.state).body(who)?.playerName ?? guestLabel(who.personaId) ?? "a visitor";
+}
+
+export function moveDetail(
+  act: VisitorAct,
+  held: Held,
+  action: Exclude<MobilityAction, { kind: "crossSpace" }>,
+  asked?: string,
+): Handling {
+  const base = {
+    name: asked ? thing(act, asked) : person(act, act),
+    thing: thing(act, action.objectId),
+  };
+  if (action.kind === "give") {
+    const to = action.recipient;
+    const other = held.holdings.presentRecipient;
+    const recipient =
+      to.kind === "character"
+        ? thing(act, to.objectId)
+        : other && other.recipientPersonaId === to.personaId
+          ? person(act, {
+              personaId: to.personaId,
+              principalId: other.recipientPrincipalId,
+              worldMembershipId: other.recipientWorldMembershipId,
+            })
+          : to.personaId === act.personaId
+            ? person(act, act)
+            : "a visitor";
+    return { ...base, act: "gave", recipient };
+  }
+  if ("containerId" in action)
+    return {
+      ...base,
+      act: action.kind === "placeInContainer" ? "put into" : "took out of",
+      container: thing(act, action.containerId),
+    };
+  return { ...base, act: action.kind === "pickup" ? "picked up" : "dropped" };
+}
+
+/** Offers and calls are commons facts, without a move or its deed witnesses. */
+export function exchange(act: VisitorAct, objectId: string, to?: VisitorIdentity) {
+  if (!act.perception) return {};
+  const { seen } = visitorAudience(
+    act.state,
+    act.spaceId,
+    act,
+    act.perception.policy,
+    to ? objectId : undefined,
+  );
+  if (!seen.length) return {};
+  const handling: Handling = {
+    act: to ? "offered" : "called back",
+    name: person(act, act),
+    thing: thing(act, objectId),
+    ...(to && { recipient: person(act, to) }),
+  };
+  return { handling, exchange: { spaceId: act.spaceId, seen } };
+}

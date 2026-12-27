@@ -75,6 +75,20 @@ function descriptionPolicy(value: unknown): PerceptionDescriptionPolicy {
 export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = false): string {
   const type = recall.source_event_type;
   const experience = object(object(recall.perception)?.perceived);
+  const handling = object(experience?.handling);
+  if (
+    (type === "visitor.mobility" || type === "visitor.commons") &&
+    handling &&
+    object(recall.perception)?.modality === "sight"
+  ) {
+    const quote = (value: unknown) => `${QUOTED_WORDS_MARKER} ${JSON.stringify(text(value))}`;
+    const other = handling.container
+      ? ` Container, ${quote(handling.container)}`
+      : handling.recipient
+        ? ` ${handling.act === "gave" ? "Accepted by" : "Offered to"}, ${quote(handling.recipient)}`
+        : "";
+    return `${indexed}. I saw who ${text(handling.act)} the thing. Person, ${quote(handling.name)} Thing, ${quote(handling.thing)}${other}`;
+  }
   const passage = object(experience?.passage);
   if (type === "VisitorTransition" && passage) {
     const sight = object(recall.perception)?.modality === "sight";
