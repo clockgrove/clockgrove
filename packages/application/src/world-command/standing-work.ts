@@ -1,12 +1,17 @@
-import { SPATIAL_MAX_TIME, type StandingInstruction, type VisitorBody, type WorldBehaviorPack } from "@clockgrove/domain";
-import { visitorActLength, VISITOR_ACT_KINDS } from "@clockgrove/kernel";
+import {
+  SPATIAL_MAX_TIME,
+  type StandingInstruction,
+  type VisitorBody,
+  type WorldBehaviorPack,
+} from "@clockgrove/domain";
+import { VISITOR_ACT_KINDS, visitorActLength } from "@clockgrove/kernel";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { familiesOf } from "../visitor/registered.js";
 import { ownDuration, visitorActKind } from "./play-time.js";
 import type { LockedPartitionState } from "./types.js";
 
-type Job = Extract<StandingInstruction,{kind:"work"}>;
-type Worker = Pick<VisitorBody,"personaId"> & {
+type Job = Extract<StandingInstruction, { kind: "work" }>;
+type Worker = Pick<VisitorBody, "personaId"> & {
   installed: InstalledVisitorPolicy;
   behavior: WorldBehaviorPack;
   locked: LockedPartitionState;
@@ -14,37 +19,57 @@ type Worker = Pick<VisitorBody,"personaId"> & {
 
 /** Admit only ordinary acts. An instruction cannot carry a control, a confirmation,
  * a second command or a grant its standing membership did not establish. */
-export function jobOf(job: Job, {installed, behavior, locked, personaId}: Worker) {
- const {type,payload: fields} = job;
- if (["visitor.stand","visitor.try","visitor.referee","visitor.join","visitor.leave","visitor.bring","visitor.withdraw"].includes(type) ||
- "schemaVersion" in fields || "confirmCommandId" in fields) return;
- const payload = {...fields,schemaVersion:1};
- const kind = visitorActKind(type,payload);
- if(!installed.policy.workActs?.includes(kind) || !VISITOR_ACT_KINDS.includes(kind)) return;
- const takes = locked.clockPolicy?.time === "play" ? BigInt(visitorActLength(installed.policy,kind)) :
- ownDuration(installed.policy,kind,behavior.policy.utility?.work?.turnMs);
- if (!takes) return;
- try {
- const family = familiesOf(type).find(f=>f.decode({type,payload,installed,personaId}));
- if (!family || family.carries || (family.grant && family.grant(type)!=="runtime:world-command")) return;
- } catch {
- // The ordinary family decoder can reject malformed operands by throwing.
- return;
- }
- return {type,payload,takes};
+export function jobOf(job: Job, { installed, behavior, locked, personaId }: Worker) {
+  const { type, payload: fields } = job;
+  if (
+    [
+      "visitor.stand",
+      "visitor.try",
+      "visitor.referee",
+      "visitor.join",
+      "visitor.leave",
+      "visitor.bring",
+      "visitor.withdraw",
+    ].includes(type) ||
+    "schemaVersion" in fields ||
+    "confirmCommandId" in fields
+  )
+    return;
+  const payload = { ...fields, schemaVersion: 1 };
+  const kind = visitorActKind(type, payload);
+  if (!installed.policy.workActs?.includes(kind) || !VISITOR_ACT_KINDS.includes(kind)) return;
+  const takes =
+    locked.clockPolicy?.time === "play"
+      ? BigInt(visitorActLength(installed.policy, kind))
+      : ownDuration(installed.policy, kind, behavior.policy.utility?.work?.turnMs);
+  if (!takes) return;
+  try {
+    const family = familiesOf(type).find((f) => f.decode({ type, payload, installed, personaId }));
+    if (
+      !family ||
+      family.carries ||
+      (family.grant && family.grant(type) !== "runtime:world-command")
+    )
+      return;
+  } catch {
+    // The ordinary family decoder can reject malformed operands by throwing.
+    return;
+  }
+  return { type, payload, takes };
 }
 
 export function nextJob(job: Job, now: bigint, takes: bigint, busy: bigint = now) {
- const end = (busy>now?busy:now)+takes;
- const until = job.until === undefined ? SPATIAL_MAX_TIME : BigInt(job.until);
- return (end<until?end:until).toString();
+  const end = (busy > now ? busy : now) + takes;
+  const until = job.until === undefined ? SPATIAL_MAX_TIME : BigInt(job.until);
+  return (end < until ? end : until).toString();
 }
 
-export function pressing(body: VisitorBody, {policy}: WorldBehaviorPack) {
- const {needs} = body;
- if(!needs || !policy.wellbeing) return;
- if(needs.health===0 || needs.health<policy.wellbeing.criticalHealth) return "Your health needs urgent attention.";
- if(needs.thirst>=policy.wellbeing.urgentThirst) return "You are too thirsty to keep working.";
- if(needs.hunger>=policy.wellbeing.urgentHunger) return "You are too hungry to keep working.";
- return;
+export function pressing(body: VisitorBody, { policy }: WorldBehaviorPack) {
+  const { needs } = body;
+  if (!needs || !policy.wellbeing) return;
+  if (needs.health === 0 || needs.health < policy.wellbeing.criticalHealth)
+    return "Your health needs urgent attention.";
+  if (needs.thirst >= policy.wellbeing.urgentThirst) return "You are too thirsty to keep working.";
+  if (needs.hunger >= policy.wellbeing.urgentHunger) return "You are too hungry to keep working.";
+  return;
 }

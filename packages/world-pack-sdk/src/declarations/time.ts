@@ -83,9 +83,14 @@ function rousing(value: unknown, path: string): readonly RousingEvent[] {
 export const timeDeclaration: VisitorDeclaration<"time"> = {
   id: "time",
   policy: {
-    workActs: { order: 55, read(value,path) {
-      return list(value,path).map((kind,index)=>text(kind, `${path}[${index}]`, "INVALID_POLICY"));
-    }},
+    workActs: {
+      order: 55,
+      read(value, path) {
+        return list(value, path).map((kind, index) =>
+          text(kind, `${path}[${index}]`, "INVALID_POLICY"),
+        );
+      },
+    },
     actLengths: { order: 52, read: actLengths },
     steppedOutBody: {
       order: 53,

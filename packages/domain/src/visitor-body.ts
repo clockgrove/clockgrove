@@ -76,7 +76,9 @@ export interface VisitorBody extends VisitorIdentity {
 
 const id = z.string().min(1);
 
-const standingTime = z.string().regex(/^(0|[1-9][0-9]{0,18})$/)
+const standingTime = z
+  .string()
+  .regex(/^(0|[1-9][0-9]{0,18})$/)
   .refine((t) => t.length < 19 || t <= SPATIAL_MAX_TIME.toString());
 
 export const standingInstruction = z.discriminatedUnion("kind", [
@@ -103,7 +105,12 @@ export const standingInstruction = z.discriminatedUnion("kind", [
 ]);
 export type StandingInstruction = z.infer<typeof standingInstruction>;
 export const standingAct = z.union([
-  z.strictObject({ cause: id, instruction: standingInstruction, due: standingTime.optional(), leader: id.optional() }),
+  z.strictObject({
+    cause: id,
+    instruction: standingInstruction,
+    due: standingTime.optional(),
+    leader: id.optional(),
+  }),
   z.strictObject({ cause: id, ended: id, by: id }),
 ]);
 export type StandingAct = z.infer<typeof standingAct>;

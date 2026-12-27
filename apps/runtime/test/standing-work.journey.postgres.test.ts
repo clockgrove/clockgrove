@@ -1,81 +1,153 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Standing work uses its player's grant, object and elapsed time on either clock, recording private stops and replayable effects.
-import {executeWorldCommand,verifyPartitionReplay} from "@clockgrove/application";
-import {decodeOpaqueId} from "@clockgrove/contracts";
-import {PostgreSqlArtifactStore,PostgreSqlDueWorkReader,PostgreSqlWorldCommandJournal,PostgreSqlWorldOwnerReader} from "@clockgrove/persistence";
-import {decodeResource,encodeResource} from "@clockgrove/world-pack-sdk";
-import {expect,it} from "vitest";
-import {type Json,sha256Hex} from "../../../packages/simulator/test/fixtures/lamp-hall.js";
-import {editVisitorPolicy} from "../../../packages/simulator/test/fixtures/winnability.js";
+import { executeWorldCommand, verifyPartitionReplay } from "@clockgrove/application";
+import { decodeOpaqueId } from "@clockgrove/contracts";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlDueWorkReader,
+  PostgreSqlWorldCommandJournal,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { expect, it } from "vitest";
+import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import {withDisposableDatabase} from "../../../scripts/database/lib.mjs";
-import {perceptionReplayPorts} from "../src/perceptions.js";
-import {visitorFixture} from "./visitor-fixture.js";
-import {advanceCommand,commandRequest,type DatabaseFixture,withClient} from "./world-fixture.js";
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { perceptionReplayPorts } from "../src/perceptions.js";
+import { visitorFixture } from "./visitor-fixture.js";
+import {
+  advanceCommand,
+  commandRequest,
+  type DatabaseFixture,
+  withClient,
+} from "./world-fixture.js";
 
-for(const time of ["own","play"] as const) it(`works by the clock and reports why it stopped (${time})`,async()=>{
- await withDisposableDatabase(async(fixture:DatabaseFixture)=>{
- const world=await visitorFixture(fixture,"amounts",undefined,false,async source=>{
-  for(const path of ["policies/clock.json","policies/behavior.json"]){
-    const data=decodeResource(source.resources[path]!,path) as Json;
-    if(path.includes("clock")) data.time=time;
-    else Object.assign(data.policy.wellbeing,{urgentThirst:50});
-    source.resources[path]=encodeResource(data);
-    source.manifest.policies.find((item:Json)=>item.path===path).sha256=await sha256Hex(source.resources[path]);
-  }
-  await editVisitorPolicy(source,p=>({...p,playerNeeds:{},workActs:["amount-divide"],actLengths:{"amount-divide":100},
-   rousing:[{event:"VisitorSpeech",text:"You hear a voice."}]}));
- });
- const {submit,sql,identity,provisioned,visitors,authorization,target,route}=world;
- const scope={...target,...route};
- const start=BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
- const objectId="beacon.axe-01";
- const action={kind:"amount-divide",objectId,quantity:8};
- const stand=(key:string,options:object={})=>submit(key,{instruction:{kind:"work",type:"visitor.commons",payload:{action},...options}},null,identity,"visitor.stand");
- const advance=async(ms:bigint)=>{
- const command=advanceCommand(provisioned.world,`trusted:advance:work-${ms}`,start+ms,null);
- const answer=await withClient(fixture.environment,client=>executeWorldCommand(commandRequest(provisioned,command),{journal:new PostgreSqlWorldCommandJournal(client),behavior:{...provisioned.behavior,visitorPolicyFor:async()=>visitors.policy}}));
- expect(answer.value).not.toHaveProperty("refusal");
- expect(answer.events.some(event=>event.type==="visitor.standing"||event.type==="amount.divided")).toBe(false);
- };
- const ended=async(key:string)=>(await sql(`SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='${key}:event:0' AND payload ? 'ended'`)).trim();
- const cuts=async()=>JSON.parse(await sql("SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided'"));
- await submit("join");
- expect((await stand("other",{payload:{action:{kind:"amount-single",objectId}}})).outcome).toBe("rejected");
- expect((await stand("cut",{count:2})).outcome).toBe("committed");
- const pending=()=>withClient(fixture.environment,client=>new PostgreSqlDueWorkReader(client).pendingWork(authorization,scope));
- expect((await pending())?.nextDueAt).toBe(start+100n);
- await advance(99n);
- expect(await cuts()).toEqual([]);
- await advance(100n);
- expect((await pending())?.nextDueAt).toBe(start+200n);
- await advance(200n);
- expect(await cuts()).toEqual(["100","200"].map(ms=>[String(start+BigInt(ms)),"reader","cut:event:0"]));
- expect(await ended("cut")).toBe("You finished the work you asked for.");
- const owner=await withClient(fixture.environment,client=>new PostgreSqlWorldOwnerReader(client).hydrate(authorization,scope));
- expect(owner.document.state.entities.find(e=>e.objectId===objectId)?.resource?.quantity).toBe(4);
- await stand("empty");
- await advance(300n);
- expect(await ended("empty")).toBe("Take a whole number, and fewer than there are.");
- await stand("deadline",{until:String(start+350n)});
- await advance(350n);
- expect(await ended("deadline")).toBe("The time you set for work has come.");
- await stand("listen");
- await submit("sound",{action:{kind:"listen"}},null,identity,"visitor.sense");
- expect(await ended("listen")).toBe("You hear a voice.");
- await stand("thirst");
- await advance(60000n);
- expect(await ended("thirst")).toBe("You are too thirsty to keep working.");
- await stand("revoked");
- await sql("UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'");
- await advance(60100n);
- expect(await ended("revoked")).toBe("You can no longer act here.");
- expect(await cuts()).toHaveLength(2);
- await withClient(fixture.environment,async client=>{
- const verifier={...authorization,principalId:decodeOpaqueId(`system:world:${target.worldId}`,"PrincipalId")};
- const replay=await verifyPartitionReplay(verifier,scope,"exact",perceptionReplayPorts(client,new PostgreSqlArtifactStore(client),verifier));
- expect(replay.mismatches).toEqual([]);
- });
- });
-});
+for (const time of ["own", "play"] as const)
+  it(`works by the clock and reports why it stopped (${time})`, async () => {
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      const world = await visitorFixture(fixture, "amounts", undefined, false, async (source) => {
+        for (const path of ["policies/clock.json", "policies/behavior.json"]) {
+          const data = decodeResource(source.resources[path]!, path) as Json;
+          if (path.includes("clock")) data.time = time;
+          else Object.assign(data.policy.wellbeing, { urgentThirst: 50 });
+          source.resources[path] = encodeResource(data);
+          source.manifest.policies.find((item: Json) => item.path === path).sha256 =
+            await sha256Hex(source.resources[path]);
+        }
+        await editVisitorPolicy(source, (p) => ({
+          ...p,
+          playerNeeds: {},
+          workActs: ["amount-divide"],
+          actLengths: { "amount-divide": 100 },
+          rousing: [{ event: "VisitorSpeech", text: "You hear a voice." }],
+        }));
+      });
+      const { submit, sql, identity, provisioned, visitors, authorization, target, route } = world;
+      const scope = { ...target, ...route };
+      const start = BigInt(await sql("SELECT simulation_time FROM clockgrove.partition_states"));
+      const objectId = "beacon.axe-01";
+      const action = { kind: "amount-divide", objectId, quantity: 8 };
+      const stand = (key: string, options: object = {}) =>
+        submit(
+          key,
+          {
+            instruction: { kind: "work", type: "visitor.commons", payload: { action }, ...options },
+          },
+          null,
+          identity,
+          "visitor.stand",
+        );
+      const advance = async (ms: bigint) => {
+        const command = advanceCommand(
+          provisioned.world,
+          `trusted:advance:work-${ms}`,
+          start + ms,
+          null,
+        );
+        const answer = await withClient(fixture.environment, (client) =>
+          executeWorldCommand(commandRequest(provisioned, command), {
+            journal: new PostgreSqlWorldCommandJournal(client),
+            behavior: { ...provisioned.behavior, visitorPolicyFor: async () => visitors.policy },
+          }),
+        );
+        expect(answer.value).not.toHaveProperty("refusal");
+        expect(
+          answer.events.some(
+            (event) => event.type === "visitor.standing" || event.type === "amount.divided",
+          ),
+        ).toBe(false);
+      };
+      const ended = async (key: string) =>
+        (
+          await sql(
+            `SELECT payload->>'ended' FROM clockgrove.events WHERE causation_id='${key}:event:0' AND payload ? 'ended'`,
+          )
+        ).trim();
+      const cuts = async () =>
+        JSON.parse(
+          await sql(
+            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided'",
+          ),
+        );
+      await submit("join");
+      expect(
+        (await stand("other", { payload: { action: { kind: "amount-single", objectId } } }))
+          .outcome,
+      ).toBe("rejected");
+      expect((await stand("cut", { count: 2 })).outcome).toBe("committed");
+      const pending = () =>
+        withClient(fixture.environment, (client) =>
+          new PostgreSqlDueWorkReader(client).pendingWork(authorization, scope),
+        );
+      expect((await pending())?.nextDueAt).toBe(start + 100n);
+      await advance(99n);
+      expect(await cuts()).toEqual([]);
+      await advance(100n);
+      expect((await pending())?.nextDueAt).toBe(start + 200n);
+      await advance(200n);
+      expect(await cuts()).toEqual(
+        ["100", "200"].map((ms) => [String(start + BigInt(ms)), "reader", "cut:event:0"]),
+      );
+      expect(await ended("cut")).toBe("You finished the work you asked for.");
+      const owner = await withClient(fixture.environment, (client) =>
+        new PostgreSqlWorldOwnerReader(client).hydrate(authorization, scope),
+      );
+      expect(
+        owner.document.state.entities.find((e) => e.objectId === objectId)?.resource?.quantity,
+      ).toBe(4);
+      await stand("empty");
+      await advance(300n);
+      expect(await ended("empty")).toBe("Take a whole number, and fewer than there are.");
+      await stand("deadline", { until: String(start + 350n) });
+      await advance(350n);
+      expect(await ended("deadline")).toBe("The time you set for work has come.");
+      await stand("listen");
+      await submit("sound", { action: { kind: "listen" } }, null, identity, "visitor.sense");
+      expect(await ended("listen")).toBe("You hear a voice.");
+      await stand("thirst");
+      await advance(60000n);
+      expect(await ended("thirst")).toBe("You are too thirsty to keep working.");
+      await stand("revoked");
+      await sql(
+        "UPDATE clockgrove.world_memberships SET grants=ARRAY['runtime:world-observe'] WHERE principal_id='reader'",
+      );
+      await advance(60100n);
+      expect(await ended("revoked")).toBe("You can no longer act here.");
+      expect(await cuts()).toHaveLength(2);
+      await withClient(fixture.environment, async (client) => {
+        const verifier = {
+          ...authorization,
+          principalId: decodeOpaqueId(`system:world:${target.worldId}`, "PrincipalId"),
+        };
+        const replay = await verifyPartitionReplay(
+          verifier,
+          scope,
+          "exact",
+          perceptionReplayPorts(client, new PostgreSqlArtifactStore(client), verifier),
+        );
+        expect(replay.mismatches).toEqual([]);
+      });
+    });
+  });

@@ -1195,9 +1195,16 @@ export async function validateWorldPackSource(
             "no such kind of act, or one that never takes time",
           );
       visitor.workActs?.forEach((kind, i) => {
-        if (ports.visitorActs?.includes(kind) === false || visitor.actLengths?.[kind] === 0 ||
-          ["stand","join","leave","referee","bring","withdraw"].includes(kind))
-          fail("INVALID_POLICY", `${policy.loc}.workActs[${i}]`, "expected an ordinary timed visitor act");
+        if (
+          ports.visitorActs?.includes(kind) === false ||
+          visitor.actLengths?.[kind] === 0 ||
+          ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
+        )
+          fail(
+            "INVALID_POLICY",
+            `${policy.loc}.workActs[${i}]`,
+            "expected an ordinary timed visitor act",
+          );
       });
       visitor.rousing?.forEach(({ event }, i) => {
         if (ports.eventCatalog?.includes(event) === false)

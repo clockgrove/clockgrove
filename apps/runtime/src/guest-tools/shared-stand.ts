@@ -14,13 +14,16 @@ defineSharedTool<{ token: string; instruction: StandingInstruction }>({
         object({ kind: kind("follow"), personaId: text }),
         object({ kind: kind("lift"), personaId: text, objectId: text }),
         object({ kind: kind("task"), task: kind("listen", "touch") }),
-        object({
-          kind: kind("work"),
-          type: text,
-          payload: { type: "object", additionalProperties: true },
-          count: {type: "integer", minimum: 1},
-          until: {type:"string",pattern:"^(0|[1-9][0-9]{0,18})$"},
-        },["count","until"]),
+        object(
+          {
+            kind: kind("work"),
+            type: text,
+            payload: { type: "object", additionalProperties: true },
+            count: { type: "integer", minimum: 1 },
+            until: { type: "string", pattern: "^(0|[1-9][0-9]{0,18})$" },
+          },
+          ["count", "until"],
+        ),
         object({ kind: kind("wait"), perception: kind("arrival", "sound") }),
         object({
           kind: kind("until"),

@@ -23,7 +23,12 @@ import {
 import type { GamesState } from "@clockgrove/domain";
 import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
-import { STANDING_DUE, DUE_ORDER, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
+import {
+  DUE_ORDER,
+  readContinuation,
+  readPendingSchedules,
+  STANDING_DUE,
+} from "./postgres-schedules.js";
 import type { PostgreSqlBranchTimelines } from "./postgres-timeline-branches.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
