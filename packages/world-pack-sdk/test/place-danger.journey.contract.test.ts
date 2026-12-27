@@ -25,10 +25,14 @@ const setback = {
   healthCost: 2000,
 };
 
-it("binds danger and setback independently and leaves undeclared policies unchanged", () => {
+it("leaves undeclared policies unchanged", () => {
   expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
+  const withNeeds = { ...policy, game: { harm: true }, playerNeeds: {} };
+  expect(parseVisitorPolicy(withNeeds)).toStrictEqual(withNeeds);
+});
+
+it("binds danger and setback independently or together", () => {
   for (const playerNeeds of [
-    {},
     { dangers: [danger] },
     { setback: { ...setback, drop: "all" } },
     { dangers: [danger], setback },
