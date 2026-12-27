@@ -89,7 +89,7 @@ for (const time of ["own", "play"] as const)
       const cuts = async () =>
         JSON.parse(
           await sql(
-            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided' AND causation_id IS NOT NULL AND causation_id LIKE '%:event:0'",
+            "SELECT coalesce(json_agg(json_build_array(simulation_time::text,principal_id,causation_id) ORDER BY partition_sequence),'[]') FROM clockgrove.events WHERE event_type='amount.divided' AND command_id LIKE 'trusted:%'",
           ),
         );
       await submit("join");
@@ -106,6 +106,7 @@ for (const time of ["own", "play"] as const)
       expect((await pending())?.nextDueAt).toBe(start + 2000n);
       expect(await cuts()).toEqual([]);
       await advance(2000n);
+      expect(await ended("cut")).toBe("");
       expect((await pending())?.nextDueAt).toBe(start + 4000n);
       await advance(4000n);
       expect(await cuts()).toEqual(
