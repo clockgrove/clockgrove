@@ -149,6 +149,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   to check solo play against every legal cave decision.
 - [`pack make --pack <dir> (--seed <n> | --record <file>) --out <dir>`](made-worlds.md) makes a
   checked world from a generator pack and a seed, with no model, or replays a made world's record.
+  Only the world toolchain's `clockgrove` has it.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
   refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable

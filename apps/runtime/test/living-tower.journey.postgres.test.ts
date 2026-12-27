@@ -15,14 +15,16 @@ import { serving } from "./wickerfold-world.js";
 it("starts independent private climbs from a generated tower", async ({ onTestFinished }) => {
   const work = await mkdtemp(join(tmpdir(), "living-tower-"));
   onTestFinished(() => rm(work, { recursive: true, force: true }));
-  const simulator = join(import.meta.dirname, "../../../packages/simulator");
+  const packages = join(import.meta.dirname, "../../../packages");
   const pack = join(work, "tower");
   execFileSync(process.execPath, [
-    join(simulator, "cli/clockgrove.mjs"),
+    "--import",
+    join(packages, "simulator/cli/typescript-hooks.mjs"),
+    join(packages, "world-toolchain/src/clockgrove.mjs"),
     "pack",
     "make",
     "--pack",
-    join(simulator, "test/fixtures/tower"),
+    join(packages, "simulator/test/fixtures/tower"),
     "--seed",
     "0",
     "--out",
