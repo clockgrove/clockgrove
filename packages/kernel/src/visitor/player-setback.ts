@@ -37,10 +37,12 @@ export function recoverPlayer(
       ? relocated(state, keep, { spaceId, frameId })
       : state.entities;
   if (!moved) return;
+  let changed = moved !== state.entities;
   const entities = moved.map((item) => {
     const dropped = drop.has(item.objectId);
     const out = item.burning && carried && carried.has(item.objectId);
     if (!dropped && !out) return item;
+    changed = true;
     const { heldBy, burning, ...rest } = item;
     return { ...rest, ...(!dropped && heldBy && { heldBy }), ...(!out && burning && { burning }) };
   });
@@ -52,7 +54,7 @@ export function recoverPlayer(
       0,
     );
   return withPlacedBody(
-    { ...state, entities },
+    { ...state, entities, revision: changed ? state.revision + 1n : state.revision },
     {
       ...rest,
       spaceId,
