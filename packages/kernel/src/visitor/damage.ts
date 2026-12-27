@@ -421,15 +421,20 @@ function settleDamage<P extends WorldPersonaId | undefined>(
   }
 
   function use(visitor: DamageVisitor, action: Extract<DamageAct, { toolId: ObjectId }>) {
-    const { targetId, toolId } = action;
-    const strike = action.kind === "strike";
+    const { toolId } = action;
+
     const resident =
-      action.kind === "hit" && policy.playerNeeds?.harmSteps?.blow && isCharacter(get(targetId));
-    const piece = strike ? undefined : get(targetId)?.damage?.piece;
+      action.kind === "hit" &&
+      policy.playerNeeds?.harmSteps?.blow &&
+      isCharacter(get(action.targetId));
+    const piece = action.kind === "strike" ? undefined : get(action.targetId)?.damage?.piece;
     const itself =
-      action.kind === "mend" && action.materialId === targetId && !!piece?.whole && !piece.heap;
+      action.kind === "mend" &&
+      action.materialId === action.targetId &&
+      !!piece?.whole &&
+      !piece.heap;
     const ids = [
-      ...(strike ? [] : [targetId]),
+      ...(action.kind === "strike" ? [] : [action.targetId]),
       toolId,
       ...(action.kind === "mend" && !itself ? [action.materialId] : []),
     ];
@@ -446,30 +451,31 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         visitor.senses && { personaId: visitor.personaId, senses: visitor.senses },
       );
       if (denial) return denial;
-      if (protectedBody(get(id)!) && !(resident && id === targetId)) return body();
+      if (protectedBody(get(id)!) && !(resident && id === action.targetId)) return body();
     }
     if (!view?.get(toolId)?.held) return refuse("not-held", "Carry the tool first.");
     const tool = get(toolId)!;
     const weight = substance(policy, tool);
-    if (strike || resident) {
+    if (action.kind === "strike" || resident) {
       if (!weight) return refuse("no-matter", "The mass and material must be known.");
       if (!visitor.contact) return body();
       const actor = visitor.contact.actor;
-      if (strike) {
+      if (action.kind === "strike") {
         const targets = state.visitors?.filter(
-          (b) => b.personaId === targetId && b.spaceId === spaceId && !b.needs?.diedBy,
+          (b) => b.personaId === action.targetId && b.spaceId === spaceId && !b.needs?.diedBy,
         );
         if (
-          targetId === personaId ||
+          action.targetId === personaId ||
           targets?.length !== 1 ||
           visitorDark(policy, spaceId, state, visitor.senses)
         )
           return refuse("target-unreachable", "That player is out of reach.");
         contacts.push({ kind: "blow", actor, target: targets[0]!, toolId });
-      } else contacts.push({ kind: "blow", actor, target: { objectId: targetId }, toolId });
+      } else contacts.push({ kind: "blow", actor, target: { objectId: action.targetId }, toolId });
       affected.add(toolId);
       return wear(tool, weight);
     }
+    const targetId = action.targetId;
     const target = get(targetId)!;
     const struck = substance(policy, target);
     const unknown = refuse("no-matter", "The mass and material must be known.");

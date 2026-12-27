@@ -17,6 +17,7 @@ import {
   type WorldCommandStep,
   withoutBeliefs,
 } from "../src/index.js";
+import { visitorReceipt } from "../src/visitor/registered.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const world = await wellbeingWorld({
@@ -541,7 +542,9 @@ it("refuses an unagreed strike, replays a blow and landing and waits for persona
     health: 7500,
     injury: { cause: hit.events[0]!.eventId },
   });
-  expect(withoutBeliefs(hit.events[0]!).payload).toEqual({});
+  expect(
+    withoutBeliefs(visitorReceipt(hit.events[0]! as Parameters<typeof visitorReceipt>[0])).payload,
+  ).toEqual({});
   expect(
     decodeCanonicalNode((hit.events[0]!.payload as { damage: CanonicalNode }).damage),
   ).toMatchObject({
