@@ -79,6 +79,9 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
     act: "accept",
     thingId: (await run(b, "shared_look")).gifts[0].id,
   });
+  const history = (await run(b, "play_why", { thing: hammer })).entries;
+  expect(history).toContainEqual(expect.objectContaining({ text: "You accepted Hammer." }));
+  expect(history).not.toContainEqual(expect.objectContaining({ text: "You gave away Hammer." }));
   await carry(b, "give", a.personaId);
   await doAct(a, "shared_carry", {
     act: "accept",
