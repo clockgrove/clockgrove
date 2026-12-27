@@ -292,6 +292,12 @@ function settleDamage(
     const links =
       !single && state.structuralRelationships?.filter((r) => r.fromId === id || r.toId === id);
     // Remember sight of the original even if its last loose fragment is later spent.
+    const visibleToRoom = visitorInView(
+      policy,
+      { state, possessions },
+      undefined,
+      thing.spaceId,
+    )?.has(id);
     const seenBy =
       visitorBodySenses(policy).includes("sight") &&
       !visitorDark(policy, thing.spaceId, state, visitor.senses)
@@ -300,7 +306,8 @@ function settleDamage(
               (body) =>
                 body.spaceId === thing.spaceId &&
                 !body.steppedOut &&
-                visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id),
+                (visibleToRoom ||
+                  visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
             )
             .map(visitorKey)
         : undefined;

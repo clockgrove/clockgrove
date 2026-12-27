@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DomainValidationError } from "../actor-process.js";
 import {
   materialQuantitySchema,
   physicsSchema,
@@ -124,13 +125,17 @@ export const damageSection: WorldSection<"damage"> = {
   id: "damage",
   state: {
     breaks: {
+      ends: true,
       check(state) {
         if (!state.breaks) return;
         if (
           state.breaks.length > WORLD_MAX_THINGS ||
           new Set(state.breaks.map((b) => b.thing.objectId)).size !== state.breaks.length
         )
-          throw new TypeError("Invalid outstanding breaks");
+          throw new DomainValidationError(
+            "state.breaks",
+            "expected distinct outstanding breaks within the world limit",
+          );
       },
     },
     structure: {

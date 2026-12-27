@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 24
+// test-seconds: 35
 // test-claim: Only the starter can confirm restoration, with support checks, game help and witness history.
 // test-reason: Exercises MCP, kept-world authority, the command transaction and PostgreSQL journal replay.
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
@@ -133,10 +133,17 @@ it("returns a broken support and then its fallen part, with a witnessed record",
   expect(why.entries).toContainEqual(
     expect.objectContaining({ text: expect.stringContaining("was restored") }),
   );
+  expect((await play({ kind: "go", exit: "north" }, friend.token)).outcome.status).toBe(
+    "committed",
+  );
   const stand = (await play(restore(desk))).outcome;
   expect(stand.reason).toContain("stand again");
   await act({ ...restore(desk), confirm: stand.confirm });
   expect((await play(restore(desk))).outcome.code).toBe("not-lost");
+  const away = await ask("play_why", { token: friend.token, thing: desk });
+  expect(away.entries).not.toContainEqual(
+    expect.objectContaining({ text: expect.stringContaining("was restored") }),
+  );
   const ash = restore("beacon.axe-01");
   const ashes = (await play(ash)).outcome;
   expect(ashes).toMatchObject({

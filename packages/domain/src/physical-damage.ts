@@ -34,6 +34,7 @@ export function trackBreaks(state: WorldState, losses: readonly OutstandingBreak
     if (piece && findEntity(state.entities, piece.whole?.objectId ?? piece.origin ?? piece.from))
       pending.delete(id);
   }
+  if (!losses.length && pending.size === breaks.length) return state;
   return pending.size ? { ...rest, breaks: [...pending.values()] } : rest;
 }
 
