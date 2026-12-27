@@ -20,7 +20,6 @@ DROP TRIGGER keep_fork_row ON clockgrove.partition_state_rows;
 CREATE OR REPLACE FUNCTION clockgrove.keep_fork_row() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
-  IF clockgrove.taking_back() THEN RETURN NULL; END IF;
   IF TG_TABLE_NAME='partition_schedules' THEN
     -- Only pending occurrences enter a cut. A completed occurrence becoming pending
     -- again needs an absence marker, but retiring a completed one changes nothing.
@@ -49,18 +48,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.keep_fork_row() FROM PUBLIC;
 CREATE TRIGGER keep_fork_row_insert AFTER INSERT ON clockgrove.partition_state_rows
-  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_row_update AFTER UPDATE ON clockgrove.partition_state_rows
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_row_delete AFTER DELETE ON clockgrove.partition_state_rows
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 
 CREATE TRIGGER keep_fork_schedule_insert AFTER INSERT ON clockgrove.partition_schedules
-  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_schedule_update AFTER UPDATE ON clockgrove.partition_schedules
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_schedule_delete AFTER DELETE ON clockgrove.partition_schedules
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 
 -- Keep only fields read by the cut. In particular never retain cognitive event payloads,
 -- document bodies, belief contents, or policy evidence. Keys are immutable within a row.
@@ -168,9 +173,8 @@ CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.pa
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_pass_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
--- Undo renews pending firings under fresh IDs. Earlier cuts must exclude those IDs.
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_firings
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.keep_fork_input();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.perception_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
@@ -477,3 +481,39 @@ ALTER POLICY tenant_isolation ON clockgrove.partition_state_rows
 ALTER POLICY tenant_isolation ON clockgrove.partition_schedules
   USING (tenant_id = (SELECT CASE WHEN clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
     THEN clockgrove.runtime_tenant_id() END));
+
+CREATE OR REPLACE FUNCTION clockgrove.renew_firings(t text, tl text, since timestamptz, went bigint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  firing clockgrove.rule_firings;
+  was jsonb;
+  anew text;
+BEGIN
+  FOR firing IN SELECT f.* FROM clockgrove.rule_firings f JOIN clockgrove.command_receipts r ON (r.tenant_id, r.command_id) = (f.tenant_id, f.command_id)
+     WHERE (f.tenant_id, f.timeline_id, f.disposition) = (t, tl, 'pending')
+       AND CASE WHEN r.status = 'committed' AND r.canonical_event_ids <> '{}' THEN EXISTS (
+           SELECT FROM clockgrove.journal_events e JOIN clockgrove.taken_back gone USING (tenant_id, timeline_id, partition_id)
+            WHERE (e.tenant_id, e.timeline_id, e.command_id) = (t, tl, f.command_id)
+              AND e.partition_sequence > gone.after_sequence AND e.partition_sequence <= gone.through_sequence)
+         -- One that changed nothing left no event to go by.
+         ELSE r.status IN ('committed', 'rejected') AND r.committed_at >= since END LOOP
+    was := to_jsonb(firing);
+    anew := encode(sha256(convert_to(firing.firing_id || '/line/' || went, 'UTF8')), 'hex');
+    DELETE FROM clockgrove.rule_firings f WHERE (f.tenant_id, f.firing_id) = (t, firing.firing_id);
+    INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
+      VALUES (t, firing.world_id, tl, 'rule_firings', was, went - 1);
+    -- An undo to an earlier point finds the firing as it was.
+    INSERT INTO clockgrove.undo_images (tenant_id, timeline_id, store, row_key, was)
+      VALUES (t, tl, 'rule_firings', jsonb_build_object('tenant_id', t, 'firing_id', firing.firing_id), was),
+             (t, tl, 'rule_firings', jsonb_build_object('tenant_id', t, 'firing_id', 'rule-firing:' || anew), NULL);
+    -- Restoration skips fork triggers, but renewal creates a key absent at earlier points.
+    INSERT INTO clockgrove.fork_row_changes (tenant_id, timeline_id, partition_id, collection, store, row_key, was)
+      VALUES (t, tl, '', '', 'rule_firings', jsonb_build_array(firing.firing_id)::text,
+                jsonb_build_object('firing_id', firing.firing_id, 'partition_id', firing.partition_id,
+                                   'disposition', firing.disposition)),
+             (t, tl, '', '', 'rule_firings', jsonb_build_array('rule-firing:' || anew)::text, NULL);
+    firing.firing_id := 'rule-firing:' || anew;
+    firing.command_id := 'trusted:rule:' || anew;
+    INSERT INTO clockgrove.rule_firings SELECT firing.*;
+  END LOOP;
+END $$;

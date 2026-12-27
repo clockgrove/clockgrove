@@ -68,7 +68,6 @@ ALTER TABLE clockgrove.fork_row_changes FORCE ROW LEVEL SECURITY;
 CREATE FUNCTION clockgrove.keep_fork_row() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
-  IF clockgrove.taking_back() THEN RETURN NULL; END IF;
   IF TG_TABLE_NAME='partition_schedules' THEN
     -- Only pending occurrences enter a cut. A completed occurrence becoming pending
     -- again needs an absence marker, but retiring a completed one changes nothing.
@@ -97,18 +96,24 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.keep_fork_row() FROM PUBLIC;
 CREATE TRIGGER keep_fork_row_insert AFTER INSERT ON clockgrove.partition_state_rows
-  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_row_update AFTER UPDATE ON clockgrove.partition_state_rows
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_row_delete AFTER DELETE ON clockgrove.partition_state_rows
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 
 CREATE TRIGGER keep_fork_schedule_insert AFTER INSERT ON clockgrove.partition_schedules
-  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING NEW TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_schedule_update AFTER UPDATE ON clockgrove.partition_schedules
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 CREATE TRIGGER keep_fork_schedule_delete AFTER DELETE ON clockgrove.partition_schedules
-  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.keep_fork_row();
+  REFERENCING OLD TABLE AS changed FOR EACH STATEMENT
+  WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_row();
 
 -- Keep only fields read by the cut. In particular never retain cognitive event payloads,
 -- document bodies, belief contents, or policy evidence. Keys are immutable within a row.
@@ -216,9 +221,8 @@ CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.pa
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_pass_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
--- Undo renews pending firings under fresh IDs. Earlier cuts must exclude those IDs.
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.rule_firings
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.keep_fork_input();
+  FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.perception_cursors
   FOR EACH ROW WHEN (NOT clockgrove.taking_back()) EXECUTE FUNCTION clockgrove.keep_fork_input();
 CREATE TRIGGER keep_fork_input AFTER INSERT OR UPDATE OR DELETE ON clockgrove.cognitive_events
