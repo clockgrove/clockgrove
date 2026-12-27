@@ -173,10 +173,11 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       simulationTime: state.simulationTime.toString(),
     };
     const next = replay(state, payload);
-    const entry = payload.latch?.condition === "broken" && force
-      ? forcedEntry({...act, after:next},payload.latch.id)
-      : undefined;
-    const append = acting.append(VISITOR_FASTENING, entry ? {...payload,entry} : payload, {
+    const entry =
+      payload.latch?.condition === "broken" && force
+        ? forcedEntry({ ...act, after: next }, payload.latch.id)
+        : undefined;
+    const append = acting.append(VISITOR_FASTENING, entry ? { ...payload, entry } : payload, {
       changed: next,
       settlement: { ...settling(act), action: { kind: "use", after: next } },
       receipt: { fastening: payload.outcome },
@@ -206,10 +207,10 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
   },
   replay: { [VISITOR_FASTENING]: replay },
   recover(event) {
-    const {entry} = event.payload as Recorded;
+    const { entry } = event.payload as Recorded;
     if (!entry) return;
-    const {deed, targetId, spaceId} = entry;
-    return perceiveDeeds(event, {deeds:[deed]}, {type:VISITOR_FASTENING, targetId, spaceId});
+    const { deed, targetId, spaceId } = entry;
+    return perceiveDeeds(event, { deeds: [deed] }, { type: VISITOR_FASTENING, targetId, spaceId });
   },
   receipt: fasteningReceipt,
 };

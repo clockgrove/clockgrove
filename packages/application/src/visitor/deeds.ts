@@ -128,15 +128,20 @@ function onDoer(act: SettledAct, { holdings }: Held, id: string, asked: Asked): 
 /** Resolve a broken latch by its installed identity, even when forced from the far side. */
 export function forcedEntry(act: SettledAct, latchId: string) {
   if (!act.perception?.policy.deeds) return;
-  const on = act.policy.fastenings?.find(item => item.id === latchId)?.on;
+  const on = act.policy.fastenings?.find((item) => item.id === latchId)?.on;
   if (!on) return;
   const targetId = "entityId" in on ? on.entityId : on.spaceId;
-  const {ownerId, ...leave} = ownerIn(act, targetId);
+  const { ownerId, ...leave } = ownerIn(act, targetId);
   if (ownerId === undefined || ownerId === act.personaId) return;
   return {
     spaceId: act.spaceId,
     targetId,
-    deed: recorded(act, {kind:"forced", ownerId, ...leave, ...("entityId" in on && {thingId: targetId})}),
+    deed: recorded(act, {
+      kind: "forced",
+      ownerId,
+      ...leave,
+      ...("entityId" in on && { thingId: targetId }),
+    }),
   };
 }
 

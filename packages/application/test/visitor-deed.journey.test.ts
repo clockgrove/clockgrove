@@ -110,7 +110,9 @@ const senses = (dark: boolean, access: readonly object[] = [], deeds = false) =>
         },
       },
     },
-    ...(deeds ? [{id:"deeds",version:1,value:{type:"clockgrove.deed-policy",schemaVersion:1}}] : []),
+    ...(deeds
+      ? [{ id: "deeds", version: 1, value: { type: "clockgrove.deed-policy", schemaVersion: 1 } }]
+      : []),
     { id: "ways", version: 1, value: visitors(dark) },
     {
       id: "rules",
@@ -188,8 +190,9 @@ async function lived(
   rules = {},
   access: readonly object[] = [],
   burning: readonly string[] = [],
+  deeds = false,
 ) {
-  const perception = senses(dark, access, "deeds" in rules);
+  const perception = senses(dark, access, deeds);
   const page: (WorldCommandAppend["events"][number] & { commandId: string })[] = [];
   const live: PerceivedCognition[] = [];
   let state: WorldState = start;
@@ -395,18 +398,33 @@ const takenAndReturned = (deed: object) =>
   Object.entries({ took: deed, returned: { ...deed, atRevision: 9 } });
 
 it("remembers forced entry only as witnessed, live and on replay", async () => {
-  const force: Act = ["visitor.force",{target:"jar"},[]];
-  const policy = {fastenings:[{id:"lid",kind:"latch",on:{entityId:"jar"},withstands:1}]};
-  const enabled = {deeds:true};
-  const visible = [["forced",what]];
-  const distant = [["forced",{...heard, heard:{at:"yard",distance:1,way:hall}}]];
-  expect(await acts(false,[force],birth,policy,enabled)).toEqual({keeper:visible,smith:visible,porter:distant});
-  const unseen = [["forced",{...heard,placeId:hall}]];
-  expect(await acts(true,[force],birth,policy,enabled)).toEqual({keeper:unseen,smith:unseen,porter:distant});
-  const plain = await lived(false,[force],birth,policy);
-  expect(plain.beliefs).toEqual({keeper:[],smith:[],porter:[]});
-  expect(plain.page.find(event=>event.type==="visitor.fastening")?.payload).toEqual({
-    latch:{id:"lid",condition:"broken"},displaced:[],outcome:"forced",revision:"8",simulationTime:"100"
+  const force: Act = ["visitor.force", { target: "jar" }, []];
+  const policy = {
+    fastenings: [
+      { id: "lid", kind: "latch", on: { entityId: "jar" }, fastened: true, withstands: 1 },
+    ],
+  };
+  const visible = [["forced", what]];
+  const distant = [["forced", { ...heard, heard: { at: "yard", distance: 1, way: hall } }]];
+  expect(await acts(false, [force], birth, policy, {}, [], [], true)).toEqual({
+    keeper: visible,
+    smith: visible,
+    porter: distant,
+  });
+  const unseen = [["forced", { ...heard, placeId: hall }]];
+  expect(await acts(true, [force], birth, policy, {}, [], [], true)).toEqual({
+    keeper: unseen,
+    smith: unseen,
+    porter: distant,
+  });
+  const plain = await lived(false, [force], birth, policy);
+  expect(plain.beliefs).toEqual({ keeper: [], smith: [], porter: [] });
+  expect(plain.page.find((event) => event.type === "visitor.fastening")?.payload).toEqual({
+    latch: { id: "lid", condition: "broken" },
+    displaced: [],
+    outcome: "forced",
+    revision: "8",
+    simulationTime: "100",
   });
 });
 
