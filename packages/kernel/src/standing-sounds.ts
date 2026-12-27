@@ -98,6 +98,7 @@ export function heardStandingSounds(
   spaceId: SpaceId,
   burning: ReadonlySet<string>,
   state?: WorldState,
+  heard?: (id: string) => void,
 ): readonly HeardSound[] {
   if (!policy.standingSounds?.length) return [];
   const sounds = policy.standingSounds;
@@ -107,7 +108,9 @@ export function heardStandingSounds(
     const origin = source(sound, state);
     if (!origin || silent(policy, sound, origin, burning)) return [];
     const route = routes(rooms, origin, sound.radius).get(spaceId);
-    return route ? [heardAs(rooms, sound, origin, spaceId, route.ways)] : [];
+    if (!route) return [];
+    heard?.(sound.id);
+    return [heardAs(rooms, sound, origin, spaceId, route.ways)];
   });
 }
 

@@ -146,6 +146,7 @@ export function withActs(
     after,
     state,
     events,
+    gameEvidence: [step, ...acts].flatMap((one) => one.gameEvidence ?? []),
     gameMoves: [step, ...acts].flatMap((one) => one.gameMoves ?? []),
     privateResponses,
     // A command has one dispatch, whichever of its acts the world reacts to, and it counts them all.
