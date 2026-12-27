@@ -1,4 +1,4 @@
-import { decideVisitorAction } from "@clockgrove/kernel";
+import { canOfferMove, visitorInventory } from "@clockgrove/kernel";
 import { livingLook } from "../../visitor-look.js";
 import type { LookFamily } from "../family.js";
 
@@ -23,19 +23,16 @@ export const movingLookFamily: LookFamily<"moving"> = {
           view,
           state,
           watching,
-          sight: { policy, observer },
+          sight: { policy, observer, possessions },
         } = look;
+        const walker = { ...observer, state, possessions };
+        const inventory = visitorInventory(possessions, observer.personaId);
         // Darkness hides destinations, but a lit or remembered passage may still be usable.
         const enterable = livingLook(look)
           .ways.filter(
             ({ name }) =>
               !watching &&
-              decideVisitorAction(
-                policy,
-                view.spaceId,
-                { kind: "move", exit: name },
-                { ...observer, state },
-              ).ok,
+              canOfferMove(policy, view.spaceId, name, walker, inventory),
           )
           .map(({ name }) => name);
         return { enterable };

@@ -18,6 +18,7 @@ import {
 import {
   emptyVisitorSenses,
   hidesVisitorItems,
+  moveDenial,
   type PlaceSeeds,
   returnBody,
   sensesOf,
@@ -29,7 +30,7 @@ import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
-import { moveDenial, plainTry, withdrawal } from "../visitor/families.list.js";
+import { plainTry, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,

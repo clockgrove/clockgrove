@@ -1,7 +1,8 @@
 // package-export: *
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { personaHolder, type WorldState } from "@clockgrove/domain";
+import { crossingHelpDenial } from "../together.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import {
@@ -139,4 +140,33 @@ export function decideVisitorAction(
     spaceId,
     transition: { kind: "moved", fromSpaceId: anchor, exit: exit.name, spaceId },
   };
+}
+
+/** Conditions on a known passage, in the order the walker encounters them. */
+export function moveDenial(
+  {
+    policy,
+    state,
+    personaId,
+    senses,
+  }: Walker & { readonly policy: CarryingMap },
+  moved: Extract<VisitorTransition, { kind: "moved" }>,
+  inventory: readonly string[],
+) {
+  const exit = policy.spaces
+    .find(({ id }) => id === moved.fromSpaceId)
+    ?.exits.find(({ name }) => name === moved.exit);
+  if (!exit) return;
+  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
+  if (denied) return denied;
+  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
+    return { code: "state-condition", reason: exit.requires.reason };
+  return undefined;
+}
+
+/** A perceived passage may still require help, an opened barrier or a particular load. */
+export function canOfferMove(policy: CarryingMap, from: SpaceId, exit: string, walker: Walker, inventory: readonly string[]) {
+  const move = decideVisitorAction(policy, from, {kind: "move", exit}, walker);
+  return move.ok && move.transition?.kind === "moved" &&
+    !moveDenial({...walker, policy}, move.transition, inventory);
 }

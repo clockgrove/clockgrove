@@ -9,11 +9,10 @@ import {
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
-  crossingHelpDenial,
+  canOfferMove,
   decideVisitorAction,
-  meetsExitRequirement,
+  moveDenial,
   type VisitorSenses,
-  type VisitorTransition,
   visitorInventory,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
@@ -117,28 +116,6 @@ function unavailable(act: VisitorAct, chosen?: string) {
   return undefined;
 }
 
-/** Conditions on a known passage, in the order the walker encounters them. */
-export function moveDenial(
-  {
-    policy,
-    state,
-    personaId,
-    senses,
-  }: Pick<VisitorAct, "policy" | "state" | "personaId" | "senses">,
-  moved: Extract<VisitorTransition, { kind: "moved" }>,
-  inventory: readonly string[],
-) {
-  const exit = policy.spaces
-    .find(({ id }) => id === moved.fromSpaceId)
-    ?.exits.find(({ name }) => name === moved.exit);
-  if (!exit) return;
-  const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
-  if (denied) return denied;
-  if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))
-    return { code: "state-condition", reason: exit.requires.reason };
-  return undefined;
-}
-
 export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
@@ -185,8 +162,11 @@ export const movingFamily: VisitorFamily<"moving"> = {
         context && { ...context, personaId },
       );
   },
-  offers: ({ exits }) => [
-    ...exits.map(({ name, description }) =>
+  offers: ({ exits, act, policy, spaceId }) => {
+    const walker = { state: act.state, senses: act.senses, personaId: act.personaId, possessions: act.current.possessions };
+    const inventory = visitorInventory(walker.possessions, walker.personaId);
+    return [
+    ...exits.filter(({name}) => canOfferMove(policy, spaceId, name, walker, inventory)).map(({ name, description }) =>
       offer(
         { kind: "move", exit: name },
         `take the way called ${name}, ${description}`,
@@ -202,7 +182,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       VISITOR_LEAVE,
       {},
     ),
-  ],
+  ]; },
   reads({ type, payload }, { policy, anchor, personaId, world, behavior }) {
     if (type !== VISITOR_MOVE || anchor === undefined) return {};
     // The rooms visitors build have exits too.
