@@ -316,10 +316,11 @@ function wellbeingRun(config: WellbeingSystemConfig) {
           valueAt: (t: bigint) => number,
           below = false,
         ) => {
-          const entered = after < line === below;
-          if (before < line === after < line) return;
-          const time = first(view, (t) => valueAt(t) < line === after < line, end)!;
-          thresholds[key] = { entered, at: time };
+          const crossed =
+            after < line ? (value: number) => value < line : (value: number) => value >= line;
+          if (crossed(before)) return;
+          const time = first(view, (t) => crossed(valueAt(t)), end)!;
+          thresholds[key] = { entered: below ? after < line : after >= line, at: time };
         };
         track("hungry", view.needs.hunger, next.hunger, wellbeing.urgentHunger, (t) =>
           hungerAt(view, t),

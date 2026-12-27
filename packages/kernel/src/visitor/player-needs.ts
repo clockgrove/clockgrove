@@ -20,7 +20,10 @@ import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 
-export function dressPlayer(
+/** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
+export const PLAIN_FEEDS = 2_000;
+
+export function canDressPlayer(
   state: WorldState,
   map: Pick<VisitorMap, "playerNeeds">,
   visitor: VisitorIdentity,
@@ -40,11 +43,23 @@ export function dressPlayer(
       ? visitors.using(body.personaId).some((b) => b.needs?.worn.includes(objectId))
       : !body.needs.worn.includes(objectId))
   )
+    return false;
+  return true;
+}
+
+export function dressPlayer(
+  state: WorldState,
+  map: Pick<VisitorMap, "playerNeeds">,
+  visitor: VisitorIdentity,
+  objectId: ObjectId,
+  wear: boolean,
+) {
+  if (!canDressPlayer(state, map, visitor, objectId, wear))
     return { ok: false, code: "cannot-dress" } as const;
-  const worn = wear
-    ? [...body.needs.worn, objectId].sort()
-    : body.needs.worn.filter((id) => id !== objectId);
-  return { ok: true, state: withBody(state, { ...body, needs: { ...body.needs, worn } }) } as const;
+  const body = visitorsOf(state).body(visitor)!;
+  const needs = body.needs!;
+  const worn = wear ? [...needs.worn, objectId].sort() : needs.worn.filter((id) => id !== objectId);
+  return { ok: true, state: withBody(state, { ...body, needs: { ...needs, worn } }) } as const;
 }
 
 function warmth(state: WorldState) {

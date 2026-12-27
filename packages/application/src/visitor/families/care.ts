@@ -1,9 +1,9 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   type BodyAction,
+  canDressPlayer,
   decideBodyAction,
   localPlayer,
-  MAXIMUM_WAIT_MS,
   observePlayer,
   PLAIN_FEEDS,
   playerCondition,
@@ -77,28 +77,12 @@ export const careFamily: VisitorFamily<"care"> = {
     const needs = body?.needs;
     if (!needs || needs.diedBy || !body.spaceId || body.steppedOut) return [];
     const offers: VisitorOffer[] = [];
-    if (act.locked.clockPolicy?.time === "play")
-      offers.push(
-        offer(
-          { kind: "rest" },
-          "rest for some minutes",
-          "visitor.wait",
-          {},
-          {
-            minutes: {
-              kind: "amount",
-              says: "how long to rest in minutes",
-              most: MAXIMUM_WAIT_MS / 60_000,
-            },
-          },
-        ),
-      );
     for (const { id, objectId, name, held, entity } of things) {
       if (!held) continue;
       if (policy.playerNeeds.clothing?.includes(objectId)) {
         const kind = needs.worn.includes(objectId) ? "remove" : "wear";
         const action = { kind, objectId } as const;
-        if (decideBodyAction(state, policy, act, action, act.eventId).ok)
+        if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
           offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
       }
       if (!entity.resource?.quantity || entity.useCondition?.consumed) continue;
