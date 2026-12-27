@@ -40,6 +40,8 @@ export interface SentCommand {
 }
 
 export interface GuestCommand {
+  /** A successful retry must deliver the opening before the first look. */
+  readonly entering?: true;
   /** The command names the partition revision it was decided on. */
   readonly partitionRevision?: true;
   /** The refused outcome of a payload the runtime would not take; undefined sends it. */

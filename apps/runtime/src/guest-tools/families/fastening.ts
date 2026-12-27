@@ -20,5 +20,10 @@ export const fasteningGuestFamily: GuestFamily<"fastening"> = {
     "visitor.bar": { partitionRevision: true },
   },
   answered: ({ value }) =>
-    typeof value.fastening === "string" ? { fastening: value.fastening } : undefined,
+    typeof value.fastening === "string"
+      ? {
+          fastening: value.fastening,
+          ...(typeof value.fasteningReason === "string" && { text: value.fasteningReason }),
+        }
+      : undefined,
 };

@@ -8,6 +8,8 @@ declare module "../map.js" {
       readonly name: string;
       /** The uses only those who know it may do. */
       readonly opens: readonly { readonly use: ObjectUse; readonly targetId: string }[];
+      readonly readsScript?: string;
+      readonly writingIn?: string;
       readonly readIn?: readonly string[];
       readonly teaching?: "shown" | "told";
       readonly workedOutBy?:

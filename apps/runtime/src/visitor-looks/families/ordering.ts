@@ -19,8 +19,8 @@ export const orderingLookFamily: LookFamily<"ordering"> = {
   looks: [
     {
       order: 75,
-      show({ view, state, watching, visitor, sight: { policy } }) {
-        if (watching) return {};
+      playerOnly: true,
+      show({ view, state, visitor, sight: { policy } }) {
         const orders = knownOrders(policy, state, visitor.personaId, view.spaceId);
         return orders.length > 0 ? { orders } : {};
       },

@@ -139,7 +139,19 @@ async function lighthouse(
 export async function lighthouseWorld(
   words: string,
   run: (world: LighthouseWorld) => Promise<void>,
-  { hum = false, effects = false, hearing = true, art = false } = {},
+  {
+    hum = false,
+    effects = false,
+    hearing = true,
+    art = false,
+    testOwner,
+  }: {
+    hum?: boolean;
+    effects?: boolean;
+    hearing?: boolean;
+    art?: boolean;
+    testOwner?: import("../local/world.js").LocalWorldOptions["testOwner"];
+  } = {},
 ) {
   const desk = await standInDesk(() => words);
   onTestFinished(desk.close);
@@ -159,6 +171,7 @@ export async function lighthouseWorld(
         seed: effects ? "portable-lamp" : undefined,
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
+        ...(testOwner && { testOwner }),
         onRuntimeLog: (line) => logged.push(line),
         ...(effects && {
           refereeScript: {
