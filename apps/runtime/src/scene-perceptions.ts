@@ -70,6 +70,7 @@ import {
   FACT_SENSES,
   holdingPiece,
   isBroughtArchetype,
+  knownVisitorItem,
   lookAsVisitor,
   type MobilityAction,
   mediaModality,
@@ -129,7 +130,7 @@ import { withGameWritings } from "./game-carryover.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import { SCENE_FEED_WINDOW, type SceneFeedRequest, type SceneFeedResult } from "./scene-feed.js";
-import { describeHandling } from "./scene-friends.js";
+import { claimedThing, describeHandling } from "./scene-friends.js";
 import { type ReplayBudget, sceneHistory, turnOpening } from "./scene-perception-history.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
@@ -1284,9 +1285,24 @@ export async function readScenePerceptions(
       );
       continue;
     }
-    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE) {
+    const claim = event.type === VISITOR_COMMONS ? claimedThing(event.payload) : undefined;
+    if (event.type === VISITOR_MOBILITY || event.type === VISITOR_SENSE || claim) {
       const actor = actingPersona;
       if (!visitors || !actor || actor === personaId || !(await sees())) continue;
+      if (claim) {
+        const thing = at.entities.find(({ objectId }) => objectId === claim);
+        if (!thing || thing.spaceId !== spaceId || dark) continue;
+        if (
+          policy &&
+          !hasFullDetail(
+            senseSubject(at, policy, anchor, thing, event.eventId, "sight"),
+            observerId,
+          )
+        )
+          continue;
+        const item = visitorItemById(visitors, claim);
+        if (item && !knownVisitorItem(visitors, visitor, item)) continue;
+      }
       const prior = observerIn(entry.before, heard !== undefined);
       const wasDark = prior && visitorDark(prior.policy, spaceId, entry.before, prior.senses);
       const light =
@@ -1305,6 +1321,7 @@ export async function readScenePerceptions(
           (id) => shownThing(at, visitor, id),
           (id) => publicVisitor(at, id),
           !!light,
+          claim,
         ));
       if (!act && !light) continue;
       await emit(

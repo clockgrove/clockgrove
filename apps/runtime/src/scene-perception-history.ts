@@ -59,6 +59,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
+import { claimedThing } from "./scene-friends.js";
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
@@ -260,5 +261,6 @@ const isShown = ({ type, payload }: StoredEvent) =>
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
       heldToHeat(payload) !== undefined ||
+      claimedThing(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

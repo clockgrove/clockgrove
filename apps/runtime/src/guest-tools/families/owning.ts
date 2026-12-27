@@ -52,6 +52,6 @@ export const owningGuestFamily: GuestFamily<"owning"> = {
       "own-disallow": { fields: ["objectId", "to"] },
     },
     description:
-      "; or say whose a thing is (`objectId`): claim one in your hands that is nobody's, tend that claim, give it up, or let someone here (`to`) do as they like with a thing of yours, or no longer let them. Harm to what `owners` says is another's needs their yes",
+      "; or say whose a thing is (`objectId`): claim one within reach that is nobody's, tend that claim, give it up, or let someone here (`to`) do as they like with a thing of yours, or no longer let them. Harm to what `owners` says is another's needs their yes",
   },
 };

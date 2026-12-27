@@ -5,8 +5,15 @@ import {
   VISITOR_SENSE,
 } from "@clockgrove/application";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { WorldState } from "@clockgrove/domain";
+import { parseOwningFact, type WorldState } from "@clockgrove/domain";
 import type { visitorItem } from "@clockgrove/kernel";
+
+export function claimedThing(payload: unknown) {
+  const fact = (payload as { fact?: { action?: unknown } })?.fact;
+  if (fact?.action !== "own-pass") return;
+  const pass = parseOwningFact(fact);
+  return pass?.action === "own-pass" && pass.by === "claim" ? pass.objectId : undefined;
+}
 
 /** Name things through this witness's discoveries and groups, never through the doer's receipt. */
 export async function describeHandling(
@@ -17,8 +24,14 @@ export async function describeHandling(
   shown: (id: string) => Promise<ReturnType<typeof visitorItem>>,
   person: (id: string) => { name: string },
   lightChanged: boolean,
+  claim?: string,
 ) {
   const who = person(actor).name;
+  if (claim) {
+    const thing = await shown(claim);
+    if (!thing) return;
+    return { text: `${who} claims ${thing.name}.`, targetId: thing.id };
+  }
   if (event.type === VISITOR_SENSE) {
     const fact = decodeVisitorSense(event);
     if (
