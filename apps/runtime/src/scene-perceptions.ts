@@ -1307,6 +1307,52 @@ export async function readScenePerceptions(
     if (!dark) request.notebook?.stoodIn(spaceId);
     if (request.notebook?.handled && visitors && !dark)
       noteHandling(event, identity, visitors, visitor, request.notebook.handled);
+    if (kernelEvent?.type === "amount.settled" && kernelEvent.payload.change === "use") {
+      // Resolve the last flicker while the flame itself still lights the room.
+      const { objectId, quantity, extinguish } = kernelEvent.payload;
+      const { before } = entry;
+      const lamp = before.entities.find((thing) => thing.objectId === objectId);
+      const fuel = lamp?.resource;
+      const words = fuel?.lightNotices;
+      if (
+        lamp?.burning &&
+        fuel &&
+        words &&
+        quantity > 0 &&
+        lamp.spaceId === spaceId &&
+        !lamp.containment?.containerId &&
+        (!lamp.lifecycle || lamp.lifecycle.status === "active")
+      ) {
+        const description = extinguish
+          ? words.out
+          : fuel.quantity > words.lowAt && fuel.quantity - quantity <= words.lowAt
+            ? words.low
+            : undefined;
+        const item = visitors && visitorItemById(visitors, objectId);
+        if (
+          description &&
+          (!item || !visitors || knownVisitorItem(visitors, visitor, item)) &&
+          (!policy ||
+            hasFullDetail(
+              senseSubject(before, policy, anchor, lamp, event.eventId, "sight"),
+              observerId,
+            ))
+        ) {
+          await emit(event.partitionSequence, event, "light", {
+            protocolVersion: 1,
+            type: "perception",
+            cursor: position(event.partitionSequence),
+            resolverVersion: "visitor-light@1",
+            reasonCode: "space-contents",
+            modality: "sight",
+            simulationTime: event.simulationTime,
+            spaceId,
+            detailLevel: "full",
+            description: clipped(description),
+          });
+        }
+      }
+    }
     if (event.type === "visitor.care") {
       // A recovery may move the player and extinguish the only light. Resolve sight at the fall.
       const { before } = entry;

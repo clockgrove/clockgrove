@@ -39,7 +39,7 @@ kind. These are new, each by whole units:
 | --- | --- | --- |
 | `amount.divide {objectId, quantity}` | `amount.divided` | part becomes a new thing beside the rest |
 | `amount.single {objectId}` | `amount.divided` with `name` | one leaves and is an individual |
-| `amount.join {fromObjectId, toObjectId}` | `amount.joined` | all of one goes into another |
+| `amount.join {fromObjectId, toObjectId}` | `amount.joined` | as much as fits goes into another |
 | `amount.make {actorId, recipeId, times, fromObjectIds, intoObjectId?}` | `amount.made` | uses up what the recipe says and makes the rest |
 | `amount.settle {...}` | `amount.settled` | a declared rule's turn |
 
@@ -66,6 +66,14 @@ unit goes. The light stays out until refuelled and lit again. A rule takes what 
 own time, so a month settled at once equals one lived through.
 
 [word-budget]: # (87)
+
+A resource may declare a positive `capacity`. Joins leave the excess at the source (an
+indivisible amount must fit whole). A scheduled `make` fills only the remaining room.
+A burning resource may declare `lightNotices: {lowAt, low, out}`. Visitors who can see
+the flame see `low` when use crosses down to or below the positive threshold and `out`
+on extinction, which takes precedence. Refilling above the threshold rearms the warning.
+
+[word-budget]: # (75)
 
 ## Visitors
 

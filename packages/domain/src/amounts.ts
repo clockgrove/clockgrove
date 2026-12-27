@@ -426,7 +426,12 @@ function changed(
   const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
   const quantity = entity.resource.quantity + delta;
-  if (!Number.isSafeInteger(quantity) || quantity < 0) bad("quantity", "impossible amount");
+  if (
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > (entity.resource.capacity ?? Number.MAX_SAFE_INTEGER)
+  )
+    bad("quantity", "impossible amount");
   return withEntities(entities, [
     [objectId, { ...entity, resource: { ...entity.resource, quantity } }],
   ]);
@@ -544,8 +549,16 @@ function changedThings(
     case "amount.joined": {
       const { fromObjectId, toObjectId, kind, quantity } = payload;
       if (quantity < 1 || fromObjectId === toObjectId) bad("quantity", "expected whole units");
-      if (type === "amount.joined" && thing(fromObjectId).resource?.quantity !== quantity)
-        bad("quantity", "an amount joins whole");
+      if (type === "amount.joined") {
+        const source = thing(fromObjectId).resource;
+        const target = thing(toObjectId).resource;
+        const room =
+          target?.capacity === undefined
+            ? Number.MAX_SAFE_INTEGER
+            : target.capacity - target.quantity;
+        if (!source || Math.min(source.quantity, room) !== quantity)
+          bad("quantity", "expected as much as fits");
+      }
       const left = changed(entities, { objectId: fromObjectId, kind }, -quantity);
       return {
         entities: changed(left, { objectId: toObjectId, kind }, quantity),

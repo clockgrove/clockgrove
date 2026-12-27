@@ -28,14 +28,19 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         const { token, personaId, invitation } = start.value;
         const light = { kind: "light", target: lamp };
         const changes: object[] = [];
+        const low = "The lantern is burning low: 2 of 6 left.";
+        const out = "The lantern goes out.";
+        const notices: string[] = [];
         const act = async (action: object) => {
           const reply = await call("play_act", { token, action });
           expect(reply, JSON.stringify([action, reply.value.outcome])).toMatchObject({
             error: false,
             value: { outcome: { status: "committed" } },
           });
-          for (const { change, text } of reply.value.items ?? [])
+          for (const { change, text } of reply.value.items ?? []) {
+            if (text === low || text === out) notices.push(text);
             if (change) changes.push({ kind: change.kind, text: text.split(" Why? ")[0] });
+          }
           return reply.value.look;
         };
         const go = async (...exits: string[]) => {
@@ -57,6 +62,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           for (const left of [2, 1, 0]) {
             oil(await act({ kind: "sleep", minutes: 1 }), left);
           }
+          expect(notices).toEqual([low, out]);
           expect(changes).toEqual([
             { kind: "sound-stopped", text: "The hum stops." },
             { kind: "sound-returned", text: "The hum returns." },
@@ -69,7 +75,19 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
           const dark = await call("play_act", { token, action: take("cave.stone") });
           expect(dark.value.outcome).toMatchObject({ status: "refused", code: "state-condition" });
           await go("ledge", "stairs", "seep");
-          oil(await act({ kind: "amount-join", objectId: "cave.oil", withObjectId: lamp }), 6);
+          const fill = { kind: "amount-join", objectId: "cave.oil", withObjectId: lamp };
+          const supply = (look: { counted: unknown }, count: number) =>
+            expect(look.counted).toContainEqual(expect.objectContaining({ id: "cave.oil", count }));
+          supply(await act(take("cave.oil")), 6);
+          oil(await act(fill), 6);
+          supply(await act({ kind: "sleep", minutes: 3 }), 3);
+          await act(light);
+          oil(await act({ kind: "extinguish", target: lamp }), 5);
+          const topped = await act(fill);
+          oil(topped, 6);
+          supply(topped, 3);
+          supply(await act({ kind: "sleep", minutes: 4 }), 6);
+          await act({ kind: "carry", act: "drop", thingId: "cave.oil" });
           await act(light);
           await go("stairs", "ledge");
         } else {
@@ -79,6 +97,7 @@ it("brings the humming stone home by both Expedition routes", async ({ onTestFin
         await go("gallery");
         oil(await act(take("cave.stone")), refill ? 1 : 3);
         await go("ledge", "stairs", "seep", "mouth", "hut");
+        expect(notices).toEqual(refill ? [low, out, low, out] : [low, out]);
         const win = { result: "win", score: 1 };
         expect((await call("play_games", { token: friend ?? token })).value.ended).toMatchObject([
           {
