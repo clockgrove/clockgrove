@@ -583,7 +583,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             case "tool-unreachable":
               return [tool];
             case "target-unreachable":
-              return [target];
+              return [target ?? object];
             case "not-held":
             case "wrong-placement":
               return [object];
