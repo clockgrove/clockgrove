@@ -128,7 +128,14 @@ it("searches and replays recall only for a player who knows the thing at entry",
   }
   const gift = { player: 1, kind: "offer", act: { kind: "give", objectId, to: "guest-2" } };
   expect(
-    replay([pickup, gift, {player:2,kind:"offer",act:{kind:"accept-gift",personId:"guest-1"}}, { ...move, player: 2 }, { ...recall, player: 1 }, pickup]),
+    replay([
+      pickup,
+      gift,
+      { player: 2, kind: "offer", act: { kind: "accept-gift", personId: "guest-1" } },
+      { ...move, player: 2 },
+      { ...recall, player: 1 },
+      pickup,
+    ]),
   ).toMatchObject({
     status: "ok",
     result: { ending: "returned", steps: 6 },

@@ -91,17 +91,26 @@ it("opens a sealed way from the visitor menu and replays gifts and reentry", asy
     result: { ending: "light" },
   });
   const gift = { player: 1, kind: "offer", act: { kind: "give", objectId, to: "guest-2" } };
-  const handoff = [pickup, gift, {player:2,kind:"offer",act:{kind:"accept-gift",personId:"guest-1"}}, { player: 2, kind: "leave" }, { player: 2, kind: "join" }];
-  const [take,offer,accept,leave,joinAgain]=handoff;
-  for(const path of [[take,offer,accept,leave],[take,offer,leave,joinAgain]]){
-  let from = 0;
-  for (const step of path) {
-    const edge = checked.result.routes.edges.find(
-      (e: { from: number; step: unknown }) => e.from === from && isDeepStrictEqual(e.step, step),
-    );
-    expect(edge, JSON.stringify(step)).toBeDefined();
-    from = edge.to;
-  }
+  const handoff = [
+    pickup,
+    gift,
+    { player: 2, kind: "offer", act: { kind: "accept-gift", personId: "guest-1" } },
+    { player: 2, kind: "leave" },
+    { player: 2, kind: "join" },
+  ];
+  const [take, offer, accept, leave, joinAgain] = handoff;
+  for (const path of [
+    [take, offer, accept, leave],
+    [take, offer, leave, joinAgain],
+  ]) {
+    let from = 0;
+    for (const step of path) {
+      const edge = checked.result.routes.edges.find(
+        (e: { from: number; step: unknown }) => e.from === from && isDeepStrictEqual(e.step, step),
+      );
+      expect(edge, JSON.stringify(step)).toBeDefined();
+      from = edge.to;
+    }
   }
   expect(replay([...handoff, pickup, open, move])).toMatchObject({
     status: "ok",

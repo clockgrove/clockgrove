@@ -47,8 +47,16 @@ async function play(fixture: DatabaseFixture, world: World, journal?: PostgreSql
   const divided = await change(reader, { kind: "amount-divide", objectId: LOGS, quantity: 8 });
   expect(divided).toMatchObject({ ...committed, eventCount: 2 });
   const { made } = divided as unknown as { made: string };
-  const accept=async (offered:unknown)=>expect(await act(alice,{kind:"accept-gift",giftId:(offered as {giftId:string}).giftId})).toMatchObject(committed);
-  const part=await change(reader, { kind: "amount-give", objectId: made, quantity: 3, to: alice.personaId });
+  const accept = async (offered: unknown) =>
+    expect(
+      await act(alice, { kind: "accept-gift", giftId: (offered as { giftId: string }).giftId }),
+    ).toMatchObject(committed);
+  const part = await change(reader, {
+    kind: "amount-give",
+    objectId: made,
+    quantity: 3,
+    to: alice.personaId,
+  });
   expect(part).toMatchObject({ ...committed, eventCount: 2 });
   await accept(part);
   expect(

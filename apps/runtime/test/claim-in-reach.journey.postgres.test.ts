@@ -59,7 +59,7 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   });
   expect(await own(a, hammer)).toMatchObject(done);
   expect(await carry(a, hammer, "give", b.personaId)).toMatchObject(done);
-  expect(await carry(b,(await run(b,"shared_look")).gifts[0].id,"accept")).toMatchObject(done);
+  expect(await carry(b, (await run(b, "shared_look")).gifts[0].id, "accept")).toMatchObject(done);
   expect(await carry(b, hammer, "drop")).toMatchObject(done);
   await run(a, "shared_look");
   expect(await own(a, hammer)).toMatchObject(

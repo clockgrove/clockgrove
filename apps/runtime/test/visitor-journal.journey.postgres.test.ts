@@ -791,9 +791,18 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     await sql(
       `UPDATE clockgrove.world_memberships SET privacy_ceiling='${JSON.stringify(authorization.privacyCeiling)}' WHERE principal_id='alice'`,
     );
-    const offered=(await submit("present",gift,1n)).value;
-    expect(offered).toMatchObject({inventory:["beacon.hammer"]});
-    expect((await submit("accept",{kind:"accept-gift",giftId:(offered as {giftId?:string}).giftId},2n,alice)).value).toMatchObject({inventory:["beacon.hammer"]});
+    const offered = (await submit("present", gift, 1n)).value;
+    expect(offered).toMatchObject({ inventory: ["beacon.hammer"] });
+    expect(
+      (
+        await submit(
+          "accept",
+          { kind: "accept-gift", giftId: (offered as { giftId?: string }).giftId },
+          2n,
+          alice,
+        )
+      ).value,
+    ).toMatchObject({ inventory: ["beacon.hammer"] });
     expect(
       (
         await submit(

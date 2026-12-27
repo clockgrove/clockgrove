@@ -1,9 +1,8 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
-import {validateGifts} from "../gifts.js";
+import { validateGifts } from "../gifts.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 import { type VisitorIdentity } from "../visitor-body.js";
-
 
 declare module "../section.js" {
   interface WorldSections {
@@ -21,7 +20,9 @@ declare module "../world.js" {
     }[];
   }
 }
-export const giftsSection:WorldSection<"gifts"> = {
- id:"gifts",
- state:{gifts:{ends:true,check:state=>validateOwnedPart(state.gifts!,validateGifts)}}
+export const giftsSection: WorldSection<"gifts"> = {
+  id: "gifts",
+  state: {
+    gifts: { ends: true, check: (state) => validateOwnedPart(state.gifts!, validateGifts) },
+  },
 };

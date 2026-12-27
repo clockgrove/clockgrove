@@ -214,9 +214,15 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       objectId,
       recipient: { kind: "persona", personaId: alice.personaId },
     };
-    const offered=await move("give",gift);
-    expect(offered).toMatchObject({inventory:[objectId]});
-    expect(await move("accept",{kind:"accept-gift",giftId:(offered as {giftId?:string}).giftId},alice)).toMatchObject({inventory:[objectId]});
+    const offered = await move("give", gift);
+    expect(offered).toMatchObject({ inventory: [objectId] });
+    expect(
+      await move(
+        "accept",
+        { kind: "accept-gift", giftId: (offered as { giftId?: string }).giftId },
+        alice,
+      ),
+    ).toMatchObject({ inventory: [objectId] });
     expect(await move("carry", { kind: "drop", objectId }, alice)).toMatchObject({ inventory: [] });
 
     // Put down, it is seen in the room like any other thing, named for what the rules say it becomes.

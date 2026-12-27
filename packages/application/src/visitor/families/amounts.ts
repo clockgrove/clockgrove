@@ -18,8 +18,8 @@ import { actsOfAmounts, actsOfMove, recoverActs } from "../deeds.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordAmounts, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { applyGift, offerGift, propose } from "../gifts.js";
 import { handsMap, movePossessions, moveThing, refusedMovement } from "../mobility.js";
-import {applyGift,offerGift,propose} from "../gifts.js";
 import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
@@ -233,7 +233,10 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
     // All of a thing is given as any other thing is.
-    if (decision.fact.changes.length === 0) return given.recipient.kind==="persona"?offerGift(act,held,given):moveThing(act, held, given);
+    if (decision.fact.changes.length === 0)
+      return given.recipient.kind === "persona"
+        ? offerGift(act, held, given)
+        : moveThing(act, held, given);
     return recordAmounts(act, decision, record, (state) => {
       const holder = { kind: "persona", personaId } as const;
       const own = { objectId: given.objectId, holder };
@@ -247,13 +250,17 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         !visitorDark(policy, act.spaceId, act.state, act.senses),
       );
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
-      if(given.recipient.kind==="persona"){
-        const offered=propose(giving,giver,given);
-        if("outcome" in offered)return offered;
-        const pickup={kind:"pickup" as const,objectId:given.objectId};
-        const movement=movePossessions(giving,held,pickup);
-        if(!movement.ok)return refusedMovement(movement);
-        return {...movement,next:applyGift(movement.next,{kind:"gift",action:"offer",gift:offered.gift}),payload:{...movement.payload,offered:offered.gift}};
+      if (given.recipient.kind === "persona") {
+        const offered = propose(giving, giver, given);
+        if ("outcome" in offered) return offered;
+        const pickup = { kind: "pickup" as const, objectId: given.objectId };
+        const movement = movePossessions(giving, held, pickup);
+        if (!movement.ok) return refusedMovement(movement);
+        return {
+          ...movement,
+          next: applyGift(movement.next, { kind: "gift", action: "offer", gift: offered.gift }),
+          payload: { ...movement.payload, offered: offered.gift },
+        };
       }
       const movement = movePossessions(giving, giver, given);
       if (!movement.ok) return refusedMovement(movement);

@@ -36,7 +36,7 @@ function positionParts({ document, clock }: Position, world: Position["document"
       }),
     ),
     // Walkthrough replies select a person. Their menu resolves the current offer id.
-    gifts: gifts?.map(({id,...gift})=>gift)??[],
+    gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
     visitors: visitors?.map(({ placedBy, ...body }) => body) ?? [],
     randomState: document.randomState,
   };

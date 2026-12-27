@@ -296,7 +296,11 @@ it("uses chosen names throughout shared play, recap and notebook", async ({ onTe
   const thingId = "beacon.hammer";
   await act(ada.token, { kind: "carry", act: "pickup", thingId });
   await act(ada.token, { kind: "carry", act: "give", thingId, toId: bo.personaId });
-  const gift = await act(bo.token,{kind:"carry",act:"accept",thingId:(await look()).look.gifts[0].id});
+  const gift = await act(bo.token, {
+    kind: "carry",
+    act: "accept",
+    thingId: (await look()).look.gifts[0].id,
+  });
   expect(gift.look.inventory).toContain(thingId);
   expect(gift.perceived).toContain("Bo accepts Hammer from Ada. Ada gives Hammer to Bo.");
   await act(bo.token, { kind: "carry", act: "drop", thingId });

@@ -210,7 +210,16 @@ function theYard({
   const holders: Yard["held"] = { logs: "ada", stick: "ada", purse: "bob", ...besides };
   let state: WorldState = createWorldState({
     ...start,
-    visitors:["ada","bob"].map((personaId,index)=>({personaId,principalId:personaId+"-player",worldMembershipId:"member",spaceId:yard,turn:index+1,placedBy:personaId,discoveries:[],crossings:[]})),
+    visitors: ["ada", "bob"].map((personaId, index) => ({
+      personaId,
+      principalId: personaId + "-player",
+      worldMembershipId: "member",
+      spaceId: yard,
+      turn: index + 1,
+      placedBy: personaId,
+      discoveries: [],
+      crossings: [],
+    })),
     entities: [...start.entities, ...more].map((entity) => {
       const personaId = holders[entity.objectId];
       return personaId ? { ...entity, heldBy: { kind: "persona", personaId } } : entity;
@@ -376,7 +385,9 @@ it("moves amounts between visitors' hands by whole units, and shows each what th
 
   // Five are given to Bob; one who holds nothing of them can give none.
   await change("ada", { kind: "amount-give", objectId: "logs", quantity: 5, to: "bob" });
-  await world.act("bob","visitor.mobility",{action:{kind:"accept-gift",giftId:world.state().gifts![0]!.id}});
+  await world.act("bob", "visitor.mobility", {
+    action: { kind: "accept-gift", giftId: world.state().gifts![0]!.id },
+  });
   expect([hands("ada"), hands("bob")]).toEqual([["15 logs"], ["12 coins", "5 logs"]]);
   expect(
     await change("bob", { kind: "amount-give", objectId: "logs", quantity: 1, to: "ada" }),

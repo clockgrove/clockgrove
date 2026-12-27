@@ -391,8 +391,13 @@ it("keeps what the per-visitor replay gave, live, replayed, loaded and branched"
     for (let turn = 0; turn < 125; turn += 1) {
       const [type, payload, by] = randomAct(pick, place.state);
       await place.act(type, payload, by);
-      const gift=place.state.gifts?.[0];
-      if(gift)await place.act("visitor.mobility",{action:{kind:"accept-gift",giftId:gift.id}},gift.to);
+      const gift = place.state.gifts?.[0];
+      if (gift)
+        await place.act(
+          "visitor.mobility",
+          { action: { kind: "accept-gift", giftId: gift.id } },
+          gift.to,
+        );
     }
     const old = perVisitorReplay(place.journal, place.head);
     expect(heldByState(place.state)).toEqual(old);
@@ -618,7 +623,15 @@ it("checks same-room recall bindings and remembers the floor before a direct put
   expect(
     (await move(ada, "give", { recipient: { kind: "persona", personaId: bob.personaId } })).outcome,
   ).toBe("committed");
-  expect((await place.act("visitor.mobility",{action:{kind:"accept-gift",giftId:place.state.gifts![0]!.id}},bob)).outcome).toBe("committed");
+  expect(
+    (
+      await place.act(
+        "visitor.mobility",
+        { action: { kind: "accept-gift", giftId: place.state.gifts![0]!.id } },
+        bob,
+      )
+    ).outcome,
+  ).toBe("committed");
   expect((await move(restricted, "recall")).stableResult).toMatchObject({
     refusal: { code: "unavailable" },
   });

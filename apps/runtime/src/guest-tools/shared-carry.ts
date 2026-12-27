@@ -17,13 +17,16 @@ defineSharedTool({
   optional: ["confirm", "toId"],
   async run(shared, { token, confirm, act, thingId, toId }) {
     const scope = await shared.scopeOf(token!);
-    const action = act==="accept"||act==="decline"||act==="withdraw"?{kind:act+"-gift",giftId:thingId}:{
-      kind: act,
-      objectId: thingId,
-      ...(toId !== undefined && {
-        recipient: recipientOf(await shared.lookAt(token!, scope), toId),
-      }),
-    };
+    const action =
+      act === "accept" || act === "decline" || act === "withdraw"
+        ? { kind: act + "-gift", giftId: thingId }
+        : {
+            kind: act,
+            objectId: thingId,
+            ...(toId !== undefined && {
+              recipient: recipientOf(await shared.lookAt(token!, scope), toId),
+            }),
+          };
     return shared.perform(token!, scope, "mobility", {
       action,
       ...(confirm !== undefined && { confirmCommandId: confirm }),
