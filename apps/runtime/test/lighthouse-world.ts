@@ -143,6 +143,7 @@ export async function lighthouseWorld(
         database: { fixture, mode: "provision" },
         pack,
         port: 0,
+        seed: effects ? "portable-lamp" : undefined,
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
         onRuntimeLog: (line) => logged.push(line),
