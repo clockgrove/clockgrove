@@ -73,6 +73,8 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     entry.sha256 = await sha256Hex(bytes);
   }
   const declared = read("policies/visitors.json");
+  // Test variants opt into shared guests independently of the deployed fixture.
+  delete declared.sharedGuests;
   const policy = parseVisitorPolicy({
     ...declared,
     entities: [...declared.entities, ...PROPS],
