@@ -1,5 +1,12 @@
 import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
-import { visitorDark, visitorItem, visitorItemById } from "@clockgrove/kernel";
+import {
+  remembersVisitorExit,
+  sensesOf,
+  visitorDark,
+  visitorItem,
+  visitorItemById,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -30,7 +37,7 @@ declare module "../family.js" {
 
 export const liftingLookFamily: LookFamily<"lifting"> = {
   id: "lifting",
-  acts({ installed: { policy }, state, visitor }) {
+  acts({ installed: { policy }, state, visitor, authorization }) {
     const { personaId } = visitor;
     const isSelf = (one: Holder) => sameHolder(one, personaHolder(personaId));
     const lifts = openLifts(state);

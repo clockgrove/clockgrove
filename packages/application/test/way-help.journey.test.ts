@@ -137,6 +137,14 @@ it("undeclared ways keep the ordinary crossing and journal", async () => {
   await world.join("ada");
   const result = await world.act("ada", "visitor.move", { exit: "north" });
   expect(result.types).toEqual(["VisitorTransition"]);
+  expect(result.events[0]?.payload).toEqual({
+    kind: "moved",
+    exit: "north",
+    fromSpaceId: "beacon.hall",
+    spaceId: "beacon.gallery",
+    departures: ["beacon.master"],
+    arrivals: ["beacon.pilot"],
+  });
   expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
   expect(world.state()).not.toHaveProperty("waySupport");
 });

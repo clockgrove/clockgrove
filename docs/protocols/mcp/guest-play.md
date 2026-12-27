@@ -144,6 +144,15 @@ A player answers whether or not their own `may.undo` is true.
 If the undo puts the caller in another place, use the returned `token` for the next act there.
 The player is already there, with what they carried.
 
+## Helping at a way
+
+Ask someone here for a `leg-up`, to `steady` a way or to `hold-open` a way with
+`personId` and `exit`. A player sees the request in `wayHelp` and can `accept`
+or `decline` with the indicated `personId`, `help` and `exit`. When `ready`, take
+the way. While `helping`, use `let-go` to free your hands. A leg up ends after
+one crossing. [Steadying](../../../packages/kernel/docs/together.md#ways-that-take-two)
+continues while the helper stays there.
+
 ## Commons, amounts and owners
 
 Acts [build, make, vote, farm, trade, teach and lift](../../../packages/kernel/docs/commons.md#on-a-live-world),
