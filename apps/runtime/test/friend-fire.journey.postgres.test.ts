@@ -8,14 +8,14 @@ import { guestWorlds } from "./guest-shared-world.js";
 it("Names the visitor or keeper who lights or puts out a flame", { timeout: 60000 }, async ({
   onTestFinished,
 }) => {
-  const hammer = "beacon.hammer";
+  const hammer = "visitor-object-5";
   const { call } = await (await guestWorlds(onTestFinished))("fire", true, undefined, {
     policy: ({ entities }) => ({
       game: { fire: true },
       actLengths: { pickup: 0, hold: 0, pour: 0, light: 0, extinguish: 0 },
       entities: entities.map((item) =>
-        item.id === hammer
-          ? { ...item, light: true }
+        item.id === "beacon.hammer"
+          ? { ...item, discoverBy: "touch", light: true }
           : item.id === "beacon.master"
             ? { ...item, manner: { heeds: ["light", "extinguish"] } }
             : item,
@@ -38,6 +38,8 @@ it("Names the visitor or keeper who lights or puts out a flame", { timeout: 6000
     expect(out, JSON.stringify([action, out?.reason])).toMatchObject({ status: "committed" });
   };
   const seen = async () => (await call("shared_look", { token: b.token })).value.perceived;
+  await act({ kind: "touch" });
+  await act({ kind: "touch" }, b);
   for (const verb of ["light", "extinguish"]) {
     const asked = await call("shared_ask", {
       token: a.token,
