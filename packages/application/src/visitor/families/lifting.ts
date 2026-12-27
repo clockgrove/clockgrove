@@ -64,6 +64,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   events: [VISITOR_COMMONS],
   replay: { [VISITOR_COMMONS]: replayWay },
   perceived: true,
+  checksGuards: true,
   decode({ payload, installed }) {
     const { action } = payload;
     if (!holdsOnly(payload, "action") || !isRecord(action)) return undefined;

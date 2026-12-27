@@ -818,7 +818,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   physicalBranch,
                 );
           // A learned row that does not decode reads as no learned cognition: the command commits.
-          if (learned === "malformed-row") learnedFailure = learned;
+          if (learned === "malformed-row" || guardEvidence === "malformed-row") learnedFailure = "malformed-row";
           const lead = learning?.lead;
           const witnessedLead =
             !physicalBranch && lead
@@ -1077,7 +1077,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(nameTaken ? { nameTaken } : {}),
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
-                ...(guardEvidence && { guardEvidence }),
+                ...(guardEvidence && guardEvidence !== "malformed-row" && { guardEvidence }),
                 ...(learned === undefined || learned === "malformed-row" ? {} : { learned }),
                 ...(gameTables.size ? { gameTables } : {}),
               });
@@ -1573,7 +1573,12 @@ async function readGuardEvidence(
      ) AS held`,
     [key.tenantId, key.worldId, key.timelineId, actors],
   );
-  return result.rows.map(row => decodeBeliefRevised(record(row,"guard evidence").payload));
+  try {
+    return result.rows.map(row => decodeBeliefRevised(record(row,"guard evidence").payload));
+  } catch(error) {
+    if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
+    throw error;
+  }
 }
 
 /**

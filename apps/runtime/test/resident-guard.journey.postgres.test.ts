@@ -29,8 +29,8 @@ function configure(mode:"guard"|"unseen"|"undeclared") {
     if(mode==="undeclared")return;
     if(mode==="unseen"){
       const senses="policies/perception.json";
-      const policy=decodeResource(resources[senses]!,senses) as {actors:string[]};
-      await replace(senses,{...policy,actors:["beacon.pilot"]});
+      const policy=decodeResource(resources[senses]!,senses) as {policy:object};
+      await replace(senses,{...policy,policy:{...policy.policy,access:[{observerId:owner,effect:"deny"}]}});
     }
     const deeds="policies/deeds.json";
     manifest.policies.push({id:"beacon.deeds",path:deeds,version:1});

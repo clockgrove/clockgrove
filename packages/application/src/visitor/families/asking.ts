@@ -174,6 +174,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
   commands: [VISITOR_ASK],
   events: [VISITOR_MOBILITY, VISITOR_USE],
   perceived: true,
+  checksGuards: true,
   decode({ payload, installed }) {
     if (!installed.spaceDefinitions || !holdsOnly(payload, "characterId", "action"))
       return undefined;
