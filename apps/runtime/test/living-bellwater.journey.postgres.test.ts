@@ -92,6 +92,17 @@ it("wins Bellwater alone and with a companion who banks the bell", async ({ onTe
         if (!together)
           expect((await act({ kind: "listen" })).heard).toMatchObject([{ exit: "choir" }]);
         await walk("choir");
+        const transfers = await truthOf(fixture)(
+          `SELECT string_agg(concat_ws(' ', simulation_time, event_type, payload->>'objectId', payload->>'spaceId'), ',' ORDER BY simulation_time,event_type) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type IN ('resident.took','resident.dropped')`,
+        );
+        expect(transfers).toEqual(
+          [
+            "20000 resident.took bellwater.pin bellwater.roost",
+            "60000 resident.dropped bellwater.pin bellwater.gallery",
+            "60000 resident.took bellwater.bell bellwater.gallery",
+            "180000 resident.dropped bellwater.bell bellwater.choir",
+          ].join(","),
+        );
         const ask = async (personId: string, text: string) => {
           const reply = await call("play_act", { token, action: { kind: "talk", personId, text } });
           return reply.value.outcome.reply;
