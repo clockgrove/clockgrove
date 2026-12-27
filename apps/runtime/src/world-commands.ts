@@ -1135,11 +1135,11 @@ export class PostgreSqlCommandOwner {
     kept?: KeptLooks,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    if (glanced) return this.projectLook(glanced.read, context, glanced.sight);
+    if (glanced) return this.projectLook(glanced.read, glanced.sight);
     const read = await this.visitorRead(scope, context);
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
-    return this.projectLook(read, context, sight);
+    return this.projectLook(read, sight);
   }
 
   /**
@@ -1236,7 +1236,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
   ): Promise<{ look: VisitorLook; stored: HydratedWorldOwner }> {
     const read = await this.visitorRead(scope, context);
-    const look = await this.projectLook(read, context, await this.visitorSight(read));
+    const look = await this.projectLook(read, await this.visitorSight(read));
     return { look, stored: read.state };
   }
 
@@ -1262,7 +1262,6 @@ export class PostgreSqlCommandOwner {
           | undefined;
       };
     },
-    context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;

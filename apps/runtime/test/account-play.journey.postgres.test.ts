@@ -1,0 +1,127 @@
+// test-tier: 1
+// test-seconds: 40
+// test-claim: Members and guests play together through the living tools, with the same public names, perceptions and game.
+// test-reason: Exercises issuer verification, the real Worker and PostgreSQL from two independent MCP connections.
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { expect, it, onTestFinished } from "vitest";
+import { eventClient, guestWorlds, poster } from "./guest-shared-world.js";
+import type { Body } from "./lighthouse-world.js";
+
+async function member(origin: string, credential: string) {
+  const { client } = eventClient("member");
+  onTestFinished(() => client.close());
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(origin + "/mcp"), {
+      requestInit: { headers: { authorization: "Bearer " + credential } },
+    }),
+  );
+  return async (name: string, args: object = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    const [first, ...media] = result.content as { text: string }[];
+    const value = JSON.parse(first!.text) as Body;
+    return { ...value, media } as Body;
+  };
+}
+
+it("plays a named game with a guest as a signed-in visitor", async () => {
+  const start = await guestWorlds(onTestFinished);
+  const opening = "The lamp is out.";
+  const { world, call } = await start("accounts", true, undefined, {
+    time: "play",
+    policy: {
+      opening,
+      notebook: true,
+      games: [
+        {
+          id: "race",
+          name: "Race",
+          about: "Reach the gallery.",
+          players: { min: 2, max: 2 },
+          start: { on: "players" },
+          score: {
+            name: "Sights",
+            points: [{ id: "here", worth: 2, when: { is: "player-in", space: "beacon.hall" } }],
+          },
+          hints: [{ nudge: "Try north.", pointer: "Take the stairs.", answer: "Go north." }],
+          endings: [
+            {
+              id: "up",
+              name: "Up",
+              how: "Reach the gallery.",
+              says: "At the top.",
+              when: { is: "player-in", space: "beacon.gallery" },
+              result: "win",
+              others: "loss",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const account = await member(world.origin, world.player.credential);
+  const owner = await member(world.origin, world.owner.credential);
+  const post = poster(world.origin);
+  const a = await account("play_join", { name: "Ada" });
+  expect(a).toMatchObject({ opening, look: { place: { id: "beacon.hall" } } });
+  expect(Object.keys(a).indexOf("opening")).toBeLessThan(Object.keys(a).indexOf("look"));
+  expect(await account("play_join", { name: "Other" })).toMatchObject({ error: "name-fixed" });
+  expect((await call("play_join", { name: "ＡＤＡ" })).value.error).toBe("name-taken");
+  const b = (await call("play_join", { name: "Ben" })).value;
+  expect(b.look.people).toEqual([{ name: "Ada", id: a.personaId, kind: "visitor" }]);
+  expect(JSON.stringify(b)).not.toContain(world.player.principalId);
+  const guest = async (name: string, args = {}) =>
+    (await call(name, { token: b.token, ...args })).value;
+  const play = async (name: string, args = {}) => account(name, { token: a.token, ...args });
+  const act = async (action: object) => (await play("play_act", { action })).outcome;
+  expect((await play("play_look")).look.people).toEqual([
+    { name: "Ben", id: b.personaId, kind: "visitor" },
+  ]);
+  const say = { key: "once", action: { kind: "say", text: "Hello Ben." } };
+  const said = await play("play_act", say);
+  expect(said.outcome.status).toBe("committed");
+  expect((await play("play_act", say)).outcome).toEqual(said.outcome);
+  expect((await guest("play_look")).speech).toMatchObject([
+    { speaker: { name: "Ada" }, text: "Hello Ben." },
+  ]);
+  await guest("play_act", { action: { kind: "say", text: "Hello Ada." } });
+  const response = await post(
+    "/v1/runtime/guests/perceptions",
+    { version: 1, ...world.scope },
+    world.player.credential,
+  );
+  const heard = (await response.json()) as Body;
+  expect(heard.speech).toMatchObject([{ speaker: { name: "Ben" }, text: "Hello Ada." }]);
+  const eventIds = heard.items.at(-1).eventIds;
+  expect((await play("play_why", { eventIds })).events).toMatchObject([{ eventId: eventIds[0] }]);
+  expect((await play("play_recap")).opening).toBe(opening);
+  expect((await play("play_notebook")).entries).toContainEqual(
+    expect.objectContaining({ said: "Hello Ada." }),
+  );
+  const observer = await owner("play_join", { name: "Ora" });
+  expect(observer.opening).toBe(opening);
+  expect((await owner("play_why", { token: observer.token, eventIds })).events).toEqual([]);
+  expect(await act({ kind: "game-start", game: "race" })).toMatchObject({ status: "committed" });
+  const gameId = (await play("play_games")).playing[0].id;
+  await act({ kind: "game-invite", gameId, personaId: b.personaId });
+  expect((await guest("play_games")).invitations).toMatchObject([{ players: [{ name: "Ada" }] }]);
+  await guest("play_act", { action: { kind: "game-join", gameId } });
+  expect((await play("play_games")).playing[0].players).toMatchObject([
+    { name: "Ada", score: 2 },
+    { name: "Ben", score: 2 },
+  ]);
+  expect((await play("play_hint", { gameId })).hint.text).toBe("Try north.");
+  expect(await act({ kind: "go", exit: "missing" })).toMatchObject({
+    status: "refused",
+    reason: expect.any(String),
+  });
+  const home = await account("play_start", { name: "Amy", key: "home" });
+  expect(home.opening).toBe(opening);
+  const token = home.token;
+  expect(
+    (await account("play_act", { token, action: { kind: "go", exit: "north" } })).outcome.status,
+  ).toBe("committed");
+  expect((await account("play_undo", { token })).look.place.id).toBe("beacon.hall");
+  expect((await owner("play_look", { token })).error).toBe("invalid-destination");
+  expect((await account("play_join", { worldId: home.world.worldId })).opening).toBeUndefined();
+  expect((await account("play_recap", { token })).opening).toBe(opening);
+});
