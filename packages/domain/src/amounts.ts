@@ -433,25 +433,33 @@ function changed(
     quantity > (entity.resource.capacity ?? Number.MAX_SAFE_INTEGER)
   )
     bad("quantity", "impossible amount");
-  const { lowReported, ...resource } = entity.resource;
-  const warned =
-    delta <= 0 &&
-    quantity > 0 &&
-    (lowReported ||
-      (use &&
-        entity.burning &&
-        delta < 0 &&
-        resource.lightNotices &&
-        quantity <= resource.lightNotices.lowAt));
   return withEntities(entities, [
     [
       objectId,
       {
         ...entity,
-        resource: { ...resource, quantity, ...(warned && { lowReported: true as const }) },
+        resource: withResourceQuantity(entity.resource, quantity, use && !!entity.burning),
       },
     ],
   ]);
+}
+
+/** A net refill rearms the warning even if the new level is still low. */
+export function withResourceQuantity(
+  current: NonNullable<WorldEntity["resource"]>,
+  quantity: number,
+  burningUse = false,
+): NonNullable<WorldEntity["resource"]> {
+  const { lowReported, ...resource } = current;
+  const warned =
+    quantity <= current.quantity &&
+    quantity > 0 &&
+    (lowReported ||
+      (burningUse &&
+        quantity < current.quantity &&
+        resource.lightNotices &&
+        quantity <= resource.lightNotices.lowAt));
+  return { ...resource, quantity, ...(warned && { lowReported: true as const }) };
 }
 
 /** The damage each unit of a group shows: how often it was used as a tool stays the group's. */

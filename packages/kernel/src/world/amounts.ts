@@ -203,6 +203,7 @@ export function boundaryAmountPath(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   { direction, objectId, paymentObjectId, quantity }: BoundaryExchangePayload,
+  price: number,
 ): string | undefined {
   const crossed = direction === "import" ? { to: objectId } : { from: objectId };
   const fields = {
@@ -217,7 +218,7 @@ export function boundaryAmountPath(
       : passAmountPath(
           policy,
           state,
-          { to: paymentObjectId, quantity },
+          { to: paymentObjectId, quantity: price },
           { ...fields, to: "payload.paymentObjectId" },
         ))
   );
