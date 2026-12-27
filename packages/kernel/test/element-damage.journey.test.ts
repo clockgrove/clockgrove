@@ -5,6 +5,7 @@ import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   createWorldState,
   findEntity,
+  fixedPoint,
   reduceWorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
@@ -74,7 +75,7 @@ async function yard(mode: "fire" | "water" | "hold") {
   )!;
   const entities = base.state.entities.map(({ needs: _, ...thing }, index) => ({
     ...thing,
-    pose: { ...thing.pose, coordinates: [BigInt(index), 0n] },
+    pose: { ...thing.pose, coordinates: [fixedPoint(BigInt(index)), fixedPoint(0n)] as const },
     ...(thing.objectId === "distant" && { spaceId: "outside" as SpaceId }),
   }));
   const burning = (by: string) => ({
@@ -204,7 +205,7 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
                   by: "claim",
                   since: 0n,
                   owner: { kind: "persona", personaId: "bo" },
-                  allows: allow ? [holder] : [],
+                  ...(allow && { allows: [holder] }),
                 },
               }
             : t,

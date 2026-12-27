@@ -56,6 +56,7 @@ export function structuralExposure(
   const base = installed ?? { entrySpaceId: "", spaces: [], entities: [], spaceDefinitions: [] };
   const map = { ...base, ...withAmounts(base, policy.amounts, state) };
   let current: MobilityState = { state, possessions: visitorsOf(state).held() };
+  const soaked = new Set<string>();
   const absent = new Set<string>();
   function accept(id: string, kind: "fire" | "water", setter?: string, carrier?: string) {
     const missing = kind === "fire" ? new Set(absent).add(id) : absent;
@@ -104,13 +105,14 @@ export function structuralExposure(
     records,
     scene: {
       ...scene,
+      soaked: (id: string) => soaked.add(id),
       upholds: (id: string, by: string, alight: readonly string[]) =>
         endangered(map, current, id, alight).some((key) => scene.spared(key, by)),
       burnThrough: (id: string, setter: string | undefined, carrier: string | undefined) =>
         accept(id, "fire", setter, carrier),
     },
     wash(things: NonNullable<WorldState["elements"]>["things"]) {
-      const water = new Map(state.elements?.water);
+      if (!soaked.size) return;
       for (const part of state.structure ?? []) {
         const at = scene.where.get(part.id);
         const thing = findEntity(current.state.entities, part.id);
@@ -125,12 +127,7 @@ export function structuralExposure(
           at.floatingAt !== undefined
         )
           continue;
-        if (
-          water.get(at.spaceId) === "deep" &&
-          things[part.id]?.wetness === "soaked" &&
-          !things[part.id]?.ash
-        )
-          accept(part.id, "water");
+        if (soaked.has(part.id) && !things[part.id]?.ash) accept(part.id, "water");
       }
     },
   };

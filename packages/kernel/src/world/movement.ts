@@ -332,8 +332,19 @@ export function registerMovementChecks(
             canonicalSerialize(initial[key] ?? null) !== canonicalSerialize(state[key] ?? null)
           )
             return `state.${key}`;
+        const broken: string[] = [];
         const released = new Map<string, Set<string>>();
         for (const event of events) {
+          if (event.type === "structure.damaged" && event.payload.damage) {
+            const { revised, removed, pieces } = event.payload.damage;
+            broken.push(...removed);
+            for (const piece of pieces) born.add(piece.objectId);
+            for (const { objectId, ...fields } of revised)
+              released.set(
+                objectId,
+                new Set([...(released.get(objectId) ?? []), ...Object.keys(fields)]),
+              );
+          }
           // What a resident's work pours, by itself or within a trade it settled.
           for (const poured of pouredBy(event)) {
             for (const id of [poured.fromObjectId, poured.toObjectId]) {
@@ -395,7 +406,7 @@ export function registerMovementChecks(
           for (const field of fields) set.add(field);
           released.set(objectId, set);
         }
-        if (removedEntityDisagreement(initial, state)) return "state.entities";
+        if (removedEntityDisagreement(initial, state, broken)) return "state.entities";
         for (const entity of state.entities) {
           const before = initialById.get(entity.objectId);
           if (before === undefined) {
