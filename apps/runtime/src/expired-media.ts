@@ -16,11 +16,20 @@ export async function eraseExpiredMedia({ desk, sql }: Pick<MediaGonePorts, "des
   const page = await deskInventory(desk);
   if (page.length) await query("SELECT clockgrove.queue_orphan_media($1)", [JSON.stringify(page)]);
   const { rows } = await query("SELECT * FROM clockgrove.claim_expired_media()", []);
+  // An uncollected ticket and a storage entry can name the same file. Share its
+  // confirmation so two erases never race over a single GroveStore journal.
+  const confirmations = new Map<string, Promise<boolean>>();
   async function erase(job: Removal) {
     const { digest, sender, subject, upload } = job;
     // Even 'waiting' identifies the file after its receipt has expired.
     const item = upload ? (await askDeskAnswer(desk, { digest }, sender, subject))?.item : subject;
-    if (item && (await deskErase(desk, { digest }, sender, item)))
+    if (!item) return;
+    let confirmed = confirmations.get(item);
+    if (!confirmed) {
+      confirmed = deskErase(desk, { digest }, sender, item);
+      confirmations.set(item, confirmed);
+    }
+    if (await confirmed)
       await query("SELECT clockgrove.confirm_expired_media($1,$2,$3)", [
         digest,
         String(upload),

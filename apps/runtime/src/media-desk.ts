@@ -225,8 +225,9 @@ export interface MediaDeskSigner {
   budget(world: MediaWorld, sender: string): Promise<string>;
   /** Asks the desk what it answered the sender's file on the intake request `upload`. */
   answer(world: DeskWorld, sender: string, upload: string): Promise<string>;
-  /** Asks the desk which of the world's items it no longer keeps. */
+  /** Asks the desk for the next page under this runtime origin. */
   inventory(): Promise<string>;
+  /** Asks the desk which of the world's items it no longer keeps. */
   compare(world: MediaWorld): Promise<string>;
   /** The desk's signed message that an item is gone; undefined for anything else. */
   gone(token: string): Promise<MediaGoneMessage | undefined>;

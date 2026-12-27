@@ -215,14 +215,15 @@ export interface Desk {
    * Undefined: nothing is kept under the id.
    */
   removeItem(id: string): Promise<{ readonly told: boolean } | undefined>;
-  /**
-   * Which of `items` the desk no longer keeps, for a world comparing its own ids with the desk's;
-   * undefined without a valid request. It rejects when the store can't answer for every one.
-   */
+  /** Storage entries scoped to the signed runtime origin. */
   inventory(
     token: string,
     limit: number,
   ): Promise<readonly { digest: string; item: string }[] | undefined>;
+  /**
+   * Which of `items` the desk no longer keeps, for a world comparing its own ids with the desk's;
+   * undefined without a valid request. It rejects when the store can't answer for every one.
+   */
   missing(
     worldRequestToken: string,
     items: readonly string[],

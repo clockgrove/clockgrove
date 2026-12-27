@@ -82,6 +82,7 @@ it("retries expired media, compares older leftovers and preserves live files unt
  VALUES ('${TOWN}','${worldId}','${unclaimed.upload}','person','photo','checking',now(),now()+interval '10 minutes');
  UPDATE clockgrove_birth.kept_worlds SET played_at=now()-interval '2 years' WHERE world_id='${worldId}'`);
   let down = true;
+  let comparing = false;
   const sweep = () =>
     expireKeptWorlds({
       HYPERDRIVE: { connectionString: connectionString(db.fixture.environment) },
@@ -93,7 +94,9 @@ it("retries expired media, compares older leftovers and preserves live files unt
       MEDIA_DESK_SIGNING_JWK: key(desk.worldSigningKey),
       MEDIA_DESK_SERVICE: {
         fetch: (...args: Parameters<typeof fetch>) =>
-          down ? Promise.reject(new Error("offline")) : fetch(...args),
+          down || (!comparing && String(args[0]).endsWith("/items/missing"))
+            ? Promise.reject(new Error("offline"))
+            : fetch(...args),
       },
     } as unknown as Parameters<typeof expireKeptWorlds>[0]);
   const queued = () =>
@@ -111,7 +114,14 @@ it("retries expired media, compares older leftovers and preserves live files unt
   expect(await queued()).toBe(picture.item);
   expect(await keeper.has(picture.item)).toBe(true);
   expect(await keeper.has(survivor.item)).toBe(true);
-  for (const { item } of [sound, unclaimed, old, words]) {
+  // No inventory yet. Only the ticket could have identified the uncollected file.
+  expect(await keeper.has(old.item)).toBe(true);
+  expect(await keeper.has(unclaimed.item)).toBe(false);
+  expect(await answers.read(unclaimed.item, Date.now())).toBeUndefined();
+  comparing = true;
+  await sweep();
+  expect(await keeper.has(survivor.item)).toBe(true);
+  for (const { item } of [sound, old, words]) {
     expect(await keeper.has(item)).toBe(false);
     expect(await answers.read(item, Date.now())).toBeUndefined();
   }
@@ -129,14 +139,17 @@ it("retries expired media, compares older leftovers and preserves live files unt
 
   // More work than a claim can hold, with no world rows to start from.
   const world = await worldIssuer(origin, { tenantId: TOWN, worldId: "already-gone" });
-  for (let i = 0; i < 21; i++) {
+  for (let i = 0; i < 51; i++) {
     const id = randomUUID();
     await keeper.keep(id, "photo", new TextEncoder().encode(id), { world, sender });
     await keeper.finish(id);
   }
   await sweep();
-  expect(await sql("SELECT count(*) FROM clockgrove_birth.expired_media")).toBe("1");
-  expect(await names()).toHaveLength(1);
+  expect(await sql("SELECT count(*) FROM clockgrove_birth.expired_media")).toBe("30");
+  expect(await names()).toHaveLength(31);
+  await sweep();
+  expect(await sql("SELECT count(*) FROM clockgrove_birth.expired_media")).toBe("11");
+  expect(await names()).toHaveLength(11);
   await sweep();
   expect(await names()).toEqual([]);
 });
