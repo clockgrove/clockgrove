@@ -570,12 +570,12 @@ it.each([
       await deliver();
       const { target, route } = (await elsewhere(provisioned, sql)).partition;
       const { partitionId } = route;
-      const point = await sql(`SELECT transaction_id FROM clockgrove.events
-        WHERE timeline_id='${target.timelineId}' ORDER BY journal_position DESC LIMIT 1`);
+      await passRules(played, partitionId);
+      // Observe the settled place before the rule asks anything of it.
+      const seen = await sql("SELECT pg_current_snapshot()");
       const wasIncomplete = () =>
-        sql(`SELECT (clockgrove.fork_cut_at(tenant_id,world_id,timeline_id,xid,
-          btrim(barrier->>'snapshot')::pg_snapshot) #> '{cut,ruleBaseline,incomplete}') ? '${partitionId}'
-          FROM clockgrove.fork_points WHERE timeline_id='${target.timelineId}' AND xid='${point}'`);
+        sql(`SELECT (clockgrove.fork_cut_at('${target.tenantId}','${target.worldId}','${target.timelineId}',
+          '0'::xid8,'${seen}'::pg_snapshot) #> '{cut,ruleBaseline,incomplete}') ? '${partitionId}'`);
       expect(await wasIncomplete()).toBe("f");
       const id = "a".repeat(64);
       const going = { toSpaceId: "beacon.gallery", reason: "It rains." };
