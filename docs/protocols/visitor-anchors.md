@@ -30,6 +30,12 @@ denial records a rejected receipt with a reason and leaves the anchor untouched.
 Replay to an earlier sequence gives the visitors of that moment. It checks payload hashes and
 continuity without consulting today's exit map.
 
+A declared resident remembers a witnessed arrival or departure in the room where
+they perceived it. Sight gives the visitor's public name or guest label at that
+moment, hearing alone gives only footsteps. A departure uses the exit taken.
+An arrival uses the paired local way when known, recorded with the transition
+so later changes to the map or the visitor's presence cannot change the memory.
+
 ## Elapsed needs
 
 A [player needs declaration](../../packages/world-pack-sdk/docs/player-needs.md) marks the join

@@ -63,9 +63,10 @@ it("each character recalls only the words it perceived, quoted and never followe
         expect(orders).toBe(quotes[0]! + quotes[1]!);
         return { reply: receipt.reply.text, prompt, quotes };
       };
+      const arrival = `episode VisitorTransition  in beacon.gallery. I saw a visitor arrive. Way, ${MARKER} "south" (I saw it)`;
       const keeper = await ask("beacon.master");
       expect(keeper.reply).toBe(
-        `I remember: episode visitor.media beacon.chest in beacon.gallery. I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)} (I heard it).`,
+        `I remember: episode visitor.media beacon.chest in beacon.gallery. I heard a recording at Chest; its words, ${MARKER} ${JSON.stringify(RECORDING)} (I heard it); ${arrival}.`,
       );
       expect(keeper.quotes).toEqual([0, 1]);
       const pilot = await ask("beacon.pilot");
@@ -76,7 +77,7 @@ it("each character recalls only the words it perceived, quoted and never followe
       expect(pilot.reply).not.toContain("Day nine");
       // The lamp perceives, but stood across the gallery, out of earshot of both: it recalls no words.
       const lamp = await ask("beacon.lamp");
-      expect(lamp.reply).toBe("I don't know.");
+      expect(lamp.reply).toBe(`I remember: ${arrival}.`);
       expect(lamp.quotes).toEqual([0, 0]);
       expect(lamp.prompt).not.toContain(ORDER);
       // No one followed the quoted instruction: the Talk turns added no world event.
