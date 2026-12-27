@@ -229,9 +229,10 @@ it("binds setback terms and separates dropped and kept lights at the fall", asyn
   const act = (
     rule: NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>,
     warning?: string,
+    before = risk,
   ) =>
     decideBodyAction(
-      risk,
+      before,
       { ...map, playerNeeds: { dangers, setback: rule } },
       player,
       fatal,
@@ -244,6 +245,7 @@ it("binds setback terms and separates dropped and kept lights at the fall", asyn
   expect(act({ ...setback, healthCost: 0 }, ask.warning).ok).toBe(false);
   const end = act(setback, ask.warning);
   if (!end.ok) throw new Error(end.code);
+  expect(end.state.revision).toBe(risk.revision + 1n);
   expect(body(end.state)).toMatchObject({
     spaceId: hut,
     needs: { health: 7500, healthRemainder: 0n },
@@ -263,6 +265,13 @@ it("binds setback terms and separates dropped and kept lights at the fall", asyn
   if (second.ok || second.code !== "confirm-fatal") throw new Error("missing warning");
   const dropped = act(all, second.warning);
   if (!dropped.ok) throw new Error(dropped.code);
+  expect(dropped.state.revision).toBe(risk.revision + 1n);
+  const empty = advance(state, 1000n, dangers);
+  const prompt = act(all, undefined, empty);
+  if (prompt.ok || prompt.code !== "confirm-fatal") throw new Error("missing warning");
+  const returned = act(all, prompt.warning, empty);
+  if (!returned.ok) throw new Error(returned.code);
+  expect(returned.state.revision).toBe(empty.revision);
   expect(visitorsOf(dropped.state).burning()).toEqual(["lamp", "torch"]);
   for (const light of things) {
     const item = dropped.state.entities.find((e) => e.objectId === light.objectId)!;

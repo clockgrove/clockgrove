@@ -50,7 +50,7 @@ for `@clockgrove/client`, `clockgrove` and `create-clockgrove`.
    Leave source versions at `0.0.0`.
 2. Recheck archive identity, digests and registry versions. Publish staged tarballs via
    OIDC (`npm publish --provenance --access public`). Hold the `client-release` concurrency
-   group until npm lists every published version.
+   group until npm lists every published version and serves its archive.
 
 Publish the toolchain first. The generator embeds those exact bytes, downloading
 the pinned archive from npm for generator-only releases to preserve

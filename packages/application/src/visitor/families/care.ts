@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   type BodyAction,
   canDressPlayer,
@@ -8,7 +8,9 @@ import {
   observePlayer,
   PLAIN_FEEDS,
   playerCondition,
+  playerDangerWarnings,
   type Serving,
+  type VisitorMap,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -16,6 +18,7 @@ import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
+import { frameOf } from "../mobility.js";
 import { offer, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 
@@ -66,6 +69,52 @@ function isServing(value: unknown): value is Serving {
   const points = (n: unknown) =>
     typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 10000;
   return isRecord(value) && points(value.relief) && points(value.urgent);
+}
+
+type Setback = NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>;
+
+function recordedRecovery(payload: Readonly<Record<string, unknown>>, action: BodyAction) {
+  if (!("setback" in payload || "wakeFrameId" in payload)) return;
+  const { setback } = payload;
+  if (
+    action.kind !== "fatal" ||
+    !isRecord(setback) ||
+    typeof setback.wakeSpaceId !== "string" ||
+    (setback.drop !== "all" && !isStringArray(setback.drop)) ||
+    typeof setback.extinguish !== "boolean" ||
+    typeof setback.healthCost !== "number" ||
+    !Number.isSafeInteger(setback.healthCost) ||
+    setback.healthCost < 0 ||
+    setback.healthCost >= 10000
+  )
+    throw new PartitionStateIntegrityError("malformed-document");
+  return {
+    setback: {
+      wakeSpaceId: setback.wakeSpaceId,
+      drop: setback.drop,
+      extinguish: setback.extinguish,
+      healthCost: setback.healthCost,
+    } satisfies Setback,
+    wakeFrameId: decodeOpaqueId(payload.wakeFrameId, "SpatialFrameId"),
+  };
+}
+
+function consequence(policy: VisitorMap, setback?: Setback) {
+  if (!setback) return "This will end your body's life permanently.";
+  const room = policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!;
+  const losses =
+    setback.drop === "all"
+      ? "all your possessions"
+      : setback.drop.length
+        ? "the possessions specified by the game"
+        : "";
+  return [
+    "You will die and wake in " + room.name + " with " + (10000 - setback.healthCost) + " health.",
+    losses && "You will drop " + losses + ".",
+    setback.extinguish && "Your lights will go out.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export const careFamily: VisitorFamily<"care"> = {
@@ -155,7 +204,22 @@ export const careFamily: VisitorFamily<"care"> = {
       const target = localPlayer(state, act, care.personaId);
       if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");
     }
-    const result = decideBodyAction(state, policy, act, care, eventId, undefined, serving);
+    const setback = care.kind === "fatal" ? policy.playerNeeds?.setback : undefined;
+    const recovery = setback && {
+      setback,
+      wakeFrameId: frameOf(act.installed, setback.wakeSpaceId as SpaceId),
+    };
+    const decide = (warning?: string) =>
+      decideBodyAction(
+        state,
+        policy,
+        act,
+        care,
+        eventId,
+        warning,
+        serving ?? recovery?.wakeFrameId,
+      );
+    const result = decide();
     let warning: string | undefined;
     if (!result.ok) {
       if (result.code === "not-yours") return refused(result);
@@ -165,9 +229,18 @@ export const careFamily: VisitorFamily<"care"> = {
         { care, warning: result.warning, head: act.locked.coveredHeadSequence.toString() },
         confirmCommandId !== undefined,
       );
-      if (!confirmCommandId) return confirm.warn("This will end your body's life permanently.");
+      if (!confirmCommandId) {
+        const body = visitorsOf(state).body(act)!;
+        const texts = playerDangerWarnings(undefined, body, policy.playerNeeds?.dangers);
+        return confirm.warn([...texts, consequence(policy, setback)].join(" "));
+      }
       if (!confirm.matches()) return confirm.mismatch();
       warning = result.warning;
+      // Recovery can refuse if retained possessions cannot travel to the wake room.
+      if (recovery) {
+        const confirmed = decide(warning);
+        if (!confirmed.ok) return unavailable(confirmed.code);
+      }
     }
     if (care.kind === "observe") {
       const target = localPlayer(state, act, care.personaId);
@@ -185,6 +258,7 @@ export const careFamily: VisitorFamily<"care"> = {
     const payload = {
       action: care,
       ...(serving && { serving }),
+      ...recovery,
       ...(warning && { warning, confirmCommandId }),
     };
     return act.append(
@@ -208,19 +282,25 @@ export const careFamily: VisitorFamily<"care"> = {
       )
         throw new PartitionStateIntegrityError("malformed-document");
       if (action.kind === "condition" || action.kind === "observe") return state;
+      const recovery = recordedRecovery(payload, action);
       // Replay uses the choices accepted at this event, independent of later pack edits.
       const decide = (confirmed?: string) =>
         decideBodyAction(
           state,
           {
-            playerNeeds: "objectId" in action ? { clothing: [action.objectId] } : {},
+            playerNeeds:
+              "objectId" in action
+                ? { clothing: [action.objectId] }
+                : recovery
+                  ? { setback: recovery.setback }
+                  : {},
             ...("agree" in action && { game: { harm: true } }),
           },
           visitorOf(event.attribution),
           action,
           decodeOpaqueId(event.eventId, "EventId"),
           confirmed,
-          isServing(serving) ? serving : undefined,
+          recovery?.wakeFrameId ?? (isServing(serving) ? serving : undefined),
         );
       // The warning was matched when the player confirmed it, before anything that followed the act.
       const asked = decide();

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { expect } from "vitest";
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import { eventClient, type guestScope, poster } from "./guest-shared-world.js";
 import { recordedResponse } from "./referee-scenarios.js";
@@ -12,6 +13,25 @@ export const wickerfold = path.resolve(import.meta.dirname, "../../../worlds/wic
 export const HOUR = 3_600_000;
 export const STILE = "wick.plot-green-1";
 export const HAWTHORN = "wick.plot-green-2";
+
+export function advanceWickerfold(world: LocalWorldReady) {
+  return async (throughMs: number) => {
+    for (;;) {
+      const response = await fetch(world.clock.advance, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${world.owner.credential}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ ...world.scope, throughMs }),
+      });
+      const result = (await response.json()) as { complete: boolean };
+      if (result.complete === false) continue;
+      expect(result).toMatchObject({ complete: true });
+      return;
+    }
+  };
+}
 
 /**
  * A loopback model gateway for the growers' Talk turns: `answer` replies from this turn's prompt alone,

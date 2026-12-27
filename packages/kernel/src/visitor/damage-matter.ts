@@ -94,6 +94,7 @@ export function madeWhole(policy: CarryingMap, piece: WorldEntity, cause: string
 }
 
 /** A thing's matter: one unit's, or with `all` that of every unit together. */
+// package-export
 export function substance(policy: CarryingMap, thing: WorldEntity, all = false) {
   const { objectId: id, damage, individual, made, physics, resource, useCondition } = thing;
   const amount = isAmount(policy, thing);

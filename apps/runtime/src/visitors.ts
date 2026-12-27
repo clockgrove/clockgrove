@@ -115,6 +115,7 @@ export function installedVisitors(
       return {
         contentHash: installed.contentHash,
         policy,
+        ...(facts && { facts }),
         spaceDefinitions: installedSpaces(installed),
       };
     }

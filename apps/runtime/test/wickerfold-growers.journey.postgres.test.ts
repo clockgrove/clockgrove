@@ -15,7 +15,7 @@ import {
   type LocalDatabaseFixture,
   type LocalWorldReady,
 } from "../local/world.js";
-import { HOUR, STILE, serving } from "./wickerfold-world.js";
+import { advanceWickerfold, HOUR, STILE, serving } from "./wickerfold-world.js";
 
 /** Has `actor` propose `command` through its own Talk, as a member asks it to. */
 function talking(world: LocalWorldReady) {
@@ -74,17 +74,7 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
-      const advance = async (throughMs: number) => {
-        const response = await fetch(world.clock.advance, {
-          method: "POST",
-          headers: {
-            authorization: `Bearer ${world.owner.credential}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ ...world.scope, throughMs }),
-        });
-        expect(await response.json()).toMatchObject({ complete: true });
-      };
+      const advance = advanceWickerfold(world);
       // A guest holding a plot reads how much water the barrels hold.
       const { token } = (await call("shared_join")).value;
       await call("shared_commons", { token, kind: "plot-claim", plotId: STILE });

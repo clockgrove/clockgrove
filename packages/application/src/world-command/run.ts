@@ -131,9 +131,10 @@ export async function runWorldCommand(
   const pursuers = installed && pursuersOf(installed).length > 0;
   const timedMap = placementPolicy && (pursuers || placementPolicy.residentRounds?.length);
   // The world's own command settles a sealed round, whose orders are its players' acts.
-  const settles =
-    command.type === "world.game-deadline" &&
-    installed?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule === "sealed"));
+  const sealed = installed?.games?.some((game) =>
+    game.turns?.phases.some(({ rule }) => rule === "sealed"),
+  );
+  const settles = command.type === "world.game-deadline" && sealed;
   const spaces =
     goes || timedMap || leaves || settles
       ? (ports.visitors?.spaceDefinitions ?? (await ports.behavior.spacesFor?.()))
@@ -224,10 +225,16 @@ export async function runWorldCommand(
           perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
         }
       : undefined;
+  // A sealed round can settle someone else's pickup alongside the triggering act.
+  const guards =
+    (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
+      ? perception.actors.filter((id) => learningOn(beliefs, id))
+      : [];
   const learning =
-    request.clockCommand === undefined && (learners.length > 0 || lead)
+    request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }
             : {}),

@@ -934,7 +934,7 @@ function standingOf(
 
 /** The pack's map as this persona sees it, with what they know. */
 function sightOf(
-  installed: InstalledVisitorPolicy["policy"],
+  { policy: installed, facts }: InstalledVisitorPolicy,
   state: WorldState,
   view: VisitorView,
   personaId: WorldPersonaId,
@@ -944,7 +944,7 @@ function sightOf(
   const { anchor, observer } = standing;
   const policy = seenMap(installed, { state, personaId, anchor, senses: observer.senses, brought });
   const { possessions, beside } = view;
-  return { policy, ...standing, possessions, beside, brought, act: view.body?.standing };
+  return { policy, facts, ...standing, possessions, beside, brought, act: view.body?.standing };
 }
 
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
@@ -1217,7 +1217,7 @@ export class PostgreSqlCommandOwner {
         visitor,
         watching,
       },
-      sight: sightOf(installed.policy, state, glance.view, personaId, brought),
+      sight: sightOf(installed, state, glance.view, personaId, brought),
     };
   }
 
@@ -1253,7 +1253,7 @@ export class PostgreSqlCommandOwner {
     const { authorization, state, installed, visitor } = read;
     const view = await this.reader.visitorView(authorization, visitor, state);
     const { personaId } = visitor;
-    return sightOf(installed.policy, state.document.state, view, personaId, view.brought);
+    return sightOf(installed, state.document.state, view, personaId, view.brought);
   }
 
   private async projectLook(
@@ -1283,6 +1283,7 @@ export class PostgreSqlCommandOwner {
       sight.observer,
     );
     if (!view.ok) return view;
+    const guest = isWorldGuest(context);
     const fields = await lookFields({
       client: this.client,
       authorization,
@@ -1293,7 +1294,8 @@ export class PostgreSqlCommandOwner {
       sight,
       person: (id) => publicVisitor(world, id, read.playerNames),
       view,
-      guest: isWorldGuest(context),
+      guest,
+      ...(guest && !watching && { playingGuest: true }),
       watching,
       clockPolicy: state.clockPolicy,
     });
@@ -2735,9 +2737,10 @@ export class PostgreSqlCommandOwner {
    * Local clock advance (issue 679): runs the due work and lazy settle the alarm would run to move
    * simulation time forward by `spanMs`, or up to the absolute `throughMs`, one transaction per step,
    * at most `LOCAL_ADVANCE_MAX_COMMANDS` steps. It works whether or not the clock policy is running and
-   * never changes the policy; `complete` is false when the step bound stopped it short of the target.
+   * never changes the policy. When the time or step budget runs out, resume
+   * with the same absolute target until `complete` is true.
    * It moves this one space's partition only. `onStep` gets each committed step's results as it
-   * commits, as the alarm's activation hands each step to the scene fanout.
+   * finishes refreshing the clock, before any further step starts.
    */
   async advanceBy(
     scope: RuntimeScope,
@@ -2745,9 +2748,6 @@ export class PostgreSqlCommandOwner {
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
   ) {
-    const owner = await this.reader.clockOwner(scope, ownerGeneration);
-    if (owner?.policy.time === "play")
-      throw new AuthorizationRefusedError("time here moves only with what the player does");
     return this.advanceTo(scope, target, ownerGeneration, onStep);
   }
 
@@ -2757,21 +2757,27 @@ export class PostgreSqlCommandOwner {
     target: ClockAdvanceTarget,
     ownerGeneration?: bigint,
     onStep?: (commands: readonly WorldCommandResult[]) => void,
-    /** The undo line every step must still find the world on. */
-    undoLine?: bigint,
+    /** Only work brought by a place message may advance a played clock. */
+    message?: PlaceMessage,
   ) {
+    const budget = newCatchUpBudget();
     let owner = await this.reader.clockOwner(scope, ownerGeneration);
     if (owner === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+    if (message === undefined && owner.policy.time === "play")
+      throw new AuthorizationRefusedError("time here moves only with what the player does");
+    const undoLine = message?.undoLine;
     const sum = "throughMs" in target ? target.throughMs : owner.simulationTime + target.spanMs;
     const through = sum < SPATIAL_MAX_TIME ? sum : SPATIAL_MAX_TIME;
     const commands: WorldCommandResult[] = [];
-    for (let steps = 0; steps < LOCAL_ADVANCE_MAX_COMMANDS; steps++) {
+    while (!spent(budget, LOCAL_ADVANCE_MAX_COMMANDS)) {
+      const started = performance.now();
       const current: ClockOwnerState = owner;
       if (current.previewStopped) throw new BranchRefusedError("branch_stopped");
       const due =
         current.continuation || (current.nextDueAt !== null && current.nextDueAt <= through);
       if (!due && current.simulationTime >= through) break;
       let stop = false;
+      let committed: readonly WorldCommandResult[] | undefined;
       try {
         const result = due
           ? await this.dueWorkStep(
@@ -2784,7 +2790,7 @@ export class PostgreSqlCommandOwner {
             )
           : await this.dueWorkStep(current, scope, ownerGeneration, through, true, undoLine);
         commands.push(...result.commands);
-        onStep?.(result.commands);
+        committed = result.commands;
         stop = result.status === "refused" || result.status === "idle";
       } catch (error) {
         if (
@@ -2796,9 +2802,16 @@ export class PostgreSqlCommandOwner {
           throw error;
         this.retried(scope);
       }
-      const next = await this.reader.clockOwner(scope, ownerGeneration);
-      if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
-      owner = next;
+      try {
+        const next = await this.reader.clockOwner(scope, ownerGeneration);
+        if (next === undefined) throw new AuthorizationRefusedError("ready clock scope required");
+        owner = next;
+      } finally {
+        // The refresh is part of the timed step. Even a failed refresh cannot
+        // undo the commit or suppress its local fanout.
+        if (committed) onStep?.(committed);
+      }
+      budget.slowestMs = Math.max(budget.slowestMs, performance.now() - started);
       if (stop) break;
     }
     const complete = clockAdvanceComplete(owner, through);
@@ -3062,7 +3075,7 @@ export class PostgreSqlCommandOwner {
           { throughMs },
           ownerGeneration,
           undefined,
-          message.undoLine,
+          message,
         );
         if (!complete) throw new WorldCatchingUpError();
       };
@@ -3881,7 +3894,11 @@ export class PostgreSqlCommandOwner {
     );
   }
   private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
-    const installed = await this.reader.installedResources(authorization, scope);
+    const installed = await this.reader.installedResources(authorization, scope, [
+      "policies",
+      "archetypes",
+      "spaces",
+    ]);
     const policyResources = installed.resources.filter((resource) => resource.kind === "policies");
     const policies = policyResources.map((resource) =>
       decodeResource(resource.content, resource.path),
@@ -3894,11 +3911,16 @@ export class PostgreSqlCommandOwner {
     }));
     const perception = perceptionPolicyOf(resources);
     const visitorPolicy = visitorPolicyOf(policies);
+    let spaces: ReturnType<typeof installedSpaces> | undefined;
     return {
       pack,
       visitorPolicy,
-      spaces:
-        visitorPolicy || pack.policy.places !== undefined ? installedSpaces(installed) : undefined,
+      // Most clock steps never ask for room definitions. Decode them only on
+      // demand, from the same authorized pack snapshot as the policies.
+      get spaces() {
+        if (!visitorPolicy && pack.policy.places === undefined) return undefined;
+        return (spaces ??= installedSpaces(installed));
+      },
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
       relationships: worldRelationshipPolicy(perception, resources),
@@ -4159,9 +4181,9 @@ const newCatchUpBudget = (staleBatches = 0): CatchUpBudget => ({
 });
 
 /** Counts a step about to start and tells whether the step count or latency budget is spent. */
-function spent(budget: CatchUpBudget): boolean {
+function spent(budget: CatchUpBudget, limit = OVERDUE_DEADLINE_LIMIT): boolean {
   const over =
-    budget.used >= OVERDUE_DEADLINE_LIMIT ||
+    budget.used >= limit ||
     (budget.used > 0 &&
       performance.now() - budget.startedAt - budget.uncountedMs + budget.slowestMs >
         CATCH_UP_BUDGET_MS);

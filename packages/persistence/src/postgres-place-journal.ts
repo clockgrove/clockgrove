@@ -576,6 +576,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       return runAlone(step, basis);
     };
     if (
+      // A guard may have learned of a wrong since the last act, even without a decision due.
+      learning?.guards !== undefined ||
       act.alone === true ||
       this.#unbatched ||
       // A client inside an enclosing transaction commits when that transaction does, not here.

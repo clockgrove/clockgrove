@@ -44,7 +44,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { submitOwnedWorldCommand } from "../src/cloudflare-entry.js";
 import { recordCommittedPerceptions } from "../src/perceptions.js";
 import { runtimeRouteName } from "../src/routing.js";
-import type { WorldCommandInput } from "../src/world-commands.js";
+import { WorldCatchingUpError, type WorldCommandInput } from "../src/world-commands.js";
 import { liveRuntime } from "./live-runtime.js";
 import {
   basket,
@@ -793,7 +793,13 @@ it("turns a player back whose membership there is gone, though one elsewhere has
   });
 }, 60_000);
 
-it("takes a private world back from the place a player walked to, with who came there since", async () => {
+it.each([false, true])(
+  "takes a private world back from the place a player walked to, with who came there since (already home at undo point: %s)",
+  undoAcrossPlaces,
+  60_000,
+);
+
+async function undoAcrossPlaces(alreadyHome: boolean) {
   const visitors = {
     ...walking.visitors,
     maximumPlayers: 2,
@@ -905,7 +911,16 @@ it("takes a private world back from the place a player walked to, with who came 
         "other",
       ),
     );
+    const walkOut = async (key: string) => {
+      await done(act("other", 0, key, "move", { exit: "on" }));
+      await deliver();
+    };
+    if (alreadyHome) {
+      await done(act("other", 2, "early-home", "move", { exit: "back" }));
+      await deliver();
+    }
     await done(act(me, 2, "before", "say", { text: "Before." }));
+    if (alreadyHome) await walkOut("visit");
     const start = { action: { kind: "game-start", game: "garden" } };
     await done(act("other", 2, "start", "commons", start));
     await done(act("other", 2, "again", "mobility", pickup));
@@ -936,15 +951,19 @@ it("takes a private world back from the place a player walked to, with who came 
     expect(agreed).toMatchObject({
       status: "committed",
       // They earned both points in the other room: one goes back, and one stays theirs.
-      scoreChanges: [{ act: "undo", says: "visited", worth: -2 }],
+      scoreChanges: [{ act: "undo", commandId: "agree", worth: -2, says: "visited" }],
       undone: {
         players: ["other-0-persona", "me-0-persona"],
         kept: ["hint: 1 on Visits"],
-        spaceId: room(2),
+        ...(alreadyHome ? {} : { spaceId: room(2) }),
       },
     });
     await deliver();
     expect(await points()).toBe("");
+    if (alreadyHome) {
+      expect(await standing()).toBe(`${room(0)} ${room(2)}`);
+      await walkOut("revisit");
+    }
     expect(await standing()).toBe(`${room(2)} ${room(2)}`);
     expect(
       await sql(
@@ -957,7 +976,7 @@ it("takes a private world back from the place a player walked to, with who came 
     for (const [mismatches] of await played.replay(await played.records()))
       expect(mismatches).toEqual([]);
   });
-}, 60_000);
+}
 
 it("takes a player out of the world wherever they walked to, and what they gave goes with who has it", async () => {
   await play(walking, async (played) => {
@@ -1209,6 +1228,38 @@ it("sends nobody the pack keeps in their room, and makes nothing by a name taken
     expect(await known()).toBe(before);
   });
 }, 60_000);
+
+it("records a redelivered clock message once after the work due across chunks", async () => {
+  await play({ places: 2, quietTown: true }, async (played) => {
+    const { owner, scopeOf, clock, messages, events, deliver } = played;
+    const source = scopeOf(room(0));
+    const due = (await owner.reader.clockOwner(source))!.nextDueAt!;
+    const throughMs = due + 1n;
+    while (!(await owner.advanceBy(source, { throughMs })).complete) {}
+    await done(clock(0, "run", { type: "ResumeWorld" }));
+    const { scope, message } = (await messages("run"))[0]!;
+    // A committed step took 600 ms. Another of the same length would cross 1 s.
+    let elapsed = 0;
+    const destination = placeOwners(played.client, played.provisioned, played.sql, async () => {
+      elapsed += 600;
+    });
+    const timer = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+    try {
+      await expect(destination.answer(scope, message)).rejects.toBeInstanceOf(WorldCatchingUpError);
+    } finally {
+      timer.mockRestore();
+    }
+    const recorded = async () =>
+      (await events("routine.selected|time.advanced|ClockPolicyChanged"))
+        .filter(({ place }) => place === room(1))
+        .map(({ type }) => type);
+    expect((await owner.reader.clockOwner(scope))!.simulationTime).toBe(due);
+    expect(await recorded()).toEqual(["routine.selected"]);
+    await deliver();
+    await played.answer(scope, message);
+    expect(await recorded()).toEqual(["routine.selected", "time.advanced", "ClockPolicyChanged"]);
+  });
+});
 
 it("records the world's clock and weather in every place, once and in order", async () => {
   await play({ places: 3 }, async (played) => {

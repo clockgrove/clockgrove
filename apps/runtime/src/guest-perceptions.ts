@@ -17,7 +17,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
+import { DANGER, HOLDING_ALONE, ROUND_ALONE, readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
 import {
@@ -39,7 +39,11 @@ interface GuestSpeech {
 
 /** The mark on a part of an answer that nobody else here could perceive. */
 const forOnePlayer = (kind: string) =>
-  kind === "whisper" || kind === "turn" || kind === HOLDING_ALONE || kind === ROUND_ALONE
+  kind === DANGER ||
+  kind === "whisper" ||
+  kind === "turn" ||
+  kind === HOLDING_ALONE ||
+  kind === ROUND_ALONE
     ? { private: true as const }
     : {};
 
@@ -108,6 +112,26 @@ export async function readGuestPerceptions(
     await advanceGuestScenePosition(client, authorization, place, head, true);
     consumed = head;
     watchedFrom = head;
+  }
+  // The first join normally precedes the unread range. An immediate warning belongs to
+  // that event, so include it until the ordinary feed cursor has consumed it.
+  let entryPolicy: ReturnType<typeof visitorPolicyOf>;
+  if (
+    !again &&
+    !isWorldWatcher(context) &&
+    consumed !== null &&
+    ((query && "entering" in query && position.opening === null) ||
+      (position.atJoin && stored.document.state.visitors?.some((body) => body.needs)))
+  ) {
+    const installed = await reader.installedResources(authorization, scope, "policies");
+    entryPolicy = visitorPolicyOf(
+      installed.resources.map(({ content, path }) => decodeResource(content, path)),
+    );
+    if (
+      position.atJoin &&
+      entryPolicy?.playerNeeds?.dangers?.some((d) => d.warnings[0]?.afterMs === 0)
+    )
+      consumed -= 1n;
   }
   // What a guest perceived begins at their join, or where they began to watch.
   const changedThings =
@@ -217,19 +241,15 @@ export async function readGuestPerceptions(
       ...(position.opening !== null && !isWorldWatcher(context) && { opening: position.opening }),
     };
   let opening: string | undefined;
+  const premise = entryPolicy?.opening;
   if (
     query &&
     "entering" in query &&
-    consumed !== null &&
     position.opening === null &&
-    !isWorldWatcher(context)
-  ) {
-    const installed = await reader.installedResources(authorization, scope, "policies");
-    const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
-    const premise = visitorPolicyOf(policies)?.opening;
-    if (premise !== undefined && (await claimGuestOpening(client, authorization, place, premise)))
-      opening = premise;
-  }
+    premise !== undefined &&
+    (await claimGuestOpening(client, authorization, place, premise))
+  )
+    opening = premise;
   return {
     version: 1 as const,
     perceived,
