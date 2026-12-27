@@ -2,7 +2,7 @@
 // test-seconds: 9
 // test-claim: Only a present owner with a remembered wrong and a declared guard stops a pickup.
 
-import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import {
   type FixtureSource,
@@ -14,18 +14,22 @@ import { visitorFixture } from "./visitor-fixture.js";
 import type { DatabaseFixture } from "./world-fixture.js";
 
 const hammer = "beacon.hammer";
+const axe = "beacon.axe-01";
 const owner = "beacon.master";
 const take = { kind: "pickup", objectId: hammer };
 const drop = { kind: "drop", objectId: hammer };
 
-function configure(mode: "guard" | "unseen" | "undeclared") {
+function configure(mode: "guard" | "unseen" | "undeclared" | "carrying") {
   return async ({ manifest, resources }: FixtureSource) => {
     const path = "policies/behavior.json";
     const behavior = decodeResource(resources[path]!, path) as { policy: { ownership: object } };
     behavior.policy.ownership = {
       schemaVersion: 1,
       open: ["beacon.hall"],
-      belongings: [{ objectId: hammer, owner: { kind: "character", objectId: owner } }],
+      belongings: (mode === "carrying" ? [hammer, axe] : [hammer]).map((objectId) => ({
+        objectId,
+        owner: { kind: "character", objectId: owner },
+      })),
     };
     const replace = async (path: string, value: object) => {
       const bytes = encodeResource(value);
@@ -34,6 +38,21 @@ function configure(mode: "guard" | "unseen" | "undeclared") {
         await sha256Hex(bytes);
     };
     await replace(path, behavior);
+    if (mode === "carrying") {
+      const path = "policies/visitors.json";
+      const visitors = parseVisitorPolicy(decodeResource(resources[path]!, path));
+      const mobility = visitors.mobility!;
+      await replace(path, {
+        ...visitors,
+        carrying: true,
+        mobility: {
+          ...mobility,
+          archetypes: mobility.archetypes.map((kind) =>
+            kind.id === "beacon.chest-kind" ? { ...kind, mobility: "world" } : kind,
+          ),
+        },
+      });
+    }
     if (mode === "undeclared") return;
     if (mode === "unseen") {
       const senses = "policies/perception.json";
@@ -93,3 +112,26 @@ it.each(["guard", "unseen", "undeclared"] as const)(
     });
   },
 );
+
+it("guards a loose item going into a carried chest but allows repacking a held item", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit } = await visitorFixture(
+      fixture,
+      "sight",
+      undefined,
+      true,
+      configure("carrying"),
+    );
+    const containerId = "beacon.chest";
+    const put = { kind: "placeInContainer", objectId: hammer, containerId };
+    await submit("join");
+    expect(
+      (await submit("chest", { kind: "pickup", objectId: containerId }, 0n)).value,
+    ).toMatchObject({ status: "committed" });
+    expect((await submit("first", take, 1n)).value).toMatchObject({ status: "committed" });
+    expect((await submit("repack", put, 2n)).value).toMatchObject({ status: "committed" });
+    const loose = await submit("loose", { ...put, objectId: axe }, 3n);
+    expect(loose.value).toMatchObject({ status: "refused", refusal: { code: "guarded" } });
+    expect(loose.events).toEqual([]);
+  });
+});

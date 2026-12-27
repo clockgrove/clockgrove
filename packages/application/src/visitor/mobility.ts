@@ -52,7 +52,7 @@ import { type Held, refused, settling, type VisitorAct } from "./act.js";
 import { holderFacts } from "./bodies.js";
 import { causedEvents, followed } from "./causing.js";
 import { applyDamage, type DamageNotice, damageNotices, recordedDamage } from "./damage.js";
-import { actsOfMove, perceivingActs, type RecordedActs } from "./deeds.js";
+import { actsOfMove, onDoer, perceivingActs, type RecordedActs } from "./deeds.js";
 import { VISITOR_TRANSITION } from "./events.js";
 import type { InstalledVisitorPolicy } from "./family.js";
 
@@ -428,7 +428,14 @@ export function moveThing(
 ): WorldCommandAppend {
   const moved = movePossessions(act, held, action);
   if (!moved.ok) return refusedMovement(moved);
-  if (action.kind === "pickup" || action.kind === "removeFromContainer") {
+  if (
+    action.kind === "pickup" ||
+    action.kind === "removeFromContainer" ||
+    (action.kind === "placeInContainer" &&
+      act.locked.guardEvidence?.length &&
+      onDoer(act, held, action.containerId) &&
+      !onDoer(act, held, action.objectId))
+  ) {
     const denial = guardedPickup(act, action.objectId);
     if (denial) return { ...denial, mobility: moved.evidence };
   }

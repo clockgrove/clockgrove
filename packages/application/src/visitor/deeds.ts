@@ -59,7 +59,7 @@ export interface RecordedActs {
   readonly besidePartOf?: string;
 }
 
-const at = (act: SettledAct, id: string) =>
+const at = (act: VisitorAct, id: string) =>
   act.state.entities.find(({ objectId }) => objectId === id);
 
 /** The light an act on `thingId` left, which it is seen by, and the amount that thing is part of. */
@@ -110,7 +110,7 @@ const ownerIn = (act: SettledAct, thingId: string, asked?: Asked) =>
   ]);
 
 /** Whether the doer has `id` on it: it holds that, or something that is in the end inside. */
-function onDoer(act: SettledAct, { holdings }: Held, id: string, asked: Asked): boolean {
+export function onDoer(act: VisitorAct, { holdings }: Held, id: string, asked?: Asked): boolean {
   const held = new Set<string>(
     asked === undefined
       ? visitorInventory(holdings.possessions, act.personaId)
