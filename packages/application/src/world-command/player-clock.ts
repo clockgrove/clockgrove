@@ -9,6 +9,38 @@ import { settlePlayerNeeds, type VisitorMap, type WorldSemanticEvent } from "@cl
 import type { JournalExecuteRequest } from "../journal.js";
 import { controlEventId } from "./record.js";
 
+function residentDamage(event: WorldSemanticEvent) {
+  if (
+    event.type === "resident.stepped" ||
+    event.type === "resident.dropped" ||
+    event.type === "resident.took"
+  )
+    return event.payload.damage;
+}
+
+/** Kernel IDs are local to simulation. Bind every contact before sealing or
+ * applying it, even when no player clock needs to advance. */
+export function bindResidentContacts(
+  batch: readonly WorldSemanticEvent[],
+  request: JournalExecuteRequest,
+  offset: number,
+) {
+  let recorded: WorldSemanticEvent[] | undefined;
+  for (const [index, event] of batch.entries()) {
+    const damage = residentDamage(event);
+    if (!damage?.harm) continue;
+    const cause = controlEventId(request, offset + index);
+    const changes = damage.harm.changes.map((change) => ({ ...change, cause }));
+    const harm = { ...damage.harm, changes };
+    recorded ??= [...batch];
+    recorded[index] = {
+      ...event,
+      payload: { ...event.payload, damage: { ...damage, harm } },
+    } as WorldSemanticEvent;
+  }
+  return recorded;
+}
+
 /** A command can cross weather and fire changes. Settle each interval under the
  * preceding conditions and keep its result on the event that ended it. */
 export function settlePlayerClock(
@@ -26,48 +58,42 @@ export function settlePlayerClock(
 
     // The kernel decided contact before the application integrated the interval.
     // Charge the same approved steps against health at impact, in journal order.
-    if (
-      event.type === "resident.stepped" ||
-      event.type === "resident.dropped" ||
-      event.type === "resident.took"
-    ) {
-      const damage = event.payload.damage;
-      if (damage?.harm) {
-        const cause = controlEventId(request, offset + index);
-        const at = settlePlayerNeeds(
-          previous,
-          { ...previous, simulationTime: event.simulationTime },
-          policy,
-          cause,
-          rules.dangers,
-        );
-        const health = new Map(at.visitors?.map((b) => [visitorKey(b), b.needs?.health]));
-        const changes = damage.harm.changes.map((change) => {
-          if ("objectId" in change.target) return { ...change, cause };
-          const key = visitorKey(change.target);
-          const from = health.get(key);
-          const loss =
-            change.kind === "blow" || change.kind === "fall" || change.kind === "collapse"
-              ? rules.harmSteps?.[change.kind]
-              : undefined;
-          if (loss === undefined || from === undefined)
-            throw new Error("Missing resident contact terms");
-          const to = Math.max(0, from - loss);
-          health.set(key, to);
-          return { ...change, cause, from, to };
-        });
-        const harm = { ...damage.harm, changes };
+    const damage = residentDamage(event);
+    if (damage?.harm) {
+      const cause = controlEventId(request, offset + index);
+      const at = settlePlayerNeeds(
+        previous,
+        { ...previous, simulationTime: event.simulationTime },
+        policy,
+        cause,
+        rules.dangers,
+      );
+      const health = new Map(at.visitors?.map((b) => [visitorKey(b), b.needs?.health]));
+      const changes = damage.harm.changes.map((change) => {
+        if ("objectId" in change.target) return change;
+        const key = visitorKey(change.target);
+        const from = health.get(key);
+        const loss =
+          change.kind === "blow" || change.kind === "fall" || change.kind === "collapse"
+            ? rules.harmSteps?.[change.kind]
+            : undefined;
+        if (loss === undefined || from === undefined)
+          throw new Error("Missing resident contact terms");
+        const to = Math.max(0, from - loss);
+        health.set(key, to);
+        return { ...change, from, to };
+      });
+      const harm = { ...damage.harm, changes };
 
-        const recorded = {
-          ...event,
-          payload: { ...event.payload, damage: { ...damage, harm } },
-          ...(previous.simulationTime !== event.simulationTime && {
-            playerVitals: elapsedVitals(at.visitors!),
-          }),
-        } as WorldSemanticEvent;
-        state = reduceWorldEvent(previous, recorded);
-        return recorded;
-      }
+      const recorded = {
+        ...event,
+        payload: { ...event.payload, damage: { ...damage, harm } },
+        ...(previous.simulationTime !== event.simulationTime && {
+          playerVitals: elapsedVitals(at.visitors!),
+        }),
+      } as WorldSemanticEvent;
+      state = reduceWorldEvent(previous, recorded);
+      return recorded;
     }
     state = reduceWorldEvent(previous, event);
     if (state.simulationTime === previous.simulationTime) return event;
@@ -75,7 +101,7 @@ export function settlePlayerClock(
       previous,
       state,
       policy,
-      controlEventId(request, index),
+      controlEventId(request, offset + index),
       rules.dangers,
     );
     return { ...event, playerVitals: elapsedVitals(state.visitors!) };

@@ -48,8 +48,10 @@ function session(
     tired = false,
     harmSteps,
     round = false,
+    unattended = false,
     occluded = false,
   }: {
+    unattended?: boolean;
     tired?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
@@ -106,19 +108,24 @@ function session(
       a.objectId < b.objectId ? -1 : 1,
     ) as never,
   });
-  for (const name of ["pat", "doc", "sam"])
-    start = placeBody(
-      start,
-      identity(name) as never,
-      { kind: "joined", spaceId: "zone" as never },
-      ("join-" + name) as never,
-      policy,
-    );
-  start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
-  for (const { objectId } of supplies)
-    start = recordHolder(start, objectId as never, { kind: "persona", personaId: "pat" as never });
-  if (offer)
-    start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
+  if (!unattended) {
+    for (const name of ["pat", "doc", "sam"])
+      start = placeBody(
+        start,
+        identity(name) as never,
+        { kind: "joined", spaceId: "zone" as never },
+        ("join-" + name) as never,
+        policy,
+      );
+    start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
+    for (const { objectId } of supplies)
+      start = recordHolder(start, objectId as never, {
+        kind: "persona",
+        personaId: "pat" as never,
+      });
+    if (offer)
+      start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
+  }
   const initial = createWorldState({
     ...start,
     ...(parts.length && {
@@ -147,7 +154,7 @@ function session(
         },
       ],
     }),
-    visitors: start.visitors!.map((b) => ({
+    visitors: (start.visitors ?? []).map((b) => ({
       ...b,
       ...(tired && b.personaId === "pat" && { tiredUntil: 20000n as typeof state.simulationTime }),
       ...(b.personaId === "doc" && { knowHow: ["aid"] }),
@@ -343,9 +350,11 @@ function session(
               packContentHash: behavior.contentHash,
               holdings: {
                 possessions: visitorsOf(document.state).held(),
-                presentPersonas: ["pat", "sam", "doc"].filter((id) => id !== name),
+                presentPersonas: unattended
+                  ? []
+                  : ["pat", "sam", "doc"].filter((id) => id !== name),
               },
-              visitorAnchor: body(name).spaceId,
+              visitorAnchor: body(name)?.spaceId,
               warningActHash: confirmCommandId && warnings.get(confirmCommandId),
             } as never);
             return { value: append.stableResult, events: [], projectionDelta: null };
@@ -800,6 +809,20 @@ it("does not identify a visitor hidden from the injured resident", async () => {
   );
   expect(resident()).toBe(8500);
   expect(hit.memories).toEqual([]);
+});
+
+it("records the journal cause of a resident blow without players", async () => {
+  const { advance, resident } = session(true, false, false, {
+    unattended: true,
+    round: "resident",
+    harmSteps: { blow: 1500, residents: true },
+  });
+  const hit = await advance(100n);
+  expect(resident()).toBe(8500);
+  const step = hit.events.find((event) => event.type === "resident.stepped")!;
+  expect(
+    decodeCanonicalNode((step.payload as { kernelEvent: CanonicalNode }).kernelEvent),
+  ).toMatchObject({ payload: { damage: { harm: { changes: [{ cause: step.eventId }] } } } });
 });
 
 it("remembers a visible guard who struck a resident during a round", async () => {

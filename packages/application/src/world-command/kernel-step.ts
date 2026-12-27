@@ -88,7 +88,7 @@ import {
 import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
-import { settlePlayerClock } from "./player-clock.js";
+import { bindResidentContacts, settlePlayerClock } from "./player-clock.js";
 import { perceptionNames } from "./reads/perception.js";
 import { draftOf, graphOf, headOf, thingsBefore, worldReactionDispatches } from "./record.js";
 import { ruleCommandId } from "./trusted.js";
@@ -678,13 +678,16 @@ export function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
+  const contacts = playerClock?.harmSteps
+    ? bindResidentContacts(result.events, request, residentOffset ?? 0)
+    : undefined;
   const elapsed =
     playerClock &&
     result.events.length &&
-    result.events.at(-1)!.simulationTime > basis.current().simulationTime
+    (contacts || result.events.at(-1)!.simulationTime > basis.current().simulationTime)
       ? settlePlayerClock(
           basis.state(),
-          result.events,
+          contacts ?? result.events,
           behavior.policy,
           request,
           playerClock,
@@ -695,7 +698,7 @@ export function runKernel(
   const settledState =
     elapsed && createWorldState({ ...(world?.state ?? result.state), visitors: elapsed.visitors });
   if (settledState && world) world.adopt(settledState);
-  const recorded = elapsed?.events ?? result.events;
+  const recorded = elapsed?.events ?? contacts ?? result.events;
   const events = recorded.map((event, index) =>
     draftOf(
       request,
