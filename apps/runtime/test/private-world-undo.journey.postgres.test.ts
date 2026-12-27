@@ -10,9 +10,13 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { SnapshotConflictError } from "@clockgrove/application";
+import { createPartitionSnapshot, SnapshotConflictError } from "@clockgrove/application";
 import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlSnapshotStore } from "@clockgrove/persistence";
+import {
+  PostgreSqlArtifactStore,
+  PostgreSqlSnapshotStore,
+  type R2BucketLike,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
@@ -213,11 +217,19 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    let bucket: R2BucketLike;
     const serve = serving(
       fixture,
       workerScript,
       await everything(directory),
       path.join(directory, "games"),
+      undefined,
+      {},
+      {
+        onArtifactBucket: (value) => {
+          bucket = value;
+        },
+      },
     );
     await serve("provision", async (world, call) => {
       const sql = truthOf(fixture);
@@ -247,8 +259,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
             WHERE timeline_id = '${mine.scope.timelineId}' AND partition_sequence <= ${head}`);
         const written = await record();
 
-        // Keep the sweep’s reference to the completed hour. A second writer of the same
-        // snapshot can finish after undo deletes the first writer’s row.
+        // Pause a snapshot writer after it reads the completed hour.
         const scope = {
           tenantId: decodeOpaqueId(mine.scope.tenantId, "TenantId"),
           worldId: decodeOpaqueId(mine.scope.worldId, "WorldId"),
@@ -266,10 +277,10 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
         };
         const old = await withClient(fixture.environment, async (client) =>
-          (await new PostgreSqlSnapshotStore(client).list(system, scope)).at(-1),
+          new PostgreSqlSnapshotStore(client).readCommitted(system, scope),
         );
         expect(old?.coveredPartitionSequence).toBe(BigInt(head));
-        if (!old) throw new Error("missing snapshot");
+        if (!old) throw new Error("missing committed state");
 
         expect(await undo(mine)).toMatchObject({
           status: "committed",
@@ -294,9 +305,18 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           takenBack: true,
         });
 
+        // Its artifact and index write arrive after undo has deleted discarded snapshots.
         const published = await withClient(fixture.environment, async (client) => {
           try {
-            return await new PostgreSqlSnapshotStore(client).record(system, old);
+            return await createPartitionSnapshot(
+              system,
+              scope,
+              {
+                snapshots: new PostgreSqlSnapshotStore(client),
+                artifacts: new PostgreSqlArtifactStore(client, { bucket }),
+              },
+              old,
+            );
           } catch (error) {
             if (!(error instanceof SnapshotConflictError)) throw error;
             return undefined;
@@ -308,7 +328,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           [mine, fresh].map(async (of) => {
             expect(await water(of)).toMatchObject({ status: "committed" });
             if (of === mine) {
-              expect((await look(mine)).holding.pieces).toHaveLength(2);
+              expect((await look(mine)).holding?.pieces).toHaveLength(2);
               expect(published).toBeUndefined();
             }
             await hours(of, 1);
@@ -442,8 +462,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         // She has not been told, and is not done with them: a closed conversation leaves its thread free.
         expect(await talk("What of the bed?")).toBe(LIE);
       };
-      // The first clock advance sweeps all worlds. Take it in mine so its snapshot covers the hour.
-      await Promise.all([lastAct().then(friends), everyKind()]);
+      await Promise.all([lastAct(), friends(), everyKind()]);
     });
   });
 }, 300_000);
