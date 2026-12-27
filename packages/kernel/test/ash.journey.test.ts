@@ -122,7 +122,7 @@ async function burn() {
       ...(thing.objectId === coin && { containerId: box }),
     },
     ...(thing.objectId === coin && {
-      ownership: { owner: holder, by: "claim" as const, since: 0n },
+      ownership: { owner: holder, by: "claim" as const, since: base.state.simulationTime },
     }),
     ...(thing.objectId === box && { burning: true as const }),
   }));

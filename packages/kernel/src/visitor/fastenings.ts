@@ -1,7 +1,6 @@
 // package-export: *
 
 import {
-  entityIsActive,
   type Fastening,
   findEntity,
   returnExit,
