@@ -4,7 +4,14 @@
 import "../src/world-commands.js";
 import { emptyVisitorSenses, lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { decodePrivateGameAnswer, decodeWorldLook } from "../../../packages/client/src/index.js";
+import {
+  decodePrivateGameAnswer,
+  decodeWorldLook,
+  worldTurnRecord,
+} from "../../../packages/client/src/index.js";
+import { altText } from "../../media-desk/src/picture/alt.js";
+import { buildView } from "../../media-desk/src/picture/view.js";
+import { readTurn } from "../../media-desk/src/radio/turn.js";
 import { screenedHint } from "../src/living-hints.js";
 import { carryingLookFamily } from "../src/visitor-looks/families/carrying.js";
 import { commonsLookFamily } from "../src/visitor-looks/families/commons.js";
@@ -243,13 +250,20 @@ it("shares made things and only identifiable ways with the picture", async () =>
   const seen = await around({ built: true });
   expect(seen.app.made).toEqual([label("pot")]);
   expect(seen.desk.look).toMatchObject({ entities: [...seen.app.entities, label("pot")] });
+  expect(altText(buildView(seen.desk)!)).toContain("stone (held by shelf)");
+  const radio = (look: typeof seen.app) => readTurn({ world: worldTurnRecord({ look }) });
+  expect(radio(seen.app)).toMatchObject({
+    lines: [{ text: "hall" }, { text: "Here: stone in or on shelf, shelf, box, lamp, pot." }],
+  });
   const dark = await around({ built: true, dark: true });
+  expect(altText(buildView(dark.desk)!)).toContain("Ways out: back, arch.");
   expect(dark.desk.look).toMatchObject({
     exits: [{ name: "back" }, { name: "arch" }],
     entities: [],
   });
   expect(JSON.stringify(dark.desk)).not.toMatch(/yard|vault|secret|pot/);
   const blind = await around({ built: true, blind: true });
+  expect(radio(blind.app)).toMatchObject({ dark: true, lines: [{ text: "You cannot see." }] });
   expect(blind.app).toMatchObject({ name: "Somewhere", entities: [], exits: [] });
   expect(blind.desk.look).toMatchObject({
     name: "Somewhere",

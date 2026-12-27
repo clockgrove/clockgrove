@@ -77,7 +77,7 @@ const look = lenient(
     /** The handles of what the visitor carries. */
     inventory: list(string),
     /** Only a shared guest's look names who is here. */
-    people: list(decodePrivateGamePerson),
+    people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
     /** Only a shared guest's look names the characters it can talk with. */
     residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
