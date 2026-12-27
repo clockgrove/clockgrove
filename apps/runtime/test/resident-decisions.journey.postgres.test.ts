@@ -28,7 +28,7 @@ import { utilityDriver } from "../src/decision-shadow.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
-import { putResource, visitorFixture } from "./visitor-fixture.js";
+import { putResource, settledReactions, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("keeps a resident's reason private and replays the escape without inference", async () => {
@@ -197,6 +197,7 @@ it("keeps a resident's reason private and replays the escape without inference",
       options: { response_0: "Run away", response_1: "Bluff", response_2: "Stay quiet" },
     });
     await withClient(fixture.environment, async (client) => {
+      expect(await settledReactions(sql, client)).toContain("escape consumed");
       const replay = await verifyPartitionReplay(operator, { ...target, ...route }, "exact", {
         snapshots: new PostgreSqlSnapshotStore(client),
         artifacts: new PostgreSqlArtifactStore(client),

@@ -150,7 +150,14 @@ export function meetResidents(
       ...events.slice(step.events.length).map((event) => event.eventId),
     ],
   });
-  const graphs = [step, ...acts].flatMap((act) => (act.graph ? [act.graph] : []));
+  return withResidentGraphs(combined, acts);
+}
+
+export function withResidentGraphs(
+  combined: WorldCommandAppend,
+  acts: readonly WorldCommandAppend[],
+) {
+  const graphs = [combined, ...acts].flatMap((act) => (act.graph ? [act.graph] : []));
   return {
     ...combined,
     ...(graphs.length && {

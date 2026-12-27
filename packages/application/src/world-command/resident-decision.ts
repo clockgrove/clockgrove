@@ -5,7 +5,7 @@ import { outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_DECISION, VISITOR_SPEECH, VISITOR_TRANSITION } from "../visitor/events.js";
 import { isRecord } from "../visitor/reading.js";
 import { type Acting, withActs } from "./acting.js";
-import { residentResponse } from "./encounters.js";
+import { residentResponse, withResidentGraphs } from "./encounters.js";
 import { type CharacterModel, CharactersPrepared } from "./game-character.js";
 import { followingEvent } from "./record.js";
 import type { WorldCommandAppend } from "./types.js";
@@ -167,14 +167,18 @@ export function decideEncounter(
     },
     { simulationTime: after.state.simulationTime, privacyClass: "operator_evidence" },
   );
-  return withActs(acting, step, response ? [response] : [], {
-    after: response?.after ?? after,
-    state: response?.state ?? state,
-    events: [...events, evidence],
-    privateResponses: [
-      ...(step.privateResponses ?? []),
-      ...(response?.events.map((event) => event.eventId) ?? []),
-      evidence.eventId,
-    ],
-  });
+  const acts = response ? [response] : [];
+  return withResidentGraphs(
+    withActs(acting, step, acts, {
+      after: response?.after ?? after,
+      state: response?.state ?? state,
+      events: [...events, evidence],
+      privateResponses: [
+        ...(step.privateResponses ?? []),
+        ...(response?.events.map((event) => event.eventId) ?? []),
+        evidence.eventId,
+      ],
+    }),
+    acts,
+  );
 }
