@@ -269,12 +269,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }
   }
 
-  async function perceptions(token: string, scope: Fields, look?: SharedLook) {
-    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope);
+  async function perceptions(
+    token: string,
+    scope: Fields,
+    look?: SharedLook,
+    entry?: { entering: true },
+  ) {
+    const read = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, entry);
     let items = list(read.items);
     if (look)
       for (const family of guestFamilies) items = family.look?.perceptions?.(look, items) ?? items;
     return {
+      ...(entry && typeof read.opening === "string" && { opening: read.opening }),
       perceived: Array.isArray(read.perceived) ? read.perceived.map(String) : [],
       speech: list(read.speech),
       items,

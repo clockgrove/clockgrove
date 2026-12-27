@@ -27,6 +27,9 @@ ALTER TABLE clockgrove_birth.world_invitations FORCE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.member_feed_cursors ADD COLUMN guest_watched_from bigint
   CONSTRAINT member_feed_cursors_watched_from_check CHECK (guest_watched_from >= 0);
 
+-- A player's first premise survives leaving, moving and the recap window.
+ALTER TABLE clockgrove.member_feed_cursors ADD COLUMN guest_opening text;
+
 -- Whose operator limits hold in a world (issue 2165): a private world spends within its town's budgets
 -- and obeys its mode, so starting worlds is no way round either. Any other world, or a branch, is its own.
 CREATE FUNCTION clockgrove.governing_scope(t text, w text, tl text) RETURNS TABLE(world_id text, timeline_id text)

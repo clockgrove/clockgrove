@@ -306,14 +306,19 @@ definePlayTool({
   async run(shared, { token }) {
     const scope = await shared.scopeOf(token!);
     const look = await shared.lookAt(token!, scope);
-    const { items: latest } = await shared.observe(GUEST_PERCEPTIONS_ROUTE, token!, scope, {
-      latest: RECAP_ITEMS,
-    });
+    const { opening, items: latest } = await shared.observe(
+      GUEST_PERCEPTIONS_ROUTE,
+      token!,
+      scope,
+      {
+        latest: RECAP_ITEMS,
+      },
+    );
     // Someone invited only to watch plays no game.
     const { playing } = look.watching
       ? { playing: [] }
       : await shared.observe("/v1/runtime/visitors/games", token!, scope);
-    return { look, games: playing, latest };
+    return { ...(typeof opening === "string" && { opening }), look, games: playing, latest };
   },
 });
 

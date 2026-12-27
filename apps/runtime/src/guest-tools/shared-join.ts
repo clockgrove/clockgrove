@@ -33,8 +33,9 @@ export async function join(shared: SharedPlay, resume?: string, allowSkip?: bool
         ...(joined.retry !== undefined && { retry: joined.retry }),
       });
     const look = await lookAt(token, scope);
-    const unread = await perceptions(token, scope);
+    const { opening, ...unread } = await perceptions(token, scope, undefined, { entering: true });
     return {
+      ...(opening !== undefined && { opening }),
       token,
       personaId: admitted.personaId,
       ...(joined.status === "waiting" && { outcome: joined }),
