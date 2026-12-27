@@ -46,7 +46,12 @@ it("paints the visitor's look and only their recent perceptions through the budg
             panel("The Lid is here. It is marked.", thing("Lid")),
           ],
         }),
-        JSON.stringify({ panels: captions.map((caption) => panel(caption, person("Bo"))) }),
+        JSON.stringify({
+          panels: [
+            ...captions.slice(1).map((caption) => panel(caption, person("Bo"))),
+            panel("Bo whispers to Cy."),
+          ],
+        }),
       ];
       const art = await radioDesk({ worldKey: desk.worldKey, artReadings });
       onTestFinished(closeRadioDesks);
@@ -63,21 +68,22 @@ it("paints the visitor's look and only their recent perceptions through the budg
         true,
       );
       expect(last.caching).toContain("no-store");
+      const di = await tool("play_join", { name: "Di" });
       const cy = await tool("play_join", { name: "Cy" });
       const bo = await tool("play_join", { name: "Bo" });
       for (const text of captions)
         await tool("play_act", { token: bo.token, action: { kind: "say", text } });
-      // Cy consumed the same six lines. Only Cy gets the subsequent whisper.
-      await tool("play_look", { token: cy.token });
+      // Both bystanders see the gesture. Only Cy hears the words.
       const whispered = await tool("play_act", {
         token: bo.token,
         action: { kind: "whisper", personId: cy.personaId, text: "Under the stairs." },
       });
       expect(whispered.outcome.status).toBe("committed");
+      await tool("play_look", { token: di.token });
       const strip = { ...painting, turnMedia: "strip" };
       await tool("play_look", strip);
       expect(content()[0].text).toEqual(
-        "Private comic strip: Made by AI. A comic strip of 6 panels. 1. One. 2. Two. 3. Three. 4. Four. 5. Five. 6. Six.",
+        "Private comic strip: Made by AI. A comic strip of 6 panels. 1. Two. 2. Three. 3. Four. 4. Five. 5. Six. 6. Bo whispers to Cy.",
       );
       expect(last.carried).toEqual(image);
       expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(
@@ -101,9 +107,9 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const made = art.calls.length;
       expect((await direct(token)).content[1]).toEqual(delivered);
       expect(art.calls.length).toBe(made);
-      // Even with the same history and Ada's id in the request, Cy needs a fresh painting.
+      // Even with the same history and Ada's id in the request, Di needs a fresh painting.
       // No recorded reading remains, so that painting cannot pass the check.
-      const other = await direct(cy.token);
+      const other = await direct(di.token);
       expect(art.calls.length).toBeGreaterThan(made);
       expect(other.content).toEqual([
         { type: "text", text: expect.stringContaining("Comic strip unavailable.") },
