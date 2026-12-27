@@ -160,6 +160,7 @@ export interface EndedGame {
   readonly players: readonly (GameScore &
     Scored & {
       readonly sideId?: string;
+      readonly assisted?: true;
       readonly result: GameResult;
     })[];
   readonly table?: GameTable;
@@ -263,7 +264,13 @@ const endedFields = {
   name: id,
   says: id,
   players: distinct(
-    z.strictObject({ ...seatFields, score: points, changes, result: results }),
+    z.strictObject({
+      ...seatFields,
+      score: points,
+      changes,
+      assisted: z.literal(true).optional(),
+      result: results,
+    }),
     MAX_GAME_PLAYERS,
     personKey,
   ),

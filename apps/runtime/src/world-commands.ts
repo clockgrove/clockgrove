@@ -120,6 +120,7 @@ import {
   indexVisitorMap,
   isCharacterCommand,
   lookAsVisitor,
+  restoreTargets,
   returnBody,
   STANCE_ANSWER,
   sensesOf,
@@ -130,6 +131,7 @@ import {
   visitorDark,
   visitorRoute,
   visitorsOf,
+  withAmounts,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
@@ -138,6 +140,7 @@ import {
   type ClockOwnerState,
   databaseFailureClass,
   type HydratedWorldOwner,
+  mayRestore,
   mayUndo,
   type PlaceActGroup,
   type PlaceActOptions,
@@ -1063,18 +1066,38 @@ export class PostgreSqlCommandOwner {
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
     const { authorization, state, installed, visitor, watching, resources } =
       await this.visitorRead(scope, context);
-    const { policy, undo } = await withClientTransaction(
+    const { principalId } = authorization;
+    const self = { ...visitor, principalId };
+    const stored = state.document.state;
+    const visitors = visitorsOf(stored);
+    const body = visitors.body(self);
+    const room = body?.spaceId;
+    const targets =
+      !watching && room && (stored.breaks || stored.structure || stored.elements)
+        ? restoreTargets(
+            withAmounts(
+              { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+              installed.policy.amounts,
+              stored,
+            ),
+            { state: stored, possessions: visitors.held() },
+            { ...self, senses: sensesOf(visitors, self) },
+            room,
+          )
+        : undefined;
+    const { policy, undo, restore } = await withClientTransaction(
       this.client,
       { authorization },
       async () => {
         const policy = await readTimelineClockPolicy(this.client, visitor);
-        return { policy, undo: await mayUndo(this.client, visitor, policy) };
+        return {
+          policy,
+          undo: await mayUndo(this.client, visitor, policy),
+          restore: !!targets?.size && (await mayRestore(this.client, visitor, context.roles)),
+        };
       },
     );
-    const { principalId } = authorization;
-    const self = { ...visitor, principalId };
-    const stored = state.document.state;
-    const body = visitorsOf(stored).body(self);
+
     const steppedOut = body?.steppedOut?.mode === "out";
     // Match standsNow under the undo lock, including someone taking back their death.
     const present =
@@ -1105,7 +1128,7 @@ export class PostgreSqlCommandOwner {
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
-      acts: watching ? [] : await openActs(world),
+      acts: watching ? [] : [...(await openActs(world)), ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

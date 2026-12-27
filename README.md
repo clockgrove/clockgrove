@@ -1,6 +1,6 @@
-# Clockgrove
+<img src="assets/brand/clockgrove/web/icon-192.png" width="120" height="120" alt="A smiling slice of tree as a clock: a bare twig and a leafy branch are its hands">
 
-<img src="assets/brand/clockgrove/web/icon-192.png" width="96" height="96" alt="Clockgrove mark: tree rings with a twig and a leafy branch for clock hands">
+# Clockgrove
 
 **Worlds that remember.**
 

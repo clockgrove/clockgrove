@@ -37,6 +37,7 @@ import {
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { decodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
+import { restoreElsewhere } from "../../../packages/persistence/src/postgres-undo.js";
 import { divisionDisagreement } from "../../../packages/simulator/src/genesis.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -281,8 +282,28 @@ it("sends a traveller with all they carry to another place, once", async () => {
     const { act, answer, deliver, events, messages, where } = played;
     await pack(played, 1);
     const theirs = [traveller(1), satchel(1), coin(1)];
+    const away = () =>
+      withClientTransaction(
+        played.client,
+        { authorization: played.provisioned.authorization },
+        async () =>
+          (
+            await restoreElsewhere(
+              played.client,
+              {
+                ...played.scopeOf(room(1)),
+                partitionId: decodeOpaqueId(played.partitionOf(1), "PartitionId"),
+              },
+              theirs,
+            )
+          )
+            .map((t) => t.objectId)
+            .sort(),
+      );
+    expect(await away()).toEqual([]);
     await done(act(1, "leave", "place.depart", depart(1, 2)));
     // On the way they are nowhere, and neither place waits for the other.
+    expect(await away()).toEqual([...theirs].sort());
     const between = await where();
     expect(theirs.map((id) => between[id])).toEqual([undefined, undefined, undefined]);
     for (const index of [1, 2])
@@ -293,6 +314,7 @@ it("sends a traveller with all they carry to another place, once", async () => {
     const first = await answer(arrival!.scope, arrival!.message);
     expect(await answer(arrival!.scope, arrival!.message)).toEqual(first);
     await deliver();
+    expect(await away()).toEqual([...theirs].sort());
     const now = await where();
     expect(theirs.map((id) => now[id])).toEqual([room(2), room(2), room(2)]);
     const crossing = await events();

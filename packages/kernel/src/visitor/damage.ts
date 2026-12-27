@@ -13,6 +13,8 @@ import {
   madeAmountId,
   physicalFields,
   replayPhysicalDamage,
+  trackBreaks,
+  visitorKey,
   WORLD_MAX_THINGS,
   type WorldEntity,
   type WorldState,
@@ -311,7 +313,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       return;
     }
     const parts = fragments(policy, state, one, thing, cause, takenIds());
-    if (crowded(parts.length - (single ? 0 : 1), false))
+    if (
+      (state.breaks?.length ?? 0) + wrecks.length >= WORLD_MAX_THINGS ||
+      crowded(parts.length - (single ? 0 : 1), false)
+    )
       return refuse("world-full", "There is no room for the pieces.");
     for (const part of parts) takenIds().add(part.objectId);
     const broke = { ...change, pieces: parts.map((p) => p.objectId) };
@@ -319,7 +324,28 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const bindings = !single && state.assetBindings?.filter((b) => b.subjectId === id);
     const links =
       !single && state.structuralRelationships?.filter((r) => r.fromId === id || r.toId === id);
+    // Remember sight of the original even if its last loose fragment is later spent.
+    const visibleToRoom = visitorInView(
+      policy,
+      { state, possessions },
+      undefined,
+      thing.spaceId,
+    )?.has(id);
+    const seenBy =
+      visitorBodySenses(policy).includes("sight") &&
+      !visitorDark(policy, thing.spaceId, state, visitor?.senses)
+        ? state.visitors
+            ?.filter(
+              (body) =>
+                body.spaceId === thing.spaceId &&
+                !body.steppedOut &&
+                (visibleToRoom ||
+                  visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
+            )
+            .map(visitorKey)
+        : undefined;
     wrecks.push({
+      ...(seenBy?.length && { seenBy }),
       cause,
       thing: one,
       source: id,
@@ -729,7 +755,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     revised: fields,
     ...(wrecks.length && { losses: wrecks }),
   };
-  state = bracesAfter(current.state, state);
+  state = trackBreaks(bracesAfter(current.state, state), wrecks);
   return { ok: true, state, possessions, changes, effects, affected } as const;
 }
 

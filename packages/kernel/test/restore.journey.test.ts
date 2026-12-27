@@ -240,7 +240,13 @@ it("removes the third-generation heap of one broken unit without taking the grou
   const last = breakWood(first, id(`${unit}.piece-1.piece-1`));
   const heap = id(`${unit}.piece-1.piece-1.heap`);
   expect(findEntity(last.state.entities, heap)?.damage?.piece?.heap).toBe(true);
-  const back = restore(last, unit, broken.effects.losses![0]!);
+  const loss = broken.effects.losses![0]!;
+  const remote = findEntity(last.state.entities, heap)!;
+  const local = { ...last, state: withoutThing(last.state, heap) };
+  expect(
+    decideRestore(policy, local, personaId, unit, "return" as EventId, loss, [remote]),
+  ).toEqual({ ok: false, code: "not-lost", reason: "The pieces cannot all be gathered here." });
+  const back = restore(last, unit, loss);
   expect(back.effect.removed).toContain(heap);
   expect(back.state.entities.filter((t) => t.damage?.piece)).toEqual([]);
   expect(findEntity(back.state.entities, chair)?.resource?.quantity).toBe(2);

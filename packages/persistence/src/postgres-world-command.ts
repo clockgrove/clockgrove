@@ -113,7 +113,13 @@ import {
   withAtomicWorldCommands,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { holdLine, otherPlaces, takeBack, talkTakenBack } from "./postgres-undo.js";
+import {
+  holdLine,
+  otherPlaces,
+  restoreElsewhere,
+  takeBack,
+  talkTakenBack,
+} from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -701,7 +707,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         let caller: PlaceCaller | undefined;
         let admitted: Pick<
           LockedPartitionState,
-          "brought" | "bringing" | "marks" | "withdrawal" | "unsaid"
+          "brought" | "bringing" | "marks" | "withdrawal" | "unsaid" | "canRestore"
         > = {};
         if (isVisitorCommand(request.command.type)) {
           const { worldMembershipId, personaId } = request.command.attribution;
@@ -718,6 +724,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             request.command,
             request.authorizedSpaceId ?? route.spaceId,
           );
+          if (restoring(request.command)) {
+            // Read with the caller's identity, before the physical step assumes the world's.
+            admitted = { ...admitted, canRestore: await mayRestore(this.client, place, roles) };
+          }
           if (
             type === VISITOR_ANSWER &&
             (await talkTakenBack(this.client, key.tenantId, request.command.commandId))
@@ -1020,7 +1030,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   memberships: company.get(caller.principalId) ?? [],
                 }
               : undefined;
-          const { place: division } = locked.document.state;
+          const { place: division, breaks } = locked.document.state;
+          const remote =
+            division && admitted.canRestore && breaks?.length
+              ? await restoreElsewhere(
+                  this.client,
+                  place,
+                  breaks.map(({ thing }) => thing.objectId),
+                )
+              : undefined;
           const admission =
             division && type === "place.arrive"
               ? await readArrivalAdmitted(this.client, place, request.command.payload)
@@ -1108,6 +1126,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,
                 }),
                 ...admitted,
+                ...(remote && { restoreElsewhere: remote }),
                 ...(physicalBranch ? { physicalBranch: true } : {}),
                 ...(changesetId !== undefined
                   ? { branchAuthoringAuthorized: true, branchPriorRule }
@@ -1897,4 +1916,27 @@ export function clockPolicyOf(row: Readonly<Record<string, unknown>>): TimelineC
     }
     throw error;
   }
+}
+
+/** Even the preview needs the current keeper, which a place's memory cannot authorize. */
+export function restoring(command: JournalExecuteRequest["command"]) {
+  return (
+    command.type === "visitor.use" &&
+    (command.payload as { action?: { kind?: unknown } })?.action?.kind === "restore"
+  );
+}
+
+/** Like removing a player, a private world follows its keeper even if a town owner visits. */
+export async function mayRestore(
+  client: PostgreSqlClient,
+  scope: { tenantId: string; worldId: string },
+  roles: readonly string[],
+) {
+  const result = await client.query(
+    `SELECT CASE WHEN EXISTS (
+    SELECT FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2)
+    THEN $2=ANY(clockgrove.my_kept_worlds($1)) ELSE $3::boolean END AS allowed`,
+    [scope.tenantId, scope.worldId, roles.includes("owner")],
+  );
+  return record(result.rows[0], "restore right").allowed === true;
 }
