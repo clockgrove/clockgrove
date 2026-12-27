@@ -153,13 +153,13 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     const cy = await tool("play_start", {});
     expect(cy.world.worldId).not.toBe(live.scope.worldId);
     const di = await tool("play_join", { invitation: cy.invitation });
-    const opened = await tool("shared_play", {...view,token:cy.token});
+    const opened = await tool("shared_play", { ...view, token: cy.token });
     expect(opened.media).toEqual(shown.media);
     expect(carried).toEqual(photo);
-    const asked = {...request(opened.outcome.eventId), ...cy.world};
-    expect((await file(di.token,asked))[0]).toBe(404);
-    expect(await file(cy.token,asked)).toEqual([200,"image/jpeg",base64("asset.moons")]);
-    const dis = await tool("shared_play", {...view,token:di.token});
+    const asked = { ...request(opened.outcome.eventId), ...cy.world };
+    expect((await file(di.token, asked))[0]).toBe(404);
+    expect(await file(cy.token, asked)).toEqual([200, "image/jpeg", base64("asset.moons")]);
+    const dis = await tool("shared_play", { ...view, token: di.token });
     expect(dis.media).toEqual(shown.media);
     expect(carried).toEqual(photo);
 

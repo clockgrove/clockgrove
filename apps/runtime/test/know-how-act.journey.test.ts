@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.3
-// test-claim: A visitor reads, works out, teaches, learns and rests through the client contract and
-//   the act route, and the hosted answer carries their know-how with its cause and their tiredness;
-//   they shove and hush a character there as the look offers
+// test-claim: The private engine replays who taught whom and what a character promised through
+//   the act route. Its hosted answers preserve the cause of each skill, turn-based rest,
+//   and the engine’s shove and hush actions.
 
 import { createPrivateGameWorld } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
@@ -103,9 +103,12 @@ it("reads, works out, teaches, learns and rests over the act route, and the host
   expect(
     decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(bo.read())))).knowHow,
   ).toEqual([taught]);
-  send(bo, { kind: "move", exit: "north" });
+  // Only the old engine records the teacher by seat and a character by its engine id.
+  const resumed = world.resume(issuer, bo.snapshot().journal).visitor("guest-2")!;
+  expect(resumed.read()).toEqual(bo.read());
+  send(resumed, { kind: "move", exit: "north" });
   expect(
-    send(bo, { kind: "learn", knowHow: "glass-cutting", from: "beacon.pilot" }).knowHow,
+    send(resumed, { kind: "learn", knowHow: "glass-cutting", from: "beacon.pilot" }).knowHow,
   ).toEqual([taught, { ...glass, cause: { kind: "taught", by: "beacon.pilot" } }]);
 });
 
@@ -128,6 +131,7 @@ it("shoves and hushes a character over the act route, as the look offers", async
   expect(send(ana, { kind: "hush", characterId: "beacon.pilot" }).speech?.[0]?.text).toBe(
     "The Pilot will not promise that.",
   );
+  expect(world.replay(ana.snapshot().journal)).toStrictEqual(ana.snapshot());
   for (const body of [{ kind: "shove" }, { kind: "hush", characterId: "" }])
     expect(action(body)).toBeUndefined();
 });

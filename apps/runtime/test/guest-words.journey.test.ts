@@ -61,16 +61,15 @@ beforeAll(async () => {
       game: {
         points: [{ id: "top", when: { kind: "moved", spaceId: "beacon.tower" } }],
         win: { points: ["top"] },
-      fastenings: [
-        {
-          id: "beacon.blue-door",
-          kind: "lock",
-          on: { spaceId: "beacon.hall", exit: "north" },
-          keyId: "beacon.hammer",
-          withstands: 60,
-        },
-      ],
-
+        fastenings: [
+          {
+            id: "beacon.blue-door",
+            kind: "lock",
+            on: { spaceId: "beacon.hall", exit: "north" },
+            keyId: "beacon.hammer",
+            withstands: 60,
+          },
+        ],
       },
     })).then(pack),
   ]);
@@ -279,7 +278,9 @@ it("tells a guest of a points game what earns points, with no engine codes", asy
     expect(decodePrivateGameAction(body)).toEqual(body);
     const input = action(body);
     if (!input) throw new Error(`the act route refuses ${JSON.stringify(body)}`);
-    return (await guest.act(body)).value;
+    const reply = await guest.act(body);
+    expect(reply.error).toBe(false);
+    return reply.value;
   };
   expect((await send({ kind: "pickup", objectId: "beacon.hammer" })).refusal).toBeUndefined();
   expect((await send({ kind: "move", exit: "north" })).refusal?.code).toBe("fastened");
@@ -295,10 +296,12 @@ it("tells a guest of a points game what earns points, with no engine codes", asy
     },
   ]);
   expect((await send({ kind: "fasten", target: "north", word: "any" })).refusal).toBeUndefined();
-  expect((await send({ kind: "force", target: "north", toolId: "beacon.hammer" })).refusal?.code).toBe(
-    "fastened",
-  );
-  expect((await send({ kind: "brace", objectId: "beacon.hammer", exit: "north" })).refusal).toBeUndefined();
+  expect(
+    (await send({ kind: "force", target: "north", toolId: "beacon.hammer" })).refusal?.code,
+  ).toBe("fastened");
+  expect(
+    (await send({ kind: "brace", objectId: "beacon.hammer", exit: "north" })).refusal,
+  ).toBeUndefined();
 }, 60_000);
 
 it("refuses a saved expedition move without the exit word it was given", () => {

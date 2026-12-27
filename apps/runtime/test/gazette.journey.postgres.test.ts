@@ -91,7 +91,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   );
   const [shared, alone] = await Promise.all([
     start("shared", true, undefined, { policy: { gazette }, ...short }),
-    start("alone", true, undefined, { policy: { entities, livingOnly:true }, ...short }),
+    start("alone", true, undefined, { policy: { entities, livingOnly: true }, ...short }),
   ]);
   const named = new Map([...policy!.spaces, ...policy!.entities].map(({ id, name }) => [id, name]));
   const tool = (await shared.client.listTools()).tools.find(({ name }) => name === "gazette");
@@ -102,7 +102,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   await shared.call("shared_join");
   const begun = await alone.call("play_start");
   expect(begun.error).toBe(false);
-  const {world,token} = begun.value as {world:{worldId:string};token:string};
+  const { world, token } = begun.value as { world: { worldId: string }; token: string };
   expect(world.worldId).not.toBe(alone.world.scope.worldId);
   await Promise.all([refused(shared, 1, 1), refused(alone, 1, 1)]);
   await Promise.all([intoDayTwo(shared), intoDayTwo(alone)]);
@@ -227,8 +227,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   expect(paper.items.some(({ text }) => /\b[Ss]omething\b/.test(text))).toBe(true);
   // A private player passes the same citations to why.
   const cites = paper.items.flatMap(({ eventIds }) => eventIds);
-  const whyOf = (day: number) =>
-    alone.call("play_why", { token, eventIds: cites, day });
+  const whyOf = (day: number) => alone.call("play_why", { token, eventIds: cites, day });
   const explained = (await whyOf(1)).value as Published;
   expect(explained.events.map(({ eventId }) => eventId)).toEqual([...new Set(cites)]);
   // play_why returns the events alone. Their ids above must match the day-one edition.

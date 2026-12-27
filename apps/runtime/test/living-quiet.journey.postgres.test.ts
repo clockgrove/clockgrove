@@ -1,56 +1,105 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: Walking to the stairs and lighting the hut lantern still wins Quiet for both guests.
-// test-reason: The lamp, the sound and the two players' results must agree after a database restart.
+// test-reason: The lamp, the sound and the two players' results must agree after the runtime restarts.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { hummingCaveSource } from "../../../packages/simulator/test/fixtures/humming-cave.js";
-import { editVisitorPolicy, writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+import {
+  editVisitorPolicy,
+  writePack,
+} from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { serving } from "./wickerfold-world.js";
 
-it("wins Quiet for both guests when the lantern silences the hum in the hut",async ({onTestFinished})=>{
-  const work = await mkdtemp(join(tmpdir(),"quiet-"));
-  onTestFinished(()=>rm(work,{recursive:true,force:true}));
-  const pack=join(work,"pack");
-  const thing="cave.lantern";
-  const space="cave.hut";
-  const when={is:"all",of:[{is:"thing-in",thing,space},{is:"thing-state",thing,state:"burning"}]};
-  const source=await editVisitorPolicy(await hummingCaveSource(),policy=>({
+it("wins Quiet for both guests when the lantern silences the hum in the hut", async ({
+  onTestFinished,
+}) => {
+  const work = await mkdtemp(join(tmpdir(), "quiet-"));
+  onTestFinished(() => rm(work, { recursive: true, force: true }));
+  const pack = join(work, "pack");
+  const thing = "cave.lantern";
+  const space = "cave.hut";
+  const when = {
+    is: "all",
+    of: [
+      { is: "thing-in", thing, space },
+      { is: "thing-state", thing, state: "burning" },
+    ],
+  };
+  const source = await editVisitorPolicy(await hummingCaveSource(), (policy) => ({
     ...policy,
     // The guest-together recording walks to the stairs by daylight.
-    spaces:policy.spaces.map(({dark:_,denyEntry:_flood,...room})=>room),
-    standingSounds:[{id:"hum",spaceId:space,radius:3,silentWhenBurningIn:[space],description:"A low hum.",stopped:"The hum stops.",returned:"The hum returns."}],
-    games:[{id:"quiet",name:"Quiet",about:"Silence the hum in the hut.",space,start:{on:"world"},players:{min:2,max:2},score:{name:"Quiet",points:[{id:"quiet",worth:1,when}]},endings:[{id:"quiet",name:"Quiet",how:"Light the lantern in the hut.",says:"The hum stops.",result:"win",others:"win",when}]}]
+    spaces: policy.spaces.map(({ dark: _, denyEntry: _flood, ...room }) => room),
+    standingSounds: [
+      {
+        id: "hum",
+        spaceId: space,
+        radius: 3,
+        silentWhenBurningIn: [space],
+        description: "A low hum.",
+        stopped: "The hum stops.",
+        returned: "The hum returns.",
+      },
+    ],
+    games: [
+      {
+        id: "quiet",
+        name: "Quiet",
+        about: "Silence the hum in the hut.",
+        space,
+        start: { on: "world" },
+        players: { min: 2, max: 2 },
+        score: { name: "Quiet", points: [{ id: "quiet", worth: 1, when }] },
+        endings: [
+          {
+            id: "quiet",
+            name: "Quiet",
+            how: "Light the lantern in the hut.",
+            says: "The hum stops.",
+            result: "win",
+            others: "win",
+            when,
+          },
+        ],
+      },
+    ],
   }));
-  await writePack(pack,source);
-  const worker=bundleLocalWorker(work);
-  await database.withDisposableDatabase(async(fixture:LocalDatabaseFixture)=>{
-    const serve=serving(fixture,worker,pack,join(work,"games"));
-    const win={result:"win",score:1};
-    const ended=[{ending:"quiet",players:[win,win]}];
-    const tokens=await serve("provision",async(_world,call)=>{
-      const ada=(await call("play_start")).value;
-      const bo=(await call("play_join",{invitation:ada.invitation})).value;
-      for(const exit of ["mouth","seep","stairs"]){
-        const reply=await call("play_act",{token:ada.token,action:{kind:"go",exit}});
-        expect(reply.value.outcome).toMatchObject({status:"committed"});
-        expect(reply.value.look.place.id).toBe("cave."+exit);
+  await writePack(pack, source);
+  const worker = bundleLocalWorker(work);
+  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const serve = serving(fixture, worker, pack, join(work, "games"));
+    const win = { result: "win", score: 1 };
+    const ended = [{ ending: "quiet", players: [win, win] }];
+    const tokens = await serve("provision", async (_world, call) => {
+      const ada = (await call("play_start")).value;
+      const bo = (await call("play_join", { invitation: ada.invitation })).value;
+      for (const exit of ["mouth", "seep", "stairs"]) {
+        const reply = await call("play_act", { token: ada.token, action: { kind: "go", exit } });
+        expect(reply.value.outcome).toMatchObject({ status: "committed" });
+        expect(reply.value.look.place.id).toBe(`cave.${exit}`);
       }
-      expect((await call("play_games",{token:bo.token})).value.ended).toEqual([]);
-      const lit=await call("play_act",{token:bo.token,action:{kind:"light",target:thing}});
-      expect(lit.value.outcome).toMatchObject({status:"committed"});
-      const heard=(await call("play_look",{token:ada.token})).value;
-      expect(heard.perceived).toEqual([expect.stringMatching(/^The hum stops\. Why\? light \([a-f0-9-]{36}\)\.$/u)]);
-      for(const token of [ada.token,bo.token]) expect((await call("play_games",{token})).value.ended).toMatchObject(ended);
-      return [ada.token,bo.token];
+      expect((await call("play_games", { token: bo.token })).value.ended).toEqual([]);
+      const lit = await call("play_act", {
+        token: bo.token,
+        action: { kind: "light", target: thing },
+      });
+      expect(lit.value.outcome).toMatchObject({ status: "committed" });
+      const heard = (await call("play_look", { token: ada.token })).value;
+      expect(heard.perceived).toEqual([
+        expect.stringMatching(/^The hum stops\. Why\? light \([a-f0-9-]{36}\)\.$/u),
+      ]);
+      for (const token of [ada.token, bo.token])
+        expect((await call("play_games", { token })).value.ended).toMatchObject(ended);
+      return [ada.token, bo.token];
     });
-    await serve("resume",async(_world,call)=>{
-      for(const token of tokens) expect((await call("play_games",{token})).value.ended).toMatchObject(ended);
+    await serve("resume", async (_world, call) => {
+      for (const token of tokens)
+        expect((await call("play_games", { token })).value.ended).toMatchObject(ended);
     });
   });
 });

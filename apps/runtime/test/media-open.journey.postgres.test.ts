@@ -189,29 +189,30 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
 
     // Start from the same pack in a private world with two different visitors.
     const start = await tool("play_start", {});
-    const privateScope = {...scope,...start.world};
+    const privateScope = { ...scope, ...start.world };
     expect(privateScope.worldId).not.toBe(scope.worldId);
     const cy = { token: start.token };
     const joined = await tool("play_join", { invitation: start.invitation });
-    const di = {token: joined.token};
+    const di = { token: joined.token };
     const terms = (await tool("play_media", cy)).notice;
     const passed = await tool("play_media_send", { ...cy, agree: terms.version, ...photo });
     const mine = passed.upload.item;
-    const {thingId: print} = (await tool("shared_bring", {...cy,item:mine})).outcome;
-    const view = (who: Body, more: Body = {}) => tool("shared_play",{...who,target:print,...more});
+    const { thingId: print } = (await tool("shared_bring", { ...cy, item: mine })).outcome;
+    const view = (who: Body, more: Body = {}) =>
+      tool("shared_play", { ...who, target: print, ...more });
     expect((await view(di, { presents: "both" })).outcome.code).toBe("unknown-target");
 
-    const go = async (who:Body, exit:string) => {
-      const answer = await tool("shared_go",{...who,exit});
+    const go = async (who: Body, exit: string) => {
+      const answer = await tool("shared_go", { ...who, exit });
       expect(answer.look.place.id).toBe(exit === "north" ? "beacon.upper" : "beacon.hall");
     };
     // In the dark gallery it can't be made out, by whoever holds it either.
-    await go(cy,"north");
-    const dark = await view(cy,{presents:"both"});
-    expect(dark.outcome).toMatchObject({ status:"refused", code: "too-dark" });
+    await go(cy, "north");
+    const dark = await view(cy, { presents: "both" });
+    expect(dark.outcome).toMatchObject({ status: "refused", code: "too-dark" });
     expect(JSON.stringify(dark)).not.toContain(DOOR);
-    await go(cy,"south");
-    expect(await move(cy.token,"drop",print,privateScope)).toBe(200);
+    await go(cy, "south");
+    expect(await move(cy.token, "drop", print, privateScope)).toBe(200);
 
     const seen = await view(di, { presents: "both" });
     const file = "attached";
@@ -220,14 +221,18 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(last.caching).toBe("private, no-store");
     // Asked again after another act, as when the first answer was lost: the event remains Di's.
     const lost = await view(di, { key: "lost" });
-    await go(di,"north");
+    await go(di, "north");
     for (const presents of ["text", "both"]) {
       const again = await view(di, { key: "lost", presents });
       expect(again.outcome.eventId).toBe(lost.outcome.eventId);
-      expect(again.media).toEqual({kind:"picture",words:WORDS,...(presents==="both"?{file}:{reason:expect.any(String)})});
-      expect(last.carried).toEqual(presents==="both"?PHOTO:undefined);
+      expect(again.media).toEqual({
+        kind: "picture",
+        words: WORDS,
+        ...(presents === "both" ? { file } : { reason: expect.any(String) }),
+      });
+      expect(last.carried).toEqual(presents === "both" ? PHOTO : undefined);
     }
-    await go(di,"south");
+    await go(di, "south");
     // Deleted at the desk before the game hears of it, a repeat holds none of its words.
     await view(di, { key: "unheard" });
     const kept = desk.files.get(mine)!;
@@ -253,8 +258,10 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
       words: WORDS,
       reason: expect.stringContaining("Your app can't show this kind of media"),
     });
-    const feed = async () => (await tool("shared_wait",cy)).perceived as string[];
-    expect(await feed()).toContainEqual(expect.stringMatching(/^A photograph shows: “A red door .*…”$/u));
+    const feed = async () => (await tool("shared_wait", cy)).perceived as string[];
+    expect(await feed()).toContainEqual(
+      expect.stringMatching(/^A photograph shows: “A red door .*…”$/u),
+    );
     // Once Cy takes back their yes, Di has the words alone, and Cy still opens their own.
     const consent = (agreed: unknown) =>
       fetch(`${live.origin}/v1/runtime/media/consent`, {
@@ -272,15 +279,19 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(last.carried).toEqual(PHOTO);
     expect((await consent(terms.version)).status).toBe(200);
     const who = await tool("play_why", { ...di, thing: print });
-    expect(who).toMatchObject({ by:{id:start.personaId,name:expect.stringMatching(/^Guest /u)}, text:expect.stringMatching(/^Guest \S+ put .* down on Day /u), at:expect.stringMatching(/^Day \d+ \d\d:\d\d$/u) });
-    expect(who.causes.map(({category}:Body)=>category)).toEqual(["brought","left"]);
+    expect(who).toMatchObject({
+      by: { id: start.personaId, name: expect.stringMatching(/^Guest /u) },
+      text: expect.stringMatching(/^Guest \S+ put .* down on Day /u),
+      at: expect.stringMatching(/^Day \d+ \d\d:\d\d$/u),
+    });
+    expect(who.causes.map(({ category }: Body) => category)).toEqual(["brought", "left"]);
 
-    const own = await tool("shared_play",{...di,target:"beacon.lamp",presents:"pictures"});
+    const own = await tool("shared_play", { ...di, target: "beacon.lamp", presents: "pictures" });
     expect(own.media).toMatchObject({ words: PAINTED, assetId: "beacon.two-moons" });
     expect(own.media).not.toHaveProperty("reason");
     expect(await feed()).toContainEqual(expect.stringContaining(PAINTED));
     expect(await tool("play_why", { ...di, thing: "beacon.lamp" })).toMatchObject({ by: null });
-    const mute = await tool("shared_play",{...di,target:"beacon.larder"});
+    const mute = await tool("shared_play", { ...di, target: "beacon.larder" });
     expect(mute.outcome.code).toBe("no-player");
 
     await view(di, { presents: "both", key: "last" });
