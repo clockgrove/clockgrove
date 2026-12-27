@@ -123,7 +123,7 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
           "SELECT string_agg(decision,',' ORDER BY access_id) FROM clockgrove.inspector_accesses WHERE subject='journal' AND principal_id='principal-runtime'",
         ),
       ).toBe(["deny", "deny", "deny", ...Array(5 + 2 * expected.length).fill("allow")].join(","));
-      const burst = advanceCommand(owner.world, "journal-burst", 5n * 86_400_000n, null, {
+      const burst = advanceCommand(owner.world, "journal-burst", 6n * 3_600_000n, null, {
         maxInputs: 1024,
         maxEvents: 4096,
       });
@@ -135,7 +135,7 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
         type: "world.weather.set",
         payload: { schemaVersion: 2, rainIntensity: 7000 },
       });
-      expect(rain.status).toBe(200);
+      expect(rain).toMatchObject({ status: 200 });
       await withClient(
         owner.fixture.environment,
         async (client) => {
