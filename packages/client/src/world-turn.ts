@@ -81,6 +81,7 @@ const look = lenient(
     residents: list(lenient({ id: string, name: string })),
     enterable: list(string),
     sounds: list(string),
+    withoutHearing: yes,
     /** Each of `sounds` by its description, with the exit a distant one comes through. */
     heard: list(decodeHeardSound),
     /** The visitor's acts that wait for an earlier one, and what came of those that waited. */
@@ -313,6 +314,7 @@ export function worldTurnRecord(
     place: { id: look.spaceId, name: look.name, description: look.description },
     things: look.entities.map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],
+    ...(look.withoutHearing && {withoutHearing: true}),
     heard: look.heard ?? [],
     lines,
   };

@@ -9,15 +9,26 @@ const UNAVAILABLE: Block = {
   text: "Pictures and sound are unavailable just now.",
 };
 
-// A caption can outlive the corresponding change in the look. Remove the world's
-// trailing citation only on hearings, including the shortened caption without a cause.
-function spoken(text: string, hearing = false) {
-  const words = hearing ? text.replace(/ Why\? [^()]+?(?: \(.*\))?\.$/u, "") : text;
-  return words
-    .replace(/(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*/giu, "")
-    .replace(/\(\s*\)|\s+(?=[.,!?])/gu, "")
-    .replace(/ {2,}/gu, " ")
-    .trim();
+/** Keep names for the visitor's handles. A citation belongs only in the written answer. */
+function narrator(look: Fields) {
+  const names = new Map<string, string>();
+  for (const {id,name} of [...list([look.place]), ...list(look.things), ...list(look.people), ...list(look.residents)]) {
+    if (typeof id === "string" && typeof name === "string" && id !== name)
+      names.set(id, name);
+  }
+  return (text: string, hearing = false) => {
+    // Even a truncated hearing ends with the cause note. Keep any earlier question.
+    const note = hearing ? text.lastIndexOf(" Why? ") : -1;
+    const words = note < 0 ? text : text.slice(0, note);
+    const clean = words
+      .replace(/[\w-]+(?:\.[\w-]+)+/gu, handle => names.get(handle) ?? handle)
+      .replace(/(?:[\w.-]+-)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?::[\w-]+)*|\b(?:persona-guest-[\da-f]+|visitor-object-\d+)\b/giu, "");
+    return clean === words ? words : clean
+      .replace(/\(\s*\)/gu, "")
+      .replace(/\s+(?=[.,!?])/gu, "")
+      .replace(/ {2,}/gu, " ")
+      .trim();
+  };
 }
 
 /** The desk's shared-space record, projected from the exact answer, including keyed replays. */
@@ -25,9 +36,11 @@ function radioTurn(result: Fields) {
   const look = message(result.look);
   const outcome = message(result.outcome);
   if (!look) return;
-  const told = outcome?.text ?? outcome?.reason;
+  const spoken = narrator(look);
+  const outcomeText = outcome?.text ?? outcome?.reason;
+  const told = typeof outcomeText === "string" && spoken(outcomeText);
   const lines: Fields[] = [];
-  if (typeof told === "string" && spoken(told)) lines.push({ text: spoken(told) });
+  if (told) lines.push({ text: told });
   for (const item of list(result.items)) {
     if (look.withoutHearing && item.category === "hearing") continue;
     const speech = message(item.speech);
@@ -51,7 +64,7 @@ function radioTurn(result: Fields) {
     place: place && { ...place, description: spoken(String(place.description)) },
     things: list(look.things).map(({ id, name }) => ({ id, name })),
     carried: look.inventory ?? [],
-    heard: look.heard ?? [],
+    heard: look.withoutHearing ? [] : look.heard ?? [],
     lines,
     ...(look.withoutHearing ? { withoutHearing: true } : { performed: outcome?.performed }),
   };
