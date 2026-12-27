@@ -66,4 +66,5 @@ export function heldSkillTarget(act: VisitorAct, done: TestedAct) {
     if (decideTry(act.policy.games, games, act, { gameId, result: "fair" }, () => ({ done })).ok)
       return notYours();
   }
+  return undefined;
 }

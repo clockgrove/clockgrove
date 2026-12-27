@@ -82,7 +82,7 @@ export function episodeSaliencePolicy(
         "visitor.media": SALIENCE_POLICY.threshold,
       },
     };
-  // Game endings are heard. Clashes use their own rule in formClashEpisode.
+  // Game endings are heard and failed tries are seen. Clashes use their own rule in formClashEpisode.
   if (sourceEventType === "visitor.commons")
     return {
       ...SALIENCE_POLICY,
@@ -327,7 +327,10 @@ export function formEpisode(
   const policy = episodeSaliencePolicy(perceived.sourceEventType);
   if (score < policy.threshold || perceived.perceived === undefined) return undefined;
   return episodeDraft(perception, perceived, {
-    policyVersion: policy.version,
+    policyVersion:
+      perceived.resolverVersion === "visitor.failed-try@1"
+        ? "clockgrove-failed-try-salience@1"
+        : policy.version,
     score,
     threshold: policy.threshold,
     reason,
