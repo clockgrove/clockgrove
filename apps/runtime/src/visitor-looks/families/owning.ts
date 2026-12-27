@@ -1,5 +1,6 @@
 import { claimOn, claimTerm, ownerId, ownerOf, sameOwner, withheldFrom } from "@clockgrove/domain";
 import {
+  isSightless,
   ownerInWords,
   visitorDark,
   visitorHandle,
@@ -69,7 +70,7 @@ export const owningLookFamily: LookFamily<"owning"> = {
         const { personaId, senses } = observer;
         const me = { kind: "persona", personaId } as const;
         const actor = { ...visitor, principalId: authorization.principalId };
-        const lit = !visitorDark(policy, spaceId, state, senses);
+        const lit = !isSightless(policy) && !visitorDark(policy, spaceId, state, senses);
         const inView = visitorInView(policy, { state, possessions }, observer, spaceId) ?? [];
         const owners = [...inView].flatMap(([id, { held }]) => {
           const found = ownerOf(state, policy.ownership, id);

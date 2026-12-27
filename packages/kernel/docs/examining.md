@@ -44,8 +44,8 @@ Each fact comes with the senses that told it:
 | `smell` | `material`, and the pack's `condition` |
 
 The body fact `senses` limits a visitor to those it lists; without it they have all of them. A
-character is seen, never handled. To a visitor without sight, a look names what is there and
-describes none of it. A look gives an exact count (`counted`), and what can be made from those counts
+character is seen, never handled. To a visitor without sight, a look names only personally discovered loose things.
+It withholds room and destination names and visual descriptions. A look gives an exact count (`counted`), and what can be made from those counts
 (`makes`), only of held amounts whose number looking closely would tell, under the handle it takes
 (`countedHandle`): none for a thing the light shows only as its group. What acts divided off or made
 is called `one` or `many` by its number only in the light, to a body that can count it. Anyone else
