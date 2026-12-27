@@ -222,6 +222,7 @@ export function policyOf(input: unknown): WorldBehaviorPolicy | undefined {
 }
 
 export interface WorldHandlerExtra {
+  readonly deadline?: import("./idle.js").ResidentDeadline;
   readonly utilityInputs?: readonly CapturedUtilityDecision[];
   readonly utilityDecisions?: readonly UtilityDecisionResolution[];
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;

@@ -1493,6 +1493,8 @@ export function runWorld(
     const record = begin.environment;
     if (environment !== undefined && record === undefined)
       throw new RangeError("environment policy without a state record");
+    const locations = new Map(begin.entities.map((actor) => [actor.objectId, actor]));
+    const entries = new Map(begin.wellbeing?.entries.map((entry) => [entry.objectId, entry]));
     const built = createEnvironmentRun({
       ...(environment === undefined ? {} : { policy: environment }),
       ...(wellbeingPolicy === undefined
@@ -1503,19 +1505,40 @@ export function runWorld(
               decisionIntervalMs: policy.decisionIntervalMs,
               ...(lifecyclePolicy === undefined
                 ? {}
-                : { deathHealth: (objectId: string) => kindOfActor(objectId)?.deathHealth }),
+                : {
+                    deathHealth: (objectId: string) => {
+                      const entity = locations.get(objectId as ObjectId);
+                      return (
+                        entity && lifecycleForKind(lifecyclePolicy, entity.archetypeId)?.deathHealth
+                      );
+                    },
+                  }),
             },
           }),
       actors:
         environment === undefined
           ? []
           : livingActorsOf(begin).map((actor) => {
-              const needs = integrateNeeds(begin, actor, position, policy) as WorldNeeds;
-              const extra = wellbeingThrough(actor, position);
+              const protection = rainProtectionOf(begin, actor, locations);
+              const needs = integrateNeedsWith(
+                actor.needs!,
+                protection,
+                begin.weather.rainIntensity,
+                position,
+                policy,
+              );
+              const extra = wellbeingAt(
+                begin,
+                actor,
+                position,
+                wellbeingSystemFor(actor.objectId),
+                entries.get(actor.objectId),
+                protection,
+              );
               return {
                 objectId: actor.objectId,
                 needs,
-                protection: rainProtectionOf(begin, actor),
+                protection,
                 ...(extra === undefined ? {} : { wellbeing: extra }),
               };
             }),
@@ -2979,6 +3002,57 @@ export function runWorld(
     }
   }
   const declared = createWorldState(current());
+  // Only a completed live leg has a committed engine position. Other timed systems
+  // may affect residents independently, so keep their ordinary place and barriers.
+  function residentDeadline() {
+    if (
+      !complete ||
+      !executing.place ||
+      !run ||
+      !payload.lazy ||
+      spec.type !== "world.advance" ||
+      !schedules.length ||
+      !declared.environment ||
+      declared.ecology ||
+      declared.surfaces ||
+      declared.elements ||
+      declared.processes ||
+      declared.orders ||
+      declared.promises ||
+      declared.pursuits ||
+      declared.trades ||
+      declared.claims ||
+      declared.visitors ||
+      declared.scriptedCognition ||
+      policy.confrontations ||
+      policy.utility ||
+      schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
+    )
+      return;
+    const learned = input.learnedCognition;
+    if (
+      learned &&
+      (!Object.isFrozen(learned) ||
+        Object.keys(learned).some((key) => !["source", "schemaVersion", "entries"].includes(key)) ||
+        !Object.isFrozen(learned.entries) ||
+        !learned.entries.every((entry) => Object.isFrozen(entry)))
+    )
+      return;
+    let at = schedules[0]!.dueAt;
+    if (declared.environment.nextWeatherBoundary < at)
+      at = declared.environment.nextWeatherBoundary;
+    if (lifecyclePolicy && declared.lifecycle) {
+      const life = nextLifecycleTime(
+        lifecyclePolicy,
+        declared.lifecycle,
+        archetypesNow(),
+        declared.simulationTime,
+      );
+      if (life !== undefined && life < at) at = life as SimTimeMs;
+    }
+    return { at: run.deadline(at), reserve: perActor * schedules.length + 1 };
+  }
+  const deadline = residentDeadline();
   // Lifecycle groups planned beyond the state's final time (a stopped call) are rolled back whole.
   // A routine draft (and its planning request) is recorded only for a dispatched decision and is
   // always kept: an unchanged decision journals nothing, so it may lie beyond the state's final time.
@@ -3008,6 +3082,7 @@ export function runWorld(
       delta: declared,
     }),
     extra: Object.freeze({
+      ...(deadline ? { deadline } : {}),
       schedules,
       complete,
       stage,

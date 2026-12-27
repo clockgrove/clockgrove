@@ -355,3 +355,15 @@ world. It keeps its journal in memory, takes about 15 seconds, and holds nothing
 and 50,000 things, with the others in other places and all in the act's own place. It prints a Markdown
 table of median milliseconds: the look for due work, the kernel, PostgreSQL and the rest. It takes one to
 two minutes, needs PostgreSQL on the machine as the database tests do, and holds no act to a time.
+
+## Quiet intervals
+
+After a completed lazy advance, a live owner can reuse the earliest decision, lifecycle,
+weather or continuous threshold until that instant. Before it, only the clock and phases
+run. The ordinary executor still validates the command, stages events and charges the full
+finalization reserve. A changed state, pack, schedule queue or learned input invalidates
+the prediction. A rollback can lose the prediction without losing any state.
+
+This optimization requires immutable decision payloads and learned entries. Worlds with
+other sources of timed work, including movement under utility policies, use the full
+timed place. The household directory remains in the header and contributes to its hash.

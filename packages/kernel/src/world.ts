@@ -69,6 +69,7 @@ import {
   withActivePolicy,
   withProcessVerdicts,
 } from "./world/executing.js";
+import { beforeDeadline, idleWindow, rememberDeadline } from "./world/idle.js";
 import {
   type AuthoringKernelInput,
   type ContainmentKernelInput,
@@ -648,6 +649,8 @@ export function executeWorldKernel(
       ? (options as Partial<ExecuteOptions<WorldState>>)
       : undefined;
   const live = given?.live;
+  const window = live instanceof LiveWorld && !given?.trial ? idleWindow(live, input) : undefined;
+  const localInput = window ? { ...input, schedules: [], learnedCognition: undefined } : input;
   // Outside production an act on a place is run on the whole state too, and must agree with it.
   const checked = given?.mode === "development" || given?.mode === "test";
   const hold = (staged: StagedRows): StagedRows => {
@@ -685,6 +688,7 @@ export function executeWorldKernel(
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
                     const place = placeOf({
                       ...seeds,
+                      ...(window ? { [beforeDeadline]: true } : {}),
                       ...more,
                       spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
                     });
@@ -758,7 +762,7 @@ export function executeWorldKernel(
       if (live !== undefined) executing.place = undefined;
       try {
         return withProcessVerdicts(verdicts, () =>
-          withActivePolicy(policy, () => withReductions(() => kernel.execute(input, on))),
+          withActivePolicy(policy, () => withReductions(() => kernel.execute(localInput, on))),
         );
       } finally {
         needed = live === undefined ? undefined : executing.place?.needed;
@@ -820,7 +824,7 @@ export function executeWorldKernel(
       ...("access" in result ? { access: undefined as unknown as RowAccessReport } : {}),
       ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
       ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
-      schedules: extra.schedules,
+      schedules: window ? input.schedules : extra.schedules,
       complete: extra.complete,
       ...(extra.complete
         ? {}
@@ -876,6 +880,9 @@ export function executeWorldKernel(
     }
     held?.commit();
     held = undefined;
+    const deadline = window ?? extra.deadline;
+    if (deadline && live instanceof LiveWorld && !given?.trial && extra.complete && onPlace)
+      rememberDeadline(live, live.current, input, fields.schedules, deadline);
     return built;
   } catch (error) {
     const refused =

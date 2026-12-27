@@ -1,0 +1,101 @@
+// test-tier: 2
+// test-seconds: 35
+// test-claim: A quiet hour visits no resident and daily settlement agrees with a single month through 12,800 lives.
+// test-reason: The month at town scale belongs with the nightly long horizons.
+
+import type { SimTimeMs } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { LiveWorld } from "../src/live-world/world-rows.js";
+import { createScheduleQueue } from "../src/scheduler.js";
+import { decisionSchedule } from "../src/world/schedules.js";
+import { executeWorldKernel, type WorldSemanticEvent } from "../src/world.js";
+import { type LifeWorld, lifeInput } from "./lifecycle.scenario.js";
+import { town } from "./town.scenario.js";
+
+const hour = 3_600_000n;
+const day = 24n * hour;
+function advance(world: LifeWorld, live: LiveWorld, target: bigint) {
+  const input = lifeInput(
+    { ...world, state: live.current },
+    "settle-" + target,
+    target,
+    1024,
+    409600,
+  );
+  if (input.input.kind !== "command") throw new Error("command required");
+  const command = input.input.command;
+  const outcome = executeWorldKernel(
+    {
+      ...input,
+      input: {
+        kind: "command",
+        command: { ...command, payload: { ...command.payload, lazy: true } },
+      },
+    },
+    { mode: "production", live },
+  );
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  expect(outcome.result.complete).toBe(true);
+  return outcome.result;
+}
+
+it.each([128, 1280, 12800])("settles a quiet month for %i residents", async (size) => {
+  const initial = await town(size, "market", 31);
+  // Sample between rounds of decisions. One earlier wake interrupts the dry spell.
+  const schedules = createScheduleQueue(
+    initial.schedules.map((item, index) =>
+      decisionSchedule(
+        initial.state,
+        item.payload.objectId,
+        item.id,
+        ((index === 0 ? 15n : 31n) * day) as SimTimeMs,
+      ),
+    ),
+  );
+  const start = { ...initial, schedules };
+  const live = LiveWorld.from(start.state);
+  let world: LifeWorld = start;
+  const events: WorldSemanticEvent[] = [];
+  for (let d = 1n; d <= 30n; d++) {
+    const step = advance(world, live, d * day);
+    events.push(...step.events);
+    world = { ...world, schedules: step.schedules, random: step.updatedRandomState };
+    if (d === 1n) {
+      const trial = live.hold();
+      void live.fingerprint;
+      const before = live.steps();
+      const quiet = advance(world, live, day + hour);
+      void live.fingerprint;
+      const after = live.steps();
+      expect(quiet.events.map((event) => event.type)).toEqual(["time.advanced"]);
+      expect(quiet.schedules === world.schedules).toBe(true);
+      expect(quiet.access).toEqual({ reads: [["world", "header"]], writes: [["world", "header"]] });
+      expect([
+        after.reads - before.reads,
+        after.writes - before.writes,
+        after.hashed - before.hashed,
+        after.materialized - before.materialized,
+      ]).toEqual([1, 1, 1, 0]);
+      trial.undo();
+    }
+  }
+  const asleep = LiveWorld.from(start.state);
+  const once = advance(start, asleep, 30n * day);
+  expect(live.current.simulationTime).toBe(30n * day);
+  expect(live.current.revision).toBe(start.state.revision + BigInt(events.length));
+  expect(events.map((e) => [e.type, e.simulationTime])).toEqual(
+    once.events.map((e) => [e.type, e.simulationTime]),
+  );
+  expect(live.fingerprint).toBe(asleep.fingerprint);
+  expect(live.state).toEqual(asleep.state);
+  expect(world.random).toEqual(once.updatedRandomState);
+  expect(world.schedules).toEqual(once.schedules);
+  expect(world.schedules.at(-1)?.dueAt).toBe(46n * day);
+  expect(live.state.entities.map((e) => e.objectId)).toEqual(
+    start.state.entities.map((e) => e.objectId),
+  );
+  expect(world.template.learnedCognition?.entries.map((e) => e.actorId)).toEqual(
+    start.state.entities.map((e) => e.objectId),
+  );
+  expect(events.length).toBeLessThanOrEqual(size * 30);
+});

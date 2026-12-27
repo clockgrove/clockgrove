@@ -36,8 +36,9 @@ export function wellbeingAt(
   actor: WorldEntity,
   through: SimTimeMs,
   system: ContinuousSystem | undefined,
+  entry = state.wellbeing?.entries.find((candidate) => candidate.objectId === actor.objectId),
+  protection?: number,
 ) {
-  const entry = state.wellbeing?.entries.find((candidate) => candidate.objectId === actor.objectId);
   if (entry === undefined) return undefined;
   const record = state.environment;
   const needs = actor.needs;
@@ -61,7 +62,7 @@ export function wellbeingAt(
         thirstRemainder: entry.thirstRemainder,
         health: entry.health,
         healthRemainder: entry.healthRemainder,
-        protection: rainProtectionOf(state, actor),
+        protection: protection ?? rainProtectionOf(state, actor),
         rain: state.weather.rainIntensity,
         rainUntil: record.nextWeatherBoundary,
       }),
