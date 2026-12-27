@@ -5,6 +5,7 @@
 import { expect, it } from "vitest";
 import { hummingCaveSource } from "../../simulator/test/fixtures/humming-cave.js";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { lighthouseGameSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { living } from "./living-lighthouse.js";
@@ -136,4 +137,21 @@ it("rejects unknown sound, thing, space and point names in a living pack", async
     [{ is: "earned", point: "missing" }, "point"],
   ] as const)
     await expect(pack([point("bad", when)])).rejects.toThrow(`when.${field}`);
+});
+
+it("scores a shove against the character named by the recorded use", async () => {
+  const thing = "beacon.pilot";
+  const source = await editVisitorPolicy(await lighthouseGameSource("gallery"), (policy) => ({
+    ...policy,
+    games: policy.games!.map((game) => ({
+      ...game,
+      score: { name: "Points", points: [point("push", { is: "acted", act: "shove", thing })] },
+    })),
+  }));
+  const world = await living(source, [], {}, undefined, undefined, false, true);
+  await world.join("ada");
+  await world.act("ada", "visitor.move", { exit: "north" });
+  const pushed = await world.act("ada", "visitor.shove", { characterId: thing });
+  expect(pushed.code, JSON.stringify(pushed.refusal)).toBeUndefined();
+  expect(world.state().games!.ended[0]?.players).toMatchObject([{ score: 1, result: "win" }]);
 });
