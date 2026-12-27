@@ -33,21 +33,6 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
   });
   const ana=(await call("play_start")).value;
   const {token}=ana;
-  const play=async(action:object)=>{
-    const {value}=await call("play_act",{token,action});
-    expect(value.outcome,JSON.stringify([action,value.outcome??value.error])).toMatchObject({status:"committed"});
-    return value;
-  };
-  const read=await play({kind:"read",objectId:chest});
-  expect(read.look.knowHow).toEqual([lock]);
-  const taken=await play({kind:"carry",act:"pickup",thingId:hammer});
-  expect(taken.look.tiredness).toEqual({level:1,limit:2});
-  expect((await play({kind:"wait",minutes:1})).look.tiredness).toEqual({level:0,limit:2});
-  const worked=await play({...strike,toolId:hammer});
-  expect(worked.look.knowHow).toEqual([glass,lock]);
-  const bo=(await call("play_join",{invitation:ana.invitation})).value;
-  await play({kind:"teach",knowHow:lock.id,to:bo.personaId});
-  expect((await call("play_look",{token:bo.token})).value.look.knowHow).toEqual([lock]);
   const scope=await guestScope(world.origin,token);
   expect(scope.worldId).not.toBe(world.scope.worldId);
   const post=poster(world.origin);
@@ -57,6 +42,22 @@ it("reads, works out and teaches in a private lighthouse and opens and braces it
     const answer=await post("/v1/runtime/commands",body,token);
     return decodeVisitorCommandResult(await answer.json(),commandId);
   };
+  const play=async(action:object)=>{
+    const {value}=await call("play_act",{token,action});
+    expect(value.outcome,JSON.stringify([action,value.outcome??value.error])).toMatchObject({status:"committed"});
+    return value;
+  };
+  const read=await play({kind:"read",objectId:chest});
+  expect(read.look.knowHow).toEqual([lock]);
+  const taken=await play({kind:"carry",act:"pickup",thingId:hammer});
+  expect(taken.look.tiredness).toEqual({level:1,limit:2});
+  expect(await send({kind:"wait",minutes:1})).toMatchObject({status:"committed"});
+  expect((await call("play_look",{token})).value.look.tiredness).toEqual({level:0,limit:2});
+  const worked=await play({...strike,toolId:hammer});
+  expect(worked.look.knowHow).toEqual([glass,lock]);
+  const bo=(await call("play_join",{invitation:ana.invitation})).value;
+  await play({kind:"teach",knowHow:lock.id,to:bo.personaId});
+  expect((await call("play_look",{token:bo.token})).value.look.knowHow).toEqual([lock]);
   expect(await send({kind:"move",exit:"north"})).toMatchObject({status:"refused",refusal:{code:"fastened"}});
   expect(await send({kind:"unfasten",target:"north"})).toMatchObject({status:"committed",fastening:"open"});
   expect(await send({kind:"fasten",target:"north"})).toMatchObject({status:"committed",fastening:"fastened"});
