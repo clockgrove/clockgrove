@@ -1,7 +1,7 @@
-import { isHarmChoice } from "./visitor/harm-choice.js";
 import { type CanonicalNode, decodeCanonicalNode, encodeCanonicalNode } from "./canonical-node.js";
 import { computePayloadHash } from "./journal-verification.js";
 import { VISITOR_COMMONS, VISITOR_TRANSITION } from "./visitor/events.js";
+import { isHarmChoice } from "./visitor/harm-choice.js";
 import { isRecord } from "./visitor/reading.js";
 
 /** Whether a stored document, canonical nodes included, holds an act's `beliefRef`. */

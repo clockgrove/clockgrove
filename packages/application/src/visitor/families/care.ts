@@ -1,17 +1,17 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   type BodyAction,
-  chooseHarm,
-  type HarmChoice,
-  replayHarmChoice,
   canDressPlayer,
+  chooseHarm,
   consentDenial,
   decideBodyAction,
+  type HarmChoice,
   localPlayer,
   observePlayer,
   PLAIN_FEEDS,
   playerCondition,
   playerDangerWarnings,
+  replayHarmChoice,
   type Serving,
   type VisitorMap,
   visitorHandle,
@@ -337,8 +337,13 @@ export const careFamily: VisitorFamily<"care"> = {
         const { terms } = payload;
         if (action.choice === "withdraw" && terms !== undefined)
           throw new PartitionStateIntegrityError("malformed-document");
-        const result = replayHarmChoice(state, visitorOf(event.attribution), action.choice,
-          decodeOpaqueId(event.eventId, "EventId"), typeof terms === "string" ? terms : undefined);
+        const result = replayHarmChoice(
+          state,
+          visitorOf(event.attribution),
+          action.choice,
+          decodeOpaqueId(event.eventId, "EventId"),
+          typeof terms === "string" ? terms : undefined,
+        );
         if (!result.ok) throw new PartitionStateIntegrityError("malformed-document");
         return result.state;
       }

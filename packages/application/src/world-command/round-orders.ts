@@ -1,8 +1,8 @@
-import { isHarmChoice } from "../visitor/harm-choice.js";
 import { roundRefusal, type SealedOrder, samePerson, sealedOrders } from "@clockgrove/domain";
 import { visitorActLength } from "@clockgrove/kernel";
 import type { VisitorAct } from "../visitor/act.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { isHarmChoice } from "../visitor/harm-choice.js";
 import { isRecord } from "../visitor/reading.js";
 import { familiesOf } from "../visitor/registered.js";
 import { visitorActKind } from "./play-time.js";
