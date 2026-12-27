@@ -5,6 +5,7 @@ import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import { isCharacter } from "./characters.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
+import { leaveTracks, type Track } from "./footprints.js";
 import { holderKey } from "./ownership.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
@@ -178,6 +179,7 @@ export type PersonEventData =
       type: "lift.carried";
       payload: Readonly<
         Borne & {
+          tracks?: readonly Track[];
           /** Whoever led the way. */
           by: Holder;
           fromSpaceId: SpaceId;
@@ -533,7 +535,8 @@ export function reducePersonEvent(
       )
         return fail("objectId", "is not borne by them");
       if (event.type === "lift.raised") return fitPart(state, objectId, false);
-      if (event.type === "lift.carried") return carried(state, event.payload);
+      if (event.type === "lift.carried")
+        return carried(leaveTracks(state, event.payload.tracks), event.payload);
       const released = withLifts(state, others);
       // Only a visitor's placement runs the consent and settlement decision. A resident
       // independently withdrawing from a lift releases the load as loose stock.
