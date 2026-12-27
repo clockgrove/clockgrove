@@ -1,10 +1,11 @@
 // test-tier: 1
-// test-seconds: 35
+// test-seconds: 40
 // test-claim: Living private guests can invite, resume on the page and change apps without entering town.
 // test-reason: Policy, guest tokens, passes and admission cross MCP, the Worker and PostgreSQL.
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { openPlayView } from "../../../templates/play-view/index.js";
-import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { eventClient, guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 
 const closed = { error: true, value: { error: "guests-not-shared" } };
 
@@ -31,9 +32,15 @@ it("keeps private play, invitations, passes and page reloads outside town", asyn
   expect(friend.value.personaId).not.toBe(personaId);
   const pass = await call("make_pass", { token });
   expect(pass.error).toBe(false);
-  const next = await call("use_pass", { pass: pass.value.pass });
-  expect(next).toMatchObject({ error: false, value: { personaId } });
-  expect(await guestScope(world.origin, next.value.token)).toEqual(scope);
+  const { client: other } = eventClient("second app");
+  await other.connect(new StreamableHTTPClientTransport(new URL("/mcp", world.origin)));
+  onTestFinished(() => other.close());
+  const next = await other.callTool({ name: "use_pass", arguments: { pass: pass.value.pass } });
+  const answer = next.content[0];
+  if (next.isError || answer?.type !== "text") throw new Error("pass refused");
+  const resumed = JSON.parse(answer.text);
+  expect(resumed.personaId).toBe(personaId);
+  expect(await guestScope(world.origin, resumed.token)).toEqual(scope);
   const town = await poster(world.origin)("/v1/private-games/guest", { world: world.scope }, token);
   const back = (await town.json()) as { token: string };
   expect(await call("play_join", { token: back.token })).toMatchObject(closed);
@@ -57,7 +64,13 @@ it("defaults to closed, preserves open towns and allows town alone", async ({ on
   for (const tool of ["play_start", "play_join"])
     expect(await none.call(tool)).toMatchObject(closed);
   const both = await start("both", true);
-  for (const tool of ["play_start", "play_join"]) expect((await both.call(tool)).error).toBe(false);
+  expect((await both.call("play_join")).error).toBe(false);
+  const mine = await both.call("play_start");
+  expect(mine.error).toBe(false);
+  const pass = await both.call("make_pass", { token: mine.value.token });
+  const back = await both.call("use_pass", { pass: pass.value.pass });
+  expect(back).toMatchObject({ error: false, value: { personaId: mine.value.personaId } });
+  expect(await guestScope(both.world.origin, back.value.token)).toEqual(both.world.scope);
   const town = await start("town", true, undefined, { policy: { privateGuests: false } });
   expect((await town.call("play_join")).error).toBe(false);
   expect(await town.call("play_start")).toMatchObject(closed);

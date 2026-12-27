@@ -1089,7 +1089,10 @@ export function openGameStore(db: GameSql, now: () => number) {
         const row = passOf(digest);
         if (!row) return undefined;
         const id = row.game_id === null ? null : String(row.game_id);
-        const { subject, world } = JSON.parse(String(row.subject));
+        const { subject, world } = JSON.parse(String(row.subject)) as {
+          subject: string;
+          world?: unknown;
+        };
         return { subject, world, viewer: String(row.viewer), id };
       });
     },

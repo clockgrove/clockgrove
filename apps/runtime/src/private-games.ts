@@ -1132,7 +1132,8 @@ export function openPrivateGames(options: {
     const { gameId = null, ...rest } = fields;
     if (Object.keys(rest).length || (gameId !== null && typeof gameId !== "string"))
       return json({ error: "invalid-body" }, 400);
-    const world = gameId === null ? guestWorld(verified.claims.world) : undefined;
+    // Open towns resume there. A private-only pack must carry the verified world instead.
+    const world = gameId === null && !sharedGuests ? guestWorld(verified.claims.world) : undefined;
     if (gameId === null && !admits(world)) return notShared();
     const { subject, expiresAt } = verified;
     const issued = await store.issuePass(

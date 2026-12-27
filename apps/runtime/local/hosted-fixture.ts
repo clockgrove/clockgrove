@@ -342,9 +342,7 @@ async function linkHostedTestOwner(
  * The serialized private game definition a hosted world publishes for the pack at `pack`, and its
  * sha256 hex; undefined when the pack declares no visitor policy.
  */
-export async function hostedPrivateGameDefinition(
-  pack: string,
-): Promise<
+export async function hostedPrivateGameDefinition(pack: string): Promise<
   | {
       readonly bytes: Uint8Array;
       readonly digest: string;

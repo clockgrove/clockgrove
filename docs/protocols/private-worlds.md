@@ -13,7 +13,7 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
+the scope. For `start` and `enter` alone, `runtime:private-world-entry` suffices. For `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ the scope. For `start`, `enter` and `rule` the scope is the town's; for `invite`
 | `remove` | `personId` | `removed` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?`, `guestLimit?` | `ok` |
 
-- `entry` says who may enter: `anyone` who is in the town, those `invited` (the default), or `one`
+- `entry` says who may enter: `anyone` with entry rights, those `invited` (the default), or `one`
   person, who gets no invitation.
 - `time` is `own` or `play`, where the pack [leaves it open](time-with-play.md#which-worlds-have-it).
 - The same person and `key` get the same world again, with a new invitation. With another `time` they
@@ -77,13 +77,14 @@ arrival still shows the original selection.
 Guests use `play_start`, `play_join`, `play_invite`, `play_remove` and `play_leave`
 ([guest play](mcp/guest-play.md)). The first two answer with a token bound to that world,
 and every `play_*` tool then plays there. The binding is only a hint: the world lets in only someone
-who has entered it. A pass to another app leads back to the town, and `play_join` with the `worldId`
-goes in again. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
+who has entered it. A pass to another app leads back to an open town, where `play_join` with the `worldId`
+goes in again. With private guests only, the pass leads directly back to the private world. Signed-in callers have `world_start`, `world_enter`, `world_invite` and `play_remove`, which take
 the HTTP fields.
 
 ## Who is there
 
-Entering copies the person's own memberships of the town, so nobody gains a right by it. A person may
+Entering copies town memberships. A private-only guest has only entry authority in town.
+Inside the private world they receive guest visitor rights, limited to observation for watchers. A person may
 enter at any time, and [leave](visitor-anchors.md#leaving) at any time.
 
 The town's owners oversee it from the start: they have their views of the town there, but are not in
