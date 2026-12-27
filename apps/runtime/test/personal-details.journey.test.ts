@@ -618,6 +618,33 @@ describe("personal details at the runtime's doors", () => {
     ).toEqual({ status: 503, body: UNAVAILABLE });
   });
 
+  it("checks reported words before storage even without an act", async () => {
+    const livingReport = vi.fn(async () => {});
+    const door = runtime("operator", {}, { livingReport });
+    door.fixture.setWorldGrants([decodeOpaqueId("runtime:world-command", "GrantRef")]);
+    for (const operation of ["play_act", "play_look", "not-understood"]) {
+      const report = {
+        reportId: crypto.randomUUID(),
+        tool: "walk",
+        app: "storyteller",
+        version: "1",
+        modelCalls: [],
+        words: PASSWORD_LINE,
+      };
+      const answer = await door.send(
+        "/v1/runtime/guests/model-reports",
+        { scope: SCOPE, operation, report },
+        undefined,
+        true,
+      );
+      expect(answer).toMatchObject({
+        status: 422,
+        body: { outcome: "refused", kinds: ["password"] },
+      });
+    }
+    expect(livingReport).not.toHaveBeenCalled();
+  });
+
   it("a visitor command refused authorization keeps no denial of text the judge has not seen", async () => {
     const deny = vi.fn(async () => {
       throw new Error("must not record a denial");
