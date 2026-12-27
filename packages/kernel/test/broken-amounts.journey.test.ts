@@ -4,7 +4,13 @@
 //   its stores. Mended together they are it again, a group weighs whole on what holds it, and
 //   whoever chose or sheltered in a broken thing chooses again.
 
-import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  decodeOpaqueId,
+  type EventId,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import {
   type AmountsPolicy,
   createWorldState,
@@ -17,8 +23,10 @@ import { expect, it } from "vitest";
 import { withAmounts } from "../src/visitor/amounts.js";
 import { type DamageAct, decideDamage, replayDamage } from "../src/visitor/damage.js";
 import { decideVisitorAmount } from "../src/visitor/families/amounts.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { thingMass } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
+import { restoreTargets } from "../src/visitor/restore.js";
 import { MADE_AMOUNTS_MAX, makeAmount } from "../src/world/amount-rules.js";
 import { floatingLevels } from "../src/world/waters.js";
 import { food, needs, RAIN, shelter, utilityWorld, WITH } from "./decisions.scenario.js";
@@ -148,6 +156,18 @@ function playing(start: MobilityState) {
         objectId: id(key),
         withObjectId: id(withKey),
       }),
+    targets: () =>
+      restoreTargets(
+        seen(),
+        live,
+        {
+          personaId,
+          principalId: decodeOpaqueId("ann", "PrincipalId"),
+          worldMembershipId: decodeOpaqueId("member", "WorldMembershipId"),
+          senses: emptyVisitorSenses,
+        },
+        visitor.spaceId,
+      ),
     names: () => (seen().heaps ?? []).map(({ name }) => name).sort(),
     find: (key: string) => findEntity(live.state.entities, key),
     state: () => live.state,
@@ -158,7 +178,7 @@ const sherds = ["cup.piece-1", "cup.piece-2", "cup.piece-3", "cup.heap"];
 const sum = (all: readonly number[]) => all.reduce((total, each) => total + each, 0);
 
 it("leaves no cup where a made cup broke", async () => {
-  const { find, hit, hold, make, names } = await yard([made("cup", "cup", 1)]);
+  const { find, hit, hold, make, names, targets } = await yard([made("cup", "cup", 1)]);
   hold("cup");
   expect(make()).toMatchObject({ ok: true });
   hold();
@@ -167,6 +187,9 @@ it("leaves no cup where a made cup broke", async () => {
   expect(sherds.map((key) => find(key)?.resource)).toEqual(sherds.map(() => undefined));
   expect(names()).toEqual(["grit", "sherd", "sherd", "sherd"]);
   hold(...sherds);
+  const choices = targets();
+  expect(choices.get("cup")).toMatchObject({ id: "cup", name: "cup" });
+  for (const key of sherds) expect(choices.get(key)).toBe(choices.get("cup"));
   expect(make()).toMatchObject({ ok: false, reason: "A tray takes 1 more cups." });
 });
 

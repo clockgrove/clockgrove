@@ -26,6 +26,7 @@ import { holdersOf, nextFall, settlingOrder } from "../structures.js";
 import { MADE_AMOUNTS_MAX, madeInWorld } from "../world/amount-rules.js";
 import { thingsInWorld } from "../world/executing.js";
 import { gestatingCount } from "../world/things.js";
+import { withAmounts } from "./amounts.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { loadOf, withDamage } from "./damage-matter.js";
 import type { VisitorObserver } from "./knowledge.js";
@@ -69,13 +70,21 @@ export function restoreTargets(
       if (item) targets.set(item.id, { id, name: item.name });
     }
   }
+  // Rebuild absent heaps separately so they never appear in a look or displace live pieces.
+  const lost =
+    state.breaks &&
+    withAmounts(policy, policy.amounts, {
+      entities: state.breaks.map(({ thing }) => thing),
+    });
   const key = visitorKey(who);
   for (const loss of state.breaks ?? []) {
     if (loss.thing.spaceId !== spaceId) continue;
     const id = loss.thing.objectId;
     const piece = remains.get(id) ?? loss.pieces.find((p) => view.has(p));
     if (!piece && !loss.seenBy?.includes(key)) continue;
-    const item = shown(loss.source);
+    const description =
+      visitorItemById(policy, loss.source) ?? (lost && visitorItemById(lost, loss.source));
+    const item = description && knownVisitorItem(policy, who, description);
     if (!item) continue;
     const choice = { id, name: item.name, loss };
     targets.set(item.id, choice);
@@ -214,6 +223,7 @@ export function decideRestore(
   objectId: ObjectId,
   cause: EventId,
   loss?: BreakLoss,
+  elsewhere: readonly WorldEntity[] = [],
 ) {
   const { state, possessions } = current;
   const live = findEntity(state.entities, objectId);
@@ -222,7 +232,7 @@ export function decideRestore(
   if (!live) {
     if (!loss || loss.thing.objectId !== objectId || hasCharacter(loss.thing)) return unavailable;
     const roots = new Set<string>(loss.pieces);
-    const remains = state.entities.filter((t) => {
+    const fragment = (t: WorldEntity) => {
       const part = t.damage?.piece;
       return (
         part &&
@@ -230,7 +240,10 @@ export function decideRestore(
           roots.has(part.from) ||
           (part.whole?.objectId ?? part.origin) === objectId)
       );
-    });
+    };
+    if (elsewhere.some((t) => t.objectId === objectId || fragment(t)))
+      return no("not-lost", "The pieces cannot all be gathered here.");
+    const remains = state.entities.filter(fragment);
     const removed = remains.map((t) => t.objectId);
     if (
       thingsInWorld(state) + gestatingCount(state) - removed.length >= WORLD_MAX_THINGS ||

@@ -129,6 +129,7 @@ import {
   visitorDark,
   visitorRoute,
   visitorsOf,
+  withAmounts,
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
@@ -1070,7 +1071,11 @@ export class PostgreSqlCommandOwner {
     const targets =
       !watching && room && (stored.breaks || stored.structure || stored.elements)
         ? restoreTargets(
-            { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+            withAmounts(
+              { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+              installed.policy.amounts,
+              stored,
+            ),
             { state: stored, possessions: visitors.held() },
             { ...self, senses: sensesOf(visitors, self) },
             room,

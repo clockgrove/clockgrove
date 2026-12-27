@@ -45,6 +45,7 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
     id,
     act.eventId,
     loss,
+    act.locked.restoreElsewhere,
   );
   if (!result.ok) {
     const view = visitorInView(policy, current, act, spaceId);

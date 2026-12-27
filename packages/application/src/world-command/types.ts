@@ -167,6 +167,7 @@ export interface PlaceRecord {
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   readonly canRestore?: boolean;
+  readonly restoreElsewhere?: readonly WorldEntity[];
   readonly warningActHash?: string;
   readonly visitorSenses?: Settlement["senses"];
   /** Authorized players, including those whose bodies are temporarily out of play. */

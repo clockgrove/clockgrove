@@ -84,7 +84,8 @@ Keep `DamageEffects.losses` private in the initiating event. It captures each un
 including its former container, ownership and claim deadline. Never take this data from a player.
 For `decideRestore`, supply the latest outstanding loss for an absent thing, or the live id of ash
 or a fallen part. The caller checks authority and confirmation against the locked world and
-supplies all affected places and possessions. A preview commits nothing.
+supplies local possessions and checks other places and travelling cargo. Refuse while
+the original or any remaining piece is elsewhere. A preview commits nothing.
 
 A break returns the unit where it broke. Surviving fragments go, even in other hands. Material
 already spent stays spent. Use the original container only if still there, loose and able to

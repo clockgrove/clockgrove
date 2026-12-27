@@ -111,7 +111,13 @@ import {
   withAtomicWorldCommands,
   withClientTransaction,
 } from "./postgres-transaction.js";
-import { holdLine, otherPlaces, takeBack, talkTakenBack } from "./postgres-undo.js";
+import {
+  holdLine,
+  otherPlaces,
+  restoreElsewhere,
+  takeBack,
+  talkTakenBack,
+} from "./postgres-undo.js";
 import {
   admitVisitor,
   holdMediaWriting,
@@ -992,7 +998,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   memberships: await readMemberships(this.client, place, caller.principalId),
                 }
               : undefined;
-          const { place: division } = locked.document.state;
+          const { place: division, breaks } = locked.document.state;
+          const remote =
+            division && admitted.canRestore && breaks?.length
+              ? await restoreElsewhere(
+                  this.client,
+                  place,
+                  breaks.map(({ thing }) => thing.objectId),
+                )
+              : undefined;
           const admitsPlayer =
             division && type === "place.arrive"
               ? await readArrivalAdmitted(this.client, place, request.command.payload)
@@ -1072,6 +1086,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   visitorAnchor: visiting.visitorAnchor ?? asker?.anchor ?? null,
                 }),
                 ...admitted,
+                ...(remote && { restoreElsewhere: remote }),
                 ...(physicalBranch ? { physicalBranch: true } : {}),
                 ...(changesetId !== undefined
                   ? { branchAuthoringAuthorized: true, branchPriorRule }
