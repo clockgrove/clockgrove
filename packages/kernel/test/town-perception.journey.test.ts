@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: Delivering a sound reads the same poses in a room of 128 or 12,800 residents
+// test-claim: Sound reaches the full town at long range and reads only nearby and subscribed poses at short range
 
 import { expect, it } from "vitest";
 import { perceiveVisitorUse, perceptionPolicyOf } from "../src/index.js";
@@ -54,11 +54,11 @@ it("routes a sound to nearby residents and an explicit distant subscriber withou
         },
       },
     ])!;
-    const ring = (eventId: string, at = { ...state, entities }) =>
+    const ring = (eventId: string, at = { ...state, entities }, audience = policy) =>
       perceiveVisitorUse(
         at,
         { eventId, commandId: "ring", targetId: "bell", spaceId: "zone" },
-        policy,
+        audience,
       )
         .filter(({ draft }) => draft.type === "PerceptionRecorded")
         .map(({ draft }) => draft.actorId);
@@ -69,6 +69,16 @@ it("routes a sound to nearby residents and an explicit distant subscriber withou
     expect(ring("second")).toEqual(["bell", "near", "subscriber"]);
     counts.push(poses);
     expect([...visited].sort()).toEqual(["bell", "near", "outside", "subscriber"]);
+    if (size === 12_800) {
+      // The farthest resident stands at (size - 5) + 10.
+      const town = {
+        ...policy,
+        policy: { ...policy.policy, modalities: [{ modality: "sound", range: size + 5 }] },
+      };
+      const heard = ring("town", state, town);
+      expect(heard.length).toBe(size);
+      expect(heard).toEqual(state.entities.map(({ objectId }) => objectId).sort());
+    }
     if (size === 128) {
       const walked = executeWorldKernel(
         movementInput(input, "movement.start", startPayload("distant-0", toPose(1n, 0n))),
