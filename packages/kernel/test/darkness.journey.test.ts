@@ -285,6 +285,20 @@ it("keeps undiscovered member aliases private while answering collective names",
     expect(resolve(collective)).toMatchObject({ ok: false, code: "group" });
 });
 
+it("answers as unknown for a child until its open container has been found", async () => {
+ const {visitor, physical,move,record} = await visit();
+ expect(move("pickup","lamp").ok).toBe(true);
+ const placed = decideVisitorMobility(policy,physical(),{...visitor(),senses:{...emptyVisitorSenses,discoveries:[{kind:"discovered",objectId:"key" as ObjectId,personaId:ada}]}},{kind:"placeInContainer",objectId:"lamp" as ObjectId,containerId:"key" as ObjectId});
+ if(!placed.ok) throw new Error(placed.reason);
+ const find = (target:string) => resolveVisitorTarget(policy,placed,visitor(),target);
+ expect(find("lamp")).toEqual({ok:false,code:"unknown-target",reason:"Try listening or feeling around here."});
+ expect(resolveVisitorTarget(policy,placed,{...visitor(),issued:new Map([["offered","lamp" as ObjectId]])},"offered")).toEqual(find("missing"));
+ const touch = decideVisitorSense(policy,placed,visitor(),{kind:"touch"});
+ if(!touch.ok) throw new Error(touch.reason);
+ touch.facts.forEach(record);
+ expect(find("lamp")).toEqual({ok:true,objectId:"lamp"});
+});
+
 it("answers for the group when removing a member from an open container in light", async () => {
   const { record, visitor, physical, move } = await visit();
   expect(move("pickup", "red").ok).toBe(true);

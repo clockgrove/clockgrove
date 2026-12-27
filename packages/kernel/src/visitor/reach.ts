@@ -102,6 +102,7 @@ function inView(
   personaId: WorldPersonaId | undefined,
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
+  observer?: VisitorObserver,
 ) {
   policy = withFastenings(policy, current.state);
   const holders = lookup ?? holdersOf(current.possessions);
@@ -145,6 +146,7 @@ function inView(
     }
   }
   const index = indexedItems(policy);
+  const light = observer && contents.size ? lighting(policy,current.state,observer.senses) : undefined;
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
   for (const { entity } of view.values()) {
     visit();
@@ -155,6 +157,11 @@ function inView(
       !(lid === undefined ? op(open.has(kind)) : lid && op(containers.has(kind)))
     )
       continue;
+    // Never expand a container the observer has yet to find, even for an issued child handle.
+    if (light && contents.has(entity.objectId)) {
+      const item = visitorItemById(policy, entity.objectId);
+      if (!item || !visitorItem(policy, observer, item, !light.dark(entity.spaceId))) continue;
+    }
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
       if (child.spaceId === entity.spaceId)
@@ -166,14 +173,14 @@ function inView(
 
 /**
  * The one rule for what a visitor could perceive in a room: active things there not held by
- * someone else, loose or inside open installed containers at any depth. Darkness and discovery
- * are left to the caller. Undefined for an unknown or `denyEntry` room.
+ * someone else, loose or inside open installed containers at any depth. With senses, an undiscovered container hides its entire subtree.
+ * The caller checks visibility of each remaining item. Undefined for an unknown or `denyEntry` room.
  */
 // package-export
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId } | undefined,
+  visitor: { readonly personaId: WorldPersonaId; readonly senses?: VisitorSenses } | undefined,
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -181,7 +188,7 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(policy, current, visitor?.personaId, rooms, holders);
+  return inView(policy, current, visitor?.personaId, rooms, holders, visitor?.senses && {personaId:visitor.personaId,senses:visitor.senses});
 }
 
 type Media = NonNullable<Item["media"]>;

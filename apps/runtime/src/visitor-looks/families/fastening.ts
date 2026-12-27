@@ -3,6 +3,7 @@ import {
   consentDenial,
   containerOpen,
   decideFastening,
+  fasteningAttempts,
   fasteningSense,
   livingDoor,
   substance,
@@ -29,9 +30,9 @@ function available(look: Look) {
   const {
     state,
     sight: { policy, observer, facts },
-    view: { spaceId, exits },
+    view: { spaceId },
   } = look;
-  const { lighting, shown, inView } = livingLook(look);
+  const { lighting, shown, inView, ways: exits } = livingLook(look);
   const map = { ...policy, ...(facts && { facts }) };
   const sensing = fasteningSense(map, lighting.light !== "dark");
   const actions: OpenAct[] = [];
@@ -39,10 +40,7 @@ function available(look: Look) {
     target: string,
     hold: ReturnType<typeof livingDoor> | ReturnType<typeof thingFasteningHold>,
   ) {
-    if (!hold) return;
-    if (hold.condition === "open") actions.push({ kind: "fasten", target });
-    if (hold.condition === "fastened") actions.push({ kind: "unfasten", target });
-    if (hold.condition === "fastened" || hold.far.length) actions.push({ kind: "force", target });
+    for (const kind of fasteningAttempts(map, lighting.light !== "dark", hold)) actions.push({kind,target});
   }
   if (sensing) for (const { name } of exits) offer(name, livingDoor(policy, state, spaceId, name));
   let brace = false;
