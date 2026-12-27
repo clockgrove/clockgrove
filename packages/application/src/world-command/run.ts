@@ -230,10 +230,19 @@ export async function runWorldCommand(
     (family?.checksGuards || sealed) && beliefs && perception?.deeds?.encounters?.includes("guard")
       ? perception.actors.filter((id) => learningOn(beliefs, id))
       : [];
+  const personaId = command.attribution.personaId;
+  const discretion =
+    family?.id === "discretion" &&
+    learners.length &&
+    personaId &&
+    perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn")
+      ? { actors: learners, personaId }
+      : undefined;
   const learning =
     request.clockCommand === undefined && (learners.length > 0 || guards.length > 0 || lead)
       ? {
           actorIds: learners,
+          ...(discretion && { discretion }),
           ...(guards.length && { guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
             ? { possessions: true as const }

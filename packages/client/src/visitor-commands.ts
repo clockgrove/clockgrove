@@ -400,6 +400,7 @@ type ObjectUse = "strike" | "pry" | "open" | "consume";
 
 /** What a character can be asked to do. */
 export type AskedAction =
+  | { kind: "quiet" }
   | HandledThing
   | { kind: "go"; exit: string }
   | { kind: "take"; objectId: string }

@@ -79,10 +79,19 @@ function splitPerceptions(body: unknown): {
   const {
     eventIds: ids,
     latest,
+    before,
     changedThings,
     entering,
     ...scope
   } = body as Record<string, unknown>;
+  if (
+    before !== undefined &&
+    (latest === undefined ||
+      typeof before !== "string" ||
+      !/^[1-9]\d*$/u.test(before) ||
+      !Number.isSafeInteger(Number(before)))
+  )
+    throw new ContractDecodeError("before", "expected an earlier position with latest");
   if (entering !== undefined) {
     if (
       entering !== true ||
@@ -117,5 +126,5 @@ function splitPerceptions(body: unknown): {
   if (latest === undefined) return { scope, query: undefined };
   if (typeof latest !== "number" || !Number.isInteger(latest) || latest < 1 || latest > MAX_LATEST)
     throw new ContractDecodeError("latest", `expected 1 to ${MAX_LATEST}`);
-  return { scope, query: { latest } };
+  return { scope, query: { latest, ...(before !== undefined && { before: Number(before) }) } };
 }

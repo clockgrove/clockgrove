@@ -161,6 +161,7 @@ export function deedOfUse(
   { targetId, use, condition, lost }: Pick<RecordedUse, "targetId" | "use" | "condition" | "lost">,
   asked?: Asked,
 ): RecordedDeed | undefined {
+  if (use === "shove") return recorded(act, { kind: "shoved", ownerId: targetId });
   if (!act.perception || targetId === asked) return undefined;
   const target = at(act, targetId);
   const { ownerId, ...leave } = ownerIn(act, targetId, asked);

@@ -1,7 +1,7 @@
 # A player's notebook
 
-A world keeps a notebook for each [player](../world-and-play.md#player) when its
-[visitor policy](../../packages/world-pack-sdk/docs/visitors.md#notebook) declares one. It holds what
+Private worlds keep a notebook for each [player](../world-and-play.md#player) by default. Towns opt in.
+The [visitor policy](../../packages/world-pack-sdk/docs/visitors.md#notebook) can override either default. It holds what
 the player perceived and what they were told. The world writes it; nobody writes in it.
 
 ## Reading it
@@ -21,7 +21,7 @@ own credential. The client SDK's `readNotebook` and the guest tool
 - `about` is the id or name of a person, place or thing. It keeps the entries about it and those whose
   words name it.
 
-Reading takes no time and leaves nothing on the record. In a world without the declaration the answer is 409 with
+Reading takes no time and leaves nothing on the record. In a world with notebooks disabled the answer is 409 with
 `code: "no-notebook"`. An `about` that names nothing the notebook has gives no entries and no other sign.
 
 ## Entries

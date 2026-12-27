@@ -34,6 +34,7 @@ import {
 import {
   eventPlaces,
   type HydratedWorldOwner,
+  keepsNotebook,
   type OwnAnswer,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
@@ -341,7 +342,11 @@ export async function readNotebook(
   const installed = await reader.installedResources(authorization, scope, "policies");
   const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
   const policy = visitorPolicyOf(policies);
-  if (!policy || (!policy.notebook && thing === undefined)) return NO_NOTEBOOK;
+  if (
+    !policy ||
+    (thing === undefined && !(await keepsNotebook(client, authorization, scope, policy.notebook)))
+  )
+    return NO_NOTEBOOK;
   const stored = await reader.hydrate(authorization, scope);
   const head = stored.coveredHeadSequence;
   const place = { ...scope, partitionId: stored.partitionId, personaId, worldMembershipId };

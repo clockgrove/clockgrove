@@ -15,7 +15,7 @@ import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
 import type { LifecycleEntry } from "./lifecycle/lifecycle.js";
 import { orderThings, underWay } from "./orders.js";
 import type { Owner } from "./ownership.js";
-import { openLifts } from "./people.js";
+import { openLifts, withoutLiftsOf } from "./people.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import type { StancesState } from "./stances.js";
@@ -434,6 +434,10 @@ export interface PlaceCargo {
   readonly stances?: StancesState;
   /** The player on the way, as they stood; what they hold is among the things. */
   readonly visitor?: VisitorBody;
+  readonly companions?: readonly (Pick<PlayerCrossing, "as" | "memberSpaceId"> & {
+    readonly body: VisitorBody;
+  })[];
+  readonly lifts?: WorldState["lifts"];
   /** When each living actor was next to decide. */
   readonly decisions?: readonly { readonly objectId: ObjectId; readonly dueAt: SimTimeMs }[];
 }
@@ -524,6 +528,7 @@ export function heldInPlace(
   policy: WorldBehaviorPolicy,
   state: WorldState,
   moving: ReadonlySet<string>,
+  party: ReadonlySet<string> = new Set(),
 ): string | undefined {
   const { plots, surfaces } = policy;
   const business: readonly (readonly [string, unknown, (readonly string[])?])[] = [
@@ -536,7 +541,20 @@ export function heldInPlace(
     ["encounter", state.confrontations?.filter(({ phase }) => phase !== "win" && phase !== "lose")],
     ["relationship", state.structuralRelationships],
     ["order", state.orders?.filter(underWay).map(orderThings)],
-    ["lift", openLifts(state).filter(({ up }) => up)],
+    [
+      "lift",
+      openLifts(state).filter(
+        ({ up, objectId, bearers }) =>
+          up &&
+          !(
+            party.size &&
+            moving.has(objectId) &&
+            bearers.every((one) =>
+              one.kind === "persona" ? party.has(one.personaId) : moving.has(one.objectId),
+            )
+          ),
+      ),
+    ],
     ["claim", state.claims?.filter(({ place }) => place === "thing").map(({ id }) => id)],
     ["structure", state.structure?.map(({ id }) => id)],
     ["plot", plots?.water],
@@ -570,14 +588,15 @@ export function cargoOf(
   decisions: NonNullable<PlaceCargo["decisions"]>,
   /** The fastenings the pack puts on one of them. */
   fastenings: readonly string[] = [],
-  /** The player who takes them. An instruction they left, and what hid them, stay behind. */
+  /** The whole party as it stood, including instructions needed on a return. */
   player?: VisitorBody,
+  companions?: PlaceCargo["companions"],
 ): PlaceCargo {
-  const { standing: _, coverId: _cover, steppedOut: _out, ...visitor } = player ?? {};
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   const theirs = <T extends { readonly objectId: string }>(items: readonly T[] | undefined) =>
     items?.filter(({ objectId }) => moving.has(objectId)) ?? [];
   const records = {
+    lifts: theirs(openLifts(state).filter(({ up }) => up)),
     wellbeing: theirs(wellbeing?.entries),
     lifecycle: theirs(lifecycle?.entries),
     perishables: theirs(ecology?.perishables),
@@ -608,7 +627,8 @@ export function cargoOf(
     ) as Partial<PlaceCargo>),
     ...(latches.length > 0 && { latches: Object.fromEntries(latches) }),
     ...(stances && (stances.ended.length > 0 || stances.closed.length > 0) && { stances }),
-    ...(player && { visitor: visitor as VisitorBody }),
+    ...(player && { visitor: player }),
+    ...(companions?.length && { companions }),
   };
 }
 
@@ -631,14 +651,16 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
       ? {}
       : { [key]: (cargo[key] as readonly unknown[]).map(change as (item: unknown) => unknown) };
   const { visitor } = cargo;
+  const rested = (body: VisitorBody) => ({
+    ...body,
+    ...(body.needs && { needs: integrated(body.needs) }),
+    ...(body.tiredUntil !== undefined && { tiredUntil: on(body.tiredUntil) }),
+  });
   return {
     ...cargo,
-    ...(visitor && {
-      visitor: {
-        ...visitor,
-        ...(visitor.needs && { needs: integrated(visitor.needs) }),
-        ...(visitor.tiredUntil !== undefined && { tiredUntil: on(visitor.tiredUntil) }),
-      },
+    ...(visitor && { visitor: rested(visitor) }),
+    ...(cargo.companions && {
+      companions: cargo.companions.map((one) => ({ ...one, body: rested(one.body) })),
     }),
     entities: cargo.entities.map((entity) => ({
       ...entity,
@@ -670,23 +692,30 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
 function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
   const { visitor } = cargo;
   if (visitor === undefined) return cargo;
-  const from = visitor.personaId;
-  const to = as.personaId;
-  const { principalId, worldMembershipId } = as;
+  const names = new Map([
+    [visitor.personaId, as.personaId],
+    ...(cargo.companions ?? []).map((one) => [one.body.personaId, one.as.personaId] as const),
+  ]);
   const theirs = <T extends Owner>(one: T): T =>
-    one.kind === "persona" && one.personaId === from ? { ...one, personaId: to } : one;
+    one.kind === "persona" && names.has(one.personaId)
+      ? { ...one, personaId: names.get(one.personaId)! }
+      : one;
   return {
     ...cargo,
-    visitor: { ...visitor, principalId, worldMembershipId, personaId: to },
-    ...(from !== to && {
-      entities: cargo.entities.map((entity) => ({
-        ...entity,
-        ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
-        ...(entity.ownership?.owner && {
-          ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
-        }),
-      })),
+    visitor: { ...visitor, ...as },
+    ...(cargo.companions && {
+      companions: cargo.companions.map((one) => ({ ...one, body: { ...one.body, ...one.as } })),
     }),
+    ...(cargo.lifts && {
+      lifts: cargo.lifts.map((lift) => ({ ...lift, bearers: lift.bearers.map(theirs) })),
+    }),
+    entities: cargo.entities.map((entity) => ({
+      ...entity,
+      ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
+      ...(entity.ownership?.owner && {
+        ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
+      }),
+    })),
   };
 }
 
@@ -769,6 +798,7 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.lifts && { lifts: joined(state.lifts ?? [], cargo.lifts, byId, `${at}.lifts`) }),
     entities: withEntities(
       state.entities,
       cargo.entities.map((entity) => [
@@ -920,7 +950,8 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
       residentRounds: state.residentRounds.filter(({ actorId }) => !gone.has(actorId)),
     }),
   };
-  for (const { objectId } of cargo.entities) next = withoutExchangesOf(next, objectId);
+  for (const { objectId } of cargo.entities)
+    next = withoutLiftsOf(withoutExchangesOf(next, objectId), { objectId });
   return next;
 }
 
@@ -958,11 +989,16 @@ export function reducePlaceCrossing(
   const elapsed = event.simulationTime - event.payload.departedAt;
   if (elapsed < 0n) fail("event.simulationTime", "nobody arrives before they left");
   const settled = settledAt(cargo, elapsed);
-  if (event.type === "place.returned")
-    return withVisitor(withCargo(state, settled), settled.visitor, event.payload.fromSpaceId);
-  const { spaceId, pose, player, fromSpaceId } = event.payload;
+  const placeParty = (next: WorldState, party: PlaceCargo) => {
+    const threshold = event.payload.fromSpaceId;
+    let placed = withVisitor(next, party.visitor, threshold);
+    for (const { body } of party.companions ?? []) placed = withVisitor(placed, body, threshold);
+    return placed;
+  };
+  if (event.type === "place.returned") return placeParty(withCargo(state, settled), settled);
+  const { spaceId, pose, player } = event.payload;
   if ((player === undefined) !== (visitor === undefined))
     fail("event.payload.player", "a body comes with who it is here");
   const brought = player === undefined ? settled : broughtBy(settled, player.as);
-  return withVisitor(withCargo(state, brought, { spaceId, pose }), brought.visitor, fromSpaceId);
+  return placeParty(withCargo(state, brought, { spaceId, pose }), brought);
 }

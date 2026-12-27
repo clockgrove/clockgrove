@@ -151,8 +151,8 @@ Without the field, the edition uses a plain default built from the world's name.
 
 ## Notebook
 
-Set `notebook: true` to give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
-with what they perceived and who told them what. Omitted or false, players have none.
+Private worlds give each player a [notebook](../../../docs/protocols/notebook.md) that the world fills in
+with what they perceived and who told them what. Set `notebook: false` to turn it off. Towns give players one only with `notebook: true`.
 
 ## Act lengths and what rouses a player
 
