@@ -123,7 +123,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   expect((await friend("treat Ada")).status).toBe("committed");
   expect((await send("play_look")).look.condition.ill).toBe(false);
   await act({ kind: "rest", minutes: 4 });
-  await act("treat myself");
+  expect((await friend("treat myself")).status).toBe("committed");
   const warning = await send("play_act", { words: "take the fatal step" });
   expect(warning.outcome).toMatchObject({
     code: "confirmation-required",
