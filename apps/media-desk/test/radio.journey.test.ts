@@ -5,11 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PreparedCall } from "@clockgrove/assetgrove-make";
 import {
+  decodeVisitorCommandResult,
   decodeWorldLook,
   decodeWorldPerceptions,
+  encodeCanonicalNode,
   MEDIA_REFUSAL_SENTENCES,
   type ScenePerception,
+  type VisitorAction,
   worldPerceptions,
+  worldTurnRecord,
 } from "@clockgrove/client";
 import { afterEach, expect, it } from "vitest";
 import { assetgroveMaker } from "../src/adapters/assetgrove.js";
@@ -311,6 +315,86 @@ it("plays only the heard sound without speech and spends nothing on silence", as
   });
   expect(body.audio.length).toBeGreaterThan(0);
   expect(calls.some(({ kind }) => kind === "speech")).toBe(false);
+});
+
+it("mixes living SDK acts only where they happened and were heard", async () => {
+  const { client, mixes } = await radioDesk({
+    radio: { ...RADIO, acts: { light: { lamp: "water" }, put: { cup: "wind" } } },
+  });
+  client.sound(true);
+  const look = decodeWorldLook({
+    ok: true,
+    spaceId: "mouth",
+    name: "Cave mouth",
+    description: "Wet stone.",
+    exits: [],
+    entities: [thing("cup")],
+    heard: [HUM],
+  });
+  const command = (action: VisitorAction, fields = {}) => ({
+    action,
+    result: decodeVisitorCommandResult(
+      encodeCanonicalNode({
+        commandId: "act",
+        outcome: "committed",
+        value: {
+          status: "committed",
+          revision: "1",
+          simulationTime: "1",
+          complete: true,
+          eventCount: 1,
+          stateHash: "state",
+          visitorSpaceId: "mouth",
+          ...fields,
+        },
+      }),
+    ),
+  });
+  const door = command({ kind: "unfasten", target: "west" }, { fastening: "open" });
+  const drop = command({ kind: "mobility", action: { kind: "drop", objectId: "cup" } });
+  const light = { kind: "sense", action: { kind: "light", target: "lamp" } } as const;
+  const effects = async (
+    turn: Parameters<typeof client.worldTurn>[0],
+    before?: { look: typeof look },
+  ) => {
+    const index = mixes.length;
+    expect(await client.worldTurn(turn, before).play).toMatchObject({ madeBy: "ai" });
+    return mixes[index]!.parts.flatMap((part) => (part.role === "effect" ? [part.name] : []));
+  };
+  expect(await effects({ look, command: door })).toEqual(["A door."]);
+  expect(mixes[0]!.parts).toContainEqual(expect.objectContaining({ role: "bed", name: HUM.text }));
+  expect(await effects({ look, command: drop })).toEqual(["Cup falls on the stone floor."]);
+  expect(await effects({ look, command: command(light, { lightChanged: true }) })).toEqual([
+    "water.",
+  ]);
+  const put = command({
+    kind: "mobility",
+    action: { kind: "placeInContainer", objectId: "cup", containerId: "box" },
+  });
+  const placed = {
+    ...look,
+    entities: [{ ...thing("cup"), container: { id: "box", name: "Box" } }],
+  };
+  expect(
+    await effects(
+      { look: placed, command: put },
+      { look: { ...look, inventory: ["cup"], entities: [] } },
+    ),
+  ).toEqual(["wind."]);
+  for (const quiet of [
+    command(light),
+    command({ kind: "force", target: "west" }, { fastening: "held" }),
+    command(door.action, { fastening: "open", visitorSpaceId: "hall" }),
+  ])
+    expect(worldTurnRecord({ look, command: quiet }).performed).toBeUndefined();
+  expect(worldTurnRecord({ look: { ...look, withoutHearing: true }, command: door })).toEqual({
+    place: { id: "mouth", name: "Cave mouth", description: "Wet stone." },
+    things: [{ id: "cup", name: "Cup" }],
+    carried: [],
+    lines: [],
+    heard: [],
+    withoutHearing: true,
+  });
 });
 
 it("a visitor of the world's shared space hears their turns: its people, and a hum that stops where they light the lantern", async () => {
