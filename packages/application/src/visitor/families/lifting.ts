@@ -9,6 +9,8 @@ import {
   mannerOf,
   PENDING_LIFT,
   peopleToLift,
+  visitorBodySenses,
+  visitorDark,
 } from "@clockgrove/kernel";
 import { answeredNo, refused, type VisitorAct } from "../act.js";
 import { advanceLift } from "../advance-lift.js";
@@ -17,7 +19,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";
 import { guardedPickup, installedMap } from "../mobility.js";
-import { movableKinds, offer } from "../offers.js";
+import { movableKinds, namedApart, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import {
   helpAtWay,
@@ -120,7 +122,13 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       ...lifts
         .filter(({ asked }) => asked.some((one) => sameHolder(one, lifter.person)))
         .flatMap(({ objectId, bearers }) => {
-          const thing = things.find((one) => one.objectId === objectId);
+          const thing = namedApart(
+            policy,
+            act,
+            objectId,
+            visitorBodySenses(map).includes("sight") &&
+              !visitorDark(map, act.spaceId, state, act.senses),
+          );
           const by = others.find(({ person }) => bearers.some((one) => sameHolder(one, person)));
           if (!by) return [];
           return (["accept", "decline"] as const).map((kind) => {

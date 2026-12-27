@@ -70,6 +70,7 @@ import {
   emptyVisitorSenses,
   FACT_SENSES,
   holdingPiece,
+  identifiableItem,
   isBroughtArchetype,
   knownVisitorItem,
   lookAsVisitor,
@@ -1947,9 +1948,8 @@ export async function readScenePerceptions(
       };
       const unknown =
         kernelEvent.type === "lift.asked" &&
-        (!shown(kernelEvent.payload.objectId) ||
-          ((dark || !(await sees())) &&
-            !map?.entities.find((one) => one.id === kernelEvent.payload.objectId)?.discoverBy));
+        (!map ||
+          !identifiableItem(map, visitor, kernelEvent.payload.objectId, !dark && (await sees())));
       const line = describeTogether(kernelEvent, {
         player: (id) => (unknown ? "Someone" : publicVisitor(at, id).name),
         personaId,

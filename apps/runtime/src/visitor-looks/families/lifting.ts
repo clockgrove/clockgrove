@@ -1,5 +1,6 @@
 import { type Holder, openLifts, personaHolder, sameHolder } from "@clockgrove/domain";
 import {
+  identifiableItem,
   PENDING_LIFT,
   remembersVisitorExit,
   sensesOf,
@@ -88,15 +89,13 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
           return item && visitorItem(policy, observer, item, lit);
         };
         const lifts = openLifts(state).flatMap(({ objectId, people, bearers, asked, up }) => {
-          const unknown =
-            asked.some(isSelf) &&
-            (!seen(objectId) || (!lit && !visitorItemById(policy, objectId)?.discoverBy));
+          const unknown = asked.some(isSelf) && !identifiableItem(policy, observer, objectId, lit);
           const thing = unknown ? { id: PENDING_LIFT, name: "something" } : seen(objectId);
           const inIt = [...bearers, ...asked].some(isSelf);
           const here = state.entities.some(
             (one) => one.objectId === objectId && one.spaceId === view.spaceId,
           );
-          // Whoever is in it knows of it in the dark; others see only what is lifted.
+          // A request gives a way to answer. Only bearers have a hand on the load.
           if (!here || !thing || !(inIt || (up && lit))) return [];
           return [
             {
@@ -113,6 +112,7 @@ export const liftingLookFamily: LookFamily<"lifting"> = {
                   const { id, name } = person(one.personaId);
                   return [{ id, name: unknown ? "Someone" : name }];
                 }
+                if (unknown) return [];
                 const character = seen(one.objectId);
                 return character ? [{ id: character.id, name: character.name }] : [];
               }),

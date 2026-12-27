@@ -17,7 +17,7 @@ import {
   resolveVisitorSpeechAudience,
 } from "../perception/resolver.js";
 import { screenedByCover } from "../world/pursuit.js";
-import { visitorsOf } from "./bodies.js";
+import { sensesOf, visitorsOf } from "./bodies.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
@@ -63,9 +63,10 @@ export function visitorAudience(
   targetId?: string,
 ) {
   const { policy: map, personaId } = visitor;
+  const bodies = visitorsOf(state);
   const visible =
-    !visitorDark(map, spaceId, state, visitor.senses) &&
-    !screenedByCover(state, spaceId, visitorsOf(state).body(visitor)?.coverId);
+    !visitorDark(map, spaceId, state, visitor.senses ?? sensesOf(bodies, visitor)) &&
+    !screenedByCover(state, spaceId, bodies.body(visitor)?.coverId);
   const audience = (sense: "sight" | "sound") =>
     perception && resolveVisitorSpeechAudience(state, spaceId, personaId, sense, perception.policy);
   const eyes = visible && audience("sight");
