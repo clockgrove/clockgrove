@@ -91,6 +91,6 @@ as usual. The facts are `restored` and `released`.
 Each place deals its own decks. The destination reads carried pieces from the origin's
 reservation and deals those exact pieces under the arriving membership before ordinary
 dealing. A piece already held or laid here turns the party back. Public place events
-carry no hand.
+carry no hand. A kept or carried hand can outlast its game. It gives no seat at a table.
 
 [word-budget]: # (110)

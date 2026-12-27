@@ -35,7 +35,15 @@ export function dealHands(
   const present = visitors.all().filter((body) => isPlaced(body) || body.steppedOut);
   const start =
     crossing && crossing.locked.document.state.place
-      ? crossingHands(declared, before.held, present, crossing.locked, crossing.events, shuffle)
+      ? crossingHands(
+          declared,
+          before.held,
+          present,
+          games,
+          crossing.locked,
+          crossing.events,
+          shuffle,
+        )
       : { held: before.held, facts: [] };
   const { held, facts } = settleHoldings(
     declared,

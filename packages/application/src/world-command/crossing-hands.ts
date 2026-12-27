@@ -2,30 +2,40 @@ import {
   applyHoldingFact,
   deckOf,
   type GamePerson,
+  type GamesState,
   type HoldingDeclaration,
   type HoldingFact,
+  MAX_HELD_DECKS,
   type PrivateHoldings,
   personOf,
   samePerson,
 } from "@clockgrove/domain";
+import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
 import { departingPlayers } from "./place-message.js";
 import type { LockedPartitionState } from "./types.js";
 
-/** A place cannot admit another copy of a piece already held or laid here. */
-export function conflictingHands(locked: LockedPartitionState): boolean {
-  return (
-    locked.carriedHands?.some(({ holding, gameId, pieces, by }) => {
-      const deck = deckOf(locked.document.state.privateHoldings, holding, gameId);
-      return (
-        deck?.table?.some((card) => pieces.includes(card.piece)) ||
-        deck?.hands.some((hand) => {
-          if (hand.away && locked.arrivedHands?.has(hand.away.departure)) return false;
-          return samePerson(hand, by) || hand.pieces.some((piece) => pieces.includes(piece));
-        })
-      );
-    }) ?? false
-  );
+/** Refuse the whole party before a conflicting hand or a full place can strand it. */
+export function conflictingHands(
+  locked: LockedPartitionState,
+  declared: readonly HoldingDeclaration[] | undefined,
+): boolean {
+  const held = locked.document.state.privateHoldings;
+  const added = new Set<string>();
+  for (const { holding, gameId, pieces, by } of locked.carriedHands ?? []) {
+    if (declared?.find((one) => one.id === holding)?.crossing !== "carry") return true;
+    const deck = deckOf(held, holding, gameId);
+    if (!deck) {
+      added.add(JSON.stringify([holding, gameId]));
+      continue;
+    }
+    if (deck.table?.some((card) => pieces.includes(card.piece))) return true;
+    for (const hand of deck.hands) {
+      if (hand.away && locked.arrivedHands?.has(hand.away.departure)) continue;
+      if (samePerson(hand, by) || hand.pieces.some((piece) => pieces.includes(piece))) return true;
+    }
+  }
+  return (held?.length ?? 0) + added.size > MAX_HELD_DECKS;
 }
 
 /** Apply crossings before the ordinary deal, including the deal used by game conditions. */
@@ -33,6 +43,7 @@ export function crossingHands(
   declared: readonly HoldingDeclaration[],
   before: PrivateHoldings | undefined,
   present: readonly GamePerson[],
+  games: GamesState | undefined,
   locked: LockedPartitionState,
   events: readonly JournalEventDraft[],
   shuffle: (stream: string, pieces: readonly string[]) => readonly string[],
@@ -48,7 +59,24 @@ export function crossingHands(
   const party = cargo?.visitor
     ? [cargo.visitor, ...(cargo.companions ?? []).map((one) => one.body)]
     : [];
-  const back = events.some((event) => event.type === "place.returned");
+  const back = events.find((event) => event.type === "place.returned");
+  const returned =
+    back &&
+    (
+      decodeCanonicalNode((back.payload as { kernelEvent: unknown }).kernelEvent) as {
+        payload: { departureEventId: string };
+      }
+    ).payload.departureEventId;
+  // The game may have ended while a kept hand waited here. It still belongs to its holder.
+  const beyondTable = (gameId: string | undefined, who: GamePerson) =>
+    gameId &&
+    !games?.open.some(
+      (game) =>
+        game.gameId === gameId &&
+        game.players.some((player) => player.status === "playing" && samePerson(player, who)),
+    )
+      ? { travelling: true as const }
+      : {};
   for (const { holding, gameId, hands } of before ?? []) {
     const deck = { holding, ...(gameId && { gameId }) };
     for (const hand of hands) {
@@ -56,9 +84,16 @@ export function crossingHands(
       if (hand.away) {
         if (hand.away.crossing !== "keep" && locked.arrivedHands?.has(hand.away.departure)) {
           record({ ...deck, action: "released", by });
-        } else if (back || hand.away.crossing === "keep") {
+        } else if (returned === hand.away.departure || hand.away.crossing === "keep") {
           const player = present.find((person) => person.principalId === by.principalId);
-          if (player) record({ ...deck, action: "restored", by, to: personOf(player) });
+          if (player)
+            record({
+              ...deck,
+              action: "restored",
+              by,
+              to: personOf(player),
+              ...beyondTable(gameId, player),
+            });
         }
       } else if (leaving && party.some((one) => samePerson(one, hand))) {
         const crossing = declared.find((one) => one.id === holding)?.crossing ?? "return";
@@ -80,7 +115,7 @@ export function crossingHands(
       record({
         ...hand,
         action: "dealt",
-        ...(hand.gameId && { travelling: true }),
+        ...beyondTable(hand.gameId, hand.by),
         pile: stack.filter((piece) => !hand.pieces.includes(piece)),
       });
     }

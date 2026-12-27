@@ -42,6 +42,7 @@ export function handCrossing(declared: readonly HoldingDeclaration[] | undefined
 
 /** The limits below are decisions of issue 2184: they bound what one act deals and a state holds. */
 export const MAX_HOLDINGS = 16;
+export const MAX_HELD_DECKS = MAX_HOLDINGS * (MAX_GAMES_AT_ONCE + 1);
 export const MAX_HOLDING_PIECES = 64;
 
 /** What one person holds of a deck, in the order it came to them. */
@@ -87,7 +88,12 @@ export type HoldingFact = OfDeck &
         readonly by: GamePerson;
         readonly away: NonNullable<PrivateHand["away"]>;
       }
-    | { readonly action: "restored"; readonly by: GamePerson; readonly to: GamePerson }
+    | {
+        readonly action: "restored";
+        readonly travelling?: true;
+        readonly by: GamePerson;
+        readonly to: GamePerson;
+      }
     | { readonly action: "released"; readonly by: GamePerson }
     | {
         readonly action: "dealt";
@@ -179,7 +185,7 @@ const holdingsSchema = z
       }, "a piece is in one place"),
   )
   .min(1)
-  .max(MAX_HOLDINGS * (MAX_GAMES_AT_ONCE + 1));
+  .max(MAX_HELD_DECKS);
 
 const factSchema = z.discriminatedUnion("action", [
   z.strictObject({
@@ -202,7 +208,7 @@ const factSchema = z.discriminatedUnion("action", [
     spaceId: id,
   }),
   z.strictObject({ action: z.literal("reserved"), ...deck, by: person, away }),
-  z.strictObject({ action: z.literal("restored"), ...deck, by: person, to: person }),
+  z.strictObject({ action: z.literal("restored"), ...deck, travelling, by: person, to: person }),
   z.strictObject({ action: z.literal("released"), ...deck, by: person }),
   z.strictObject({
     action: z.literal("dealt"),
@@ -301,7 +307,11 @@ export function applyHoldingFact(
     if (fact.action === "restored") {
       if (fact.to.principalId !== hand.principalId) return refuse("different holder");
       return changed({
-        hands: at.hands.map((one) => (one === hand ? { ...present, ...personOf(fact.to) } : one)),
+        hands: at.hands.map((one) =>
+          one === hand
+            ? { ...present, ...personOf(fact.to), ...(fact.travelling && { travelling: true }) }
+            : one,
+        ),
       });
     }
     if (away.crossing === "keep") return refuse("kept for return");
