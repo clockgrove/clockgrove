@@ -21,7 +21,7 @@ interface Visit {
   deadEnd?: boolean;
 }
 
-/** Position zero follows seating. First incoming edges form a shortest-path tree. */
+/** Position zero precedes a variable opening, otherwise it follows seating. First incoming edges form a shortest-path tree. */
 export function playReport(points: string[], goals: string[], initialAwards: string[]) {
   const visits: Visit[] = [];
   const edges: Edge[] = [];
