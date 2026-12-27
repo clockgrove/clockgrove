@@ -212,7 +212,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
                 phases: [{ id: "race", rule: "ordered", end: { count: 1 } }],
               },
             }),
-            ...(trap && {
+            ...((trap || (players === 2 && !scenario)) && {
               score: {
                 name: "Points",
                 points: [
@@ -475,7 +475,20 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   const together = [solo[0], { ...north, player: 2 }, solo[1]];
   expect(check()).toMatchObject({
     status: "ok",
-    result: { walkthrough: solo, elapsedMs: "2468" },
+    result: {
+      walkthrough: solo,
+      elapsedMs: "2468",
+      // Either player can earn charts, but reaching the tower always passes the gallery.
+      routes: {
+        goals: [
+          { goal: "charts", walkthrough: [solo[0]] },
+          { goal: "lamp" },
+          { goal: "tool" },
+          { goal: "light" },
+        ],
+        closed: [],
+      },
+    },
   });
   expect(replay(together)).toMatchObject({
     status: "ok",
