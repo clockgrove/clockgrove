@@ -109,7 +109,11 @@ it("wins the singing stone together through the living client", async ({ onTestF
       await a({ kind: "carry", act: "drop", thingId: "cave.stone" });
       const win = { result: "win", score: 1 };
       expect((await read(one.games(bo.token))).ended).toMatchObject([
-        { ending: "home", players: [win, win] },
+        {
+          ending: "home",
+          players: [win, win],
+          score: { name: "Treasures", yours: 1, changes: [{ worth: 1 }] },
+        },
       ]);
     });
   });

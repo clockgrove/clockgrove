@@ -186,7 +186,7 @@ const score = fields({
   yours: integer,
   shared: maybe(integer),
   changes: list(
-    fields({ worth: integer, says: maybe(string), act: string, at: string, commandId: string }),
+    fields({ worth: integer, says: string, act: string, at: string, commandId: maybe(string) }),
   ),
 });
 const game = fields({
