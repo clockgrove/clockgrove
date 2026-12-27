@@ -65,6 +65,7 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         );
         expect(result.status, key + JSON.stringify(result.body)).toBe(200);
         expect(JSON.stringify(result.body)).not.toContain('"handling"');
+        await pass();
       };
       const move = (key: string, kind: string, extra: object = {}) =>
         act(key, "visitor.mobility", { action: { kind, objectId: "beacon.hammer", ...extra } });
@@ -119,7 +120,12 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
         seen("call", "called back"),
         seen("hidden", "picked up", { thing: "something" }),
       ];
-      expect(await memories()).toEqual(expected);
+      expect(
+        await memories(),
+        await sql(
+          `SELECT json_agg(json_build_array(command_id,event_type,payload->'handling')) FROM clockgrove.events WHERE command_id IN ('accept','call','hidden')`,
+        ),
+      ).toEqual(expected);
       await owner.replace(true);
       await pass();
       await expectHistoryReplayInert(owner);
