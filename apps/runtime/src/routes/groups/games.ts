@@ -25,6 +25,7 @@ declare module "../visitor-read.js" {
       context: TrustedContext,
       level: GameHintLevel,
       gameId?: string,
+      backTo?: string,
     ): ReturnType<PostgreSqlCommandOwner["visitorHint"]>;
   }
 }
@@ -51,8 +52,8 @@ export const gamesRoutes: RouteGroup<"games"> = {
         visitorRead(server, request, note, right, {
           name: "visitorHint",
           split: splitHint,
-          ask: async (read, scope, context, { level, gameId }) => {
-            const answer = await read(scope, context, level, gameId);
+          ask: async (read, scope, context, { level, gameId, backTo }) => {
+            const answer = await read(scope, context, level, gameId, backTo);
             return { answer, ok: answer.ok };
           },
         }),
@@ -61,11 +62,23 @@ export const gamesRoutes: RouteGroup<"games"> = {
 };
 
 function splitHint(body: unknown) {
-  const { level = "nudge", gameId, ...scope } = (body ?? {}) as Record<string, unknown>;
-  const asked = GAME_HINT_LEVELS.find((one) => one === level);
+  const { level, gameId, backTo, ...scope } = (body ?? {}) as Record<string, unknown>;
+  if (
+    backTo !== undefined &&
+    (typeof backTo !== "string" || !backTo || level !== undefined || gameId !== undefined)
+  )
+    throw new ContractDecodeError("backTo", "expected a visited place id without level or gameId");
+  const asked = level === undefined ? "nudge" : GAME_HINT_LEVELS.find((one) => one === level);
   if (asked === undefined)
     throw new ContractDecodeError("level", `expected ${GAME_HINT_LEVELS.join(", ")}`);
   if (gameId !== undefined && typeof gameId !== "string")
     throw new ContractDecodeError("gameId", "expected a game's id");
-  return { scope, query: { level: asked, ...(gameId !== undefined && { gameId }) } };
+  return {
+    scope,
+    query: {
+      level: asked,
+      ...(backTo !== undefined && { backTo }),
+      ...(gameId !== undefined && { gameId }),
+    },
+  };
 }

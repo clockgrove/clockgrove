@@ -34,7 +34,9 @@ const fields = {
   "game-invite": ["guest"],
 } satisfies Record<Step["kind"], string[]>;
 
-export function steps(text: string): Step[] | undefined {
+export type ToolStep = { player: number; action: Record<string, unknown>; seated?: number };
+
+export function steps(text: string): Step[] | { acts: ToolStep[] } | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -44,15 +46,22 @@ export function steps(text: string): Step[] | undefined {
   if (!Array.isArray(value)) return;
   const positive = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
   const parsed: Step[] = [];
+  const acts: ToolStep[] = [];
   for (const step of value) {
-    if (
-      !step ||
-      typeof step !== "object" ||
-      !positive(step.player) ||
-      typeof step.kind !== "string" ||
-      !Object.hasOwn(fields, step.kind)
-    )
-      return;
+    if (!step || typeof step !== "object" || Array.isArray(step) || !positive(step.player)) return;
+    const { player, ...action } = step;
+    if (step.action) {
+      if (
+        typeof step.action.kind !== "string" ||
+        (step.seated !== undefined && (!positive(step.seated) || step.seated < player))
+      )
+        return;
+      acts.push(step);
+      continue;
+    }
+    if (typeof step.kind !== "string" || !step.kind) return;
+    acts.push({ player, action });
+    if (!Object.hasOwn(fields, step.kind)) continue;
     const keys = fields[step.kind as Step["kind"]];
     if (
       "result" in step &&
@@ -64,11 +73,14 @@ export function steps(text: string): Step[] | undefined {
       !keys.every((k) =>
         k === "guest" ? positive(step[k]) : typeof step[k] === "string" && step[k],
       )
-    )
-      return;
+    ) {
+      // Guest commands can share a verb but use different operands, such as a game id.
+      if (["move", "pickup", "drop"].includes(step.kind) || "result" in step) return;
+      continue;
+    }
     parsed.push(step);
   }
-  return parsed;
+  return parsed.length === acts.length ? parsed : { acts };
 }
 
 function ordinary(action: Ordinary) {

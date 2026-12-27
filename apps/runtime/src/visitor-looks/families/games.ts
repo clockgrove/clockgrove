@@ -17,6 +17,7 @@ import { readGameTable, withClientTransaction } from "@clockgrove/persistence";
 import { withGameWritings } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
 import type { LookFamily } from "../family.js";
+import { wayBack } from "../way-back.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -32,7 +33,11 @@ declare module "../family.js" {
     /** The world's games as this visitor may read them (`shared_games`). */
     visitorGames(): Promise<ReturnType<typeof gamesView>>;
     /** Help with a game this visitor plays: the one named, else the first that has any to give. */
-    visitorHint(level: GameHintLevel, gameId?: string): Promise<ReturnType<typeof gameHint>>;
+    visitorHint(
+      level: GameHintLevel,
+      gameId?: string,
+      backTo?: string,
+    ): Promise<ReturnType<typeof gameHint | typeof wayBack>>;
   }
 }
 
@@ -116,7 +121,9 @@ export const gamesLookFamily: LookFamily<"games"> = {
     },
   ],
   reads: {
-    async visitorHint({ authorization, installed, state, visitor }, level, gameId) {
+    async visitorHint(read, level, gameId, backTo) {
+      if (backTo !== undefined) return wayBack(read, backTo);
+      const { authorization, installed, state, visitor } = read;
       const player = { ...visitor, principalId: authorization.principalId };
       return gameHint(installed.policy.games, state.games, player, level, gameId);
     },

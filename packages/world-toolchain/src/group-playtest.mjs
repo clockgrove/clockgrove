@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { livingPrompt, livingTools, playClaude } from "./claude.mjs";
+import { livingPrompt, livingTools, playClaude, recordedCalls } from "./claude.mjs";
 import { goalProgress, notRuled, stopHookSource } from "./goal-reach.mjs";
 import { checkPerception, packVocabulary, readVisitorPolicy } from "./perception-check.mjs";
 import { classify, describe, startWorld, WorldStartError } from "./playtest.mjs";
@@ -367,6 +367,7 @@ export async function groupPlaytest(args) {
     const directory = join("playtests", setId);
     const mode = config.shared ? "shared" : "private";
     let sessions;
+    let order = 0;
     /** @type {{capMicrousd:number, spentMicrousd:number|null, pricedCalls:number|null, unpricedCalls:number|null, refusedCalls:number|null, worldSpentMicrousd:number|null, code:string|null}|null} */
     let referee = null;
     try {
@@ -394,6 +395,7 @@ export async function groupPlaytest(args) {
               tools: config.shared ? townTools : livingTools,
               prompt: promptFor(goal, parts, config.shared, odd),
               maxTurns: config.steps,
+              ...(config.shared && { nextCall: () => ++order }),
               // The session ends at the call that meets the goal, so the player changes
               // nothing in the world after it.
               stopHook: stopHookSource(parts),
@@ -478,7 +480,23 @@ export async function groupPlaytest(args) {
         calls,
       };
     });
+    // The transcripts already hold the private answers. Keep only their interleaving.
+    const won = config.shared && sessions.some(({ session }) => session?.won);
     const report = {
+      ...(won && {
+        won,
+        callOrder: players
+          .flatMap(({ player, calls }) =>
+            calls.map((/** @type {any} */ call, /** @type {number} */ index) => ({
+              player,
+              index,
+              order: call.order,
+            })),
+          )
+          .filter((call) => call.order !== undefined)
+          .sort((a, b) => a.order - b.order)
+          .map(({ player, index }) => [player, index]),
+      }),
       setId,
       app: config.app,
       toolchainVersion,
@@ -635,4 +653,21 @@ function spokenVerb(kind) {
   if (kind === "whisper") return "whispered";
   if (kind === "emote") return "emoted";
   return typeof kind === "string" && kind ? kind : "said";
+}
+
+/** @param {string} directory @param {any} report */
+export async function sharedCalls(directory, report) {
+  /** @type {any[][]} */
+  const players = [];
+  for (const { player } of report.players) {
+    if (!Number.isSafeInteger(player) || player !== players.length + 1)
+      throw new Error("Invalid player");
+    players.push(
+      recordedCalls(await readFile(join(directory, `player-${player}.jsonl`), "utf8"), townTools),
+    );
+  }
+  return report.callOrder.map((/** @type {[number,number]} */ [player, index]) => ({
+    ...players[player - 1][index],
+    player,
+  }));
 }
