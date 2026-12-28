@@ -154,5 +154,6 @@ export const mannerDeclaration: VisitorDeclaration<"manner"> = {
     unavailable: { order: 90, read: spokenLine },
     manner: { order: 100, read: manner },
   },
-  agrees: { order: 170, check: checkManners },
+  // A promised deed names a fastening, read at the default field order (1000).
+  agrees: { order: 1001, check: checkManners },
 };
