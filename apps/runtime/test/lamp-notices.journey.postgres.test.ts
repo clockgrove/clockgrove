@@ -71,6 +71,8 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
   await act({ kind: "put", objectId: lamp, containerId: chest });
   await act({ kind: "go", exit: "north" }, undefined, bo.token);
   const heard = async (token: string) => (await see("play_look", token)).perceived;
+  for (const { token } of [bo, cal])
+    await act({ kind: "sleep", allowSkip: true }, undefined, token);
   await heard(bo.token);
   await heard(cal.token);
   expect((await act(minute)).light).toBe("lantern");
@@ -81,11 +83,12 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
 });
 
 it("ends the light in the pour before the next burn", async (ctx) => {
-  const { act, run, ada, replays } = await start(ctx);
+  const { act, run, ada, replays, see } = await start(ctx);
   await act(light);
   await act({ kind: "carry", act: "pickup", thingId: lamp });
   const divided = await act({ kind: "amount-divide", objectId: lamp, quantity: 1 });
   const oil = divided.counted.find(({ id }: { id: string }) => id !== lamp);
+  const witness = await run("play_join", { name: "Bo" });
   const poured = await run("play_act", {
     token: ada.token,
     action: { kind: "amount-join", objectId: lamp, withObjectId: oil.id },
@@ -94,8 +97,7 @@ it("ends the light in the pour before the next burn", async (ctx) => {
   expect(poured.look.counted).toContainEqual(expect.objectContaining({ id: lamp, count: 0 }));
   expect(poured.look.counted).toContainEqual(expect.objectContaining({ id: oil.id, count: 2 }));
   expect(poured.look.light).toBe("dark");
-  expect(poured.items, JSON.stringify(poured.look.perceived)).toContainEqual(
-    expect.objectContaining({ text: out }),
-  );
+  expect((await see("play_look", witness.token)).perceived).toContain(out);
+  expect(poured.items).toContainEqual(expect.objectContaining({ text: out }));
   await replays();
 });
