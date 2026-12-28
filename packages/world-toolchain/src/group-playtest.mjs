@@ -466,6 +466,9 @@ export async function groupPlaytest(args) {
         parts: progress,
         oddActions: oddActions(calls),
         personaId: joined ? joined.answer.personaId : null,
+        score: session?.score ?? null,
+        maximumScore: session?.maximumScore ?? null,
+        won: session?.won ?? false,
         outcome: verdict.outcome,
         reached,
         failure: verdict.failure,
@@ -656,16 +659,23 @@ function spokenVerb(kind) {
 }
 
 /** @param {string} directory @param {any} report */
-export async function sharedCalls(directory, report) {
+export async function playerCalls(directory, report) {
+  const tools = report.mode === "private" ? livingTools : townTools;
   /** @type {any[][]} */
   const players = [];
   for (const { player } of report.players) {
     if (!Number.isSafeInteger(player) || player !== players.length + 1)
       throw new Error("Invalid player");
     players.push(
-      recordedCalls(await readFile(join(directory, `player-${player}.jsonl`), "utf8"), townTools),
+      recordedCalls(await readFile(join(directory, `player-${player}.jsonl`), "utf8"), tools),
     );
   }
+  return players;
+}
+
+/** @param {string} directory @param {any} report */
+export async function sharedCalls(directory, report) {
+  const players = await playerCalls(directory, report);
   return report.callOrder.map((/** @type {[number,number]} */ [player, index]) => ({
     ...players[player - 1][index],
     player,
