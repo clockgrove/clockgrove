@@ -80,7 +80,9 @@ export function decideVisitorSense(
       const refusal = candidates.find(
         ({ item, rule }) =>
           rule &&
-          (action.kind === "listen" || action.kind === "touch" || item.discoverBy === action.kind),
+          (item.discoverBy === action.kind ||
+            ((action.kind === "listen" || action.kind === "touch") &&
+              (item.discoverBy === "listen" || item.discoverBy === "touch"))),
       )?.rule;
       if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
     }

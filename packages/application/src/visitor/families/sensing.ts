@@ -6,6 +6,7 @@ import {
   heardStandingSounds,
   hidesVisitorItems,
   perceiveVisitorSpeech,
+  visitorBodySenses,
   visitorDiscoveryCandidates,
   witnessedSpeech,
 } from "@clockgrove/kernel";
@@ -61,6 +62,7 @@ function otherSenses(act: VisitorAct) {
   if (!hidesVisitorItems(act.policy)) return [];
   const local = visitorDiscoveryCandidates(act.policy, act.current, act);
   return (["smell", "taste"] as const).flatMap((kind) =>
+    (kind !== "smell" || visitorBodySenses(act.policy).includes("smell")) &&
     local?.some(({ item, rule }) => item.discoverBy === kind || rule?.actions?.includes(kind))
       ? [offer({ kind }, `${kind} here for something hidden`, VISITOR_SENSE, { action: { kind } })]
       : [],

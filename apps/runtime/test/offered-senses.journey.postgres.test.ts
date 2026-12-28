@@ -13,13 +13,32 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
   ]);
   const reason = "The breeze carries the scent away.";
   const { call } = await (await guestWorlds(onTestFinished))("senses", true, undefined, {
-    policy: ({ entities }) => ({
+    policy: ({ entities, spaces }) => ({
+      spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
+      standingSounds: [
+        {
+          id: "mice",
+          spaceId: "beacon.hall",
+          radius: 0,
+          silentWhenLit: true,
+          description: "Mice scratch.",
+          stopped: "The scratching stops.",
+          returned: "The scratching starts.",
+        },
+      ],
       entities: entities.map((item) =>
         hidden.has(item.id)
-          ? { ...item, name: "secret " + hidden.get(item.id), discoverBy: hidden.get(item.id) }
+          ? {
+              ...item,
+              name: "secret " + hidden.get(item.id),
+              ...(item.id === "beacon.desk" && { light: true }),
+              discoverBy: hidden.get(item.id),
+            }
           : item,
       ),
-      stateConditions: [{ entityId: "beacon.hammer", state: "found", dark: true, reason }],
+      stateConditions: [
+        { entityId: "beacon.hammer", state: "found", actions: ["smell"], dark: false, reason },
+      ],
     }),
   });
   for (const entry of ["play_join", "play_start"]) {
@@ -30,7 +49,7 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
     expect(answer.may.act).not.toContainEqual({ kind: "smell" });
     const refusal = (await call("play_act", { token, action: answer.may.refused[0] })).value;
     expect(refusal.outcome).toMatchObject({ status: "refused", code: "state-condition", reason });
-    for (const kind of ["listen", "touch", "taste"]) {
+    for (const kind of ["listen", "touch", "taste", "smell"]) {
       const action = answer.may.act.find((item: { kind: string }) => item.kind === kind);
       expect(action).toEqual({ kind });
       answer = (await call("play_act", { token, action })).value;
@@ -38,6 +57,14 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
         status: "committed",
         found: [{ name: "secret " + kind }],
       });
+      if (kind === "listen") {
+        expect(answer.may.act).toContainEqual({ kind });
+        const light = { kind: "light", target: answer.outcome.found[0].id };
+        expect(answer.may.act).toContainEqual(light);
+        answer = (await call("play_act", { token, action: light })).value;
+        expect(answer.outcome.status).toBe("committed");
+        expect(answer.may.refused).toBeUndefined();
+      }
       expect(answer.may.act).not.toContainEqual({ kind });
     }
   }
