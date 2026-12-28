@@ -38,8 +38,8 @@ function positionParts({ document, clock }: Position, world: Position["document"
     ),
     // Walkthrough replies select a person. Their menu resolves the current offer id.
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
-    // The move count describes the route taken and cannot change the next act.
-    visitors: visitors?.map(({ placedBy, moves, ...body }) => body) ?? [],
+    // The search issues moves by exit id. Neither remembered labels nor the move count affect them.
+    visitors: visitors?.map(({ placedBy, moves, places, ...body }) => body) ?? [],
     randomState: document.randomState,
   };
 }

@@ -84,7 +84,7 @@ export function observedPlace(
   const room = visitorSpace(policy, spaceId);
   if (!room || room.denyEntry !== undefined) return;
   const dark = isSightless(policy) || visitorDark(policy, spaceId, state, visitor.senses);
-  const prior = dark && visitor.senses.places?.find((place) => place.spaceId === spaceId);
+  const prior = dark ? visitor.senses.places?.find((place) => place.spaceId === spaceId) : undefined;
   const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
   for (const { name, to } of dark ? darkWays(policy, room, visitor) : room.exits)
     exits.set(name, { name, to });

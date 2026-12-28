@@ -72,8 +72,9 @@ export interface VisitorBody extends VisitorIdentity {
   readonly discoveries: readonly ObjectId[];
   /** The last instruction, or why it ended. */
   readonly standing?: StandingAct;
-  /** Ways they went, in the order first gone. */
+  /** Local views in first-entry order. */
   readonly places?: readonly VisitedPlace[];
+  /** Ways they went, in the order first gone. */
   readonly crossings: readonly VisitorCrossing[];
 }
 
