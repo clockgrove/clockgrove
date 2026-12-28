@@ -13,7 +13,7 @@ import {
   PREVIEW_INSPECT_INPUT_SCHEMA,
   type PromptDisclosure,
   promptDisclosure,
-  promptMemories,
+  promptReplyMemories,
   type SceneReferenceUsage,
   type ShadowDecider,
 } from "@clockgrove/application";
@@ -921,13 +921,15 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const system =
       `${actorSystem(grants, scene, deps.configuration, spokenSession(session) || isGuestPrincipal(participant.principalId))}\n\n${SOURCE_INSTRUCTIONS}` +
       talkPolicyInstructions(disclosure, steering, participant.personaId);
+    const { memories, ownAnswerKeys } = promptReplyMemories(prompt);
     const sourced: ReplyContext = {
+      ownAnswerKeys,
       input,
       actorId: String(session.actorId),
       personaId: String(participant.personaId),
       things: scene?.things ?? [],
       records: sayableRecords({
-        memories: promptMemories(prompt),
+        memories,
         said,
         scene,
         spaceId: session.scope.spaceId,

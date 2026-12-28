@@ -21,6 +21,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands, findPerson, othersIn } from "../finding.js";
 import { staleReply, suggestHelper } from "../help-requests.js";
+import { type HoldAction, holdingFor, holdOffers, readHold, replayHold } from "../holding-for.js";
 import { guardedPickup, installedMap } from "../mobility.js";
 import { movableKinds, namedApart, offer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
@@ -45,7 +46,7 @@ type LiftingAction =
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    lifting: { readonly lifting: LiftingAction | WayAction };
+    lifting: { readonly lifting: LiftingAction | WayAction | HoldAction };
   }
 }
 
@@ -68,7 +69,9 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
   id: "lifting",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
-  replay: { [VISITOR_COMMONS]: replayWay },
+  replay: {
+    [VISITOR_COMMONS]: (state, payload) => replayHold(state, payload) ?? replayWay(state, payload),
+  },
   perceived: true,
   checksGuards: true,
   decode({ payload, installed }) {
@@ -77,6 +80,8 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const way = readWayAction(action);
     if (way) return joined({ lifting: way });
     if (!installed.spaceDefinitions && action.kind !== "let-go") return undefined;
+    const hold = readHold(action);
+    if (hold) return joined({ lifting: hold });
     if (typeof action.kind !== "string" || !Object.hasOwn(FIELDS, action.kind)) return undefined;
     const lifting = decodeAction<LiftingAction>(FIELDS, action, (field, value) =>
       field === "help"
@@ -103,6 +108,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
     const mine = lifts.find(({ bearers }) => bearers.some((one) => sameHolder(one, lifter.person)));
     return [
       ...ways,
+      ...holdOffers(scene),
       ...things.flatMap(({ id, name, objectId, held, entity }) =>
         held || !movable.has(entity.archetypeId.split("@")[0]!) || peopleToLift(map, objectId) < 2
           ? []
@@ -175,6 +181,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
       const free = decideLetGo(state, lifter);
       return free.ok ? recordTold(act, free.events) : (releaseWay(act) ?? refused(free));
     }
+    if ("holdId" in lifting || lifting.kind === "ask-hold") return holdingFor(act, lifting);
     if ("exit" in lifting) return helpAtWay(act, lifting);
 
     const other = findPerson(act, lifting.personId);

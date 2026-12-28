@@ -48,6 +48,7 @@ import {
   type WorldEvent,
   type WorldNeeds,
   type WorldState,
+  waitingToReturn,
   withContents,
   workResident,
   worldEventVersion,
@@ -1116,8 +1117,7 @@ export function runWorld(
     };
   }
   /**
-   * Until when `objectId` is held at `at` by an exchange with a player, or by what it bears with
-   * others, which it stays with; undefined when by neither.
+   * A conversation, shared lift or agreement to hold something postpones the next decision.
    */
   function exchangeUntil(objectId: string, at: SimTimeMs): SimTimeMs | undefined {
     // As the header says it: who else bears it may stand where this work reads nothing.
@@ -1125,7 +1125,8 @@ export function runWorld(
       ({ up, bearers }) =>
         up && bearers.some((one) => one.kind === "character" && one.objectId === objectId),
     );
-    if (bears) return (at + policy.decisionIntervalMs) as SimTimeMs;
+    if (bears || waitingToReturn(current(), objectId))
+      return (at + policy.decisionIntervalMs) as SimTimeMs;
     let until: SimTimeMs | undefined;
     for (const exchange of openExchanges(current(), at))
       if (exchange.actorId === objectId && (until === undefined || exchange.until > until))
@@ -2680,12 +2681,11 @@ export function runWorld(
         (entity) => entity.objectId === item.payload.objectId,
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
-      // Whoever is talking with a player stays until that ends: the decision waits, and is looked at
-      // again when the exchange may have lapsed, or at the actor's next usual time.
-      const talkingUntil = exchangeUntil(dueActor.objectId, item.dueAt);
-      if (talkingUntil !== undefined) {
+      // A conversation, shared lift or holding agreement defers the next choice.
+      const waitingUntil = exchangeUntil(dueActor.objectId, item.dueAt);
+      if (waitingUntil !== undefined) {
         const usual = item.dueAt + policy.decisionIntervalMs;
-        reschedule(item, (talkingUntil < usual ? talkingUntil : usual) as SimTimeMs);
+        reschedule(item, (waitingUntil < usual ? waitingUntil : usual) as SimTimeMs);
         dispatched += 1;
         if (spec.scheduled !== undefined) {
           finished = true;
@@ -2928,6 +2928,8 @@ export function runWorld(
     const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
     if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
       invalid("input.attribution.effectiveActorId");
+    if (waitingToReturn(current(), actor.objectId))
+      throw new RefusalSignal(refusal("precondition-failed", "input.attribution.effectiveActorId"));
     const at = current().simulationTime;
     integrateActor(actor, at);
     integratePlants(at);

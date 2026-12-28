@@ -5,8 +5,9 @@ holds depends on its hands, its strength and each thing's mass and size, read fr
 [plain facts](../facts.md). Omit it and visitors carry as before. Any other value refuses with
 `INVALID_POLICY` at `.carrying`.
 
-An exit may add `way: {width?, bears?, climb?, high?, steady?, minutes?}`:
+An exit may add `way: {emptyHanded?, width?, bears?, climb?, high?, steady?, minutes?}`:
 
+- `emptyHanded: true` requires no cargo, including shared loads, even without `carrying`.
 - `width` is `tight`, `ordinary` (the default) or `wide`.
 - `bears` is the positive integer grams the way takes.
 - `climb: true` marks a way that must be climbed.

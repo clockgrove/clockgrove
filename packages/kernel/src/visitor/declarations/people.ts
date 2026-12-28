@@ -1,6 +1,9 @@
 import type { ObjectUse } from "./uses.js";
 
 declare module "../map.js" {
+  interface VisitorEntity {
+    readonly oneLessonPerRead?: boolean;
+  }
   interface VisitorMap {
     /** What people here can know how to do ([people](../../../../domain/docs/people.md)). */
     readonly knowHow?: readonly {

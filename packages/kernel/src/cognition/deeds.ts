@@ -337,7 +337,17 @@ function deedOfEvent(
       };
   }
   if (ownerId === undefined || ownerId === doerId) return undefined;
-  // Setting another's thing down somewhere is neither a taking nor a kindness.
+  // Only relinquishing a load counts. Rearranging loose things in the room earns nothing.
+  if (
+    taker === undefined &&
+    (event.type === "resident.dropped" ||
+      event.type === "containment.put" ||
+      event.type === "containment.transferred" ||
+      (event.type === "belief.acted" && event.payload.outcome === "put")) &&
+    keeperOf(before, thingId) === doerId &&
+    entityOf(before, ownerId)?.spaceId === entityOf(before, doerId)?.spaceId
+  )
+    return { kind: "returned", doerId, ownerId, thingId, ...(into && { intoId: into }) };
   if (event.type === "containment.put" && taker !== doerId) return undefined;
   // Nor is moving or setting down what the doer already has on it: it took that before.
   if (MOVES.has(event.type) && keeperOf(before, thingId) === doerId) return undefined;
@@ -346,7 +356,7 @@ function deedOfEvent(
 
 /**
  * What several did who took a thing up between them, or set it down before whoever it belongs to. It
- * is told of the one who asked the others, and is no deed when any of them owns it.
+ * is told of the asker on lifting and the one who lets go on release, unless any bearer owns it.
  */
 function deedOfLift(
   before: WorldState,
@@ -355,7 +365,7 @@ function deedOfLift(
   thingId: string,
 ): DoneDeed | undefined {
   const { bearers, objectId } = payload;
-  const doerId = idOfOwner(bearers[0]!);
+  const doerId = idOfOwner(type === "lift.set-down" ? payload.by : bearers[0]!);
   const { ownerId, ...leave } = ownerToDoers(before, policy, thingId, doerId, bearers);
   if (ownerId === undefined || ownerId === doerId) return undefined;
   if (type === "lift.raised") return { kind: "took", doerId, ownerId, thingId, ...leave };

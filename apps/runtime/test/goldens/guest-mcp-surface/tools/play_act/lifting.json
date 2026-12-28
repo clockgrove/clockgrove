@@ -1,6 +1,6 @@
 {
   "order": 80,
-  "description": "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers",
+  "description": "; ask someone here (personId) to lift an object (objectId), give a leg-up, steady or hold-open a way (exit). Accept or decline with their personId, the same help kind and objectId or exit. See wayHelp for your part and let-go to release it. Moving with a shared lift takes all bearers. Use ask-hold with objectId and personId to free your hands. Use holdId to accept-hold, decline-hold or end-hold",
   "acts": [
     {
       "type": "object",
@@ -188,6 +188,83 @@
       },
       "required": [
         "kind"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "ask-hold"
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "objectId",
+        "personId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "accept-hold"
+        },
+        "holdId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "holdId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "decline-hold"
+        },
+        "holdId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "holdId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "end-hold"
+        },
+        "holdId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "holdId"
       ],
       "additionalProperties": false
     }

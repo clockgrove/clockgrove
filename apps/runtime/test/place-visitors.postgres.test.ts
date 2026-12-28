@@ -260,6 +260,7 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         expect(refused).toEqual([
           "lost",
           "unheard",
+          "alice-lights",
           "give-again",
           "heave",
           "cram",
@@ -267,7 +268,8 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
           "nothing-kept",
           "far",
         ]);
-        expect(codes.slice(3, 7)).toEqual(["too-much", "does-not-fit", "too-wide", "absent"]);
+        expect(codes[2]).toBe("light-unchanged");
+        expect(codes.slice(4, 8)).toEqual(["too-much", "does-not-fit", "too-wide", "absent"]);
         // The hum stopped and came back for both visitors, and for nobody sent away.
         const hearers = (world: Visitors, command: string) =>
           world.sql(`SELECT string_agg(DISTINCT payload->>'principalId', ',' ORDER BY payload->>'principalId')

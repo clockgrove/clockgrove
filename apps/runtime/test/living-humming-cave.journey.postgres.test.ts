@@ -44,11 +44,17 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
         const go = (exit: string) => act({ kind: "go", exit });
         const take = (thingId: string) => act({ kind: "carry", act: "pickup", thingId });
         const target = "cave.lantern";
-        // The radio-cues walk, including the second light. Probe refusals only in the party run.
+        // The radio-cues walk, including the second light.
         await take(target);
         await go("mouth");
         await act({ kind: "light", target });
-        await act({ kind: "light", target });
+        expect(
+          (await call("play_act", { token, action: { kind: "light", target } })).value.outcome,
+        ).toMatchObject({
+          status: "refused",
+          code: "light-unchanged",
+          reason: "It is already lit.",
+        });
         await go("seep");
         if (together) {
           expect(

@@ -76,7 +76,11 @@ export interface SealedRules {
   /** `leader` is whoever has played longest, of each side where there are sides. */
   readonly from: "everyone" | "leader";
   /** `kinds` is also the order in which one step of the round settles. */
-  readonly orders?: { readonly most: number; readonly kinds: readonly string[] };
+  readonly orders?: {
+    readonly most: number;
+    readonly kinds: readonly string[];
+    readonly clashOn?: "named";
+  };
   readonly choose?:
     | {
         readonly by: "vote" | "pick";
@@ -100,6 +104,12 @@ const given = z.strictObject({
 const outcome = z.strictObject({
   kind: id,
   result: z.enum(["done", "refused", "clashed", "none"]),
+  clash: z
+    .strictObject({
+      rule: z.enum(["none", "first", "lot"]),
+      things: z.array(id).max(MAX_ORDER_LENGTH),
+    })
+    .optional(),
   why: z.string().max(MAX_WHY_LENGTH).optional(),
 });
 const closing = z.enum(["everyone", "time"]);
@@ -265,9 +275,19 @@ const CLOSED_BY = { everyone: "everyone's orders were in", time: "its time was u
 
 /** One outcome of a player's orders, in words for them alone. */
 // package-export
-export function outcomeText({ kind, result, why }: RoundOutcome): string {
+export function outcomeText({ kind, result, why, clash }: RoundOutcome): string {
   if (result === "none") return why ?? "You gave nothing for it.";
   const what = `Your ${kind}`;
+  if (clash) {
+    const rule = {
+      none: "No clashing order goes through.",
+      first: "Earlier joiners take priority.",
+      lot: "A draw decides priority.",
+    }[clash.rule];
+    const about = clash.things.length ? ` over ${clash.things.join(", ")}` : "";
+    const effect = result === "done" ? "It was carried out." : (why ?? "It was stopped.");
+    return `${what} clashed${about}. ${rule} ${effect}`;
+  }
   if (result === "done") return why ? `${what}: ${why}` : `${what} was carried out.`;
   return `${what} came to nothing${why ? `: ${why}` : "."}`;
 }
@@ -498,7 +518,7 @@ export function readSealed(
   let asks: Pick<SealedRules, "orders" | "choose">;
   if (row.orders !== undefined) {
     const at = `${field}.orders`;
-    const raw = record(row.orders, at, ["most", "kinds"]);
+    const raw = record(row.orders, at, ["most", "kinds"], ["clashOn"]);
     const kinds = each(raw.kinds, `${at}.kinds`, acts.length, (value, where) => {
       const kind = oneOf(value, where, acts);
       if (kind.startsWith("game-") || NOT_ORDERED.has(kind))
@@ -506,7 +526,15 @@ export function readSealed(
       return kind;
     });
     distinct(kinds, `${at}.kinds`);
-    asks = { orders: { most: whole(raw.most, `${at}.most`, 1, MAX_ROUND_ORDERS), kinds } };
+    asks = {
+      orders: {
+        most: whole(raw.most, `${at}.most`, 1, MAX_ROUND_ORDERS),
+        kinds,
+        ...(raw.clashOn !== undefined && {
+          clashOn: oneOf(raw.clashOn, `${at}.clashOn`, ["named"]),
+        }),
+      },
+    };
   } else {
     const at = `${field}.choose`;
     const by = oneOf(isRecord(row.choose) ? row.choose.by : undefined, `${at}.by`, [

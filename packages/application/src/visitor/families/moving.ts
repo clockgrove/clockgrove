@@ -11,6 +11,7 @@ import {
 import {
   commonsVisitorMap,
   decideVisitorAction,
+  forbiddenHolds,
   lookAsVisitor,
   moveDenial,
   perceiveVisitorSpeech,
@@ -38,6 +39,7 @@ import type {
   VisitorFamily,
 } from "../family.js";
 import {
+  handsMap,
   movePossessions,
   putDownPossessions,
   refusedMovement,
@@ -407,6 +409,14 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const settlement = settling(act);
     const last = transition?.kind === "joined" ? locked.elsewhere?.last : undefined;
     // A name-only transfer would replace the returning body's knowledge and fatigue.
+    const forbidden =
+      moved && state.holdsFor
+        ? forbiddenHolds(handsMap(act.installed), state, {
+            spaceId: moved.spaceId,
+            personaId,
+            roles: act.request.authorityDecision.inputs.roles,
+          })
+        : [];
     const namingNewVisitor =
       playerName && !state.visitors?.some((body) => body.personaId === personaId);
     return act.append(
@@ -418,6 +428,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           act,
           movement?.next,
         ),
+        ...(forbidden.length && { forbiddenHolds: forbidden }),
         ...(water?.changes.length && { waterHarm: { changes: water.changes, criticalHealth } }),
         ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
         ...((last || namingNewVisitor) && {

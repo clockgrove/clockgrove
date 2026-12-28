@@ -1,5 +1,5 @@
 -- A kept world restarts under a fresh id. Only the opaque screen key and ruling
--- belong to its governing town. No candidate or knowledge list is retained.
+-- belong to its governing town. The town retains no candidate or knowledge list.
 CREATE TABLE clockgrove.hint_rulings (
   tenant_id text NOT NULL,
   town_id text NOT NULL,
@@ -27,11 +27,15 @@ CREATE TABLE clockgrove.hint_requests (
   cost integer NOT NULL CHECK (cost >= 0),
   outcome text NOT NULL CHECK (outcome IN ('given','quoted','withheld','refused')),
   ruling text NOT NULL,
+  progress jsonb,
   PRIMARY KEY (tenant_id,world_id,timeline_id,position),
   FOREIGN KEY (tenant_id,world_id,timeline_id) REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id) ON DELETE CASCADE
 );
 CREATE INDEX hint_player_page ON clockgrove.hint_requests
   (tenant_id,world_id,timeline_id,principal_id,persona_id,position);
+CREATE INDEX hint_last_given ON clockgrove.hint_requests
+  (tenant_id,world_id,timeline_id,principal_id,persona_id,game_id,position)
+  WHERE progress IS NOT NULL;
 ALTER TABLE clockgrove.hint_requests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.hint_requests FORCE ROW LEVEL SECURITY;
 
@@ -69,9 +73,24 @@ BEGIN
   RETURN 'claimed';
 END $$;
 
+-- The owner history view never includes the player's pending step.
+CREATE FUNCTION clockgrove.previous_hint(t text,w text,tl text,p text,s text,m text,v text,game text)
+RETURNS TABLE (strength text, progress jsonb)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.runtime_can_access(t,'public_scene') IS NOT TRUE
+    OR clockgrove.visitor_authorized(t,w,tl,p,s,m,v) IS NOT TRUE THEN
+    RAISE EXCEPTION 'hint refused' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY SELECT r.level,r.progress FROM clockgrove.hint_requests r
+    WHERE (r.tenant_id,r.world_id,r.timeline_id,r.principal_id,r.persona_id,r.game_id)=
+      (t,w,tl,clockgrove.runtime_principal_id(),v,game) AND r.progress IS NOT NULL
+    ORDER BY r.position DESC LIMIT 1;
+END $$;
+
 CREATE FUNCTION clockgrove.record_hint(t text,w text,tl text,p text,s text,m text,v text,
   game text, strength text, reply text, price integer, result text, decision text,
-  key_hash text, ticket uuid)
+  key_hash text, ticket uuid, step jsonb)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   who text := clockgrove.runtime_principal_id();
@@ -94,8 +113,8 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'missing hint claim'; END IF;
   END IF;
   INSERT INTO clockgrove.hint_requests
-    (tenant_id,world_id,timeline_id,principal_id,persona_id,game_id,level,words,cost,outcome,ruling)
-    VALUES (t,w,tl,who,v,game,strength,reply,price,result,decision);
+    (tenant_id,world_id,timeline_id,principal_id,persona_id,game_id,level,words,cost,outcome,ruling,progress)
+    VALUES (t,w,tl,who,v,game,strength,reply,price,result,decision,step);
 END $$;
 
 CREATE FUNCTION clockgrove.hint_history(t text,w text,tl text,s text,m text,v text,prior bigint)
@@ -124,9 +143,11 @@ END $$;
 
 REVOKE ALL ON FUNCTION
   clockgrove.claim_hint(text,text,text,text,text,text,text,text,uuid,bigint),
-  clockgrove.record_hint(text,text,text,text,text,text,text,text,text,text,integer,text,text,text,uuid),
+  clockgrove.record_hint(text,text,text,text,text,text,text,text,text,text,integer,text,text,text,uuid,jsonb),
+  clockgrove.previous_hint(text,text,text,text,text,text,text,text),
   clockgrove.hint_history(text,text,text,text,text,text,bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION
   clockgrove.claim_hint(text,text,text,text,text,text,text,text,uuid,bigint),
-  clockgrove.record_hint(text,text,text,text,text,text,text,text,text,text,integer,text,text,text,uuid),
+  clockgrove.record_hint(text,text,text,text,text,text,text,text,text,text,integer,text,text,text,uuid,jsonb),
+  clockgrove.previous_hint(text,text,text,text,text,text,text,text),
   clockgrove.hint_history(text,text,text,text,text,text,bigint) TO clockgrove_runtime;

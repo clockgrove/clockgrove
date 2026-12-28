@@ -18,6 +18,8 @@ import {
   decideLivingSense,
   declaredActors,
   type HeardSound,
+  livingLook,
+  lookAsVisitor,
   type MobilityState,
   replayVisitorSense,
   residentUses,
@@ -78,10 +80,19 @@ interface ResidentHearing {
   readonly standingSound: string;
 }
 
+// Private progress evidence only. A departure changes no physical fact about the things seen.
+type Departure = {
+  kind: "departure-view";
+  personaId: WorldPersonaId;
+  from: SpaceId;
+  handles: string[];
+  exits: string[];
+};
+
 type Draft = Pick<
   JournalEventDraft<
     typeof VISITOR_SENSE | typeof VISITOR_HEARING,
-    Sense | Hearing | ResidentHearing | LightSeen
+    Sense | Hearing | ResidentHearing | LightSeen | Departure
   >,
   "schemaVersion" | "eventId" | "type" | "privacyClass" | "payload" | "payloadHash"
 >;
@@ -170,8 +181,34 @@ function settle(input: Settlement | PhysicalSettlement) {
   let after: WorldState | ThingLookup = before;
   if ("after" in action) {
     after = action.after;
-    if (action.kind === "move")
-      senses = replayVisitorSense(senses, crossing(action.transition, input.personaId!));
+    if (action.kind === "move" && "current" in input) {
+      const {
+        personaId,
+        current: { state, possessions },
+      } = input;
+      const from = action.transition.fromSpaceId;
+      if (policy.games?.some((game) => game.hints?.length || game.walkthroughHints)) {
+        const observer = { personaId, senses };
+        const view = lookAsVisitor(policy, from, state, possessions, observer);
+        if (view.ok) {
+          const scene = livingLook({
+            state,
+            view,
+            sight: { policy, observer, possessions, anchor: from },
+          });
+          append(VISITOR_SENSE, {
+            kind: "departure-view",
+            personaId,
+            from,
+            handles: [...scene.view.entities, ...scene.carried, ...scene.made].map(
+              (item) => item.id,
+            ),
+            exits: scene.ways.map((way) => way.name),
+          });
+        }
+      }
+      senses = replayVisitorSense(senses, crossing(action.transition, personaId));
+    }
   } else if ("discovery" in action) {
     const fact = action.discovery;
     senses = replayVisitorSense(senses, fact);
@@ -392,13 +429,20 @@ export function residentHearing(event: VisitorFactEvent): ResidentHearing | unde
 }
 
 /** What a `visitor.sense` event says the visitor found, hid by, lit or put out. */
-export function decodeVisitorSense(event: VisitorFactEvent): Sense {
+export function decodeVisitorSense(event: VisitorFactEvent): Sense | Departure {
   const payload = privatePayload(event, VISITOR_SENSE);
   const personaId = decodeOpaqueId(payload.personaId, "WorldPersonaId");
-  const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
   const { kind, burning } = payload;
   const count = Object.keys(payload).length;
   if (personaId !== event.attribution?.personaId) return malformed();
+  if (kind === "departure-view" && count === 5) {
+    const { handles, exits } = payload;
+    const strings = (items: unknown): items is string[] =>
+      Array.isArray(items) && items.every((item) => typeof item === "string");
+    if (!strings(handles) || !strings(exits)) return malformed();
+    return { kind, personaId, from: decodeOpaqueId(payload.from, "SpaceId"), handles, exits };
+  }
+  const objectId = decodeOpaqueId(payload.objectId, "ObjectId");
   if ((kind === "discovered" || kind === "hid") && count === 3)
     return { kind, personaId, objectId };
   if (kind === "light-changed" && typeof burning === "boolean") {
