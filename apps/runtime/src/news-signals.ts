@@ -579,6 +579,8 @@ async function newsSince(
             if (source.wait) found.push({ eventId, kind: category, happenedAt, wait: source.wait });
             return;
           }
+          // A seat notice can come from the clock. Only the scene reader knows who heard it.
+          if (category === "game") found.push({ eventId, kind: "outcome", happenedAt });
           if (attribution === undefined) return;
           const resident =
             said !== undefined ||
@@ -592,6 +594,15 @@ async function newsSince(
             (!resident || happenedAt.getTime() <= actedAt.getTime() + AWAY_MS)
           )
             return;
+          if (category !== "game") {
+            const kind =
+              said || category === "say" || category === "whisper"
+                ? "speech"
+                : category === "join" || category === "movement" || category === "footsteps"
+                  ? "visitor"
+                  : "act";
+            found.push({ eventId, kind, happenedAt });
+          }
           found.push({
             eventId,
             kind: resident ? "resident" : "friend",

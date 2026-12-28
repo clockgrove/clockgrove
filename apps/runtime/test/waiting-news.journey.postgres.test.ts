@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 9.9
-// test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours.
+// test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours. A guest can select speech, arrivals, acts and game endings independently.
 // test-reason: Guest perceptions, the committed clock and game seats, and webhook decisions meet at the PostgreSQL sweep.
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, URL_ } from "./night-town.js";
@@ -123,4 +123,52 @@ it.concurrent("sends a together turn once when the other player opens the next r
       text: "It is your turn in game-1.",
     }),
   );
+});
+
+it.concurrent("signals speech, visitors, acts and outcomes independently", async ({
+  onTestFinished,
+}) => {
+  const race = {
+    ...table,
+    endings: [{ ...table.endings[0], when: { is: "player-in", space: "beacon.gallery" } }],
+  };
+  const town = await nightTown(onTestFinished, 4, undefined, [race]);
+  const { ada, bo, call, teller, sweep, say, sql } = town;
+  const { feed, register } = await teller(URL_);
+  town.answers(feed.createWebhookHandler());
+  await register(ada.token);
+  const choose = async (...kinds: string[]) => {
+    const { value } = await call("news", { token: ada.token, kinds, quietHours: null });
+    expect(value.kinds).toEqual(kinds);
+  };
+  const sent = async (hour: number, kind: string) => {
+    expect(await sweep(hour * HOUR)).toHaveLength(1);
+    expect(
+      await sql(
+        "SELECT jsonb_object_keys(told) FROM clockgrove.member_news_signals ORDER BY decided_at DESC LIMIT 1",
+      ),
+    ).toBe(kind);
+  };
+  await choose("friend", "turn", "skip", "speech", "visitor", "act", "outcome");
+  await choose("speech");
+  await say(ada.token, "Goodbye.");
+  const wave = () => call("shared_emote", { token: bo.token, text: "waves." });
+  await wave();
+  expect(await sweep(15 * MINUTE)).toEqual([]);
+  await say(bo.token, "Goodbye.");
+  await sent(1, "speech");
+  await choose("visitor");
+  await say(bo.token, "Someone is coming.");
+  expect(await sweep(90 * MINUTE)).toEqual([]);
+  await call("shared_join");
+  await sent(2, "visitor");
+  await choose("act");
+  await wave();
+  await sent(3, "act");
+  await choose("outcome");
+  await wave();
+  expect(await sweep(210 * MINUTE)).toEqual([]);
+  const move = await call("shared_go", { token: bo.token, exit: "north" });
+  expect(move.value.outcome.endings, move.text).toHaveLength(1);
+  await sent(4, "outcome");
 });

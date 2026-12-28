@@ -57,6 +57,7 @@ export function worldNewsRules(
   const policy = visitorPolicyOf(policies);
   const others = policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1;
   return {
+    games: !!policy?.games?.length,
     turns:
       policy?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule !== "free")) ??
       false,
@@ -347,7 +348,7 @@ export function decodeWorldNewsBody(body: unknown): {
   if (Object.keys(rest).length > 0) throw new ContractDecodeError("body", "expected scope, change");
   const { version: _version, ...scope } = decodeObservationRequest(named);
   if (asked === undefined) return { scope };
-  const change = parseNewsChange(JSON.stringify(asked));
+  const change = parseNewsChange(JSON.stringify(asked), WORLD_NEWS_KINDS);
   if (change === undefined) throw new ContractDecodeError("change", "expected news choices");
   return { scope, change };
 }
