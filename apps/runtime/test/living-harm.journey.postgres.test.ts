@@ -152,13 +152,13 @@ it("entry 1 asks on start and join before entry 2 blows, falls, collapse, battle
     expect(player.howTo).toContain("Do you agree");
     expect(player.may.act).toContainEqual(present);
   }
+  await play(ben.token, "agree to harm while present only");
   const held = await play(ada.token, pickup);
   expect(held.may.act).toContainEqual({ kind: "strike" });
   expect((await act(ada.token, strike(ben.personaId))).outcome.code).toBe("no-harm");
   expect((await ask("play_look", { token: ben.token })).look.condition.health).toBe(10000);
   const { token } = ada;
   await play(token, present);
-  await play(ben.token, "agree to harm while present only");
   const attack = await play(token, strike(ben.personaId));
   expect(JSON.stringify(attack)).not.toContain("health from 10000 to 8500");
   const victim = await ask("play_look", { token: ben.token });
