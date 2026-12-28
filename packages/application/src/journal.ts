@@ -86,6 +86,8 @@ export interface JournalExecuteRequest<
   readonly writing?: HeldWords;
   /** An undo in a world of several places, each of which records it too. */
   readonly everyPlace?: true;
+  /** The admitted recall searches across independently owned places. */
+  readonly recallElsewhere?: true;
   /** The owner is submitting an act from its queue. The journal must still find it waiting. */
   readonly waitingTurn?: true;
   /** A rollback-only visitor snapshot also judges the replies open to this player. */

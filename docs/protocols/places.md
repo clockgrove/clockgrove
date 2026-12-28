@@ -110,7 +110,9 @@ change from the first place leaves it. Each place's water rises and falls by its
 time of its own place only; a place someone comes to first lives through the time up to their departure.
 
 Whether [an owner's yes](../../packages/domain/docs/ownership.md#consent) is asked goes by the players who have been in the whole world.
-Perception, telling and calling stay in the place. What is known elsewhere came with someone or
+At entry a recall can name a thing carried elsewhere. The owning place checks the request again
+before sending it by ordinary departure and arrival. It returns to its first placement. A change of
+hands before delivery can invalidate the request. Perception and conversation stay in the place. What is known elsewhere came with someone or
 something that crossed.
 
 [word-budget]: # (174)

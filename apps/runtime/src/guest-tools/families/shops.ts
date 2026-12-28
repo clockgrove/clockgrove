@@ -15,6 +15,8 @@ declare module "../family.js" {
       money: unknown;
       unitPrice: unknown;
       goods?: unknown;
+      service?: unknown;
+      targetId?: unknown;
     }[];
     readonly quotes?: readonly {
       stockTag?: unknown;
@@ -42,13 +44,25 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
         value: ({ shopOffers }) =>
           Array.isArray(shopOffers)
             ? list(shopOffers).map(
-                ({ residentId, offerId, purpose, name, money, unitPrice, goods }) => ({
+                ({
                   residentId,
                   offerId,
                   purpose,
                   name,
                   money,
                   unitPrice,
+                  goods,
+                  service,
+                  targetId,
+                }) => ({
+                  residentId,
+                  offerId,
+                  purpose,
+                  name,
+                  money,
+                  unitPrice,
+                  ...(typeof service === "string" &&
+                    typeof targetId === "string" && { service, targetId }),
                   ...(typeof goods === "string" && { goods }),
                 }),
               )
@@ -89,6 +103,6 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
     },
     schemas: { unitPrice: { type: "integer", minimum: 1 } },
     description:
-      "; or post your own loose stock and money till at a unit price, withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile; or use a held purse and the unitPrice shown here. To buy one from quotes, pass stockId, stockTag and a held matching pile as goodsId. For shopOffers pass offerId and, except for rent, a held goodsId to sell one unit or deliver one piece of work",
+      "; or post your own loose stock and money till at a unit price, withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile; or use a held purse and the unitPrice shown here. To buy one from quotes, pass stockId, stockTag and a held matching pile as goodsId. For a service in shopOffers, hold a purse and perform the named act to earn the wage. For other shopOffers pass offerId and, except for rent, a held goodsId to sell one unit or deliver one piece of work",
   },
 };

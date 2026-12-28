@@ -125,6 +125,7 @@ const sales = z
 const stallFact = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("shop-buy"), ...exchange }),
   z.strictObject({ action: z.enum(["shop-sell", "shop-work"]), ...exchange, offerId: id }),
+  z.strictObject({ action: z.literal("shop-service"), ...payment, receipt, offerId: id }),
   z.strictObject({ action: z.literal("shop-rent"), ...payment, offerId: id }),
   z.strictObject({ action: z.literal("stall-post"), stall }),
   z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
@@ -160,7 +161,13 @@ const paymentTerms = {
   amount: positive,
 };
 const playerOffer = z
-  .discriminatedUnion("purpose", [
+  .union([
+    z.strictObject({
+      ...paymentTerms,
+      purpose: z.literal("wages"),
+      service: z.enum(["mend", "plot-water"]),
+      targetId: id,
+    }),
     z.strictObject({ ...paymentTerms, purpose: z.literal("rent") }),
     z.strictObject({ ...paymentTerms, purpose: z.enum(["purchase", "wages"]), receiveId: id }),
   ])
@@ -274,6 +281,7 @@ export const shopsSection: WorldSection<"shops"> = {
             "policy.shops.money",
             "expected a declared amount that splits",
           );
+        const services = new Set<string>();
         const offerIds = new Set<string>();
         for (const [index, offer] of result.data.playerOffers?.entries() ?? []) {
           if (offerIds.has(offer.id))
@@ -282,6 +290,15 @@ export const shopsSection: WorldSection<"shops"> = {
               "expected a unique player offer",
             );
           offerIds.add(offer.id);
+          if ("service" in offer) {
+            const job = `${offer.service}:${offer.targetId}`;
+            if (services.has(job))
+              throw new EnvironmentValidationError(
+                `policy.shops.playerOffers.${index}.targetId`,
+                "expected one wage per service and target",
+              );
+            services.add(job);
+          }
         }
         const stock = new Set<string>();
         const sellers = new Set(result.data.listings.map((entry) => entry.actorId));
