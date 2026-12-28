@@ -420,7 +420,9 @@ function decodeHandling(value: unknown, parent: string, reduced: boolean) {
     act,
     ...(input.tool !== undefined && { tool: string(input.tool, `${path}.tool`) }),
     name: string(input.name, `${path}.name`),
-    thing: string(input.thing, `${path}.thing`),
+    thing: hiddenExchange(act)
+      ? literal(input.thing, ["something hidden"], `${path}.thing`)
+      : string(input.thing, `${path}.thing`),
     ...(container && { container: string(input.container, `${path}.container`) }),
     ...(recipient && { recipient: string(input.recipient, `${path}.recipient`) }),
   });

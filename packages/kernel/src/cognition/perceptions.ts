@@ -911,6 +911,7 @@ export function perceiveElements(
 /** One observer of a visitor's words or sound, with how it took them in and why it was there. */
 // package-export
 export interface SpeechObserver {
+  readonly recipientUnseen?: boolean;
   readonly reducedSight?: boolean;
   readonly standingSound?: string;
   readonly sound?: PerceivedEvent["sound"];
@@ -965,6 +966,7 @@ export function perceiveRecordedSpeech(
     reasonCode,
     faintlyIn,
     reducedSight,
+    recipientUnseen,
     sound,
     standingSound,
   } of observers) {
@@ -999,7 +1001,10 @@ export function perceiveRecordedSpeech(
         spaceId: faintlyIn ?? source.spaceId,
         regionIds: [],
         actorId: source.actorId ?? null,
-        handling: source.handling,
+        handling:
+          recipientUnseen && source.handling
+            ? { ...source.handling, recipient: "someone" }
+            : source.handling,
         passage: source.passage,
         lightAction: source.lightAction,
         injury: source.injury,

@@ -189,20 +189,26 @@ it("remembers visible media and hidden gestures by sense after restart", async (
       ).toBe("print,tape");
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, { version: 1, ...scope, ...fields });
-      const created = await post("conversations/create", { actorId: "beacon.master" });
-      expect(created.status, JSON.stringify(created.body)).toBe(200);
-      const { sessionId } = created.body as { sessionId: string };
-      const reply = await post("talk", {
-        sessionId,
-        messageId: "ask",
-        text: "Who brought out the cassette?",
-      });
-      expect(reply.status, JSON.stringify(reply.body)).toBe(200);
-      const answer = (reply.body as TalkReceipt).reply.text;
+      const ask = async (actorId: string, text: string) => {
+        const created = await post("conversations/create", { actorId });
+        expect(created.status, JSON.stringify(created.body)).toBe(200);
+        const { sessionId } = created.body as { sessionId: string };
+        const reply = await post("talk", {
+          sessionId,
+          messageId: "ask-" + actorId,
+          text,
+        });
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        return (reply.body as TalkReceipt).reply.text;
+      };
+      const answer = await ask("beacon.master", "Who brought out the cassette?");
       expect(answer).toContain("I saw someone who brought out something.");
       expect(answer).toContain('"Ada"');
       expect(answer).toContain('"Cassette"');
       expect(answer).not.toMatch(/PRIVATE-|PLANTED-/u);
+      const heardOnly = await ask("beacon.pilot", "Who passed a hidden piece?");
+      expect(heardOnly).toContain("I heard someone pass a hidden piece to someone else.");
+      expect(heardOnly).not.toMatch(/PRIVATE-|PLANTED-|Ada|Guest abcdef|"Bo"|Cassette|Print/u);
     },
     { referenceModel: true },
   );

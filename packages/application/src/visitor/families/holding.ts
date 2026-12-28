@@ -15,7 +15,7 @@ import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { display } from "../handling.js";
-import { actionOf, decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
+import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
 declare module "../family.js" {
@@ -75,7 +75,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
   // only the named act shows, passes or plays a piece.
   offers: () => [],
   reads({ payload }) {
-    const recipient = actionOf(payload)?.personId;
+    const recipient = isRecord(payload.action) ? payload.action.personId : undefined;
     return typeof recipient === "string" ? { personas: [recipient] } : {};
   },
   run(act, { commons }) {

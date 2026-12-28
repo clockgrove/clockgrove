@@ -91,9 +91,9 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
     const act = text(handling.act);
     const hidden = act === "showed" || act === "passed";
     if (hidden && object(recall.perception)?.modality === "sound")
-      return `${indexed}. I heard someone who ${act} someone something hidden.`;
+      return `${indexed}. I heard someone ${act === "showed" ? "show" : "pass"} a hidden piece to someone else.`;
     const verb = hidden
-      ? `${act} someone something hidden`
+      ? `${act} a hidden piece to someone else`
       : act === "put into"
         ? "put something into a container"
         : act === "took out of"

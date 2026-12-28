@@ -104,6 +104,16 @@ export function display(
   const eyes = new Set([...seen, ...reduced]);
   const listeners = detail.act === "brought out" ? [] : heard.filter((id) => !eyes.has(id));
   if (!eyes.size && !listeners.length) return {};
+  // Cover and sight rules may hide the recipient even from a witness of the gesture.
+  const recipientSeen =
+    detail.act === "brought out" || !seen.length
+      ? undefined
+      : visitorAudience(
+          act.state,
+          act.spaceId,
+          { ...detail.to, policy: act.policy },
+          act.perception.policy,
+        ).seen;
   const handling: Handling = {
     act: detail.act,
     name: person(act, act),
@@ -118,6 +128,7 @@ export function display(
       seen,
       reduced,
       ...(listeners.length && { heard: listeners }),
+      ...(recipientSeen && { recipientSeen }),
     },
   };
 }

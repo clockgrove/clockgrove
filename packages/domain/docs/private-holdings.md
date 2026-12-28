@@ -42,10 +42,9 @@ Hands are settled after every committed act, in the same commit:
 `visitor.commons` takes `show {pieceId, personId}`, `pass {pieceId, personId}` and `play {pieceId}`.
 
 - A piece shown is named to the one it is shown to. A piece passed is theirs from then on.
-- The others there learn that something hidden was shown or passed, and to whom.
-- A piece played leaves the hand and is named to everyone who perceives it. Characters there may
-  remember it. They can remember a show or pass by sight or sound, never the piece.
-  Only clear sight identifies the people involved.
+- Other visitors there learn of the show or pass and its recipient. Characters remember the act
+  by sight or sound, never the piece. Only clear sight identifies each person.
+- A played piece leaves the hand. Everyone who perceives it learns its name and may remember it.
 - Only the named act moves a piece. A player's own words never do, so no hand is offered to the model
   that reads them.
 
