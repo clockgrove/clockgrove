@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 9
-// test-claim: Only a present owner with a remembered wrong and a declared guard stops a pickup.
+// test-claim: Only a watching owner with a remembered wrong and a declared guard stops a pickup.
 
 import { decodeResource, encodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -19,7 +19,7 @@ const owner = "beacon.master";
 const take = { kind: "pickup", objectId: hammer };
 const drop = { kind: "drop", objectId: hammer };
 
-function configure(mode: "guard" | "unseen" | "undeclared" | "carrying") {
+function configure(mode: "guard" | "unseen" | "undeclared" | "carrying" | "lamplight") {
   return async ({ manifest, resources }: FixtureSource) => {
     const path = "policies/behavior.json";
     const behavior = decodeResource(resources[path]!, path) as { policy: { ownership: object } };
@@ -38,6 +38,19 @@ function configure(mode: "guard" | "unseen" | "undeclared" | "carrying") {
         await sha256Hex(bytes);
     };
     await replace(path, behavior);
+    if (mode === "lamplight") {
+      const path = "policies/visitors.json";
+      const visitors = parseVisitorPolicy(decodeResource(resources[path]!, path));
+      await replace(path, {
+        ...visitors,
+        spaces: visitors.spaces.map((room) =>
+          room.id === "beacon.hall" ? { ...room, dark: true } : room,
+        ),
+        entities: visitors.entities.map((item) =>
+          item.id === hammer ? { ...item, light: true } : item,
+        ),
+      });
+    }
     if (mode === "carrying") {
       const path = "policies/visitors.json";
       const visitors = parseVisitorPolicy(decodeResource(resources[path]!, path));
@@ -133,5 +146,31 @@ it("guards a loose item going into a carried chest but allows repacking a held i
     const loose = await submit("loose", { ...put, objectId: axe }, 3n);
     expect(loose.value).toMatchObject({ status: "refused", refusal: { code: "guarded" } });
     expect(loose.events).toEqual([]);
+  });
+});
+
+it("cannot guard a remembered belonging after the light goes out", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const { submit, identity } = await visitorFixture(
+      fixture,
+      "sight",
+      undefined,
+      true,
+      configure("lamplight"),
+    );
+    await submit("join");
+    const lamp = (kind: string) =>
+      submit(kind, { action: { kind, target: hammer } }, null, identity, "visitor.sense");
+    expect((await lamp("light")).value).toMatchObject({ status: "committed" });
+    expect((await submit("first", take, 0n)).value).toMatchObject({ status: "committed" });
+    expect((await submit("drop", drop, 1n)).value).toMatchObject({ status: "committed" });
+    expect((await submit("visible", take, 2n)).value).toMatchObject({
+      status: "refused",
+      refusal: { code: "guarded" },
+    });
+    expect((await lamp("extinguish")).value).toMatchObject({ status: "committed" });
+    expect((await submit("hidden", take, 2n)).events).toMatchObject([
+      { type: "visitor.mobility", payload: { kind: "pickup", objectIds: [hammer] } },
+    ]);
   });
 });

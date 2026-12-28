@@ -28,6 +28,7 @@ async function visit(reduced: boolean) {
     {
       ...PERCEPTION,
       deeds: DEFAULT_DEED_POLICY,
+      soundExits: { [hall]: [gallery], [gallery]: [hall] },
       policy: {
         ...PERCEPTION.policy,
         access: [{ observerId: reduced ? master : pilot, effect: "reduce" }],
@@ -47,17 +48,21 @@ async function visit(reduced: boolean) {
     reason: "Inspect the chest.",
   });
   expect(arrived.types).toContain("character.arrived");
-  const beliefs = (step: typeof forced) =>
-    reviseWorldBeliefs(step.append.perceptions?.perceptions ?? [], {
-      policy: DEFAULT_BELIEF_POLICY,
-      scope: { worldId: world.state().worldId, timelineId: world.state().timelineId },
-      history: [],
-    })
+  const beliefs = (...steps: (typeof forced)[]) =>
+    reviseWorldBeliefs(
+      steps.flatMap((step) => step.append.perceptions?.perceptions ?? []),
+      {
+        policy: DEFAULT_BELIEF_POLICY,
+        scope: { worldId: world.state().worldId, timelineId: world.state().timelineId },
+        history: [],
+      },
+    )
       .revisions.map((one) => one.payload)
       .filter((one) => one.deed);
   return {
     seen: beliefs(forced).find((one) => one.proposition.object === master),
     found: beliefs(arrived),
+    investigation: beliefs(forced, arrived).filter((one) => one.proposition.object === pilot),
     tracks: world.state().footprints,
   };
 }
@@ -166,4 +171,32 @@ it("suspects a forced door after rain without inventing a height or a face", asy
     deed: { source: "trace", placeId: hall },
   });
   expect(marks?.[0]?.deed).not.toHaveProperty("doer");
+});
+
+it("joins a distant sound to the force marks on arrival without inventing a face", async () => {
+  const { investigation } = await visit(true);
+  const heard = { at: gallery, distance: 1, way: hall };
+  expect(investigation).toMatchObject([
+    { confidence: 9000, proposition: { relation: "forced" }, deed: { source: "heard", heard } },
+    {
+      confidence: 9000,
+      proposition: { relation: "forced" },
+      deed: {
+        source: "heard",
+        heard,
+        thingId: chest,
+        placeId: hall,
+        details: {
+          thingId: { source: "trace", confidence: 6000 },
+          placeId: { source: "trace", confidence: 6000 },
+        },
+        doer: { source: "trace", height: "tall", confidence: 6000 },
+      },
+    },
+  ]);
+  const [sound, inspection] = investigation;
+  expect(inspection!.beliefId).toBe(sound!.beliefId);
+  expect(sound!.deed).not.toHaveProperty("thingId");
+  expect(sound!.deed).not.toHaveProperty("doer");
+  expect(inspection!.deed?.doer).not.toHaveProperty("personId");
 });

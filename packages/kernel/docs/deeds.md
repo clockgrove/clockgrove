@@ -175,8 +175,8 @@ the reference game's telling and fetching rules. All choices use simulation time
 
 ## Guarded pickups
 
-A living visitor cannot pick up a present guard's belongings or have another
-resident take them. The owner can still handle them. A refusal says the owner
+A guard can stop a visitor or a resident acting for them from picking up the
+guard’s belongings only when the guard sees the taking. Reduced sight suffices. The owner can still handle them. A refusal says the owner
 is guarding their belongings without disclosing a belief or its source.
 
 The command reads current evidence under the partition lock, independently of
