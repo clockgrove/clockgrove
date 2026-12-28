@@ -108,7 +108,8 @@ it("keeps the account shut through play and opens it only to the players on surr
   await writeFile(manifest, encodeResource(source));
   await writeFile(manifest, encodeResource((await localWorldSource(pack, "knowledge")).manifest));
   const start = await guestWorlds(onTestFinished);
-  const { factory, inputs, results } = recordedFactory({ allowance: 100000 });
+  const { factory, inputs, results } = recordedFactory();
+  factory.mediaFactory.paid.allowanceMicrousd = factory.mediaFactory.paid.limitMicrousd;
   const { world, client } = await start("village", true, pack, factory);
   await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   onTestFinished(() => client.close());
