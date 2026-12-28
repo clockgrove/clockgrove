@@ -481,20 +481,74 @@ export function decideGame(
 // The alarm closes a sealed round, but each executed order has its own performer and audience.
 function orderSource(
   world: GameWorld,
-  when: GameCondition,
+  ending: GameEnding,
   named: readonly GamePlayer[],
+  game: OpenGame,
+  pieces: PiecesOf | undefined,
 ): EndedGame["source"] {
-  if (!world.inOrder) return undefined;
-  for (const fact of world.evidence ?? []) {
-    if (fact.is !== "acted" || !fact.eventId || !named.some((player) => samePerson(player, fact)))
-      continue;
-    if (when.is === "chosen" || when.is === "elapsed") continue;
-    if (when.is === "acted" && when.act !== fact.act) continue;
-    if ("thing" in when && when.thing !== undefined && when.thing !== fact.thing) continue;
-    const sequence = world.eventSequence?.(fact.eventId);
-    if (sequence) return { ...personOf(fact), act: fact.act, eventId: fact.eventId, sequence };
+  if (!world.inOrder || !world.evidence?.length) return undefined;
+  const evidence = world.evidence;
+  // An alternative needs the first successful contribution, a conjunction needs the last.
+  const completing = (all: boolean, indices: number[]) => {
+    const found = indices.filter((index) => index >= 0);
+    return found.length ? (all ? Math.max(...found) : Math.min(...found)) : -1;
+  };
+  function contribution(condition: GameCondition, playing: Playing, positive = true): number {
+    if (condition.is === "not") return contribution(condition.of, playing, !positive);
+    if (condition.is === "all" || condition.is === "any") {
+      return completing(
+        (condition.is === "all") === positive,
+        condition.of
+          .filter((child) => holdsFor(child, world, playing) === positive)
+          .map((child) => contribution(child, playing, positive)),
+      );
+    }
+    return evidence.findIndex((fact) => {
+      if (fact.is !== "acted" || !fact.eventId) return false;
+      if ("thing" in condition && condition.thing !== undefined && condition.thing !== fact.thing)
+        return false;
+      // World conditions can be completed by another player in the same round.
+      switch (condition.is) {
+        case "thing-inside":
+          return positive
+            ? fact.act === "placeInContainer" &&
+                fact.container !== undefined &&
+                (fact.container === condition.container ||
+                  inside(world, fact.container, condition.container))
+            : fact.act === "removeFromContainer";
+        case "thing-in":
+        case "thing-state":
+        case "amount":
+          return true;
+      }
+      if (!samePerson(playing.player, fact)) return false;
+      switch (condition.is) {
+        case "acted":
+          return fact.act === condition.act;
+        case "dropped":
+          return (
+            fact.act === "drop" && (condition.space === undefined || condition.space === fact.space)
+          );
+        case "player-in":
+          return fact.act === "move";
+        case "chosen":
+        case "elapsed":
+          return false;
+        default:
+          return true;
+      }
+    });
   }
-  return undefined;
+  const index = completing(
+    ending.who === "all",
+    named.map((player) => contribution(ending.when, { game, player, pieces })),
+  );
+  const fact = evidence[index];
+  if (fact?.is !== "acted" || !fact.eventId) return undefined;
+  const sequence = world.eventSequence?.(fact.eventId);
+  return sequence
+    ? { ...personOf(fact), act: fact.act, eventId: fact.eventId, sequence }
+    : undefined;
 }
 
 /** The table with this key, wherever it is kept; `undefined` when nobody has added to one. */
@@ -834,7 +888,7 @@ export function settleGames(
             player.sideId ? one.sideId === player.sideId : samePerson(one, player),
           ),
         ending.points,
-        orderSource(world, ending.when, named),
+        orderSource(world, ending, named, current(), pieces),
       );
       break;
     }
