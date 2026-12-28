@@ -127,6 +127,7 @@ import {
   standingIn,
   type VisitorMap,
   visitorDark,
+  visitorNames,
   visitorRoute,
   visitorsOf,
   withAmounts,
@@ -938,7 +939,7 @@ function sightOf(
   });
   const { possessions, beside } = view;
   return {
-    policy,
+    policy: anchor ? visitorNames(policy, { state, possessions }, observer, anchor).policy : policy,
     facts,
     spaceDefinitions,
     ...standing,

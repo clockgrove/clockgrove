@@ -11,12 +11,14 @@ import {
 import {
   commonsVisitorMap,
   decideVisitorAction,
+  lookAsVisitor,
   moveDenial,
   perceiveVisitorSpeech,
   placeBody,
   settleHarm,
   type VisitorSenses,
   visitorInventory,
+  visitorMatches,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { encodeCanonicalNode } from "../../canonical-node.js";
@@ -41,6 +43,7 @@ import {
   replayMobility,
   settlingWhoLeft,
 } from "../mobility.js";
+import { whichOne } from "../names.js";
 import { offer } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
 import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
@@ -229,17 +232,34 @@ export const movingFamily: VisitorFamily<"moving"> = {
     const { exit } = payload;
     if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")
       return undefined;
-    return (anchor, context) =>
-      decideVisitorAction(
+    return (anchor, context) => {
+      const policy = mapFor(installed, personaId, anchor, context);
+      const view =
+        context &&
+        lookAsVisitor(policy, anchor, context.state, context.possessions, {
+          personaId,
+          senses: context.senses,
+        });
+      const ways = view?.ok
+        ? view.exits.flatMap((way) =>
+            way.destination
+              ? [{ id: way.name, name: way.destination }]
+              : [{ id: way.name, name: way.name }],
+          )
+        : [];
+      const matches = visitorMatches(ways, exit);
+      if (matches.length > 1) return { ok: false, ...whichOne(matches), code: "no-exit" };
+      return decideVisitorAction(
         {
-          ...mapFor(installed, personaId, anchor, context),
+          ...policy,
           ...(installed.facts && { facts: installed.facts }),
           ...(context?.amounts && { amounts: context.amounts }),
         },
         anchor,
-        { kind: "move", exit },
+        { kind: "move", exit: matches[0]?.id ?? exit },
         context && { ...context, personaId },
       );
+    };
   },
   offers: ({ exits }) => [
     ...exits.map(({ name, description }) =>

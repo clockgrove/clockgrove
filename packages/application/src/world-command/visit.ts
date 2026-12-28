@@ -41,6 +41,7 @@ import type {
 import { isHarmChoice } from "../visitor/harm-choice.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
+import { namedAct } from "../visitor/names.js";
 import { doneBy, missingPiece } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { pursuedBy } from "../visitor/pursuit.js";
@@ -357,7 +358,9 @@ export function runVisit(
     return act;
   };
   // A carrier may record a claim alone. Only its inner act performs the command.
-  const act = actAt(decided.spaceId, !carried);
+  const named = namedAct(actAt(decided.spaceId, !carried), decided);
+  if (named.refusal) return named.refusal;
+  const { act, decision } = named;
   const skip = standing ? undefined : rosterSkip(act, timed);
   standing?.inspect?.(act);
   const sent = carried
@@ -368,9 +371,9 @@ export function runVisit(
         ),
       }
     : act;
-  if (!standing && isHarmChoice(request.command)) return family.run(sent, decided);
+  if (!standing && isHarmChoice(request.command)) return family.run(sent, decision);
   const run = () => {
-    const judged = () => plainTry(sent, timed.type, (actor) => family.run(actor, decided));
+    const judged = () => plainTry(sent, timed.type, (actor) => family.run(actor, decision));
     const result = playingGame(sent, timed, judged, visit.wallTime, standing?.settling);
     const append =
       installed.policy.games?.length && !departing ? withActEvidence(sent, timed, result) : result;
@@ -450,7 +453,12 @@ function carriedBy(
     const refusal = kept!;
     return { judge: () => ({ refused: refusal }), run: () => refusal };
   }
-  const at = actAt(decided.spaceId);
+  const named = namedAct(actAt(decided.spaceId), decided);
+  if (named.refusal) {
+    const refusal = named.refusal;
+    return { judge: () => ({ refused: refusal }), run: () => refusal };
+  }
+  const { act: at, decision } = named;
   return {
     judge() {
       let judged: JudgedAct | undefined;
@@ -469,13 +477,13 @@ function carriedBy(
               : { outcome: "committed", events: [], projectionDelta: null, stableResult: null };
           },
         },
-        decided,
+        decision,
       );
       if (answer.outcome !== "committed") return { refused: answer };
       if (!judged) throw new TypeError("a carried act appends itself");
       return judged;
     },
-    run: () => family.run(at, decided),
+    run: () => family.run(at, decision),
   };
 }
 

@@ -126,7 +126,7 @@ export function publicVisitorInventory(
   const inventory = new Set(
     held.flatMap((id) => {
       const item = visitorItemById(policy, id);
-      if (!item?.discoverBy && !item?.group) return [id];
+      if (!item || (!item.discoverBy && !item.group && !policy.handles?.has(id))) return [id];
       const view = visitorItem(policy, visitor, item, lit);
       return view ? [view.id] : [];
     }),

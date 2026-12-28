@@ -82,7 +82,7 @@ class ItemIndex {
   }
 }
 /** The lists a map's items are in: the pack's own, what visitors brought, then what acts made. */
-type Items = Pick<VisitorMap, "entities" | "brought" | "heaps">;
+type Items = Pick<VisitorMap, "entities" | "brought" | "heaps" | "handles">;
 
 // Each index is kept by the list it is built from, not by the map holding it: an act or a look makes
 // new maps around a pack's lists (its facts, the rooms visitors built), and finds the indexes again.
@@ -185,7 +185,7 @@ export function issuedVisitorHandle(policy: Items, item: Item): string {
 /** Whether the pack hides any thing until it is discovered, or shows any only as its group. */
 // package-export
 export function hidesVisitorItems(policy: Items): boolean {
-  return indexedItems(policy).hides;
+  return !!policy.handles || indexedItems(policy).hides;
 }
 
 /** Whether this map declares visitor lights. */
@@ -236,6 +236,8 @@ export function indexVisitorDescriptions(policy: VisitorMap): void {
 /** The public handle a visitor names an item by. */
 // package-export
 export function visitorHandle(policy: VisitorMap, item: Item) {
+  const handle = policy.handles?.get(item.id);
+  if (handle) return handle;
   return item.discoverBy || item.group
     ? `${HANDLE}${indexedItems(policy).position(item) ?? -1}`
     : item.id;

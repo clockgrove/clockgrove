@@ -1,0 +1,107 @@
+import { isCharacter } from "@clockgrove/domain";
+import { lookAsVisitor, visitorMatches, visitorNames } from "@clockgrove/kernel";
+import { refused, type VisitorAct } from "./act.js";
+import type { VisitorAccepted, VisitorActFields } from "./family.js";
+import { isRecord } from "./reading.js";
+
+type Decision = VisitorAccepted & VisitorActFields;
+type Choice = { id: string; name: string };
+
+/** A clarification is the recorded answer to this command, before any turn is spent. */
+export function whichOne(choices: readonly Choice[]) {
+  return {
+    code: "unavailable",
+    reason:
+      "Which one? " + choices.map(({ name, id }) => name + " (" + id + ")").join(" or ") + "?",
+  };
+}
+
+// Only operand fields of decoded acts. Never search the player's words, new labels,
+// confirmations, transition facts or a task about a different room.
+const things = new Set([
+  "objectId",
+  "withObjectId",
+  "sourceObjectId",
+  "containerId",
+  "toolId",
+  "targetId",
+  "materialId",
+  "target",
+  "into",
+  "with",
+  "stockId",
+  "purseId",
+  "goodsId",
+  "tillId",
+  "receiveId",
+  "give",
+  "want",
+  "thing",
+  "restore",
+  "recall",
+]);
+const people = new Set(["characterId", "shove", "askedResident", "personId", "to"]);
+const hands = new Set(["drop", "give", "wear", "remove", "eat", "drink"]);
+
+/** Name the operands after admission, using only this visitor's locked view. */
+export function namedAct(act: VisitorAct, decision: Decision) {
+  const { policy, current, spaceId, state } = act;
+  let view: ReturnType<typeof visitorNames> | undefined;
+  let question: ReturnType<typeof whichOne> | undefined;
+  const find = (
+    field: string,
+    word: string,
+    part: Readonly<Record<string, unknown>>,
+    family: string,
+  ) => {
+    if (question || (!things.has(field) && !people.has(field))) return word;
+    if (field === "targetId" && part.kind === "strike") return word;
+    view ??= visitorNames(policy, current, act, spaceId);
+    const candidates = view.choices.filter(({ entity, held }) => {
+      if (people.has(field) || part.kind === "character") return isCharacter(entity);
+      if (field === "objectId" && family !== "asked") {
+        if (part.kind === "pickup") return !held;
+        if (typeof part.kind === "string" && hands.has(part.kind)) return held;
+      }
+      return true;
+    });
+    const direct = candidates.filter(({ original }) => original === word);
+    const found = visitorMatches(candidates, word);
+    const matches: Choice[] = [...new Set([...direct, ...found])];
+    if (family === "examine") {
+      const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
+      if (room.ok && room.name !== "Darkness" && room.name !== "Somewhere")
+        matches.push(...visitorMatches([{ id: spaceId, name: room.name }], word));
+    }
+    if (matches.length > 1) question = whichOne(matches);
+    const one = matches[0];
+    if (!one) return word;
+    if (family === "sound" && field === "characterId") return found[0]?.entity.objectId ?? word;
+    return one.id;
+  };
+  const resolve = (part: Readonly<Record<string, unknown>>, family: string): object =>
+    Object.fromEntries(
+      Object.entries(part).map(([field, value]) => {
+        if (typeof value === "string") return [field, find(field, value, part, family)];
+        if (field === "objectIds" && Array.isArray(value))
+          return [field, value.map((word) => find("objectId", word, part, family))];
+        if (isRecord(value) && ["act", "recipient", "at"].includes(field))
+          return [field, resolve(value, family)];
+        return [field, value];
+      }),
+    );
+  const fields = Object.entries(decision).map(([key, value]) => {
+    if (key === "transition") return [key, value];
+    if (isRecord(value)) return [key, resolve(value, key)];
+    return [key, typeof value === "string" ? find(key, value, decision, key) : value];
+  });
+  if (question) return { refusal: refused(question) };
+  const scoped = view?.policy ?? policy;
+  return {
+    act:
+      scoped === policy
+        ? act
+        : { ...act, policy: scoped, installed: { ...act.installed, policy: scoped } },
+    decision: Object.fromEntries(fields) as Decision,
+  };
+}
