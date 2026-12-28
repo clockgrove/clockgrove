@@ -125,6 +125,16 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "sense": {
+                  "type": "string",
+                  "enum": [
+                    "look",
+                    "listen",
+                    "touch",
+                    "smell",
+                    "taste"
+                  ]
+                },
                 "key": {
                   "type": "string",
                   "minLength": 1,
