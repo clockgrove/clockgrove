@@ -361,11 +361,11 @@ two minutes, needs PostgreSQL on the machine as the database tests do, and holds
 ## Quiet intervals
 
 After a completed lazy advance, a live owner can reuse the earliest decision, lifecycle,
-rain change or continuous threshold until that instant. Before it, only clock, weather and phase events
+rain change, round, pursuit or continuous threshold (including routine movement) until that instant. Before it, only clock, weather and phase events
 run. The ordinary executor still validates the command, stages events and charges the full
-finalization reserve. A changed state, pack, schedule queue or learned input invalidates
+finalization reserve. A changed state, pack, schedule queue, round declarations or learned input invalidates
 the prediction. A rollback can lose the prediction without losing any state.
 
 This optimization requires immutable decision payloads and learned entries. Worlds with
-other sources of timed work, including movement under utility policies, use the full
+other sources of timed work, such as ecology or material changes, use the full
 timed place. The household directory remains in the header and contributes to its hash.

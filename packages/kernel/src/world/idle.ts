@@ -5,6 +5,9 @@ import type { WorldKernelInput } from "./input.js";
 /** Private to the executor. A payload cannot grant itself a smaller place. */
 export const beforeDeadline = Symbol("beforeDeadline");
 
+// Only the executor can build this projection after checking the owner and all inputs.
+export const idleInputs = new WeakSet<WorldKernelInput>();
+
 export interface ResidentDeadline {
   readonly at: SimTimeMs;
   readonly reserve: number;
@@ -14,6 +17,7 @@ interface Window extends ResidentDeadline {
   readonly state: WorldState;
   readonly pack: WorldKernelInput["pack"]["pack"];
   readonly schedules: WorldKernelInput["schedules"];
+  readonly rounds: NonNullable<WorldKernelInput["search"]>["map"]["residentRounds"];
   readonly learned: WorldKernelInput["learnedCognition"];
 }
 
@@ -32,6 +36,7 @@ export function rememberDeadline(
     state,
     pack: input.pack.pack,
     schedules,
+    rounds: input.search?.map.residentRounds,
     learned: input.learnedCognition,
   });
 }
@@ -43,6 +48,7 @@ export function idleWindow(owner: object, input: WorldKernelInput): ResidentDead
     input?.input?.kind !== "command" ||
     input.input.command?.type !== "world.advance" ||
     input.partition?.state !== window.state ||
+    input.search?.map.residentRounds !== window.rounds ||
     input.schedules !== window.schedules ||
     input.learnedCognition !== window.learned ||
     input.pack?.pack !== window.pack ||
@@ -62,7 +68,8 @@ export function idleWindow(owner: object, input: WorldKernelInput): ResidentDead
     return;
   // Reserve the finalization budget and every possible phase and weather event. A stopped
   // call needs the identity of the entire queue and always takes the ordinary path.
-  const env = window.pack.policy.environment!;
+  const env = window.pack.policy.environment;
+  if (!env) return payload.maxEvents >= window.reserve ? window : undefined;
   const duration = payload.targetTime - window.state.simulationTime;
   const days = duration / env.dayLengthMs + 1n;
   const cycles =

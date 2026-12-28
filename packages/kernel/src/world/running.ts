@@ -3196,23 +3196,14 @@ export function runWorld(
       !run?.residentDeadline ||
       !payload.lazy ||
       spec.type !== "world.advance" ||
-      !schedules.length ||
-      !declared.environment ||
       declared.ecology ||
       declared.surfaces ||
       declared.elements ||
       declared.processes ||
       declared.orders ||
       declared.promises ||
-      declared.pursuits ||
-      declared.residentRounds ||
-      input.search?.map.residentRounds ||
       declared.trades ||
       declared.claims ||
-      declared.visitors ||
-      declared.scriptedCognition ||
-      policy.confrontations ||
-      policy.utility ||
       schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
     )
       return;
@@ -3225,11 +3216,25 @@ export function runWorld(
         !learned.entries.every((entry) => Object.isFrozen(entry)))
     )
       return;
-    let at = schedules[0]!.dueAt;
-    const steady = environment!.weatherSegments.every(
+    let at = schedules[0]?.dueAt ?? (MAX_TIME as SimTimeMs);
+    // The next caller may release a busy resident. An unstarted round can also
+    // belong to a character outside this place (one without a decision queue).
+    const cursors = new Set<string>();
+    for (const {actorId, nextAt} of declared.residentRounds ?? []) {
+      cursors.add(actorId);
+      if (nextAt !== null && nextAt < at) at = nextAt;
+    }
+    for (const round of input.search?.map.residentRounds ?? []) {
+      if (cursors.has(round.actorId)) continue;
+      const first = BigInt(round.intervalMs);
+      if (first < at) at = first as SimTimeMs;
+    }
+    for (const {nextAt} of declared.pursuits ?? [])
+      if (nextAt !== null && nextAt < at) at = nextAt;
+    const steady = !environment || environment.weatherSegments.every(
       (segment) => segment.rainIntensity === declared.weather.rainIntensity,
     );
-    if (!steady && declared.environment.nextWeatherBoundary < at)
+    if (!steady && declared.environment && declared.environment.nextWeatherBoundary < at)
       at = declared.environment.nextWeatherBoundary;
     if (lifecyclePolicy && declared.lifecycle) {
       const life = nextLifecycleTime(

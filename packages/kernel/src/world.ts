@@ -69,7 +69,7 @@ import {
   withActivePolicy,
   withProcessVerdicts,
 } from "./world/executing.js";
-import { beforeDeadline, idleWindow, rememberDeadline } from "./world/idle.js";
+import { beforeDeadline, idleInputs, idleWindow, rememberDeadline } from "./world/idle.js";
 import {
   type AuthoringKernelInput,
   type ContainmentKernelInput,
@@ -654,7 +654,9 @@ export function executeWorldKernel(
   function inputForPlace(): WorldKernelInput {
     if (!window) return input;
     const { learnedCognition: _learned, ...rest } = input;
-    return { ...rest, schedules: [] };
+    const projected = { ...rest, schedules: [] };
+    idleInputs.add(projected);
+    return projected;
   }
   // Outside production an act on a place is run on the whole state too, and must agree with it.
   const checked = given?.mode === "development" || given?.mode === "test";
@@ -691,9 +693,8 @@ export function executeWorldKernel(
               ? {}
               : {
                   place: (seeds: PlaceSeeds): LivePlace<WorldState> | undefined => {
-                    const place = placeOf({
+                    const place = placeOf(window ? { [beforeDeadline]: true } : {
                       ...seeds,
-                      ...(window ? { [beforeDeadline]: true } : {}),
                       ...more,
                       spaces: [...(seeds.spaces ?? []), ...(more.spaces ?? [])],
                     });
