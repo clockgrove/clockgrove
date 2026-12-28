@@ -42,12 +42,18 @@ it("explains living paths and their consequences", async () => {
       | "danger"
       | "loop"
       | "word"
+      | "note"
+      | "shared-note"
       | "hidden"
       | "lucky",
   ) {
-    const lock = ["lock", "sealed", "word", "hidden"].includes(mode);
+    const note = mode === "note" || mode === "shared-note";
+    const word = note || mode === "word" || mode === "hidden";
+    const lock = word || mode === "lock" || mode === "sealed";
+    const seats = mode === "shared-note" ? 2 : 1;
     const danger = mode === "danger";
     const source = await privateLighthouseSource();
+    if (note) source.manifest.facts = [{subject:hammer, fact:"writing", status:"confirmed", value:"Say Mariner."}];
     for (const { path } of source.manifest.cognitiveSeeds) delete source.resources[path];
     source.manifest.cognitiveSeeds = [];
     for (const path of danger ? [] : ["policies/behavior.json", "archetypes/keeper.json"]) {
@@ -69,7 +75,7 @@ it("explains living paths and their consequences", async () => {
       await editVisitorPolicy(source, (p) => ({
         ...p,
         livingOnly: true,
-        maximumPlayers: 1,
+        maximumPlayers: seats,
         spaces: p.spaces.map(({ denyEntry: _, ...s }) => ({
           ...s,
           ...(mode === "word" && s.id === hall && { description: "The sign says Mariner." }),
@@ -94,7 +100,7 @@ it("explains living paths and their consequences", async () => {
           archetypes: p.mobility!.archetypes.map((a) => ({
             ...a,
             mobility:
-              lock && mode !== "word" && mode !== "hidden" && a.id === "beacon.hammer-kind"
+              lock && !word && a.id === "beacon.hammer-kind"
                 ? "world"
                 : "anchored",
           })),
@@ -105,7 +111,7 @@ it("explains living paths and their consequences", async () => {
               id: "gate",
               kind: "lock",
               on: { spaceId: hall, exit: "north" },
-              ...(mode === "word" || mode === "hidden" ? { word: "Mariner" } : { keyId: hammer }),
+              ...(word ? { word: "Mariner" } : { keyId: hammer }),
               ...(mode === "sealed" && { sealed: true }),
               withstands: 1,
             },
@@ -128,7 +134,7 @@ it("explains living paths and their consequences", async () => {
             id: "race",
             name: "Race",
             about: "Go home.",
-            players: { min: 1, max: 1 },
+            players: { min: seats, max: seats },
             start: { on: "players" },
             ...(!danger && {
               score: {
@@ -221,6 +227,20 @@ it("explains living paths and their consequences", async () => {
   );
   await pack("hidden");
   expect((await run()).result.routes.win).toMatchObject([ways[1]]);
+  await pack("note");
+  const read = {player:1,kind:"offer",act:{kind:"read",objectId:hammer}};
+  const look = {player:1,kind:"offer",act:{kind:"examine",target:hammer,sense:"look"}};
+  const say = {player:1,kind:"offer",act:{kind:"say",text:"Mariner"}};
+  const written = (await run()).result.routes.win[0];
+  expect(written).toMatchObject({turns:3,ways:[{past:"gate",by:"word"}]});
+  expect([read,look]).toContainEqual(written.walkthrough[0]);
+  const replay = (...steps: object[]) => run({"--steps":JSON.stringify(steps)});
+  expect(await replay(read,say,north)).toMatchObject({status:"ok"});
+  expect(await replay(look,say,north)).toMatchObject({status:"ok"});
+  await pack("shared-note");
+  const repeat = {...say,player:2};
+  expect(await replay(read,repeat,north)).toMatchObject({status:"failed",error:{code:"STEP_FAILED"}});
+  expect(await replay(read,say,repeat,north)).toMatchObject({status:"ok"});
   await pack("lucky");
   expect(await run()).toMatchObject({
     status: "failed",
