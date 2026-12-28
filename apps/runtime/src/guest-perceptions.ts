@@ -192,7 +192,7 @@ export async function readGuestPerceptions(
         cues: [],
         ...(artifacts && { artifacts }),
         guestEvidence: {
-          ...(history && { replayed: history.replayed }),
+          ...(history && { replayed: history.replayed, hearing: history.hearing }),
           ...(page && {
             page: {
               through,

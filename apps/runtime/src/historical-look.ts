@@ -16,17 +16,24 @@ export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, 
   let current: WorldState | undefined;
   let selected: Moment | undefined;
   let witnessed = false;
+  let hearing: bigint | undefined;
   let command: StoredEvent["commandId"] | undefined;
   let start: Moment | undefined;
   return {
+    // Private hearings have positions between the rows folded by sceneHistory.
+    hearing(id: string, sequence: bigint) {
+      if (id === at) hearing = sequence;
+    },
     replayed(event: StoredEvent, before: WorldState, state: WorldState) {
       const through = event.partitionSequence;
       current = state;
+      if (hearing !== undefined && through > hearing) return;
       const changed = before.visitors !== state.visitors;
-      const prior = changed && visitorsOf(before).body(identity);
-      const next = changed && visitorsOf(state).body(identity);
+      const prior = !changed ? undefined : visitorsOf(before).body(identity);
+      const next = !changed ? undefined : visitorsOf(state).body(identity);
       if (at !== "last") {
-        if (prior && next && prior.spaceId !== next.spaceId) recent = [];
+        if (prior?.spaceId !== next?.spaceId) recent = [];
+        if (hearing !== undefined) selected = { state, through: hearing };
         if (event.eventId === at) selected = { state, through };
         return;
       }
@@ -46,7 +53,7 @@ export function historicalMoment<Speech>(at: string, identity: VisitorIdentity, 
         speech = recent;
         recent = [];
       }
-      if (prior && next && prior.spaceId !== next.spaceId) recent = [];
+      if (prior?.spaceId !== next?.spaceId) recent = [];
     },
     current: () => current,
     perceived(id: string, words?: Speech) {
@@ -70,9 +77,21 @@ export async function describePast(look: Look) {
   const people = visiblePeople(look, await peopleHere(look));
   return {
     place: { id: view.spaceId, name: view.name, description: view.description },
-    things: [...view.entities, ...made],
+    things: [
+      ...view.entities.map(({ id, name, description, container, lit }) => ({
+        id,
+        name,
+        description,
+        container,
+        lit,
+      })),
+      ...made,
+    ],
     people,
-    exits: ways.map((way) => ({ id: way.name, name: way.name })),
+    exits: ways.map((way) => ({
+      id: way.name,
+      ...("destination" in way && { name: way.destination, to: way.to }),
+    })),
     inventory: carried.map((item) => item.name),
     ...lighting,
   };

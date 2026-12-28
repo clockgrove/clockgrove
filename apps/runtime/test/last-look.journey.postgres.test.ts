@@ -14,7 +14,7 @@ it("remembers the room before leaving and the names known at a recap event", asy
     policy: ({ entities }) => ({
       steppedOutBody: "out",
       entities: entities.map((item) =>
-        item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch", group: "driftwood" } : item,
+        item.id === "beacon.axe-01" ? { ...item, discoverBy: "touch" } : item,
       ),
     }),
   });
@@ -40,7 +40,9 @@ it("remembers the room before leaving and the names known at a recap event", asy
   await say("After");
   const earlier = await recall(at);
   expect(earlier.look.speech.map((line: { text: string }) => line.text)).toEqual(["Before"]);
-  expect(earlier.look.things).toContainEqual(expect.objectContaining({ name: "driftwood" }));
+  expect(earlier.look.things).toContainEqual(
+    expect.objectContaining({ name: "Desk", description: "A chart desk bolted to the floor." }),
+  );
   expect(JSON.stringify(earlier)).not.toContain("Axe");
   expect(JSON.stringify(earlier)).not.toContain("mark.");
   expect((await call("play_recap", { token: host.token, at })).error).toBe(true);
@@ -53,7 +55,7 @@ it("remembers the room before leaving and the names known at a recap event", asy
   const past = await recall("last");
   expect(Object.keys(past).sort()).toEqual(["games", "historical", "latest", "look"]);
   expect(past.look.things).toMatchObject(live.things);
-  expect(past.look, JSON.stringify(past.look)).toMatchObject({
+  expect(past.look).toMatchObject({
     place: { id: "beacon.hall" },
     people: [{ id: host.personaId, name: "Ada" }],
     things: expect.arrayContaining([
@@ -68,6 +70,7 @@ it("remembers the room before leaving and the names known at a recap event", asy
   });
   expect(past.look).not.toHaveProperty("actions");
   expect(await recall(at)).toEqual(earlier);
+  await play("play_join", { token });
   await play("play_remove", { token: host.token, personId: personaId });
   for (const point of ["last", at])
     expect((await call("play_recap", { token, at: point })).value.error).toBe("player-removed");
@@ -84,7 +87,7 @@ it("stops at a temporary departure in a town", async ({ onTestFinished }) => {
   expect((await call("play_leave", { token, stepOut: true })).value.outcome.status).toBe(
     "committed",
   );
-  await call("play_leave", { token: other.token });
+  expect((await call("play_leave", { token: other.token })).value.outcome.status).toBe("committed");
   const result = await call("play_recap", { token, at: "last" });
   expect(result.value, result.text).toMatchObject({
     historical: true,

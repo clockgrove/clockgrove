@@ -787,6 +787,7 @@ export async function readScenePerceptions(
     readonly guestEvidence?: {
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
       readonly page?: { readonly through: bigint; complete(): boolean };
+      hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
       changed?(text: string, ids: readonly (string | undefined)[]): void;
@@ -1102,6 +1103,7 @@ export async function readScenePerceptions(
       change.text.length <= available
         ? change.text
         : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+    request.guestEvidence?.hearing?.(change.eventId, sequence);
     hearings.push({
       eventId: change.eventId,
       sequence,
