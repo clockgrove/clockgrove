@@ -6,7 +6,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  type MobilityAction,actingAs,actingHolder,
+  type MobilityAction,actingHolder,
   sensesOf,
   visitorDark,
   visitorItem,
@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../journal-verification.js";
 import { type Held, refused, type VisitorAct } from "./act.js";
+import {characterHands} from "./bodies.js";
 import { VISITOR_MOBILITY } from "./events.js";
 import { recordFact } from "./facts.js";
 import { exchange } from "./handling.js";
@@ -140,7 +141,7 @@ export function answerGift(act: VisitorAct, held: Held, reply: Reply) {
     const actor=findEntity(act.state.entities,holder.objectId);
     if(!isCharacter(actor)||actor.spaceId!==act.spaceId)return ended();
     roles=[];
-    current=actingAs({...current,possessions:held.holdings.possessions.filter(({holder})=>holder.kind!=="persona"||holder.personaId!==from.personaId)},holder.objectId).theirs;
+    current=characterHands(act.state,held.holdings.possessions,holder.objectId);
   }else{
   const body = visitors.body(from);
   if (act.locked.players && !act.locked.players.some((p) => same(p, from))) return ended();

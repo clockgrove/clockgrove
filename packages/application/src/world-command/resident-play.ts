@@ -202,6 +202,7 @@ function choicesFor(
         );
     }
   if (sealed) {
+    if(phase.orders?.kinds.includes("wait"))add({type:"visitor.wait",payload:{schemaVersion:1}},"Wait a step");
     const ordinary = candidates.splice(0);
     candidates.push(...submissions);
     ordinary.sort((a, b) => Number(onPiece(turns, b.move)) - Number(onPiece(turns, a.move)));

@@ -11,7 +11,7 @@ import {
   type GamePerson,
   type GamePlayer,
   type GamesState,
-  gamePhase,
+  gamePhase,gameCharacterSeat,
   nextPlayer,
   type OpenGame,
   personaHolder,
@@ -32,11 +32,7 @@ export function actingHolder(who: VisitorIdentity) {
 // A game identity only. It has no visitor body, credential or world grant.
 // package-export
 export function characterSeat(actorId: string): GamePerson {
-  return {
-    principalId: "game-character",
-    worldMembershipId: "game-character:" + actorId,
-    personaId: actorId,
-  };
+  return gameCharacterSeat(actorId);
 }
 
 export interface GameMove extends GamePerson {

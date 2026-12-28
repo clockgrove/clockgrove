@@ -52,6 +52,12 @@ export interface GamePerson {
   readonly personaId: string;
 }
 
+/** A game identity only. It has no visitor body, credential or world grant. */
+// package-export
+export function gameCharacterSeat(actorId:string):GamePerson {
+  return {principalId:"game-character",worldMembershipId:"game-character:"+actorId,personaId:actorId};
+}
+
 // package-export
 export const samePerson = (one: GamePerson, two: GamePerson): boolean =>
   one.personaId === two.personaId &&

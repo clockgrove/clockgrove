@@ -6,7 +6,6 @@ import type {
 } from "@clockgrove/domain";
 import { findEntity } from "@clockgrove/domain";
 import {
-  actingAs,
   actingHolder,
   bodyKind,
   FACT_SENSES,
@@ -17,6 +16,7 @@ import {
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
 import type { ActPerception, VisitorAct } from "../visitor/act.js";
+import {characterHands} from "../visitor/bodies.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { familiesOf } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
@@ -129,15 +129,7 @@ export function actFor(
   // Adapt only the hand projection. The entity and the journal retain character holders.
   const hands =
     person.kind === "character"
-      ? actingAs(
-          {
-            state: after.state,
-            possessions: possessions.filter(
-              ({ holder }) => holder.kind !== "persona" || holder.personaId !== body.personaId,
-            ),
-          },
-          person.objectId,
-        ).theirs.possessions
+      ? characterHands(after.state,possessions,person.objectId).possessions
       : possessions;
   const listeners = (locked.visitorListeners ?? []).flatMap((v) => {
     const here = visitors.body(v)?.spaceId;
@@ -152,7 +144,7 @@ export function actFor(
   const recipient = local.length === 1 ? local[0] : undefined;
   // Only a character can confirm here. A player's standing instruction never
   // inherits either the initiating player's receipt or the character's consent.
-  const {warningActHash: previous, ...snapshot}=locked;
+  const {warningActHash: _previous, ...snapshot}=locked;
   const visit = (admitted: AdmittedVisitorAct, payload: Readonly<Record<string,unknown>>, warningActHash?: string) => runVisit(
     { admitted, installed: rules, ...(wallTime && { wallTime }), referee: undefined },
     {

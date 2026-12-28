@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { gameCharacterSeat,samePerson } from "./game-option.js";
 import { findEntity } from "./entity-list.js";
 import { type VisitorIdentity, visitorKey } from "./visitor-body.js";
 import type { WorldState } from "./world.js";
@@ -47,6 +48,10 @@ export function remainingGifts(before: WorldState, after: WorldState): WorldStat
   const bodies = new Map(after.visitors?.map((b) => [visitorKey(b), b]));
   const known = new Set(before.visitors?.map(visitorKey));
   const stays = (who: VisitorIdentity, space: string) => {
+    if(samePerson(who,gameCharacterSeat(who.personaId))){
+      const actor=findEntity(after.entities,who.personaId);
+      return actor ? actor.spaceId===space : !findEntity(before.entities,who.personaId);
+    }
     const body = bodies.get(visitorKey(who));
     return body
       ? body.spaceId === space && !body.steppedOut && !body.needs?.diedBy
@@ -58,7 +63,9 @@ export function remainingGifts(before: WorldState, after: WorldState): WorldStat
       stays(from, spaceId) &&
       stays(to, spaceId) &&
       (thing
-        ? thing.heldBy?.kind === "persona" && thing.heldBy.personaId === from.personaId
+        ? samePerson(from,gameCharacterSeat(from.personaId))
+          ? thing.heldBy?.kind==="character" && String(thing.heldBy.objectId)===from.personaId
+          : thing.heldBy?.kind === "persona" && thing.heldBy.personaId === from.personaId
         : !findEntity(before.entities, objectId))
     );
   });

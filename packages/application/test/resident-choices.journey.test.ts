@@ -39,12 +39,13 @@ return {world,menus,play};
 it("offers a legal pickup and hands the hammer to a local player",async()=>{
 const {world,menus,play}=await table(["take","give","accept-gift"],[hammer],[/pick up .*hammer/i,/give .*hammer to visitor-person-1/i]);
 await play();
-expect(menus[0]).toEqual([expect.stringMatching(/pick up .*hammer/i)]);
+expect(menus[0]).toEqual(["pick up Hammer"]);
 expect(world.thing(hammer)?.heldBy).toEqual({kind:"character",objectId:actorId});
 await play();
-expect(menus[1]).toContainEqual(expect.stringMatching(/give .*hammer to visitor-person-1/i));
+expect(menus[1]).toEqual(["give Hammer to visitor-person-1"]);
 expect(menus.flat()).not.toContain("Pass this turn");
 expect(world.state().gifts).toMatchObject([{from:{personaId:actorId},to:{personaId:"visitor-person-1"},objectId:hammer}]);
+expect((await world.act("ada","visitor.mobility",{action:{kind:"pickup",objectId:"beacon.glass"}})).refusal).toBeUndefined();
 const giftId=world.state().gifts![0]!.id;
 expect((await world.act("ada","visitor.mobility",{action:{kind:"accept-gift",giftId}})).refusal).toBeUndefined();
 expect(world.thing(hammer)?.heldBy).toEqual({kind:"persona",personaId:"visitor-person-1"});
