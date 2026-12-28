@@ -18,4 +18,5 @@ export function turnAct(
     ((kind === "light" || kind === "extinguish") && receipt.lightChanged === true)
   )
     return { kind, target: act.target } as const;
+  return undefined;
 }

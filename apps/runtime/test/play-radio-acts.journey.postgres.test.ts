@@ -36,7 +36,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
-  const { factory, mixes } = recordedFactory({
+  const { factory, mixes, inputs, results } = recordedFactory({
     radio: {
       ...RADIO,
       places: { "Lighthouse hall": { floor: "stone" } },
@@ -56,8 +56,8 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
     ],
     policy: (policy) => ({
       livingOnly: true,
-      allowedMedia: ["voice", "ambient_sound"],
-      guestMedia: ["voice", "ambient_sound"],
+      allowedMedia: ["picture", "voice", "ambient_sound"],
+      guestMedia: ["picture", "voice", "ambient_sound"],
       entities: policy.entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
       fastenings: [
         {
@@ -92,7 +92,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
           .slice(start)
           .filter((part) => part.role === "effect")
           .map((part) => part.name),
-        words,
+        JSON.stringify({words,typed,outcome:value.outcome,place:value.look?.place?.name,media:inputs.at(-1)?.world?.performed,count:inputs.length,results:results.length}),
       ).toEqual(effects);
       return value.outcome;
     };
