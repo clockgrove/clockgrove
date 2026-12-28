@@ -269,6 +269,8 @@ export interface LockedPartitionState {
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
   readonly guardEvidenceFor?: (actors: readonly string[]) => readonly BeliefRevisedPayload[];
   readonly encounterActors?: readonly string[];
+  /** Check decisions brought forward during play against the journal's learned snapshot. */
+  readonly checkDecisionActors?: (actors: readonly string[]) => void;
   readonly learnedActors?: readonly string[];
   readonly guardEvidence?: readonly BeliefRevisedPayload[];
   readonly witnessedLead?: WorldKernelInput["witnessedLead"];

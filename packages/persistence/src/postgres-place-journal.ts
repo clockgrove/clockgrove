@@ -91,6 +91,7 @@ import { talkTakenBack } from "./postgres-undo.js";
 import { namedDeskItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
   DECLARES_GAMES_SQL,
+  DecisionRead,
   decodeLockedPartitionState,
   dueLearners,
   GuardRead,
@@ -610,6 +611,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const commandHex = hex(request.commandBytes);
     const bytes = JSON.stringify([commandHex, principalId, worldMembershipId, personaId]);
     let evidence: ActEvidence | undefined;
+    const advanced = new Set<string>();
     let guards: Awaited<ReturnType<typeof readHeldGuards>>;
     let unsaid: { readonly memory: PlaceMemory; readonly gone: boolean } | undefined;
     let askedShared: PlaceMemory | undefined;
@@ -741,6 +743,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         learning === undefined
           ? []
           : dueLearners(memory.locked, learning.actorIds, learning.decides, learning.through);
+      for (const actor of advanced) if (!learners.includes(actor)) learners.push(actor);
+      if (advanced.size) learners.sort();
       const unread = learners.filter((actorId) => !memory.learned.has(actorId));
       if (evidence === undefined || unread.length > 0 || !memory.visitors.holds(asked)) {
         // What an act needs beside the place is read once and kept; the act then looks again, since
@@ -777,6 +781,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               return guards?.beliefs ?? [];
             },
           }),
+          ...DecisionRead.check(learning, learners),
           learnedActors: learners,
           ...(readsPossessions(request.command) || learning?.possessions || passes
             ? { holdings: { possessions: memory.visitors.possessions, presentPersonas: [] } }
@@ -800,6 +805,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
         });
       } catch (error) {
         memory.live.settle(false);
+        if (error instanceof DecisionRead) {
+          if (guards) return alone();
+          for (const actor of error.actors) advanced.add(actor);
+          continue;
+        }
         if (error instanceof GuardRead) {
           if (learners.length) return alone();
           // Never await with a place open. Step again after the read, checking

@@ -838,7 +838,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             learning === undefined
               ? []
               : dueLearners(locked, learning.actorIds, learning.decides, learning.through);
-          const learned =
+          let learned =
             learners.length === 0
               ? undefined
               : await readLearnedCognition(
@@ -1201,6 +1201,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                   encounters !== "malformed-row" &&
                   encounterActors && { encounters, encounterActors }),
                 ...(learning?.guardsProperty && { guardEvidenceFor }),
+                ...DecisionRead.check(learning, learners),
                 learnedActors: learners,
                 ...(discretion &&
                   discretion !== "malformed-row" &&
@@ -1216,6 +1217,18 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 stepped = stepOnce();
                 break;
               } catch (error) {
+                if (error instanceof DecisionRead) {
+                  learners.push(...error.actors);
+                  learners.sort();
+                  learned = await readLearnedCognition(
+                    this.client,
+                    { ...key, worldId: request.command.target.worldId },
+                    learners,
+                    physicalBranch,
+                  );
+                  if (learned === "malformed-row") learnedFailure = "malformed-row";
+                  continue;
+                }
                 if (error instanceof GuardRead) {
                   const read = await readGuardEvidence(
                     this.client,
@@ -1801,6 +1814,27 @@ export async function readHeldGuards(
       }),
     ),
   };
+}
+
+/** Physical thresholds can advance a decision before its scheduled turn.
+ * Each retry adds at least one dispatched resident to the checked snapshot. */
+export class DecisionRead extends Error {
+  constructor(readonly actors: readonly string[]) {
+    super("Decision evidence required");
+  }
+
+  static check(learning: WorldLearningRead | undefined, learners: readonly string[]) {
+    if (!learning?.decides) return {};
+    const held = new Set(learners);
+    return {
+      checkDecisionActors: (actors: readonly string[]) => {
+        const missing = [...new Set(actors)].filter(
+          (id) => !held.has(id) && learning.decides?.(id),
+        );
+        if (missing.length) throw new DecisionRead(missing);
+      },
+    };
+  }
 }
 
 export class GuardRead extends Error {

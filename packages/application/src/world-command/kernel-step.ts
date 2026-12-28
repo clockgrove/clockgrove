@@ -707,6 +707,7 @@ export function runKernel(
     };
   // Receipt-owned evidence is committed atomically with this chunk, never rebuilt on inspection.
   const drafts = result.decisionDrafts.filter((draft) => draft.kind === "routine");
+  locked.checkDecisionActors?.(drafts.map(({ decision }) => decision.objectId));
   const contacts = playerClock?.harmSteps
     ? bindPhysicalContacts(result.events, request, residentOffset ?? 0)
     : undefined;
