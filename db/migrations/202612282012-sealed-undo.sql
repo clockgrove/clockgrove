@@ -233,7 +233,9 @@ BEGIN
     END IF;
     IF asked.point_id IS DISTINCT FROM point.point_id THEN
       asked := ROW(t, line.world_id, tl, opened ->> 'commandId', point.point_id,
-        CASE WHEN NOT point.secret THEN coalesce(point.persona_id, who) END, '{}'::jsonb);
+        CASE WHEN NOT point.secret AND NOT EXISTS (
+          SELECT FROM clockgrove.undo_seats(t,tl) seat WHERE seat.player = who)
+          THEN coalesce(point.persona_id, who) END, '{}'::jsonb);
     END IF;
   ELSE
     SELECT * INTO point FROM clockgrove.undo_points p WHERE (p.tenant_id, p.timeline_id, p.point_id) = (t, tl, asked.point_id);
@@ -285,20 +287,18 @@ BEGIN
       ORDER BY e.partition_sequence), '[]') FROM clockgrove.events e
       WHERE (e.tenant_id, e.timeline_id, e.partition_id) = (t, tl, held.partition_id) AND e.partition_sequence > held.after
         AND e.event_type IN ('visitor.commons', 'ClockPolicyChanged')
-        AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'game-orders', 'undone')));
+        AND e.payload #>> '{fact,action}' IN ('game-start', 'game-points', 'game-orders', 'game-closed', 'undone')));
     -- Reopen any surviving targets whose closing event goes back with this undo.
-    UPDATE clockgrove.undo_points p
-       SET pending_round = jsonb_build_array(held.partition_id, e.payload #> '{fact,gameId}', e.payload #> '{fact,round}')
-      FROM clockgrove.journal_events e
-     WHERE (p.tenant_id,p.timeline_id) = (t,tl) AND p.secret AND NOT p.entry AND p.point_id < point.point_id
-       AND (e.tenant_id,e.command_id,e.partition_id) = (t,p.command_id,held.partition_id)
-       AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-orders'
-       AND EXISTS (SELECT FROM clockgrove.events closing
-         WHERE (closing.tenant_id,closing.timeline_id,closing.partition_id) = (t,tl,held.partition_id)
-           AND closing.partition_sequence > held.after AND closing.event_type = 'visitor.commons'
-           AND closing.payload #>> '{fact,action}' = 'game-closed'
-           AND closing.payload #> '{fact,gameId}' = e.payload #> '{fact,gameId}'
-           AND closing.payload #> '{fact,round}' = e.payload #> '{fact,round}');
+    IF (facts -> held.partition_id) @> '[{"action":"game-closed"}]' THEN
+      UPDATE clockgrove.undo_points p
+         SET pending_round = jsonb_build_array(held.partition_id, e.payload #> '{fact,gameId}', e.payload #> '{fact,round}')
+        FROM clockgrove.journal_events e
+       WHERE (p.tenant_id,p.timeline_id) = (t,tl) AND p.secret AND NOT p.entry AND p.point_id < point.point_id
+         AND (e.tenant_id,e.command_id,e.partition_id) = (t,p.command_id,held.partition_id)
+         AND e.event_type = 'visitor.commons' AND e.payload #>> '{fact,action}' = 'game-orders'
+         AND (facts -> held.partition_id) @> jsonb_build_array(jsonb_build_object(
+           'action','game-closed','gameId',e.payload #> '{fact,gameId}','round',e.payload #> '{fact,round}'));
+    END IF;
     WITH joined AS (DELETE FROM clockgrove.taken_back b WHERE (b.tenant_id, b.timeline_id, b.partition_id) = (t, tl, held.partition_id)
       AND b.through_sequence >= held.after RETURNING b.after_sequence)
     INSERT INTO clockgrove.taken_back SELECT t, line.world_id, tl, held.partition_id,
@@ -409,15 +409,3 @@ BEGIN
     'rows', clockgrove.read_partition_rows(t, tl, part), 'documentHash', state.document_hash, 'stateHash', state.state_hash,
     'packContentHash', (SELECT i.content_hash FROM clockgrove_birth.pack_installations i WHERE (i.tenant_id, i.world_id) = (t, line.world_id))));
 END $$;
-
-CREATE OR REPLACE FUNCTION clockgrove.asked_undo(w text, tl text, room text) RETURNS TABLE(undo_id text, asked_by text, needs_you boolean, saved boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT r.request_id, CASE WHEN r.asked_by IS NOT NULL AND NOT EXISTS (
-    SELECT FROM clockgrove.undo_seats(r.tenant_id,tl) seat WHERE seat.player = origin.principal_id) THEN
-    clockgrove.undo_persona(r.tenant_id, w, tl, room, origin.principal_id, r.asked_by) END,
-    EXISTS (SELECT FROM clockgrove.undo_waiting(origin, r.agreed) WHERE player = clockgrove.runtime_principal_id()), origin.saved
-    FROM clockgrove.undo_requests r JOIN clockgrove.undo_points origin USING (tenant_id, timeline_id, point_id)
-   WHERE (r.tenant_id, r.world_id, r.timeline_id) = (clockgrove.runtime_tenant_id(), w, tl)
-     AND EXISTS (SELECT FROM clockgrove.world_memberships m WHERE (m.tenant_id, m.world_id, m.timeline_id, m.principal_id)
-       = (r.tenant_id, r.world_id, r.timeline_id, clockgrove.runtime_principal_id()) AND clockgrove.membership_in_force(m))
-$$;
