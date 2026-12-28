@@ -26,18 +26,28 @@ CREATE FUNCTION clockgrove.keep_places(t text,w text,tl text,p text) RETURNS voi
 LANGUAGE sql SET search_path TO pg_catalog AS $$
   INSERT INTO clockgrove.earlier_places
     (tenant_id,world_id,space_id,principal_id,membership_id,persona_id,room,observation,taken)
-  SELECT t,w,h.space_id,b.row_key::jsonb->>0,b.row_key::jsonb->>1,b.row_key::jsonb->>2,
-    id.room,place.node,
-    jsonb_path_query_array(b.value,
-      'strict $[1][*] ? (@[0] == "crossings")[1][1][*] ? (exists(@[1][*] ? (@[0] == "fromSpaceId" && @[1][1] == $room)))',
-      jsonb_build_object('room',id.room))
-  FROM clockgrove.timeline_partitions h
-  JOIN clockgrove.partition_state_rows b USING (tenant_id,timeline_id,partition_id)
-  CROSS JOIN LATERAL jsonb_path_query(b.value,'strict $[1][*] ? (@[0] == "places")[1][1][*]')
-    WITH ORDINALITY AS place(node,n)
-  CROSS JOIN LATERAL (SELECT jsonb_path_query_first(place.node,
-    'strict $[1][*] ? (@[0] == "spaceId")[1][1]') #>> '{}' AS room) id
-  WHERE (h.tenant_id,h.world_id,h.timeline_id,h.partition_id)=(t,w,tl,p) AND b.collection='visitor'
+  WITH bodies AS (
+    SELECT h.space_id,b.row_key,
+      (SELECT jsonb_object_agg(field->>0,field->1->1) FROM jsonb_array_elements(b.value->1) field
+        WHERE field->>0 IN ('places','crossings')) AS views
+    FROM clockgrove.timeline_partitions h
+    JOIN clockgrove.partition_state_rows b USING (tenant_id,timeline_id,partition_id)
+    WHERE (h.tenant_id,h.world_id,h.timeline_id,h.partition_id)=(t,w,tl,p) AND b.collection='visitor'
+  )
+  SELECT t,w,b.space_id,b.row_key::jsonb->>0,b.row_key::jsonb->>1,b.row_key::jsonb->>2,
+    id.room,place.node,coalesce(routes.taken,'[]')
+  FROM bodies b
+  CROSS JOIN LATERAL jsonb_array_elements(b.views->'places') WITH ORDINALITY AS place(node,n)
+  CROSS JOIN LATERAL (
+    SELECT field->1->>1 AS room FROM jsonb_array_elements(place.node->1) field
+    WHERE field->>0='spaceId'
+  ) id
+  LEFT JOIN LATERAL (
+    SELECT field->1->>1 AS origin,jsonb_agg(crossing.value) AS taken
+    FROM jsonb_array_elements(b.views->'crossings') crossing
+    CROSS JOIN LATERAL jsonb_array_elements(crossing.value->1) field
+    WHERE field->>0='fromSpaceId' GROUP BY field->1->>1
+  ) routes ON routes.origin=id.room
   ORDER BY b.row_key,place.n
   ON CONFLICT (tenant_id,world_id,space_id,principal_id,persona_id,room) DO UPDATE
     SET observation=excluded.observation,taken=excluded.taken,membership_id=excluded.membership_id

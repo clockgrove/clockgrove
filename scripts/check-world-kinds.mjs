@@ -265,6 +265,10 @@ export const WORLD_KINDS = [
     ],
   ],
   [
+    "A confirmed private restart transfers each player's observed rooms from the live timeline.",
+    ["db/schema/39_visitor_maps.sql:keep_restarted_places"],
+  ],
+  [
     "A person may keep so many worlds, and one left alone for the operator's number of days is deleted whole.",
     [
       "db/schema/27_kept_worlds.sql:admit_world",
