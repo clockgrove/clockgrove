@@ -1,6 +1,6 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
-import { flag, list, unique } from "../validation/policy-fields.js";
+import { checkGroup, fail, readableEntries } from "../errors.js";
+import { flag, list } from "../validation/policy-fields.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
@@ -51,18 +51,26 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   function other(field: string) {
     const id = text(raw[field], at + "." + field, "INVALID_POLICY");
     if (id === actorId || !reading.entityIds.has(id))
-      fail("INVALID_POLICY", at + "." + field, "expected another visitor entity");
+      reading.report("INVALID_POLICY", at + "." + field, "expected another visitor entity");
     return id;
   }
   const objectId = other("objectId");
   if (kind === "strike") {
     const steps = reading.policy.playerNeeds?.harmSteps;
     if (!steps?.blow)
-      fail("INVALID_POLICY", at + ".kind", "a strike requires playerNeeds.harmSteps.blow");
+      reading.report(
+        "INVALID_POLICY",
+        at + ".kind",
+        "a strike requires playerNeeds.harmSteps.blow",
+      );
     if (Object.hasOwn(raw, "targetId")) {
       const targetId = other("targetId");
-      if (targetId === objectId || !steps.residents)
-        fail("INVALID_POLICY", at + ".targetId", "expected permission to hurt a distinct resident");
+      if (targetId === objectId || !steps?.residents)
+        reading.report(
+          "INVALID_POLICY",
+          at + ".targetId",
+          "expected permission to hurt a distinct resident",
+        );
       return { kind, objectId, targetId };
     }
     return { kind, objectId };
@@ -70,13 +78,13 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   if (kind === "give") {
     const recipientId = other("recipientId");
     if (recipientId === objectId || !reading.policy.mobility?.acceptsGifts.includes(recipientId))
-      fail("INVALID_POLICY", at + ".recipientId", "expected a distinct gift recipient");
+      reading.report("INVALID_POLICY", at + ".recipientId", "expected a distinct gift recipient");
     return { kind, objectId, recipientId };
   }
   if (kind === "swap") {
     const leaveId = other("leaveId");
     if (leaveId === objectId)
-      fail("INVALID_POLICY", at + ".leaveId", "expected a different thing to leave");
+      reading.report("INVALID_POLICY", at + ".leaveId", "expected a different thing to leave");
     return { kind, objectId, leaveId };
   }
   return { kind, objectId };
@@ -95,7 +103,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       new Map(space.exits.map((exit) => [exit.name, exit.to])),
     ]),
   );
-  return rounds.map((entry, i) => {
+  function readRound(entry: unknown, i: number): ResidentRound {
     const at = path + "[" + i + "]";
     const raw = exact(
       entry,
@@ -104,40 +112,51 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       at,
       "INVALID_POLICY",
     );
-    const actorId = unique(raw.actorId, at + ".actorId", actors);
+    const actorId = text(raw.actorId, at + ".actorId", "INVALID_POLICY");
+    if (actors.has(actorId))
+      reading.report("INVALID_POLICY", at + ".actorId", "duplicate round for resident");
+    actors.add(actorId);
     if (!entityIds.has(actorId))
-      fail("INVALID_POLICY", at + ".actorId", "expected a visitor entity");
+      reading.report("INVALID_POLICY", at + ".actorId", "expected a visitor entity");
     const startSpaceId = text(raw.startSpaceId, at + ".startSpaceId", "INVALID_POLICY");
     if (!spaceIds.has(startSpaceId))
-      fail("INVALID_POLICY", at + ".startSpaceId", "expected a visitor space");
+      reading.report("INVALID_POLICY", at + ".startSpaceId", "expected a visitor space");
     const intervalMs = nonNegativeInteger(raw.intervalMs, at + ".intervalMs", "INVALID_POLICY");
     if (!intervalMs) fail("INVALID_POLICY", at + ".intervalMs", "expected a positive interval");
     const repeat = Object.hasOwn(raw, "repeat") ? flag(raw.repeat, at + ".repeat") : undefined;
     const learnFromDrops =
       Object.hasOwn(raw, "learnFromDrops") && flag(raw.learnFromDrops, at + ".learnFromDrops");
     if (learnFromDrops && !repeat)
-      fail("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
+      reading.report("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
     let room = startSpaceId;
-    const steps = list(raw.steps, at + ".steps").map((item, j) => {
-      const here = at + ".steps[" + j + "]";
-      const step = readStep(item, here, actorId, reading);
-      if (step.kind === "go") {
-        const to = exits.get(room)?.get(step.exit);
-        if (!to || !spaceIds.has(to))
-          fail(
-            "INVALID_POLICY",
-            here + ".exit",
-            "expected an exit to a visitor space from " + room,
-          );
-        room = to;
-      }
-      return step;
-    });
-    if (!steps.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
-    if (learnFromDrops && steps[0]?.kind !== "inspect")
-      fail("INVALID_POLICY", at + ".steps", "start a learned round with an inspection");
-    if (repeat && room !== startSpaceId)
-      fail("INVALID_POLICY", at + ".repeat", "a repeating round must return to its start");
+    const items = list(raw.steps, at + ".steps");
+    if (!items.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
+    const parsed = items.map((item, j) =>
+      checkGroup(reading.report, () => {
+        const here = at + ".steps[" + j + "]";
+        const step = readStep(item, here, actorId, reading);
+        if (step.kind === "go") {
+          const to = exits.get(room)?.get(step.exit);
+          if (!to || to === room || !spaceIds.has(to))
+            reading.report(
+              "INVALID_POLICY",
+              here + ".exit",
+              "expected an exit to another visitor space from " + room,
+            );
+          else room = to;
+        }
+        return step;
+      }),
+    );
+    const steps = readableEntries(parsed);
+    if (learnFromDrops && parsed[0] && parsed[0].kind !== "inspect")
+      reading.report("INVALID_POLICY", at + ".steps", "start a learned round with an inspection");
+    if (repeat && steps.length === items.length && room !== startSpaceId)
+      reading.report(
+        "INVALID_POLICY",
+        at + ".repeat",
+        "a repeating round must return to its start",
+      );
     return {
       actorId,
       startSpaceId,
@@ -146,7 +165,10 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       ...(learnFromDrops && { learnFromDrops }),
       steps,
     };
-  });
+  }
+  return readableEntries(
+    rounds.map((entry, i) => checkGroup(reading.report, () => readRound(entry, i))),
+  );
 }
 
 export const residentRoundsDeclaration: VisitorDeclaration<"residentRounds"> = {

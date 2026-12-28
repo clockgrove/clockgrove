@@ -115,7 +115,7 @@ export const option: GameOption = {
     "noHints",
   ],
   reader:
-    ({ record, fail, told, each, whole, text }) =>
+    ({ record, fail, report = fail, told, each, whole, text }) =>
     ({ raw, at }, { score }) => {
       const costs: Partial<Record<GameHintLevel, number>> = {};
       if (raw.hintCosts !== undefined) {
@@ -180,11 +180,13 @@ export const option: GameOption = {
         };
       }
       if (raw.hints === undefined) return replies;
+      const named = new Set<string>();
       const hints = each(raw.hints, `${at}.hints`, MAX_GAME_POINTS, (one, inner): GameHint => {
         const input = record(one, inner, [...GAME_HINT_LEVELS], ["point"]);
         const point = score?.points.find(({ id }) => id === input.point)?.id;
-        if (input.point !== undefined && point === undefined)
-          fail(CODE, `${inner}.point`, "expected one of the score's points");
+        if (input.point !== undefined && (point === undefined || named.has(point)))
+          report(CODE, `${inner}.point`, "expected a distinct point of the score");
+        if (point !== undefined) named.add(point);
         return {
           ...(point !== undefined && { point }),
           nudge: told(input.nudge, `${inner}.nudge`),

@@ -8,7 +8,7 @@ import {
 
 export { FACT_SIZES, MATERIAL_KINDS, type MaterialKind, materialKind } from "@clockgrove/domain";
 
-import { fail } from "./errors.js";
+import { fail, type PolicyConflicts } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
 export const THING_FACTS = [
@@ -328,11 +328,20 @@ export function checkFacts(
     | undefined,
   kinds: ReadonlySet<string> = new Set(),
 ): FactSubject[] {
+  return collectFactSubjects(record, policy, kinds, fail);
+}
+
+export function collectFactSubjects(
+  record: readonly PlainFactRecord[],
+  policy: Parameters<typeof checkFacts>[1],
+  kinds: ReadonlySet<string>,
+  report: PolicyConflicts["report"],
+): FactSubject[] {
   const things = new Set(policy?.entities.map((entity) => entity.id));
   const places = new Set(policy?.spaces.map((space) => space.id));
   record.forEach((entry, index) => {
     if (entry.fact === "propulsion" && !policy?.carrying)
-      fail(
+      report(
         "MALFORMED_SOURCE",
         `manifest.facts[${index}].subject`,
         "a carrier needs carrying enabled",
@@ -345,7 +354,7 @@ export function checkFacts(
           ? places.has(entry.subject)
           : entry.subject === VISITOR_BODY || kinds.has(entry.subject);
     if (!policy || !known)
-      fail("MALFORMED_SOURCE", `manifest.facts[${index}].subject`, "unknown subject");
+      report("MALFORMED_SOURCE", `manifest.facts[${index}].subject`, "unknown subject");
   });
   if (!policy) return [];
   const recorded = new Set(record.map((entry) => `${entry.subject}\n${entry.fact}`));

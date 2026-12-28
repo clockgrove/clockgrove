@@ -148,6 +148,32 @@ BEGIN
     SELECT placed.space_id INTO placed_space
       FROM clockgrove.space_placements(NEW.tenant_id, NEW.world_id, NEW.timeline_id) AS placed
      WHERE placed.actor_id = NEW.actor_id;
+    -- A guest addresses a resident through a line it heard in the physical place.
+    -- The event id selects evidence only. It grants nothing without the guest's own
+    -- membership, participant row and the journal's witness list.
+    IF NEW.wake_of IS NULL AND NULLIF(current_setting('app.heard_guest_event', true), '') IS NOT NULL
+       AND EXISTS (
+         SELECT 1 FROM clockgrove.events e
+           JOIN clockgrove.conversation_participants cp ON cp.tenant_id=e.tenant_id
+            AND cp.session_id=NEW.session_id AND cp.principal_id=e.principal_id
+            AND cp.persona_id=e.attribution->>'personaId'
+           JOIN clockgrove.world_memberships m ON m.tenant_id=e.tenant_id AND m.world_id=e.world_id
+            AND m.timeline_id=e.timeline_id AND m.space_id=NEW.space_id AND m.principal_id=cp.principal_id
+            AND m.membership_id=e.attribution->>'worldMembershipId' AND m.persona_id=cp.persona_id
+          WHERE (e.tenant_id,e.world_id,e.timeline_id,e.partition_id)=
+                (NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.partition_id)
+            AND e.event_id=current_setting('app.heard_guest_event', true)
+            AND e.principal_id=clockgrove.runtime_principal_id()
+            AND NOT EXISTS (
+              SELECT 1 FROM clockgrove.conversation_participants other
+               WHERE other.tenant_id=cp.tenant_id AND other.session_id=cp.session_id
+                 AND other.principal_id<>cp.principal_id)
+            AND e.command_id LIKE 'guest-talk:%:said'
+            AND e.event_type = 'VisitorSpeech' AND e.payload->'witnesses' ? NEW.actor_id
+            AND 'world-guest'=ANY(m.roles) AND clockgrove.membership_in_force(m)
+       ) THEN
+      placed_space := NEW.space_id;
+    END IF;
     IF placed_space IS DISTINCT FROM NEW.space_id AND placed_space IS NOT NULL THEN
       RAISE EXCEPTION 'conversation not found: a session addresses an actor in its own space'
         USING ERRCODE = 'P0002';

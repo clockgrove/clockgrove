@@ -9,7 +9,7 @@ import {
 import { createScheduleQueue } from "../scheduler.js";
 import { integrateThirst } from "../systems/wellbeing/wellbeing.js";
 import { integrateNeedsWith } from "../world/continuous.js";
-import { enoughEvents } from "../world/idle.js";
+import { enoughEvents, roundDeadline } from "../world/idle.js";
 import type { WorldKernelInput } from "../world/input.js";
 import { validateDecisionQueue } from "../world/schedules.js";
 
@@ -289,7 +289,7 @@ export class ResidentIndex {
     for (const round of input.search?.map.residentRounds ?? []) {
       const cursor = cursors.get(round.actorId);
       cursors.delete(round.actorId);
-      const at = cursor ? cursor.nextAt : BigInt(round.intervalMs);
+      const at = cursor ? roundDeadline(cursor) : BigInt(round.intervalMs);
       if (at === null || at > target) continue;
       // Custody and inspection use named things. Travel and damage can
       // change other residents' physical thresholds during the same leg.
@@ -297,8 +297,10 @@ export class ResidentIndex {
       named.add(round.actorId);
       for (const step of round.steps) if (step.kind === "drop") named.add(step.objectId);
     }
-    for (const cursor of cursors.values())
-      if (cursor.nextAt !== null && cursor.nextAt <= target) named.add(cursor.actorId);
+    for (const cursor of cursors.values()) {
+      const at = roundDeadline(cursor);
+      if (at !== null && at <= target) named.add(cursor.actorId);
+    }
     if (
       named.size &&
       (input.attending?.size ||

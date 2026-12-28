@@ -1,0 +1,4 @@
+{
+  "kind": "goes back",
+  "reason": "Rule firings. A firing's id names the line, so the same firing on the new one is another. One made before the act whose command ran after it waits again under a new id, and its command runs anew. A pass over rules or perceptions that an undo overtakes records nothing, and a firing set aside runs no command."
+}
