@@ -1,4 +1,10 @@
-import { visitorBodySenses, visitorDark, visitorHandle, visitorItemById } from "@clockgrove/kernel";
+import {
+  screenedByCover,
+  visitorBodySenses,
+  visitorDark,
+  visitorHandle,
+  visitorItemById,
+} from "@clockgrove/kernel";
 import { presentVisitors } from "@clockgrove/persistence";
 import { recognisesVisitorsAt } from "../scene-perceptions.js";
 import type { Look } from "./family.js";
@@ -64,7 +70,12 @@ export async function peopleHere(
     return [];
   const previous = rosters.get(look);
   if (previous) return previous;
-  const people = presentVisitors(client, authorization, visitor, sight.beside);
+  const people = presentVisitors(
+    client,
+    authorization,
+    visitor,
+    sight.beside.filter((body) => !screenedByCover(state, view.spaceId, body.coverId)),
+  );
   rosters.set(look, people);
   return people;
 }

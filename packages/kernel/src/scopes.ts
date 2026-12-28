@@ -114,7 +114,7 @@ function roundThings(input: WorldKernelInput, through: unknown) {
       ),
       ...(headerOf(input).structure ?? []).map((part) => part.id),
       ...round.steps.flatMap((step) =>
-        step.kind === "go"
+        step.kind === "go" || step.kind === "inspect"
           ? []
           : step.kind === "strike" && step.targetId
             ? [step.objectId, step.targetId]

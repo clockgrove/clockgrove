@@ -132,13 +132,14 @@ it("searches and replays recall only for a player who knows the thing at entry",
       pickup,
       gift,
       { player: 2, kind: "offer", act: { kind: "accept-gift", personId: "guest-1" } },
+      { player: 2, kind: "offer", act: { kind: "own-allow", objectId, to: "guest-1" } },
       { ...move, player: 2 },
       { ...recall, player: 1 },
       pickup,
     ]),
   ).toMatchObject({
     status: "ok",
-    result: { ending: "returned", steps: 6 },
+    result: { ending: "returned", steps: 7 },
   });
   for (const path of [
     [pickup, { ...recall, player: 1 }],

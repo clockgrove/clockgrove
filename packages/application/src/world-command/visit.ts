@@ -30,7 +30,7 @@ import type { JournalExecuteRequest } from "../journal.js";
 import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace } from "../visitor/crossing.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
-import { plainTry, withdrawal } from "../visitor/families.list.js";
+import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
 import type {
   InstalledVisitorPolicy,
   JudgedAct,
@@ -95,7 +95,7 @@ export interface Visit {
  * on a plot or an offer, the goods of everyone it is between, and for words that may stop a walk what
  * the kernel reads to stop it. The kernel's place adds every actor, and
  * what is inside the things the act names or those people hold. `undefined` for an act that makes or
- * removes things, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
+ * removes things without naming them first, as one that may divide an amount does, and for a referee's, which read the world whole (`reads` of its family).
  */
 export function visitorPlace(
   { admitted, installed: { policy } }: Visit,
@@ -105,9 +105,14 @@ export function visitorPlace(
   world: CommandWorld,
   perceiver: WorldPerceptionPolicy | undefined,
 ): PlaceSeeds | undefined {
-  // A landing needs every voter and every body in the landing room.
+  // A landing needs every voter and every body in the landing room. Bringing a desk
+  // item puts it directly in hand and cannot trigger a landing.
   const steps = policy.playerNeeds?.harmSteps;
-  if (steps?.deepWater || steps?.fall || (steps?.collapse && world.structure)) return undefined;
+  if (
+    request.command.type !== VISITOR_BRING &&
+    (steps?.deepWater || steps?.fall || (steps?.collapse && world.structure))
+  )
+    return undefined;
   if (
     locked.players?.some(
       (p) =>
