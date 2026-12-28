@@ -81,6 +81,7 @@ it("lets only the app follow its player and choose a current act once", {
   });
   const visitor = (await call("play_join", { invitation: room.value.invitation })).value;
   const player = { token: visitor.token };
+  await call("play_act", { token: room.value.token, action: { kind: "sleep", allowSkip: true } });
   const sleep = { kind: "sleep", minutes: 1 };
   const wait = { kind: "wait" };
   for (const action of [sleep, wait]) {

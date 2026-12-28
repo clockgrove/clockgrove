@@ -10,8 +10,19 @@ defineSharedTool<{ token: string }>({
     "Read the player's look and complete choices in may.act without generating pictures.",
   properties: { token: text },
   readOnly: true,
-  run: (shared, args, context) => sharedRun("play_look")(shared, args, context),
-  tell,
+  async run(shared, args, context) {
+    let state: Fields;
+    try {
+      state = await sharedRun("play_look")(shared, args, context);
+    } catch (error) {
+      if (shared.refusalOf(error)?.status !== 409) throw error;
+      // A stepped-out player has no visible place but can still return.
+      const away = await tell(shared, args.token, {}, false);
+      if (!list(message(away.may)?.act).length) throw error;
+      return away;
+    }
+    return tell(shared, args.token, state, true);
+  },
 });
 
 defineSharedTool<{ token: string; action: Fields }>({
@@ -22,9 +33,10 @@ defineSharedTool<{ token: string; action: Fields }>({
   keyed: true,
   async run(shared, { token, action }, context) {
     // Project the offers again without consuming unread perceptions on a refusal.
-    const scope = await shared.scopeOf(token);
-    const look = await shared.lookAt(token, scope);
-    const current = await tell(shared, token, { look }, true);
+    await shared.charge(token);
+    const current = await tell(shared, token, {}, false);
+    const failure = message(current.unobserved);
+    if (failure) throw new SharedRefusal(failure);
     const wanted = orderedJson(action);
     const offered = list(message(current.may)?.act).find(
       (choice) => orderedJson(choice) === wanted,
