@@ -219,7 +219,8 @@ export async function runWorldCommand(
   const members = perception && declaredActors(perception);
   const learns =
     beliefs && members ? (id: string) => members.has(id) && learningOn(beliefs, id) : undefined;
-  const decides = behavior && (!visit || decision) && learns;
+  const decides =
+    behavior && (!visit || (decision && !family?.unlearned?.includes(type))) && learns;
   const journalRequest: JournalExecuteRequest = {
     authorization,
     command,

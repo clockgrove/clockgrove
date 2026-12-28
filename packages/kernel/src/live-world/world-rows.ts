@@ -49,7 +49,7 @@ interface RowedCollection {
   /** Where the collection sits in a `WorldState`: a top-level field, or a field of one. */
   readonly path: readonly [string] | readonly [string, string];
   /** The item's row key, or `undefined` when it has none. */
-  readonly key: (item: Readonly<Record<string, unknown>>) => string | undefined;
+  readonly key: (item: unknown) => string | undefined;
   /**
    * How a thing's rows are found: keyed by the thing's id, or through a place index. Those of
    * `"dead"` belong to no thing, and each place holds all of them. Those of `"persona"` are visitors,
@@ -64,13 +64,13 @@ export const WORLD_HEADER_KEY = "header";
 
 const field =
   (name: string) =>
-  (item: Readonly<Record<string, unknown>>): string | undefined => {
-    const value = item[name];
+  (item: unknown): string | undefined => {
+    const value = isRecord(item) ? item[name] : undefined;
     return typeof value === "string" && value.length > 0 ? value : undefined;
   };
 
 /** A carried record is unique by its holder and channel; the key is exact for any two strings. */
-const carriedKey = (item: Readonly<Record<string, unknown>>): string | undefined => {
+const carriedKey = (item: unknown): string | undefined => {
   const objectId = field("objectId")(item);
   const channel = field("channel")(item);
   return objectId === undefined || channel === undefined
@@ -78,7 +78,7 @@ const carriedKey = (item: Readonly<Record<string, unknown>>): string | undefined
     : JSON.stringify([objectId, channel]);
 };
 
-const visitorRowKey = (item: Readonly<Record<string, unknown>>): string | undefined => {
+const visitorRowKey = (item: unknown): string | undefined => {
   const ids = ["principalId", "worldMembershipId", "personaId"].map((name) => field(name)(item));
   return ids.includes(undefined) ? undefined : visitorKey(item as unknown as VisitorIdentity);
 };
@@ -92,7 +92,12 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "water", path: ["ecology", "waterHolders"], key: field("objectId"), of: "self" },
   { table: "lifecycle", path: ["lifecycle", "entries"], key: field("objectId"), of: "self" },
   { table: "lineage", path: ["lifecycle", "lineage"], key: field("objectId"), of: "dead" },
-  { table: "household", path: ["lifecycle", "households"], key: () => undefined, of: "household" },
+  {
+    table: "household",
+    path: ["lifecycle", "households"],
+    key: (item) => (typeof item === "string" && item.length ? item : undefined),
+    of: "household",
+  },
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
   { table: "surface-carried", path: ["surfaces", "carried"], key: carriedKey, of: "holder" },
   { table: "visitor", path: ["visitors"], key: visitorRowKey, of: "persona" },
@@ -126,12 +131,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function itemKey(collection: RowedCollection, item: unknown) {
-  if (collection.of === "household")
-    return typeof item === "string" && item.length ? item : undefined;
-  return isRecord(item) ? collection.key(item) : undefined;
-}
-
 interface Keyed {
   readonly items: readonly (readonly [string, unknown])[];
   /** Whether the items are in strictly ascending key order. */
@@ -152,7 +151,7 @@ function itemsOf(
   const seen = new Set<string>();
   let ascending = true;
   for (const item of items) {
-    const key = itemKey(collection, item);
+    const key = collection.key(item);
     if (key === undefined || seen.has(key)) return undefined;
     const previous = keyed.at(-1)?.[0];
     if (previous !== undefined && compare(previous, key) >= 0) ascending = false;
@@ -311,7 +310,7 @@ export function worldValueFromRows(rows: Iterable<Row>): WorldState {
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
     // The state drops the keys, so its hash cannot vouch for them.
     for (const [key, item] of held)
-      if (itemKey(collection, item) !== key)
+      if (collection.key(item) !== key)
         throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
       ? rankedKeys(
@@ -525,7 +524,7 @@ function itemsIn(state: WorldState, table: string): ReadonlyMap<string, unknown>
   if (collection === undefined) throw new RowStoreError(`rows of an unknown table ${table}`);
   return new Map(
     itemsAt(state as unknown as Record<string, unknown>, collection).flatMap((item) => {
-      const key = itemKey(collection, item);
+      const key = collection.key(item);
       return key === undefined ? [] : [[key, item] as const];
     }),
   );

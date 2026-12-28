@@ -812,7 +812,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ" },
               () =>
                 asWorldOwner(client, authorization, memory.scope, () =>
-                  readHeldGuards(client, memory.scope, ids),
+                  readHeldGuards(client, request.command.target, ids),
                 ),
             ),
           );

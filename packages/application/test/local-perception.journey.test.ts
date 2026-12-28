@@ -96,15 +96,15 @@ it("reads local witnesses for pickup and speech independently of distant househo
           actors,
           modality: "sight",
           modalities: {},
-
           policy: {
             version: 3,
             modalities: [
               { modality: "sight", range: 20000 },
               { modality: "sound", range: 20000 },
             ],
+            // Exercise distant access rules within the resolver list bound.
             access: residents
-              .slice(1)
+              .slice(1, 4097)
               .map(({ objectId }) => ({ observerId: objectId, effect: "deny" })),
             attention: [],
             occlusions: [],
@@ -231,6 +231,10 @@ it("reads local witnesses for pickup and speech independently of distant househo
     }
     expect(asked).toEqual([[owner!.objectId]]);
     expect(inspected).toBe(0);
+    expect(steps).toEqual([
+      [25, 0],
+      [30, 2],
+    ]);
     expect(live.document.state.lifecycle?.households).toEqual(state.lifecycle?.households);
     counts.push(steps);
   }
