@@ -1140,7 +1140,7 @@ it("lets the keeper use a hidden tool received by trade or gift without borrowin
       { objectId: "lamp" as ObjectId, to: { kind: "persona", personaId: visitor.personaId } },
     ],
   });
-  for (const state of [given.state, traded]) {
+  const strike = async (state: WorldState, rules = map) => {
     const used = await live(
       "visitor.ask",
       {
@@ -1149,9 +1149,22 @@ it("lets the keeper use a hidden tool received by trade or gift without borrowin
       },
       state,
       [],
-      { map, holds: { glass: "keeper" } },
+      { map: rules, holds: { glass: "keeper" } },
     );
     expect(used.answer?.outcome ?? used.refusal).toEqual("done");
     expect(used.of("stone")?.useCondition?.mark).toBe(1);
-  }
+    return used;
+  };
+  await strike(given.state);
+  await strike(traded);
+
+  // The asker can also point out an initially held tool or a hidden target for this act.
+  const found = recordDiscovery(physical, physical.visitors![0]!, objectId);
+  const initial = await strike(found);
+  expect(initial.of("glass")?.carriage?.residents).toBeUndefined();
+  const pointed = await strike(recordDiscovery(traded, traded.visitors![0]!, "stone" as ObjectId), {
+    ...map,
+    entities: map.entities.map((e) => (e.id === "stone" ? { ...e, discoverBy: "touch" } : e)),
+  });
+  expect(pointed.of("stone")?.carriage?.residents).toBeUndefined();
 });

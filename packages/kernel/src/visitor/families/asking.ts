@@ -27,7 +27,6 @@ import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
 import { decideTeaching, tiredDenial } from "../know-how.js";
-
 import { bearingDenial } from "../lifts.js";
 import { visitorDark } from "../light.js";
 import { bodyKind, thingName } from "../loads.js";
@@ -229,6 +228,11 @@ export function decideAskedAct(
     const target = visitorItemById(policy, targetId);
     if (target?.irreversible || target?.irreversibleUses?.includes(use))
       return declined(`${who} will not do what cannot be undone.`);
+    // The asker can point out what they found for this act without teaching it permanently.
+    const known = residentSenses(state, characterId, self, senses?.burning ?? []);
+    const pointed = senses?.discoveries.flatMap((found) =>
+      found.personaId === personaId ? [{ ...found, personaId: self }] : [],
+    );
     const limit = visitorUseLimit(
       policy,
       theirs,
@@ -237,7 +241,11 @@ export function decideAskedAct(
         person,
         spaceId,
         asked: { by: personaId },
-        senses: residentSenses(state, characterId, self, senses?.burning ?? []),
+        senses: {
+          ...known,
+          discoveries: [...known.discoveries, ...(pointed ?? [])],
+          shown: [...(known.shown ?? []), ...(senses?.shown ?? [])],
+        },
       },
       { toolId, targetId, use },
       eventId,
