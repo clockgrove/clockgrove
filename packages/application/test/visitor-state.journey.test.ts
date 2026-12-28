@@ -23,6 +23,7 @@ import {
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
+import { parseVisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import {
   createPartitionSnapshot,
   encodePartitionState,
@@ -662,25 +663,32 @@ it("calls a brought photograph and a bag's contents back independently", async (
     ...policy,
     carrying: true,
     bringing: { level: "words", photograph: { becomes: "a print" } },
-    games: [
-      {
-        id: "race",
-        name: "Race",
-        about: "Reach the cellar.",
-        players: { min: 2, max: 2 },
-        start: { on: "players" },
-        endings: [
-          {
-            id: "end",
-            name: "Done",
-            how: "Walk.",
-            says: "Done.",
-            result: "win",
-            when: { is: "player-in", space: "cellar" },
-          },
-        ],
-      },
-    ],
+    games: parseVisitorPolicy({
+      type: "clockgrove.visitor-policy",
+      schemaVersion: 1,
+      entrySpaceId: den.spaceId,
+      spaces: policy.spaces,
+      entities: [],
+      games: [
+        {
+          id: "race",
+          name: "Race",
+          about: "Reach the cellar.",
+          players: { min: 2, max: 2 },
+          start: { on: "players" },
+          endings: [
+            {
+              id: "end",
+              name: "Done",
+              how: "Walk.",
+              says: "Done.",
+              result: "win",
+              when: { is: "player-in", space: "cellar" },
+            },
+          ],
+        },
+      ],
+    }).games,
   });
   for (const who of [ada, bob]) await place.act("visitor.join", {}, who);
   const move = async (by: VisitorIdentity, action: object) => {
@@ -689,6 +697,10 @@ it("calls a brought photograph and a bag's contents back independently", async (
   };
   expect(
     (await place.act("visitor.commons", { action: { kind: "game-start", game: "race" } }, ada))
+      .outcome,
+  ).toBe("committed");
+  expect(
+    (await place.act("visitor.commons", { action: { kind: "game-join", gameId: "game-1" } }, bob))
       .outcome,
   ).toBe("committed");
   expect(
