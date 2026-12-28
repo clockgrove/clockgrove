@@ -5,6 +5,7 @@ import { heldWords } from "./ways.js";
 
 import type { ObjectId, SpaceId, SpatialFrameId, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  afterSharedCarry,
   borneBy,
   type CharacterEventData,
   characterHolder,
@@ -59,6 +60,7 @@ import {
   type Visitor,
   visitorInventory,
 } from "./possessions.js";
+import { observedMove } from "./scene.js";
 
 /** Whoever does an act of lifting, with what only the owner of their command knows of them. */
 export type Lifter = Pick<Visitor, "roles" | "senses"> & {
@@ -677,6 +679,22 @@ export function decideLiftCarried(
       ...(along.size > 0 && { along: [...along].sort() }),
     },
   };
+  const travelers = bearers.flatMap((person) =>
+    person.kind === "persona" ? bodiesIn(state, person, from) : [],
+  );
+  if (travelers.length) {
+    const after = afterSharedCarry(state, carried.payload);
+    const views = Object.fromEntries(
+      travelers.map((body) => [
+        visitorKey(body),
+        observedMove(policy, body, state, after, from, crossing.spaceId),
+      ]),
+    );
+    return {
+      ok: true,
+      events: [{ ...carried, payload: { ...carried.payload, views } }] as const,
+    } as const;
+  }
   return { ok: true, events: [carried] as const } as const;
 }
 

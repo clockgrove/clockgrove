@@ -1028,7 +1028,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   )
                 : opened;
             const turn = await visitorTurn(context.shared, String(given.token), result, {
-              turnMedia: clip ? "radio" : turnMedia,
+              turnMedia: clip ? "radio" : (turnMedia ?? (turns ? "preferred" : undefined)),
               clip,
               presents,
             });

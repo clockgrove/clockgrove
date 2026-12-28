@@ -120,9 +120,9 @@ it("gives a stored world the visitors its journal tells of", async () => {
     const before = forgetVisitors(state);
     const old = encodePartitionState({ state: before, schedules: [], randomState });
     expect(written.stateHash).toBe(worldStateHash(state));
-    // The release that first stored visitors predates the movement counter.
+    // The release that first stored visitors predates the movement counter and map observations.
     const kept = encodePartitionState({
-      state: { ...state, visitors: state.visitors!.map(({ moves, ...body }) => body) },
+      state: { ...state, visitors: state.visitors!.map(({ moves, places, ...body }) => body) },
       schedules: [],
       randomState,
     });
