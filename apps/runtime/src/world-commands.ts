@@ -1237,38 +1237,51 @@ export class PostgreSqlCommandOwner {
     };
   }
 
+  /** Only a look delivered to a visitor advances read progress. Internal looks and the
+   * guest tools (which acknowledge the combined feed separately) leave it alone. */
+  async visitorLook(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    kept: KeptLooks | undefined,
+    play: boolean,
+    remember: boolean,
+  ): Promise<VisitorLook> {
+    const record =
+      remember &&
+      !isWorldWatcher(context) &&
+      context.grants.some((grant) => grant === "runtime:world-observe") &&
+      context.privacyCeiling.allowedCategories.includes("public_scene");
+    return this.look(
+      scope,
+      context,
+      kept,
+      play,
+      record
+        ? (partitionId, through) =>
+            rememberVisitorLook(
+              this.client,
+              worldAuthorization(context),
+              { ...scope, partitionId },
+              through,
+            )
+        : undefined,
+    );
+  }
+
   /** With `kept`, the space owner's memory, a look reads the things in view rather than every row. */
   async look(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
     kept?: KeptLooks,
     play = true,
-    remember = false,
+    onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
     const glanced = kept && (await this.glancedLook(scope, context, kept));
-    const { read, sight } = glanced ?? (await this.fullLook(scope, context, kept));
-    const answer = await this.projectLook(read, context, sight, play);
-    if (
-      answer.ok &&
-      remember &&
-      !read.watching &&
-      context.grants.some((grant) => grant === "runtime:world-observe") &&
-      context.privacyCeiling.allowedCategories.includes("public_scene")
-    )
-      await rememberVisitorLook(
-        this.client,
-        read.authorization,
-        read.visitor,
-        read.state.coveredHeadSequence,
-      );
-    return answer;
-  }
-
-  private async fullLook(scope: RuntimeScope, context: TrustedExecutionContext, kept?: KeptLooks) {
+    if (glanced) return this.projectLook(glanced.read, context, glanced.sight, play, onSeen);
     const read = await this.visitorRead(scope, context, "look");
     const sight = await this.visitorSight(read);
     kept?.looked(scope, read.state, sight.brought);
-    return { read, sight };
+    return this.projectLook(read, context, sight, play, onSeen);
   }
 
   /**
@@ -1399,6 +1412,7 @@ export class PostgreSqlCommandOwner {
     context: TrustedExecutionContext,
     sight: ReturnType<typeof sightOf>,
     play: boolean,
+    onSeen?: (partitionId: string, through: bigint) => Promise<void>,
   ): Promise<VisitorLook> {
     const { authorization, state, resources, visitor, watching } = read;
     const world = state.document.state;
@@ -1426,6 +1440,7 @@ export class PostgreSqlCommandOwner {
       watching,
       clockPolicy: state.clockPolicy,
     });
+    await onSeen?.(visitor.partitionId, state.coveredHeadSequence);
     return {
       ...view,
       ...fields,

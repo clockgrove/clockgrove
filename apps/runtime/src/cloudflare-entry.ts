@@ -4717,7 +4717,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context, true);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
-            owner.look(scope, context, undefined, hasMemberPlay(env), remember),
+            owner.visitorLook(scope, context, undefined, hasMemberPlay(env), remember),
           );
         },
         visitorContext: async (asked, caller, revision) => {
