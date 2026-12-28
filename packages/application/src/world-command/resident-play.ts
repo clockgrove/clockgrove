@@ -117,7 +117,8 @@ function choicesFor(
     if (kind === "game-agree" && player.agrees) return;
     // An authored move can name a particular card, but cannot probe a hidden hand by ordering it.
     if (isRecord(move.payload.action)) {
-      const { pieceId, pieceIds } = move.payload.action;
+      const { pieceId, pieceIds, recipient } = move.payload.action;
+      if(isRecord(recipient) && recipient.kind==="character" && recipient.objectId===body.personaId)return;
       const named = Array.isArray(pieceIds) ? pieceIds : pieceId ? [pieceId] : [];
       if (named.some((id) => !hand?.pieces.some((piece) => piece.id === id))) return;
     }

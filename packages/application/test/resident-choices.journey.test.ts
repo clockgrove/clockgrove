@@ -36,8 +36,8 @@ return result.events.map(e=>(e.payload as {fact?:object})?.fact).filter(Boolean)
 return {world,menus,play};
 }
 
-it("offers the hammer then a local person, and passes only with no move",async()=>{
-const {world,menus,play}=await table(["take","give"],[hammer],[/pick up .*hammer/i,/give .*hammer to visitor-person-1/i]);
+it("offers a legal pickup and hands the hammer to a local player",async()=>{
+const {world,menus,play}=await table(["take","give","accept-gift"],[hammer],[/pick up .*hammer/i,/give .*hammer to visitor-person-1/i]);
 await play();
 expect(menus[0]).toEqual([expect.stringMatching(/pick up .*hammer/i)]);
 expect(world.thing(hammer)?.heldBy).toEqual({kind:"character",objectId:actorId});
@@ -45,6 +45,9 @@ await play();
 expect(menus[1]).toContainEqual(expect.stringMatching(/give .*hammer to visitor-person-1/i));
 expect(menus.flat()).not.toContain("Pass this turn");
 expect(world.state().gifts).toMatchObject([{from:{personaId:actorId},to:{personaId:"visitor-person-1"},objectId:hammer}]);
+const giftId=world.state().gifts![0]!.id;
+expect((await world.act("ada","visitor.mobility",{action:{kind:"accept-gift",giftId}})).refusal).toBeUndefined();
+expect(world.thing(hammer)?.heldBy).toEqual({kind:"persona",personaId:"visitor-person-1"});
 });
 
 it("plays a missed pickup, succeeds, then can only pass",async()=>{
@@ -63,13 +66,13 @@ expect(menus[2]).toEqual(["Pass this turn"]);
 });
 
 it("confirms breaking a chair and chooses its material to mend the desk",async()=>{
-const {world,menus,play}=await table(["take","use"],[hammer,"beacon.chair","beacon.desk"],[/pick up .*hammer/i,/hit .*settle/i,/hit .*settle/i,/mend .*desk.*using .*settle/i]);
+const {world,menus,play}=await table(["take","use"],[hammer,"beacon.chair","beacon.desk"],[/pick up .*hammer/i,/hit .*Chair/i,/hit .*Chair/i,/mend .*desk.*using board/i]);
 await play();
 await play();
 expect(world.thing("beacon.chair")?.damage?.step).toBe("cracked");
 await play();
 expect(world.thing("beacon.chair")).toBeUndefined();
 await play();
-expect(menus[3]).toContainEqual(expect.stringMatching(/mend .*desk.*using .*settle/i));
-expect(world.thing("beacon.chair.piece-1")).toBeUndefined();
+expect(menus[3]).toContainEqual(expect.stringMatching(/mend .*desk.*using board/i));
+expect(world.thing("beacon.desk")?.damage).toMatchObject({mended:true});
 });

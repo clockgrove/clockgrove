@@ -152,6 +152,7 @@ export function actFor(
   const recipient = local.length === 1 ? local[0] : undefined;
   // Only a character can confirm here. A player's standing instruction never
   // inherits either the initiating player's receipt or the character's consent.
+  const {warningActHash: previous, ...snapshot}=locked;
   const visit = (admitted: AdmittedVisitorAct, payload: Readonly<Record<string,unknown>>, warningActHash?: string) => runVisit(
     { admitted, installed: rules, ...(wallTime && { wallTime }), referee: undefined },
     {
@@ -164,8 +165,8 @@ export function actFor(
       },
     },
     {
-      ...locked,
-      ...(actor && {warningActHash}),
+      ...(actor?snapshot:locked),
+      ...(warningActHash && {warningActHash}),
       document: after,
       visitorAnchor: body.spaceId,
       visitorListeners: listeners,

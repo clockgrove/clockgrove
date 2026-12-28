@@ -1,12 +1,12 @@
 import {
-  createWorldState,
+  createWorldState, findEntity,isCharacter,
   type GiftFact,
   type VisitorIdentity,
   visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
 import {
-  type MobilityAction,
+  type MobilityAction,actingAs,actingHolder,
   sensesOf,
   visitorDark,
   visitorItem,
@@ -133,8 +133,16 @@ export function answerGift(act: VisitorAct, held: Held, reply: Reply) {
   if (reply.kind !== "accept-gift") return tell(act, gift, withdraw ? "withdraw" : "decline");
   const { from, to, objectId } = gift;
   const visitors = visitorsOf(act.state);
+  const holder=actingHolder(from);
+  let current=act.current;
+  let roles=act.locked.visitorRoles?.[visitorKey(from)];
+  if(holder.kind==="character"){
+    const actor=findEntity(act.state.entities,holder.objectId);
+    if(!isCharacter(actor)||actor.spaceId!==act.spaceId)return ended();
+    roles=[];
+    current=actingAs({...current,possessions:held.holdings.possessions.filter(({holder})=>holder.kind!=="persona"||holder.personaId!==from.personaId)},holder.objectId).theirs;
+  }else{
   const body = visitors.body(from);
-  const roles = act.locked.visitorRoles?.[visitorKey(from)];
   if (act.locked.players && !act.locked.players.some((p) => same(p, from))) return ended();
   if (!roles && act.policy.mobility?.bindings.some((b) => b.scopeType === "role")) return ended();
   if (
@@ -145,9 +153,11 @@ export function answerGift(act: VisitorAct, held: Held, reply: Reply) {
     (act.locked.visitorRoles && !roles)
   )
     return ended();
-  const giver = { ...act, ...from, standingRoles: roles ?? [], senses: sensesOf(visitors, from) };
+  }
+  const giver = { ...act, ...from, current,standingRoles: roles ?? [], senses: sensesOf(visitors, from) };
   const holdings = {
     ...held.holdings,
+    possessions:current.possessions,
     presentPersonas: [to.personaId],
     presentRecipient: {
       recipientPersonaId: to.personaId,

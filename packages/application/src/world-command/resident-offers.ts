@@ -10,9 +10,9 @@ export function peopleHere(act:VisitorAct) {
  const dark=visitorDark(act.policy,spaceId,state,act.senses);
  if(!senses.includes("sight") || (dark && !senses.includes("hearing"))) return [];
  if(perception){
- const anchor={observerId:personaId,spaceId,ceiling:"full"} as const;
+ const anchor={observerId:"scene:"+personaId,spaceId,ceiling:"full"} as const;
  const result=senseSubject(state,perception.policy,anchor,undefined,`presence:visitor:${state.revision}`,dark?"sound":"sight");
- if(!hasFullDetail(result,personaId))return [];
+ if(!hasFullDetail(result,anchor.observerId))return [];
  }
  const visitors=visitorsOf(state);
  return (act.locked.visitorListeners??[]).flatMap(one=>{
