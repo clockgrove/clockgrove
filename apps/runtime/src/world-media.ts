@@ -178,14 +178,16 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
   let failure: string | undefined;
   async function run() {
     if (signal.aborted) return { spentMicrousd: 0 };
-    // Only an acknowledged command gets the cold-start allowance.
-    const admission = free ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
+    // The direct private binding acknowledges a free job before cold startup.
+    const acknowledge = free && turn.privateGame;
+    const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
     let response: Response;
     try {
       response = await factory.service.fetch("https://factory/" + verb, {
         method: "POST",
         body: input,
         ...(free && { signal }),
+        ...(acknowledge && { headers: { Prefer: "respond-async" } }),
       });
     } finally {
       clearTimeout(admission);
@@ -202,7 +204,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
     if (!response.ok) throw new Error("Media command failed");
     // Same maximum frame as the local runner and container.
     const frame = await readCapped(response, 32 * 1024 * 1024);
-    if (free && frame?.length === 0) {
+    if (acknowledge && frame?.length === 0) {
       failure = discarded;
       return { spentMicrousd: 0 };
     }
