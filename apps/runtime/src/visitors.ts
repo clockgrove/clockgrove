@@ -1,11 +1,11 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
 import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy } from "@clockgrove/domain";
+import type { VisitorBody, WorldState, WorldBehaviorPolicy } from "@clockgrove/domain";
 import {
   type CarryingFact,
   FACT_SENSES,
   indexVisitorMap,
-  visitorBodySenses,
+  visitorBodySenses, observedPlace, type VisitorMap,type VisitorObserver, visitorRoute,
 } from "@clockgrove/kernel";
 import type { InstalledWorldResources } from "@clockgrove/persistence";
 import {
@@ -130,28 +130,16 @@ export function installedVisitors(
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }
 
-export function visitorPlaces(
-  policy: InstalledVisitorPolicy["policy"],
-  route: ReadonlyMap<string, ReadonlySet<string>>,
-  isDark: (spaceId: string) => boolean,
-) {
-  const rooms = new Map(
-    policy.spaces.filter((room) => room.denyEntry === undefined).map((room) => [room.id, room]),
-  );
-  return Array.from(route).flatMap(([spaceId, taken]) => {
-    const room = rooms.get(spaceId);
-    if (!room) return [];
-    if (isDark(spaceId)) return [{ spaceId, name: "Darkness", exits: [] }];
-    return [
-      {
-        spaceId,
-        name: room.name,
-        exits: room.exits.map(({ name, to }) => ({
-          name,
-          taken: taken.has(name),
-          ...(route.has(to) && rooms.has(to) ? { to } : {}),
-        })),
-      },
-    ];
-  });
+/** A map read sees only the local room afresh. The rest comes from the visitor's own history. */
+export function visitorPlaces(policy: VisitorMap, state: WorldState, body: VisitorBody | undefined, observer: VisitorObserver) {
+  const places = new Map(body?.places?.map(place => [place.spaceId,place]));
+  if (body?.spaceId) {
+    const here = observedPlace(policy,body.spaceId,state,observer);
+    if (here) places.set(here.spaceId,here);
+  }
+  const route = visitorRoute(body);
+  return [...places.values()].map(({spaceId,name,light,exits})=>({
+    spaceId,name,light,
+    exits: exits.map(({name,to})=>({name,taken:route.get(spaceId)?.has(name) ?? false,...(places.has(to) && {to})})),
+  }));
 }

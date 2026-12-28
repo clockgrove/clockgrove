@@ -18,7 +18,7 @@ export type LivingScene = {
   lighting: { light: "dark" | "lantern" | "daylight"; burning?: readonly string[] };
   carried: Thing[];
   made: { id: string; name: string; description: string }[];
-  ways: readonly { name: string }[];
+  ways: Room["exits"];
   residents: ReadonlySet<string>;
   inView: NonNullable<ReturnType<typeof visitorInView>>;
   shown: ReadonlyMap<string, Thing>;
@@ -116,10 +116,10 @@ export function livingLook(read: Read): LivingScene {
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
   const room = visitorSpace(policy, base.spaceId);
-  const ways = visible
+  const ways = sight
     ? base.exits
     : (room?.exits ?? []).flatMap((exit) =>
-        (sight && exit.lit) || (room && remembersVisitorExit(policy, observer, room, exit))
+        room && remembersVisitorExit(policy, observer, room, exit)
           ? [{ name: exit.name }]
           : [],
       );

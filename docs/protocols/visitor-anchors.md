@@ -356,15 +356,14 @@ request as look. In `@clockgrove/client`, call `WorldClient.readVisitorMap(crede
 to receive a `VisitorMapView`. A successful response echoes `version: 1`, `tenantId`,
 `worldId`, `timelineId` and the partition's `spaceId` alongside `places`.
 
-Each place has its own `spaceId`, pack `name` and `exits` in pack order. Entering a place
-reveals its public exits while lit. At the map’s journal cut, an unlit dark place
-keeps its space ID but shows `Darkness` and no exits. Each exit carries its `name` and a boolean `taken` that becomes
-true only after a successful crossing from this place. An exit includes `to` only when
-its destination is on the map. A return exit can therefore link to a known place
-even before the visitor takes it.
+Each place has its own `spaceId`, last observed `name`, `light` (daylight, lantern or dark)
+and `exits` in observation order. Entry and departure record the local view. Reading
+the map refreshes only the room where the visitor stands. Darkness reveals no new
+room name and preserves known exits. A first visit in darkness shows `Darkness`.
+Each exit carries its `name` and a boolean `taken` that becomes true after a
+successful crossing from here. Its `to` appears only once both places are known.
 
-The map lists accessible places once in first-entry order through the loaded journal
-sequence, using the matching installed visitor policy. It starts empty before join.
+The map starts empty and lists places once in first-entry order.
 The authenticated principal, membership and persona determine whose visits count.
 An authorization refusal returns 403 as for look.
 
@@ -671,8 +670,9 @@ In sealed rounds each hearing uses the actor of its order. Reading the list leav
 Every successful visitor look includes `moves`, the number of changes of room on this history since joining.
 It starts at zero. Repeating a crossing or being moved counts even in darkness. Refusals and staying put do not.
 
-In darkness look returns `Darkness`, `It is too dark to see.` and empty exits
-and entities. Inventory uses the same public handles and lit groups as movement.
+In darkness look returns `Darkness`, `It is too dark to see.`, no entities and
+only marked or remembered ways. A way taken or its paired return names the last
+known destination in looks, act descriptions and the reading of players’ words. Inventory uses the same public handles and lit groups as movement.
 
 Under the command lock, the visitor adapter takes every visitor from the locked state
 and checks each listener with `visitor_authorized`.

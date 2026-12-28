@@ -5,11 +5,15 @@ import {
   returnExit,
   type Track,
   type VisitorBody,
+  visitedPlace,
   type WorldState,
   walkTracks,
 } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
+  observedPlace,
+  sensesOf,
+  visitorsOf,
   type PlaceHalf,
   placeAfter,
   placeBefore,
@@ -25,7 +29,7 @@ import { PartitionStateIntegrityError } from "../partition-state.js";
 
 import type { VisitorAct } from "./act.js";
 
-type WitnessedVisit = VisitorTransition & {
+type WitnessedVisit = VisitorTransition & Pick<VisitorBody,"places"> & {
   readonly arrivalWay?: string;
   readonly tracks?: readonly Track[];
   readonly playerNeeds?: true;
@@ -95,8 +99,20 @@ export function witnessedVisit(
             transition.fromSpaceId,
             transition.exit,
           ));
+    const observe = (id: SpaceId | null, world: WorldState) => {
+      if (!id) return [];
+      const policy = commonsVisitorMap(act.policy, world.commons, act.personaId, world.simulationTime, id);
+      const senses = act.senses ?? sensesOf(visitorsOf(world), act);
+      const place = observedPlace(policy,id,world,{personaId:act.personaId,senses});
+      return place ? [place] : [];
+    };
+    const places = [
+      ...observe(transition.kind === "moved" && transition.crossing && transition.crossing !== "departs" ? null : placeBefore(transition),state),
+      ...observe(placeAfter(transition),after),
+    ];
     return {
       ...transition,
+      ...(places.length && {places}),
       ...(arrivalWay && { arrivalWay }),
       ...(transition.kind === "moved" &&
         transition.exit &&
@@ -169,6 +185,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
     throw new PartitionStateIntegrityError("malformed-document");
   const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
   const heard = {
+    ...("places" in payload && { places: visitedPlace.array().max(2).parse(payload.places) }),
     ...("heardArrivals" in payload && { heardArrivals: witnessIds(payload.heardArrivals) }),
     ...("heardDepartures" in payload && { heardDepartures: witnessIds(payload.heardDepartures) }),
   };

@@ -73,6 +73,7 @@ export interface VisitorBody extends VisitorIdentity {
   /** The last instruction, or why it ended. */
   readonly standing?: StandingAct;
   /** Ways they went, in the order first gone. */
+  readonly places?: readonly VisitedPlace[];
   readonly crossings: readonly VisitorCrossing[];
 }
 
@@ -251,6 +252,17 @@ export function guestLabel(personaId: string) {
   return guest && `Guest ${guest}`;
 }
 
+/** The last local observation. Exit targets stay private until both places are known. */
+export const visitedPlace = z.strictObject({
+  spaceId: id,
+  name: id,
+  proper: z.literal(true).optional(),
+  article: z.string().optional(),
+  light: z.enum(["dark", "lantern", "daylight"]),
+  exits: z.array(z.strictObject({ name: id, to: id })),
+});
+export type VisitedPlace = z.infer<typeof visitedPlace>;
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
@@ -271,6 +283,7 @@ const visitorBodySchema = z.strictObject({
   turn: z.number().int().positive(),
   moves: z.number().int().positive().optional(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),
+  places: z.array(visitedPlace).optional(),
   crossings: z.array(z.strictObject({ fromSpaceId: id, spaceId: id, exit: id })),
   knowHow: knowHowSchema.optional(),
   lessons: z.array(z.strictObject({ id, source: learningSource })).optional(),

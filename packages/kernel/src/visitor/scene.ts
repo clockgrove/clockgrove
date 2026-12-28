@@ -1,7 +1,7 @@
 // package-export: *
 
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { VisitedPlace, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
 import { canCount } from "./body-senses.js";
@@ -18,6 +18,7 @@ import { type HolderLookup, visitorInView } from "./reach.js";
 import {
   entryDenial,
   notJoined,
+  remembersVisitorExit,
   unknownSpace,
   type VisitorRefusal,
   visitorSpace,
@@ -61,6 +62,24 @@ export const UNSEEN = "You cannot see it.";
 export const isSightless = ({ bodySenses }: Pick<VisitorMap, "bodySenses">): boolean =>
   bodySenses !== undefined && !bodySenses.includes("sight");
 
+/** Only ways marked by light or learned by crossing can be found without seeing the room. */
+function darkWays(policy: VisitorMap, room: VisitorMap["spaces"][number], visitor?: VisitorObserver) {
+  return room.exits.filter(exit => (!isSightless(policy) && exit.lit) ||
+    (visitor && remembersVisitorExit(policy, visitor, room, exit)));
+}
+
+export function observedPlace(policy: VisitorMap, spaceId: SpaceId, state: WorldState, visitor: VisitorObserver): VisitedPlace | undefined {
+  const room = visitorSpace(policy,spaceId);
+  if (!room || room.denyEntry !== undefined) return;
+  const dark = isSightless(policy) || visitorDark(policy, spaceId, state, visitor.senses);
+  const prior = dark && visitor.senses.places?.find(place => place.spaceId === spaceId);
+  const exits = new Map(prior ? prior.exits.map(exit => [exit.name, exit]) : []);
+  for (const {name,to} of dark ? darkWays(policy,room,visitor) : room.exits)
+    exits.set(name,{name,to});
+  const title = dark ? prior || {name: isSightless(policy) ? "Somewhere" : "Darkness"} : room;
+  return {spaceId, name:title.name, ...nameReading(title), light: dark ? "dark" : room.dark ? "lantern" : "daylight", exits:[...exits.values()]};
+}
+
 /** Project only public local descriptions in pack order from the current timeline state. */
 export function lookAsVisitor(
   policy: VisitorMap,
@@ -91,7 +110,13 @@ function look(
       spaceId: anchor,
       name: "Darkness",
       description: "It is too dark to see.",
-      exits: [],
+      exits: darkWays(policy,current,visitor).map(exit => {
+        const destination = visitor?.senses.places?.find(place => place.spaceId === exit.to);
+        if (!destination || !visitor || !remembersVisitorExit(policy,visitor,current,exit)) return {name:exit.name};
+        return {name:exit.name, to:decodeOpaqueId(exit.to,"SpaceId"), destination:destination.name,
+          ...(destination.proper && {destinationProper:destination.proper}),
+          ...(destination.article !== undefined && {destinationArticle:destination.article})};
+      }),
       entities: [],
     };
   const visited = new Set<string>([anchor]);
@@ -144,7 +169,8 @@ function look(
             !(destinationLesson && lessons?.has(destinationLesson))
           )
             return { name };
-          const destination = visitorSpace(policy, to)!;
+          const remembered = visitor?.senses.places?.find(place => place.spaceId === to);
+          const destination = remembered && !showsDestination && to !== anchor ? remembered : visitorSpace(policy, to)!;
           const { proper, article } = nameReading(destination);
           return {
             name,
