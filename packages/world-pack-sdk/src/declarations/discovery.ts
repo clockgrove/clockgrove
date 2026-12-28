@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, forEachEntry } from "../errors.js";
 import { text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
@@ -22,13 +22,17 @@ function discovery(value: unknown, path: string): "listen" | "touch" | "smell" |
   return value;
 }
 
-function checkHandles({ policy: { entities }, path }: PolicyReading): void {
+function checkHandles({ policy: { entities }, path, report }: PolicyReading): void {
   if (entities.some((entity) => entity.discoverBy || entity.group)) {
-    entities.forEach((entity, i) => {
+    forEachEntry(entities, (entity, i) => {
       for (const key of ["id", "name", "group"] as const) {
         const value = entity[key];
         if (value?.startsWith("visitor-object-") || value?.startsWith("visitor-group-"))
-          fail("INVALID_POLICY", `${path}.entities[${i}].${key}`, "reserved visitor handle prefix");
+          report(
+            "INVALID_POLICY",
+            `${path}.entities[${i}].${key}`,
+            "reserved visitor handle prefix",
+          );
       }
     });
   }

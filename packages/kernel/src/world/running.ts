@@ -139,7 +139,7 @@ import { advanceElements, elementScene, worldElementRules } from "./elements.js"
 import { handlerTypes, spentBy } from "./events.js";
 import { executing, needRoom, thingsInWorld } from "./executing.js";
 import { tradesEnding } from "./held-trades.js";
-import { idleInputs } from "./idle.js";
+import { idleInputs, roundDeadline } from "./idle.js";
 import type {
   ContainmentKernelInput,
   WorldContext,
@@ -563,17 +563,23 @@ export function runWorld(
     }
     return true;
   }
+  const blockedRounds = new Map<ObjectId, { at: bigint; revision: bigint }>();
+  const roundDue = (through: bigint) =>
+    nextRound(
+      current(),
+      input.search?.map,
+      through,
+      busy,
+      blockedRounds,
+      input.continuation ? startState.simulationTime - 1n : startState.simulationTime,
+    );
   function fireRounds(at: SimTimeMs): boolean {
     const map = input.search?.map;
-    for (
-      let due = nextRound(current(), map, at, busy);
-      due;
-      due = nextRound(current(), map, at, busy)
-    ) {
+    for (let due = roundDue(at); due; due = roundDue(at)) {
       const step = due;
       const plan = () =>
         roundStep(context, { ...current(), simulationTime: at }, map, step, schedules, mover);
-      let { moves, actions } = plan();
+      let { moves, actions, blocked, mutations } = plan();
       // Close each victim's elapsed interval before contact. A continuation
       // must have room for both the integration and the entire round step.
       const injured = new Set<ObjectId>();
@@ -589,7 +595,7 @@ export function runWorld(
       }
       if (integrations) {
         for (const actor of victims) integrateActor(actor, at);
-        ({ moves, actions } = plan());
+        ({ moves, actions, blocked, mutations } = plan());
       }
       for (const move of moves) emit(move);
       for (const action of actions) {
@@ -598,6 +604,14 @@ export function runWorld(
           ...planned,
           attribution: { ...planned.attribution, effectiveActorId: due.actorId },
         });
+      }
+      if (blocked) blockedRounds.set(step.actorId, { at, revision: current().revision });
+      else blockedRounds.delete(step.actorId);
+      for (const change of mutations ?? []) {
+        if (change.kind === "cancel") {
+          schedules = cancelSchedule(schedules, change.scheduleId);
+          scheduleMutations.push(change);
+        }
       }
       if (injured.size || moves.length || actions.length > 1) shelterChanged = true;
     }
@@ -2375,9 +2389,7 @@ export function runWorld(
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
       const roundTime =
-        idleInputs.get(input)?.named.length === 0
-          ? undefined
-          : nextRound(current(), input.search?.map, target, busy)?.at;
+        idleInputs.get(input)?.named.length === 0 ? undefined : roundDue(target)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
       const searchTime = nextPursuit(current(), target, busy)?.nextAt;
@@ -3228,8 +3240,9 @@ export function runWorld(
     // The next caller may release a busy resident. An unstarted round can also
     // belong to a character outside this place (one without a decision queue).
     const cursors = new Set<string>();
-    for (const { actorId, nextAt } of declared.residentRounds ?? []) {
-      cursors.add(actorId);
+    for (const cursor of declared.residentRounds ?? []) {
+      cursors.add(cursor.actorId);
+      const nextAt = roundDeadline(cursor);
       if (nextAt !== null && nextAt < at) at = nextAt;
     }
     for (const round of input.search?.map.residentRounds ?? []) {

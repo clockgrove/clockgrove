@@ -1,6 +1,6 @@
 import { MEDIA_KINDS, type MediaKind } from "@clockgrove/contracts";
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, forEachEntry } from "../errors.js";
 import { list } from "../validation/policy-fields.js";
 import { compareText, identity, isRecord, isResourcePath, text } from "../validation/shape.js";
 import type { VisitorEntity } from "../visitor-policy.js";
@@ -99,26 +99,26 @@ function mediaKinds(value: unknown, path: string): readonly MediaKind[] {
   return kinds;
 }
 
-function checkMedia({ policy: { entities }, path, entityIds }: PolicyReading): void {
+function checkMedia({ policy: { entities }, path, entityIds, report }: PolicyReading): void {
   // One asset id is one file: whatever opens by it must be the same for every thing that has it.
   const carried = new Map<string, VisitorEntity>();
-  entities.forEach((entity, i) => {
+  forEachEntry(entities, (entity, i) => {
     const { assetId, file, kind } = entity.media ?? {};
     if (assetId === undefined) return;
     const other = carried.get(assetId) ?? entity;
     carried.set(assetId, other);
     const its = other.media!;
     if (its.file !== file || (file !== undefined && its.kind !== kind))
-      fail(
+      report(
         "INVALID_POLICY",
         `${path}.entities[${i}].media.file`,
         `"${entity.id}" and "${other.id}" share an asset id but not the same file and kind: ${file ?? "no file"}, ${its.file ?? "no file"}`,
       );
   });
-  entities.forEach((entity, i) => {
+  forEachEntry(entities, (entity, i) => {
     const playerId = entity.media?.playerId;
     if (playerId !== undefined && (playerId === entity.id || !entityIds.has(playerId)))
-      fail("INVALID_POLICY", `${path}.entities[${i}].media.playerId`, "expected another entity");
+      report("INVALID_POLICY", `${path}.entities[${i}].media.playerId`, "expected another entity");
   });
 }
 

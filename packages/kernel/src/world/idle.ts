@@ -11,6 +11,11 @@ export const idleInputs = new WeakMap<
   { named: readonly string[]; count: number }
 >();
 
+/** A refused crossing waits for traffic from the other place. Local blocks retry on time. */
+export function roundDeadline(cursor: NonNullable<WorldState["residentRounds"]>[number]) {
+  return cursor.waitForPlaceId === undefined ? (cursor.retryAt ?? cursor.nextAt) : null;
+}
+
 export interface ResidentDeadline {
   readonly at: SimTimeMs;
   readonly reserve: number;

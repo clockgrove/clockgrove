@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 15
-// test-claim: Every table that holds something of a world is listed in docs/protocols/undo.md, those that go back are the ones the
+// test-claim: Every table that holds something of a world declares its undo treatment in db/undo, those that go back are the ones the
 //  database restores, and no rule on them stands in an undo's way. An erasure ends undo from the moment it is due, and takes what
 //  undo set aside of the erased thing, and no more. News that was taken back is not told, and a signal stays charged only once
 //  a post of it was delivered, registered address or none. A preview starts from the rules in play, and a prompt read before
@@ -12,7 +12,7 @@
 //  none waits in a circle with another.
 //  A hundred acts are kept to go back through, however many rounds were settled or players came between them.
 //  Sealed edits appended after their decisions replace one target without trimming public acts.
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
@@ -34,14 +34,20 @@ import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 import { NATIVE_ARTIFACT_KEYRING } from "./world-owner/native-harness.js";
 
 it("names what an undo does with every store of a world", async () => {
-  const doc = await readFile(
-    path.resolve(import.meta.dirname, "../../../docs/protocols/undo.md"),
-    "utf8",
-  );
-  const [, lists = ""] = doc.split("## Every store of a world");
-  const [, back = "", kept = ""] = lists.split(/\*\*Goes back\.\*\*|\*\*Follows by/u);
-  const named = (text: string) =>
-    [...text.matchAll(/`([a-z]+(?:_[a-z]+)*)`/gu)].map(([, name]) => name!);
+  const directory = path.resolve(import.meta.dirname, "../../../db/undo");
+  const listed = new Set<string>();
+  const back: string[] = [];
+  for (const file of (await readdir(directory)).sort()) {
+    if (!file.endsWith(".json")) continue;
+    const name = path.basename(file, ".json");
+    const declaration = JSON.parse(await readFile(path.join(directory, file), "utf8"));
+    expect(declaration, name).toMatchObject({
+      kind: expect.stringMatching(/^(goes back|follows|stays)$/u),
+      reason: expect.stringMatching(/\S/u),
+    });
+    listed.add(name);
+    if (declaration.kind === "goes back") back.push(name);
+  }
   await database.withDisposableDatabase(async (fixture: DatabaseFixture) => {
     await database.applyMigrations(fixture.tools, fixture.environment);
     const names = async (query: string) =>
@@ -49,19 +55,13 @@ it("names what an undo does with every store of a world", async () => {
         await truthOf(fixture)(`SELECT string_agg(name, ' ' ORDER BY name) FROM (${query}) q`)
       ).split(" ");
     const restored = await names("SELECT store AS name FROM clockgrove.undo_stores()");
-    const notes = ["undo_images", "taken_back_rows"];
-    expect(
-      named(back)
-        .filter((name) => !notes.includes(name))
-        .sort(),
-    ).toEqual(restored);
     const held =
       await names(`SELECT DISTINCT table_name::text AS name FROM information_schema.columns
       JOIN information_schema.tables USING (table_schema, table_name)
       WHERE table_schema IN ('clockgrove', 'clockgrove_birth') AND table_type = 'BASE TABLE' AND column_name IN
         ('world_id', 'timeline_id', 'session_id', 'process_id', 'snapshot_id', 'consolidation_id')`);
-    const listed = new Set([...named(back), ...named(kept)]);
     expect(held.filter((name) => !listed.has(name))).toEqual([]);
+    expect(back.sort()).toEqual(restored);
     expect(
       await names(`SELECT coalesce(string_agg(tgrelid::regclass || '.' || tgname, ' '), 'none') AS name FROM pg_trigger
         WHERE tgrelid IN (SELECT ('clockgrove.' || store)::regclass FROM clockgrove.undo_stores())

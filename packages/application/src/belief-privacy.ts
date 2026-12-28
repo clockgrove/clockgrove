@@ -85,9 +85,11 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
     };
   };
   const { player, fromDeepWater, ...told } = crossed.payload;
-  const { stances, visitor, companions, ...cargo } = told.cargo;
+  const { stances, visitor, companions, residentRounds, roundReturn, ...cargo } = told.cargo;
   if (
     fromDeepWater === undefined &&
+    residentRounds === undefined &&
+    roundReturn === undefined &&
     stances === undefined &&
     visitor === undefined &&
     companions === undefined &&

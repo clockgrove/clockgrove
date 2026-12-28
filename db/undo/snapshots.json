@@ -1,0 +1,4 @@
+{
+  "kind": "follows",
+  "reason": "Snapshots that hold taken-back events are deleted."
+}

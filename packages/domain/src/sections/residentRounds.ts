@@ -30,6 +30,10 @@ export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
   readonly completedLap?: true;
+  /** Retry cadence without a due job keeping the place awake. */
+  readonly retryAt?: SimTimeMs;
+  /** A returned walker waits for traffic from the refusing place. */
+  readonly waitForPlaceId?: string;
   readonly nextAt: SimTimeMs | null;
 }
 interface Transfer {
@@ -89,6 +93,8 @@ const cursors = z
     z.strictObject({
       actorId: z.string().min(1),
       completedLap: z.literal(true).optional(),
+      waitForPlaceId: z.string().min(1).optional(),
+      retryAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
       index: z.number().int().nonnegative(),
       nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
     }),
