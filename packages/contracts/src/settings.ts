@@ -48,11 +48,6 @@ export interface SettingsView extends SettingsRequest {
         };
   };
   readonly media: MediaEntitlements;
-  /**
-   * The world's signed copy of the kinds allowed, for its media desk to check before it makes
-   * anything. Present only when the desk is on and some kind is allowed.
-   */
-  readonly mediaPass?: string;
   /** The forms the caller's app named in this read; absent when it named none. */
   readonly forms?: readonly ClientForm[];
   /** Absent when the world's pack declares nothing about bringing. */
@@ -122,7 +117,7 @@ export function decodeSettingsView(value: unknown): SettingsView {
   exactKeys(
     v,
     [...scopeKeys, "privacyCeiling", "safety", "media"],
-    ["mediaPass", "forms", "bringing"],
+    ["forms", "bringing"],
     "settings",
   );
   const safety = record(v.safety, "settings.safety");
@@ -160,7 +155,6 @@ export function decodeSettingsView(value: unknown): SettingsView {
     privacyCeiling: decodePrivacyCeiling(v.privacyCeiling),
     safety: { rules, freeText },
     media: decodeMediaEntitlements(v.media, "settings.media"),
-    ...("mediaPass" in v ? { mediaPass: string(v.mediaPass, "settings.mediaPass") } : {}),
     ...("forms" in v ? { forms: decodeClientForms(v.forms, "settings.forms") } : {}),
     ...("bringing" in v ? { bringing: decodeBringingView(v.bringing, "settings.bringing") } : {}),
   };

@@ -2,11 +2,12 @@
 // test-seconds: 3
 // test-claim: One visitor's notebook becomes a stable painted board with source threads and a separate released account.
 import { readFile } from "node:fs/promises";
-import { MediaDeskPictures, type NotebookPage } from "@clockgrove/client";
+import { type NotebookPage } from "@clockgrove/client";
 import { XMLParser } from "fast-xml-parser";
 import sharp from "sharp";
 import { expect, it, onTestFinished } from "vitest";
 import { deskAndWorld } from "./allowed-world.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 
 it("draws only the notebook, keeps guesses told, and adds the released account", async () => {
   const world = await deskAndWorld(1_000_000);

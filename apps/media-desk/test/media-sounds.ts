@@ -1,7 +1,8 @@
-import { AnswerHistory, deskRequest } from "./answer-history.js";
+import type { PrivateGameAnswer } from "@clockgrove/client";
+import { AnswerHistory } from "@clockgrove/client";
+import { deskRequest } from "./desk-request.js";
 import { mediaDeskRoute } from "./media-desk-url.js";
 import type { MediaSettings } from "./media-pictures.js";
-import type { PrivateGameAnswer } from "./private-games.js";
 
 /** Ten seconds of the world's sound, mixed by the world's media desk. */
 export interface MediaDeskClip {

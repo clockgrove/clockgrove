@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  MediaDeskPictures,
   type PrivateGameAction,
   PrivateGameClient,
   type PrivateGameWhyChain,
@@ -26,6 +25,7 @@ import { objectStorage } from "../../runtime/test/object-storage.js";
 import { createDesk } from "../src/desk.js";
 import { groveShelf } from "../src/keep.js";
 import { createDeskServer } from "../src/server.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));

@@ -257,3 +257,15 @@ Node tests: `pnpm --filter @clockgrove/client test`. Text parity: `pnpm test:a11
 The local-world journeys in `apps/runtime/test/` exercise this SDK against a running world ([development runbook](../../docs/runbooks/development.md#local-world)).
 
 [word-budget]: # (132)
+
+## Pictures and sound
+
+Call `WorldClient.readTurnMedia(credential, scope, request, signal)` or
+`PrivateGameClient.readTurnMedia(gameId, token, request)` on the same world.
+Start with `{ turnMedia: "available" }` for the player's list. Choose
+`pictures`, `painting`, `strip`, `sound`, `both` (drawing and sound) or `radio`.
+Optional `presents` defaults to `both`. Read the current `answer` and ordered
+`content` with descriptions, transcripts, notices and inline base64 files.
+For pending radio, ask again with `{ turnMedia: "radio", clip }`.
+
+[word-budget]: # (74)

@@ -150,9 +150,7 @@ The world sends the erase request to the desk's `/erase` itself, waiting at most
 
 ## What a visitor is shown
 
-The world's [Settings read](settings.md) gates each media kind by the world, the visitor's grant, what their app presents and the owner's budget at the desk. For the budget, the world signs a budget request (`media-budget+jwt`: exactly `iss`, `aud`, `sub`, `iat`, `exp` and `jti`, living 300 s) and posts it to the desk's `/budget`, waiting at most 2 s (decision: a read waits no longer on an optional service); only `200 { "spent": true }` makes the read say `budget_spent`, and a desk that does not answer in time is read as not spent, since it checks again itself. The read asks only when some kind passes the first three gates.
-
-With some kind allowed, the read carries `mediaPass`, a `media-pass+jwt` the world signs with exactly `iss`, `aud`, `sub` (the reader), `media` (the allowed kinds, space-separated), `iat`, `exp` and `jti`, living 600 s (decision: a client reads its settings again within it). It is reused for every picture while it lives, so the desk does not accept it once only; neither does it a budget request, which tells the world one boolean. The client sends the pass as the bearer of its picture request, and the desk checks it and its budget before it reads the request ([pictures](../../apps/media-desk/docs/media-desk.md#words-first)).
+[Settings](settings.md) describe player and app permissions. Ask the world for [turn media](#pictures) using the same credential as play.
 
 ## What the world keeps
 
@@ -162,19 +160,19 @@ The world keeps no file: one it passes through, from [its sender](#sending-a-fil
 
 ## Pictures
 
-A world's author can describe how its pictures look in `picture/look.json` in the world's own repository; the world's deploy gives the desk that directory, and an owner who runs the desk otherwise names it in `MEDIA_DESK_LOOK_DIR`. The world, the engine and the world pack never read it. A player's client whose Settings read allowed pictures sends the desk the answers the game already gave it, with the read's `mediaPass`, and gets back a picture of what that player perceives, drawn from those answers alone, always with alt text ([pictures](../../apps/media-desk/docs/media-desk.md#pictures)). The client shows the words first; with media off, pictures refused or the desk down, the words come without a picture.
+The pack can describe its pictures in `picture/look.json`. The world supplies the player's own answer to the factory.
 
 In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. Each explicit request waits for checked art and returns it inline with its description or an explanation. Never share the file or its words with other players.
 
-With making on, a look or a return after a change brings a painting instead: the desk paints from the drawn picture, the world's pieces and the look file's style, has a second model read the painting back, and sends it only when code finds the reading exactly the record; otherwise, and in the dark, the player gets the drawn picture or one dark picture. After days away a comic strip of up to six panels comes the same way. "Show me why" brings the chain of causes behind a thing as one strip of three to six captioned panels, under the Settings kind `comic_strip`; a step the player did not perceive is a mystery panel, and a strip that fails its check gives way to the same chain in words ([Why strips](../../apps/media-desk/docs/media-desk.md#why-strips)). Each is labelled AI-made in its file and in the answer, and spends from the owner's budget ([paintings](../../apps/media-desk/docs/media-desk.md#paintings)).
+For a painting or comic strip, request `painting` or `strip` through the same route.
 
 ## Sounds
 
-The same look file may also say which sound stands for which fact: the light, a thing, someone with you or anything new. A client whose Settings read allowed `ambient_sound` sends the desk the player's own answers with the read's `mediaPass`, on a return and when the player asks, never on every message. It gets back a ten-second clip mixed from those answers alone, with a transcript naming each fact ([sounds](../../apps/media-desk/docs/media-desk.md#sounds)). A world whose look file gives no sound sends none.
+Request `sound` for the place’s clip and transcript or `both` to include a drawing.
 
 ## Radio play
 
-With sound on, a client whose Settings read allowed `voice` sends the desk each turn's answer with the read's `mediaPass` and gets back a radio play of it: the look file's narrator and character voices, stock voices chosen for the world with how they deliver their lines, saying only the answer's own words, each line checked against its script, over the place's sound and the sounds the player hears from their directions. It is labelled AI-made, kept in the owner's store for its moment, and spends from the owner's budget; when that is spent the player is told and play goes on in words ([radio play](../../apps/media-desk/docs/media-desk.md#radio-play)). A private game's answer, and a visitor's look in the shared space, name each sound heard and the exit it comes through (`heard`), and which sound each change is about and from where; a [turn](../world-and-play.md#words-with-no-special-meaning) in the shared space is sent as the record the client SDK makes of its look and perceptions ([the shared space](../../apps/media-desk/docs/media-desk.md#the-shared-space)).
+Request `radio` for a radio play. If pending, repeat the request with the returned `clip`.
 
 ## Optional brought media index
 

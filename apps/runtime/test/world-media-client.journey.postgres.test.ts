@@ -1,0 +1,44 @@
+// test-tier: 0
+// test-seconds: 30
+// test-claim: The shared SDK discovers media and receives captions and files from the player's world alone.
+import { expect, it } from "vitest";
+import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import { lighthouseWorld } from "./lighthouse-world.js";
+import { recordedFactory } from "./recorded-factory.js";
+
+it("reads a visitor's picture and sound at their play origin", async () => {
+  const { factory, inputs } = recordedFactory({ clips: true });
+  await lighthouseWorld(
+    "",
+    async ({ tool, live }) => {
+      const { token, personaId } = await tool("play_join", { name: "Ada" });
+      const client = new WorldClient(live.origin);
+      const scope = decodeBrowserScope(live.scope);
+      const credential = async () => token;
+      const signal = new AbortController().signal;
+      expect(
+        await client.readTurnMedia(credential, scope, { turnMedia: "available" }, signal),
+      ).toEqual({
+        version: 1,
+        available: ["pictures", "painting", "strip", "sound", "radio"],
+        content: [],
+      });
+      expect(inputs).toHaveLength(0);
+      const request = {
+        turnMedia: "both" as const,
+        answer: { guestId: "another" },
+        lines: ["invented"],
+      };
+      const turn = await client.readTurnMedia(credential, scope, request, signal);
+      expect(turn.answer?.guestId).toBe(personaId);
+      expect(turn.content).toEqual([
+        { type: "text", text: expect.stringContaining("Lighthouse hall") },
+        { type: "image", mimeType: "image/png", data: expect.stringMatching(/^iVBORw0KGgo/u) },
+        { type: "text", text: expect.stringContaining("Clip transcript:") },
+        { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
+      ]);
+      expect(inputs.map((job) => job.answer.guestId)).toEqual([personaId, personaId]);
+    },
+    { art: true, factory },
+  );
+});

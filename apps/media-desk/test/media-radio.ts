@@ -1,3 +1,5 @@
+import type { PrivateGameAnswer } from "@clockgrove/client";
+import { type WorldTurn, worldTurnRecord } from "@clockgrove/client";
 import {
   MEDIA_REFUSAL_SENTENCES,
   type SoundCue,
@@ -5,8 +7,6 @@ import {
 } from "@clockgrove/contracts/client";
 import { mediaDeskRoute } from "./media-desk-url.js";
 import type { MediaSettings } from "./media-pictures.js";
-import type { PrivateGameAnswer } from "./private-games.js";
-import { type WorldTurn, worldTurnRecord } from "./world-turn.js";
 
 /** One entry of a clip's transcript: a sound by its name, or a line by its speaker and words. */
 export type MediaDeskRadioLine = { readonly start: number; readonly end: number } & (

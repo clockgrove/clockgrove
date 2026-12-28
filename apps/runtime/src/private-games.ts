@@ -77,7 +77,7 @@ import {
   openGameMedia,
   type PrivateGameDesk,
 } from "./private-game-media.js";
-import { deskSender, everBrought, gameSender } from "./private-game-media-store.js";
+import { everBrought, gameSender } from "./private-game-media-store.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
   changedAnswer,
@@ -1517,17 +1517,14 @@ export function openPrivateGames(options: {
     if (route === "settings") {
       try {
         const presentation = decodeGameMediaSettingsRequest(value);
-        const settings = await readMediaSettings(
-          desk,
-          options.scope,
-          deskSender(gameId, viewer),
+        const settings = readMediaSettings(
           {
             allowed: options.definition.policy.allowedMedia ?? [],
             granted: await grantedMedia(verifier, credential, player.issuer),
           },
           presentation,
         );
-        // The player may have left while the desk answered the budget request.
+        // The player may have left while the grant was checked.
         if (!store.membership(gameId, viewer)) return json({ error: "unknown-game" }, 404);
         return json(settings, 200);
       } catch (error) {

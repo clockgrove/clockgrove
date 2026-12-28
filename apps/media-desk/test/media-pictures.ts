@@ -1,8 +1,8 @@
+import type { PrivateGameAnswer, PrivateGameWhyChain } from "@clockgrove/client";
+import { AnswerHistory, WHY_PANELS, whyPanels } from "@clockgrove/client";
 import type { NotebookPage, SettingsView } from "@clockgrove/contracts/client";
-import { AnswerHistory, deskRequest } from "./answer-history.js";
+import { deskRequest } from "./desk-request.js";
 import { mediaDeskRoute } from "./media-desk-url.js";
-import type { PrivateGameAnswer, PrivateGameWhyChain } from "./private-games.js";
-import { WHY_PANELS, whyPanels } from "./why-chain.js";
 
 /** A picture of what the visitor perceives, drawn by the world's media desk. */
 export interface MediaDeskPicture {
@@ -71,7 +71,7 @@ function shown(value: unknown): Shown | null {
  * What a Settings read says of media: each kind's entitlement, the world's pass for the desk and
  * the forms the app named.
  */
-export type MediaSettings = Pick<SettingsView, "media" | "mediaPass" | "forms">;
+export type MediaSettings = Pick<SettingsView, "media" | "forms"> & { mediaPass?: string };
 
 /**
  * Asks the media desk for a picture of each answer. The answer in words is handed back at once,

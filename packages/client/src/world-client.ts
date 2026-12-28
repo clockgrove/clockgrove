@@ -73,6 +73,7 @@ import {
   type WorldStatus,
 } from "@clockgrove/contracts/client";
 import type { CredentialProvider } from "./credentials.js";
+import { decodePrivateGameAnswer } from "./private-games.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 import {
@@ -82,6 +83,7 @@ import {
   type TraceOptions,
   traceCall,
 } from "./trace.js";
+import { type TurnMediaRequest, turnDecoder, turnRequest } from "./turn-media.js";
 import {
   decodeVisitorCommandResult,
   decodeVisitorPreview,
@@ -357,6 +359,7 @@ type ObservationEndpoint =
   | "/v1/runtime/flashback/marks"
   | "/v1/runtime/guests/perceptions"
   | "/v1/runtime/visitors/look"
+  | "/v1/runtime/visitors/turn"
   | "/v1/runtime/visitors/map"
   | "/v1/runtime/visitors/notebook"
   | "/v1/runtime/view-trace"
@@ -629,6 +632,26 @@ export class WorldClient {
         scope,
         signal,
         decodeVisitorMap,
+        trace,
+      ),
+    );
+  }
+
+  /** Ask the world for this visitor's current turn, its available forms or a pending play. */
+  readTurnMedia(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    request: TurnMediaRequest,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ) {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/visitors/turn",
+        credential,
+        { scope: { version: 1, ...scope }, ...turnRequest(request) },
+        signal,
+        turnDecoder(request, decodePrivateGameAnswer),
         trace,
       ),
     );

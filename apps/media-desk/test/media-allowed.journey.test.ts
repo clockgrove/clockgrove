@@ -1,10 +1,7 @@
-// Issue 1789: media reaches a visitor only where the world, the token's grant, what their app
-// presents and the owner's budget at the desk allow. A real `RuntimeWorker` answers the Settings read
-// on the visitor fixture world, asking a real desk server for its budget, and the desk checks the
-// world's pass and its budget before it draws anything. All offline, on 127.0.0.1.
+// Settings grant presentation independently of the upload service budget.
 import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
-import { ALL, answers, deskAndWorld, SCOPE, turn } from "./allowed-world.js";
+import { ALL, answers, deskAndWorld, turn } from "./allowed-world.js";
 
 const ok = { allowed: true };
 const no = (reason: string) => ({ allowed: false, reason });
@@ -12,11 +9,14 @@ const no = (reason: string) => ({ allowed: false, reason });
 it("gates each kind by world, grant, app and budget, and the desk makes nothing it refuses", async () => {
   const world = await deskAndWorld(1_000_000);
   try {
-    // A visitor allowed everything: every kind allowed, the world's pass given, a picture drawn.
+    // A visitor allowed everything: every kind allowed, a picture drawn.
     const everything = await world.read(ALL, "both");
     expect(everything.media).toEqual(Object.fromEntries(ALL.map((kind) => [kind, ok])));
-    expect(everything.mediaPass).toBeTypeOf("string");
-    const drawn = await turn(world.url, everything);
+    expect(everything).not.toHaveProperty("mediaPass");
+    const drawn = await turn(world.url, {
+      ...everything,
+      mediaPass: await world.recorded.worldPass("picture"),
+    });
     expect(drawn.picture?.alt).toMatch(/^You are in Lighthouse hall, in daylight\./u);
     expect(world.draw).toHaveBeenCalledTimes(1);
 
@@ -38,7 +38,7 @@ it("gates each kind by world, grant, app and budget, and the desk makes nothing 
     expect(silent.media).toEqual(
       Object.fromEntries(ALL.map((kind) => [kind, no("client_cannot")])),
     );
-    expect(silent.mediaPass).toBeUndefined();
+    expect(silent).not.toHaveProperty("mediaPass");
     const sound = await world.read(ALL, "sound");
     expect(sound.media).toEqual({
       picture: no("client_cannot"),
@@ -65,7 +65,7 @@ it("gates each kind by world, grant, app and budget, and the desk makes nothing 
 
     // The desk checks the pass itself: none, or one without pictures, draws nothing.
     const counts = world.desk.counts();
-    for (const bearer of ["", await world.signer.pass(SCOPE, "player", ["voice"])]) {
+    for (const bearer of ["", await world.recorded.worldPass("voice")]) {
       const refused = await fetch(`${world.url}/pictures`, {
         method: "POST",
         headers: bearer ? { authorization: `Bearer ${bearer}` } : {},
@@ -80,19 +80,20 @@ it("gates each kind by world, grant, app and budget, and the desk makes nothing 
     await world.close();
   }
 
-  // The owner's budget spent at the desk: the read says so, and the desk draws and spends nothing.
+  // The owner's budget spent at the desk: the read stays independent, and the desk draws and spends nothing.
   const spent = await deskAndWorld(0);
   try {
     const read = await spent.read(["picture", "voice"], "both");
     expect(read.media).toEqual({
-      picture: no("budget_spent"),
+      picture: ok,
       ambient_sound: no("not_granted"),
-      voice: no("budget_spent"),
+      voice: ok,
       comic_strip: no("not_granted"),
       gazette: no("not_granted"),
       video: no("not_granted"),
     });
-    expect(read.mediaPass).toBeUndefined();
+    expect(read).not.toHaveProperty("mediaPass");
+    expect(spent.deskFetch).not.toHaveBeenCalled();
     expect(await turn(spent.url, read)).toEqual({ picture: null, requests: 0 });
     // A read that passes no kind past the app never asks the desk.
     const asked = spent.deskFetch.mock.calls.length;

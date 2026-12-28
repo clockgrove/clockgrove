@@ -8,7 +8,7 @@
 // runtime's visitor turn and sent by the client SDK to a real desk, which pictures every turn.
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { AnswerHistory, decodePrivateGameAnswer, MediaDeskPictures } from "@clockgrove/client";
+import { AnswerHistory, decodePrivateGameAnswer } from "@clockgrove/client";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createPaintings, createPictures } from "@clockgrove/media-factory/picture/index.js";
 import { XMLParser } from "fast-xml-parser";
@@ -17,6 +17,7 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 import { createDesk } from "../src/desk.js";
 import { createDeskServer } from "../src/server.js";
 import { cave, worldOf } from "./living-turn.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 import { OWNER_TOKEN, recordedDeps } from "./recorded.js";
 
 const lantern = decodeOpaqueId("cave.lantern", "ObjectId");
