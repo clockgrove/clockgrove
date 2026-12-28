@@ -60,22 +60,6 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     await owner.sql(`UPDATE clockgrove.world_memberships SET grants = grants ||
       ARRAY['runtime:world-observe','runtime:actor-govern','runtime:world-inspect']`);
     await ceiling("conversation", "private_cognition");
-    const player = {
-      principalId: "principal-runtime",
-      personaId: "persona-runtime",
-      worldMembershipId: "membership-runtime",
-      playerName: "Ada Snow",
-      spaceId: null,
-      placedBy: "fixture",
-      turn: 1,
-      discoveries: [],
-      crossings: [],
-    };
-    await owner.sql(`INSERT INTO clockgrove.partition_state_rows
-      (tenant_id, timeline_id, partition_id, collection, row_key, value)
-      SELECT tenant_id, timeline_id, partition_id, 'visitor', '${visitorKey(player)}',
-        '${JSON.stringify(encodeCanonicalNode(player))}'::jsonb
-      FROM clockgrove.timeline_partitions LIMIT 1`);
     const documentText = "Keeper gathers twilight acorns.";
     expect(
       (
@@ -95,6 +79,22 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
     const { sessionId } = decodeConversationSession(
       (await post("conversations/create", { actorId })).body,
     );
+    const player = {
+      principalId: "principal-runtime",
+      personaId: "persona-runtime",
+      worldMembershipId: "membership-runtime",
+      playerName: "Ada Snow",
+      spaceId: null,
+      placedBy: "fixture",
+      turn: 1,
+      discoveries: [],
+      crossings: [],
+    };
+    await owner.sql(`INSERT INTO clockgrove.partition_state_rows
+      (tenant_id, timeline_id, partition_id, collection, row_key, value)
+      SELECT tenant_id, timeline_id, partition_id, 'visitor', '${visitorKey(player)}',
+        '${JSON.stringify(encodeCanonicalNode(player))}'::jsonb
+      FROM clockgrove.partition_states ORDER BY partition_id LIMIT 1`);
     const text = "Ada Snow asks how many squirrels visited persona-runtime today?";
     expect((await post("talk", { sessionId, messageId: "visit", text })).status).toBe(200);
 
