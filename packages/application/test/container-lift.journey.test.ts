@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Two visitors lift a load from an open chest only on agreement and set it down loose.
+// test-claim: Two visitors lift a load from an open chest only on agreement and exclude a third claimant until set-down.
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { living, PLAYERS } from "./living-lighthouse.js";
@@ -18,7 +18,7 @@ it("takes a shared load out of an open chest on the last yes", async () => {
     }),
     [{ subject: objectId, fact: "people", value: 2, status: "confirmed" }],
   );
-  for (const who of ["ada", "bo"] as const) {
+  for (const who of ["ada", "bo", "cal"] as const) {
     await world.join(who);
     await world.act(who, "visitor.sense", { action: { kind: "touch" } });
   }
@@ -38,6 +38,10 @@ it("takes a shared load out of an open chest on the last yes", async () => {
   expect(world.lifts()).toMatchObject([
     { up: true, objectId, bearers: [{ personaId: PLAYERS.ada }, { personaId: PLAYERS.bo }] },
   ]);
+  const claim = () =>
+    world.act("cal", "visitor.commons", { action: { kind: "own-claim", objectId } });
+  expect((await claim()).code).toBe("target-unreachable");
   expect((await world.play(["ada", { kind: "let-go" }])).types).toEqual(["lift.set-down"]);
   expect(world.thing(objectId)?.containment?.containerId).toBeUndefined();
+  expect((await claim()).types).toContain("visitor.commons");
 });

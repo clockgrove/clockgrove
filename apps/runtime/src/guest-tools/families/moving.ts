@@ -1,4 +1,5 @@
 import type { GuestCommand, GuestFamily } from "../family.js";
+import { gameGoals } from "../game-goals.js";
 import { type Fields, list } from "../schema.js";
 
 declare module "../family.js" {
@@ -75,7 +76,7 @@ export const movingGuestFamily: GuestFamily<"moving"> = {
           text: "You are on your way to another place of this world. Play with this token from now on, and look to see when you are there. Once you have left the world, the token you came with joins it again.",
         },
   commands: {
-    "visitor.join": { entering: true, seen: arrive },
+    "visitor.join": { entering: true, report: gameGoals, seen: arrive },
     "visitor.move": {
       partitionRevision: true,
       seen: arrive,

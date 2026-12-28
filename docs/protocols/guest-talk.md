@@ -8,6 +8,10 @@ either line perceives it, and residents remember it. Its `sources` are
 those said aloud. The resident
 [stays](../../packages/kernel/docs/characters.md#exchanges) until the talk is done. Only this route submits that `visitor.answer`.
 
+Membership authorizes the place. The guest's body and the resident must be in the
+same room there. When the room differs from the membership, the guest's own
+journaled line naming the resident as a witness admits their session in the place.
+
 The resident is told that anyone near can hear. An `x-correlation-id` not in the
 [generated form](personal-details.md#the-doors) is replaced.
 

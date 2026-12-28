@@ -689,12 +689,13 @@ function ordinaryObservations(
   const { event, recipientId } = input;
   const { modality, spaceId, regionIds, actorId, targetId } = event;
   if (lapsed?.type === "way.released" && !lapsed.payload.lit) return result;
-  const outcome = resolveDelivery(
-    event,
-    state,
-    policy.policy,
-    roomAcoustics(policy, spaceId, state),
-  );
+  // A forced exit has no object to locate. Resolve it at the visitor's position.
+  const door =
+    event.type === "visitor.fastening" && first?.kind === "forced" && first.thingId === undefined;
+  const outcome = resolveDelivery(event, state, policy.policy, {
+    ...roomAcoustics(policy, spaceId, state),
+    ...(door && targetId && { anchor: { observerId: targetId, spaceId } }),
+  });
   if (!outcome.ok) return result;
   const { resolverVersion } = outcome.value;
   // The target can be in full view even if its visitor, at the room origin, is not.
@@ -989,13 +990,16 @@ export function perceiveRecordedSpeech(
       modality,
       ...(standingSound && { standingSound }),
       ...(sound && { sound }),
-      resolverVersion: source.injury
-        ? "visitor.injury@1"
-        : source.failedTry
-          ? "visitor.failed-try@1"
-          : type === VISITOR_SPEECH_EVENT_TYPE
-            ? VISITOR_SPEECH_RESOLVER_VERSION
-            : `${type}@1`,
+      resolverVersion:
+        type === "visitor.care"
+          ? "visitor-fall@1"
+          : source.injury
+            ? "visitor.injury@1"
+            : source.failedTry
+              ? "visitor.failed-try@1"
+              : type === VISITOR_SPEECH_EVENT_TYPE
+                ? VISITOR_SPEECH_RESOLVER_VERSION
+                : `${type}@1`,
       revision: state.revision,
       policyVersion: policy.policyVersion,
       perceived: {

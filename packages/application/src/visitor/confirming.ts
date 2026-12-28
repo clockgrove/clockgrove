@@ -57,7 +57,7 @@ export function confirming(
             : named,
       }),
     );
-  function warn(reason: string): WorldCommandAppend {
+  function warn(reason: string, fatalScene?: string): WorldCommandAppend {
     return {
       outcome: "rejected",
       visitorDenial: "policy-denied",
@@ -65,7 +65,13 @@ export function confirming(
       projectionDelta: null,
       stableResult: {
         status: "refused",
-        refusal: { code: "confirmation-required", path: "payload", reason, actHash: actHash() },
+        refusal: {
+          code: "confirmation-required",
+          path: "payload",
+          reason,
+          actHash: actHash(),
+          ...(fatalScene && { fatalScene }),
+        },
       },
     };
   }

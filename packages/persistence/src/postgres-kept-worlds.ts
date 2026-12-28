@@ -90,8 +90,8 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     });
   }
 
-  private async startInTransaction(input: WorldStart): Promise<ProvisionedWorld> {
-    const { authorization, caseId, keeper, world, journal } = input;
+  private async startInTransaction(request: WorldStart): Promise<ProvisionedWorld> {
+    const { authorization, caseId, keeper, world } = request;
     const { tenantId } = authorization;
     const admitted = await this.client.query(
       "SELECT clockgrove.admit_world($1, $2, $3, $4, $5, $6, $7) AS answer",
@@ -100,7 +100,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         world.worldId,
         world.timelineId,
         caseId,
-        input.requestHash,
+        request.requestHash,
         keeper.personId,
         keeper.guest,
       ],
@@ -118,6 +118,8 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       );
     }
     if (answer !== "admitted") throw new WorldStartRefusedError("WORLD_START_RULE_UNSET");
+    const input = await this.reserveDeal(request);
+    const { journal } = input;
     await this.storePack(tenantId, input.pack);
     await this.insertWorld(input);
     await this.journal(journal);
@@ -351,6 +353,24 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     return (rows[0] as { marked: boolean }).marked;
   }
 
+  private async reserveDeal(input: WorldStart): Promise<WorldStart> {
+    if (!input.deal || !input.from) return input;
+    const key = [input.authorization.tenantId, input.from.townWorldId];
+    const { rows } = await this.client.query(
+      "SELECT private_deal_cursor FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2 FOR NO KEY UPDATE",
+      key,
+    );
+    if (!rows.length) throw new AuthorizationRefusedError("Unknown town.");
+    const { start, next } = input.deal(
+      (rows[0] as { private_deal_cursor: string | null }).private_deal_cursor,
+    );
+    await this.client.query(
+      "UPDATE clockgrove.worlds SET private_deal_cursor=$3 WHERE tenant_id=$1 AND world_id=$2",
+      [...key, next],
+    );
+    return start;
+  }
+
   /** Stores the pack and its birth unless the tenant has them: one read, and one write the first time. */
   private async storePack(tenantId: string, pack: PackBirth): Promise<void> {
     const { artifact, resources, authoringDeclarations } = pack.genesis;
@@ -442,8 +462,8 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
        INSERT INTO clockgrove_birth.world_birth_states
          (tenant_id, world_id, timeline_id, birth_version, pack_id, pack_version, content_hash,
           state_schema_version, state_partition_id, scalars, clock_policy, simulation_epoch,
-          seed_projection_hash, birth_key)
-       VALUES ($1, $2, $3, $12, $7, $8, $9, $13, $14, $15::jsonb, $16::jsonb, $17::bigint, $18, $19)`,
+          seed_projection_hash, birth_key, deal_streams)
+       VALUES ($1, $2, $3, $12, $7, $8, $9, $13, $14, $15::jsonb, $16::jsonb, $17::bigint, $18, $19, $20::jsonb)`,
       [
         input.authorization.tenantId,
         world.worldId,
@@ -464,6 +484,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         birth.simulationEpoch,
         header.seedProjectionHash,
         input.birthKey,
+        JSON.stringify(input.dealStreams) ?? null,
       ],
     );
   }

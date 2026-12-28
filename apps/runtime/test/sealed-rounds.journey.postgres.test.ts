@@ -74,19 +74,19 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     await town.stop();
     await town.start();
     // The harness moves alarms by an object's id alone; a read by its name starts the place first.
-    expect(await games()).toMatchObject({ turn: { round: 1, given: 1 } });
+    expect(await games()).toMatchObject({ turn: { round: 1, done: true } });
     await town.clock.advance(8 * DAY);
     // Seventeen days on, the round is open and nothing was written for it.
     expect(await events()).toBe(before);
     expect(await swept(17)).toBe("0");
-    expect(await games()).toMatchObject({ turn: { round: 1, given: 1, of: 2, done: true } });
+    expect(await games()).toMatchObject({ turn: { round: 1, of: 2, done: true } });
 
     await town.clock.advance(DAY + 60_000);
     await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder");
     await town.clock.advance(2 * DAY);
     await expect.poll(news, { timeout: 30_000 }).toBe("opened,reminder,opened");
     expect(await games()).toMatchObject({
-      turn: { round: 2, given: 0, done: false },
+      turn: { round: 2, done: false },
       lastRound: { private: true, round: 1, closed: "time", outcomes: [{ result: "done" }] },
     });
     const replay = await expectHistoryReplayInert({ ...town, scope: world.scope });
@@ -122,9 +122,24 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     const { named, undoId } = await asked();
     expect(named).toBe('["array",[]]');
     expect(await undo({ kind: "undo-agree", undoId })).toContain('"undone"');
-    expect(await games()).toMatchObject({ turn: { round: 2, given: 1, of: 2, done: false } });
-    // Given again, it settles again.
+    expect(await games()).toMatchObject({ turn: { round: 2, of: 2, done: false } });
+    // With delivery suspended, a withdrawal must settle the early close before answering.
+    const control = { scope: world.scope, wallTime: "", commandLimit: 4 };
+    expect(
+      await town.request("/autonomous/configure", { ...control, schedule: false }),
+    ).toMatchObject({ status: 200 });
     await order(PERSON);
+    const pending = await news();
+    const withdrawal = await undo(
+      { kind: "game-withdraw", gameId: "game-1", round: 2 },
+      PERSON,
+      409,
+    );
+    expect(await news()).toBe(`${pending},opened`);
+    expect(withdrawal).not.toContain("is being settled");
+    expect(
+      await town.request("/autonomous/configure", { ...control, schedule: true }),
+    ).toMatchObject({ status: 200 });
     await expect.poll(async () => (await games()).turn.round, { timeout: 30_000 }).toBe(3);
     // PERSON alone has given orders and asks for them back: whoever agrees learns of it, and not from whom.
     const asker = await town.sql(`SELECT DISTINCT persona_id FROM clockgrove.world_memberships
@@ -141,7 +156,7 @@ it("keeps a round for days across a restart, and settles it at its deadline", as
     expect(players).toHaveLength(2);
     expect(players.join()).toContain("persona-");
     expect(players.join()).not.toContain(asker);
-    expect(await games()).toMatchObject({ turn: { round: 3, given: 0 } });
+    expect(await games()).toMatchObject({ turn: { round: 3, done: false } });
 
     // One departure leaves too few players. Nothing waits and the idle world goes.
     await committed(

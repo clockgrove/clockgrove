@@ -14,7 +14,9 @@ export const tryingLookFamily: LookFamily<"trying"> = {
   acts: ({ authorization: { principalId }, installed: { policy }, state, visitor }) =>
     (state.games?.open ?? []).flatMap(({ game, gameId, players, since }) =>
       since !== undefined &&
-      policy.games?.find(({ id }) => id === game)?.tests?.length &&
+      policy.games?.some(
+        ({ id, tests, score }) => id === game && tests?.length && !score?.ranks?.length,
+      ) &&
       players.some(
         (one) => one.status === "playing" && samePerson(one, { ...visitor, principalId }),
       )

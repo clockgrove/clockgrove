@@ -19,7 +19,7 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 }
 ```
 
-- `from`: `everyone`, or `leader`, whoever has played longest on each side.
+- `from`: `everyone` (default), or `leader`, whoever has played longest on each side.
 - `orders`: at most `most` (up to 8) a player, of these `kinds` of the game's `acts`, in the order they
   settle. Only declared acts are allowed. A player's orders must
   fit in `lengthMs`. Set `orders.clashOn` to `"named"` to also clash on a shared thing named in a step
@@ -31,7 +31,7 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
   `{by: "bid", most}`.
 - `conflicts`: who has their way when two cannot: `none`, the `first` to have joined (of tied votes, the
   one whose first voter joined first), a `lot`, or, for picks, `all`.
-- `missing`: whoever gave nothing keeps their seat (`hold`) or gives the game up (`leave`).
+- `missing`: whoever gave nothing keeps their seat (`hold`, the default) or gives the game up (`leave`).
 - `deadlineMs`, wall time from opening. `remindMs` after opening, whoever still owes orders is reminded once.
 
 [word-budget]: # (147)
@@ -46,7 +46,11 @@ round that has closed are refused `round-closed`, with what became of the player
 Only those asked at opening may order. New players and replacement leaders wait until the next round.
 The round closes when all remaining seats have submitted or the deadline arrives. Absence changes
 neither. Leaving withdraws orders until close. Closed rounds settle before the game can end. A paused world settles
-nothing until it resumes. A waiting round writes nothing, and its world
+nothing until it resumes. The first visitor read, order, choice or withdrawal wakes overdue rounds, including their reminders,
+in deadline order. If more than one request’s catch-up budget is due, the runtime returns
+`world_catching_up` while the alarm or next request continues. Settlement uses the scheduled time
+even when the alarm is late.
+A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
 [word-budget]: # (125)
@@ -68,9 +72,9 @@ A tied vote, equal highest bids or the same pick are conflicts too. What was cho
 
 ## Who learns what
 
-Until the round closes, others see how many have given orders (`given` of `of`), never who or what. The
-orders are a private `visitor.holding` fact, left out of everyone else's view, events and refusals. Their
-player's own answers show them under `yours` with `private: true`.
+Until settlement, players see the seat count (`of`) and announced deadline, but only their own
+status (`asked`, `done`) and latest orders (`yours`, marked `private: true`). Replacing or withdrawing
+orders leaves no earlier copy in player views. The journal keeps private `visitor.holding` facts for replay.
 
 Afterwards players perceive that the round closed and what was chosen, and whatever their characters
 could perceive of the acts. Everyone playing gets a private report alongside those perceptions.

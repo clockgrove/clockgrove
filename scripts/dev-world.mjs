@@ -12,12 +12,14 @@
 // dies. A signal reaches only this launcher, which asks the child to stop over IPC, so the child
 // tears down in order instead of being interrupted mid-step. A launcher killed outright (SIGKILL)
 // closes the IPC channel, and the child still stops the world.
+
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { localFactory } from "../infra/media-factory.ts";
 
 const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
@@ -50,6 +52,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
               a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
               more. A request it covers is refused unless the token carries the claim it needs.
 
+Set WORLD_MEDIA to {} for drawings or supply the JSON settings in docs/protocols/settings.md.
 With MEDIA_DESK and MEDIA_DESK_SIGNING_JWK set, as docs/protocols/media-desk.md gives them, players
 can bring photos and recordings through that media desk, into the shared world and private games.
 
@@ -64,6 +67,7 @@ async function launch() {
   let options;
   let refereeScript;
   let mediaDesk;
+  let mediaFactory;
   try {
     const { values } = parseArgs({
       options: {
@@ -106,6 +110,8 @@ async function launch() {
         .record(z.string(), z.union([ruling, z.array(ruling).min(1)]))
         .parse(JSON.parse(json));
     }
+    mediaFactory = localFactory(process.env.WORLD_MEDIA, process.env.VERCEL_AI_GATEWAY_API_KEY);
+    delete process.env.WORLD_MEDIA;
     if (process.env.MEDIA_DESK) {
       try {
         mediaDesk = {
@@ -218,7 +224,7 @@ async function launch() {
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript, mediaDesk });
+  world.send({ gatewayKey, refereeScript, mediaDesk, mediaFactory });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -270,6 +276,7 @@ async function child(options) {
       {
         ...options,
         refereeScript: startup.refereeScript,
+        mediaFactory: startup.mediaFactory,
         ...(startup.mediaDesk && { mediaDesk: startup.mediaDesk }),
       },
       (ready) => !stopping && process.send?.(ready),

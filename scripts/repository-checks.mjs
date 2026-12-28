@@ -86,7 +86,7 @@ const tasks = {
   browser: [[code]],
   budget: [
     ["**/*.{ts,tsx,mjs,js,sql}", "scripts/test-budget.json", ".gitattributes"],
-    [base, "CHECK_UNTRACKED"],
+    [base, "CHECK_UNTRACKED", "GITHUB_EVENT_NAME"],
   ],
   commands: [["scripts/ci/wave3-runtime-commands.json"], ["CHECK_RUNTIME_TESTS"]],
   compiler: [[], [compiler]],
@@ -128,7 +128,7 @@ const tasks = {
     [code, "**/*.{json,jsonc}", "pnpm-workspace.yaml", "docs/protocols/realtime-projection.md"],
     [names],
   ],
-  kinds: [["{apps,packages}/*/src/**/*.ts", browser, schema]],
+  kinds: [["{apps,packages}/*/src/**/*.ts", "scripts/world-kinds/**", browser, schema]],
   links: [["$TURBO_DEFAULT$"], [names]],
   manifests: [[manifests, ...supply]],
   membership: [[schema]],

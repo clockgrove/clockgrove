@@ -1,0 +1,295 @@
+import type { GameCondition, WorldBehaviorPolicy } from "@clockgrove/domain";
+import { forEachEntry, type PolicyConflicts } from "../errors.js";
+import { characterEntityMovable } from "../game/subjects/characters.js";
+import type { VisitorPolicy } from "../visitor-policy.js";
+
+const code = "INVALID_POLICY";
+
+export interface RoleActor {
+  kind: string;
+  space?: string;
+  resource: boolean;
+  character: boolean;
+}
+
+/** Check author-visible roles as soon as the policy is read. Pack validation adds
+ * placement, mobility profiles and the processes that supply a burning light. */
+export function checkLivingRoles(
+  policy: VisitorPolicy,
+  path: string,
+  report: PolicyConflicts["report"],
+  actors?: ReadonlyMap<string, RoleActor>,
+  processes: WorldBehaviorPolicy["processes"] = [],
+) {
+  const entities = new Map(policy.entities.map((e) => [e.id, e]));
+  const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
+  const residents = new Set<string>();
+  const walkers = new Set(policy.residentRounds?.map((round) => round.actorId));
+  function resident(id: string, at: string) {
+    const entity = entities.get(id);
+    if (!entity) return report(code, at, "expected a visitor entity");
+    const actor = actors?.get(id);
+    const profile = actor && profiles.get(actor.kind);
+    // The kernel bars pickup of characters even when their own travel requires world mobility.
+    const why = characterEntityMovable(
+      entity,
+      policy.mobility?.bindings,
+      actor?.character && !profile?.container ? undefined : profile,
+    );
+    if (why) report(code, at, "a resident cannot be " + why);
+    if (
+      entity.discoverBy ||
+      entity.group ||
+      entity.targetUses?.includes("consume") ||
+      actor?.resource
+    )
+      report(code, at, "expected a visible, individual resident who cannot be carried or used up");
+    if (actors && !actor?.space) report(code, at, "expected a placed resident");
+    residents.add(id);
+  }
+  forEachEntry(policy.residentRounds, ({ actorId }, i) =>
+    resident(actorId, path + ".residentRounds[" + i + "].actorId"),
+  );
+  policy.residentDecisions?.forEach(({ actorId, choices }, i) => {
+    const at = `${path}.residentDecisions[${i}]`;
+    resident(actorId, at + ".actorId");
+    if (walkers.has(actorId))
+      choices.forEach(({ effect }, j) => {
+        if (effect.kind === "go")
+          report(
+            code,
+            `${at}.choices[${j}].effect.exit`,
+            "a decision cannot divert a resident from a round",
+          );
+      });
+  });
+  forEachEntry(policy.games, ({ turns }, i) =>
+    turns?.characters?.forEach(({ actorId }, j) => {
+      const at = `${path}.games[${i}].turns.characters[${j}].actorId`;
+      resident(actorId, at);
+      if (turns.pieces.includes(actorId))
+        report(code, at, "a seated character cannot be a playing piece");
+    }),
+  );
+  forEachEntry(policy.entities, ({ id, manner, pursuitMs }, i) => {
+    if (pursuitMs) {
+      const at = `${path}.entities[${i}].pursuitMs`;
+      resident(id, at);
+      if (walkers.has(id)) report(code, at, "a pursuer cannot follow a fixed round");
+    }
+    // An unavailable line only customizes a reply when someone cannot talk.
+    if (manner) resident(id, `${path}.entities[${i}].manner`);
+  });
+
+  // A gift permission alone does not identify a resident to the player.
+  forEachEntry(policy.residentRounds, ({ steps }, i) =>
+    forEachEntry(steps, (step, j) => {
+      const at = `${path}.residentRounds[${i}].steps[${j}]`;
+      if (step.kind === "give") resident(step.recipientId, at + ".recipientId");
+      if (step.kind === "strike" && step.targetId) resident(step.targetId, at + ".targetId");
+    }),
+  );
+
+  function canCarry(
+    id: string,
+    action: "pickup" | "give" | "crossSpace" | "placeInContainer" | "drop" = "pickup",
+  ) {
+    const actor = actors?.get(id);
+    const profile = actor && profiles.get(actor.kind);
+    if (
+      actors &&
+      (!actor?.space ||
+        actor.character ||
+        !profile ||
+        profile.mobility === "anchored" ||
+        (action === "crossSpace" && profile.mobility !== "world"))
+    )
+      return false;
+    return !policy.mobility?.bindings.some((b) =>
+      b.scopeType === "world"
+        ? b.rules[action] !== "allow" || b.rules.moveWithinSpace === "deny"
+        : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
+          ((b.scopeType === "object" && b.scopeId === id) ||
+            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
+    );
+  }
+
+  function portable(id: string, at: string, light = false) {
+    const entity = entities.get(id);
+    if (!entity || residents.has(id) || (light && !entity.light))
+      report(code, at, light ? "expected a portable light" : "expected a carryable thing");
+    if (!canCarry(id) || (light && !canCarry(id, "crossSpace")))
+      report(code, at, "expected a placed, movable thing");
+  }
+
+  const spent = new Map<string, string>();
+  function spend(id: string, at: string) {
+    if (spent.has(id)) report(code, at, "already committed at " + spent.get(id));
+    spent.set(id, at);
+  }
+  const banks = new Map<string, string>();
+  forEachEntry(policy.games, ({ score }, i) =>
+    score?.points.forEach(({ when, bank }, j) => {
+      if (bank && when.is === "thing-inside") {
+        banks.set(when.thing, when.container);
+        spend(when.thing, `${path}.games[${i}].score.points[${j}].when.thing`);
+      }
+    }),
+  );
+
+  forEachEntry(policy.entities, ({ manner }, i) => {
+    if (!manner?.promise) return;
+    const want = manner.promise.want;
+    const at = `${path}.entities[${i}].manner.promise.want`;
+    // An archetype request is satisfiable by any one of its available instances.
+    if (!entities.has(want) && !actors) {
+      if (profiles.get(want)?.mobility === "anchored") report(code, at, "expected a movable kind");
+      return;
+    }
+    const candidates = entities.has(want)
+      ? [want]
+      : policy.entities.filter((e) => actors?.get(e.id)?.kind === want).map((e) => e.id);
+    const gifts = candidates.filter(
+      (id) => !residents.has(id) && !spent.has(id) && canCarry(id) && canCarry(id, "give"),
+    );
+    if (!gifts.length) report(code, at, "expected an available, movable gift");
+    const only = gifts[0]!;
+    if (
+      gifts.length === 1 &&
+      manner.keeps?.some((key) => key === only || key === actors?.get(only)?.kind)
+    )
+      spend(only, at);
+  });
+  function available(id: string, at: string, light = false) {
+    portable(id, at, light);
+    if (spent.has(id)) report(code, at, "already committed at " + spent.get(id));
+  }
+  forEachEntry(policy.spaces, ({ exits }, i) =>
+    forEachEntry(exits, ({ requires }, j) => {
+      if (requires?.state === "burning")
+        available(requires.entityId, `${path}.spaces[${i}].exits[${j}].requires.entityId`, true);
+    }),
+  );
+  forEachEntry(policy.residentRounds, ({ steps }, i) =>
+    forEachEntry(steps, (step, j) => {
+      if (!("objectId" in step) || step.kind === "strike") return;
+      const at = `${path}.residentRounds[${i}].steps[${j}]`;
+      available(step.objectId, at + ".objectId");
+      if (step.kind === "swap") {
+        available(step.leaveId, at + ".leaveId");
+        if (!canCarry(step.leaveId, "drop"))
+          report(code, at + ".leaveId", "expected a thing the resident can leave");
+      }
+    }),
+  );
+
+  function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
+    switch (when.is) {
+      case "all":
+      case "any": {
+        const room =
+          when.is === "all" ? when.of.find((part) => part.is === "player-in")?.space : undefined;
+        when.of.forEach((child, i) =>
+          goal(child, at + ".of[" + i + "]", ending, room ?? destination),
+        );
+        break;
+      }
+      case "dropped":
+        available(when.thing, at + ".thing");
+        if (
+          !canCarry(when.thing, "drop") ||
+          (actors &&
+            when.space &&
+            actors.get(when.thing)?.space !== when.space &&
+            !canCarry(when.thing, "crossSpace"))
+        )
+          report(code, at + ".thing", "expected a thing that can be dropped there");
+        break;
+      case "thing-in":
+        if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing)) {
+          available(when.thing, at + ".thing");
+          if (!canCarry(when.thing, "crossSpace"))
+            report(code, at + ".thing", "expected a thing that can leave its room");
+        }
+        break;
+      case "player-holds":
+        // A standalone find is an optional point, not a delivery. The route report
+        // can mark it unattainable, and finding it can precede a permanent deposit.
+        if (ending || destination) {
+          available(when.thing, at + ".thing");
+          if (
+            destination &&
+            actors &&
+            actors.get(when.thing)?.space !== destination &&
+            !canCarry(when.thing, "crossSpace")
+          )
+            report(code, at + ".thing", "expected a thing that can reach the destination");
+        }
+        break;
+      case "thing-inside": {
+        if (banks.get(when.thing) === when.container) portable(when.thing, at + ".thing");
+        else available(when.thing, at + ".thing");
+        if (!canCarry(when.thing, "placeInContainer"))
+          report(code, at + ".thing", "expected a thing that can be put away");
+        const actor = actors?.get(when.container);
+        if (
+          when.thing === when.container ||
+          (actors && (!actor?.space || !profiles.get(actor.kind)?.container))
+        )
+          report(code, at + ".container", "expected a separate placed container");
+        break;
+      }
+      case "thing-state":
+        if (when.state === "burning" && !entities.get(when.thing)?.light)
+          report(code, at + ".thing", "expected a light");
+        break;
+    }
+  }
+  forEachEntry(policy.games, ({ score, endings }, i) => {
+    score?.points.forEach(({ when }, j) =>
+      goal(when, `${path}.games[${i}].score.points[${j}].when`, false),
+    );
+    endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
+  });
+  if (actors && policy.playerNeeds?.dangers)
+    checkFuelSources(policy, path, report, actors, processes);
+}
+
+function checkFuelSources(
+  policy: VisitorPolicy,
+  path: string,
+  report: PolicyConflicts["report"],
+  actors: ReadonlyMap<string, RoleActor>,
+  processes: NonNullable<WorldBehaviorPolicy["processes"]>,
+) {
+  const lights = new Set(
+    policy.entities.filter((entity) => entity.light).map((entity) => entity.id),
+  );
+  const fuels = new Set(
+    processes.flatMap(({ command }) =>
+      command.type === "amount.settle" &&
+      command.payload.change === "use" &&
+      command.payload.when?.burning &&
+      lights.has(command.payload.objectId)
+        ? [command.payload.kind]
+        : [],
+    ),
+  );
+  const sources = new Set(
+    processes.flatMap(({ command }) =>
+      command.type === "amount.settle" &&
+      command.payload.change === "make" &&
+      fuels.has(command.payload.kind)
+        ? [actors.get(command.payload.objectId)?.space]
+        : [],
+    ),
+  );
+  policy.playerNeeds?.dangers?.forEach(({ spaceId }, i) => {
+    if (sources.has(spaceId))
+      report(
+        code,
+        `${path}.playerNeeds.dangers[${i}].spaceId`,
+        "a refill source must be outside danger",
+      );
+  });
+}

@@ -24,6 +24,12 @@ it("protects the delivery, route light and named prop unless opted out", async (
     const world = await living(
       await editVisitorPolicy(source, (policy) => ({
         ...policy,
+        mobility: {
+          ...policy.mobility!,
+          archetypes: policy.mobility!.archetypes.map((kind) =>
+            kind.id === "beacon.chair-kind" ? { ...kind, mobility: "world" } : kind,
+          ),
+        },
         spaces: policy.spaces.map((s) => (s.id === "beacon.gallery" ? { ...s, dark: true } : s)),
         entities: policy.entities.map((e) => ({
           ...e,

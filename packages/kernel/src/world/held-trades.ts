@@ -9,8 +9,12 @@ import {
   heldForSomeone,
   isBuiltInKind,
   isTradeAmount,
+  isVisitorTradeOffer,
+  type OwnershipPass,
   offererStore,
+  ownerOf,
   passedAlong,
+  passTo,
   sameHolder,
   type TradeLapsedPayload,
   type TradeMoves,
@@ -30,6 +34,7 @@ import { bodyKind, bodyOf, carriedLoad } from "../visitor/loads.js";
 import { keptFromTrade } from "../visitor/owning.js";
 import { sharedBy } from "../visitor/possession-acts.js";
 import { ceilingOf, givingDenial, type InstalledMap } from "../visitor/possessions.js";
+import { visitorItemById } from "../visitor/things.js";
 import { passAmountPath } from "./amount-rules.js";
 import { executing } from "./executing.js";
 import { active, carriedHolder, heldBy } from "./things.js";
@@ -163,6 +168,7 @@ export interface HandsRefusal {
 }
 
 export interface HandsTradeAsked {
+  readonly recipientKey?: string | undefined;
   readonly policy: WorldBehaviorPolicy;
   readonly state: WorldState;
   readonly open: TradeOffer;
@@ -219,6 +225,18 @@ export function carries(map: InstalledMap | undefined, state: WorldState, who: H
   );
 }
 
+/** A purchase or payment poured into an untitled pile in the player's hands. */
+export function receiptTitle(
+  state: WorldState,
+  policy: WorldBehaviorPolicy,
+  id: string,
+  to: Holder,
+) {
+  const found = ownerOf(state, policy.ownership, id);
+  if (found?.owner || found?.by === "pack") return;
+  return passTo(state, policy.ownership, id as ObjectId, to, "trade");
+}
+
 /**
  * All that settling `open` moves when a hand gives or takes, each side judged by what it held before,
  * or why it cannot settle. `open` is judged as `tradeParties(open).to` accepts it.
@@ -229,6 +247,7 @@ export function settleByHand(
   const { policy, state, open, receiveObjectId, spaceId, map } = asked;
   const { from: offerer, to: self } = tradeParties(open);
   const changes: AmountChange[] = [];
+  const receipts: OwnershipPass[] = [];
   const given: { readonly objectId: ObjectId; readonly from: Holder; readonly to: Holder }[] = [];
   const sides = [
     { name: "give", side: open.give, from: offerer, to: self, into: receiveObjectId },
@@ -300,6 +319,10 @@ export function settleByHand(
       )
         return refuse("full", `The ${kind} cannot go there now.`);
       const change = { type: "resource.transferred", payload } as const;
+      if (store.heldBy && to.kind === "persona") {
+        const title = receiptTitle(state, policy, store.objectId, to);
+        if (title) receipts.push(title);
+      }
       changes.push(change);
       at = applyTradeMoves(at, { changes: [change], hands: [] });
       continue;
@@ -344,9 +367,19 @@ export function settleByHand(
   const passes = given.flatMap(({ objectId, from, to }) =>
     passedAlong(at, policy.ownership, objectId, from, to, "trade"),
   );
+  passes.push(...receipts);
   const moves: TradeMoves = {
     changes,
-    hands: given.map(({ objectId, to }) => ({ objectId, to })),
+    hands: given.map(({ objectId, to }) => {
+      const item = map && visitorItemById(map, objectId);
+      const learn =
+        to === offerer && isVisitorTradeOffer(open) && objectId === open.want.objectId
+          ? open.learnWant
+          : to === self && (item?.discoverBy || item?.group)
+            ? asked.recipientKey
+            : undefined;
+      return { objectId, to, ...(learn && { learn }) };
+    }),
     ...(passes.length > 0 && { passes }),
   };
   const next = applyTradeMoves(state, moves);

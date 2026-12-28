@@ -1,10 +1,12 @@
 // package-export: *
 
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { VisitedPlace, VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
+import { sensesOf, visitorsOf } from "./bodies.js";
 import { canCount } from "./body-senses.js";
+import { commonsVisitorMap } from "./commons-map.js";
 import { visibleInjury } from "./damage-matter.js";
 import { describeUseCondition } from "./effects.js";
 import { describeHold, livingDoor, thingFasteningHold } from "./fastenings.js";
@@ -18,18 +20,18 @@ import { type HolderLookup, visitorInView } from "./reach.js";
 import {
   entryDenial,
   notJoined,
+  remembersVisitorExit,
   unknownSpace,
   type VisitorRefusal,
   visitorSpace,
 } from "./rooms.js";
 import {
   ASH_DESCRIPTION,
+  indexedItems,
   knownVisitorItem,
   nameReading,
   visitorHandle,
   visitorItem,
-  visitorItemById,
-  visitorItemsOf,
 } from "./things.js";
 
 type Look =
@@ -61,6 +63,80 @@ export const UNSEEN = "You cannot see it.";
 export const isSightless = ({ bodySenses }: Pick<VisitorMap, "bodySenses">): boolean =>
   bodySenses !== undefined && !bodySenses.includes("sight");
 
+/** Only ways marked by light or learned by crossing can be found without seeing the room. */
+function darkWays(
+  policy: VisitorMap,
+  room: VisitorMap["spaces"][number],
+  visitor?: VisitorObserver,
+) {
+  return room.exits.filter(
+    (exit) =>
+      (!isSightless(policy) && exit.lit) ||
+      (visitor && remembersVisitorExit(policy, visitor, room, exit)),
+  );
+}
+
+/** A sightless body may still try a familiar way. These acts do not give the body sight. */
+export function waysToTry(
+  policy: VisitorMap,
+  view: Extract<Look, { ok: true }>,
+  visitor: VisitorObserver,
+  visible: boolean,
+) {
+  if (visible || (!isSightless(policy) && visitor.senses.places)) return view.exits;
+  const room = visitorSpace(policy, view.spaceId);
+  return room ? darkWays(policy, room, visitor).map(({ name }) => ({ name })) : [];
+}
+
+/** Record each end against the light and the visitor's own ways at that instant. */
+export function observedMove(
+  policy: VisitorMap,
+  visitor: VisitorIdentity,
+  before: WorldState,
+  after: WorldState,
+  from: SpaceId | null,
+  to: SpaceId | null,
+  senses?: VisitorObserver["senses"],
+) {
+  function observe(world: WorldState, id: SpaceId | null) {
+    if (!id) return [];
+    const { personaId } = visitor;
+    const local = commonsVisitorMap(policy, world.commons, personaId, world.simulationTime, id);
+    const place = observedPlace(local, id, world, {
+      personaId,
+      senses: senses ?? sensesOf(visitorsOf(world), visitor),
+    });
+    return place ? [place] : [];
+  }
+  return [...observe(before, from), ...observe(after, to)];
+}
+
+export function observedPlace(
+  policy: VisitorMap,
+  spaceId: SpaceId,
+  state: WorldState,
+  visitor: VisitorObserver,
+): VisitedPlace | undefined {
+  const room = visitorSpace(policy, spaceId);
+  if (!room || room.denyEntry !== undefined) return;
+  const dark = isSightless(policy) || visitorDark(policy, spaceId, state, visitor.senses);
+  const prior = dark
+    ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
+    : undefined;
+  const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
+  for (const { name, to } of dark ? darkWays(policy, room, visitor) : room.exits)
+    exits.set(name, { name, to });
+  const title = dark ? prior : room;
+  return {
+    spaceId,
+    name: title?.name ?? (isSightless(policy) ? "Somewhere" : "Darkness"),
+    ...(title?.proper && { proper: title.proper }),
+    ...(title?.article !== undefined && { article: title.article }),
+    light: dark ? "dark" : room.dark ? "lantern" : "daylight",
+    exits: [...exits.values()],
+  };
+}
+
 /** Project only public local descriptions in pack order from the current timeline state. */
 export function lookAsVisitor(
   policy: VisitorMap,
@@ -79,19 +155,34 @@ function look(
   possessions: readonly Possession[],
   holders: HolderLookup | undefined,
   visitor: VisitorObserver | undefined,
+  prepared?: ReturnType<typeof indexedItems>,
 ): Look {
   if (anchor === null) return notJoined;
   const current = visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   const sightless = isSightless(policy);
+  const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
   if (!sightless && visitorDark(policy, anchor, state, visitor?.senses))
     return {
       ok: true,
       spaceId: anchor,
       name: "Darkness",
       description: "It is too dark to see.",
-      exits: [],
+      exits: !visitor?.senses.places
+        ? []
+        : darkWays(policy, current, visitor).map((exit) => {
+            const destination = memory.get(exit.to);
+            if (!destination || !remembersVisitorExit(policy, visitor, current, exit))
+              return { name: exit.name };
+            return {
+              name: exit.name,
+              to: decodeOpaqueId(exit.to, "SpaceId"),
+              destination: destination.name,
+              ...(destination.proper && { destinationProper: destination.proper }),
+              ...(destination.article !== undefined && { destinationArticle: destination.article }),
+            };
+          }),
       entities: [],
     };
   const visited = new Set<string>([anchor]);
@@ -112,14 +203,26 @@ function look(
       : undefined;
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  const visible = visitorInView(policy, { state, possessions }, visitor, anchor, holders);
+  const items = prepared ?? indexedItems(policy);
+  const visible = visitorInView(
+    policy,
+    { state, possessions },
+    visitor,
+    anchor,
+    holders,
+    !sightless && items.hides,
+  );
   for (const [id, seen] of visible ?? [])
-    if (seen.loose && !seen.held && (!sightless || discovered(visitor, id)))
+    if (
+      seen.carriedOpenly
+        ? items.itemsOf(id)[0]?.discoverBy
+        : seen.loose && !seen.held && (!sightless || discovered(visitor, id))
+    )
       local.set(id, seen.entity);
   const named = (view: { name: string; article?: string }) =>
     view.article ? `${view.article} ${view.name}` : view.name;
   const nameOf = (id: string) => {
-    const item = visible?.has(id) && visitorItemById(policy, id);
+    const item = visible?.has(id) && items.itemsOf(id)[0];
     const known = item && knownVisitorItem(policy, visitor, item);
     return known ? named(known) : "something";
   };
@@ -143,12 +246,17 @@ function look(
       : current.exits.map(({ name, to, showsDestination, destinationLesson }) => {
           if (
             !showsDestination &&
+            !memory.has(to) &&
             !visited.has(to) &&
             !(destinationLesson && lessons?.has(destinationLesson))
           )
             return { name };
-          const destination = visitorSpace(policy, to)!;
-          const { proper, article } = nameReading(destination);
+          const remembered = memory.get(to);
+          const destination =
+            remembered && !showsDestination && to !== anchor
+              ? remembered
+              : visitorSpace(policy, to)!;
+          const { proper, article } = destination;
           return {
             name,
             to: decodeOpaqueId(to, "SpaceId"),
@@ -158,9 +266,16 @@ function look(
           };
         }),
     // Only the items describing the things here, in pack order.
-    entities: visitorItemsOf(policy, local.keys()).flatMap((item) => {
+    entities: items.inPackOrder(local.keys()).flatMap((item) => {
       const entity = local.get(item.id)!;
-      const view = visitorItem(policy, visitor, item, !sightless, entity);
+      const view = visitorItem(
+        policy,
+        visitor,
+        item,
+        !sightless,
+        entity,
+        visible?.get(item.id)?.carriedOpenly,
+      );
       if (!view) return [];
       if (item.group && view.id !== visitorHandle(policy, item)) {
         if (groups.has(item.group)) return [];
@@ -232,13 +347,18 @@ export function lookAsVisitorOnLiveWorld(
   holders: HolderLookup = new Map(),
   visitor?: VisitorObserver,
 ): Look {
-  const place =
-    anchor === null
-      ? undefined
-      : live.place({ spaces: lookSpaces(policy, anchor), fastenings: policy.fastenings });
-  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor);
+  if (anchor === null) return notJoined;
+  const items = indexedItems(policy);
+  const place = live.place({
+    spaces: lookSpaces(policy, anchor),
+    fastenings: policy.fastenings,
+    ...(items.hides && {
+      personas: live.visitors.standing(anchor).map((body) => body.personaId),
+    }),
+  });
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, visitor, items);
   try {
-    return look(policy, anchor, place.state, [], holders, visitor);
+    return look(policy, anchor, place.state, [], holders, visitor, items);
   } finally {
     place.release();
   }

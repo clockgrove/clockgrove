@@ -42,6 +42,8 @@ export interface OpenConversation {
   readonly title?: string;
   readonly channel?: ConversationChannel;
   readonly threadId?: string;
+  /** Guest speech the addressed resident heard in this place. */
+  readonly heardEventId?: string | undefined;
 }
 
 /**

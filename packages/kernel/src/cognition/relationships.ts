@@ -25,6 +25,7 @@ export interface RelationshipPolicy {
   readonly relationships: boolean;
   /** Trust used in the absence of an edge, in basis points. */
   readonly strangerTrust: number;
+  readonly initialTrust?: ReadonlyMap<string, ReadonlyMap<string, number>>;
   /** Unique and sorted. */
   readonly optOutActors: readonly string[];
   /** Simulation milliseconds without evidence after which an edge decays one step. */
@@ -182,6 +183,7 @@ export function relationshipPolicyOf(
     readonly version: number;
     readonly value: unknown;
   }[],
+  visitors?: Pick<import("../visitor/map.js").VisitorMap, "entities">,
 ): RelationshipPolicy {
   const found = installed.filter(
     (entry) =>
@@ -192,9 +194,31 @@ export function relationshipPolicyOf(
   if (found.length > 1)
     throw new RelationshipPolicyError("policies", "more than one relationship policy");
   const [only] = found;
-  return only === undefined
-    ? DEFAULT_RELATIONSHIP_POLICY
-    : decodeRelationshipPolicy(only.value, `${only.id}@${only.version}`);
+  const policy =
+    only === undefined
+      ? DEFAULT_RELATIONSHIP_POLICY
+      : decodeRelationshipPolicy(only.value, `${only.id}@${only.version}`);
+  const initialTrust = new Map<string, Map<string, number>>();
+  for (const { id, manner } of visitors?.entities ?? []) {
+    if (!manner?.trusts?.length || !relationshipsOn(policy, id)) continue;
+    initialTrust.set(
+      id,
+      new Map(
+        manner.trusts.map(({ resident, amount }) => [
+          resident,
+          Math.min(amount, policy.types.trust.cap),
+        ]),
+      ),
+    );
+  }
+  return initialTrust.size ? { ...policy, initialTrust } : policy;
+}
+
+export function startingTrust(policy: RelationshipPolicy, holder: string, other: string) {
+  return (
+    (relationshipsOn(policy, holder) ? policy.initialTrust?.get(holder)?.get(other) : undefined) ??
+    policy.strangerTrust
+  );
 }
 
 /** Whether the policy lets `actorId` hold relationships: on, and the actor not opted out. */
@@ -389,11 +413,13 @@ export function reviseRelationship(
     );
   if (history.some(({ payload }) => payload.evidence?.perceptionId === evidence.perceptionId))
     return undefined;
-  if (delta < 0 && last === undefined) return undefined;
-  const magnitude = Math.min(
-    policy.types[type].cap,
-    Math.max(0, (last?.payload.magnitude ?? 0) + delta),
-  );
+  const prior =
+    last?.payload.magnitude ??
+    (type === "trust"
+      ? policy.initialTrust?.get(evidence.fromActorId)?.get(evidence.toActorId)
+      : undefined);
+  if (delta < 0 && prior === undefined) return undefined;
+  const magnitude = Math.min(policy.types[type].cap, Math.max(0, (prior ?? 0) + delta));
   const payload: RelationshipRevisedPayload = {
     relationshipId,
     provenance: {

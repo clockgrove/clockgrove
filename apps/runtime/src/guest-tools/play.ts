@@ -89,6 +89,7 @@ async function tell(
   result: Fields,
   fresh: boolean,
 ): Promise<Fields> {
+  if (result.historical === true) return result;
   const { suggestions: _suggestions, ...told } = result;
   const seen = message(result.look);
   try {
@@ -138,6 +139,7 @@ async function tell(
       ...(seen && {
         look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),
+      ...(world.gameScore !== undefined && { gameScore: world.gameScore }),
       time: world.time,
       may: {
         act,

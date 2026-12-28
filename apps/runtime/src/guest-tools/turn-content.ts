@@ -33,7 +33,12 @@ export async function visitorTurn(
     clip,
   }: { readonly turnMedia?: unknown; readonly presents?: unknown; clip: string | undefined },
 ): Promise<TurnResult> {
-  if (turnMedia === undefined) return { content: [] };
+  if (
+    turnMedia === undefined ||
+    (turnMedia === "preferred" && (!result.look || result.unobserved !== undefined)) ||
+    (turnMedia !== "available" && message(result.outcome)?.status === "refused")
+  )
+    return { content: [] };
   const missing = { content: [UNAVAILABLE] };
   if (result.unobserved !== undefined) return missing;
   try {

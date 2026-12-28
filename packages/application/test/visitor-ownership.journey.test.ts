@@ -4,7 +4,7 @@
 //   is refused with the reason unless its owner said yes, the pack opens the place, or nobody owns it;
 //   what is broken can be put back, and a body is harmed only as its author declared; a thing passes by
 //   claim, gift, trade and lapse, each recorded with its cause and replayed the same; and in a world of
-//   one player every act comes to what it does where nothing is owned. A character asked to act needs
+//   one player residents need the player's leave while the player needs none. A character asked to act needs
 //   the yes as its visitor does, keeps what it takes up, and lends a member that names it no say; a
 //   refusal names nothing the visitor cannot see. Posted stock sells at the agreed price after departure.
 
@@ -497,6 +497,45 @@ it("lets anyone act where the pack opens the place, and on no body its author di
   await world.replays();
 });
 
+it("keeps unclaimed gifts with the player or resident who received them after drop", async () => {
+  for (const resident of [false, true]) {
+    const world = await town();
+    const objectId = "stone";
+    expect(await world.hand(ada, "pickup", objectId)).toBe("");
+    const recipient = resident ? { kind: "character", objectId: "porter" } : persona(bob);
+    expect(await world.hand(ada, "give", objectId, { recipient })).toBe("");
+    if (resident) {
+      expect(await world.ask(ada, { kind: "drop", objectId })).toBe("");
+    } else {
+      expect(world.owner(objectId)).toBeUndefined();
+      expect(
+        await world.act(bob, "visitor.mobility", {
+          action: { kind: "accept-gift", giftId: world.state.gifts![0]!.id },
+        }),
+      ).toBe("");
+      expect(await world.hand(bob, "drop", objectId)).toBe("");
+    }
+    expect(world.owner(objectId)).toEqual([resident ? "porter" : "bob", "gift"]);
+    expect(await world.say(ada, "own-claim", { objectId })).toContain("not-yours");
+    await world.replays();
+  }
+});
+
+it("gives both parties title to previously unclaimed goods and payment", async () => {
+  const world = await town();
+  expect(await world.hand(ada, "pickup", "logs")).toBe("");
+  expect(await world.hand(bob, "pickup", "coins")).toBe("");
+  const offer = { to: "bob", give: "log", giveQuantity: 4, want: "coin", wantQuantity: 9 };
+  expect(await world.say(ada, "trade-offer", offer)).toBe("");
+  const { tradeId } = world.state.trades![0]!;
+  expect(await world.say(bob, "trade-accept", { tradeId })).toBe("");
+  const part = world.state.entities.find(({ partOf }) => partOf === "logs")!;
+  expect(world.owner(part.objectId)).toEqual(["bob", "trade"]);
+  expect(world.owner("coins")).toEqual(["ada", "trade"]);
+  expect(world.owner("logs")).toBeUndefined();
+  await world.replays();
+});
+
 it("passes a thing by claim, gift, trade and lapse, each with its cause", async () => {
   const world = await town();
   // The first rule: what a player claimed is harmed only with their yes.
@@ -566,7 +605,25 @@ it("passes a thing by claim, gift, trade and lapse, each with its cause", async 
   await world.replays();
 });
 
-it("asks nobody's yes in a world of one player", async () => {
+it("guards a lone player's claim against a resident command until allowed", async () => {
+  const world = new World(ownership);
+  const objectId = "stone";
+  expect(await world.act(ada, "visitor.join", {})).toBe("");
+  expect(await world.say(ada, "own-claim", { objectId })).toBe("");
+  const take = () => world.act("porter", "containment.put", { objectId, containerId: "porter" });
+  const refused = "precondition-failed: stone belongs to";
+  expect(
+    await world.act("porter", "object.retire", { objectId, disposition: "discard" }),
+  ).toContain(refused);
+  expect(await take()).toContain(refused);
+  expect(world.thing(objectId).containment?.containerId).toBeUndefined();
+  expect(await world.say(ada, "own-allow", { objectId, to: "porter" })).toBe("");
+  expect(await take()).toBe("");
+  expect(world.thing(objectId).containment?.containerId).toBe("porter");
+  await world.replays();
+});
+
+it("asks no consent of the lone player for residents' things", async () => {
   const run = async (owned: OwnershipPolicy | undefined) => {
     const world = new World(owned);
     const told = [
@@ -594,7 +651,7 @@ it("settles an away stall at the posted price after its owner leaves", async () 
       ...birth,
       entities: [
         ...birth.entities.map((row) =>
-          // Stock and till survive being put down, unlike the town's glassware.
+          // Stock, till and basket survive being put down, unlike the town's glassware.
           row.objectId === "logs" || row.objectId === "coins"
             ? {
                 ...row,
@@ -603,7 +660,10 @@ it("settles an away stall at the posted price after its owner leaves", async () 
               }
             : row,
         ),
-        thing(receiveId, { resource: { kind: "log", quantity: 7 } }),
+        thing(receiveId, {
+          physics: { ...thing(receiveId).physics, material: "oak", breakable: false },
+          resource: { kind: "log", quantity: 7 },
+        }),
       ],
     } as never),
     { ...policy, entities: [...policy.entities, item(receiveId)] },
@@ -667,5 +727,8 @@ it("settles an away stall at the posted price after its owner leaves", async () 
   expect(world.state.stalls).toBeUndefined();
   expect(await world.say(bob, "stall-buy", buy)).toContain("stall-unavailable");
   expect(balances()).toEqual([0, 9, 13, 1]);
+  expect(world.owner(receiveId)).toEqual(["bob", "trade"]);
+  expect(await world.hand(bob, "drop", receiveId)).toBe("");
+  expect(world.owner(receiveId)).toEqual(["bob", "trade"]);
   await world.replays();
 });

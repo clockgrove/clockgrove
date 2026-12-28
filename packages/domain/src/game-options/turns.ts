@@ -72,6 +72,8 @@ const turn = z.strictObject({
   /** In a sealed round, everyone it asks, in the order they joined, each done once they gave theirs. */
   seats: z.array(progress).max(MAX_GAME_PLAYERS),
   deadline: wall.optional(),
+  /** Original deadline while early settlement is due immediately. */
+  announcedDeadline: wall.optional(),
   /** The number of the game's latest sealed round. */
   round: count.min(1).optional(),
   /** That round is open, or closed and not yet settled. */
@@ -161,8 +163,8 @@ function readPhases(input: GameInput, value: unknown, acts: readonly string[], m
           : record(
               raw,
               field,
-              [...shared, "from", "conflicts", "missing"],
-              ["deadlineMs", "remindMs", "orders", "choose"],
+              [...shared, "conflicts"],
+              ["from", "missing", "deadlineMs", "remindMs", "orders", "choose"],
             );
     const base = {
       id: told(row.id, `${field}.id`),
@@ -322,6 +324,7 @@ export const option: GameOption = {
       const seats = path + ".characters";
       if (game.players.max < 2) fail(CODE, seats, "expected a game with room for another player");
       const allowed = [...new Set([...acts, "game-pass", "game-choose", "game-orders"])];
+      const seated = new Set<string>();
       const characters = each(
         row.characters,
         seats,
@@ -329,6 +332,9 @@ export const option: GameOption = {
         (value, at): Character => {
           const seat = record(value, at, ["actorId"], ["fallback", "model", "moves"]);
           const actorId = thing(seat.actorId, at + ".actorId");
+          if (seated.has(actorId))
+            (input.report ?? fail)(CODE, at + ".actorId", "duplicate seated character");
+          seated.add(actorId);
           const preferences = (raw: unknown, path: string) => {
             const list = each(raw, path, allowed.length, (value, field) =>
               input.oneOf(value, field, allowed),
@@ -367,10 +373,6 @@ export const option: GameOption = {
             },
           };
         },
-      );
-      distinct(
-        characters.map(({ actorId }) => actorId),
-        seats,
       );
       return { turns: { ...turns, characters } };
     };

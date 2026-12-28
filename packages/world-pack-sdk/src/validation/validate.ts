@@ -39,8 +39,13 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
-import { fail, WorldPackError } from "../errors.js";
-import { checkFacts, type FactSubject, type PlainFactRecord, parseFacts } from "../facts.js";
+import { checkGroup, fail, forEachEntry, PolicyConflicts, WorldPackError } from "../errors.js";
+import {
+  collectFactSubjects,
+  type FactSubject,
+  type PlainFactRecord,
+  parseFacts,
+} from "../facts.js";
 import { characterEntityMovable, movableCharacterMessage } from "../game/subjects/characters.js";
 import { resolveWorldPackLimits } from "../limits.js";
 import { decodeResource } from "../manifest/encoding.js";
@@ -95,6 +100,7 @@ import {
   parseSeedCommands,
   parseSpace,
 } from "./collections.js";
+import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
   compareText,
@@ -182,15 +188,20 @@ function artifactRef(value: unknown, path: string): WorldPackArtifactRef {
 }
 
 function checkVisitorReferences(
+  report: PolicyConflicts["report"],
   descriptions: readonly { readonly id: string }[],
   entries: readonly Located<ResourceEntry>[],
   path: string,
 ): void {
   const versions = new Map<string, number>();
   for (const { entry } of entries) versions.set(entry.id, (versions.get(entry.id) ?? 0) + 1);
-  descriptions.forEach(({ id }, i) => {
+  forEachEntry(descriptions, ({ id }, i) => {
     if (versions.get(id) !== 1)
-      fail("INVALID_POLICY", `${path}[${i}].id`, "expected exactly one matching manifest resource");
+      report(
+        "INVALID_POLICY",
+        `${path}[${i}].id`,
+        "expected exactly one matching manifest resource",
+      );
   });
 }
 
@@ -847,6 +858,16 @@ export async function validateWorldPackSource(
   /** The SHA-256 of the visitor policy a published copy has; absent when it withholds nothing. */
   readonly publishedPolicyHash?: string;
 }> {
+  const conflicts = new PolicyConflicts();
+  try {
+    return await validateSource(input, ports, conflicts);
+  } catch (error) {
+    // A fatal source error can stop validation, but must preserve earlier findings.
+    return conflicts.rethrow(error);
+  }
+}
+
+async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: PolicyConflicts) {
   const limits = resolveWorldPackLimits(ports);
   const top = exact(
     input,
@@ -1018,11 +1039,14 @@ export async function validateWorldPackSource(
     decodeResource(bytesOf.get(entry.path)!, loc);
 
   const clocks: ClockPolicy[] = [];
+  let clockPolicySeen = false;
   const behaviors: WorldBehaviorPolicy[] = [];
   const visitorNames = new VisitorNames();
   let actorCommandPolicySeen = false;
   let crisisReferralPolicySeen = false;
   let aiDisclosurePolicySeen = false;
+  let perceptionPolicySeen = false;
+  let behaviorPolicySeen = false;
   let perceptionPolicy: Rec | undefined;
   let beliefPolicySeen = false;
   let relationshipPolicySeen = false;
@@ -1041,7 +1065,7 @@ export async function validateWorldPackSource(
   let ecologyEnvelopePolicySeen = false;
   let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
   const actorIds = new Set(actors.map((item) => item.entry.id));
-  policies.forEach((policy) => {
+  const checkPolicy = (policy: (typeof policies)[number]) => {
     const decoded = decode(policy);
     if (isRecord(decoded) && decoded.type === MATERIALITY_POLICY_TYPE) {
       if (materialityPolicySeen)
@@ -1086,9 +1110,11 @@ export async function validateWorldPackSource(
       return;
     }
     if (isRecord(decoded) && decoded.type === PERCEPTION_POLICY_TYPE) {
-      if (perceptionPolicy) fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
-      perceptionPolicy = decoded;
+      if (perceptionPolicySeen)
+        fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
+      perceptionPolicySeen = true;
       checkPerceptionPolicy(decoded, actorIds, policy.loc);
+      perceptionPolicy = decoded;
       return;
     }
     if (isRecord(decoded) && decoded.type === BELIEF_POLICY_TYPE) {
@@ -1178,20 +1204,21 @@ export async function validateWorldPackSource(
     if (isRecord(decoded) && decoded.type === VISITOR_POLICY_TYPE) {
       if (visitorPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one visitor policy");
       visitorPolicySeen = true;
-      const visitor = readVisitorPolicy(decoded, policy.loc, visitorNames);
-      const hidden = visitor.entities.findIndex(({ media }) => media?.withheld);
-      if (hidden >= 0 && !withheld)
-        fail(
-          "INVALID_POLICY",
-          `${policy.loc}.entities[${hidden}].media.withheld`,
-          "only a published copy of a built pack withholds",
-        );
+      const visitor = readVisitorPolicy(decoded, policy.loc, visitorNames, conflicts);
+      forEachEntry(visitor.entities, ({ media }, i) => {
+        if (media?.withheld && !withheld)
+          conflicts.report(
+            "INVALID_POLICY",
+            `${policy.loc}.entities[${i}].media.withheld`,
+            "only a published copy of a built pack withholds",
+          );
+      });
       visitorPolicy = visitor;
       visitorPolicyLoc = policy.loc;
       visitorPolicyPath = policy.entry.path;
       for (const kind of Object.keys(visitor.actLengths ?? {}))
         if (ports.visitorActs?.includes(kind) === false)
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.actLengths.${kind}`,
             "no such kind of act, or one that never takes time",
@@ -1202,7 +1229,7 @@ export async function validateWorldPackSource(
           visitor.actLengths?.[kind] === 0 ||
           ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
         )
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.workActs[${i}]`,
             "expected an ordinary timed visitor act",
@@ -1210,15 +1237,19 @@ export async function validateWorldPackSource(
       });
       visitor.rousing?.forEach(({ event }, i) => {
         if (ports.eventCatalog?.includes(event) === false)
-          fail("INVALID_POLICY", `${policy.loc}.rousing[${i}].event`, "no such world event");
+          conflicts.report(
+            "INVALID_POLICY",
+            `${policy.loc}.rousing[${i}].event`,
+            "no such world event",
+          );
       });
-      visitor.games?.forEach(({ starts }, i) => {
+      forEachEntry(visitor.games, ({ starts }, i) => {
         const allocation = starts?.allocation;
         if (
           allocation?.by === "seeded" &&
           !randomStreams.some(({ name }) => name === allocation.stream)
         )
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.games[${i}].starts.allocation.stream`,
             "start stream is not declared in manifest.randomStreams",
@@ -1226,14 +1257,14 @@ export async function validateWorldPackSource(
       });
       const holdings = visitor.game?.holdings;
       if (holdings && !randomStreams.some((stream) => stream.name === holdings.stream))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `${policy.loc}.game.holdings.stream`,
           "holdings stream is not declared in manifest.randomStreams",
         );
       visitor.holdings?.forEach(({ stream }, i) => {
         if (!randomStreams.some(({ name }) => name === stream))
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.holdings[${i}].stream`,
             "holdings stream is not declared in manifest.randomStreams",
@@ -1241,21 +1272,22 @@ export async function validateWorldPackSource(
       });
       if (visitor.mobility) {
         checkVisitorReferences(
+          conflicts.report,
           visitor.mobility.archetypes,
           archetypes,
           `${policy.loc}.mobility.archetypes`,
         );
         visitor.mobility.bindings.forEach((binding, i) => {
           if (binding.scopeType === "world" && binding.scopeId !== id)
-            fail(
+            conflicts.report(
               "INVALID_POLICY",
               `${policy.loc}.mobility.bindings[${i}].scopeId`,
               "expected this pack's ID",
             );
         });
       }
-      checkVisitorReferences(visitor.spaces, spaces, `${policy.loc}.spaces`);
-      checkVisitorReferences(visitor.entities, actors, `${policy.loc}.entities`);
+      checkVisitorReferences(conflicts.report, visitor.spaces, spaces, `${policy.loc}.spaces`);
+      checkVisitorReferences(conflicts.report, visitor.entities, actors, `${policy.loc}.entities`);
       const mobilityOf = (objectId: string) => {
         const actor = actors.find((item) => item.entry.id === objectId);
         const record = actor && decode(actor);
@@ -1263,18 +1295,26 @@ export async function validateWorldPackSource(
           isRecord(record) && isRecord(record.archetype) ? record.archetype.id : undefined;
         return visitor.mobility?.archetypes.find(({ id }) => id === archetypeId);
       };
-      visitor.games?.forEach(({ needs }, i) => {
+      forEachEntry(visitor.games, ({ needs }, i) => {
         needs?.forEach(({ when }, j) => {
           if (when.kind !== "pickup" && when.kind !== "drop" && when.kind !== "put") return;
           const at = `${policy.loc}.games[${i}].needs[${j}].when`;
           const profile = mobilityOf(when.objectId);
           if (!profile || profile.mobility === "anchored")
-            fail("INVALID_POLICY", `${at}.objectId`, "expected a movable visitor object");
+            conflicts.report(
+              "INVALID_POLICY",
+              `${at}.objectId`,
+              "expected a movable visitor object",
+            );
           if (
             when.kind === "put" &&
             (when.containerId === when.objectId || !mobilityOf(when.containerId)?.container)
           )
-            fail("INVALID_POLICY", `${at}.containerId`, "expected a separate visitor container");
+            conflicts.report(
+              "INVALID_POLICY",
+              `${at}.containerId`,
+              "expected a separate visitor container",
+            );
         });
       });
       // A character's entity whose archetype a visitor may carry is something a visitor can move.
@@ -1283,7 +1323,7 @@ export async function validateWorldPackSource(
         const entity = visitor.entities.find(({ id }) => id === character.id)!;
         const why = characterEntityMovable(entity, visitor.mobility?.bindings, profile);
         if (why)
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.game.characters[${i}].id`,
             movableCharacterMessage(entity, why),
@@ -1337,8 +1377,9 @@ export async function validateWorldPackSource(
       return;
     }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
-      if (behaviors.length > 0)
+      if (behaviorPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
+      behaviorPolicySeen = true;
       const behavior = parseBehaviorPolicy(
         decoded,
         id,
@@ -1348,9 +1389,11 @@ export async function validateWorldPackSource(
       );
       behavior.amounts?.kinds.forEach((kind, i) => {
         const at = `${policy.loc}#policy.amounts.kinds[${i}]`;
-        visitorNames.add(kind.one, `${at}.one`);
-        visitorNames.add(kind.many, `${at}.many`);
-        kind.names?.forEach((name, j) => visitorNames.add(name, `${at}.names[${j}]`));
+        checkGroup(conflicts.report, () => visitorNames.add(kind.one, `${at}.one`));
+        checkGroup(conflicts.report, () => visitorNames.add(kind.many, `${at}.many`));
+        kind.names?.forEach((name, j) =>
+          checkGroup(conflicts.report, () => visitorNames.add(name, `${at}.names[${j}]`)),
+        );
       });
       for (const fight of behavior.amounts?.clashes ?? []) {
         if (
@@ -1358,15 +1401,19 @@ export async function validateWorldPackSource(
           !actorIds.has(fight.right.objectId) ||
           !spaces.some(({ entry }) => entry.id === fight.spaceId)
         )
-          fail("INVALID_POLICY", policy.loc, "unknown clash group or ground");
+          conflicts.report("INVALID_POLICY", policy.loc, "unknown clash group or ground");
         if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
-          fail("INVALID_POLICY", policy.loc, "declare the clash random stream for even odds");
+          conflicts.report(
+            "INVALID_POLICY",
+            policy.loc,
+            "declare the clash random stream for even odds",
+          );
       }
       const repertoire = behavior.utility?.repertoire;
       if (repertoire !== undefined) {
         for (const field of ["choiceStream", "timingStream"] as const) {
           if (!randomStreams.some((stream) => stream.name === repertoire[field]))
-            fail(
+            conflicts.report(
               "INVALID_POLICY",
               `${policy.loc}#policy.utility.repertoire.${field}`,
               "routine stream is not declared in manifest.randomStreams",
@@ -1378,7 +1425,11 @@ export async function validateWorldPackSource(
         space: (id) => spaces.some(({ entry }) => entry.id === id),
       });
       if (unknown !== undefined)
-        fail("INVALID_POLICY", `${policy.loc}#policy.ownership.${unknown}`, "unknown reference");
+        conflicts.report(
+          "INVALID_POLICY",
+          `${policy.loc}#policy.ownership.${unknown}`,
+          "unknown reference",
+        );
       const absent = stancesDisagreement(behavior.stances, {
         character: (id) => actorIds.has(id),
         thing: (id) =>
@@ -1387,7 +1438,11 @@ export async function validateWorldPackSource(
           behavior.plots?.entries.some((plot) => plot.id === id) === true,
       });
       if (absent !== undefined)
-        fail("INVALID_POLICY", `${policy.loc}#policy.stances.${absent}`, "unknown reference");
+        conflicts.report(
+          "INVALID_POLICY",
+          `${policy.loc}#policy.stances.${absent}`,
+          "unknown reference",
+        );
       behaviors.push(behavior);
       return;
     }
@@ -1397,29 +1452,49 @@ export async function validateWorldPackSource(
         policy.loc,
         `only ${CLOCK_POLICY_TYPE}, ${MATERIALITY_POLICY_TYPE}, ${BEHAVIOR_POLICY_TYPE}, ${ACTOR_COMMAND_POLICY_TYPE}, ${CRISIS_REFERRAL_POLICY_TYPE}, ${AI_DISCLOSURE_POLICY_TYPE}, ${PERCEPTION_POLICY_TYPE}, ${BELIEF_POLICY_TYPE}, ${RELATIONSHIP_POLICY_TYPE}, ${CONSOLIDATION_POLICY_TYPE}, ${DISCLOSURE_POLICY_TYPE}, ${DEED_POLICY_TYPE}, ${SUCCESSOR_POLICY_TYPE}, ${STRUCTURAL_RELATIONSHIPS_TYPE}, ${EXTERNAL_OBSERVATION_POLICY_TYPE}, ${ECOLOGY_ENVELOPE_POLICY_TYPE}, ${VISITOR_POLICY_TYPE}, ${WORLD_GENERATOR_TYPE} and clockgrove.death-policy policies are supported`,
       );
-    if (clocks.length > 0) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
+    if (clockPolicySeen) fail("DUPLICATE_CLOCK_POLICY", policy.loc, "exactly one clock policy");
+    clockPolicySeen = true;
     clocks.push(parseClockPolicy(decoded, policy.loc));
-  });
+  };
+  policies.forEach((policy) => checkGroup(conflicts.report, () => checkPolicy(policy)));
   // Assigned inside the callback above, which narrowing does not follow.
-  const factSubjects = checkFacts(
-    facts,
-    visitorPolicy as VisitorPolicy | undefined,
-    new Set(archetypes.map(({ entry }) => entry.id)),
-  );
+  // A failed declaration cannot establish that a required policy or subject is absent.
+  const factSubjects =
+    visitorPolicySeen && !visitorPolicy
+      ? []
+      : collectFactSubjects(
+          facts,
+          visitorPolicy as VisitorPolicy | undefined,
+          new Set(archetypes.map(({ entry }) => entry.id)),
+          conflicts.report,
+        );
   const behaviorPolicy = behaviors[0]
     ? deepFreeze(withResourcePerception(behaviors[0], perceptionPolicy))
     : null;
-  if (visitorPolicy?.playerNeeds && !behaviorPolicy?.wellbeing)
-    fail("INVALID_POLICY", `${visitorPolicyLoc}.playerNeeds`, "player needs require wellbeing");
+  if (
+    visitorPolicy?.playerNeeds &&
+    (!behaviorPolicySeen || behaviorPolicy) &&
+    !behaviorPolicy?.wellbeing
+  )
+    conflicts.report(
+      "INVALID_POLICY",
+      `${visitorPolicyLoc}.playerNeeds`,
+      "player needs require wellbeing",
+    );
   if (visitorPolicy?.waters) {
     const path = visitorPolicyLoc + ".waters";
-    if (!behaviorPolicy) fail("INVALID_POLICY", path, "water levels require a behavior policy");
+    if (!behaviorPolicySeen)
+      conflicts.report("INVALID_POLICY", path, "water levels require a behavior policy");
     const standing = new Set(
       facts.filter(({ fact }) => fact === "water").map(({ subject }) => subject),
     );
     visitorPolicy.waters.forEach(({ spaceId }, i) => {
       if (standing.has(spaceId))
-        fail("INVALID_POLICY", `${path}[${i}].spaceId`, "this place already has a water fact");
+        conflicts.report(
+          "INVALID_POLICY",
+          `${path}[${i}].spaceId`,
+          "this place already has a water fact",
+        );
     });
   }
   const placeOf = (spaceId: string) =>
@@ -1429,7 +1504,7 @@ export async function validateWorldPackSource(
     behaviorPolicy?.places &&
     placeOf(visitorPolicy.entrySpaceId) !== behaviorPolicy.places[0]
   )
-    fail(
+    conflicts.report(
       "INVALID_POLICY",
       `${visitorPolicyLoc}.entrySpaceId`,
       "players enter a divided world by its first place",
@@ -1443,7 +1518,7 @@ export async function validateWorldPackSource(
   // Each place keeps its own record, so a door between two would be shut in one and open in the other.
   visitorPolicy?.fastenings?.forEach(({ on }, i) => {
     if ("spaceId" in on && leavesPlace(on.spaceId, on.exit))
-      fail(
+      conflicts.report(
         "INVALID_POLICY",
         `${visitorPolicyLoc}.fastenings[${i}].on`,
         "a way between two places cannot be fastened",
@@ -1453,7 +1528,7 @@ export async function validateWorldPackSource(
   visitorPolicy?.waters?.forEach(({ spaceId, closes }, i) =>
     closes?.forEach(({ exit }, j) => {
       if (leavesPlace(spaceId, exit))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `${visitorPolicyLoc}.waters[${i}].closes[${j}].exit`,
           "water cannot close a way between two places",
@@ -1461,30 +1536,42 @@ export async function validateWorldPackSource(
     }),
   );
   const [clockPolicy] = clocks;
-  if (clockPolicy === undefined)
-    return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
-  const deciding = new Map<string, string>();
+  const characterPaths = new Map<string, string[]>();
+  function requireCharacter(id: string, path: string) {
+    const paths = characterPaths.get(id);
+    if (paths) paths.push(path);
+    else characterPaths.set(id, [path]);
+  }
+  forEachEntry(visitorPolicy?.entities, ({ id, manner }, i) => {
+    if (!manner?.home && !manner?.knew && !manner?.trusts) return;
+    const at = `${visitorPolicyLoc}.entities[${i}].manner`;
+    requireCharacter(id, at);
+    manner.trusts?.forEach(({ resident }, j) =>
+      requireCharacter(resident, `${at}.trusts[${j}].resident`),
+    );
+  });
   visitorPolicy?.residentDecisions?.forEach((point, i) => {
     const at = visitorPolicyLoc + ".residentDecisions[" + i + "]";
-    if (clockPolicy.time !== "play")
-      fail(
+    if (clockPolicy && clockPolicy.time !== "play")
+      conflicts.report(
         "INVALID_POLICY",
         visitorPolicyLoc + ".residentDecisions",
         "resident decisions require time to move with play",
       );
-    if (!actorIds.has(point.actorId)) fail("INVALID_POLICY", at + ".actorId", "expected an actor");
-    deciding.set(point.actorId, at);
+    if (!actorIds.has(point.actorId))
+      conflicts.report("INVALID_POLICY", at + ".actorId", "expected an actor");
+    requireCharacter(point.actorId, at + ".actorId");
     point.choices.forEach(({ effect }, j) => {
       if (effect.kind === "go" && leavesPlace(point.spaceId, effect.exit))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           at + ".choices[" + j + "].effect.exit",
           "expected an exit within this place",
         );
     });
   });
-  if (visitorPolicy?.residentRounds && clockPolicy.time !== "play")
-    fail(
+  if (visitorPolicy?.residentRounds && clockPolicy && clockPolicy.time !== "play")
+    conflicts.report(
       "INVALID_POLICY",
       visitorPolicyLoc + ".residentRounds",
       "resident rounds require time to move with play",
@@ -1498,8 +1585,8 @@ export async function validateWorldPackSource(
       visitorPolicy?.privateGuests ||
       visitorPolicy?.livingOnly ||
       games ||
-      clockPolicy.time === "play" ||
-      clockPolicy.time === "either")
+      clockPolicy?.time === "play" ||
+      clockPolicy?.time === "either")
   ) {
     const missingWin =
       (legacy.win || legacy.expedition || legacy.cave) &&
@@ -1507,16 +1594,16 @@ export async function validateWorldPackSource(
     const missingPoints =
       legacy.points?.length && !games?.some((game) => game.score?.points?.length);
     if (missingWin || missingPoints)
-      fail(
+      conflicts.report(
         "INVALID_POLICY",
         visitorPolicyLoc + ".game",
         "Living worlds read wins from games[].endings with result win and points from games[].score.points. Replace the old game objective.",
       );
   }
-  games?.forEach((game, i) => {
+  forEachEntry(games, (game, i) => {
     game.turns?.characters?.forEach(({ actorId }, j) => {
       if (!actorIds.has(actorId))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `${visitorPolicyLoc}.games[${i}].turns.characters[${j}].actorId`,
           "expected an actor declared by the pack",
@@ -1528,7 +1615,7 @@ export async function validateWorldPackSource(
         const known = new Set<string>([...UNTIMED_ORDERS, ...ports.visitorActs, ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
           if (!known.has(kind))
-            fail(
+            conflicts.report(
               "INVALID_POLICY",
               `${visitorPolicyLoc}.games[${i}].turns.phases[${j}].orders.kinds[${k}]`,
               "no such kind of act",
@@ -1536,71 +1623,86 @@ export async function validateWorldPackSource(
         });
       }
       if (!("advance" in phase) || !phase.advance) return;
-      if (games.length !== 1 || game.start.on !== "world" || clockPolicy.time !== "play")
-        fail(
+      if (
+        games?.length !== 1 ||
+        game.start.on !== "world" ||
+        (clockPolicy && clockPolicy.time !== "play")
+      )
+        conflicts.report(
           "INVALID_POLICY",
           `${visitorPolicyLoc}.games[${i}].turns.phases[${j}].advance`,
           "advancing a round requires a sole game starting with a world whose time moves with play",
         );
     });
   });
-  const openingRun = parseOpeningRun(manifest, clockPolicy.epoch);
+  const openingRun =
+    clockPolicy && checkGroup(conflicts.report, () => parseOpeningRun(manifest, clockPolicy.epoch));
+  // A malformed resource stops its own dependent checks. No partial result can
+  // escape because the collected errors are refused before assembling the pack.
+  function checkedEntries<T, R>(entries: readonly T[], read: (entry: T) => R) {
+    return entries
+      .map((entry) => checkGroup(conflicts.report, () => read(entry)))
+      .filter((entry) => entry !== undefined);
+  }
   for (const seed of cognitive)
-    if (!isRecord(decode(seed)))
-      fail("MALFORMED_RESOURCE", seed.loc, "expected a cognitive seed record");
+    checkGroup(conflicts.report, () => {
+      if (!isRecord(decode(seed)))
+        fail("MALFORMED_RESOURCE", seed.loc, "expected a cognitive seed record");
+    });
 
-  const parsedSpaces = spaces
-    .map((item) => ({
-      space: parseSpace(decode(item), item.entry, item.loc, limits),
-      loc: item.loc,
-    }))
-    .sort((left, right) => byIdentity(left.space, right.space));
-  checkPlaceHierarchy(parsedSpaces);
+  const parsedSpaces = checkedEntries(spaces, (item) => ({
+    space: parseSpace(decode(item), item.entry, item.loc, limits),
+    loc: item.loc,
+  })).sort((left, right) => byIdentity(left.space, right.space));
+  checkGroup(conflicts.report, () => checkPlaceHierarchy(parsedSpaces));
   const spaceEntries = parsedSpaces.map((item) => item.space);
   const spaceByKey = new Map(spaceEntries.map((item) => [commandKey(item.id, item.version), item]));
-  const ruleList = rules
-    .map((item) => ({
-      rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog),
-      entry: item.entry,
-      loc: item.loc,
-    }))
-    .sort(
-      (left, right) =>
-        compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
-    );
+  const ruleList = checkedEntries(rules, (item) => ({
+    rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog),
+    entry: item.entry,
+    loc: item.loc,
+  })).sort(
+    (left, right) =>
+      compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
+  );
   for (const [i, choice] of (openingRun?.alternatives ?? []).entries())
     if (!ruleList.some(({ rule }) => rule.id === choice.skipRule))
-      fail(
+      conflicts.report(
         "INVALID_RULE",
         "manifest.openingRun.alternatives[" + i + "].skipRule",
         "expected a pack rule",
       );
   // A character perceives only as the perception policy's actor, so another's rule would never fire.
-  const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
-  for (const { rule, loc } of ruleList)
-    if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
-      fail(
-        "INVALID_RULE",
-        `${loc}#rule.trigger.characterId`,
-        "expected an actor of the pack's perception policy",
-      );
+  if (!perceptionPolicySeen || perceptionPolicy) {
+    const perceivers = (perceptionPolicy?.actors ?? []) as readonly unknown[];
+    for (const { rule, loc } of ruleList)
+      if (rule.trigger.kind === "perception" && !perceivers.includes(rule.trigger.characterId))
+        conflicts.report(
+          "INVALID_RULE",
+          `${loc}#rule.trigger.characterId`,
+          "expected an actor of the pack's perception policy",
+        );
+  }
 
-  const migrations = checkMigrationChains(
-    migrationRefs.map((item) =>
-      parseMigration(decode(item), item.entry, item.loc, version, catalog, ports),
-    ),
-    version,
-  );
+  const migrations =
+    checkGroup(conflicts.report, () =>
+      checkMigrationChains(
+        migrationRefs.map((item) =>
+          parseMigration(decode(item), item.entry, item.loc, version, catalog, ports),
+        ),
+        version,
+      ),
+    ) ?? [];
 
-  const traitDefinitions = traits.map((trait) => ({
+  const traitDefinitions = checkedEntries(traits, (trait) => ({
     ...definition(decode(trait), trait.entry, trait.loc, false),
     located: trait,
   }));
-  const archetypeDefinitions = archetypes.map((item) => ({
+  const archetypeDefinitions = checkedEntries(archetypes, (item) => ({
     ...definition(decode(item), item.entry, item.loc, true),
     located: item,
   }));
-  const actorDefinitions = actors.map((item) => {
+  const actorDefinitions = checkedEntries(actors, (item) => {
     const record = exact(
       decode(item),
       ["id", "archetype", "traits", "overrides", "capabilities"],
@@ -1728,7 +1830,7 @@ export async function validateWorldPackSource(
         : actorDefinitions.find(({ located }) => located.entry.id === on.entityId)?.placement?.space
             .id;
     if (at !== undefined && placeOf(at) !== placeOf(spaceId))
-      fail(
+      conflicts.report(
         "INVALID_POLICY",
         `${visitorPolicyLoc}.waters[${i}].driver.fasteningId`,
         "a fastening in another place cannot drive this water",
@@ -1746,7 +1848,7 @@ export async function validateWorldPackSource(
     function playerTerms(path: string, actorId: string, tillId: string, receiveId?: string) {
       for (const [field, id] of Object.entries({ actorId, tillId, receiveId }))
         if (id !== undefined && !placed.has(id))
-          fail("INVALID_POLICY", `${path}.${field}`, "expected a placed actor");
+          conflicts.report("INVALID_POLICY", `${path}.${field}`, "expected a placed actor");
       shopResidents.add(actorId);
       tills.add(tillId);
       if (receiveId !== undefined) receiving.add(receiveId);
@@ -1759,24 +1861,25 @@ export async function validateWorldPackSource(
         offer.purpose === "rent" ? undefined : offer.receiveId,
       );
     for (const [index, listing] of behaviorPolicy?.shops?.listings.entries() ?? []) {
+      shopResidents.add(listing.actorId);
       if (listing.tillId !== undefined)
         playerTerms(`policy.shops.listings.${index}`, listing.actorId, listing.tillId);
       const dissent = listing.pricing?.dissent;
       if (dissent && (!placed.has(dissent.actorId) || dissent.actorId === listing.actorId))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `policy.shops.listings.${index}.pricing.dissent.actorId`,
           "expected another placed speaker",
         );
       if (listing.pricing && !placed.has(listing.pricing.inputId))
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `policy.shops.listings.${index}.pricing.inputId`,
           "expected a placed input",
         );
       for (const field of ["actorId", "stockId"] as const)
         if (!placed.has(listing[field]))
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `policy.shops.listings.${index}.${field}`,
             "expected a placed actor",
@@ -1786,7 +1889,7 @@ export async function validateWorldPackSource(
       for (const [index, edge] of structural.catalog.relationships.entries())
         for (const side of ["fromId", "toId"] as const)
           if (!placed.has(edge[side]))
-            fail(
+            conflicts.report(
               "INVALID_POLICY",
               `${structural.loc}.relationships[${index}].${side}`,
               "structural relationship endpoint must be a placed actor",
@@ -1795,7 +1898,7 @@ export async function validateWorldPackSource(
   for (const { components: map, located } of [...traitDefinitions, ...archetypeDefinitions])
     for (const type of Object.keys(map).sort(compareText))
       if (!declared.has(type))
-        fail(
+        conflicts.report(
           "UNDECLARED_COMPONENT",
           `${located.loc}#components[${JSON.stringify(type)}]`,
           "component type is not declared in manifest.components",
@@ -1803,7 +1906,7 @@ export async function validateWorldPackSource(
   for (const { located, overrides } of actorDefinitions)
     overrides.forEach((override, index) => {
       if (isRecord(override) && typeof override.type === "string" && !declared.has(override.type))
-        fail(
+        conflicts.report(
           "UNDECLARED_COMPONENT",
           `${located.loc}#overrides[${index}].type`,
           "component type is not declared in manifest.components",
@@ -1822,26 +1925,30 @@ export async function validateWorldPackSource(
   };
   const registry = createDefinitionRegistry();
   for (const item of traitDefinitions)
-    relocate(item.located.loc, () => {
-      const trait = item.record as unknown as TraitDefinition;
-      registry.registerTrait(trait);
-      // Composition probes only reach traits referenced by an archetype or actor.
-      const physics = trait.components["clockgrove.physics"];
-      if (physics)
-        componentRegistry.validate(
-          physics,
-          {
-            ...validationContext,
-            objectId: decodeOpaqueId("pack-validation-object", "ObjectId"),
-            expectedArchetype: { id: "pack-validation-archetype", version: 1 },
-            expectedTraits: [{ id: trait.id, version: trait.version }],
-          },
-          'components["clockgrove.physics"]',
-        );
-    });
+    checkGroup(conflicts.report, () =>
+      relocate(item.located.loc, () => {
+        const trait = item.record as unknown as TraitDefinition;
+        registry.registerTrait(trait);
+        // Composition probes only reach traits referenced by an archetype or actor.
+        const physics = trait.components["clockgrove.physics"];
+        if (physics)
+          componentRegistry.validate(
+            physics,
+            {
+              ...validationContext,
+              objectId: decodeOpaqueId("pack-validation-object", "ObjectId"),
+              expectedArchetype: { id: "pack-validation-archetype", version: 1 },
+              expectedTraits: [{ id: trait.id, version: trait.version }],
+            },
+            'components["clockgrove.physics"]',
+          );
+      }),
+    );
   for (const item of archetypeDefinitions)
-    relocate(item.located.loc, () =>
-      registry.registerArchetype(item.record as unknown as ArchetypeDefinition),
+    checkGroup(conflicts.report, () =>
+      relocate(item.located.loc, () =>
+        registry.registerArchetype(item.record as unknown as ArchetypeDefinition),
+      ),
     );
 
   const traitEdges = new Map<string, readonly Ref[]>(
@@ -1905,68 +2012,110 @@ export async function validateWorldPackSource(
     );
   };
   for (const item of archetypeDefinitions)
-    probe(
-      item.located.loc,
-      "pack-validation-object",
-      { id: item.located.entry.id, version: item.located.entry.version },
-      [],
-      [],
+    checkGroup(conflicts.report, () =>
+      probe(
+        item.located.loc,
+        "pack-validation-object",
+        { id: item.located.entry.id, version: item.located.entry.version },
+        [],
+        [],
+      ),
     );
   const inputs = new Set(
     behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
   );
+  const unavailable = new Set<string>(behaviorPolicy?.ecology?.plants.map((row) => row.objectId));
+  const accounts = new Map<string, { placement: ActorPlacement; room: number }>();
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
-  const rounds = new Map(
-    visitorPolicy?.residentRounds?.map((round, i) => [round.actorId, { round, i }]),
-  );
+  const roleActors = new Map<string, RoleActor>();
+  const rounds = new Map<string, { startSpaceId: string; i: number }>();
+  forEachEntry(visitorPolicy?.residentRounds, ({ actorId, startSpaceId }, i) => {
+    rounds.set(actorId, { startSpaceId, i });
+  });
   for (const item of actorDefinitions) {
-    const resolved = probe(
-      item.located.loc,
-      item.located.entry.id,
-      item.archetypeRef,
-      item.traitRefs,
-      item.overrides,
+    const resolved = checkGroup(conflicts.report, () =>
+      probe(
+        item.located.loc,
+        item.located.entry.id,
+        item.archetypeRef,
+        item.traitRefs,
+        item.overrides,
+      ),
     );
-    const point = deciding.get(item.located.entry.id);
-    if (
-      point &&
-      (!item.placement ||
-        (!resolved.state.components["clockgrove.needs"] &&
-          !resolved.state.components["clockgrove.conversation-mode"]))
-    )
-      fail(
-        "INVALID_POLICY",
-        point + ".actorId",
-        "expected a placed character with needs or conversation",
-      );
-    const assigned = rounds.get(item.located.entry.id);
+    // Only this actor’s component checks depend on a successful resolution.
+    if (!resolved) continue;
+    const actorId = item.located.entry.id;
+    const components = resolved.state.components;
+    const character = !!(
+      components["clockgrove.needs"] || components["clockgrove.conversation-mode"]
+    );
+    if (!item.placement || !character)
+      for (const path of characterPaths.get(actorId) ?? [])
+        conflicts.report(
+          "INVALID_POLICY",
+          path,
+          "expected a placed character with needs or conversation",
+        );
+    const assigned = rounds.get(actorId);
     if (assigned) {
       const at = `${visitorPolicyLoc}.residentRounds[${assigned.i}]`;
-      const components = resolved.state.components;
-      if (!components["clockgrove.needs"] && !components["clockgrove.conversation-mode"])
-        fail("INVALID_POLICY", at + ".actorId", "expected a character with needs or conversation");
-      if (item.placement?.space.id !== assigned.round.startSpaceId)
-        fail("INVALID_POLICY", at + ".startSpaceId", "expected the resident's initial space");
+      if (!character)
+        conflicts.report(
+          "INVALID_POLICY",
+          at + ".actorId",
+          "expected a character with needs or conversation",
+        );
+      if (item.placement?.space.id !== assigned.startSpaceId)
+        conflicts.report(
+          "INVALID_POLICY",
+          at + ".startSpaceId",
+          "expected the resident's initial space",
+        );
     }
     if (
       inputs.has(item.located.entry.id) &&
-      !resourceSchema.safeParse(resolved.state.components["clockgrove.resource"]?.state).success
+      !resourceSchema.safeParse(components["clockgrove.resource"]?.state).success
     )
-      fail("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
-    const actorId = item.located.entry.id;
-    const components = resolved.state.components;
-    if (
-      shopResidents.has(actorId) &&
-      !components["clockgrove.needs"] &&
-      !components["clockgrove.conversation-mode"]
-    )
-      fail("INVALID_POLICY", item.located.loc, "expected a resident for player payments");
+      conflicts.report("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
+    if (visitorPolicy)
+      roleActors.set(actorId, {
+        kind: item.archetypeRef.id,
+        character,
+        ...(item.placement && { space: item.placement.space.id }),
+        resource: !!components["clockgrove.resource"],
+      });
+    if (shopResidents.has(actorId) && !character)
+      conflicts.report(
+        "INVALID_POLICY",
+        item.located.loc,
+        "expected a resident for player payments",
+      );
     if (
       tills.has(actorId) &&
       resourceSchema.safeParse(components["clockgrove.resource"]?.state).data?.kind !==
         behaviorPolicy?.shops?.money
     )
-      fail("INVALID_POLICY", item.located.loc, "shop till must hold the declared money");
+      conflicts.report(
+        "INVALID_POLICY",
+        item.located.loc,
+        "shop till must hold the declared money",
+      );
+    if (behaviorPolicy?.shops && item.placement) {
+      if (
+        components["clockgrove.needs"] ||
+        components["clockgrove.conversation-mode"] ||
+        resolved.state.containerId
+      )
+        unavailable.add(actorId);
+      const pile = resourceSchema.safeParse(components["clockgrove.resource"]?.state).data;
+      if (pile?.kind === behaviorPolicy.shops.money && !unavailable.has(actorId))
+        accounts.set(actorId, {
+          placement: item.placement,
+          room: (pile.capacity ?? Number.MAX_SAFE_INTEGER) - pile.quantity,
+        });
+      if (pile && pile.quantity > 1 && amountKind(behaviorPolicy, pile.kind)?.splits === false)
+        unavailable.add(actorId);
+    }
     if (behaviorPolicy?.shops && (stock.has(actorId) || receiving.has(actorId))) {
       const resource = resourceSchema.safeParse(
         resolved.state.components["clockgrove.resource"]?.state,
@@ -1976,7 +2125,7 @@ export async function validateWorldPackSource(
         resource.data.kind === behaviorPolicy.shops.money ||
         (!isBuiltInKind(resource.data.kind) && !amountKind(behaviorPolicy, resource.data.kind))
       )
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           item.located.loc,
           "shop stock must be a resource distinct from money",
@@ -1984,6 +2133,74 @@ export async function validateWorldPackSource(
     }
   }
 
+  const castPolicy = visitorPolicy;
+  if (castPolicy)
+    checkGroup(conflicts.report, () =>
+      checkLivingRoles(
+        castPolicy,
+        visitorPolicyLoc,
+        conflicts.report,
+        roleActors,
+        behaviorPolicy?.processes,
+      ),
+    );
+
+  if (behaviorPolicy?.shops) {
+    const positions = new Map(
+      actorDefinitions.map(({ located, placement }) => [located.entry.id, placement]),
+    );
+    behaviorPolicy.shops.listings.forEach((listing, index) =>
+      checkGroup(conflicts.report, () => {
+        if (listing.tillId !== undefined) return;
+        const seller = positions.get(listing.actorId);
+        const beside = (place: ActorPlacement | null | undefined) =>
+          seller &&
+          place &&
+          seller.space.id === place.space.id &&
+          seller.coordinates.every((value, i) => value === place.coordinates[i]);
+        const path = `policy.shops.listings.${index}`;
+        const maximum =
+          listing.unitPrice +
+          (listing.pricing?.replacementCost ?? 0) +
+          (listing.pricing?.premium ?? 0);
+        const owner = behaviorPolicy.ownership?.belongings?.find(
+          (row) => row.objectId === listing.stockId,
+        )?.owner;
+        if (
+          !beside(positions.get(listing.stockId)) ||
+          unavailable.has(listing.stockId) ||
+          (owner && (owner.kind !== "character" || owner.objectId !== listing.actorId))
+        )
+          conflicts.report(
+            "INVALID_POLICY",
+            path + ".stockId",
+            "expected available stock beside the seller",
+          );
+        if (
+          !behaviorPolicy.ownership?.belongings?.some(({ owner, objectId }) => {
+            const account = accounts.get(objectId);
+            return (
+              owner?.kind === "character" &&
+              owner.objectId === listing.actorId &&
+              account &&
+              beside(account.placement) &&
+              account.room >= maximum
+            );
+          })
+        )
+          conflicts.report(
+            "INVALID_POLICY",
+            path + ".tillId",
+            "expected a seller-owned money pile beside the seller with room for payment",
+          );
+      }),
+    );
+  }
+
+  if (clockPolicySeen && !clockPolicy) conflicts.refuseIfAny();
+  if (clockPolicy === undefined)
+    return fail("MISSING_CLOCK_POLICY", "manifest.policies", "a clock policy is required");
+  conflicts.refuseIfAny();
   const entries = (list: Located<ResourceEntry>[]) =>
     list.map(({ entry }) => ({ ...entry })).sort(byIdentity);
   const traitDocuments = traitDefinitions

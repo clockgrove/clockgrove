@@ -197,6 +197,26 @@ it("undeclared ways keep the ordinary crossing and journal", async () => {
     departures: ["beacon.master"],
     arrivalWay: "south",
     arrivals: ["beacon.pilot"],
+    places: [
+      {
+        spaceId: "beacon.hall",
+        name: "Lighthouse hall",
+        light: "daylight",
+        exits: [
+          { name: "north", to: "beacon.gallery" },
+          { name: "east", to: "beacon.store" },
+        ],
+      },
+      {
+        spaceId: "beacon.gallery",
+        name: "Chart gallery",
+        light: "daylight",
+        exits: [
+          { name: "south", to: "beacon.hall" },
+          { name: "up", to: "beacon.tower" },
+        ],
+      },
+    ],
   });
   expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
   expect(world.state()).not.toHaveProperty("waySupport");

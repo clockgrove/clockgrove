@@ -10,6 +10,30 @@ import { extinguishCarried } from "../elements.js";
 import { withPlacedBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
 
+export function fallPossessions(
+  state: WorldState,
+  body: VisitorBody,
+  drop: "all" | readonly string[],
+) {
+  const roots = state.entities
+    .filter(
+      (item) =>
+        item.spaceId === body.spaceId &&
+        item.heldBy?.kind === "persona" &&
+        item.heldBy.personaId === body.personaId,
+    )
+    .map((item) => item.objectId);
+  const carried = withContents(state.entities, roots);
+  const dropped =
+    drop === "all"
+      ? carried
+      : withContents(
+          state.entities,
+          drop.filter((id) => carried.has(id)),
+        );
+  return { roots, carried, dropped };
+}
+
 /** The fall and the return are one transition. Only holdings here belong to this body. */
 export function recoverPlayer(
   state: WorldState,
@@ -21,22 +45,7 @@ export function recoverPlayer(
   if (!body.needs || !body.spaceId) return;
   // Only the destination owner can place the recovered body and its cargo there.
   const spaceId = departing ? body.spaceId : (rule.wakeSpaceId as SpaceId);
-  const roots = state.entities
-    .filter(
-      (item) =>
-        item.spaceId === body.spaceId &&
-        item.heldBy?.kind === "persona" &&
-        item.heldBy.personaId === body.personaId,
-    )
-    .map((item) => item.objectId);
-  const carried = withContents(state.entities, roots);
-  const dropped =
-    rule.drop === "all"
-      ? carried
-      : withContents(
-          state.entities,
-          rule.drop.filter((id) => carried.has(id)),
-        );
+  const { roots, carried, dropped } = fallPossessions(state, body, rule.drop);
   const keep = roots.filter((id) => !dropped.has(id));
   const elements =
     rule.extinguish && state.elements ? extinguishCarried(state.elements, carried) : state.elements;

@@ -144,6 +144,20 @@ export function advanceNamedRandomStream(
   });
 }
 
+/** Reserve the next independent birth sequence. The jump consumes no in-world draws. */
+export function jumpNamedRandomStream(state: NamedRandomState, name: string): NamedRandomState {
+  validate(state);
+  if (!Object.hasOwn(state, name))
+    throw new TypeError("recorded stream required; implicit reseeding is unsupported");
+  const stream = state[name]!;
+  const generator = xoroshiro128plusFromState(stream.state.map(Number));
+  generator.jump();
+  return freezeState({
+    ...state,
+    [name]: { ...stream, state: generator.getState().map(BigInt) },
+  });
+}
+
 const SPAN = 2 ** 32;
 
 /** A uniform index below `bound`, drawing again past the largest whole multiple of it. */

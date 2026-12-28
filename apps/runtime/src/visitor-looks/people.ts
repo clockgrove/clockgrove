@@ -1,5 +1,6 @@
 import {
   nameReading,
+  screenedByCover,
   visitorBodySenses,
   visitorDark,
   visitorHandle,
@@ -70,7 +71,12 @@ export async function peopleHere(
     return [];
   const previous = rosters.get(look);
   if (previous) return previous;
-  const people = presentVisitors(client, authorization, visitor, sight.beside);
+  const people = presentVisitors(
+    client,
+    authorization,
+    visitor,
+    sight.beside.filter((body) => !screenedByCover(state, view.spaceId, body.coverId)),
+  );
   rosters.set(look, people);
   return people;
 }

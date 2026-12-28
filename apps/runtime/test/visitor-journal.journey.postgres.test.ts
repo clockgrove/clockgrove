@@ -591,7 +591,10 @@ it("settles private hearings with the act and replays each listener at the reque
     expect((await sense("snuff", { kind: "extinguish", target: lamp })).value).toMatchObject({
       soundChanges: [resume],
     });
-    expect(await guestLook()).toMatchObject({ exits: [], enterable: ["north"] });
+    expect(await guestLook()).toMatchObject({
+      exits: [{ name: "north", to: "beacon.gallery", destination: "Chart gallery" }],
+      enterable: ["north"],
+    });
     expect((await submit("remember", "north", 8n)).value).toMatchObject({
       visitorSpaceId: "beacon.gallery",
     });
@@ -608,8 +611,15 @@ it("settles private hearings with the act and replays each listener at the reque
       const discoveries = [
         { kind: "discovered", personaId: "reader-persona", objectId: "beacon.axe-01" },
       ];
+      const darkHall = { name: "Darkness", light: "dark", spaceId: "beacon.hall", exits: [] };
       expect(await read(identity, carried.events[0]!.partitionSequence)).toEqual({
-        senses: { burning: [lamp], discoveries, shown: ["beacon.axe-01"], crossings: [] },
+        senses: {
+          places: [darkHall],
+          burning: [lamp],
+          discoveries,
+          shown: ["beacon.axe-01"],
+          crossings: [],
+        },
         soundChanges: [stop],
       });
       expect(await read(identity, end)).toEqual({
@@ -617,6 +627,25 @@ it("settles private hearings with the act and replays each listener at the reque
           burning: [],
           discoveries,
           shown: ["beacon.axe-01"],
+          places: [
+            {
+              ...darkHall,
+              name: "Lighthouse hall",
+              exits: [
+                { name: "north", to: "beacon.gallery" },
+                { name: "east", to: "beacon.store" },
+              ],
+            },
+            {
+              name: "Chart gallery",
+              spaceId: "beacon.gallery",
+              light: "daylight",
+              exits: [
+                { name: "south", to: "beacon.hall" },
+                { name: "up", to: "beacon.tower" },
+              ],
+            },
+          ],
           crossings: [
             {
               kind: "moved",
@@ -637,7 +666,7 @@ it("settles private hearings with the act and replays each listener at the reque
         soundChanges: [stop, resume],
       });
       expect(await read(alice, end)).toEqual({
-        senses: { burning: [], discoveries: [], crossings: [] },
+        senses: { places: [darkHall], burning: [], discoveries: [], crossings: [] },
         soundChanges: [
           { kind: stop.kind, text: stop.text, eventId: expect.stringMatching(/^hearing:\d+$/) },
           { kind: resume.kind, text: resume.text, eventId: expect.stringMatching(/^hearing:\d+$/) },

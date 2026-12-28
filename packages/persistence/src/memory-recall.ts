@@ -141,6 +141,16 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
   }
   if (type === "way.released" && Array.isArray(experience?.releasedWays))
     return `${indexed}. I saw ${text(experience.actorId)} let go of ${experience.releasedWays.join(", ")}`;
+  if (type === "visitor.care") {
+    const sight = object(recall.perception);
+    const actor = text(experience?.actorId);
+    return actor &&
+      sight?.resolverVersion === "visitor-fall@1" &&
+      sight.modality === "sight" &&
+      sight.detailLevel === "full"
+      ? `${indexed}. I saw visitor ${actor} fall.`
+      : indexed;
+  }
   if (type === "visitor.sense") {
     const seen = object(object(recall.perception)?.perceived);
     const actor = text(seen?.actorId);

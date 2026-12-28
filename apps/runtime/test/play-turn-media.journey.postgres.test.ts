@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 20
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
-//  by the media factory from their own turn alone, and the words whatever becomes of them.
+//  by the media factory from their own turn alone, and no media for a refused act.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
 
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,6 +17,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
   const command = factory.mediaCommand;
   const started: string[] = [];
   let stall = false;
+  let slowWork = true;
   let stalledSignal: AbortSignal | undefined;
   factory.mediaCommand = async (...args) => {
     if (stall) {
@@ -35,6 +36,13 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
           options.ready?.();
         },
       });
+    }
+    // One later picture also works for longer than two seconds.
+    if (args[0] === "draw" && slowWork) {
+      slowWork = false;
+      const drawn = await command(...args);
+      await delay(2100);
+      return drawn;
     }
     if (args[0] === "sound" && JSON.parse(args[1].toString()).kind === "play")
       await provider.promise;
@@ -58,6 +66,24 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
         "sound",
         "radio",
       ]);
+      expect(inputs).toEqual([]);
+
+      // A refusal still has a look. Neither it nor a replay should render that look.
+      const attempt = {
+        token,
+        action: { kind: "light", target: "beacon.larder" },
+        key: "light-larder",
+        presents: "both",
+      };
+      const refused = await tool("play_act", { ...attempt, turnMedia: "both" });
+      expect(refused.outcome.status).toBe("refused");
+      expect(refused.look.place).toEqual(plain.look.place);
+      expect(turn()).toEqual([]);
+      const replay = await tool("play_act", { ...attempt, turnMedia: "radio" });
+      expect(replay.outcome).toEqual(refused.outcome);
+      expect(replay).not.toHaveProperty("clip");
+      expect(turn()).toEqual([]);
+      expect(started).toEqual([]);
       expect(inputs).toEqual([]);
 
       const seen = await tool("play_look", { token, turnMedia: "both", presents: "both" });

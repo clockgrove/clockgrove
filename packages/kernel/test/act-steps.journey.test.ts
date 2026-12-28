@@ -346,15 +346,15 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       sorted: 3,
     },
     due: {
-      reads: 2,
+      reads: 1,
       writes: 1,
       hashed: 1,
       restored: 0,
-      lookups: 5,
+      lookups: 1,
       updates: 0,
       materialized: 0,
       noted: 1,
-      sorted: 1,
+      sorted: 0,
     },
     replay: {
       reads: 4,
@@ -601,13 +601,18 @@ it("a look for due work reads only what time changes, and finds what the whole w
       const quiet = look.result.events.every((event) => event.type === "time.advanced");
       looks[quiet ? "nothing" : "something"] += 1;
       const actors = world.schedules.map((item) => (item.payload as { objectId: string }).objectId);
-      if (name === "lives" && look.result.schedules === world.schedules) {
+      if (
+        (name === "lives" || (name === "walks" && quiet && world.state.simulationTime > 0n)) &&
+        look.result.schedules === world.schedules
+      ) {
         looks.indexed++;
         expect(look.result.scheduleMutations).toEqual([]);
         expect(world.schedules.every((item) => item.dueAt > look.result.state.simulationTime)).toBe(
           true,
         );
-        expect(access!.reads).toEqual([["world", "header"]]);
+        expect(access!.reads, `${name} at ${world.state.simulationTime}`).toEqual([
+          ["world", "header"],
+        ]);
       } else for (const id of actors) expect(access!.reads).toContainEqual(["thing", id]);
       if (quiet && walking) looks.walking += 1;
       for (const event of look.result.events) {
@@ -621,7 +626,7 @@ it("a look for due work reads only what time changes, and finds what the whole w
     if (name === "water") expect(looks.nothing).toBe(0);
     else expect(looks.nothing, name).toBeGreaterThan(10);
     expect(looks.something, name).toBeGreaterThan(5);
-    if (name === "lives") expect(looks.indexed).toBeGreaterThan(0);
+    if (name === "lives" || name === "walks") expect(looks.indexed).toBeGreaterThan(0);
     if (name === "walks") expect(looks.walking).toBeGreaterThan(10);
     expect(live.fingerprint).toBe(fingerprintOfRows(worldRows(live.state)));
   }

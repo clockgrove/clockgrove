@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, forEachEntry } from "../errors.js";
 import { uses } from "../game/acts.js";
 import { actionList, flag, list, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
@@ -111,11 +111,11 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
   },
   agrees: {
     order: 121,
-    check({ policy, path, entityIds }) {
-      policy.spaces.forEach((space, i) =>
-        space.exits.forEach(({ requires }, j) => {
+    check({ policy, path, entityIds, report }) {
+      forEachEntry(policy.spaces, (space, i) =>
+        forEachEntry(space.exits, ({ requires }, j) => {
           if (requires && !entityIds.has(requires.entityId))
-            fail(
+            report(
               "INVALID_POLICY",
               `${path}.spaces[${i}].exits[${j}].requires.entityId`,
               "expected a listed entity",

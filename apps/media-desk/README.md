@@ -18,9 +18,8 @@ Tests run offline with recorded answers.
 
 `pnpm --filter @clockgrove/media-desk start` composes the desk from its environment and starts it;
 its container image (`Dockerfile`) runs the same command, and a world's own deploy runs that image
-([running a world's desk](../../docs/runbooks/media-desk-deploy.md)). Drawn pictures, uploads and making are
-turned on separately in `MEDIA_DESK_PARTS`, and each asks only for the keys, storage and budget it
-uses: drawn pictures alone need no provider, store or budget. Uploads keep files through GroveStore
+([running a world's desk](../../docs/runbooks/media-desk-deploy.md)). Set `MEDIA_DESK_PARTS` to `uploads`. Configure [turn pictures and sound](../../docs/protocols/settings.md#turn-media) in the world’s settings.
+Uploads keep files through GroveStore
 in two stores in the owner's bucket: a holding store and a kept store. The
 settings, and how keeping works, are in [the contract document](docs/media-desk.md#running-the-desk).
 

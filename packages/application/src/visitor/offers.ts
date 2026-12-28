@@ -3,14 +3,16 @@ import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   ASH_DESCRIPTION,
   commonsVisitorMap,
+  hidesVisitorItems,
   identifiableItem,
   lookAsVisitor,
-  remembersVisitorExit,
   type VisitorMap,
   visitorBodySenses,
   visitorDark,
   visitorInView,
-  visitorSpace,
+  visitorItem,
+  visitorItemById,
+  waysToTry,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorPayload } from "./family.js";
@@ -127,6 +129,26 @@ export function namedApart(
   };
 }
 
+/** A visible find can be named in its carrier's hands, but is never a loose target. */
+export function carriedFinds(act: VisitorAct) {
+  const { policy, current, spaceId, senses } = act;
+  const finds = new Map<string, Named & { item: VisitorMap["entities"][number] }>();
+  if (
+    !hidesVisitorItems(policy) ||
+    !visitorBodySenses(policy).includes("sight") ||
+    visitorDark(policy, spaceId, current.state, senses)
+  )
+    return finds;
+  for (const [id, seen] of visitorInView(policy, current, act, spaceId, undefined, true) ?? []) {
+    if (!seen.carriedOpenly) continue;
+    const item = visitorItemById(policy, id);
+    if (!item?.discoverBy) continue;
+    const view = visitorItem(policy, act, item, true, seen.entity, true);
+    if (view) finds.set(id, { ...view, item });
+  }
+  return finds;
+}
+
 /** The kinds of thing the world lets anyone move. */
 export const movableKinds = ({ mobility }: VisitorMap): ReadonlySet<string> =>
   new Set(mobility?.archetypes.flatMap((kind) => (kind.mobility === "anchored" ? [] : [kind.id])));
@@ -161,17 +183,16 @@ export function visitorScene(
     },
   );
   // A known way is still a target when it is held shut.
-  const room = visitorSpace(policy, spaceId);
-  const exits = lit
-    ? look.exits.map(({ name, destination }) => ({
-        name,
-        description: destination === undefined ? "a way out" : `to ${destination}`,
-      }))
-    : (room?.exits ?? []).flatMap((exit) =>
-        (sight && exit.lit) || (room && remembersVisitorExit(policy, act, room, exit))
-          ? [{ name: exit.name, description: "a way out, in the dark" }]
-          : [],
-      );
+  const ways: typeof look.exits = waysToTry(policy, look, act, lit);
+  const exits = ways.map(({ name, destination }) => ({
+    name,
+    description:
+      destination !== undefined
+        ? `to ${destination}`
+        : lit
+          ? "a way out"
+          : "a way out, in the dark",
+  }));
   return {
     ...surroundings,
     act,
