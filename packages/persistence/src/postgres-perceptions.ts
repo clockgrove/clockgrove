@@ -414,9 +414,9 @@ export class PostgreSqlPerceptionStore {
                FROM clockgrove.actor_relationships AS edge
               WHERE edge.tenant_id = $1 AND edge.world_id = $2
                 AND edge.timeline_id IN ($3, (SELECT parent_timeline_id FROM cognitive_cut))
-                AND ($11::bigint IS NOT NULL OR (edge.actor_id = ANY ($4::text[] || $5::text[])
+                AND edge.actor_id = ANY ($4::text[] || $5::text[])
                   AND (edge.actor_id = ANY ($4::text[])
-                    OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))))
+                    OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))
            ), own AS (
              SELECT * FROM current WHERE timeline_id = $3 AND NOT $9::boolean
            ), inherited AS MATERIALIZED (
@@ -437,19 +437,23 @@ export class PostgreSqlPerceptionStore {
                 SELECT event.timeline_id, event.payload FROM clockgrove.cognitive_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = inherited.event_id LIMIT 1
               ) AS at
+             UNION ALL
+             SELECT at.timeline_id, at.actor_id, at.payload->>'relationshipId', at.payload
+               FROM clockgrove.due_relationships($1,$2,$3,$11::bigint) AS due(id)
+              CROSS JOIN LATERAL (
+                SELECT event.timeline_id, event.actor_id, event.payload FROM clockgrove.cognitive_events AS event
+                 WHERE event.tenant_id = $1 AND event.event_id = due.id LIMIT 1
+              ) AS at
+              WHERE NOT (at.actor_id = ANY ($4::text[]))
+                AND (at.actor_id, at.payload->>'relationshipId') NOT IN (SELECT * FROM touched)
            ), edge AS (
              SELECT * FROM (
-               SELECT known.*, held.asked,
-                      row_number() OVER (PARTITION BY actor_id, held.asked ORDER BY relationship_id) AS place
+               SELECT known.*, row_number() OVER (PARTITION BY actor_id ORDER BY relationship_id) AS place
                  FROM known
-                CROSS JOIN LATERAL (
-                  SELECT ($11::bigint IS NOT NULL OR actor_id = ANY ($4::text[])) AND ($10::text IS NULL OR relationship_id > $10)
-                ) AS held (asked)
+                WHERE $10::text IS NULL OR relationship_id > $10
+                   OR (actor_id, relationship_id) IN (SELECT * FROM touched)
              ) AS ranked
-              WHERE (asked AND place <= $8 AND (actor_id = ANY ($4::text[]) OR
-                       ((payload->>'simulationTime')::bigint <= $11
-                        AND (payload->>'magnitude')::integer > 0 AND payload->>'cause' <> 'owner-death')))
-                 OR (actor_id, relationship_id) IN (SELECT * FROM touched)
+              WHERE place <= $8 OR (actor_id, relationship_id) IN (SELECT * FROM touched)
            ), revision AS (
              SELECT relationship_id, timeline_id, payload,
                     (payload->>'simulationTime')::bigint AS simulation_time,

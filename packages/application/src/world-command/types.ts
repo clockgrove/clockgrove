@@ -286,7 +286,7 @@ export interface WorldLearningRead {
   readonly guardsProperty?: (id: string) => boolean;
   readonly meeting?: (
     locked: LockedPartitionState,
-    deedOwners: readonly string[],
+    dueActors: readonly string[],
   ) => {
     holders: readonly string[];
     actors: readonly string[];

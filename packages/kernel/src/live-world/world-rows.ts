@@ -166,12 +166,13 @@ interface SplitState {
   readonly collections: ReadonlyMap<string, readonly (readonly [string, unknown])[]>;
 }
 
-function split(state: WorldState): SplitState {
+function split(state: WorldState, inlineHouseholds = false): SplitState {
   const rest: Record<string, unknown> = { ...state };
   const collections = new Map<string, readonly (readonly [string, unknown])[]>();
   const rowed: string[] = [];
   const ordered: string[] = [];
   for (const collection of WORLD_ROW_COLLECTIONS) {
+    if (inlineHouseholds && collection.table === "household") continue;
     const keyed = itemsOf(state as unknown as Record<string, unknown>, collection);
     if (keyed === undefined) continue;
     rowed.push(collection.table);
@@ -254,10 +255,18 @@ function rankedKeys(
 
 /** A state's rows: its header, then one per item of each rowed collection. Whole-state. */
 export function* worldRows(state: WorldState): Generator<Row> {
-  const { header, collections } = split(state);
+  yield* splitRows(split(state));
+}
+
+function* splitRows({ header, collections }: SplitState): Generator<Row> {
   yield [WORLD_HEADER_TABLE, WORLD_HEADER_KEY, header];
   for (const [table, items] of collections)
     for (const [key, item] of items) yield [table, key, item];
+}
+
+/** The exact row layout of recorded simulator artifacts and pre-2737 partition hashes. */
+export function recordedHouseholdFingerprint(state: WorldState): string {
+  return fingerprintOfRows(splitRows(split(physicalWorldState(state), true)));
 }
 
 /** A header row's value without the private members `physicalWorldState` leaves out. */

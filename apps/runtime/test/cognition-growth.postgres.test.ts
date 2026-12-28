@@ -37,7 +37,9 @@ const EDGES = ACTORS.flatMap((from) =>
 );
 const CHUNK_MS = 1000;
 /** The stored record's rows this transaction has read, by any plan, its policies' reads included. */
-const ROWS_READ = `SELECT sum(seq_tup_read + coalesce(idx_tup_fetch, 0))::int AS rows
+const ROWS_READ = `SELECT sum(seq_tup_read + coalesce(idx_tup_fetch, 0))::int AS rows,
+   (SELECT (seq_tup_read + coalesce(idx_tup_fetch, 0))::int FROM pg_stat_xact_user_tables
+     WHERE schemaname='clockgrove' AND relname='actor_relationships') AS edges
   FROM pg_stat_xact_user_tables
  WHERE schemaname = 'clockgrove' AND relname IN ('cognitive_events', 'authority_decisions')`;
 
@@ -148,7 +150,7 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
           },
         };
         const answer = await call(new PostgreSqlPerceptionStore(counting));
-        return { answer, rows: (rows as { rows: number }).rows };
+        return { answer, ...(rows as { rows: number; edges: number }) };
       });
     const live = () => {
       const drafts = chunk(++chunks);
@@ -221,6 +223,8 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
         pg_current_snapshot(), '[]', '${authorization.principalId}', 'growth'
         FROM (SELECT actor_id AS "actorId", max(actor_sequence)::text AS "actorSequence"
                 FROM clockgrove.cognitive_events WHERE actor_id LIKE 'growth.%' GROUP BY actor_id) AS head`);
+    // The fixture inserted the manifest with triggers disabled.
+    await sql("SELECT clockgrove.pin_relationship_decay(f) FROM clockgrove.fork_manifests f");
     // The planner's statistics stay a young world's: what it then chooses must hold for an old one.
     await sql("ANALYZE");
     const young = await next();
@@ -245,6 +249,32 @@ it("reads as few stored rows for a chunk of an old world as of a young one", asy
     expect(old.inherited).toBe(young.inherited);
     expect(oldOffer).toBeLessThanOrEqual(youngOffer);
     expect(old.write).toBeLessThanOrEqual(young.write);
+
+    // The parent's edges have all been refreshed since the cut. No current
+    // resident is due, but every inherited edge still decays at the old time.
+    const due = (where: typeof scope) =>
+      counted((store) =>
+        store.relationshipHistory(authorization, where, {
+          actorIds: [],
+          touched: [],
+          decayBefore: 2 * CHUNK_MS,
+          from: 3 * CHUNK_MS,
+        }),
+      );
+    expect((await due(branch)).answer.map(({ payload }) => payload.revision)).toEqual(
+      EDGES.map(() => 2),
+    );
+    for (const size of [128, 12800]) {
+      await sql(`SET session_replication_role = replica;
+        INSERT INTO clockgrove.actor_relationships
+        SELECT (jsonb_populate_record(edge, jsonb_build_object('actor_id','sleeping-'||n))).*
+        FROM (SELECT * FROM clockgrove.actor_relationships WHERE actor_id='growth.ash' LIMIT 1) edge,
+             generate_series(1,${size}) n ON CONFLICT DO NOTHING;
+        ANALYZE clockgrove.actor_relationships`);
+      const quiet = await due(scope);
+      expect(quiet.answer).toEqual([]);
+      expect(quiet.edges).toBe(0);
+    }
 
     // A pass that read the act before a player took it back learns nothing from it.
     await sql(`INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id, line)

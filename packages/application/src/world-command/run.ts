@@ -284,14 +284,14 @@ export async function runWorldCommand(
       : undefined;
   const meeting =
     encounters &&
-    ((locked: LockedPartitionState, deedOwners: readonly string[]) => {
+    ((locked: LockedPartitionState, dueActors: readonly string[]) => {
       const state = locked.document.state;
       // The partition route can differ from every room inside it. A clock step
-      // starts with current deed holders, including those whose helpers must stay.
+      // starts with the residents scheduled to act, including on continuation.
       const rooms = new Set<string>();
       if (locked.visitorAnchor) rooms.add(locked.visitorAnchor);
       else
-        for (const id of deedOwners) {
+        for (const id of dueActors) {
           if (!encounters(id)) continue;
           const room = findEntity(state.entities, id)?.spaceId;
           if (room) rooms.add(room);

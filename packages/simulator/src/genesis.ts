@@ -61,6 +61,7 @@ import {
   executeWorldKernel,
   initialWorldElements,
   locateSupports,
+  recordedHouseholdFingerprint,
   schedulesOfPlace,
   serializeNamedRandomState,
   simulationTimeMs,
@@ -68,7 +69,6 @@ import {
   type WorldCommand,
   type WorldKernelInput,
   worldRegistryIdentity,
-  worldStateFingerprint,
 } from "@clockgrove/kernel";
 import {
   type ActorDefinitionDocument,
@@ -1176,10 +1176,10 @@ export async function seedGenesis(
       },
       state: run.state,
       // State hashes cover the physical state only, without private cognition (issue 483).
-      initialStateHash: worldStateFingerprint(run.initial),
+      initialStateHash: recordedHouseholdFingerprint(run.initial),
       seedProjection: { expected: pack.expectedSeedProjectionHash, actual: run.projection },
       randomState: run.randomState,
-      finalStateHash: worldStateFingerprint(run.state),
+      finalStateHash: recordedHouseholdFingerprint(run.state),
     };
     // Frozen before it is hashed, so the encoder keeps each part's text for the bundle's bytes below.
     const withoutHash = deepFreeze(fields);
