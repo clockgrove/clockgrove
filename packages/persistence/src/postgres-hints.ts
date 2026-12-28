@@ -7,6 +7,8 @@ import type { GameHintLevel } from "@clockgrove/domain";
 import type { RefereeVisitor } from "./postgres-referee.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
+import { withVisitorEvidence } from "./postgres-visitors.js";
+
 interface HintRead {
   client: PostgreSqlClient;
   authorization: RuntimeAuthorizationContext;
@@ -60,13 +62,14 @@ export function recordHint(
     cost: number;
     outcome: "given" | "quoted" | "withheld" | "refused";
     ruling: string;
+    progress?: HintProgress;
   },
   claim?: HintClaim,
 ) {
   const { client, authorization } = read;
   return withClientTransaction(client, { authorization }, async () => {
     await client.query(
-      "SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+      "SELECT clockgrove.record_hint($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
       [
         ...identity(read),
         entry.gameId ?? null,
@@ -77,6 +80,7 @@ export function recordHint(
         entry.ruling,
         claim?.screen ?? null,
         claim?.ticket ?? null,
+        entry.progress ?? null,
       ],
     );
   });
@@ -114,5 +118,91 @@ export function hintHistory(
         earlier: (history.at(-1) as { position: string }).position,
       }),
     };
+  });
+}
+
+export interface HintProgress {
+  observations: {
+    awarded: readonly string[];
+    visible: string[];
+    found: string[];
+    places: string[];
+    visibleWays: { from: string; exit: string }[];
+    ways: { from: string; exit: string }[];
+  };
+  partition: string;
+  head: string;
+  step?: { event: string; payload: object; until?: string };
+}
+
+type Observations = HintProgress["observations"];
+type Departure = { from: string; handles: string[]; exits: string[] };
+
+/** Keep the cumulative view separate from the current scene used for screening. */
+function remember(
+  current: Observations,
+  previous: Observations | undefined,
+  departures: Departure[],
+) {
+  const handles = new Set(previous?.visible);
+  const ways = new Map<string, Observations["visibleWays"][number]>();
+  function rememberWay(way: Observations["visibleWays"][number]) {
+    ways.set(JSON.stringify([way.from, way.exit]), way);
+  }
+  for (const way of previous?.visibleWays ?? []) rememberWay(way);
+  const before = handles.size + ways.size;
+  for (const { from, handles: seen, exits } of departures) {
+    for (const handle of seen) handles.add(handle);
+    for (const exit of exits) rememberWay({ from, exit });
+  }
+  for (const handle of current.visible) handles.add(handle);
+  for (const way of current.visibleWays) rememberWay(way);
+  current.visible = [...handles];
+  current.visibleWays = [...ways.values()];
+  return handles.size + ways.size > before;
+}
+
+/** Fill the progress snapshot even for explicit levels, through the same head as the hint. */
+export function nextHintLevel(
+  read: HintRead,
+  gameId: string,
+  progress: HintProgress,
+  time: bigint,
+) {
+  const { client, authorization } = read;
+  return withClientTransaction(client, { authorization }, async (): Promise<GameHintLevel> => {
+    const { rows } = await withVisitorEvidence(client, authorization, () =>
+      client.query(
+        `WITH prior AS (
+         SELECT strength,progress FROM clockgrove.previous_hint($1,$2,$3,$4,$5,$6,$7,$8)
+         WHERE progress->>'partition'=$4
+       )
+       SELECT h.progress->'observations' AS previous,
+         CASE WHEN h.progress->'observations' @> $9::jsonb AND NOT facts.followed THEN h.strength END AS last,
+         facts.departures
+       FROM (VALUES (1)) AS seed(n) LEFT JOIN prior h ON true
+       CROSS JOIN LATERAL (
+         SELECT coalesce(bool_or(event_type=h.progress#>>'{step,event}'
+           AND payload @> (h.progress#>'{step,payload}')
+           AND coalesce((h.progress#>>'{step,until}')::numeric,0)<=$11),false) AS followed,
+           coalesce(jsonb_agg(DISTINCT payload) FILTER (WHERE event_type='visitor.sense'
+             AND payload->>'kind'='departure-view'),'[]') AS departures
+         FROM clockgrove.events
+         WHERE (tenant_id,world_id,timeline_id,partition_id,space_id)=($1,$2,$3,$4,$5)
+           AND principal_id=clockgrove.runtime_principal_id()
+           AND attribution->>'personaId'=$7
+           AND partition_sequence>coalesce((h.progress->>'head')::bigint,0) AND partition_sequence<=$10
+           AND (event_type='visitor.sense' OR event_type=h.progress#>>'{step,event}')
+       ) facts`,
+        [...identity(read), gameId, progress.observations, progress.head, time.toString()],
+      ),
+    );
+    const { last, previous, departures } = rows[0] as {
+      last: GameHintLevel | null;
+      previous: Observations | null;
+      departures: Departure[];
+    };
+    const discovered = remember(progress.observations, previous ?? undefined, departures);
+    return discovered || !last ? "nudge" : last === "nudge" ? "pointer" : "answer";
   });
 }

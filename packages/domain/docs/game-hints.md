@@ -3,10 +3,21 @@
 The optional `hints` list is help a player may ask for: each has a `nudge`, a `pointer` and an `answer`, and
 may name one of the score's points ([the pack's fields](../../world-pack-sdk/docs/visitor-policy/games.md)).
 
-`POST /v1/runtime/visitors/hint`, or `play_hint`, takes `{level?, gameId?}` and answers
+`POST /v1/runtime/visitors/hint`, or `play_hint`, takes `{level?, gameId?, preview?}` and answers
 `{hint: {gameId, game, level, text}}`: the first hint for a point the player has not earned, or for no
 point. Asking advances no time. Refusals are `not-playing` and `no-hint`. The latter uses
 the game's optional `noHints` sentence only if it passes the same check as a hint. Otherwise the reply is “Nobody here has a hint to give.”
+
+Omit level to start at nudge, then pointer, then answer. Further requests stay
+at answer. An explicit level sets the starting point for the next increase.
+Each player progresses separately in each game. New discoveries, visible
+things, newly visible or traveled passages, earned points or following a walkthrough step restart at
+nudge. Steps match the committed act by object identity, including public
+handles. Revisiting familiar rooms preserves progress. The player remembers things and ways seen at earlier hints and when leaving a room. Written hints have no machine-readable step.
+
+Pass `preview: true` to see the level and current cost without the words,
+even when free. Preview uses the usual screen. Withheld previews give the fallback without a quote. Quotes, withheld replies and
+refusals stay in history without advancing the level.
 
 Before offering words or a price for a point, the engine checks its condition against
 the player's own view, possessions, discoveries and visited places. For a goal to reach a place, a way there that the player can see

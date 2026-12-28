@@ -39,6 +39,7 @@ export function hintKnowledge({ sight, state, visitor }: SightedRead) {
     for (const exit of room.exits) exits.add(exit.name);
   }
   return {
+    visibleWays: scene.ways.map(({ name }) => ({ from: view.spaceId, exit: name })),
     seen: [...seen],
     unseen: [...new Set([...names, ...exits])].filter((name) => !seen.has(name)),
     ids,
