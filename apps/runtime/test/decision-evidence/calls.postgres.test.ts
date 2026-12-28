@@ -9,7 +9,7 @@ import {
   MODERATION_CATEGORY_CODES,
   type ShadowDecider,
 } from "@clockgrove/application";
-import { decodeConversationSession } from "@clockgrove/contracts";
+import { decodeConversationSession, decodeOpaqueId } from "@clockgrove/contracts";
 import { visitorKey } from "@clockgrove/domain";
 import { expect, it, vi } from "vitest";
 import {
@@ -80,9 +80,9 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
       (await post("conversations/create", { actorId })).body,
     );
     const player = {
-      principalId: "principal-runtime",
-      personaId: "persona-runtime",
-      worldMembershipId: "membership-runtime",
+      principalId: decodeOpaqueId("principal-runtime", "PrincipalId"),
+      personaId: decodeOpaqueId("persona-runtime", "WorldPersonaId"),
+      worldMembershipId: decodeOpaqueId("membership-runtime", "WorldMembershipId"),
       playerName: "Ada Snow",
       spaceId: null,
       placedBy: "fixture",
