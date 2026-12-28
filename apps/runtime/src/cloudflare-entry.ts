@@ -2038,6 +2038,7 @@ async function lookFromOwner(
   env: Pick<RuntimeEnvironment, "SPACE_DO" | "DURABLE_OBJECT_LOCATION_HINT" | "OWNER_CREATION">,
   scope: RuntimeScope,
   context: TrustedContext,
+  remember: boolean,
 ) {
   const route = await runtimeRouteName("space", scope);
   return unwrapWorldCommandRpc(
@@ -2047,6 +2048,7 @@ async function lookFromOwner(
         context,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
+        remember,
       ),
     ),
   );
@@ -4698,23 +4700,22 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
             claimGuestOpening(client, worldAuthorization(context), scope, premise),
           ),
-        look: async (asked, caller) => {
+        look: async (asked, caller, remember) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (!scope.timelineId.startsWith("branch:"))
             try {
-              const { look, rested } = await lookFromOwner(env, scope, context);
+              const { look, rested } = await lookFromOwner(env, scope, context, remember);
               if (!rested) return look;
               await privateWorlds.arrive(scope, context);
-              return (await lookFromOwner(env, scope, context)).look;
+              return (await lookFromOwner(env, scope, context, remember)).look;
             } catch (error) {
               // A look only reads, so with its owner out of reach it reads PostgreSQL itself.
               if (!(error instanceof WorldOwnerUnavailableError)) throw error;
             }
           else await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context, true);
-          return withCommandOwner(
-            env.HYPERDRIVE?.connectionString ?? "",
-            async (owner) => (await owner.lookWithState(scope, context, hasMemberPlay(env))).look,
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) =>
+            owner.look(scope, context, undefined, hasMemberPlay(env), remember),
           );
         },
         visitorContext: async (asked, caller, revision) => {

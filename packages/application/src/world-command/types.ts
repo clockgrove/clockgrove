@@ -507,6 +507,11 @@ export interface LateChoiceStep {
 }
 
 export interface WorldCommandPorts {
+  /** A pure decision for the observer's history, never part of a receipt. */
+  readonly visitorHistory?: (
+    through: bigint,
+    possible: (state: import("@clockgrove/domain").WorldState) => boolean,
+  ) => void;
   readonly accountEvidence?: AccountEvidence;
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,

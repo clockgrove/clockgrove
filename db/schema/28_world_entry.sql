@@ -387,3 +387,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.player_memberships(text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.player_memberships(text,text,text,text) TO clockgrove_runtime;
+
+ALTER TABLE clockgrove.member_feed_cursors
+  ADD COLUMN look_partition_id text,
+  ADD COLUMN look_sequence bigint CHECK (look_sequence >= 0),
+  ADD CONSTRAINT visitor_look_position CHECK ((look_partition_id IS NULL) = (look_sequence IS NULL));

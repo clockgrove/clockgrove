@@ -633,7 +633,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           const { change } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, {
             changedThings,
           }).catch(() => ({ change: undefined }));
-          if (typeof change === "string")
+          if (typeof change === "string" && !outcome.reason.endsWith(change))
             outcome = { ...outcome, reason: `${outcome.reason} ${change}` };
         }
       }

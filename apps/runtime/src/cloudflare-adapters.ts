@@ -3290,7 +3290,7 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   /**
-   * A visitor's look, answered from the place this owner keeps (issue 1964). It writes nothing and
+   * A visitor's look, answered from the place this owner keeps (issue 1964). It only records read progress and
    * claims nothing, so it takes no turn in the mailbox. `rested`: a private world may have been at rest,
    * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
    */
@@ -3299,6 +3299,7 @@ export class SpaceDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    remember = false,
   ): Promise<WorldCommandRpcReply<{ look: VisitorLook; rested: boolean }>> {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
@@ -3307,7 +3308,13 @@ export class SpaceDO extends OwnerAdapter {
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
           return {
-            look: await owner.look(scope, context, this.looks, hasMemberPlay(this.environment)),
+            look: await owner.look(
+              scope,
+              context,
+              this.looks,
+              hasMemberPlay(this.environment),
+              remember && !rested,
+            ),
             rested,
           };
         });
