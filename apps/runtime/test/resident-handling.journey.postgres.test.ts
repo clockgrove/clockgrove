@@ -27,6 +27,19 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   if (!isNativeWorldOwnerChild()) {
     const fixture = await buildVisitorWorldSource(true);
+    // The native harness observes the first space by ID. Put the hall before the gallery
+    // so the authorized physical snapshot and the visitor's entry room coincide.
+    const { spaces, actors, policies } = fixture.manifest;
+    for (const entry of [...spaces, ...actors, ...policies]) {
+      const bytes = fixture.resources[entry.path]!;
+      const text = new TextDecoder().decode(bytes);
+      const renamed = text.replaceAll('"beacon.gallery"', '"beacon.upper"');
+      if (renamed === text) continue;
+      if (entry.id === "beacon.gallery") entry.id = "beacon.upper";
+      const resource = new TextEncoder().encode(renamed);
+      fixture.resources[entry.path] = resource;
+      entry.sha256 = await sha256Hex(resource);
+    }
     const path = "policies/disclosure.json";
     const resource = encodeResource({
       type: "clockgrove.disclosure-policy",
@@ -139,14 +152,10 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
       await pass();
       await expectHistoryReplayInert(owner);
       expect(await memories()).toEqual(expected);
-      await sql(
-        "UPDATE clockgrove.world_memberships SET space_id='beacon.hall' WHERE principal_id='principal-runtime'",
-      );
       const post = (path: string, fields: object) =>
         owner.request(`/v1/runtime/${path}`, {
           version: 1,
           ...scope,
-          spaceId: "beacon.hall",
           ...fields,
         });
       const created = await post("conversations/create", { actorId: "beacon.master" });
