@@ -40,6 +40,7 @@ import {
   type OwnAnswer,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
+  recordGuestVisit,
   visitorAnswers,
   visitorBrought,
   visitorSince,
@@ -684,6 +685,7 @@ export async function readNotebook(
     }
     through = cut;
   }
+  if (!damage && thing === undefined) await recordGuestVisit(client, authorization, scope);
   const earlier = `${through + 1n}${split === undefined ? "" : `.${split}`}`;
   return {
     version: 1,

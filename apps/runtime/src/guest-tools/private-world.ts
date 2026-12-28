@@ -1,7 +1,8 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
+import { inWorld, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
-import { type Fields, key, kind, list, message, text } from "./schema.js";
+import { type Fields, key, kind, text } from "./schema.js";
 import { join } from "./shared-join.js";
 import { defineSharedTool, SharedRefusal, sharedScope } from "./shared-play.js";
 
@@ -21,40 +22,6 @@ async function townGuest({ shared: { required, charge }, member }: Player, resum
     await required("runtime", GUEST_JOIN_ROUTE, token, { ...town, privateEntry: true });
   await charge(token);
   return { token, town };
-}
-
-/** Exchanges the guest's token for one whose every shared_* call is in the world `answer` names. */
-async function inWorld({ shared: { required }, member }: Player, token: string, answer: Fields) {
-  const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
-  const world = { worldId, timelineId, spaceId };
-  if (member) return member.bind(world);
-  return String((await required("games", GUEST_PATH, token, { world })).token);
-}
-
-export async function playerWorlds({ shared, member }: Player, token: string) {
-  const identity = member
-    ? { town: await member.home(), scope: undefined }
-    : await shared.required("games", GUEST_PATH, token);
-  const town = sharedScope(identity.town ?? identity.scope);
-  await shared.charge(token);
-  const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
-    version: 1,
-    ...town,
-  });
-  return list(answer.worlds);
-}
-
-/** Use the ordinary look so that cover, light and the player's senses still apply. */
-export async function visibleCompany(context: Player, token: string, world: Fields) {
-  const { shared } = context;
-  const bound = await inWorld(context, token, { world });
-  try {
-    const look = await shared.lookAt(bound, await shared.authorizedScope(bound));
-    return look.people.filter((person) => person.kind === "visitor").map(({ name }) => name);
-  } catch (error) {
-    if (!(error instanceof SharedRefusal)) throw error;
-    return null;
-  }
 }
 
 /** A refusal after the guest was admitted carries their token, so the same guest can try again. */
@@ -119,48 +86,64 @@ defineSharedTool({
   optional: ["token", "entry", "time", "key", "operation", "privateWorldId", "confirmation"],
 });
 
-defineSharedTool<{
+type Entry = {
   name?: string;
   token?: string;
   invitation?: string;
   worldId?: string;
   allowSkip?: boolean;
-}>({
+};
+
+/** Retain the entry policy and admission checks when resuming a listed private world. */
+export async function enterWorld(
+  shared: Player["shared"],
+  { token: resume, name, invitation, worldId, allowSkip }: Entry,
+  context: GuestToolContext,
+  selected?: Fields,
+): Promise<Fields> {
+  const { token, town } = await townGuest(context, resume);
+  return carrying(token, async () => {
+    const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
+      version: 1,
+      ...town,
+      ...(invitation !== undefined && { invitation }),
+      ...(worldId !== undefined && { privateWorldId: worldId }),
+    });
+    if (worldId && entered.as === "play") {
+      const current =
+        selected ??
+        (await playerWorlds(context, token, town)).find((world) => world.worldId === worldId);
+      if (current) entered.world = sharedScope({ ...current, tenantId: town.tenantId });
+    }
+    const bound = await inWorld(context, token, entered);
+    const { world, as, entry } = entered;
+    if (as === "play")
+      return {
+        world,
+        worldName: entered.worldName,
+        as,
+        entry,
+        ...(entered.skipQuestion && allowSkip === undefined
+          ? {
+              skipQuestion:
+                "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
+            }
+          : {}),
+        ...(await join(shared, bound, allowSkip, name, context.member)),
+      };
+    const scope = await shared.authorizedScope(bound);
+    const look = await shared.lookAt(bound, scope);
+    return { world, as, entry, token: bound, look, ...(await shared.perceptions(bound, scope)) };
+  });
+}
+
+defineSharedTool<Entry>({
   name: "enter_world",
   commands: ["visitor.join"],
   description:
     "Enter a world someone started, by the invitation they gave you, or by its worldId when anyone may enter or you are in it already. An invitation to play joins you, as shared_join does; one to watch lets you look and wait there, and do nothing else. Returns world, as (`play` or `watch`), and a token that plays or watches there with every shared_* tool. Pass your token, if you have one, to stay the same visitor. Ask the player before passing allowSkip. If time moves with play, may the others skip ahead without you? Omission gives no new permission.",
   properties: { token: text, invitation: text, worldId: text, allowSkip: { type: "boolean" } },
-  run: async (shared, { token: resume, name, invitation, worldId, allowSkip }, context) => {
-    const { token, town } = await townGuest(context, resume);
-    return carrying(token, async () => {
-      const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
-        version: 1,
-        ...town,
-        ...(invitation !== undefined && { invitation }),
-        ...(worldId !== undefined && { privateWorldId: worldId }),
-      });
-      const bound = await inWorld(context, token, entered);
-      const { world, as, entry } = entered;
-      if (as === "play")
-        return {
-          world,
-          worldName: entered.worldName,
-          as,
-          entry,
-          ...(entered.skipQuestion && allowSkip === undefined
-            ? {
-                skipQuestion:
-                  "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
-              }
-            : {}),
-          ...(await join(shared, bound, allowSkip, name, context.member)),
-        };
-      const scope = await shared.authorizedScope(bound);
-      const look = await shared.lookAt(bound, scope);
-      return { world, as, entry, token: bound, look, ...(await shared.perceptions(bound, scope)) };
-    });
-  },
+  run: enterWorld,
   optional: ["token", "invitation", "worldId", "allowSkip"],
 });
 
