@@ -29,7 +29,7 @@ const observer = { spaceId, personaId, senses: { ...emptyVisitorSenses, burning:
 
 async function play(placement: "loose" | "held" | "inside") {
   const base = await environmentWorld({ ...GOLDEN_SPEC, actors: ids.map(id => [id, null]) });
-  const elements = initialWorldElements({ entities: policy.entities, game: {fire: true} }, 0n, base.template.pack.pack.policy.decisionIntervalMs, [])!;
+  const elements = initialWorldElements({ entities: policy.entities, game: {fire: true}, facts: [lamp, "stool"].map(subject => ({subject, fact: "heat", value: "burning", status: "confirmed"})) }, 0n, base.template.pack.pack.policy.decisionIntervalMs)!;
   const state = createWorldState({
     ...base.state,
     elements: { ...elements, things: {
