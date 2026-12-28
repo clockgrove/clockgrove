@@ -229,8 +229,7 @@ export function decodeWorldInput(input: WorldKernelInput, live: LiveState | unde
       ? invalid(`pack.pack.${error.path}`, error.check)
       : invalid("pack.pack");
   }
-  // The completed leg checked these references. The clock-only place deliberately
-  // omits their actors, and neither those rows nor their policy has changed.
+  // The live index or the preceding completed leg checked these references.
   if (!idleInputs.has(input)) {
     const encounterProblem = confrontationDisagreement(policy, state);
     if (encounterProblem !== undefined) return invalid(`partition.${encounterProblem}`);

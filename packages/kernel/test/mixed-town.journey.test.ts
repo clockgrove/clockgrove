@@ -148,21 +148,39 @@ it.each([128, 12_800])(
       random = result.result.updatedRandomState;
       return result.result;
     }
-    advance(1n);
-    const before = live.steps();
-    const quiet = advance(hour + 1n);
-    const after = live.steps();
-    expect(after.reads - before.reads).toBe(1);
-    expect(after.materialized).toBe(before.materialized);
-    expect(quiet.access?.reads).toEqual([["world", "header"]]);
-    expect(quiet.events.map((event) => event.type)).toEqual(["time.advanced"]);
+    function quietUntil(target: bigint) {
+      const before = live.steps();
+      const result = advance(target);
+      expect(live.steps().reads - before.reads).toBe(1);
+      expect(live.steps().materialized).toBe(before.materialized);
+      expect(result.access?.reads).toEqual([["world", "header"]]);
+      expect(result.events.map((event) => event.type)).toEqual(["time.advanced"]);
+    }
+    quietUntil(1n);
+    schedules = createScheduleQueue([...schedules]);
+    quietUntil(hour / 2n);
+    // Commit a visitor turn through the live place, invalidating the state identity.
+    const place = live.place({ personas: ["ada"] })!;
+    const visitors = state.visitors!.map((body) => ({ ...body, turn: body.turn + 1 }));
+    place.stage(createWorldState({ ...place.state, visitors })).commit();
+    quietUntil(hour + 1n);
     const wake = advance(2n * hour);
+    expect(
+      wake
+        .access!.reads.filter(([, id]) => id.startsWith("resident-"))
+        .map(([table, id]) => [table, id])
+        .sort(),
+    ).toEqual([
+      ["lifecycle", residentId],
+      ["thing", residentId],
+      ["wellbeing", residentId],
+    ]);
     expect(wake.events.find((event) => event.type === "resident.stepped")?.payload).toMatchObject({
       actorId: residentId,
       nextAt: 4n * hour,
     });
     // The next wake now follows the stored cursor.
-    expect(advance(3n * hour).access?.reads).toEqual([["world", "header"]]);
+    quietUntil(3n * hour);
     if (size === 128) {
       expect(
         advance(4n * hour).events.find((event) => event.type === "resident.stepped")?.payload,
@@ -177,6 +195,6 @@ it.each([128, 12_800])(
         nextAt: null,
       });
     }
-    expect(live.state.visitors).toEqual(state.visitors);
+    expect(live.state.visitors).toEqual(visitors);
   },
 );

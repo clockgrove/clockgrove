@@ -24,6 +24,7 @@ import { canonicalSerialize } from "./canonical.js";
 import { createKernel, type ExecuteOptions, lazily } from "./execute/executor.js";
 import { type Refusal, RefusalSignal, refusal } from "./execute/refusal.js";
 import { CommandRegistry } from "./execute/registry.js";
+import { residentIndexes } from "./live-world/residents.js";
 import { type RowAccessReport, readBefore, StagingFailed } from "./live-world/rows.js";
 import {
   type LivePlace,
@@ -651,11 +652,15 @@ export function executeWorldKernel(
       : undefined;
   const live = given?.live;
   const window = live instanceof LiveWorld && !given?.trial ? idleWindow(live, input) : undefined;
+  let indexed =
+    !window && live instanceof LiveWorld && live.holds(input?.partition?.state)
+      ? residentIndexes.get(live)?.project(input)
+      : undefined;
   function inputForPlace(): WorldKernelInput {
-    if (!window) return input;
+    if (!window && !indexed) return input;
     const { learnedCognition: _learned, ...rest } = input;
-    const projected = { ...rest, schedules: [] };
-    idleInputs.add(projected);
+    const projected = { ...rest, schedules: indexed?.schedules ?? [] };
+    idleInputs.set(projected, { named: indexed?.named ?? [], count: input.schedules.length });
     return projected;
   }
   // Outside production an act on a place is run on the whole state too, and must agree with it.
@@ -779,6 +784,20 @@ export function executeWorldKernel(
       }
     };
     let outcome = execute(holding);
+    // Only commit a complete projection with unchanged decisions. If the step needs
+    // more context, its continuation and schedule mutations belong to the full queue.
+    if (
+      indexed &&
+      (!outcome.ok || !outcome.result.extra?.complete || outcome.result.scheduleMutations.length)
+    ) {
+      const access = held?.rollback() ?? (outcome.ok ? undefined : outcome.access);
+      if (access) tried = readBefore(tried, access);
+      held = undefined;
+      indexed = undefined;
+      onPlace = false;
+      placeRefused = false;
+      outcome = execute(holding);
+    }
     // An act that turned out to touch more than its place held runs again on what it touches: the
     // room it came to, then with the room of everyone it may come to. Only one refused for a row no
     // place can say runs on the whole state.
@@ -832,7 +851,7 @@ export function executeWorldKernel(
       ...("access" in result ? { access: undefined as unknown as RowAccessReport } : {}),
       ...(extra.utilityDecisions ? { utilityDecisions: extra.utilityDecisions } : {}),
       ...(extra.utilityInputs ? { utilityInputs: extra.utilityInputs } : {}),
-      schedules: window ? input.schedules : extra.schedules,
+      schedules: window ? input.schedules : (indexed?.queue ?? extra.schedules),
       complete: extra.complete,
       ...(extra.complete
         ? {}

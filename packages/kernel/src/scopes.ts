@@ -319,7 +319,9 @@ export const dueChoiceScope: Scope = (payload, input) => {
  * leads to is read when it does.
  */
 export const passingScope: Scope = (payload, input) => {
-  if (idleInputs.has(input)) return { [beforeDeadline]: true };
+  const named = idleInputs.get(input)?.named;
+  if (named)
+    return { [beforeDeadline]: true, named, ...(named.length && { flames: true as const }) };
   const target = payload.targetTime;
   const [maxInputs, maxEvents] = [payload.maxInputs, payload.maxEvents].map((bound) =>
     typeof bound === "number" && bound >= 0 ? bound : 0,

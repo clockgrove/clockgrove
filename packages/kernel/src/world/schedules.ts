@@ -108,16 +108,16 @@ export function decisionsOf<T>(schedules: ScheduleQueue<T>): ScheduleQueue<T> {
 export function validateDecisionQueue(
   state: WorldState,
   schedules: ScheduleQueue<WorldScheduledPayload>,
-  actors: readonly WorldEntity[],
+  actors: readonly WorldEntity[] | Set<string>,
   allowHeldDecisions = false,
 ): void {
   // On a place, `state` holds every actor and every thing a scheduled item names (`commonSeeds`),
   // so the whole queue is checked against the whole world's actors.
   const decisions = decisionsOf(schedules);
-  const actorIds = new Set(actors.map((actor) => actor.objectId));
+  const actorIds = actors instanceof Set ? actors : new Set(actors.map((actor) => actor.objectId));
   if (
-    decisions.length !== actors.length ||
-    new Set(decisions.map((item) => item.payload.objectId)).size !== actors.length
+    decisions.length !== actorIds.size ||
+    new Set(decisions.map((item) => item.payload.objectId)).size !== actorIds.size
   )
     throw new RangeError("each actor needs exactly one owned decision schedule");
   for (const item of schedules) {

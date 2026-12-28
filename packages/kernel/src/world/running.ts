@@ -2374,9 +2374,10 @@ export function runWorld(
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
       let orderTime = nextOrder(current(), target)?.nextAt;
-      const roundTime = idleInputs.has(input)
-        ? undefined
-        : nextRound(current(), input.search?.map, target, busy)?.at;
+      const roundTime =
+        idleInputs.get(input)?.named.length === 0
+          ? undefined
+          : nextRound(current(), input.search?.map, target, busy)?.at;
       if (roundTime !== undefined && (orderTime === undefined || roundTime < orderTime))
         orderTime = roundTime;
       const searchTime = nextPursuit(current(), target, busy)?.nextAt;
@@ -3172,7 +3173,10 @@ export function runWorld(
       );
     if (complete && !finished) {
       if (
-        context.eventCount() + perActor * livingActorsOf(current()).length + plantTotal + 1 >
+        context.eventCount() +
+          perActor * (idleInputs.get(input)?.count ?? livingActorsOf(current()).length) +
+          plantTotal +
+          1 >
         payload.maxEvents
       ) {
         complete = false;

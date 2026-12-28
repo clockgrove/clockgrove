@@ -6,7 +6,10 @@ import type { WorldKernelInput } from "./input.js";
 export const beforeDeadline = Symbol("beforeDeadline");
 
 // Only the executor can build this projection after checking the owner and all inputs.
-export const idleInputs = new WeakSet<WorldKernelInput>();
+export const idleInputs = new WeakMap<
+  WorldKernelInput,
+  { named: readonly string[]; count: number }
+>();
 
 export interface ResidentDeadline {
   readonly at: SimTimeMs;
@@ -68,16 +71,34 @@ export function idleWindow(owner: object, input: WorldKernelInput): ResidentDead
     return;
   // Reserve the finalization budget and every possible phase and weather event. A stopped
   // call needs the identity of the entire queue and always takes the ordinary path.
-  const env = window.pack.policy.environment;
-  if (!env) return payload.maxEvents >= window.reserve ? window : undefined;
-  const duration = payload.targetTime - window.state.simulationTime;
+  return enoughEvents(
+    window.pack,
+    window.state,
+    payload.targetTime,
+    payload.maxEvents,
+    window.reserve,
+  )
+    ? window
+    : undefined;
+}
+
+export function enoughEvents(
+  pack: Window["pack"],
+  state: WorldState,
+  target: SimTimeMs,
+  max: number,
+  reserve: number,
+) {
+  const env = pack.policy.environment;
+  if (!env) return max >= reserve;
+  const duration = target - state.simulationTime;
   const days = duration / env.dayLengthMs + 1n;
   const cycles =
     duration / env.weatherSegments.reduce((sum, segment) => sum + segment.durationMs, 0n) + 1n;
   if (
-    BigInt(payload.maxEvents - window.reserve) <
+    BigInt(max - reserve) <
     days * BigInt(env.phases.length) + cycles * BigInt(env.weatherSegments.length)
   )
     return;
-  return window;
+  return true;
 }
