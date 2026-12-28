@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
+import { heldForSomeone } from "@clockgrove/domain";
 import {
   type BodyAction,
   canDressPlayer,
@@ -25,6 +26,7 @@ import { visitorOf } from "../bodies.js";
 import { confirmationOf, confirming } from "../confirming.js";
 import type { VisitorFamily } from "../family.js";
 import { isHarmChoice } from "../harm-choice.js";
+import { keptDenial } from "../holding-for.js";
 import { frameOf } from "../mobility.js";
 import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
@@ -159,7 +161,12 @@ export function careOffers({
       if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
         offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
     }
-    if (!entity.resource?.quantity || entity.useCondition?.consumed) continue;
+    if (
+      heldForSomeone(state, objectId) ||
+      !entity.resource?.quantity ||
+      entity.useCondition?.consumed
+    )
+      continue;
     const kind =
       entity.resource.kind === "food" && needs.hunger
         ? "eat"
@@ -238,6 +245,7 @@ export const careFamily: VisitorFamily<"care"> = {
     }
     const { utility, wellbeing } = act.behavior.policy;
     const meal = care.kind === "eat" || care.kind === "drink";
+    if (meal && heldForSomeone(state, care.objectId)) return refused(keptDenial);
     const serving =
       meal && wellbeing
         ? {

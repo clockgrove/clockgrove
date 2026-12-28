@@ -5,15 +5,42 @@ import { expect, it } from "vitest";
 import { living, PLAYERS, type Player } from "./living-lighthouse.js";
 
 const objectId = "beacon.hammer";
-async function hall() {
-  const world = await living((policy) => ({
-    ...policy,
-    carrying: true,
-    spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
-    entities: policy.entities.map((item) =>
-      item.id === "beacon.master" ? { ...item, manner: { heeds: ["hold"] } } : item,
-    ),
-  }));
+async function hall(forbid = false) {
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      carrying: true,
+      playerNeeds: {},
+      mobility: {
+        ...policy.mobility!,
+        bindings: [
+          ...policy.mobility!.bindings,
+          ...(forbid
+            ? [
+                {
+                  policyId: "gallery",
+                  policyVersion: "1",
+                  scopeType: "space",
+                  scopeId: "beacon.gallery",
+                  rules: { give: "deny" },
+                },
+              ]
+            : []),
+        ],
+      },
+      spaces: policy.spaces.map(({ denyEntry: _, ...space }) => space),
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.master" || item.id === "beacon.pilot"
+          ? { ...item, manner: { heeds: ["hold"] } }
+          : item,
+      ),
+    }),
+    [],
+    {},
+    undefined,
+    undefined,
+    true,
+  );
   for (const who of ["ada", "bo", "cal"] as const) await world.join(who);
   const move = (who: Player, kind: string, extra = {}) =>
     world.act(who, "visitor.mobility", { action: { kind, objectId, ...extra } });
@@ -31,6 +58,8 @@ async function hall() {
 
 it("keeps consent specific to the request, protects the thing and returns it to its asker", async () => {
   const { world, ask, answer, move, holder } = await hall();
+  const axe = "beacon.axe-01";
+  expect((await move("cal", "pickup", { objectId: axe })).refusal).toBeUndefined();
   const first = await ask();
   expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
   expect((await answer("cal", "accept-hold", first)).code).toBe("unavailable");
@@ -43,6 +72,12 @@ it("keeps consent specific to the request, protects the thing and returns it to 
   expect(
     (await move("bo", "give", { recipient: { kind: "persona", personaId: PLAYERS.cal } })).code,
   ).toBe("unavailable");
+  const trade = () =>
+    world.act("bo", "visitor.commons", {
+      action: { kind: "trade-offer", give: objectId, want: axe, to: PLAYERS.cal },
+    });
+  expect((await trade()).refusal?.reason).toContain("End the holding first");
+  expect(world.state().trades).toEqual([]);
   expect((await answer("cal", "end-hold", id)).code).toBe("unavailable");
   await answer("bo", "end-hold", id);
   expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
@@ -72,3 +107,30 @@ it.each(["remote", "leave", "drop", "holder leaves"])(
     expect(world.thing(objectId)?.spaceId).toBe("beacon.hall");
   },
 );
+
+it("sets the thing down on entering a room where handoffs are forbidden", async () => {
+  const { world, ask, answer, holder } = await hall(true);
+  const id = await ask();
+  await answer("bo", "accept-hold", id);
+  expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.bo });
+  expect((await world.act("bo", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
+  expect(world.thing(objectId)?.spaceId).toBe("beacon.gallery");
+  expect(holder()).toBeUndefined();
+  expect(world.state().holdsFor).toBeUndefined();
+});
+
+it("lets a resident resume walking only after returning the thing", async () => {
+  const { world, ask, answer, holder } = await hall();
+  await world.act("ada", "visitor.move", { exit: "north" });
+  const id = await ask("beacon.pilot");
+  expect(holder()).toEqual({ kind: "character", objectId: "beacon.pilot" });
+  const walk = () =>
+    world.act("beacon.pilot", "character.go", {
+      toSpaceId: "beacon.hall",
+      reason: "Meet the keeper.",
+    });
+  expect((await walk()).code).toBe("precondition-failed");
+  await answer("ada", "end-hold", id);
+  expect(holder()).toEqual({ kind: "persona", personaId: PLAYERS.ada });
+  expect((await walk()).types).toContain("character.arrived");
+});
