@@ -168,6 +168,7 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, signal: Abort
     );
     if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
     if (result.status === "superseded") return missing("A newer request took its place.");
+    if (result.status === "pending") return missing("The world is still making it.");
     if (result.status === "attempted") return missing("This job was already attempted.");
     if ("frame" in result) frame = result.frame;
   }

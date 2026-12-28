@@ -53,6 +53,12 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
           { type: "text", text: "Painting unavailable. The world took too long." },
         ]);
         expect(await charge()).toBe("100000");
+        await tool("play_look", { token, ...paint });
+        expect(content()).toEqual([
+          { type: "text", text: "Painting unavailable. The world is still making it." },
+        ]);
+        expect(await charge()).toBe("100000");
+        expect(jobs).toEqual(["draw", "draw", "paint"]);
       } finally {
         finishPainting.resolve();
       }
