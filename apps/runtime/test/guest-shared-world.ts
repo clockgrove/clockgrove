@@ -252,7 +252,7 @@ export async function startWorld(
     },
     ready.resolve,
     stop.promise,
-    "",
+    extra.mediaCommand ? crypto.randomUUID() : "",
   );
   const world = await Promise.race([ready.promise, running]);
   if (!world) throw new Error("Local world stopped before ready");

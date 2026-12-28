@@ -108,7 +108,7 @@ it("keeps the account shut through play and opens it only to the players on surr
   await writeFile(manifest, encodeResource(source));
   await writeFile(manifest, encodeResource((await localWorldSource(pack, "knowledge")).manifest));
   const start = await guestWorlds(onTestFinished);
-  const { factory, inputs } = recordedFactory();
+  const { factory, inputs, results } = recordedFactory({ allowance: 100000 });
   const { world, client } = await start("village", true, pack, factory);
   await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   onTestFinished(() => client.close());
@@ -239,13 +239,30 @@ it("keeps the account shut through play and opens it only to the players on surr
       );
       expect(board.content[1]?.type, JSON.stringify(board.content[0])).toBe("image");
       expect(inputs[0]?.revealed).toBe(knowledge.words);
-      const clip = await review(token, at + 500, at + 1500);
-      expect(inputs[1]?.memory).toEqual({
+      let clip = await review(token, at + 500, at + 1500);
+      if (JSON.stringify(clip.content).includes("took too long")) {
+        await expect
+          .poll(async () => {
+            clip = await review(token, at + 500, at + 1500);
+            return JSON.stringify(clip.content);
+          })
+          .not.toContain("still making");
+      }
+      expect(
+        inputs[1]?.memory,
+        JSON.stringify(clip.content[1]?.type === "text" ? clip.content : []),
+      ).toEqual({
         witness: personId,
         lengthMs: 1000,
         sounds: [{ effect: "clapping", distance: 0, at: 0, lengthMs: 1000 }],
       });
-      expect(clip.content[1]?.type, JSON.stringify(clip.content[0])).toBe("audio");
+      expect(clip.content[1]?.type, JSON.stringify([clip.content[0], results[1]])).toBe("audio");
+      expect((await review(token, at + 500, at + 1500)).content).toEqual(clip.content);
+      expect((await review(token, at, at + 1000)).content).toEqual([
+        { type: "text", text: "Clip transcript: wick.bettany’s memory of clapping." },
+        { type: "text", text: expect.stringContaining("used up its media budget") },
+      ]);
+      expect(inputs).toHaveLength(2);
     }
     const facts = actors.find((one: { actor: string }) => one.actor === personId).facts;
     const reply = facts.find((f: { said?: string }) => f.said === lie);
