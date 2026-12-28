@@ -30,9 +30,7 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
       for (const together of [false, true]) {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });
-        expect(start.value.may.act).toEqual(
-          expect.arrayContaining([{ kind: "touch" }, { kind: "put" }]),
-        );
+        expect(start.value.may.act).toEqual(expect.arrayContaining([{ kind: "touch" }]));
         const { token, invitation } = start.value;
         const friend = together ? (await call("play_join", { invitation })).value.token : token;
         const act = async (action: object) => {
@@ -66,6 +64,11 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
         await go("hut");
         const games = async () => (await call("play_games", { token: friend })).value.ended;
         expect(await games()).toEqual([]);
+        expect((await call("play_look", { token })).value.may.act).toContainEqual({
+          kind: "put",
+          objectId,
+          containerId: "cave.shelf",
+        });
         const placed = await act({ kind: "put", objectId, containerId: "cave.shelf" });
         expect(placed.outcome.performed).toEqual({ kind: "put", target: objectId });
         const win = { result: "win", score: 2 };

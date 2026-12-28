@@ -207,6 +207,7 @@ import {
   type RuntimeScope,
 } from "./types.js";
 import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
   glancedThings,
@@ -1096,8 +1097,8 @@ export class PostgreSqlCommandOwner {
    * stepped out of the world is told what is open once they are back, as their next act brings them.
    */
   async visitorWorld(scope: RuntimeScope, context: TrustedExecutionContext) {
-    const { authorization, state, installed, visitor, watching, resources } =
-      await this.visitorRead(scope, context);
+    const read = await this.visitorRead(scope, context, "look");
+    const { authorization, state, installed, visitor, watching, resources } = read;
     const { principalId } = authorization;
     const self = { ...visitor, principalId };
     const stored = state.document.state;
@@ -1153,14 +1154,33 @@ export class PostgreSqlCommandOwner {
         return here;
       },
     };
+    const acts = watching ? [] : await openActs(world);
+    const ready =
+      watching || !present || steppedOut
+        ? []
+        : await choices(
+            {
+              ...read,
+              client: this.client,
+              scope,
+              context,
+              head: state.coveredHeadSequence,
+              state: stored,
+              sight: await this.visitorSight(read),
+              person: (id) => publicVisitor(stored, id),
+            },
+            acts,
+            restore && targets ? [...targets.keys()] : [],
+          );
     return {
       version: 1,
       ...scope,
+      ready,
       time: timeOf(policy),
       undo: undo && !watching && present,
       // No act brings anyone back to a world its game's ending stopped.
       ...(steppedOut && current.games?.over === undefined && { steppedOut }),
-      acts: watching ? [] : [...(await openActs(world)), ...(restore ? [{ kind: "restore" }] : [])],
+      acts: watching ? [] : [...acts, ...(restore ? [{ kind: "restore" }] : [])],
     };
   }
 

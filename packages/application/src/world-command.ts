@@ -49,6 +49,7 @@ export {
   roundPlayers,
   visitorsJudged,
 } from "./world-command/changes.js";
+export { visitorChoices } from "./world-command/choices.js";
 export {
   GamesUnreadError,
   GameTableForgottenError,

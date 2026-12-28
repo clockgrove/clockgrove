@@ -51,11 +51,11 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
   };
 }
 
-async function screen(
+async function checkWords(
   read: SightedRead,
   text: string,
   model: (() => WordsModel | undefined) | undefined,
-  knowledge: Knowledge | undefined,
+  knowledge = hintKnowledge(read),
 ): Promise<{ ruling: string; claim?: HintClaim }> {
   if (!knowledge) return { ruling: "no-view" };
   const words = model?.();
@@ -76,6 +76,19 @@ async function screen(
   return { claim, ruling: await plan.judge().catch(() => "failed") };
 }
 
+async function screen(
+  read: SightedRead,
+  text: string,
+  model?: () => WordsModel | undefined,
+  knowledge?: Knowledge,
+) {
+  const result = await checkWords(read, text, model, knowledge).catch(() => ({
+    ruling: "failed",
+    claim: undefined,
+  }));
+  return { ...result, cleared: result.ruling === "known" || result.ruling === "cleared" };
+}
+
 /** Store only the words returned, never a withheld candidate. */
 export async function recordedHint(
   read: SightedRead,
@@ -87,15 +100,14 @@ export async function recordedHint(
   preview = false,
 ) {
   if (!candidate.ok) {
-    await recordHint(read, {
-      level,
-      gameId,
-      text: candidate.reason,
-      cost: 0,
-      outcome: "refused",
-      ruling: candidate.code,
-    });
-    return candidate;
+    const { code, reason } = candidate;
+    const { ruling, claim, cleared } =
+      "fallback" in candidate
+        ? await screen(read, reason, model)
+        : { ruling: code, claim: undefined, cleared: true };
+    const text = !cleared && "fallback" in candidate ? candidate.fallback : reason;
+    await recordHint(read, { level, gameId, text, cost: 0, outcome: "refused", ruling }, claim);
+    return { ok: false as const, code, reason: text };
   }
   const { reply, ruling, claim, cost, outcome } = await screenedHint(
     read,
@@ -125,16 +137,12 @@ export async function screenedHint(
   candidate: Extract<ReturnType<typeof gameHint>, { ok: true }>,
   model?: () => WordsModel | undefined,
   preview = false,
-  knowledge = hintKnowledge(read),
+  knowledge?: Knowledge,
 ) {
   const { hint, fallback, payment } = candidate;
-  const { ruling, claim } = candidate.incomplete
-    ? { ruling: candidate.reason ?? "incomplete", claim: undefined }
-    : await screen(read, hint.text, model, knowledge).catch(() => ({
-        ruling: "failed",
-        claim: undefined,
-      }));
-  const cleared = ruling === "known" || ruling === "cleared";
+  const { ruling, claim, cleared } = candidate.incomplete
+    ? { ruling: candidate.reason ?? "incomplete", claim: undefined, cleared: false }
+    : await screen(read, hint.text, model, knowledge);
   const quote = cleared && payment;
   const reply =
     preview && !quote

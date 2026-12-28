@@ -1,0 +1,110 @@
+import { ContractDecodeError, decodeAttributionEnvelope } from "@clockgrove/contracts";
+import { emptyVisitorSenses, visitorsOf } from "@clockgrove/kernel";
+import { AuthorizationRefusedError } from "../authentication.js";
+import { type Named, type VisitorOffer, visitorScene } from "../visitor/offers.js";
+import { admitVisitorAct } from "../visitor-command.js";
+import { VisitorBusyError } from "./play-time.js";
+import { runVisit, type Visit, type visitorMoveJudge } from "./visit.js";
+
+type Candidate = Pick<VisitorOffer, "act" | "type" | "payload">;
+
+/** Bind the finite choices of a perceived scene. Words, quantities and reports stay with the player. */
+function* bound(offer: VisitorOffer): Generator<Candidate> {
+  const { act, type, payload, asks } = offer;
+  if (offer.unseen || offer.whole || offer.resident) return;
+  if (!asks) {
+    yield offer;
+    return;
+  }
+  const choices = Object.values(asks);
+  if (choices.length !== 1 || choices[0]?.kind !== "one") return;
+  const ask = choices[0];
+  if (!ask.needed) yield offer;
+  for (const { gives, resident } of ask.of) {
+    if (
+      resident ||
+      !Object.values(gives).every((v) => typeof v === "string" || typeof v === "number")
+    )
+      continue;
+    const fields = gives as Record<string, string | number>;
+    yield {
+      act: { ...act, ...fields },
+      type,
+      payload:
+        typeof payload.action === "object" && payload.action
+          ? { ...payload, action: { ...payload.action, ...fields } }
+          : { ...payload, ...fields },
+    };
+  }
+}
+
+/** Judge each proposal independently against the same head. No live partition or provider is shared. */
+export function visitorChoices(
+  [request, locked, installed, behavior]: Parameters<typeof visitorMoveJudge>,
+  view: {
+    readonly people: readonly Named[];
+    readonly shown: ReadonlyMap<string, { id: string }>;
+    readonly extra: readonly Candidate[];
+    readonly available: (candidate: Candidate) => boolean;
+  },
+) {
+  const { live: _live, ...snapshot } = locked;
+  const state = snapshot.document.state;
+  const attribution = decodeAttributionEnvelope({
+    ...request.command.attribution,
+    authorityDecisionId: request.authorityDecision.authorityDecisionId,
+  });
+  const shared = snapshot.sharedWorld === true || visitorsOf(state).shared();
+  const candidates: Candidate[] = [...view.extra];
+  const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
+    const asked = {
+      ...request,
+      command: {
+        ...request.command,
+        type,
+        payload,
+        expected: { partitionRevision: state.revision },
+      },
+    };
+    const admitted = admitVisitorAct(asked, installed);
+    try {
+      return runVisit(
+        { admitted, installed, referee: undefined, ...(inspect && { inspect }) },
+        asked,
+        snapshot,
+        attribution,
+        behavior,
+        state,
+        snapshot.visitorSenses ?? emptyVisitorSenses,
+        undefined,
+        shared,
+      );
+    } catch (error) {
+      if (error instanceof VisitorBusyError) return undefined;
+      throw error;
+    }
+  };
+  judge("visitor.examine", { schemaVersion: 1, target: "here" }, (act) => {
+    const scene = visitorScene(act, "", { people: view.people, residents: [], passed: [] });
+    if (scene) {
+      const things = scene.things.filter((t) => view.shown.get(t.objectId)?.id === t.id);
+      for (const offer of act.offers({ ...scene, things })) {
+        for (const candidate of bound(offer)) candidates.push(candidate);
+      }
+    }
+  });
+  return candidates.filter((candidate) => {
+    if (!view.available(candidate)) return false;
+    try {
+      const result = judge(candidate.type, candidate.payload);
+      if (!result) return false;
+      if (result.outcome === "committed") return true;
+      const answer = result.stableResult as { refusal?: { code?: string } };
+      return answer.refusal?.code === "confirmation-required";
+    } catch (error) {
+      if (error instanceof ContractDecodeError || error instanceof AuthorizationRefusedError)
+        return false;
+      throw error;
+    }
+  });
+}

@@ -43,6 +43,14 @@ async function openActs(
   }
 }
 
+function missingFields(choice: Fields) {
+  const spec = playedActs.get(String(choice.kind));
+  if (!spec) return [];
+  return Object.keys(spec.properties).filter(
+    (key) => key !== "token" && !spec.optional.includes(key) && choice[key] === undefined,
+  );
+}
+
 /**
  * `result` with how the world's time moves (`time`) and what the player may do in it (`may`). An
  * answer that stands is never lost to a failure to read these: `unobserved` says why they are missing.
@@ -62,15 +70,34 @@ async function tell(
     const world = await shared.observe(WORLD_ROUTE, token, scope);
     // A look would wait as long again.
     const catchingUp = message(result.unobserved)?.error === CATCHING_UP;
-    const act = catchingUp
+    const offered = catchingUp
       ? []
       : await openActs(shared, token, scope, world, fresh ? seen : undefined);
+    const act = offered.filter(({ kind }) => kind === "wait");
+    // A stepped-out visitor sees no targets. A one-minute wait is the shortest
+    // timed command and also works in worlds that declare no rousing events.
+    if (world.steppedOut === true && offered.some((a) => a.kind === "sleep"))
+      act.push({ kind: "sleep", minutes: 1 });
+    // A player may still need to choose a recipient or supply an external receipt.
+    const inputs = offered.filter((choice) => missingFields(choice).length > 0);
+    if (offered.length)
+      for (const choice of list(world.ready)) {
+        const spec = playedActs.get(String(choice.kind));
+        if (
+          !spec ||
+          missingFields(choice).length ||
+          Object.keys(choice).some((key) => key !== "kind" && !(key in spec.properties))
+        )
+          continue;
+        if (choice.kind === "fatal" && !offered.some((a) => a.kind === "fatal")) continue;
+        act.push(choice);
+      }
     const { actions: _actions, ...look } = seen ?? {};
     return {
       ...told,
       ...(seen && { look }),
       time: world.time,
-      may: { act, undo: world.undo === true },
+      may: { act, ...(inputs.length && { inputs }), undo: world.undo === true },
     };
   } catch (error) {
     // A kept answer no longer belongs to a player who lost access.

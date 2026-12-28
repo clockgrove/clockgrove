@@ -49,7 +49,7 @@ export async function wayBack(read: SightedRead, backTo: string) {
   if (anchor === backTo) return answer([]);
   const first = visitorSpace(policy, anchor)?.exits.find(({ to }) => visited.has(to));
   if (!first) return refused;
-  const decide = await moveJudge(read, first.name);
+  const decide = await withVisitorSnapshot(read, first.name, visitorMoveJudge);
   if (!decide) return refused;
   const judge = decide;
   function search(start: SpaceId, allowBlocked: boolean) {
@@ -88,9 +88,23 @@ export async function wayBack(read: SightedRead, backTo: string) {
   return search(anchor, false) ?? search(anchor, true) ?? refused;
 }
 
-async function moveJudge(
-  { client, authorization, visitor, context, scope, state, head, installed: map }: SightedRead,
+/** Share one committed command snapshot across the choices of a single read. */
+export async function withVisitorSnapshot<T>(
+  {
+    client,
+    authorization,
+    visitor,
+    context,
+    scope,
+    state,
+    head,
+    installed: map,
+  }: Pick<
+    SightedRead,
+    "client" | "authorization" | "visitor" | "context" | "scope" | "state" | "head" | "installed"
+  >,
   exit: string,
+  inspect: (...args: Parameters<typeof visitorMoveJudge>) => T,
 ) {
   if (!context.grants.some((grant) => grant === "runtime:world-command")) return;
   const reader = new PostgreSqlWorldOwnerReader(client);
@@ -162,7 +176,7 @@ async function moveJudge(
   // Only a command can judge the other bearers' membership and the party's passage to
   // another place. Abort before append, including when the journal declines admission.
   const rollback = new Error("directions");
-  let judge: ReturnType<typeof visitorMoveJudge> | undefined;
+  let judge: T | undefined;
   try {
     await withAtomicWorldCommands(client, authorization, async (scoped) => {
       const journal = new PostgreSqlWorldCommandJournal(scoped, undefined, {}, undefined, epochs);
@@ -173,7 +187,7 @@ async function moveJudge(
             locked.coveredHeadSequence === head &&
             locked.packContentHash === installed.contentHash
           )
-            judge = visitorMoveJudge(request, locked, installed, pack);
+            judge = inspect(request, locked, installed, pack);
           throw rollback;
         },
         undefined,
