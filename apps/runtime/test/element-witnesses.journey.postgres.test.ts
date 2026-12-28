@@ -65,11 +65,9 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
   await play(hit);
   await play({ kind: "hold", objectId: hammer, targetId: desk + ".piece-1" });
   expect(await look()).toContain(who + " lights board.");
-  for (let minute = 0; minute < 3; minute++) await play({ kind: "sleep", minutes: 1 });
-  const after = (await call("play_look", { token: witness })).value;
-  expect
-    .soft(after.perceived, JSON.stringify(after.look?.elementFacts))
-    .toContain("board burned to ash.");
+  await call("shared_sleep", { token: witness, allowSkip: true });
+  await play({ kind: "sleep", minutes: 3 });
+  expect(await look()).toContain("board burned to ash.");
 
   const sky = await start("sunlight", true, undefined, {
     time: "play",
@@ -98,9 +96,10 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
   const token = (await sky.call("shared_join")).value.token;
   const other = (await sky.call("shared_join")).value.token;
   const act = async (action: object) => (await sky.call("play_act", { token, action })).value;
+  await sky.call("shared_sleep", { token: other, allowSkip: true });
   await act(pickup(hammer));
   const elapsed = await act({ kind: "sleep", minutes: 3 });
-  expect(elapsed.perceived).toEqual(
+  expect(elapsed.perceived, JSON.stringify([elapsed.outcome, elapsed.look?.elementFacts])).toEqual(
     expect.arrayContaining([
       "The sun dried Hammer a little.",
       "The sun warmed Hammer.",
