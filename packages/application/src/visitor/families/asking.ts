@@ -11,8 +11,10 @@ import {
   type AskedAct,
   bodyKind,
   commonsVisitorMap,
+  DEFAULT_RELATIONSHIP_POLICY,
   decideAskedAct,
   decideVisitorAction,
+  deedReply,
   heldByCharacter,
   knownTo,
   resolveVisitorTarget,
@@ -25,7 +27,7 @@ import {
 import { answeredNo, heldBy, refused, settling, stayingToHelp, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import { confirmFalls, withoutConfirmation } from "../confirming.js";
-import { actsOfMove, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
+import { actsOfMove, askerAppearance, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
@@ -331,11 +333,27 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const named = findNamed(act, characterId, asked.act);
     if (!named.ok) return refused(named);
     const { decided, way } = judge(act, held.holdings.presentPersonas, characterId, named.asked);
-    if (!decided.ok) return answeredNo(act, asked.characterId, decided);
-    if (named.asked.kind === "go") {
+    if (decided.ok && named.asked.kind === "go") {
       const staying = stayingToHelp(act, characterId, asked.characterId);
       if (staying) return staying;
     }
+    const encounters = act.locked.encounters;
+    const deeds = act.perception?.policy.deeds;
+    if ((decided.ok || decided.code === "declined") && deeds && encounters?.beliefs.length) {
+      const reason = deedReply(
+        {
+          ...encounters,
+          holderId: characterId,
+          personId: personaId,
+          deeds,
+          at: Number(state.simulationTime),
+          policy: act.perception?.relationships ?? DEFAULT_RELATIONSHIP_POLICY,
+        },
+        askerAppearance(act, characterId),
+      );
+      if (reason) return answeredNo(act, asked.characterId, { code: "declined", reason });
+    }
+    if (!decided.ok) return answeredNo(act, asked.characterId, decided);
     if (named.asked.kind === "take") {
       const denial = guardedPickup(act, named.asked.objectId, characterId);
       if (denial) return denial;

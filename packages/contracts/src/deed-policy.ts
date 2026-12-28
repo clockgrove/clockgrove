@@ -11,6 +11,7 @@ import {
   nonNegativeInteger,
   optional,
   record,
+  string,
 } from "./validation.js";
 
 /** The pack resource type that says what deeds do to regard. */
@@ -46,6 +47,7 @@ export interface DeedPolicy {
   readonly confidence: Readonly<{ seen: number; heard: number }>;
   readonly regard: Readonly<Record<DeedKind, DeedRegard>>;
   readonly responses: DeedResponses;
+  readonly lines?: { readonly refuse?: string; readonly question?: string };
   /** Only listed choices are available. Omission leaves ordinary regard unchanged. */
   readonly encounters?: readonly DeedEncounter[];
 }
@@ -98,7 +100,7 @@ export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
   exactKeys(
     input,
     ["type", "schemaVersion"],
-    ["confidence", "regard", "responses", "encounters"],
+    ["confidence", "regard", "responses", "encounters", "lines"],
     path,
   );
   literal(input.type, [DEED_POLICY_TYPE], `${path}.type`);
@@ -143,6 +145,23 @@ export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
     },
     path,
   );
+  const lines = optional(
+    input,
+    "lines",
+    (raw, at) => {
+      const given = record(raw, at);
+      exactKeys(given, [], ["refuse", "question"], at);
+      const line = (value: unknown, key: string) => {
+        const words = string(value, key);
+        if (!words.trim()) throw new ContractDecodeError(key, "expected words");
+        return words;
+      };
+      const refuse = optional(given, "refuse", line, at);
+      const question = optional(given, "question", line, at);
+      return freeze({ ...(refuse && { refuse }), ...(question && { question }) });
+    },
+    path,
+  );
   const encounters = optional(
     input,
     "encounters",
@@ -155,6 +174,7 @@ export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
     path,
   );
   return freeze({
+    ...(lines && { lines }),
     ...(encounters === undefined ? {} : { encounters }),
     confidence: confidence ?? DEFAULT_DEED_POLICY.confidence,
     regard: regard ?? DEFAULT_DEED_POLICY.regard,

@@ -23,6 +23,7 @@ import {
   screenedByCover,
   thingsInside,
   VISITOR_BODY_KIND,
+  visitorAudience,
   visitorDark,
   visitorFactRecord,
   visitorInventory,
@@ -97,12 +98,22 @@ function circumstances(act: SettledAct, thingId: string | undefined) {
   };
 }
 
-function visitorHeight(act: SettledAct): DoneDeed["height"] {
+function visitorHeight(act: VisitorAct): DoneDeed["height"] {
   const fact = visitorFactRecord(act.installed, VISITOR_BODY_KIND, "height");
   const height = fact?.value;
   if (!fact?.secret && (height === "short" || height === "ordinary" || height === "tall"))
     return height;
   return undefined;
+}
+
+/** Hearing the request alone reveals neither a face nor a height. */
+export function askerAppearance(act: VisitorAct, holderId: ObjectId) {
+  const { seen, reduced } = visitorAudience(act.state, act.spaceId, act, act.perception?.policy);
+  const recognized = seen.includes(holderId);
+  return {
+    recognized,
+    height: recognized || reduced.includes(holderId) ? visitorHeight(act) : undefined,
+  };
 }
 
 function recorded(act: SettledAct, done: Omit<DoneDeed, "doerId">): RecordedDeed {
