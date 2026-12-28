@@ -20,6 +20,7 @@ export const gamesGuestFamily: GuestFamily<"games"> = {
       report(observe, token, scope, payload) {
         const kind = message(payload?.action)?.kind;
         if (kind === "game-start" || kind === "game-join") return gameGoals(observe, token, scope);
+        return undefined;
       },
     },
   },
