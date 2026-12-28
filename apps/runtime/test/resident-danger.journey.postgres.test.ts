@@ -2,6 +2,7 @@
 // test-seconds: 20
 // test-claim: A timed danger warns and harms only opted-in needs characters, including a dog.
 // test-reason: The served clock, private perceptions and journal replay must agree across advances.
+import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
@@ -32,25 +33,27 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     });
     const { world } = running;
     const journal = journalOf(running);
-    async function advance(throughMs: number) {
+    async function advance(spanMs: number) {
       const response = await fetch(world.clock.advance, {
         method: "POST",
         headers: {
           authorization: `Bearer ${world.owner.credential}`,
           "content-type": "application/json",
         },
-        body: JSON.stringify({ ...world.scope, throughMs }),
+        body: JSON.stringify({ ...world.scope, spanMs }),
       });
       expect(await response.json()).toMatchObject({ complete: true });
     }
     const warnings = () =>
       journal.read(`SELECT actor_id, payload#>>'{perceived,dangerWarning}' AS warning
  FROM clockgrove.cognitive_events WHERE payload#>'{perceived,dangerWarning}' IS NOT NULL ORDER BY actor_id, actor_sequence`);
-    const harm = async () =>
+    const exposures = async () =>
       (await journal.events())
-        .filter((e) => e.type === "wellbeing.integrated" && e.payload.payload.health === 0)
-        .map((e) => e.payload.payload.objectId);
+        .filter((e) => e.type === "wellbeing.integrated")
+        .map(e=>(decodeCanonicalNode(e.payload.kernelEvent) as {payload:{objectId:string,health:number,dangerWarning?:string}}).payload);
+    const harm = async () => (await exposures()).filter(e=>e.health===0).map(e=>e.objectId);
     await advance(1000);
+    expect((await exposures()).filter(e=>e.dangerWarning).map(e=>e.dangerWarning)).toEqual(residents?["Fog.","Smoke."]:[]);
     expect(await warnings()).toEqual(
       residents
         ? [
@@ -60,7 +63,7 @@ it("warns residents and animals in their own rooms and harms those who stay", as
         : [],
     );
     expect(await harm()).toEqual([]);
-    await advance(4000);
+    await advance(3000);
     expect(await warnings()).toEqual(
       residents
         ? [
