@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 11
 // test-claim: A CLI-made tower starts as a private living world and two guests climb independently.
 // test-reason: Provision the generated files and check private birth across the Worker and PostgreSQL.
 import { execFileSync } from "node:child_process";

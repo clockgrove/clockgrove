@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 4.5
 // test-claim: A hosted resident told something untrue goes to look, and why follows from the act
 //   back to the telling
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 55
+// test-seconds: 38
 // test-claim: A guest's undo agreed elsewhere keeps the character's refusal and is unavailable during passage.
 // test-reason: Needs two live place owners, their PostgreSQL journal and a restarted MCP server.
 import { mkdtemp, rm } from "node:fs/promises";

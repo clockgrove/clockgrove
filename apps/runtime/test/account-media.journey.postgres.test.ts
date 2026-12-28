@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 25
+// test-seconds: 10
 // test-claim: A trusted issuer's player gets their own turn and only their credential can open their picture and clip.
 // test-reason: Real Worker, issuer verification, file route and real media command with recorded providers.
 import { randomBytes } from "node:crypto";

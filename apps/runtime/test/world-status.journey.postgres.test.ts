@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9.8
+// test-seconds: 5.9
 // test-claim: Feed is derived from authorized semantic events, not raw logs, beside the canonical
 //   clock
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

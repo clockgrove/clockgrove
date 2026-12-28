@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 27
 // test-claim: A private player pages through exactly the words they heard from join, until removal or world expiry.
 //   Private authors can opt out and towns still opt in.
 // test-reason: Real MCP guests cross Worker, replay, membership and PostgreSQL deletion boundaries.

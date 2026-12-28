@@ -25,7 +25,7 @@ it("runs a four-visitor rotation through the standalone crowd command", async ()
       mode: "smoke",
       curve: [
         { visitors: 1, commands: 3, peakInFlight: 1 },
-        { visitors: 4, commands: 38, peakInFlight: 4 },
+        { visitors: 4, commands: 42, peakInFlight: 4 },
       ],
     });
   } finally {

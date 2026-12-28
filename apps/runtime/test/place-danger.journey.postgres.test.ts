@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 12
 // test-claim: World time warns a visitor privately and only their confirmation causes a visible, reversible setback.
 // test-reason: Play time, guest history, consent and undo share the served PostgreSQL journal.
 import { decodeCanonicalNode } from "@clockgrove/contracts";

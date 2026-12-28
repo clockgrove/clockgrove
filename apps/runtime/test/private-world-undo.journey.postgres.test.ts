@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 100
+// test-seconds: 122
 // test-claim: A player takes back their last act in a private Wickerfold: every store is as it was and as in a world that
 //  never saw the act, play goes on alike, the record keeps what was taken back, and a friend who acted since must agree.
 //  An offer, a standing act, a hidden piece, a closed subject, a pursuit, an account and a clash all go back.

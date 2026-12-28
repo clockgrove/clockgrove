@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 60
+// test-seconds: 18
 // test-claim: Humming Cave wins only on shelving the stone found by touch in darkness.
 // test-reason: Private play, visitor discovery and shared scoring cross the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

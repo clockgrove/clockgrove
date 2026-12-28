@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 37
+// test-seconds: 17
 // test-claim: Four sides play on across a handover with holdings visible only to current members.
 // test-reason: Exercise separate guest identities through the Worker and durable game state.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

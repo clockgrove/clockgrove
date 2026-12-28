@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 3.7
+// test-seconds: 6.2
 // test-claim: Mutes an actor or one conversation at once: no turn, delivery or model call starts
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.

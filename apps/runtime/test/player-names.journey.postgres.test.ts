@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 95
+// test-seconds: 75
 // test-claim: Public guest names are screened, unique, perceived as player words and local to one living world.
 // test-reason: Exercises private world birth, journaled guest joins and resident prompts through the Worker and PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

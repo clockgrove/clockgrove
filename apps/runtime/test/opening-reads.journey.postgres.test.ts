@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 6.6
 // test-claim: Only inspectors trace a private birth to the opening, while a visitor can ask an eyewitness.
 // test-reason: Needs the installed pack, real Worker grants, guest tools and the prompt sent for Talk.
 import { createHash } from "node:crypto";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 4.5
+// test-seconds: 10
 // test-claim: Reserves before governed delivery, preserves private provenance and isolates
 //   fake/preview replay
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge

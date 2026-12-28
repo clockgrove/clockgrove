@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 8.7
 // test-claim: Identifies both bearers and hears the load as the light moves
 // test-reason: The served guest tools resolve each witness against PostgreSQL history.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 30
+// test-seconds: 11
 // test-claim: Over /mcp a guest's sealed orders are marked private in their own answers and found in nobody else's until the round settles; each then hears what came of theirs and why, and one who agreed to messages is told that a round waits.
 // test-reason: The tools, the account, the alarm that settles a round and the cron's sweep meet only in the served world.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 48
+// test-seconds: 32
 // test-claim: Score explanations identify perceived teammates, account for unseen contributions and name the game carried forward.
 // test-reason: Player and resident turns, event visibility and carried scores cross the Worker and journal.
 import { expect, it } from "vitest";

@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 40
+// test-seconds: 21
 // test-claim: Four guests receive private starts, only Jo can open the ferry, and late arrivals follow pack rules.
 // test-reason: Check guest isolation, actual use, private journal replay and seeded admissions across Worker requests.
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

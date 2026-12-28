@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 8.1
 // test-claim: Names the visitor or keeper who lights or puts out a flame
 // test-reason: The served guest tools resolve each witness against PostgreSQL history.
 import { expect, it } from "vitest";

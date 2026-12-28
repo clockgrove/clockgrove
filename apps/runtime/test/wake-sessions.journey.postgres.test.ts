@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 5.9
+// test-seconds: 9.2
 // test-claim: A day of heartbeats rotates wake sessions and leaves the person free to talk
 // test-reason: A real-stack journey (native owner, PostgreSQL, HTTP surface): runs after each merge
 //   to main.

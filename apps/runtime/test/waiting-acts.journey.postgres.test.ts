@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 16
 // test-claim: In a town whose clock runs, a guest's act that waits for their earlier one is answered at
 //  once, outlives a restart, and is done once, in order, and told of in their look; one that no longer
 //  makes sense at its start is refused there and changes nothing.

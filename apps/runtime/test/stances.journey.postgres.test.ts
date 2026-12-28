@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 45
+// test-seconds: 81
 // test-claim: With a model on or off, a grower answers a guest on a declared subject with its author's line and
 //  no model-written reply; a falsehood closes the subject for everyone in the guest's game, and in a private world
 //  for all in it, but for nobody else, until one of them brings the truth; what it keeps back reaches

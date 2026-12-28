@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 215
+// test-seconds: 245
 // test-claim: In a private Wickerfold whose time moves with play, one guest waters, trades and sleeps until morning for three days, and each night leaves the very events and state of a town that lived through it with the same acts.
 // test-reason: The night must pass from the guest's tool to the database, through the owner's steps, the rules, a resident's own act and storage.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -24,8 +24,9 @@ const trade = [
 const morning = ["shared_sleep", { until: "morning" }] as const;
 
 /**
- * Both worlds act, and live through each night, side by side. Each night's end, and the acts before it with the world time each one happens at: a minute after a
- * claim or an offer, three after watering.
+ * Both worlds act, and live through each night, side by side, each on a server of its own: one
+ * server runs its worlds' work in turn. Each night's end, and the acts before it with the world
+ * time each one happens at: a minute after a claim or an offer, three after watering.
  */
 const NIGHTS = [
   {
@@ -76,15 +77,97 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-play-clock-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const model = await growersModel(answer, onTestFinished);
-  await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const games = path.join(directory, "games");
-    const bundle = bundleLocalWorker(directory);
-    const serve = serving(fixture, bundle, wickerfold, games, model.origin);
-    await serve("provision", async (world, call) => {
-      const joined = async (token: string) => ({
-        token,
-        scope: (await guestScope(world.origin, token)) as typeof world.scope,
+  const bundle = bundleLocalWorker(directory);
+  type Served = Parameters<Parameters<ReturnType<typeof serving>>[1]>;
+  /** Plays every night in a world on its own server, and gives what each night left. */
+  const nightsOf = (
+    name: string,
+    enter: (...on: Served) => Promise<{
+      token: string;
+      pass?: (throughMs: number) => Promise<void>;
+    }>,
+  ) =>
+    database.withDisposableDatabase((fixture: LocalDatabaseFixture) => {
+      const games = path.join(directory, name);
+      const serve = serving(fixture, bundle, wickerfold, games, model.origin);
+      return serve("provision", async (world, call) => {
+        const { token, pass } = await enter(world, call);
+        const scope = (await guestScope(world.origin, token)) as typeof world.scope;
+        /**
+         * The world's record and state, its rows and pending schedules with it, with every minted ID
+         * named by its first appearance.
+         */
+        const kept = async () => {
+          const rows = await truthOf(fixture)(
+            `SELECT (SELECT string_agg(e.event_id || E'\\t' || jsonb_build_array(e.event_type, e.simulation_time, e.payload)::text, E'\\n'
+                       ORDER BY e.partition_sequence)
+                       FROM clockgrove.events e WHERE e.world_id = '${scope.worldId}'
+                        AND e.event_type <> 'ClockPolicyChanged')
+                    || E'\\n' || s.document || E'\\n' || s.simulation_time || E'\\n'
+                    || (SELECT string_agg(jsonb_build_array(r.collection, r.row_key, r.value)::text, E'\\n')
+                          FROM clockgrove.partition_state_rows r WHERE r.partition_id = s.partition_id)
+                    || E'\\n' || (SELECT string_agg(p.item::text, E'\\n')
+                          FROM clockgrove.partition_schedules p
+                         WHERE p.partition_id = s.partition_id AND p.status = 'pending')
+               FROM clockgrove.partition_states s WHERE s.world_id = '${scope.worldId}'`,
+          );
+          const events = new Map(
+            rows.split("\n").map((row, at) => [row.split("\t", 1)[0], `event ${at}`]),
+          );
+          const [, caseId] = /"caseId": "([^"]+)"/u.exec(rows)!;
+          const names = new Map<string, string>();
+          const lines = rows
+            .replaceAll(caseId!, "the case")
+            // How long a model took to answer is the test machine's time, not the world's.
+            .replace(/"latencyMs": \d+/gu, "")
+            .split("\n")
+            .map((line) =>
+              line
+                .replace(/^[^\t]*\t/u, "")
+                // A wait takes a busy hour in more steps, since each may end it; what happens is the same.
+                .replace(/trusted:advance:[^"]+/gu, (id) => events.get(id) ?? "a step"),
+            );
+          // The events in their order, then the state's rows in one that no minted ID decides.
+          const happened = rows.split("\n").filter((row) => row.includes("\t")).length;
+          const unnamed = (line: string) => line.replace(MINTED, "");
+          const state = lines
+            .slice(happened)
+            .sort((one, other) => unnamed(one).localeCompare(unnamed(other)));
+          return [...lines.slice(0, happened), ...state].map((line) =>
+            line.replace(MINTED, (id) => {
+              if (!names.has(id)) names.set(id, `#${names.size}`);
+              return names.get(id)!;
+            }),
+          );
+        };
+        const act = async ([tool, args]: readonly [string, object]) => {
+          let { error, value } = await call(tool, { token, ...args });
+          // A long night outlasts one answer, which says how to ask for the rest.
+          while (value.outcome?.code === "world_catching_up")
+            ({ error, value } = await call("shared_retry", { token, retry: value.outcome.retry }));
+          expect(value.outcome, JSON.stringify([tool, args, value])).toMatchObject({
+            status: "committed",
+          });
+          expect(error).toBe(false);
+          return value.outcome;
+        };
+        const left: string[][] = [];
+        for (const night of NIGHTS) {
+          for (const [at, done] of night.acts) {
+            if (pass) await pass(done === morning ? night.until : at);
+            if (pass && done === morning) continue;
+            const outcome = await act(done);
+            if (done !== morning) continue;
+            expect(outcome.simulationTime).toBe(String(night.until));
+            expect(outcome).not.toHaveProperty("roused");
+          }
+          left.push(await kept());
+        }
+        return left;
       });
+    }) as Promise<string[][]>;
+  const [town, own] = await Promise.all([
+    nightsOf("town", async (world, call) => {
       const townAt = async (throughMs: number) => {
         // A night holds more work than one advance does.
         let moved: { complete?: boolean; error?: string };
@@ -105,86 +188,16 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
       };
       // What is due in the world's first moment comes before anyone, in the town as in a world born to one.
       await townAt(100_000);
-      const town = await joined((await call("shared_join")).value.token);
-      const own = await joined(
-        (await call("start_world", { time: "play", entry: "one" })).value.token,
-      );
-      type Player = typeof own;
-      /**
-       * The world's record and state, its rows and pending schedules with it, with every minted ID
-       * named by its first appearance.
-       */
-      const kept = async ({ scope: { worldId } }: Player) => {
-        const rows = await truthOf(fixture)(
-          `SELECT (SELECT string_agg(e.event_id || E'\\t' || jsonb_build_array(e.event_type, e.simulation_time, e.payload)::text, E'\\n'
-                     ORDER BY e.partition_sequence)
-                     FROM clockgrove.events e WHERE e.world_id = '${worldId}'
-                      AND e.event_type <> 'ClockPolicyChanged')
-                  || E'\\n' || s.document || E'\\n' || s.simulation_time || E'\\n'
-                  || (SELECT string_agg(jsonb_build_array(r.collection, r.row_key, r.value)::text, E'\\n')
-                        FROM clockgrove.partition_state_rows r WHERE r.partition_id = s.partition_id)
-                  || E'\\n' || (SELECT string_agg(p.item::text, E'\\n')
-                        FROM clockgrove.partition_schedules p
-                       WHERE p.partition_id = s.partition_id AND p.status = 'pending')
-             FROM clockgrove.partition_states s WHERE s.world_id = '${worldId}'`,
-        );
-        const events = new Map(
-          rows.split("\n").map((row, at) => [row.split("\t", 1)[0], `event ${at}`]),
-        );
-        const [, caseId] = /"caseId": "([^"]+)"/u.exec(rows)!;
-        const names = new Map<string, string>();
-        const lines = rows
-          .replaceAll(caseId!, "the case")
-          // How long a model took to answer is the test machine's time, not the world's.
-          .replace(/"latencyMs": \d+/gu, "")
-          .split("\n")
-          .map((line) =>
-            line
-              .replace(/^[^\t]*\t/u, "")
-              // A wait takes a busy hour in more steps, since each may end it; what happens is the same.
-              .replace(/trusted:advance:[^"]+/gu, (id) => events.get(id) ?? "a step"),
-          );
-        // The events in their order, then the state's rows in one that no minted ID decides.
-        const happened = rows.split("\n").filter((row) => row.includes("\t")).length;
-        const unnamed = (line: string) => line.replace(MINTED, "");
-        const state = lines
-          .slice(happened)
-          .sort((one, other) => unnamed(one).localeCompare(unnamed(other)));
-        return [...lines.slice(0, happened), ...state].map((line) =>
-          line.replace(MINTED, (id) => {
-            if (!names.has(id)) names.set(id, `#${names.size}`);
-            return names.get(id)!;
-          }),
-        );
-      };
-      const act = async ({ token }: Player, [tool, args]: readonly [string, object]) => {
-        let { error, value } = await call(tool, { token, ...args });
-        // A long night outlasts one answer, which says how to ask for the rest.
-        while (value.outcome?.code === "world_catching_up")
-          ({ error, value } = await call("shared_retry", { token, retry: value.outcome.retry }));
-        expect(value.outcome, JSON.stringify([tool, args, value])).toMatchObject({
-          status: "committed",
-        });
-        expect(error).toBe(false);
-        return value.outcome;
-      };
-      for (const night of NIGHTS) {
-        for (const [at, done] of night.acts) {
-          if (done !== morning) {
-            await townAt(at);
-            await Promise.all([act(town, done), act(own, done)]);
-            continue;
-          }
-          const [outcome] = await Promise.all([act(own, done), townAt(night.until)]);
-          expect(outcome.simulationTime).toBe(String(night.until));
-          expect(outcome).not.toHaveProperty("roused");
-        }
-        expect(await kept(own)).toEqual(await kept(town));
-      }
-      // Bettany took each of the three offers in both worlds.
-      expect(model.turns).toBe(6);
-    });
-  });
+      return { token: (await call("shared_join")).value.token, pass: townAt };
+    }),
+    nightsOf("own", async (_world, call) => ({
+      token: (await call("start_world", { time: "play", entry: "one" })).value.token,
+    })),
+  ]);
+  for (const [night, left] of town.entries()) expect(own[night]).toEqual(left);
+  expect(own).toHaveLength(NIGHTS.length);
+  // Bettany took each of the three offers in both worlds.
+  expect(model.turns).toBe(6);
 });
 
 /** Digests, minted IDs, and the name a guest's ID gives them. */
