@@ -20,7 +20,14 @@ export class DeskFixture {
   useSettings(settings: Settings) {
     this.settings = settings;
   }
-  body(answer: PrivateGameAnswer, before?: PrivateGameAnswer) {
+  body(
+    answer: PrivateGameAnswer,
+    before?: PrivateGameAnswer,
+  ): {
+    answer: PrivateGameAnswer;
+    before: PrivateGameAnswer | undefined;
+    seen: ReturnType<AnswerHistory["add"]>;
+  } {
     const seen = this.history.add(answer, before);
     return { answer, before: before && sameVisitor(before, answer) ? before : undefined, seen };
   }

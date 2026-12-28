@@ -31,7 +31,10 @@ export class MediaDeskRadio extends DeskFixture {
   sound(on: boolean) {
     this.on = on;
   }
-  turn(answer: Answer, before?: Answer) {
+  turn(
+    answer: Answer,
+    before?: Answer,
+  ): { answer: Answer; play: ReturnType<MediaDeskRadio["read"]> } {
     return { answer, play: this.read({ answer, before }, true) };
   }
   worldTurn(turn: WorldTurn, before?: WorldTurn) {
