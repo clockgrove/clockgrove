@@ -123,6 +123,16 @@ it("returns to a private save after restart and replay, agrees together and eras
         placeId: "tallowmere.square",
         status: "committed",
       });
+      expect((await call("play_leave", { token: friend.token })).value.outcome).toMatchObject({
+        status: "committed",
+      });
+      expect(await back()).toMatchObject({ code: "agreement-needed", waiting: [friend.personaId] });
+      const later = await act(mine, "undo-save");
+      expect(await act(mine, "undo-replace", { undoId: later.undoId })).toMatchObject({
+        saved: true,
+      });
+      await go(mine, "yard");
+      expect(await back()).toMatchObject({ placeId: "tallowmere.square", undone: { acts: 1 } });
     });
     const { tenantId, worldId } = mine.scope;
     const saves = () =>
