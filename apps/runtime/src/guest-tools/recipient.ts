@@ -3,7 +3,12 @@ import type { GuestLook } from "./family.js";
 
 /** A player alias cannot redirect an exact handle from this look. */
 export function namedPersona(look: GuestLook, word: string) {
-  if (look.things.some(({ id }) => id === word) || look.inventory?.includes(word) || look.place.id === word) return;
+  if (
+    look.things.some(({ id }) => id === word) ||
+    look.inventory?.includes(word) ||
+    look.place.id === word
+  )
+    return;
   const people = visitorMatches(look.people, word);
   if (people.length === 1) return people[0];
 }

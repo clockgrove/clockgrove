@@ -22,13 +22,13 @@ import {
   inOrder,
   namedParts,
 } from "./listed-families.js";
-import { namedPersona } from "./recipient.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, performedOf, plain, waitingOutcome } from "./outcomes.js";
 import { withPassage } from "./passage.js";
 import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
+import { namedPersona } from "./recipient.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,

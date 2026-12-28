@@ -86,8 +86,14 @@ it("names one reachable thing and records a choice without spending a turn", asy
         const joined = await call("play_join", { name });
         expect(joined.error, joined.text).toBe(false);
       }
-      expect((await run("shared_examine", { target: handle })).outcome.examined.name).toBe("Hammer");
-      const gift = await run("shared_carry", { act: "give", thingId: handle, toId: "beacon.master" });
+      expect((await run("shared_examine", { target: handle })).outcome.examined.name).toBe(
+        "Hammer",
+      );
+      const gift = await run("shared_carry", {
+        act: "give",
+        thingId: handle,
+        toId: "beacon.master",
+      });
       expect(gift.outcome.status).toBe("committed");
       expect(gift.look.inventory).toBeUndefined();
     }
