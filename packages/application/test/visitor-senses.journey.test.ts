@@ -136,7 +136,7 @@ const state = createWorldState({
   })),
 } as never);
 
-type Recorded = Parameters<typeof decodeVisitorHearing>[0];
+type Recorded = Omit<Parameters<typeof decodeVisitorHearing>[0], "sequence">;
 type Visitor = Parameters<typeof sensesOf>[1] & {};
 
 /** What the world knows of a visitor, and every hearing, once `journal` is folded into it. */
@@ -146,7 +146,7 @@ function replayed(visitor: Visitor, journal: readonly Recorded[]) {
     senses: sensesOf(visitorsOf(after), visitor),
     hearings: journal
       .filter(({ type }) => type === "visitor.hearing")
-      .map((event) => decodeVisitorHearing(event)),
+      .map((event, index) => decodeVisitorHearing({ ...event, sequence: String(index + 1) })),
   };
 }
 
@@ -365,12 +365,12 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   expect(visitorSoundChanges(history, distant)).toEqual([]);
   expect(visitorSoundChanges(history, identity(ada, "a", "another"))).toEqual([]);
   expect(visitorSoundChanges(history, second)).toEqual([
-    { ...stop, eventId: "descend:event:3" },
-    { ...resume, eventId: "snuff:event:2" },
+    { kind: stop.kind, text: stop.text, eventId: "hearing:2" },
+    { kind: resume.kind, text: resume.text, eventId: "hearing:5" },
   ]);
   expect(visitorSoundChanges(history, other)).toEqual([
-    { ...stop, eventId: "descend:event:4" },
-    { ...resume, eventId: "snuff:event:3" },
+    { kind: stop.kind, text: stop.text, eventId: "hearing:3" },
+    { kind: resume.kind, text: resume.text, eventId: "hearing:6" },
   ]);
   expect(visitorSoundChanges(history, outside)).toEqual([]);
   expect(history.hearings[2]).toEqual({
@@ -383,7 +383,8 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     spaceId: "well",
     commandId: "descend",
     act: "move",
-    eventId: "descend:event:4",
+    eventId: "hearing:3",
+    own: false,
   });
   // The actor in the cave heard the well through `in`; the two at the well heard it where they were.
   expect(history.hearings.map(({ exit }) => exit)).toEqual([

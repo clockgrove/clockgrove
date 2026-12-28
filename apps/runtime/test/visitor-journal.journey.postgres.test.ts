@@ -639,8 +639,8 @@ it("settles private hearings with the act and replays each listener at the reque
       expect(await read(alice, end)).toEqual({
         senses: { burning: [], discoveries: [], crossings: [] },
         soundChanges: [
-          { ...stop, eventId: "ignite:event:1" },
-          { ...resume, eventId: "snuff:event:1" },
+          { kind: stop.kind, text: stop.text, eventId: expect.stringMatching(/^hearing:\d+$/) },
+          { kind: resume.kind, text: resume.text, eventId: expect.stringMatching(/^hearing:\d+$/) },
         ],
       });
       const verifier = {
@@ -691,7 +691,7 @@ it("a sound change keeps the exit it was heard through after its silent source i
     const stop = {
       kind: "sound-stopped",
       text: "The hum stops.",
-      cause: "ignite",
+      eventId: expect.stringMatching(/^hearing:\d+$/),
       sound: "A low hum.",
       exit: "south",
     };
@@ -709,7 +709,15 @@ it("a sound change keeps the exit it was heard through after its silent source i
     await submit("snuff", snuff, null, alice, "visitor.sense");
     expect(await look()).toMatchObject({
       ...from("south"),
-      soundChanges: [stop, { kind: "sound-returned", cause: "snuff", exit: "south" }],
+      soundChanges: [
+        stop,
+        {
+          kind: "sound-returned",
+          text: "The hum returns.",
+          eventId: expect.stringMatching(/^hearing:\d+$/),
+          exit: "south",
+        },
+      ],
     });
   });
 });

@@ -1,4 +1,4 @@
-import { sha256Hex } from "@clockgrove/kernel";
+import { sha256Hex, visitorMatches } from "@clockgrove/kernel";
 import { guestTalk } from "./listed-families.js";
 import { text, ticket } from "./schema.js";
 import { after, defineSharedTool, SharedRefusal } from "./shared-play.js";
@@ -13,7 +13,19 @@ defineSharedTool({
     const { scopeOf, lookAt } = shared;
     const token = args.token!;
     const scope = await scopeOf(token);
-    const resident = (await lookAt(token, scope)).residents?.find(({ id }) => id === args.personId);
+    const matches = visitorMatches((await lookAt(token, scope)).residents ?? [], args.personId!);
+    // Ask on the locked command path as well, so the refusal and its
+    // original words have a receipt. A changed roster must never turn it into speech.
+    if (matches.length > 1)
+      return shared.perform(
+        token,
+        scope,
+        "say",
+        { text: args.text, actorId: args.personId, clarify: true },
+        undefined,
+        args.ticket,
+      );
+    const [resident] = matches;
     if (resident === undefined)
       throw new SharedRefusal({
         ok: false,

@@ -1,6 +1,6 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { characterHolder, isCharacter, personaHolder } from "@clockgrove/domain";
-import { hidesVisitorItems, personNamed, resolveVisitorTarget } from "@clockgrove/kernel";
+import { personNamed, resolveVisitorTarget, usesVisitorHandles } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorScene } from "./offers.js";
 
@@ -11,7 +11,7 @@ export function findOperands(
   other?: ObjectId,
 ) {
   const { policy, current } = act;
-  if (!hidesVisitorItems(policy)) return { ok: true, first, other } as const;
+  if (!usesVisitorHandles(policy)) return { ok: true, first, other } as const;
   const found = resolveVisitorTarget(policy, current, act, first);
   const second =
     other === undefined ? undefined : resolveVisitorTarget(policy, current, act, other);
@@ -25,7 +25,7 @@ export function findOperands(
 export function findPerson(act: VisitorAct, id: string) {
   const { policy, current, state } = act;
   const named = personNamed(state, id);
-  if (named?.kind === "persona" || !hidesVisitorItems(policy)) return named;
+  if (named?.kind === "persona" || !usesVisitorHandles(policy)) return named;
   const found = resolveVisitorTarget(policy, current, act, id);
   return found.ok ? personNamed(state, found.objectId) : undefined;
 }
