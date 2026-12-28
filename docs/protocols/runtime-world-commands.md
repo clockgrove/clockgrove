@@ -6,6 +6,21 @@ Native memory and SQLite hold only recoverable projection state.
 
 [word-budget]: # (35)
 
+## Preview a visitor act
+
+`WorldClient.previewVisitor(access, action)` sends the same visitor envelope to
+`POST /v1/runtime/visitors/preview`. The answer at stored time is `accepted`,
+`confirm` or `refused` in `status`. The last two include only `refusal.code` and
+`refusal.reason`. For a skill test, send `kind: "try"`, the game ID, the actual
+result, the carried command type and its action fields. Even a miss can be accepted.
+
+Ask for `revision: "stored"` at `/v1/runtime/visitors/context` to read the revision without catch-up.
+The check uses the caller's command grant and current persona. It runs no clock,
+external text judge or referee, records no receipt and grants no confirmation.
+Submission checks again and may face a different world or further text screening.
+
+[word-budget]: # (120)
+
 ## Request
 
 Send a Bearer session credential and a strict JSON envelope:
