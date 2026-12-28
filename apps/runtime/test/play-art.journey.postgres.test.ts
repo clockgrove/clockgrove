@@ -101,6 +101,10 @@ it("paints the visitor's look and only their recent perceptions through the budg
       );
 
       const delivered = last.carried;
+      const jobsBeforeAct = inputs.length;
+      await tool("play_act", { ...strip, action: { kind: "wait" } });
+      expect(last.carried).toEqual(delivered);
+      expect(inputs).toHaveLength(jobsBeforeAct);
       const scope = { version: 1, ...live.scope };
       const request = {
         scope,
