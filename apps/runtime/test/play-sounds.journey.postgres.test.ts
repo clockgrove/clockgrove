@@ -104,7 +104,7 @@ it("speaks the change and sounds only the visitor's performed acts", async () =>
         expect(turn.world.performed).toEqual(action);
         expect(turn.effects).toMatchObject([{ name: "A door." }]);
       }
-      const held = await play({ action: { kind: "force", target: "beacon.desk" } });
+      const held = await play({ action: { kind: "force", target: "beacon.larder" } });
       expect(held.result.outcome).toMatchObject({ status: "committed", fastening: "held" });
       expect(held.result.outcome.performed).toBeUndefined();
       expect(held.world.performed).toBeUndefined();

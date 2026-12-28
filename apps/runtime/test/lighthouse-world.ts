@@ -83,9 +83,9 @@ async function lighthouse(
           withstands: 10,
         },
         {
-          id: "desk-latch",
+          id: "larder-latch",
           kind: "latch",
-          on: { entityId: "beacon.desk" },
+          on: { entityId: "beacon.larder" },
           withstands: 80,
         },
       ],
