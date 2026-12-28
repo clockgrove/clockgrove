@@ -142,28 +142,23 @@ export const tryingFamily: VisitorFamily<"trying"> = {
       return;
     const { work } = payload.miss as { work?: Work };
     const source = missed({ spaceId, witnesses }, event.eventId, event.commandId);
+    const full = new Set<string>(work?.seen);
+    const partial = new Set<string>(work?.reduced);
+    const gesture = work
+      ? {
+          ...source,
+          handling: work.handling,
+          observers: source.observers.flatMap((one) =>
+            full.has(one.observerId)
+              ? [one]
+              : partial.has(one.observerId)
+                ? [{ ...one, reducedSight: true }]
+                : [],
+          ),
+        }
+      : source;
     return atRecordedTime(event, (state, policy, options) =>
-      perceiveVisitorSpeech(
-        state,
-        work
-          ? {
-              ...source,
-              handling: work.handling,
-              observers: source.observers
-                .filter(
-                  (one) =>
-                    work.seen.some((id) => id === one.observerId) ||
-                    work.reduced.some((id) => id === one.observerId),
-                )
-                .map((one) => ({
-                  ...one,
-                  reducedSight: !work.seen.some((id) => id === one.observerId),
-                })),
-            }
-          : source,
-        policy,
-        options,
-      ),
+      perceiveVisitorSpeech(state, gesture, policy, options),
     );
   },
   // A claim is the client's to make: a player's own words never become one.

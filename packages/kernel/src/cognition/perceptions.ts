@@ -753,6 +753,10 @@ function ordinaryObservations(
       spaceId,
       regionIds,
       ...partiesKnownTo(state, event, reason.observerId),
+      // A tool sounding on an undiscovered object must not put its id into the listener’s episode.
+      ...("visibleUse" in source &&
+        source.visibleUse?.handling.thing === "something" &&
+        !source.visibleUse.seen.includes(reason.observerId) && { targetId: null }),
       ...("visibleUse" in source &&
         source.visibleUse?.seen.includes(reason.observerId) &&
         reason.detailLevel === "full" && { handling: source.visibleUse.handling }),

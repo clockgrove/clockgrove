@@ -119,9 +119,11 @@ export function work(
     act.perception.policy,
     targetId,
   );
+  const { withoutHearing } =
+    verb === "struck" || verb === "used" ? bodyLimits(act.policy, act.state) : {};
   return {
     work: {
-      ...bodyLimits(act.policy, act.state),
+      ...(withoutHearing && { withoutHearing }),
       spaceId: act.spaceId,
       seen,
       reduced,
@@ -142,9 +144,10 @@ export function witnessedWork(
   const { work } = event.payload as { work?: Work };
   if (!work) return other;
   const { seen, reduced, spaceId, handling, targetId } = work;
+  const deaf = new Set(work.withoutHearing);
   return (state, policy, options) => {
     const prior = (other?.(state, policy, options) ?? []).filter(
-      ({ draft }) => !work.withoutHearing?.includes(draft.actorId) || event.type !== "visitor.use",
+      ({ draft }) => !deaf.has(draft.actorId),
     );
     const eyes = new Set(
       prior

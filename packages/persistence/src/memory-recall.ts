@@ -90,13 +90,15 @@ export function recalledEpisodeText(indexed: string, recall: RecallRow, cut = fa
         ? "put something into a container"
         : act === "took out of"
           ? "took something out of a container"
-          : act === "held to"
-            ? "held something to another thing"
-            : act === "tried and failed"
-              ? "tried and failed"
-              : act === "tried to force"
-                ? "tried to force something but it held"
-                : `${act} something`;
+          : act === "poured onto"
+            ? "poured something onto a surface"
+            : act === "held to"
+              ? "held something to another thing"
+              : act === "tried and failed"
+                ? "tried and failed"
+                : act === "tried to force"
+                  ? "tried to force something but it held"
+                  : `${act} something`;
     const heard = object(recall.perception)?.modality === "sound" ? " I heard it." : "";
     const description = `${indexed}.${heard} I saw someone who ${verb}.`;
     if (!handling.name) return description;
