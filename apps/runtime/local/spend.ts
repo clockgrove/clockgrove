@@ -52,7 +52,30 @@ export function localSpend(
   // the tariff), whose reservation or calculated amount still holds against the cap.
   const referee = { pricedMicrousd: 0, pricedCalls: 0, unpricedCalls: 0, refusedCalls: 0 };
 
-  return async (request: Request): Promise<Response> => {
+  function reserve(ceiling: number) {
+    if (!Number.isSafeInteger(ceiling) || ceiling <= 0 || ceiling > capMicrousd - spentMicrousd) {
+      refusedCalls++;
+      refused = true;
+      return false;
+    }
+    refused = false;
+    spentMicrousd += ceiling;
+    return true;
+  }
+
+  // The command has its own provider adapter. It needs no reusable gateway reservation id.
+  function reserveMedia(ceiling: number) {
+    if (!reserve(ceiling)) return undefined;
+    let settled = false;
+    return (cost: unknown) => {
+      if (settled) return;
+      settled = true;
+      if (typeof cost === "number" && Number.isSafeInteger(cost) && cost >= 0 && cost <= ceiling)
+        spentMicrousd += cost - ceiling;
+    };
+  }
+
+  const handle = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (url.origin === "https://spend") {
       if (url.pathname === "/status" && request.method === "GET") {
@@ -96,18 +119,10 @@ export function localSpend(
             ? Math.ceil(input * price.input + output * price.output)
             : 0;
         // No await between checking and charging. A lost settlement keeps its whole ceiling.
-        if (
-          !Number.isSafeInteger(ceiling) ||
-          ceiling <= 0 ||
-          ceiling > capMicrousd - spentMicrousd
-        ) {
-          refusedCalls++;
+        if (!reserve(ceiling)) {
           if (forReferee) referee.refusedCalls++;
-          refused = true;
           return Response.json({ code }, { status: 402 });
         }
-        refused = false;
-        spentMicrousd += ceiling;
         const id = randomUUID();
         active.set(id, { ceiling, sent: false, referee: forReferee });
         return Response.json({ id, price });
@@ -172,4 +187,5 @@ export function localSpend(
       return new Response(null, { status: 502 });
     }
   };
+  return Object.assign(handle, { reserveMedia });
 }

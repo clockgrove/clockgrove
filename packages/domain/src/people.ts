@@ -32,6 +32,8 @@ export const MOST_BEARERS = 16;
 
 /** A request at a particular way, and the hands committed when it is accepted. */
 export interface WaySupport {
+  /** A pending request can be answered without discovering the exit. */
+  readonly reply?: string;
   readonly spaceId: SpaceId;
   readonly exit: string;
   readonly by: WorldPersonaId;
@@ -44,6 +46,7 @@ export interface WaySupport {
 
 const name = z.string().min(1).max(512);
 const supportSchema = z.strictObject({
+  reply: name.optional(),
   spaceId: name,
   exit: name,
   by: name,
@@ -87,11 +90,7 @@ export function applyWayFact(state: WorldState, fact: WayFact): WorldState {
     const self = personaHolder(fact.by);
     return withSupport(
       state,
-      open.filter(
-        (one) =>
-          one.spaceId !== fact.spaceId ||
-          (one.by !== fact.by && !(one.agreed && sameHolder(one.helper, self))),
-      ),
+      open.filter((one) => one.by !== fact.by && !(one.agreed && sameHolder(one.helper, self))),
     );
   }
   const { support } = fact;
@@ -114,14 +113,21 @@ function withSupport(state: WorldState, support: readonly WaySupport[]): WorldSt
 }
 
 /** A steady hand stays at the way after the person who asked has crossed. */
-function leavingWay(state: WorldState, person: Holder, room?: string, remains = false): WorldState {
+function leavingWay(
+  state: WorldState,
+  person: Holder,
+  room?: string,
+  remains = false,
+  crossing?: string,
+): WorldState {
   if (!state.waySupport) return state;
   const left = state.waySupport.filter((one) => {
     if (room !== undefined && one.spaceId !== room) return true;
     if (sameHolder(one.helper, person)) return remains;
     if (person.kind === "character") return one.forCharacterId !== person.objectId;
     if (one.by !== person.personaId) return true;
-    return one.agreed ? one.help !== "leg-up" : remains;
+    if (one.agreed && one.help === "leg-up" && crossing !== undefined) return false;
+    return remains || (one.agreed && one.exit === crossing);
   });
   return left.length === state.waySupport.length ? state : withSupport(state, left);
 }
@@ -429,6 +435,7 @@ export function withoutLiftsOf(
     | {
         readonly person: Holder;
         readonly from?: SpaceId | null;
+        readonly crossing?: string;
         readonly others?: readonly { readonly spaceId: SpaceId | null }[];
       }
     | { readonly objectId: string },
@@ -439,6 +446,7 @@ export function withoutLiftsOf(
       gone.person,
       gone.from,
       gone.others?.some((body) => body.spaceId === gone.from),
+      gone.crossing,
     );
   if (state.lifts === undefined) return state;
   if ("objectId" in gone)
@@ -450,7 +458,9 @@ export function withoutLiftsOf(
     const room = gone.others?.length && findEntity(state.entities, lift.objectId)?.spaceId;
     if (room && gone.others?.some(({ spaceId }) => spaceId === room)) return [lift];
     if (includes(lift.bearers, gone.person)) return [];
-    return [withoutInvitation(lift, gone.person)];
+    if (!includes(lift.asked, gone.person)) return [lift];
+    const next = withoutInvitation(lift, gone.person);
+    return next.asked.length || next.bearers.length > 1 ? [next] : [];
   });
   return withLifts(state, left);
 }
@@ -522,7 +532,7 @@ function carried(
     };
   });
   return {
-    ...bearers.reduce((next, person) => leavingWay(next, person, fromSpaceId), state),
+    ...bearers.reduce((next, person) => leavingWay(next, person, fromSpaceId, false, exit), state),
     entities: withEntities(entities, changed),
     ...(visitors && { visitors }),
   };
@@ -593,6 +603,21 @@ export function reducePersonEvent(
   if (event.type === "lift.asked")
     state = replacingRequest(state, event.payload.by, event.payload.person);
   const lift = state.lifts?.find((one) => one.objectId === objectId);
+  // A visitor letting go withdraws their promises at the way in the same journal step.
+  const withdrawing =
+    event.type === "lift.set-down"
+      ? event.payload.by
+      : event.type === "lift.answered" &&
+          !event.payload.agreed &&
+          lift &&
+          includes(lift.bearers, event.payload.person)
+        ? event.payload.person
+        : undefined;
+  if (withdrawing?.kind === "persona" && state.waySupport) {
+    const spaceId = findEntity(state.entities, objectId)?.spaceId;
+    if (spaceId)
+      state = applyWayFact(state, { action: "way-release", by: withdrawing.personaId, spaceId });
+  }
   const others = (state.lifts ?? []).filter((one) => one !== lift);
   const set = (next: Lift) => withLifts(state, [...others, next]);
   switch (event.type) {
@@ -621,11 +646,15 @@ export function reducePersonEvent(
     case "lift.answered": {
       const { person, agreed } = event.payload;
       if (lift === undefined || lift.up) return fail("objectId", "is not asked about");
-      const remaining = withoutInvitation(lift, person);
+      let remaining = withoutInvitation(lift, person);
+      if (withdrawing) {
+        for (const ask of lift.invitations ?? [])
+          if (sameHolder(ask.by, withdrawing)) remaining = withoutInvitation(remaining, ask.helper);
+      }
       const { asked } = remaining;
       // Whoever agreed may think better of it until it is up.
       const agreeing = lift.bearers.filter((one) => !sameHolder(one, person));
-      if (asked.length === lift.asked.length && (agreed || agreeing.length === lift.bearers.length))
+      if (!includes(lift.asked, person) && (agreed || agreeing.length === lift.bearers.length))
         return fail("person", "was not asked");
       if (!agreed)
         return agreeing.length === 0 || (asked.length === 0 && agreeing.length === 1)
@@ -633,11 +662,9 @@ export function reducePersonEvent(
           : set({ ...remaining, bearers: agreeing });
       const bearers = [...lift.bearers, person];
       // The last who agrees raises it: `lift.raised` follows in the same command.
-      return set(
-        bearers.length < lift.people
-          ? { ...remaining, bearers }
-          : { ...remaining, bearers, asked: [], up: true },
-      );
+      if (bearers.length < lift.people) return set({ ...remaining, bearers });
+      const { invitations: _, ...raised } = remaining;
+      return set({ ...raised, bearers, asked: [], up: true });
     }
     case "lift.raised":
     case "lift.carried":

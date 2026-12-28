@@ -8,11 +8,18 @@ export const frameLimit = 32 * 1024 * 1024;
 export const jobTimeout = 190_000;
 export const isJob = (job) => job === "draw" || job === "paint" || job === "sound";
 
-/** Trusted world input only. Return the complete command frame, never a partial bill. */
+/**
+ * Trusted world input only. Return the complete command frame, never a partial bill.
+ * @param {string} job
+ * @param {Buffer} frame
+ * @param {{signal?: AbortSignal, gatewayKey?: string}} [options]
+ * @returns {Promise<Buffer>}
+ */
 export async function runMedia(job, frame, { signal, gatewayKey } = {}) {
   if (!isJob(job) || !Buffer.isBuffer(frame) || frame.length > frameLimit)
     throw new Error("Invalid media job");
   signal?.throwIfAborted();
+  /** @type {NodeJS.ProcessEnv} */
   const env = {};
   if (job !== "draw" && gatewayKey) env.AI_GATEWAY_API_KEY = gatewayKey;
   return new Promise((resolve, reject) => {
@@ -25,7 +32,7 @@ export async function runMedia(job, frame, { signal, gatewayKey } = {}) {
         timeout: jobTimeout,
         maxBuffer: frameLimit,
         killSignal: "SIGKILL",
-        signal,
+        ...(signal && { signal }),
       },
       (error, stdout) => {
         // execFile's error can include stderr or a partial answer.
@@ -33,6 +40,11 @@ export async function runMedia(job, frame, { signal, gatewayKey } = {}) {
         else resolve(stdout);
       },
     );
+    if (!child.stdin) {
+      child.kill("SIGKILL");
+      reject(new Error("Media command input unavailable"));
+      return;
+    }
     // A child that exits before reading its input also reports a broken pipe.
     child.stdin.on("error", () => child.kill("SIGKILL"));
     child.stdin.end(frame);

@@ -129,6 +129,7 @@ export async function startWorld(
     database?: LocalWorldOptions["database"];
     refereeScript?: LocalWorldOptions["refereeScript"];
     clientOrigins?: LocalWorldOptions["clientOrigins"];
+    mediaDesk?: LocalWorldOptions["mediaDesk"];
     outbound?: LocalWorldOptions["outbound"];
   } = {},
 ) {
@@ -218,6 +219,7 @@ export async function startWorld(
         },
       }),
       workerScript,
+      mediaDesk: extra.mediaDesk,
       ...(extra.database && { database: extra.database }),
       reuseSessions: true,
       port: 0,
@@ -358,8 +360,11 @@ export function journalOf({ world, fixture }: Pick<World, "world" | "fixture">) 
         "SELECT event_type AS type,command_id AS command,payload FROM clockgrove.events ORDER BY journal_position",
       ),
     head: async () => (await journal({})).journalHead,
-    replays: async () => {
-      const { replay } = await journal({ replayTo: (await journal({})).journalHead });
+    replays: async (spaceId = world.scope.spaceId) => {
+      const { replay } = await journal({
+        spaceId,
+        replayTo: (await journal({ spaceId })).journalHead,
+      });
       expect(replay).toMatchObject({ status: "replayed", matchesLive: true });
     },
   };

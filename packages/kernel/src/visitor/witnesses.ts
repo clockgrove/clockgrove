@@ -246,7 +246,11 @@ export function witnessedSpeech(
         )
       : resolveResidentSpeechAudience(state, spaceId, speakerActorId, policy.policy);
   const declared = new Set(policy.actors);
-  const witnesses = local.filter((id) => declared.has(id) && audience.has(id));
+  const deaf =
+    visitor && speakerActorId
+      ? new Set<string>(bodyLimits(visitor.policy, state).withoutHearing)
+      : undefined;
+  const witnesses = local.filter((id) => declared.has(id) && audience.has(id) && !deaf?.has(id));
   // A recipient the installed policy keeps from hearing in full (occluded, denied or reduced) catches no
   // words. The journal records that, and the recipient among the witnesses when it sees the whisper.
   if (

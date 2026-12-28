@@ -45,8 +45,8 @@ Hands are settled after every committed act, in the same commit:
 - Other visitors learn who received it. Characters remember the act
   by sight or sound, never the piece. Clear sight identifies each person.
 - A played piece leaves the hand. Everyone who perceives it learns its name and may remember it.
-- Only the named act moves a piece. A player's own words never do, so no hand is offered to the model
-  that reads them.
+- The interpreter sees the player's sentence. The command binds a unique piece name or ID
+  locally, without sending the hand.
 
 Refusals: `not-held`, in the same words whether another holds the piece or there is none; `absent`,
 when the other is not in the same place; and `not-playing`, when they have no hand of that deck.

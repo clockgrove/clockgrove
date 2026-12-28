@@ -34,6 +34,7 @@ import {
   decideVisitorMobility,
   deedChoices,
   feltOnLift,
+  handlingAudience,
   type MobilityAction,
   type MobilityState,
   moveWithDamage,
@@ -497,9 +498,20 @@ export function guardedPickup(act: VisitorAct, objectId: string, taking?: Object
   const inside = thingsInside(act.state, objectId, (container) =>
     containerOpen(act.policy.mobility, container),
   );
+  const { seen, reduced } = handlingAudience(
+    act.state,
+    act.spaceId,
+    act.policy,
+    act.senses,
+    act.perception?.policy,
+    objectId,
+    taking ? undefined : act,
+    taking,
+  );
   for (const thingId of [objectId, ...inside]) {
     const owner = ownerOf(act.state, act.behavior.policy.ownership, thingId)?.owner;
     if (owner?.kind !== "character" || owner.objectId === taking) continue;
+    if (!seen.includes(owner.objectId) && !reduced.includes(owner.objectId)) continue;
     const resident = findEntity(act.state.entities, owner.objectId);
     if (!isCharacter(resident) || resident.spaceId !== act.spaceId) continue;
     const choice = deedChoices({

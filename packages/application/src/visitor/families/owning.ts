@@ -38,6 +38,18 @@ function decide(act: VisitorAct, action: VisitorOwningAction) {
   return decideVisitorOwning(ownership, act.policy, act.current, visitor, action);
 }
 
+/** The same ownership and discovery gates apply to a distant name in words and by handle. */
+function knownProperty(act: VisitorAct, item: VisitorAct["policy"]["entities"][number]) {
+  const title = ownerOf(act.state, act.behavior.policy.ownership, item.id);
+  if (
+    title?.on !== item.id ||
+    title.owner?.kind !== "persona" ||
+    title.owner.personaId !== act.personaId
+  )
+    return undefined;
+  return knownVisitorItem(act.policy, act, item);
+}
+
 export const owningFamily: VisitorFamily<"owning"> = {
   id: "owning",
   commands: [VISITOR_COMMONS],
@@ -52,7 +64,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
     );
     return owning && joined({ owning });
   },
-  offers({ act, policy, things, people, personaId }) {
+  offers({ act, policy, things, people, personaId, words }) {
     // Alone in the world, nobody asks whose a thing is.
     if (policy.consent === undefined) return [];
     const others = [
@@ -61,7 +73,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
         .filter(({ entity }) => entity.needs || entity.conversationMode)
         .map(({ id, name, objectId }) => ({ id, name, who: objectId as string })),
     ];
-    return things.flatMap(({ id, name, objectId }) => {
+    const local = things.flatMap(({ id, name, objectId }) => {
       const open = (kind: "own-claim" | "own-keep" | "own-release", says: string) =>
         decide(act, { kind, objectId }).ok
           ? [
@@ -88,6 +100,28 @@ export const owningFamily: VisitorFamily<"owning"> = {
         ...say("own-disallow", (to) => `no longer let ${to} do as they like with ${name}`),
       ];
     });
+    // Only permission travels across rooms. Keep remote property out of physical reach.
+    if (!words || !people.length) return local;
+    const visible = new Set<string>(things.map(({ objectId }) => objectId));
+    const remote = act.policy.entities.flatMap((item) => {
+      if (visible.has(item.id)) return [];
+      const known = knownProperty(act, item);
+      if (!known) return [];
+      const { id, name } = known;
+      return people
+        .filter((person) => person.id !== personaId)
+        .map(({ id: to, name: whom }) => {
+          const action = { kind: "own-allow", objectId: id, to };
+          return {
+            ...offer(action, `let ${whom} use ${name}, which is yours`, VISITOR_COMMONS, {
+              action,
+            }),
+            elsewhere: { id, name },
+            unseen: true as const,
+          };
+        });
+    });
+    return [...local, ...remote];
   },
   reads: ({ payload }, { policy }) => {
     const { action } = payload;
@@ -114,14 +148,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
         const item =
           visitorItemById(act.policy, owning.objectId) ??
           act.policy.entities.find((item) => visitorHandle(act.policy, item) === owning.objectId);
-        const title = item && ownerOf(act.state, act.behavior.policy.ownership, item.id);
-        if (
-          item &&
-          knownVisitorItem(act.policy, act, item)?.id === owning.objectId &&
-          title?.on === item.id &&
-          title.owner?.kind === "persona" &&
-          title.owner.personaId === act.personaId
-        )
+        if (item && knownProperty(act, item)?.id === owning.objectId)
           return recordFact(act, decide(act, { ...owning, objectId: item.id }));
       }
       return refused(found);

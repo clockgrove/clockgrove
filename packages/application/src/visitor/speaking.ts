@@ -12,6 +12,7 @@ export function visitorSpeechSource(
     readonly kind: string;
     readonly spaceId: string;
     readonly witnesses: readonly string[];
+    readonly speakerActorId?: string;
     readonly recipientActorId?: string;
     readonly recipientUnheard?: true;
   },
@@ -26,6 +27,13 @@ export function visitorSpeechSource(
     modality,
     reasonCode: "space-contents",
   }));
+  // Answering is a first-hand experience, separate from the room's listening audience.
+  if (speech.speakerActorId)
+    observers.push({
+      observerId: speech.speakerActorId,
+      modality: "sound",
+      reasonCode: "event-actor",
+    });
   // An unheard recipient caught no words; it is among the witnesses when it saw the whisper.
   if (recipient !== undefined && speech.recipientUnheard !== true)
     observers.unshift({ observerId: recipient, modality: "sound", reasonCode: "direct-target" });

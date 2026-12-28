@@ -58,13 +58,21 @@ const DROPPED_INPUT = {
 const FOLLOWED_READS = [
   {
     task: "@clockgrove/simulator#check",
-    drop: ["@clockgrove/model-gateway#transit", "@clockgrove/runtime#transit"],
+    drop: [
+      "@clockgrove/model-gateway#transit",
+      "@clockgrove/runtime#transit",
+      "@clockgrove/media-factory#transit",
+    ],
     problem:
       "packages/simulator/test/decision-shadow.journey.test.ts -> scripts/decision-shadow-runner.mjs reads packages/model-gateway",
   },
   {
     task: "@clockgrove/domain#check",
-    drop: ["@clockgrove/application#transit", "@clockgrove/runtime#transit"],
+    drop: [
+      "@clockgrove/application#transit",
+      "@clockgrove/runtime#transit",
+      "@clockgrove/media-factory#transit",
+    ],
     problem: "packages/testkit/src/",
   },
 ];
