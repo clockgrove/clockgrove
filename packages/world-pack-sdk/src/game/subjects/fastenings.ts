@@ -44,7 +44,14 @@ export function parseFastenings(
     const entry = exact(
       raw,
       ["id", "kind", "on", "withstands"],
-      ["to", "keyId", "word", "fastened", "sealed", ...(mode === "living" ? ["allowWhisper"] : [])],
+      [
+        "to",
+        "keyId",
+        "word",
+        "fastened",
+        "sealed",
+        ...(mode === "living" ? ["allowWhisper", "alternateKeys"] : []),
+      ],
       at,
       code,
     );
@@ -90,6 +97,19 @@ export function parseFastenings(
       ? text(entry.keyId, `${at}.keyId`, code)
       : undefined;
     if (keyId !== undefined && !entities.has(keyId)) fail(code, `${at}.keyId`, "unknown entity");
+    let alternateKeys: string[] | undefined;
+    if (Object.hasOwn(entry, "alternateKeys")) {
+      if (!keyId || !Array.isArray(entry.alternateKeys) || !entry.alternateKeys.length)
+        fail(code, at + ".alternateKeys", "expected additional keys alongside keyId");
+      const seen = new Set([keyId]);
+      alternateKeys = entry.alternateKeys.map((value, j) => {
+        const path = at + ".alternateKeys[" + j + "]";
+        const key = text(value, path, code);
+        if (!entities.has(key) || seen.has(key)) fail(code, path, "expected a distinct key entity");
+        seen.add(key);
+        return key;
+      });
+    }
     const word = Object.hasOwn(entry, "word") ? text(entry.word, `${at}.word`, code) : undefined;
     if (word !== undefined && (word.length > WORD_LIMIT || /[\r\n\u2028\u2029]/u.test(word)))
       fail(code, `${at}.word`, `expected one line of at most ${WORD_LIMIT} characters`);
@@ -113,6 +133,7 @@ export function parseFastenings(
       on,
       ...(to !== undefined && { to }),
       ...(keyId !== undefined && { keyId }),
+      ...(alternateKeys && { alternateKeys }),
       ...(word !== undefined && { word }),
       ...(entry.allowWhisper === true && { allowWhisper: true }),
       withstands,

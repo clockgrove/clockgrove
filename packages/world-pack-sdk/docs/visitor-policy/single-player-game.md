@@ -235,6 +235,8 @@ container's lid, or a thing to another thing. The simulator's
   `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid: a
   container stands shut while it is fastened and open once it is opened or broken,
   whatever its archetype's `container.open` says.
+- In living worlds `alternateKeys` lists distinct additional entity ids beside `keyId`.
+  Any one carried key suffices, with the primary key checked first, then list order.
 - `keyId` names the entity whose carrying opens and fastens it, and `word`
   (one line, at most 64 characters, matched ignoring case and spacing) the word
   that does. Either works from both sides. A fastening with neither opens by hand
@@ -297,6 +299,9 @@ it to whoever does it. Living worlds accept the targeted use below or
 `"workedOutBy": { "kind": "act", "act": "pickup" }` for a successful act by
 its length key or action kind, such as `move`, `pickup` or `eat`. A request
 to a character counts as `ask` for the visitor. The requested act belongs to the character.
+
+Set `oneLessonPerRead: true` on a living entity to teach each reader only the first
+unknown lesson in declaration order per reading. Otherwise reading teaches all available lessons.
 
 Set `teaching` on a living skill to `shown` (requires light) or `told` to keep
 its first source in the learner’s `look.knowHow`. The act form also keeps

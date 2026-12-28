@@ -1,11 +1,12 @@
 // package-export: *
 
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
-import { personaHolder, type WorldState } from "@clockgrove/domain";
+import { borneBy, personaHolder, type WorldState } from "@clockgrove/domain";
 import { crossingHelpDenial } from "../together.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import {
+  carriedKey,
   type FasteningHold,
   fasteningResistance,
   holdsFast,
@@ -87,7 +88,7 @@ export function heldWords(
     push: push(facts, false),
     holds: fasteningResistance(hold, facts ?? []),
   });
-  return condition === "fastened" && fastening?.keyId && carries(fastening.keyId)
+  return condition === "fastened" && fastening && carriedKey(fastening, carries)
     ? words + " Something you carry might fit the keyhole."
     : words;
 }
@@ -184,6 +185,11 @@ export function moveDenial(
     .find(({ id }) => id === moved.fromSpaceId)
     ?.exits.find(({ name }) => name === moved.exit);
   if (!exit) return;
+  if (
+    exit.way?.emptyHanded &&
+    (inventory.length || borneBy(state, personaHolder(personaId), moved.fromSpaceId))
+  )
+    return { code: "state-condition", reason: "You must carry nothing to go that way." };
   const denied = crossingHelpDenial(state, moved.fromSpaceId, exit, personaHolder(personaId));
   if (denied) return denied;
   if (exit.requires && !meetsExitRequirement(state, inventory, senses.burning, exit.requires))

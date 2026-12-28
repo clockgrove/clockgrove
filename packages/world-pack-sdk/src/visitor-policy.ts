@@ -45,6 +45,7 @@ export interface VisitorWay {
   readonly bears?: number;
   readonly gapMm?: number;
   readonly covers?: readonly string[];
+  readonly emptyHanded?: true;
   readonly climb?: true;
   readonly high?: true;
   readonly steady?: true;
@@ -64,13 +65,13 @@ function way(value: unknown, path: string): VisitorWay {
   const raw = exact(
     value,
     [],
-    ["width", "bears", "gapMm", "covers", "climb", "high", "steady", "minutes"],
+    ["width", "bears", "gapMm", "covers", "emptyHanded", "climb", "high", "steady", "minutes"],
     path,
     "INVALID_POLICY",
   );
   if (Object.hasOwn(raw, "width") && !["tight", "ordinary", "wide"].includes(raw.width as string))
     fail("INVALID_POLICY", `${path}.width`, "expected tight, ordinary or wide");
-  for (const flag of ["climb", "high", "steady"])
+  for (const flag of ["emptyHanded", "climb", "high", "steady"])
     if (Object.hasOwn(raw, flag) && raw[flag] !== true)
       fail("INVALID_POLICY", `${path}.${flag}`, `expected true; omit ${flag} otherwise`);
   let bears: number | undefined;
@@ -99,6 +100,7 @@ function way(value: unknown, path: string): VisitorWay {
     ...(bears !== undefined && { bears }),
     ...(gapMm && { gapMm }),
     ...(covers && { covers }),
+    ...(raw.emptyHanded === true && { emptyHanded: true as const }),
     ...(raw.climb === true && { climb: true as const }),
     ...(raw.high === true && { high: true as const }),
     ...(raw.steady === true && { steady: true as const }),
