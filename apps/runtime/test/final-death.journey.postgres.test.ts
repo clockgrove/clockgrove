@@ -76,6 +76,30 @@ it("recalls the fatal choice and ends every saved point only on confirmation", a
   });
   expect((await look(friend.token)).condition.fatalQuestion).toBeUndefined();
   expect(await saves()).toBe("2");
+  // Exercise the deferred trigger on a preview stream, rolling back the fixture before live play.
+  const preview = await sql(`
+    BEGIN;
+    INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, parent_timeline_id)
+      SELECT tenant_id, world_id, 'preview', 'branch', timeline_id FROM clockgrove.undo_lines
+      WHERE timeline_id='${scope.timelineId}';
+    INSERT INTO clockgrove.timeline_partitions (tenant_id, world_id, timeline_id, partition_id, space_id)
+      SELECT tenant_id, world_id, timeline_id, 'partition', 'room' FROM clockgrove.timelines WHERE timeline_id='preview';
+    INSERT INTO clockgrove.streams (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id)
+      SELECT tenant_id, world_id, timeline_id, partition_id, space_id, 'care'
+      FROM clockgrove.timeline_partitions WHERE timeline_id='preview';
+    INSERT INTO clockgrove.journal_events (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id,
+      event_id, stream_sequence, partition_sequence, event_type, schema_version, simulation_time, command_id,
+      correlation_id, privacy_class, payload_hash, attribution, policy_versions, payload, event_bytes)
+      SELECT tenant_id, world_id, timeline_id, partition_id, space_id, stream_id,
+        'death', 1, 1, 'visitor.care', 2, 0, 'step', 'step', 'public_scene', 'hash', '{}', '{}',
+        '{"action":{"kind":"fatal"},"finalDeath":true}', ''
+      FROM clockgrove.streams WHERE timeline_id='preview';
+    SET CONSTRAINTS clockgrove.final_death_ends_undo IMMEDIATE;
+    SELECT count(*) FILTER (WHERE saved), bool_or(NOT saved AND NOT entry)
+      FROM clockgrove.undo_points WHERE timeline_id='${scope.timelineId}';
+    ROLLBACK;
+  `);
+  expect(preview).toContain("INSERT 0 1\nSET CONSTRAINTS\n2|t");
   expect(await step(choice.yes)).toMatchObject({ status: "committed" });
   expect((await sharedLook(mine)).place.id).toBe("beacon.gallery");
   const hammer = decodeCanonicalNode(
