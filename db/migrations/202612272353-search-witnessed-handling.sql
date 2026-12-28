@@ -30,13 +30,13 @@ CREATE OR REPLACE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text
     -- A pack prefix shared by every room is not evidence of interest in a handled
     -- item. Recalling it would make an unrelated turn subject to media withdrawal.
     SELECT h.event_id, clockgrove.cognitive_search_vector(format('%s %s %s %s %s %s %s',
-             split_part(r.perception #>> '{perceived,spaceId}', '.', -1),
+             regexp_replace(r.perception #>> '{perceived,spaceId}', '^.*[.]', ''),
              r.perception #>> '{perceived,handling,act}',
              r.perception #>> '{perceived,handling,name}',
              r.perception #>> '{perceived,handling,thing}',
              r.perception #>> '{perceived,handling,container}',
              r.perception #>> '{perceived,handling,recipient}',
-             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted' END))
+             CASE WHEN r.perception #>> '{perceived,handling,act}' = 'gave' THEN 'give accepted' END)) AS words
       FROM (SELECT array_agg(source_id) AS ids FROM handled HAVING count(*) > 0) batch
       CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN handled h USING (source_id)
