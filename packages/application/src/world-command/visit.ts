@@ -16,12 +16,14 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  declaredActors,
   emptyVisitorSenses,
   handlingAudience,
   hidesVisitorItems,
   moveDenial,
   type PlaceSeeds,
   returnBody,
+  roomAcoustics,
   sensesOf,
   type VisitorSenses,
   visitorInventory,
@@ -170,6 +172,16 @@ export function visitorPlace(
   const action = actionOf(payload)?.kind;
   // Explicit event subscriptions still carry a use (such as a bell) beyond
   // the room. They do not extend the audience of words or handling.
+  if (
+    anchor &&
+    perceiver &&
+    locked.live &&
+    (family.id === "using" || family.id === "fastening" || family.id === "asking")
+  ) {
+    const declared = declaredActors(perceiver);
+    for (const room of roomAcoustics(perceiver, anchor, world).soundNeighbors ?? [])
+      for (const id of locked.live.occupants(room)) if (declared.has(id)) referenced.add(id);
+  }
   const subscribers = perceiver?.policy.subscribers;
   if (family.id !== "speech" && type !== VISITOR_MOBILITY && Array.isArray(subscribers))
     for (const subscriber of subscribers)

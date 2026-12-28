@@ -231,7 +231,9 @@ export async function runWorldCommand(
   // that declares perception and does not opt out of learning. The playground declares no perception.
   const members = perception && declaredActors(perception);
   const learns =
-    beliefs && members ? (id: string) => members.has(id) && learningOn(beliefs, id) : undefined;
+    beliefs?.learning && members
+      ? (id: string) => members.has(id) && learningOn(beliefs, id)
+      : undefined;
   const decides =
     behavior && (!visit || (decision && !family?.unlearned?.includes(type))) && learns;
   const journalRequest: JournalExecuteRequest = {

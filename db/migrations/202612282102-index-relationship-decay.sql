@@ -23,11 +23,11 @@ CREATE FUNCTION clockgrove.pin_relationship_decay(f clockgrove.fork_manifests) R
 LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
   INSERT INTO clockgrove.fork_relationship_decay
   SELECT f.tenant_id, f.branch_timeline_id, edge.actor_id, edge.relationship_id,
-         edge.event_id, (edge.payload->>'simulationTime')::bigint
+         edge.event_id, edge.simulation_time
     FROM jsonb_array_elements(f.manifest->'cognitiveHeads') head
     CROSS JOIN LATERAL (
       SELECT DISTINCT ON (c.payload->>'relationshipId')
-             c.actor_id, c.payload->>'relationshipId' AS relationship_id, c.event_id, c.payload
+             c.actor_id, c.payload->>'relationshipId' AS relationship_id, c.event_id, c.simulation_time, c.payload
         FROM clockgrove.cognitive_events c
        WHERE c.tenant_id=f.tenant_id AND c.world_id=f.world_id AND c.timeline_id=f.parent_timeline_id
          AND c.actor_id=head->>'actorId' AND c.actor_sequence <= (head->>'actorSequence')::bigint
