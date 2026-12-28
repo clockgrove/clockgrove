@@ -93,7 +93,11 @@ async function picture(
         body.format,
       );
     }
-    const result = createPictures(look).picture(body.answer, body.before, body.seen);
+    const result = createPictures(look, body.living === true).picture(
+      body.answer,
+      body.before,
+      body.seen,
+    );
     return typeof result === "string" ? { error: result } : render([result], body.format);
   }
   const reader = desk.makers()?.reader;
@@ -116,7 +120,13 @@ async function picture(
     const fallback = drawStrip(body.chain, look);
     return { ...result, ...meta, ...(fallback ? await render([fallback], body.format) : {}) };
   }
-  const paintings = createPaintings({ desk, look, shelf, qualification });
+  const paintings = createPaintings({
+    desk,
+    look,
+    shelf,
+    qualification,
+    captionChanges: body.living === true,
+  });
   const result =
     body.panels === undefined
       ? await paintings.paint(
@@ -135,7 +145,7 @@ async function picture(
     ...(await render(
       "panels" in result
         ? result.panels
-        : body.drawOnFailure === true &&
+        : body.living === true &&
             !result.painted &&
             result.why !== "budget" &&
             result.why !== "dark"

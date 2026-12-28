@@ -130,15 +130,6 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const grant = () => server.mediaGrant(scope, context);
             const turn = await read(scope, context);
             if (!turn.ok) return { answer: turn, ok: false };
-            if (asked === "available")
-              return {
-                answer: {
-                  version: 1,
-                  available: availableMedia(factory, await grant()),
-                  content: [],
-                },
-                ok: true,
-              };
             const saved = guestTurns.get(request);
             const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
             const listening =
@@ -152,6 +143,15 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     listening,
                   )
                 : undefined;
+            if (asked === "available")
+              return {
+                answer: {
+                  version: 1,
+                  available: availableMedia(factory, await grant()),
+                  content: [],
+                },
+                ok: true,
+              };
             if (textOnly) return { answer: { content: [] }, ok: true };
             const media = factory
               ? await worldTurn(

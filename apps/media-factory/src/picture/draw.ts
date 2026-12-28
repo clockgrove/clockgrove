@@ -31,7 +31,7 @@ export function label(x: number, y: number, words: string, anchor = "middle", si
 }
 
 /** Draws with the world's look file, or undefined when the current place is not in it. */
-function styled(view: View, look: Look): string | undefined {
+function styled(view: View, look: Look, captionChanges: boolean): string | undefined {
   const here = look.places.get(view.place);
   if (here === undefined) return undefined;
   const [width, height] = look.size;
@@ -151,6 +151,15 @@ function styled(view: View, look: Look): string | undefined {
   token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
+  if (captionChanges && view.since) {
+    const lines = lined(
+      `Since your last look: ${changes(view)}`,
+      Math.max(1, width - 2 * EDGE),
+      14,
+    );
+    body.push(...block(lines, EDGE, height, "start"));
+    return svg(width, height + blockHeight(lines), body);
+  }
   return svg(width, height, body);
 }
 
@@ -315,8 +324,8 @@ export function plainMap(view: View): string {
 }
 
 /** The picture for a record: the world's look when it shows this place, else the plain map. */
-export function draw(view: View, look: Look | undefined): string {
-  return (look === undefined ? undefined : styled(view, look)) ?? plainMap(view);
+export function draw(view: View, look: Look | undefined, captionChanges = false): string {
+  return (look === undefined ? undefined : styled(view, look, captionChanges)) ?? plainMap(view);
 }
 
 const THREADS = {

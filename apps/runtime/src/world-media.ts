@@ -236,7 +236,9 @@ async function render(factory: WorldMedia, turn: Turn, form: Form, controller: A
               ? turn.radio
               : { answer, ...(!audio && { before: turn.before }) })),
       ...(audio && turn.door && { door: true }),
-      ...(form === "painting" && !turn.privateGame && { drawOnFailure: true }),
+      ...(!turn.privateGame &&
+        (form === "painting" || form === "pictures") &&
+        !turn.board && { living: true }),
       ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
     }) + "\n";
   let failure: string | undefined;

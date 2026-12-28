@@ -28,12 +28,20 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
         });
         return JSON.parse(answers.at(-1)!).content[1].text;
       };
-      await tool("play_look", { token });
       const bo = await tool("play_join", { name: "Bo" });
       expect(await picture()).toContain("Since your last look: now with you: Bo.");
+      const arrival = last.carried!.data;
+      expect(await picture()).toContain("Since your last look: nothing changed.");
+      expect(last.carried!.data).not.toBe(arrival);
+      const target = "beacon.lamp";
+      const carry = async (act: string) =>
+        tool("play_act", { token: bo.token, action: { kind: "carry", act, thingId: target } });
+      await carry("pickup");
+      expect(await picture()).toContain("no longer in view: Lamp");
+      await carry("drop");
+      expect(await picture()).toContain("now in view: Lamp");
       await tool("play_act", { token: bo.token, action: { kind: "go", exit: "north" } });
       expect(await picture()).toContain("Since your last look: left: Bo.");
-      const target = "beacon.lamp";
       expect(await picture({ kind: "carry", act: "pickup", thingId: target })).toContain(
         "you took Lamp",
       );

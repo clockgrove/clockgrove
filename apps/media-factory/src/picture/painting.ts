@@ -91,6 +91,7 @@ export interface PaintingsDeps {
   readonly shelf: PaintingShelf;
   readonly qualification?: { model: string | undefined };
   readonly deadlineMs?: number;
+  readonly captionChanges?: boolean;
 }
 
 /** Something of the visitor's changed since the answer before, or the game says it did. */
@@ -119,7 +120,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   const drawn = (view: View, why: Unpainted): Shown => ({
     painted: false,
     type: "image/svg+xml",
-    svg: draw(view, look),
+    svg: draw(view, look, deps.captionChanges),
     alt: altText(view),
     view,
     why,
