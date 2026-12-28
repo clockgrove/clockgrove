@@ -2,7 +2,7 @@
 // test-seconds: 20
 // test-claim: Installed world dev fetches its matching factory on demand, draws a turn and refuses another revision.
 // test-reason: Requires npm archives, a native codec, PostgreSQL and workerd.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, realpathSync } from "node:fs";
@@ -12,6 +12,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
@@ -27,7 +28,9 @@ async function registry(cwd: string) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  onTestFinished(() => server.close());
+  onTestFinished(() => {
+    server.close();
+  });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Missing registry port");
   const url = "http://127.0.0.1:" + address.port;
@@ -46,11 +49,13 @@ async function registry(cwd: string) {
     );
     return manifest;
   }
-  const archive = execFileSync(
-    process.execPath,
-    [join(root, "scripts/ci/media-factory-pack.mjs"), cwd],
-    { cwd, encoding: "utf8" },
-  ).trim();
+  const archive = (
+    await promisify(execFile)(
+      process.execPath,
+      [join(root, "scripts/ci/media-factory-pack.mjs"), cwd],
+      { cwd, encoding: "utf8" },
+    )
+  ).stdout.trim();
   const manifest = await serve(archive);
   const sharp = realpathSync(join(root, "apps/media-factory/node_modules/sharp/package.json"));
   for (const dep of Object.keys(manifest.optionalDependencies)) {
@@ -72,7 +77,7 @@ async function registry(cwd: string) {
 it("draws a private turn with the release factory and refuses a different engine", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "factory-world-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
-  const options = await installRuntime(cwd);
+  const [options, registryUrl] = await Promise.all([installRuntime(cwd), registry(cwd)]);
   const json = async (path: string) => JSON.parse(await readFile(join(cwd, path), "utf8"));
   const cli = await json("node_modules/clockgrove/package.json");
   const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -80,15 +85,16 @@ it("draws a private turn with the release factory and refuses a different engine
   expect(Object.keys(cli.peerDependencies)).toEqual(["wrangler"]);
   expect(existsSync(join(cwd, "node_modules", name))).toBe(false);
   expect(existsSync(join(cwd, "node_modules/clockgrove/bin/local/clockgrove-media"))).toBe(false);
-  const pack = join(cwd, "bellwater");
-  await cp(join(root, "examples/world-packs/bellwater"), pack, { recursive: true });
-  const manifest = await json("bellwater/manifest.json");
+  const pack = join(cwd, "shared-lighthouse");
+  await cp(join(root, "examples/world-packs/shared-lighthouse"), pack, { recursive: true });
+  const manifest = await json("shared-lighthouse/manifest.json");
   const visitors = manifest.policies.find(
     (p: { path: string }) => p.path === "policies/visitors.json",
   );
-  const path = "bellwater/resources/" + visitors.path;
+  const path = "shared-lighthouse/resources/" + visitors.path;
   const policy = JSON.stringify({
     ...(await json(path)),
+    game: { win: { kind: "moved", spaceId: (await json(path)).entrySpaceId } },
     allowedMedia: ["picture"],
     guestMedia: ["picture"],
   });
@@ -101,7 +107,7 @@ it("draws a private turn with the release factory and refuses a different engine
     VERCEL_AI_GATEWAY_API_KEY: "",
     XDG_CACHE_HOME: cwd,
     npm_config_cache: join(cwd, "cache"),
-    npm_config_registry: await registry(cwd),
+    npm_config_registry: registryUrl,
     PATH: execFileSync("pg_config", ["--bindir"], options).trim() + ":" + process.env.PATH,
   };
   const start = () =>
@@ -135,8 +141,9 @@ it("draws a private turn with the release factory and refuses a different engine
         body: JSON.stringify(body),
         headers: token ? { authorization: "Bearer " + token } : {},
       });
-      expect(response.status).toBe(200);
-      return JSON.parse(await response.text());
+      const text = await response.text();
+      expect(response.status, text).toBe(200);
+      return JSON.parse(text);
     };
     const { answer, token } = await post("", {});
     const { content } = await post(
@@ -144,7 +151,7 @@ it("draws a private turn with the release factory and refuses a different engine
       { turnMedia: "pictures", presents: "pictures" },
       token,
     );
-    expect(content[0].text).toContain("Sounding hut");
+    expect(content[0].text).toContain("Lighthouse hall");
     expect(content[1].mimeType).toBe("image/png");
     expect(Buffer.from(content[1].data, "base64").subarray(0, 8).toString("hex")).toBe(
       "89504e470d0a1a0a",
