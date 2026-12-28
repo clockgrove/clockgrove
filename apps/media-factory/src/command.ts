@@ -38,6 +38,8 @@ async function main() {
   }
   if (!header) throw new ConfigError("header");
   const file = Buffer.concat(chunks);
+  // Private host signal after imports and input. Keep stdout exclusively for the frame.
+  if (process.env.CLOCKGROVE_MEDIA_READY) process.stderr.write("READY\n");
   const { bytes, ...answer } = await run(job, header, file);
   const line = Buffer.from(JSON.stringify(answer) + "\n");
   process.stdout.write(bytes ? Buffer.concat([line, bytes]) : line);
