@@ -1,5 +1,5 @@
-import type { CommandId, SpaceId } from "@clockgrove/contracts";
-import type { WorldEntity, WorldState } from "@clockgrove/domain";
+import type { CommandId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import { type BeliefPolicy, cognitionTime, type RelationshipPolicy } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
@@ -18,19 +18,6 @@ export function holdsAll(state: WorldState, ids: readonly string[]): boolean {
   if (state.place !== undefined) return true;
   const held = new Set<string>(state.entities.map(({ objectId }) => objectId));
   return ids.every((id) => held.has(id));
-}
-
-/** The space of each thing in `ids` that `thing` finds. */
-export function spacesOf(
-  ids: readonly string[],
-  thing: (id: string) => Pick<WorldEntity, "spaceId"> | undefined,
-): ReadonlyMap<string, SpaceId> {
-  return new Map(
-    ids.flatMap((id) => {
-      const spaceId = thing(id)?.spaceId;
-      return spaceId === undefined ? [] : [[id, spaceId] as const];
-    }),
-  );
 }
 
 /**

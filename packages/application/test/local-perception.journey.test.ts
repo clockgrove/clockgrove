@@ -29,12 +29,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
     const { spaceId, pose } = owner!;
     const scope = {
       ...FIXTURE_SCOPE,
-      ...Object.fromEntries(
-        ["tenantId", "worldId", "timelineId", "partitionId"].map((key) => [
-          key,
-          Reflect.get(start.state, key),
-        ]),
-      ),
+      tenantId:start.state.tenantId, worldId:start.state.worldId, timelineId:start.state.timelineId, partitionId:start.state.partitionId,
       spaceId,
     };
     const stone = {
@@ -196,7 +191,7 @@ it("reads local witnesses for pickup and speech independently of distant househo
                   return [];
                 },
               } as Parameters<WorldCommandStep>[0]);
-              expect(append.stableResult).toMatchObject({ status: "committed" });
+              expect(append.stableResult,type+JSON.stringify(append.stableResult,(_,v)=>typeof v==="bigint"?String(v):v)).toMatchObject({ status: "committed" });
               expect(consolidationCadenceOf(req, append)?.present).toEqual([
                 owner!.objectId,
                 blocked!.objectId,

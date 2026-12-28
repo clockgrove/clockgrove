@@ -89,7 +89,7 @@ import {
   WorldContinuationPendingError,
   WorldTimeWorkPendingError,
 } from "./errors.js";
-import { commandPerceptions, holdsAll, spacesOf } from "./perceive.js";
+import { commandPerceptions, holdsAll } from "./perceive.js";
 import type { PlaceMessage } from "./place-message.js";
 import { rousedIn, wakened } from "./play-time.js";
 import { bindPhysicalContacts, settlePlayerClock } from "./player-clock.js";

@@ -1184,7 +1184,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 clockPolicy,
                 ...(witnessedLead ? { witnessedLead } : {}),
                 ...(encounters &&
-                  encounters !== "malformed-row" && { encounters, encounterActors }),
+                  encounters !== "malformed-row" && encounterActors && { encounters, encounterActors }),
                 ...(learning?.guardsProperty && { guardEvidenceFor }),
                 learnedActors: learners,
                 ...(discretion &&
