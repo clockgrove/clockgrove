@@ -29,7 +29,7 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
       database: { fixture, mode: "provision" },
       time: "play",
       refereeScript: {
-        [nudge]: [safe, unsafe],
+        [nudge]: [{ refused: "referee-unavailable" }, safe, unsafe],
         [pointer]: [safe, unsafe],
         [answer]: [unsafe, safe],
       },
@@ -81,6 +81,7 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
       const first = (await call("play_start", { time: "play" })).value;
       const { token } = first;
       await begin(token);
+      expect((await ask(token, { level: "nudge" })).hint.text).toBe("Try again.");
       expect((await ask(token, { level: "nudge" })).hint.text).toBe(nudge);
       const quote = (await ask(token, { level: "pointer" })).hint;
       expect(quote.cost).toBe(2);
@@ -126,6 +127,7 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
           ruling: "cleared",
         },
         { level: "nudge", text: nudge, cost: 0, outcome: "given", ruling: "cleared" },
+        { level: "nudge", text: "Try again.", cost: 0, outcome: "withheld", ruling: "failed" },
       ]);
       expect(JSON.stringify(records)).not.toContain(answer);
       expect(await spent()).toBe(total);
