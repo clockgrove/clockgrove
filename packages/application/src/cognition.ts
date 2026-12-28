@@ -249,6 +249,8 @@ export interface PromptPart {
 export interface MemorySource extends KnownFrom {
   /** The actor remembers hearing its own spoken answer. */
   readonly ownAnswer?: true;
+  /** A speaker can recall answering without citing the answer as evidence for its claim. */
+  readonly recallOnly?: true;
   /** A personal transfer supported by this admitted record. */
   readonly transfer?: {
     readonly action: "found" | "left" | "gave away" | "received";
@@ -925,7 +927,9 @@ export function renderPrompt(
         ...(name === "untrusted" ? { trust: "untrusted" } : {}),
         source: part.label,
         version: part.version,
-        ...(part.known === undefined ? {} : { key: keys.get(part), known: part.known }),
+        ...(part.known === undefined
+          ? {}
+          : { [part.known.recallOnly ? "recallKey" : "key"]: keys.get(part), known: part.known }),
         text: part.text,
       }));
   return JSON.stringify({
@@ -959,6 +963,7 @@ function storedPrompt(prompt: string) {
       readonly source?: string;
       readonly text?: unknown;
       readonly key?: string;
+      readonly recallKey?: string;
       readonly known?: MemorySource;
     }[];
   };
@@ -973,13 +978,31 @@ function storedPrompt(prompt: string) {
     : undefined;
 }
 
-/** The memories of a stored prompt whose source is recorded, whichever voice it is for. */
+function readMemories(
+  stored: ReturnType<typeof storedPrompt>,
+  includeRecall: boolean,
+): readonly PromptMemory[] {
+  return (stored?.untrusted ?? []).flatMap(({ key, recallKey, known, text }) => {
+    const id = key ?? (includeRecall ? recallKey : undefined);
+    return id !== undefined && known !== undefined && typeof text === "string"
+      ? [{ key: id, text, ...known }]
+      : [];
+  });
+}
+
+/** Memories a model can cite as evidence for a claim. */
 export function promptMemories(prompt: string): readonly PromptMemory[] {
-  return (storedPrompt(prompt)?.untrusted ?? []).flatMap(({ key, known, text }) =>
-    key !== undefined && known !== undefined && typeof text === "string"
-      ? [{ key, text, ...known }]
-      : [],
-  );
+  return readMemories(storedPrompt(prompt), false);
+}
+
+/** Keep the speaker's answer keys separate from evidence when resolving repeated claims. */
+export function promptReplyMemories(prompt: string) {
+  const stored = storedPrompt(prompt);
+  const ownAnswerKeys = new Set<string>();
+  for (const { recallKey, known } of stored?.untrusted ?? []) {
+    if (recallKey && known?.ownAnswer) ownAnswerKeys.add(recallKey);
+  }
+  return { memories: readMemories(stored, false), ownAnswerKeys };
 }
 
 /** The withheld count and admitted memories of a stored prompt whose pack declares disclosure. */
@@ -997,7 +1020,7 @@ export function promptDisclosure(prompt: string): PromptDisclosure | undefined {
       ? [part.text]
       : [],
   );
-  return { withheld: stored.withheld, texts, memories: promptMemories(prompt) };
+  return { withheld: stored.withheld, texts, memories: readMemories(stored, true) };
 }
 
 /** A document change a model proposes: a path it returned and the content to write there. */

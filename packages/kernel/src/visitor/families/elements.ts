@@ -49,7 +49,7 @@ export function decideVisitorElement(
   const { objectId } = source;
   const held = visitorInventory(current.possessions, visitor.personaId);
   if (!held.includes(objectId))
-    return { ok: false, code: "not-carried", reason: "Pick it up first." } as const;
+    return { ok: false, code: "not-carried", reason: "You are not carrying that." } as const;
   const other = action.kind === "pour" ? action.into : action.targetId;
   const target =
     other === undefined ? undefined : resolveVisitorTarget(policy, current, visitor, other);
@@ -137,6 +137,12 @@ export function decideVisitorElement(
   }
   if (!step.ok && protectedLoad) return protectedLoad;
   if (!step.ok) return { ok: false, code: step.code, reason: reasons[step.code] } as const;
+  if (fact.act.kind === "hold") {
+    const before = elements.things[fact.act.targetId];
+    const after = step.elements.things[fact.act.targetId];
+    if (before?.heat === after?.heat && before?.wetness === after?.wetness)
+      return { ok: false, code: "no-effect", reason: reasons["no-effect"] } as const;
+  }
   return {
     ok: true,
     fact,

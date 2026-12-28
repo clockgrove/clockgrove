@@ -1172,7 +1172,7 @@ export class PostgreSqlActorDocuments {
       cited.filter((memory) => memory.kind === kind);
     const [beliefs, episodes] = [ofKind("belief"), ofKind("episode")];
     type Ground = KnownFrom &
-      Pick<MemorySource, "ownAnswer"> & {
+      Pick<MemorySource, "recallOnly" | "ownAnswer"> & {
         transfer?: {
           action: NonNullable<MemorySource["transfer"]>["action"];
           thingId: string;
@@ -1263,7 +1263,7 @@ export class PostgreSqlActorDocuments {
           `episode:${row.source_id}@1`,
           how && {
             how,
-            ...(ownAnswer && { ownAnswer: true }),
+            ...(ownAnswer && { recallOnly: true, ownAnswer: true }),
             ...(transfer && { transfer }),
             ...(how.way === "heard" &&
               cue && { memory: { witness: String(row.actor_id), ...cue } }),

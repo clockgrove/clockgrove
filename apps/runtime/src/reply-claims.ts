@@ -126,6 +126,7 @@ export interface ReplyContext {
   readonly actorId: string;
   readonly personaId: string;
   readonly things: readonly PerceivedThing[];
+  readonly ownAnswerKeys?: ReadonlySet<string>;
   readonly records: readonly SayableRecord[];
 }
 
@@ -352,7 +353,7 @@ export async function sourcedReply(
   // Hearing oneself repeat a claim is not new evidence. Judge an exact repeat
   // against the original claim only when this session still admits it.
   for (const sentence of phrased) {
-    if (!sentence.source || !byKey.get(sentence.source)?.ownAnswer) continue;
+    if (!sentence.source || !context.ownAnswerKeys?.has(sentence.source)) continue;
     const original = context.records.find(
       (record) => record.lastClaim && record.text === sentence.text,
     );

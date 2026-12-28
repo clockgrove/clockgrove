@@ -579,7 +579,7 @@ it("lets an owner see what they allowed taken, as theirs still", async () => {
   expect(keeper).toEqual([["took", { ...what, allowed: true }]]);
 });
 
-it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {
+function jarAndBag() {
   const bag = { objectId: "bag", spaceId: hall, archetypeId: "thing@1" };
   const start = createWorldState({
     ...birth,
@@ -606,6 +606,28 @@ it("sees another's thing taken once, put into the visitor's bag or already in a 
         lids: [{ objectId: "bag", open }],
       },
     });
+  return { start, inBag, believed };
+}
+
+it("credits a kindness for a load left with its owner in an unowned bag", async () => {
+  const { start, inBag, believed } = jarAndBag();
+  const place = inBag("placeInContainer", ["jar"]);
+  expect(await believed([place])).toEqual({
+    keeper: [["returned", what]],
+    smith: [["returned", what]],
+    porter: [],
+  });
+  const away = createWorldState({
+    ...start,
+    entities: start.entities.map((one) =>
+      one.objectId === "keeper" ? { ...one, spaceId: "yard" } : one,
+    ),
+  } as never);
+  expect(await believed([place], away)).toEqual({ keeper: [], smith: [], porter: [] });
+});
+
+it("sees another's thing taken once, put into the visitor's bag or already in a bag it picks up", async () => {
+  const { start, inBag, believed } = jarAndBag();
   const taken = (deed: object) => ({
     keeper: [["took", deed]],
     porter: [],
@@ -734,7 +756,7 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     ["put-away cup bag"],
     ["picked-up cup bag"],
     ["put-down cup"],
-    ["put-away jar bag"],
+    ["returned keeper jar bag"],
     ["picked-up bag", "took keeper jar"],
     ["gave keeper cup"],
     ["took keeper jar bag"],
@@ -752,6 +774,7 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
   expect(lit.known.porter).toEqual([]);
   // Full sight remembers each act and the departure, but only deeds change beliefs.
   expect(lit.beliefs.keeper!.map((each) => (each as unknown[])[0])).toEqual([
+    "returned",
     "took",
     "gave",
     "took",
@@ -767,9 +790,9 @@ it("perceives each thing a visitor handles as a visitor there would, and tells t
     });
   expect(answered("gave", "keeper")).toEqual([6]);
   expect(answered("took", "keeper")).toEqual([5, 7]);
-  expect(answered("returned", "keeper")).toEqual([10]);
+  expect(answered("returned", "keeper")).toEqual([4, 10]);
   expect(answered("picked-up", "jar")).toEqual([]);
-  expect(answered("put-away", "bag")).toEqual([1, 4]);
+  expect(answered("put-away", "bag")).toEqual([1]);
   expect([answered("took", null, "smith"), answered("gave", "keeper", "smith")]).toEqual([[7], []]);
 
   // A visitor standing where each resident does perceives the first act alike, and nobody in the dark.
