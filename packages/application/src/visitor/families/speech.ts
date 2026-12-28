@@ -23,7 +23,7 @@ import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
 import { type Named, offer, type VisitorOffer } from "../offers.js";
-import { isRecord, joined } from "../reading.js";
+import { isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { perceivedSpeech, visitorSpeechSource } from "../speaking.js";
 import { characterPresent, witnessIds } from "../transitions.js";
@@ -85,6 +85,22 @@ export function decodeVisitorSpeech(event: unknown): VisitorSpeech {
   const spaceId = decodeOpaqueId(payload.spaceId, "SpaceId");
   const witnesses = witnessIds(payload.witnesses);
   // Appearance evidence stays in the journal. Feeds and command readers get only speech.
+  if ("dialogue" in payload) {
+    const detail = payload.dialogue;
+    if (
+      "recipientPersonaId" in payload ||
+      !isRecord(detail) ||
+      typeof detail.visitor !== "string" ||
+      !isStringArray(detail.seen) ||
+      ("residentId" in detail
+        ? Object.keys(detail).length !== 5 ||
+          typeof detail.residentId !== "string" ||
+          typeof detail.resident !== "string" ||
+          !isStringArray(detail.recognized)
+        : Object.keys(detail).length !== 2)
+    )
+      throw new PartitionStateIntegrityError("malformed-document");
+  }
   const fields = Object.keys(payload).length - Number("dialogue" in payload);
   const { kind, text } = payload;
   if ((kind === "say" || kind === "emote") && fields === 4)

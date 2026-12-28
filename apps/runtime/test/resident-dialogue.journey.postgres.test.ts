@@ -99,16 +99,22 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       });
       await act("hush", "visitor.ask", { characterId: keeper, action: { kind: "quiet" } });
       await scene();
+      expect(
+        await sql(
+          "SELECT count(*) FROM clockgrove.cognitive_events WHERE command_id IN ('secret','hush') AND event_type='EpisodeRecorded'",
+        ),
+      ).toBe("0");
       await owner.replace(true);
       await scene("perception-fault", { on: "false" });
       await act("gone", "visitor.leave");
       await scene();
       await expectHistoryReplayInert(owner);
       const rows =
-        await sql(`SELECT json_agg(json_build_array(p.actor_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',coalesce(j.payload->>'kind',j.event_type)) ORDER BY p.actor_id,p.actor_sequence)
+        await sql(`SELECT json_agg(json_build_array(p.actor_id,p.payload->>'modality',e.payload#>>'{place,spaceId}',CASE WHEN j.payload ? 'speakerActorId' THEN 'answer'
+ WHEN j.event_type='VisitorTransition' THEN j.command_id ELSE coalesce(j.payload->>'kind',j.event_type) END) ORDER BY p.actor_id,p.actor_sequence)
  FROM clockgrove.cognitive_events p JOIN clockgrove.cognitive_events e ON e.payload#>>'{perceptionIds,0}'=p.event_id AND e.event_type='EpisodeRecorded'
  JOIN clockgrove.events j ON j.event_id=p.payload->>'sourceEventId'
- WHERE p.event_type='PerceptionRecorded' AND j.event_type IN ('VisitorSpeech','visitor.quiet')`);
+ WHERE p.event_type='PerceptionRecorded' AND j.event_type IN ('VisitorSpeech','visitor.quiet','VisitorTransition') AND j.command_id <> 'join'`);
       const memory = (id: string, kind: string, sense = "sound") => [
         id,
         sense,
@@ -117,14 +123,16 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       ];
       expect(JSON.parse(rows)).toEqual(
         [lamp, keeper, pilot].flatMap((id) => [
+          memory(id, "north", id === lamp ? "sound" : "sight"),
           memory(id, "say"),
-          memory(id, "say"),
+          memory(id, "answer"),
           ...(id === lamp
             ? []
             : [
                 memory(id, "whisper", id === keeper ? "sound" : "sight"),
                 memory(id, "visitor.quiet", "sight"),
               ]),
+          memory(id, "gone", id === lamp ? "sound" : "sight"),
         ]),
       );
       const recall = async (actorId: string) => {
