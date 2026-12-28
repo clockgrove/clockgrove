@@ -3217,6 +3217,7 @@ export class SpaceDO extends OwnerAdapter {
       // Read from the record, so the same wait asked again answers the same after any later act.
       const waited = await this.withOwner((owner) => owner.waited(input.scope, answered.commandId));
       if (!waited) return answered;
+      const ended = "endings" in value && Array.isArray(value.endings) ? value.endings : [];
       const prior =
         "scoreChanges" in value && Array.isArray(value.scoreChanges) ? value.scoreChanges : [];
       return {
@@ -3224,6 +3225,7 @@ export class SpaceDO extends OwnerAdapter {
         value: {
           ...value,
           waited: waited.waited,
+          ...(waited.endings.length && { endings: [...ended, ...waited.endings] }),
           ...(waited.scoreChanges.length && { scoreChanges: [...prior, ...waited.scoreChanges] }),
         },
       };

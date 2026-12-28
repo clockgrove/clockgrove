@@ -11,6 +11,40 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { record, text } from "./postgres-world-command.js";
 
+/** Selection only. The owner checks the actual thing under its lock before sending it. */
+export async function readRecallElsewhere(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId, partitionId }: WorldPartitionScope,
+) {
+  const { rows } = await client.query(
+    `WITH RECURSIVE candidates AS (
+       SELECT tenant_id, timeline_id, partition_id, collection, row_key, value
+         FROM clockgrove.partition_state_rows
+         JOIN clockgrove.timeline_partitions USING (tenant_id, timeline_id, partition_id)
+        WHERE (tenant_id, world_id, timeline_id) = ($1, $2, $3) AND partition_id <> $4
+          AND (collection = 'visitor' OR (collection = 'thing' AND
+            jsonb_path_exists(value, 'strict $[1][*] ? (@[0] == "carriage")')))
+       UNION
+       SELECT tenant_id, timeline_id, partition_id, parent.collection, parent.row_key, parent.value
+         FROM candidates AS child
+         JOIN clockgrove.partition_state_rows AS parent USING (tenant_id, timeline_id, partition_id)
+        WHERE child.collection = 'thing' AND parent.collection = 'thing'
+          AND parent.row_key = jsonb_path_query_first(child.value,
+            'strict $[1][*] ? (@[0] == "containment")[1][1][*] ? (@[0] == "containerId")[1]')->>1)
+     SELECT collection, value FROM candidates ORDER BY partition_id COLLATE "C", row_key COLLATE "C"`,
+    [tenantId, worldId, timelineId, partitionId],
+  );
+  type Other = NonNullable<LockedPartitionState["recallElsewhere"]>;
+  const entities: Other["entities"][number][] = [];
+  const visitors: VisitorBody[] = [];
+  for (const value of rows) {
+    const row = record(value, "recall candidate");
+    if (row.collection === "visitor") visitors.push(decodeCanonicalNode(row.value) as VisitorBody);
+    else entities.push(decodeCanonicalNode(row.value) as Other["entities"][number]);
+  }
+  return { entities, visitors };
+}
+
 type Timeline = Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">;
 
 /**

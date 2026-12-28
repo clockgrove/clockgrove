@@ -58,6 +58,7 @@ import {
   findEntity,
   fixedPoint,
   type GamePerson,
+  gameEndingFor,
   gamePhase,
   type Holder,
   handCrossing,
@@ -440,6 +441,16 @@ export const HOLDING_ALONE = "holding-alone";
 /** The category of a sealed round that waits for its reader, which is their turn. */
 const ROUND_TURN = "turn";
 const ROUND = "round";
+
+export function gameNotice(ending: NonNullable<ReturnType<typeof gameEndingFor>>) {
+  const result =
+    ending.result === "win"
+      ? "You won."
+      : ending.result === "loss"
+        ? "You lost."
+        : "You neither won nor lost.";
+  return `${ending.gameId} ended. ${ending.says} ${result}`;
+}
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";
 /** A warning felt by one body alone. */
@@ -1504,6 +1515,23 @@ export async function readScenePerceptions(
       continue;
     }
     // Seat notices belong to the player even while their body is stepped out.
+    const ending = event.type === VISITOR_COMMONS ? gameEndingOf(event.payload) : undefined;
+    const ownEnding = !watching && ending && gameEndingFor(ending, identity);
+    if (ownEnding) {
+      await emit(event.partitionSequence, event, "game", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-game@1",
+        reasonCode: "direct-target",
+        modality: "social",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description: gameNotice(ownEnding),
+      });
+      continue;
+    }
     const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
     if (opening) {
       const open = at.games?.open.find((one) => one.gameId === opening.gameId);
@@ -2361,8 +2389,14 @@ export async function readScenePerceptions(
     }
     if (boundary || (event.type === VISITOR_COMMONS && heldToHeat(event.payload) !== undefined))
       continue;
-    if (event.type === VISITOR_COMMONS) {
-      const recall = recallFactOf((event.payload as { fact?: unknown }).fact);
+    const departure =
+      kernelEvent?.type === "place.departed" && kernelEvent.payload.recall
+        ? kernelEvent.payload
+        : undefined;
+    if (event.type === VISITOR_COMMONS || departure) {
+      const recall = departure?.objectId
+        ? { objectId: departure.objectId }
+        : recallFactOf((event.payload as { fact?: unknown }).fact);
       if (recall) {
         const thing = entry.before.entities.find((t) => t.objectId === recall.objectId);
         const holder = thing?.heldBy;
@@ -2389,8 +2423,8 @@ export async function readScenePerceptions(
         });
         continue;
       }
-      // An ending is told aloud where its game was played; its own players hear it like anyone there.
-      const ending = gameEndingOf(event.payload);
+      if (departure) continue;
+      // Other witnesses hear only the local announcement.
       const clash = clashOf(event.payload);
       const description =
         clash?.spaceId === spaceId

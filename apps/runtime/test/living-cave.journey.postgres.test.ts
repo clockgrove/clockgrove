@@ -87,7 +87,15 @@ it("wins every recorded cave journey and lets either player move time", async ({
           name: expect.stringMatching(/^Guest [0-9a-f]{6}$/),
           notice: "You lead this world. You can invite and remove players.",
         });
-        const told = ({ look: { leader: _, ...look }, perceived, time, may }: typeof started) => ({
+        const { id, name } = seen.look.leader;
+        expect(seen.look.you).toEqual({ kind: "visitor", id, name });
+        // Each start is a new guest, so the recording leaves out who that is.
+        const told = ({
+          look: { leader: _, you: __, ...look },
+          perceived,
+          time,
+          may,
+        }: typeof started) => ({
           look,
           perceived,
           time,

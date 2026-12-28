@@ -116,7 +116,7 @@ export async function comeInAmounts(
       readonly [
         kind: string,
         quantity: number,
-        lightNotices?: { lowAt: number; low: string; out: string },
+        option?: number | { lowAt: number; low: string; out: string },
       ]
     >
   >,
@@ -129,13 +129,18 @@ export async function comeInAmounts(
       ...change,
     });
   const type = "clockgrove.resource";
-  for (const [name, [kind, quantity, lightNotices]] of Object.entries(stacks)) {
+  for (const [name, [kind, quantity, option]] of Object.entries(stacks)) {
     const path = `archetypes/${name}.json`;
     const { components } = decodeResource(source.resources[path]!, path) as { components: object };
     const resource = {
       type,
       version: 1,
-      state: { kind, quantity, ...(lightNotices && { lightNotices }) },
+      state: {
+        kind,
+        quantity,
+        ...(typeof option === "number" && { capacity: option }),
+        ...(typeof option === "object" && { lightNotices: option }),
+      },
     };
     await edit("archetypes", path, { components: { ...components, [type]: resource } });
   }

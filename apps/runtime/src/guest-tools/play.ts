@@ -83,7 +83,7 @@ export async function holdWords(shared: SharedPlay, token: string, words: string
  * While the world lives through the time an act took, it takes no other act, so nothing is open.
  * A repeat's look is as old as its first answer, so what is open now is read again.
  */
-async function tell(
+export async function tell(
   shared: SharedPlay,
   token: string,
   result: Fields,
@@ -134,6 +134,13 @@ async function tell(
           act.push(choice);
     }
     const { actions: _actions, ...look } = seen ?? {};
+    if (typeof told.howTo === "string") {
+      const targets = new Set(
+        act.filter(({ kind }) => kind === "examine").map(({ target }) => target),
+      );
+      const first = list(look.things).find(({ id }) => targets.has(id));
+      if (first) told.howTo += ` Try examining ${first.name} first.`;
+    }
     return {
       ...told,
       ...(seen && {
