@@ -222,12 +222,13 @@ export async function readGuestPerceptions(
                   };
             const { eventId, causationId } = source;
             if (eventIds) {
-              if (evidence.get(eventId)?.visible.category !== DANGER) evidence.set(eventId, {
-                visible: { ...item, eventId },
-                cause: causationId,
-                reasonCode: frame.reasonCode,
-                modality: frame.modality,
-              });
+              if (evidence.get(eventId)?.visible.category !== DANGER)
+                evidence.set(eventId, {
+                  visible: { ...item, eventId },
+                  cause: causationId,
+                  reasonCode: frame.reasonCode,
+                  modality: frame.modality,
+                });
             } else {
               items.push({ ...item, eventIds: [eventId] });
               if (page) {

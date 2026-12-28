@@ -1,5 +1,11 @@
 import { careOffers } from "@clockgrove/application";
-import { type VisitorMap, playerCondition, visitorHandle, visitorItemById, visitorsOf } from "@clockgrove/kernel";
+import {
+  playerCondition,
+  type VisitorMap,
+  visitorHandle,
+  visitorItemById,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { livingLook } from "../../visitor-look.js";
 import { behaviorPolicy } from "../../visitor-plot.js";
 import type { LookFamily } from "../family.js";
@@ -11,7 +17,11 @@ declare module "../family.js" {
     care: true;
   }
   interface LookFields {
-    readonly condition: Omit<Condition, "worn"> & { worn: string[]; text: string; harmQuestion?: string };
+    readonly condition: Omit<Condition, "worn"> & {
+      worn: string[];
+      text: string;
+      harmQuestion?: string;
+    };
     readonly care: readonly { act: { kind: string }; says: string }[];
   }
 }
@@ -24,7 +34,7 @@ function harmQuestion(needs: NonNullable<VisitorMap["playerNeeds"]>) {
     steps.fall && `a falling object costs ${steps.fall}`,
     steps.collapse && `a collapse costs ${steps.collapse}`,
     steps.deepWater && `deep water costs ${steps.deepWater}`,
-    ...(steps.battles ?? []).map(b => `losing ${b.gameId} costs ${b.loss}`),
+    ...(steps.battles ?? []).map((b) => `losing ${b.gameId} costs ${b.loss}`),
   ].filter(Boolean);
   const death = needs.setback ? "you die and wake again" : "death is permanent";
   return `You can be hurt here. Out of 10000 health, ${risks.join(", ")}. Repeated injuries can take you to zero. A fatal step requires separate confirmation and ${death}. Everyone present must agree. Do you agree to harm while present only, including while away, or neither? You can withdraw at any time.`;
@@ -87,7 +97,14 @@ export const careLookFamily: LookFamily<"care"> = {
         const { shown, inView } = livingLook(look);
         const worn = condition.worn.flatMap((id) => shown.get(id)?.id ?? []);
         const question = harmQuestion(policy.playerNeeds);
-        const personal = { condition: { ...condition, worn, text: feeling(condition), ...(question && { harmQuestion:question }) } };
+        const personal = {
+          condition: {
+            ...condition,
+            worn,
+            text: feeling(condition),
+            ...(question && { harmQuestion: question }),
+          },
+        };
         if (body?.needs?.diedBy || body?.steppedOut) return personal;
         const things = [...shown].flatMap(([id, thing]) => {
           const item = visitorItemById(policy, id);
@@ -106,13 +123,13 @@ export const careLookFamily: LookFamily<"care"> = {
           personaId: visitor.personaId,
         }).map(({ act, says }) => ({ act, says }));
         if (question) {
-          for (const [choice,says] of [
-            ["present","agree to harm while present only"],
-            ["including-away","agree to harm including while away"],
-            ["withdraw","withdraw harm agreement"],
+          for (const [choice, says] of [
+            ["present", "agree to harm while present only"],
+            ["including-away", "agree to harm including while away"],
+            ["withdraw", "withdraw harm agreement"],
           ] as const) {
-            const act = {kind:"harm-agreement", choice};
-            care.push({act,says});
+            const act = { kind: "harm-agreement", choice };
+            care.push({ act, says });
           }
         }
         if (look.clockPolicy?.time === "play") care.push({ act: { kind: "rest" }, says: "rest" });

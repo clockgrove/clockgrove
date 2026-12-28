@@ -12,9 +12,9 @@ import {
   visitorHandle,
   visitorItemById,
 } from "@clockgrove/kernel";
-import { peopleHere } from "../people.js";
 import { livingLook } from "../../visitor-look.js";
 import type { Look, LookFamily, OpenAct } from "../family.js";
+import { peopleHere } from "../people.js";
 
 declare module "../family.js" {
   interface LookFamilies {
@@ -110,7 +110,8 @@ async function available(look: Look) {
     a.size && b.size && (a.size > 1 || b.size > 1 || !b.has([...a][0]!));
   if (brace && exits.length) actions.push({ kind: "brace" });
   if (pair(boards, targets)) actions.push({ kind: "bar" });
-  if (tools.size && policy.playerNeeds?.harmSteps?.blow && (await peopleHere(look,true)).length) actions.push({kind:"strike"});
+  if (tools.size && policy.playerNeeds?.harmSteps?.blow && (await peopleHere(look, true)).length)
+    actions.push({ kind: "strike" });
   if (pair(tools, solid)) actions.push({ kind: "hit" });
   if (pair(tools, damaged)) actions.push({ kind: "mend" });
   return actions;

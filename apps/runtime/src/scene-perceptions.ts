@@ -1211,7 +1211,11 @@ export async function readScenePerceptions(
     last,
     {
       ...request,
-      bodyChanges: !!(visitors?.playerNeeds?.harmSteps || visitors?.playerNeeds?.dangers || visitors?.playerNeeds?.setback),
+      bodyChanges: !!(
+        visitors?.playerNeeds?.harmSteps ||
+        visitors?.playerNeeds?.dangers ||
+        visitors?.playerNeeds?.setback
+      ),
       ...(after === previous ? {} : { cursor: position(after) }),
       ...(request.notebook && { replay: request.notebook.replay }),
     },
@@ -1249,13 +1253,12 @@ export async function readScenePerceptions(
     if ((needs?.dangers || needs?.harmSteps) && entry.before.visitors !== at.visitors) {
       const body = visitorsOf(at).body(identity);
       if (body?.spaceId) {
-        const texts = needs.dangers ? playerDangerWarnings(
-          visitorsOf(entry.before).body(identity),
-          body,
-          needs.dangers,
-        ) : [];
-        const injuries = needs.harmSteps && !watching ? personalHarm(event.payload,kernelEvent,identity) : [];
-        for (const text of [...texts,...injuries]) {
+        const texts = needs.dangers
+          ? playerDangerWarnings(visitorsOf(entry.before).body(identity), body, needs.dangers)
+          : [];
+        const injuries =
+          needs.harmSteps && !watching ? personalHarm(event.payload, kernelEvent, identity) : [];
+        for (const text of [...texts, ...injuries]) {
           await emit(event.partitionSequence, { eventId: event.eventId }, DANGER, {
             protocolVersion: 1,
             type: "perception",
