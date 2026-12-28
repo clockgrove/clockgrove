@@ -80,6 +80,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
         presents: "sound",
       });
       expect(value.outcome, words).toMatchObject({ status: "committed" });
+      if (effects.length) await expect.poll(()=>results.length,JSON.stringify({typed,words,clip:!!value.clip,performed:value.outcome.performed})).toBe(inputs.length);
       if (value.clip)
         await expect
           .poll(
