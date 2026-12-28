@@ -1,11 +1,11 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 30
 // test-claim: A timed danger warns and harms only opted-in needs characters, including a dog.
 // test-reason: The served clock, private perceptions and journal replay must agree across advances.
 import { decodeCanonicalNode } from "@clockgrove/application";
-import { truthOf } from "./world-fixture.js";
 import { expect, it } from "vitest";
-import { guestWorlds, journalOf } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, journalOf } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("warns residents and animals in their own rooms and harms those who stay", async ({
   onTestFinished,
@@ -45,16 +45,29 @@ it("warns residents and animals in their own rooms and harms those who stay", as
       });
       expect(await response.json()).toMatchObject({ complete: true });
     }
-    const sql=truthOf(running.fixture as never);
-    const warnings = async () => JSON.parse(await sql(`SELECT coalesce(json_agg(json_build_object('actor_id',actor_id,'warning',payload#>>'{perceived,dangerWarning}') ORDER BY actor_id,actor_sequence),'[]')
- FROM clockgrove.cognitive_events WHERE payload#>'{perceived,dangerWarning}' IS NOT NULL`));
+    const sql = truthOf(running.fixture as never);
+    const warnings = async (worldId = world.scope.worldId) =>
+      JSON.parse(
+        await sql(`SELECT coalesce(json_agg(json_build_object('actor_id',actor_id,'warning',payload#>>'{perceived,dangerWarning}') ORDER BY actor_id,actor_sequence),'[]')
+ FROM clockgrove.cognitive_events WHERE world_id='${worldId}' AND payload#>'{perceived,dangerWarning}' IS NOT NULL`),
+      );
     const exposures = async () =>
       (await journal.events())
         .filter((e) => e.type === "wellbeing.integrated")
-        .map(e=>(decodeCanonicalNode(e.payload.kernelEvent) as {payload:{objectId:string,health:number,dangerWarning?:string}}).payload);
-    const harm = async () => (await exposures()).filter(e=>e.health===0).map(e=>e.objectId);
+        .map(
+          (e) =>
+            (
+              decodeCanonicalNode(e.payload.kernelEvent) as {
+                payload: { objectId: string; health: number; dangerWarning?: string };
+              }
+            ).payload,
+        );
+    const harm = async () =>
+      (await exposures()).filter((e) => e.health === 0).map((e) => e.objectId);
     await advance(1000);
-    expect((await exposures()).filter(e=>e.dangerWarning).map(e=>e.dangerWarning)).toEqual(residents?["Fog.","Smoke."]:[]);
+    expect((await exposures()).filter((e) => e.dangerWarning).map((e) => e.dangerWarning)).toEqual(
+      residents ? ["Fog.", "Smoke."] : [],
+    );
     expect(await warnings()).toEqual(
       residents
         ? [
@@ -77,5 +90,16 @@ it("warns residents and animals in their own rooms and harms those who stay", as
     );
     expect(await harm()).toEqual(residents ? ["beacon.master", "beacon.pilot"] : []);
     await journal.replays();
+    if (residents) {
+      const { call } = running;
+      const { token } = (await call("play_start", { entry: "invited", time: "play" })).value;
+      const mine = await guestScope(world.origin, token);
+      expect(mine.worldId).not.toEqual(world.scope.worldId);
+      let reply = (await call("play_act", { token, action: { kind: "wait", minutes: 1 } })).value;
+      while (reply.outcome?.status === "pending")
+        reply = (await call("play_retry", { token, retry: reply.outcome.retry })).value;
+      expect(reply.outcome?.status, reply.error ?? reply.outcome?.code).toBe("committed");
+      expect(await warnings(mine.worldId)).toEqual(await warnings());
+    }
   }
 });
