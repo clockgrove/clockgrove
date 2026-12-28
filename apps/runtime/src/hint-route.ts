@@ -66,4 +66,5 @@ export function importedStep(
     if (remaining-- <= 0) return;
     if (signature(policy, step.act) === target.command) return step;
   }
+  return undefined;
 }

@@ -76,6 +76,7 @@ it("exports a search win as hints only when ordinary skill wins", async ({ onTes
             score: {
               name: "Points",
               points: [
+                { id: "other", worth: 1, when: { is: "player-in", space: "beacon.store" } },
                 {
                   id: "top",
                   worth: 1,
