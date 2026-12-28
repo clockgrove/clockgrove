@@ -49,13 +49,15 @@ Player names also ignore case and spacing and cannot share equivalent Unicode sp
 
 ## Pictures and sound of a turn
 
-On explicit request, pass `turnMedia: "painting"` for this look or `"strip"` for a private comic of the latest three to six perceptions. Present pictures and keep both files private.
+Ask `play_look` for `turnMedia: "available"` to see the player's choices. On `play_look` or
+`play_act`, send `turnMedia` each time and set `presents` to what the app can show.
+Choose `pictures` for a drawing, `sound` for a place clip or `both`. On request, use
+`painting`, `strip` or `radio`. The [world](../media-desk.md#pictures) makes the media
+from that player's answer. Keep the files and words private.
 
-For ongoing media, pass `turnMedia` (`pictures`, `sound` or `both`) with each `play_look` and
-`play_act` until they say stop; nothing remembers it. `presents` says what the app can show. The [desk](../media-desk.md) draws a picture (description and, where supported, PNG) and makes a radio play from the player's answer. Sound requires
-`voice`. Radio plays render separately. For a pending `clip`, call `play_look {token, clip, presents?}`
-again until ready. This collects only that player's play without consuming perceptions. Text always carries
-the transcript, with audio for apps presenting sound. A refusal or expired clip gets one line instead.
+For a pending radio play, call `play_look {token, clip, presents?}` with the returned
+`clip`. Collection consumes no perceptions. Expect a transcript and, when supported,
+audio, or a notice if the play is unavailable.
 
 [word-budget]: # (110)
 
