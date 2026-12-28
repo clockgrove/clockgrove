@@ -160,7 +160,7 @@ export function visitorScene(
     },
   );
   // A known way is still a target when it is held shut.
-  const ways: typeof look.exits = waysToTry(policy,look,act,lit);
+  const ways: typeof look.exits = waysToTry(policy, look, act, lit);
   const exits = ways.map(({ name, destination }) => ({
     name,
     description:

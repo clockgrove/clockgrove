@@ -115,7 +115,7 @@ export function livingLook(read: Read): LivingScene {
   // Include visible carried lights alongside room fires.
   const flames = new Set<string>();
   for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
-  const ways = waysToTry(policy,base,observer,visible);
+  const ways = waysToTry(policy, base, observer, visible);
   const made =
     visible && policy.commons
       ? (state.commons?.objects ?? [])

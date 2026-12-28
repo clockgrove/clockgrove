@@ -130,8 +130,11 @@ export function visitorPlace(
     family: admitted.family,
     command: request.command,
   };
-  const places = type === "visitor.move" ? locked.live?.visitors.body(locked.departing ?? actingPlayer(request))?.places : undefined;
-  const input = { policy, anchor, personaId, world, behavior,places };
+  const places =
+    type === "visitor.move"
+      ? locked.live?.visitors.body(locked.departing ?? actingPlayer(request))?.places
+      : undefined;
+  const input = { policy, anchor, personaId, world, behavior, places };
   const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
   const named = new Set<string>(reads.named);

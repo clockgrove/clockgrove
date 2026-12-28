@@ -100,7 +100,10 @@ function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(eve
   const { from, arrivalWay, waterHarm, places, ...payload } = event.payload as Readonly<
     Record<string, unknown>
   >;
-  return places === undefined && from === undefined && arrivalWay === undefined && waterHarm === undefined
+  return places === undefined &&
+    from === undefined &&
+    arrivalWay === undefined &&
+    waterHarm === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }

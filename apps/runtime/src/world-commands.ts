@@ -1195,7 +1195,13 @@ export class PostgreSqlCommandOwner {
     const visitors = visitorsOf(state.document.state);
     const body = visitors.body({ ...visitor, principalId });
     const { commons, simulationTime } = state.document.state;
-    const policy = commonsVisitorMap(installed.policy, commons, visitor.personaId, simulationTime, body?.spaceId ?? undefined);
+    const policy = commonsVisitorMap(
+      installed.policy,
+      commons,
+      visitor.personaId,
+      simulationTime,
+      body?.spaceId ?? undefined,
+    );
     const senses = sensesOf(visitors, { ...visitor, principalId });
     const places = visitorPlaces(policy, state.document.state, body, {
       personaId: visitor.personaId,

@@ -59,10 +59,11 @@ export function witnessedVisit(
     const at = (room: SpaceId | null, world: WorldState) =>
       room ? visitorAudience(world, room, act, act.perception?.policy) : { seen: [], heard: [] };
     const into = at(placeAfter(transition), after);
-    const origin = transition.kind === "moved" && transition.crossing && transition.crossing !== "departs"
+    const origin =
+      transition.kind === "moved" && transition.crossing && transition.crossing !== "departs"
         ? null
         : placeBefore(transition);
-    const from = at(origin,state);
+    const from = at(origin, state);
     // Sight already accounts for ordinary footsteps. Keep both senses for a noisy crossing.
     const footsteps = ({ seen, heard }: ReturnType<typeof at>) => {
       if (transition.kind === "moved" && transition.laden) return heard;
@@ -111,10 +112,7 @@ export function witnessedVisit(
       const place = observedPlace(policy, id, world, { personaId: act.personaId, senses });
       return place ? [place] : [];
     };
-    const places = [
-      ...observe(origin,state),
-      ...observe(placeAfter(transition), after),
-    ];
+    const places = [...observe(origin, state), ...observe(placeAfter(transition), after)];
     return {
       ...transition,
       ...(places.length && { places }),
@@ -194,7 +192,7 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   const places = "places" in payload ? observations.safeParse(payload.places) : undefined;
   if (places && !places.success) throw new PartitionStateIntegrityError("malformed-document");
   const details = {
-    ...(places && {places:places.data}),
+    ...(places && { places: places.data }),
     ...("heardArrivals" in payload && { heardArrivals: witnessIds(payload.heardArrivals) }),
     ...("heardDepartures" in payload && { heardDepartures: witnessIds(payload.heardDepartures) }),
   };

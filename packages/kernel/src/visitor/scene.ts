@@ -76,10 +76,15 @@ function darkWays(
 }
 
 /** A sightless body may still try a familiar way. These acts do not give the body sight. */
-export function waysToTry(policy: VisitorMap, view: Extract<Look,{ok:true}>, visitor: VisitorObserver, visible: boolean) {
+export function waysToTry(
+  policy: VisitorMap,
+  view: Extract<Look, { ok: true }>,
+  visitor: VisitorObserver,
+  visible: boolean,
+) {
   if (visible || (!isSightless(policy) && visitor.senses.places)) return view.exits;
-  const room = visitorSpace(policy,view.spaceId);
-  return room ? darkWays(policy,room,visitor).map(({name})=>({name})) : [];
+  const room = visitorSpace(policy, view.spaceId);
+  return room ? darkWays(policy, room, visitor).map(({ name }) => ({ name })) : [];
 }
 
 export function observedPlace(
@@ -91,7 +96,9 @@ export function observedPlace(
   const room = visitorSpace(policy, spaceId);
   if (!room || room.denyEntry !== undefined) return;
   const dark = isSightless(policy) || visitorDark(policy, spaceId, state, visitor.senses);
-  const prior = dark ? visitor.senses.places?.find((place) => place.spaceId === spaceId) : undefined;
+  const prior = dark
+    ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
+    : undefined;
   const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
   for (const { name, to } of dark ? darkWays(policy, room, visitor) : room.exits)
     exits.set(name, { name, to });
@@ -99,8 +106,8 @@ export function observedPlace(
   return {
     spaceId,
     name: title?.name ?? (isSightless(policy) ? "Somewhere" : "Darkness"),
-    ...(title?.proper && {proper:title.proper}),
-    ...(title?.article !== undefined && {article:title.article}),
+    ...(title?.proper && { proper: title.proper }),
+    ...(title?.article !== undefined && { article: title.article }),
     light: dark ? "dark" : room.dark ? "lantern" : "daylight",
     exits: [...exits.values()],
   };
@@ -130,25 +137,27 @@ function look(
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   const sightless = isSightless(policy);
-  const memory = new Map(visitor?.senses.places?.map(place=>[place.spaceId,place]));
+  const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
   if (!sightless && visitorDark(policy, anchor, state, visitor?.senses))
     return {
       ok: true,
       spaceId: anchor,
       name: "Darkness",
       description: "It is too dark to see.",
-      exits: !visitor?.senses.places ? [] : darkWays(policy, current, visitor).map((exit) => {
-        const destination = memory.get(exit.to);
-        if (!destination || !remembersVisitorExit(policy, visitor, current, exit))
-          return { name: exit.name };
-        return {
-          name: exit.name,
-          to: decodeOpaqueId(exit.to, "SpaceId"),
-          destination: destination.name,
-          ...(destination.proper && { destinationProper: destination.proper }),
-          ...(destination.article !== undefined && { destinationArticle: destination.article }),
-        };
-      }),
+      exits: !visitor?.senses.places
+        ? []
+        : darkWays(policy, current, visitor).map((exit) => {
+            const destination = memory.get(exit.to);
+            if (!destination || !remembersVisitorExit(policy, visitor, current, exit))
+              return { name: exit.name };
+            return {
+              name: exit.name,
+              to: decodeOpaqueId(exit.to, "SpaceId"),
+              destination: destination.name,
+              ...(destination.proper && { destinationProper: destination.proper }),
+              ...(destination.article !== undefined && { destinationArticle: destination.article }),
+            };
+          }),
       entities: [],
     };
   const visited = new Set<string>([anchor]);
@@ -197,7 +206,8 @@ function look(
       : current.exits.map(({ name, to, showsDestination, destinationLesson }) => {
           if (
             !showsDestination &&
-            !memory.has(to) && !visited.has(to) &&
+            !memory.has(to) &&
+            !visited.has(to) &&
             !(destinationLesson && lessons?.has(destinationLesson))
           )
             return { name };
