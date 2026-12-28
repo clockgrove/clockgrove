@@ -104,6 +104,18 @@ RETURNS TABLE(player text, persona text) LANGUAGE sql STABLE SET search_path TO 
      WHERE origin.saved AND (m.tenant_id, m.world_id, m.timeline_id) = (origin.tenant_id, origin.world_id, origin.timeline_id)
        AND 'world-member' = ANY(m.roles) AND 'runtime:world-command' = ANY(m.grants)
        AND NOT ('actor' = ANY(m.roles)) AND clockgrove.membership_in_force(m) AND NOT (agreed ? m.principal_id)
+       -- As in player_worlds, leaving keeps membership but ends play. A later leave
+       -- still needs consent through the undo_points branch above.
+       AND EXISTS (
+         SELECT FROM clockgrove.timeline_partitions h
+         JOIN clockgrove.partition_state_rows b USING (tenant_id,timeline_id,partition_id)
+         WHERE (h.tenant_id,h.world_id,h.timeline_id,h.space_id) = (m.tenant_id,m.world_id,m.timeline_id,m.space_id)
+           AND b.collection='visitor'
+           AND CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END
+             = jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
+           AND EXISTS (SELECT FROM jsonb_array_elements(b.value->1) field
+             WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut')
+       )
   ) voters GROUP BY principal_id
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_waiting(clockgrove.undo_points,jsonb) FROM PUBLIC;
