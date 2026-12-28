@@ -1,5 +1,6 @@
 import { type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
+import { inWorld, playerWorlds } from "./player-worlds.js";
 import { seated } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
 import { game, message, object, text } from "./schema.js";
@@ -57,6 +58,13 @@ defineGuestTool({
     /** The shared space as the pass's visitor. The pass is used, so any refusal carries the token. */
     async function arrive(token: string) {
       try {
+        const context = { shared };
+        const scope = await shared.authorizedScope(token);
+        const world = (await playerWorlds(context, token)).find(
+          (entry) => entry.worldId === scope.worldId,
+        );
+        if (world && world.spaceId !== scope.spaceId)
+          token = await inWorld(context, token, { world });
         return livingAnswers.use_pass(await join(shared, { passToken: token }), "use_pass");
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });

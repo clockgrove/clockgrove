@@ -18,9 +18,9 @@ export {
 } from "./credentials.js";
 export * from "./living-world.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
-export * from "./media-pictures.js";
-export * from "./media-radio.js";
-export * from "./media-sounds.js";
+export type { BoardRequest } from "./media-pictures.js";
+export { type HearingRequest, memoryRequest, reviewRequest } from "./media-radio.js";
+export { RETURN_AFTER_MS, SoundVisits } from "./media-sounds.js";
 export * from "./private-game-turn.js";
 export * from "./private-games.js";
 export * from "./reruns.js";
@@ -43,6 +43,12 @@ export {
 export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js";
 export type { Traced, TraceOptions } from "./trace.js";
 export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
+export type {
+  TurnMediaForm,
+  TurnMediaRequest,
+  TurnMediaResult,
+  VisitorMediaRequest,
+} from "./turn-media.js";
 export {
   ConversationTurns,
   memoryTurnStore,

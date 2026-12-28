@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/contracts/client";
 import { choice, coded, type Decode, fieldsAt, list, yes } from "./decode.js";
 import { type Traced, type TraceOptions, traced } from "./trace.js";
+import { type TurnMediaRequest, turnDecoder, turnRequest } from "./turn-media.js";
 import { refusalFrom } from "./world-client.js";
 
 const fields = fieldsAt("privateGame");
@@ -1216,6 +1217,7 @@ export class PrivateGameClient {
     decode: Decode<T>,
     method = "GET",
     body?: object,
+    signal?: AbortSignal,
   ): Traced<T> {
     return traced(
       options,
@@ -1223,6 +1225,7 @@ export class PrivateGameClient {
         const route = path === inspectPath ? path : `/v1/private-games${path}`;
         const response = await send(new URL(route, this.origin), {
           method,
+          ...(signal && { signal }),
           headers: {
             ...(token !== undefined ? { authorization: `Bearer ${string(token, "token")}` } : {}),
             ...(options?.call !== undefined ? { "Clockgrove-Call": callHeader(options.call) } : {}),
@@ -1249,7 +1252,25 @@ export class PrivateGameClient {
     );
   }
 
-  /** The media this player can use, ready for the desk clients' useSettings. */
+  /** Read the current answer with its files, discover forms or collect a pending play. */
+  readTurnMedia(
+    gameId: string,
+    token: string,
+    request: TurnMediaRequest,
+    options?: PrivateGamePlayerOptions & { readonly signal?: AbortSignal },
+  ) {
+    return this.request(
+      options,
+      `${gamePath(gameId)}/media/turn`,
+      token,
+      turnDecoder(request, decodePrivateGameAnswer),
+      "POST",
+      turnRequest(request),
+      options?.signal,
+    );
+  }
+
+  /** The media this player and app may present. */
   readSettings(
     gameId: string,
     token: string,
@@ -1260,7 +1281,7 @@ export class PrivateGameClient {
       options,
       `${gamePath(gameId)}/media/settings`,
       token,
-      fields({ media: decodeMediaEntitlements }, { mediaPass: string, forms: decodeClientForms }),
+      fields({ media: decodeMediaEntitlements }, { forms: decodeClientForms }),
       "POST",
       { version: 1, ...presentation },
     );

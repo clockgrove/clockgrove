@@ -1038,7 +1038,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               if (memberRoom && anchor) returned = { memberRoom, anchor };
             }
           }
-          const travels = [VISITOR_JOIN, VISITOR_MOVE].includes(request.command.type);
+          const fields = request.command.payload;
+          const travels =
+            [VISITOR_JOIN, VISITOR_MOVE].includes(type) ||
+            (type === "visitor.care" &&
+              visitorPolicy?.playerNeeds?.setback &&
+              fields &&
+              typeof fields === "object" &&
+              "confirmCommandId" in fields);
           const company =
             caller && travels && locked.document.state.place
               ? await readPartyMemberships(this.client, place, [caller.principalId, ...companions])
@@ -1075,7 +1082,6 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const stepStarted = Date.now();
           let saved = opened.referee ? record(opened.referee, "referee decision") : undefined;
           let warningActHash: string | undefined;
-          const fields = request.command.payload;
           if (
             (request.command.type === "visitor.commons" ||
               request.command.type === "visitor.mobility" ||

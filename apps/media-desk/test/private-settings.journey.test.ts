@@ -4,7 +4,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MediaDeskPictures, PrivateGameClient } from "@clockgrove/client";
+import { PrivateGameClient } from "@clockgrove/client";
 import { decodeJwt } from "jose";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -16,6 +16,7 @@ import { durableObjectGameSql, openGameStore } from "../../runtime/src/private-g
 import { openPrivateGames } from "../../runtime/src/private-games.js";
 import { objectStorage } from "../../runtime/test/object-storage.js";
 import { deskAndWorld } from "./allowed-world.js";
+import { MediaDeskPictures } from "./media-pictures.js";
 
 it("gives a private guest media only for their own turns without admitting shared guests", async () => {
   const directory = await mkdtemp(join(tmpdir(), "private-settings-"));
@@ -71,15 +72,20 @@ it("gives a private guest media only for their own turns without admitting share
   expect(settings.media.ambient_sound).toEqual({ allowed: true });
   expect(settings.media.voice).toEqual({ allowed: false, reason: "not_granted" });
   expect(settings.media.video).toEqual({ allowed: false, reason: "world_disallows" });
-  expect((await world.recorded.tickets.verifyPass(settings.mediaPass!)).media).toEqual([
+  expect(settings).not.toHaveProperty("mediaPass");
+  const pass = await world.recorded.worldPass(
+    "picture ambient_sound",
+    `game:${id}:${ada.answer.guestId}`,
+  );
+  expect((await world.recorded.tickets.verifyPass(pass)).media).toEqual([
     "picture",
     "ambient_sound",
   ]);
   const text = await client.readSettings(id, token);
   expect(text.media.picture).toEqual({ allowed: false, reason: "client_cannot" });
-  expect(text.mediaPass).toBeUndefined();
+  expect(text).not.toHaveProperty("mediaPass");
   const pictures = new MediaDeskPictures({ deskUrl: world.url });
-  pictures.useSettings(settings);
+  pictures.useSettings({ ...settings, mediaPass: pass });
   expect(await pictures.turn(ada.answer).picture).not.toBeNull();
 
   const other = await client.start(undefined, { name: "Eve" });
@@ -92,7 +98,7 @@ it("gives a private guest media only for their own turns without admitting share
   ]) {
     const response = await fetch(world.url + "/pictures", {
       method: "POST",
-      headers: { authorization: "Bearer " + settings.mediaPass },
+      headers: { authorization: "Bearer " + pass },
       body: JSON.stringify(body),
     });
     expect(response.status).toBe(403);
@@ -125,7 +131,7 @@ it("gives a private guest media only for their own turns without admitting share
     vi.useRealTimers();
   }
   const spent = await startDesk(0);
-  const denied = await spent.client.readSettings(id, token, { presents: "pictures" });
-  expect(denied.media.picture).toEqual({ allowed: false, reason: "budget_spent" });
-  expect(denied.mediaPass).toBeUndefined();
+  const stillAllowed = await spent.client.readSettings(id, token, { presents: "pictures" });
+  expect(stillAllowed.media.picture).toEqual({ allowed: true });
+  expect(stillAllowed).not.toHaveProperty("mediaPass");
 });
