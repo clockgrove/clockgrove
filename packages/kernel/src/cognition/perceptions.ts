@@ -701,7 +701,7 @@ function ordinaryObservations(
   const recognised =
     first &&
     modality === "sight" &&
-    !("kernelEvent" in source) &&
+    (!("kernelEvent" in source) || bearers?.includes(first.doerId)) &&
     !state.entities.some((one) => one.objectId === first.doerId)
       ? visitorSight(state, spaceId, first.doerId, policy.policy)
       : undefined;

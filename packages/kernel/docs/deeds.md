@@ -31,7 +31,8 @@ makes [no deed](visitor-acts.md), nor does an act on one's own thing, a settled 
 setting down what the doer already had on it. Putting a thing in what the doer carries is taking it.
 What goes along inside a moved thing, or is used up with another to
 [make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the
-thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed. What several lift is their asker's deed.
+thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed. The asker takes a joint load. The bearer who sets it down gets credit for its return.
+A carried thing set down in its owner's room counts as returned, including into an unowned container left there.
 `part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
 
 [word-budget]: # (322)
@@ -89,7 +90,10 @@ convincing as an honest one.
 [relationships](relationships.md), decayed to then, moved by each deed the holder believes that
 person did. Nothing is stored, so a corrected belief corrects the regard.
 
-A deed moves regard by `weight × min(confidence, doer confidence) / 10000`, and that fades evenly to
+An authored kindness (a supplied regard rule with nonnegative trust and nonpositive fear) counts
+once at full weight when the holder identifies the doer with positive confidence. Better evidence
+revises that same belief. Defaults and wrongs weigh `weight × min(confidence, doer confidence) / 10000`.
+Either fades evenly to
 nothing over `fadesOverMs` of world time since the holder came to believe it of them. `null` holds
 for good.
 

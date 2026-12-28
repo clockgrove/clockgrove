@@ -360,6 +360,24 @@ describe("perceiving", () => {
     ]).toEqual([["took jar", "ada"], [], ["returned jar", "ada"]]);
   });
 
+  it("credits a kindness to the bearer who sets the load down before its owner", async () => {
+    const guest = { kind: "persona", personaId: "guest" };
+    const bearers = [{ kind: "character", objectId: "ada" }, guest];
+    const lift = { objectId: "jar", people: 2, bearers, asked: [], up: true };
+    const release = (away: string[], access: object[] = []) =>
+      watching([["lift.set-down", { objectId: "jar", bearers, by: guest }]], {
+        more: { lifts: [lift] }, away, access,
+      });
+    expect(await release([])).toMatchObject({ believed: ["returned jar"], doers: ["guest"] });
+    expect((await release(["keeper"])).believed).toEqual([]);
+    expect((await release([], [{ observerId: "smith", effect: "reduce" }])).doers).toEqual([undefined]);
+
+    const payload = { actorId: "ada", objectId: "jar", spaceId: "hall" };
+    const drop = await watching([["resident.took", payload], ["resident.dropped", payload]]);
+    expect(drop.believed).toEqual(["took jar", "returned jar"]);
+    expect(drop.doers).toEqual(["ada", "ada"]);
+  });
+
   it("learns of a deed told only from the whole of what was said", async () => {
     const deed = { at: 0, thingId: "jar", doer: { personId: "ada" } };
     const told = { recipientId: "smith", subjectId: deedId, relation: "took", deed };
@@ -669,6 +687,25 @@ describe("regard", () => {
       deeds,
       policy: DEFAULT_RELATIONSHIP_POLICY,
     });
+
+  it("credits a kindness once at its authored worth as the witness grows surer", () => {
+    const worth = { trust: 1200, affection: 600, fadesOverMs: 200 };
+    const rules = policyOf({ regard: { gave: worth, returned: worth } });
+    for (const kind of ["gave", "returned"] as const) {
+      const smith = mind("smith");
+      const sight = sensed({ ...theft, kind }, "sight")!;
+      const porter = mind("porter");
+      porter.learn(sight);
+      smith.learn(hears("porter", "smith", porter.belief, 100));
+      expect(smith.belief.deed?.doer?.confidence).toBe(3750);
+      expect(regard([smith.belief], 100, rules)).toMatchObject({ trust: 6200, affection: 600 });
+      expect(smith.learn(sight, 200)).toBe(true);
+      expect(smith.belief.deed?.doer?.confidence).toBe(9000);
+      expect(regard([smith.belief], 200, rules)).toMatchObject({
+        trust: 5600, affection: 300, kindnesses: [smith.belief],
+      });
+    }
+  });
 
   it("follows each deed by how sure its holder is of it", () => {
     // Two thirds of 9000 is 6000 and of 3750 is 2500; a kindness gives back a quarter of 9000.
