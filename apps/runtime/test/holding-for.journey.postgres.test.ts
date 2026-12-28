@@ -11,10 +11,8 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   const objectId = "beacon.hammer";
   const keeper = "beacon.master";
   const world = await (await guestWorlds(onTestFinished))("hold", true, undefined, {
-    time: "play",
+    time: "either",
     modelsOff: true,
-    // Keep the keeper free of scheduled errands during the handoff.
-    decisionAndTideIntervalMs: 3_600_000n,
     policy: ({ entities, spaces }) => ({
       carrying: true,
       spaces: spaces.map(({ denyEntry: _, ...space }) => space),
@@ -46,7 +44,7 @@ it("holds for friends in a town and undoes a resident handoff in private", async
     expect(answer.items).toContainEqual(
       expect.objectContaining({ category: "holding", private: true, text }),
     );
-  const own = await run("play_start", { name: "Di", entry: "one" });
+  const own = await run("play_start", { name: "Di", entry: "one", time: "own" });
   const resident = { ...ask, personId: keeper };
   const carrying = await act(own, pickup);
   const held = await act(own, resident);
