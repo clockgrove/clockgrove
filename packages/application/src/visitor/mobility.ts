@@ -585,7 +585,7 @@ export function moveThing(
           ...acts.handling,
           act: "braced" as const,
           thing: hold.bracedAt ? `the way ${hold.bracedAt}` : "something",
-          tool: acts.handling.thing,
+          tool: acts.handling.thing ?? "something",
         },
       }),
   };

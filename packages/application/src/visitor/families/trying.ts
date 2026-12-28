@@ -55,7 +55,6 @@ export function plainTry(
       const done = doneBy(judged);
       if (done)
         for (const { gameId } of state.games!.open) {
-          const attempt: ReturnType<typeof work> = {};
           const decision = decideTry(
             policy.games,
             state.games,
@@ -152,7 +151,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
               handling: work.handling,
               observers: source.observers.map((one) => ({
                 ...one,
-                reducedSight: !work.seen.includes(one.observerId),
+                reducedSight: !work.seen.some((id) => id === one.observerId),
               })),
             }
           : source,
@@ -168,6 +167,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
     if (!carried) throw new TypeError("a try carries an act");
     if (locked.physicalBranch)
       return refused({ code: "policy-denied", reason: "A preview takes no tests of skill." });
+    let attempt: ReturnType<typeof work> = {};
     const decision = decideTry(policy.games, state.games, act, claim, () => {
       const judged = carried.judge();
       if ("refused" in judged) return judged;

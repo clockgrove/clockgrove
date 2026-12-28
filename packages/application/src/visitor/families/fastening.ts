@@ -185,10 +185,10 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     if (!decision.ok) return refused(decision);
     const person = personaHolder(personaId);
     const force = fastening.kind === "force";
-    const work = force || fastening.kind === "brace" || fastening.kind === "bar";
-    const tired = work && tooTired(act, person);
+    const exertion = force || fastening.kind === "brace" || fastening.kind === "bar";
+    const tired = exertion && tooTired(act, person);
     if (tired) return tired;
-    const acting = work ? worked(act, person) : act;
+    const acting = exertion ? worked(act, person) : act;
     if (decision.dropBar)
       return moveThing(
         acting,
