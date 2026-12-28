@@ -16,6 +16,12 @@ const PLACE_INDEXES = Object.freeze({
   },
   /** Everything in someone's hands, under the one value `"held"`. */
   held: { table: "thing", field: (item) => (item.heldBy === undefined ? undefined : "held") },
+  /** Temporary custody is needed on the asker's departure and while time passes. */
+  heldFor: {
+    table: "thing",
+    field: (item) =>
+      typeof item.heldFor === "string" ? ["timed", "for:" + item.heldFor] : undefined,
+  },
   /** What burns, under the one value `"burning"`. */
   burning: { table: "thing", field: (item) => (item.burning === true ? "burning" : undefined) },
   /** Visitors by the persona they use. */
