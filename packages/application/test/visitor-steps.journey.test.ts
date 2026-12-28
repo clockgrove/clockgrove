@@ -534,7 +534,8 @@ it("brings a picture with the same live reads at 100 and 50,000 things", async (
     expect(document.state.entities).toHaveLength(size);
     const live = new LivePartition(document);
     const weather = {...base.pack.pack, archetypes:[...base.pack.pack.archetypes, "loose.thing@1"]};
-    await step("open", ACTS[2]!, document, live, weather);
+    // Start from rows after a clock write, without a cached whole state.
+    live.begin(weather).moveClock(initial.simulationTime);
     live.settle(true);
     const before = live.steps()!;
     const result = await step("picture", bring, live.document, live, weather);
