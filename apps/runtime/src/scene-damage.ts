@@ -160,7 +160,10 @@ export async function visibleNotice(notice: Notice, atLanding: boolean, shown: S
   const parts = new Map<string, number>();
   for (const id of change.pieces ?? []) {
     const item = await shown(id);
-    if (item) parts.set(handlingName(item), (parts.get(handlingName(item)) ?? 0) + 1);
+    if (item) {
+      const part=handlingName(item);
+      parts.set(part,(parts.get(part)??0)+1);
+    }
   }
   const remains = Array.from(parts, ([part, count]) => (count === 1 ? part : `${count} ${part}s`));
   if (remains.length) text = `${name} breaks into ${remains.join(" and ")}.`;

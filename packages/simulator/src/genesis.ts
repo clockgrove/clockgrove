@@ -521,10 +521,9 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
     {
       entities: state.entities
         .filter((entity) => !hasCharacter(entity))
-        .map(({ objectId }) => ({ id: objectId })),
+        .map(({ objectId }) => ({ id: objectId,protected:facts.protectedThings.has(objectId) })),
       facts: pack.facts ?? [],
       elementClasses: pack.elementClasses ?? [],
-      protectedThings: facts.protectedThings,
       ...(facts.fire && { game: { fire: true } }),
     },
     epoch,
