@@ -347,25 +347,27 @@ describe("production adapters, offline against recorded answers", () => {
       fetch: recordedFetch(recorded.deepgram, seen) as typeof fetch,
     });
     const m4a = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]);
-    // Reserve 14 seconds. The reported 12.1 seconds bill as 13.
-    const job = budget(1012);
+    // Reserve 10 seconds. The recorded 8.68 seconds bill as 9.
+    const job = budget(723);
     const run = () =>
       job.paid(
         live(),
         transcriber,
-        { bytes: m4a.length, durationS: 12.1 },
+        { bytes: m4a.length, durationS: 8.68 },
         () => transcriber.transcribe(m4a, live()),
         (answer) => answer.costMicrousd,
       );
     expect(await run()).toEqual({
-      text: "Meet me",
+      text: "red lantern yellow cat",
       times: [
-        [4, 125, 4000],
-        [7, 7500, 11750],
+        [3, 160, 800],
+        [11, 800, 1760],
+        [18, 7360, 7920],
+        [22, 7920, 8400],
       ],
-      costMicrousd: 939,
+      costMicrousd: 650,
     });
-    expect(job.spent()).toBe(939);
+    expect(job.spent()).toBe(650);
     await expect(run()).rejects.toThrow("budget");
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toBe("https://ai-gateway.vercel.sh/v4/ai/transcription-model");

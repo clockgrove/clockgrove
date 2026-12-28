@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
+import recorded from "../apps/media-desk/test/fixtures/recorded-http.json" with { type: "json" };
 import { startDesk } from "../apps/media-desk/test/recorded.ts";
 import { gatewayTranscriber } from "../apps/media-factory/src/adapters/transcription.ts";
 
@@ -44,25 +45,11 @@ export async function services() {
   const free = { maxCostMicrousd: () => 0 };
   const desk = await startDesk("clear", {
     describer: { ...free, describe: async () => ({ text: "A harbour wall.", costMicrousd: 0 }) },
-    // What the gateway answered for a spoken "Red lantern. Yellow cat." with 5 s of silence between,
-    // recorded on 2026-12-28 without its routing and cost metadata.
     transcriber: gatewayTranscriber({
       apiKey: "recorded",
       model: "deepgram/nova-3",
       billing: { kind: "duration", microusdPerMinute: 0 },
-      fetch: async () =>
-        Response.json({
-          text: "red lantern yellow cat",
-          segments: [
-            { text: "red", startSecond: 0.16, endSecond: 0.79999995 },
-            { text: "lantern", startSecond: 0.79999995, endSecond: 1.76 },
-            { text: "yellow", startSecond: 7.3599997, endSecond: 7.9199996 },
-            { text: "cat", startSecond: 7.9199996, endSecond: 8.4 },
-          ],
-          language: "en",
-          durationInSeconds: 8.68,
-          warnings: [],
-        }),
+      fetch: async () => Response.json(recorded.deepgram),
     }),
     tellWorld: async () => false,
   });
