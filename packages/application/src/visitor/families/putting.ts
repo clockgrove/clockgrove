@@ -111,7 +111,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         action.objectId,
         action.kind === "placeInContainer" ? null : actorHolding(payload),
         action.kind === "placeInContainer"
-          ? { put: true }
+          ? { put: true, by: actorHolding(payload) }
           : {
               fromContainer: action.containerId,
               witnesses: (payload as MobilityPayload).recallWitnesses,

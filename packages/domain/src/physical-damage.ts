@@ -1,5 +1,6 @@
 // package-export: *
 import type { EventId, ObjectId } from "@clockgrove/contracts";
+import {spillContents, type WorldElements, type ThingElements} from "./elements.js";
 import type { WorldClaim } from "./claims.js";
 import { dividedClaims, withClaims } from "./claims.js";
 import { findEntity, withEntities } from "./entity-list.js";
@@ -11,6 +12,7 @@ import type { WorldEntity, WorldState } from "./world.js";
 export interface OutstandingBreak {
   readonly cause: EventId;
   readonly source: ObjectId;
+  readonly material?: { readonly fuel: WorldElements["fuels"][number]; readonly reading: ThingElements };
   readonly seenBy?: readonly string[];
   readonly thing: WorldEntity;
   readonly pieces: readonly ObjectId[];
@@ -46,6 +48,8 @@ export interface PhysicalDamage {
   readonly changes: readonly {
     readonly objectId: ObjectId;
     readonly made?: ObjectId;
+    readonly personaId?: string | undefined;
+    readonly spaceId?: string;
     readonly pieces?: readonly ObjectId[];
   }[];
   readonly revised: readonly ReturnType<typeof physicalFields>[];
@@ -92,6 +96,51 @@ export function physicalFields(thing: WorldEntity) {
   };
 }
 
+/** Apply after the physical delta, including on replay after an exposure interval.
+ * Read the material at impact, never the earlier forecast of a support loss. */
+export function finishDamage(before: WorldState, state: WorldState, effects: PhysicalDamage): WorldState {
+  const {changes, removed, losses = []} = effects;
+  if (!state.elements || (!removed.length && !changes.some(c => c.made || c.pieces)))
+    return trackBreaks(state, losses);
+  const places = new Map(changes.filter(c => c.pieces).map(c => [c.objectId, c.spaceId]));
+  for (const id of removed) {
+    const at = places.get(id) ?? findEntity(before.entities,id)?.spaceId;
+    if (at) state = spillContents(state,id,at);
+  }
+  const elements = state.elements!;
+  const fuels = new Map(elements.fuels.map(f => [f.id,f]));
+  const things = {...elements.things};
+  const pending = new Map(state.breaks?.map(loss => [loss.thing.objectId, loss.material]));
+  for (const {objectId, personaId, pieces, made} of changes) {
+    const fuel = fuels.get(objectId);
+    const reading = things[objectId];
+    if (!fuel || !reading || (!pieces && !made)) continue;
+    const {capacity: _, ...solid} = fuel;
+    const {holds: _holds, amount: _amount, ...matter} = reading;
+    const placement = personaId ? {placedBy: 'persona:'+personaId} : {};
+    for (const id of pieces ?? []) {
+      fuels.set(id, {...solid, id, ...placement});
+      things[id] = matter;
+    }
+    if (made) {
+      fuels.set(made, {...(pending.get(made)?.fuel ?? solid), id: made, ...placement});
+      things[made] = matter;
+    }
+  }
+  const captured = losses.map(loss => {
+    const fuel = fuels.get(loss.source);
+    const reading = things[loss.source];
+    if (!fuel || !reading) return loss;
+    const {holds: _, amount: __, ...empty} = reading;
+    return {...loss, material: {fuel: {...fuel,id:loss.thing.objectId},reading:empty}};
+  });
+  for (const id of removed) {
+    fuels.delete(id);
+    delete things[id];
+  }
+  return trackBreaks({...state,elements:{...elements,fuels:[...fuels.values()],things}},captured);
+}
+
 export function replayPhysicalDamage(
   before: WorldState,
   state: WorldState,
@@ -112,7 +161,7 @@ export function replayPhysicalDamage(
   ]);
   const gone = new Set<string>(left.map(({ objectId }) => objectId));
   const settled = locateSupports(before, withoutChoicesOf({ ...state, entities }, gone));
-  const after = trackBreaks(bracesAfter(before, settled), effects.losses);
+  const after = finishDamage(before, bracesAfter(before, settled), effects);
   return effects.harm
     ? replayHarm(after, effects.harm.changes, effects.harm.criticalHealth)
     : after;

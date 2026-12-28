@@ -3,7 +3,9 @@ import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
 import { declare } from "../events/declaration.js";
 import { bracesAfter } from "../fastenings.js";
-import { applyOwnershipPass, type OwnershipPass } from "../ownership.js";
+import { placedMaterials } from "../elements.js";
+import {withContents} from "../relocation.js";
+import { holderKey, applyOwnershipPass, type OwnershipPass } from "../ownership.js";
 import { characterHolder, fitPart } from "../people.js";
 import { type PhysicalDamage, replayPhysicalDamage } from "../physical-damage.js";
 import type { WorldSection } from "../section.js";
@@ -131,7 +133,7 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
               event.type === "resident.gave" ? event.payload.recipientId : actorId,
             ),
           };
-    const after = fitPart(
+    const fitted = fitPart(
       bracesAfter(state, {
         ...advanced,
         entities: state.entities.map((e) => (e === thing ? moved : e)),
@@ -139,6 +141,7 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
       objectId,
       event.type === "resident.dropped",
     );
+    const after = fitted.elements ? placedMaterials(fitted, withContents(fitted.entities,[objectId]), holderKey(moved.heldBy ?? characterHolder(actorId))) : fitted;
     return event.type === "resident.gave"
       ? event.payload.passes.reduce(applyOwnershipPass, after)
       : event.payload.damage

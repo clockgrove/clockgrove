@@ -9,6 +9,7 @@ import {
   isBorne,
   type OutstandingBreak,
   severTies,
+  placedMaterials,
   trackBreaks,
   type VisitorIdentity,
   visitorKey,
@@ -114,6 +115,7 @@ export interface RestoreEffect extends Attachments {
   readonly severedTies?: readonly string[];
   readonly thing: WorldEntity;
   readonly removed: readonly ObjectId[];
+  readonly material?: NonNullable<OutstandingBreak["material"]>;
   readonly claim?: WorldClaim;
 }
 
@@ -146,6 +148,21 @@ export function replayRestore(before: WorldState, effect: RestoreEffect): WorldS
         (a, b) => (a.id < b.id ? -1 : 1),
       ),
     };
+  if (state.elements) {
+    const elements = state.elements;
+    const gone = new Set<string>(removed);
+    const fuels = elements.fuels.filter(f => !gone.has(f.id));
+    const things = {...elements.things};
+    for (const id of gone) delete things[id];
+    if (effect.material) {
+      const {fuel,reading} = effect.material;
+      fuels.push(fuel);
+      things[objectId] = reading.heat === "burning"
+        ? {wetness:reading.wetness, heat:reading.was ?? "cold"} : reading;
+    }
+    state = {...state,elements:{...elements,things,fuels}};
+    state = placedMaterials(state,new Set([objectId]),"persona:"+effect.personaId);
+  }
   if (from === "ash" && state.elements) {
     const { elements } = state;
     state = {
@@ -287,6 +304,7 @@ export function decideRestore(
       personaId,
       from: "broken",
       lostAt: loss.cause,
+      ...(loss.material && {material:loss.material}),
       thing,
       removed,
       ...(bindings?.length && { bindings }),

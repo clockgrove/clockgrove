@@ -77,6 +77,7 @@ const schema = z.strictObject({
   fuels: z.array(
     z.strictObject({
       id,
+      placedBy: id.optional(),
       material: z.enum(ELEMENT_CLASSES.map((entry) => entry.name)).optional(),
       capacity: amount.optional(),
       sealed: z.array(z.enum(["heat", "wetness", "contents"])),
@@ -169,6 +170,8 @@ export const elementsSection: WorldSection<"elements"> = {
           state.place === undefined &&
           !waters &&
           !fuels.length &&
+          !state.breaks?.length &&
+          !state.elements!.spilled.length &&
           !water.some(([, depth]) => depth === "deep" || depth === "shallow")
         )
           throw new DomainValidationError("state.elements", "invalid material state");

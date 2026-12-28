@@ -1,5 +1,6 @@
 // package-export: *
 
+import type { WorldState } from "./world.js";
 import { z } from "zod";
 
 export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
@@ -122,6 +123,7 @@ export interface WorldElements extends Elements {
   readonly intervalMs: bigint;
   readonly fire: boolean;
   readonly fuels: readonly {
+    readonly placedBy?: string;
     readonly id: string;
     readonly material?: ElementClass;
     readonly capacity?: number;
@@ -131,6 +133,35 @@ export interface WorldElements extends Elements {
   }[];
   readonly covered: readonly string[];
   readonly water: readonly (readonly [string, string])[];
+}
+
+export function spill(
+  spilled: Elements["spilled"][number][],
+  spaceId: string,
+  substance: Pourable,
+  amount: number,
+) {
+  const index = spilled.findIndex((s) => s.spaceId === spaceId && s.substance === substance);
+  if (index < 0) spilled.push({ spaceId, substance, amount });
+  else spilled[index] = { ...spilled[index]!, amount: spilled[index]!.amount + amount };
+}
+
+/** A break or last use empties the vessel even between exposure deadlines. */
+export function spillContents(state: WorldState, id: string, spaceId: string): WorldState {
+  const elements = state.elements;
+  const reading = elements?.things[id];
+  if (!elements || !reading?.holds || !reading.amount) return state;
+  const {holds, amount, ...empty} = reading;
+  const spilled = [...elements.spilled];
+  spill(spilled, spaceId, holds, amount);
+  return {...state, elements: {...elements, spilled, things: {...elements.things, [id]:empty}}};
+}
+
+/** Remember placement without making loose things touch as if still carried. */
+export function placedMaterials(state: WorldState, ids: ReadonlySet<string>, placedBy: string): WorldState {
+  const elements = state.elements;
+  if (!elements || !elements.fuels.some(f => ids.has(f.id))) return state;
+  return {...state, elements: {...elements, fuels: elements.fuels.map(f => ids.has(f.id) ? {...f, placedBy} : f)}};
 }
 
 /** The resolved contact, including the source of heat at the time, never supplied by the player. */

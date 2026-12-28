@@ -168,7 +168,7 @@ export function structuralExposure(
             at.floatingAt !== undefined
           )
             continue;
-          if (soaked.has(part.id) && !elements.things[part.id]?.ash) accept(part.id, "water");
+          if (soaked.has(part.id) && !elements.things[part.id]?.ash) accept(part.id, "water",scene.placedBy(part.id));
         }
       return notices.map((notice) => notice(elements));
     },
