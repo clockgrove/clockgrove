@@ -108,7 +108,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
       },
     } as const;
   const parsed = parseVisitorPolicy(raw);
-  const policy=liftSeals && parsed.fastenings?{...parsed,fastenings:parsed.fastenings.map(({sealed,...item})=>item)}:parsed;
+  const policy:typeof parsed=liftSeals && parsed.fastenings?{...parsed,fastenings:parsed.fastenings.map(({sealed,...item})=>item)}:parsed;
   const { state, randomState, schedules } = bundle;
   const initial: Position = {
     // Genesis has just run the kernel. Its public bundle erases the schedule payload type.

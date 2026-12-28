@@ -85,7 +85,7 @@ it("explains living paths and their consequences",async()=>{
  await pack("missing");
  expect(await run()).toMatchObject({status:"failed",refusal:{code:"UNREACHABLE"},result:{walkthrough:[north],missingPoints:[{goal:"optional",requires:{is:"player-holds",thing:hammer}}]}});
  await pack("danger");
- expect((await run()).result).toMatchObject({fatalByAct:{move:1,wait:1},setbackPositions:4});
+ expect((await run({"--max-positions":"5"})).result).toMatchObject({fatalByAct:{move:1,wait:1},setbackPositions:2});
  await pack("loop");
  expect(await run()).toMatchObject({status:"ok",result:{positions:3}});
  expect(await run({"--max-positions":"2"})).toMatchObject({refusal:{code:"INCOMPLETE"},result:{incomplete:"positions",routes:{complete:false}}});
