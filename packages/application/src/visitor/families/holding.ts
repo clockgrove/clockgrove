@@ -57,11 +57,13 @@ function publicActOf(fact: unknown): PublicAct | undefined {
     : undefined;
 }
 
-// Match whole words locally. Punctuation in a piece ID is significant.
-function mentions(words: string, label: string) {
-  const name = visitorNameKey(label);
+// A hyphen joins ID components but can separate words in prose.
+const wordCharacter = /[\p{L}\p{M}\p{N}_]/u;
+const idCharacter = /[\p{L}\p{M}\p{N}_-]/u;
+
+function mentions(words: string, name: string, character: RegExp) {
   if (!name) return false;
-  const boundary = (letter: string) => !/[\p{L}\p{M}\p{N}_]/u.test(letter);
+  const boundary = (letter: string) => !character.test(letter);
   for (let start = words.indexOf(name); start >= 0; start = words.indexOf(name, start + 1))
     if (boundary(words[start - 1] ?? "") && boundary(words[start + name.length] ?? "")) return true;
   return false;
@@ -88,7 +90,13 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     if (!words || !state.privateHoldings) return [];
     const hand = holdingView(policy.holdings, state.privateHoldings, visitorOf(act), []);
     const text = visitorNameKey(words);
-    const named = hand?.pieces.filter(({ id, name }) => mentions(text, id) || mentions(text, name));
+    const named = hand?.pieces.filter(({ id, name }) => {
+      const key = visitorNameKey(id);
+      const label = visitorNameKey(name);
+      return (
+        mentions(text, key, idCharacter) || (label !== key && mentions(text, label, wordCharacter))
+      );
+    });
     if (named?.length !== 1) return [];
     // The interpreter chooses the verb and recipient. Only the command gets the private operand.
     const pieceId = named[0]!.id;
