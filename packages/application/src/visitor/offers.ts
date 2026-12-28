@@ -3,6 +3,7 @@ import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   ASH_DESCRIPTION,
   commonsVisitorMap,
+  hidesVisitorItems,
   identifiableItem,
   lookAsVisitor,
   remembersVisitorExit,
@@ -10,6 +11,8 @@ import {
   visitorBodySenses,
   visitorDark,
   visitorInView,
+  visitorItem,
+  visitorItemById,
   visitorSpace,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
@@ -125,6 +128,26 @@ export function namedApart(
     description: ASH_DESCRIPTION,
     item: { id, name, description: ASH_DESCRIPTION },
   };
+}
+
+/** A visible find can be named in its carrier's hands, but is never a loose target. */
+export function carriedFinds(act: VisitorAct) {
+  const { policy, current, spaceId, senses } = act;
+  const finds = new Map<string, Named & { item: VisitorMap["entities"][number] }>();
+  if (
+    !hidesVisitorItems(policy) ||
+    !visitorBodySenses(policy).includes("sight") ||
+    visitorDark(policy, spaceId, current.state, senses)
+  )
+    return finds;
+  for (const [id, seen] of visitorInView(policy, current, act, spaceId, undefined, true) ?? []) {
+    if (!seen.carriedOpenly) continue;
+    const item = visitorItemById(policy, id);
+    if (!item?.discoverBy) continue;
+    const view = visitorItem(policy, act, item, true, seen.entity, true);
+    if (view) finds.set(id, { ...view, item });
+  }
+  return finds;
 }
 
 /** The kinds of thing the world lets anyone move. */

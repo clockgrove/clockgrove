@@ -45,7 +45,7 @@ import {
   settlingGone,
   settlingWhoLeft,
 } from "../mobility.js";
-import { movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
+import { carriedFinds, movableKinds, namedApart, offer, type VisitorOffer } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { worked } from "../working.js";
 
@@ -117,12 +117,13 @@ function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
     return { ok: true, asked } as const;
   let missing: { readonly ok: false; readonly code: string; readonly reason: string } | undefined;
   const lit = !visitorDark(policy, spaceId, current.state, senses);
+  const exposed = carriedFinds(act);
   const find = (id: ObjectId, inHand = false): ObjectId => {
     if (inHand)
       for (const { objectId, holder } of current.possessions) {
         if (holder.kind !== "character" || holder.objectId !== character) continue;
         const item = visitorItemById(policy, objectId);
-        const view = item && visitorItem(policy, act, item, lit, undefined, true);
+        const view = exposed.get(objectId) ?? (item && visitorItem(policy, act, item, lit));
         if (view && (view.id === id || view.name === id)) return objectId;
       }
     const found = resolveVisitorTarget(policy, current, act, id);
@@ -201,6 +202,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
   },
   offers({ act, policy, things, people, exits }) {
     if (!act.installed.spaceDefinitions) return [];
+    const exposed = carriedFinds(act);
     const gifted = policy.mobility?.acceptsGifts ?? [];
     const { personaId, spaceId, current } = act;
     const lit = !visitorDark(policy, spaceId, current.state, act.senses);
@@ -231,10 +233,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
       };
       const hands = current.possessions.flatMap(({ objectId, holder }) => {
         if (holder.kind !== "character" || holder.objectId !== character.objectId) return [];
-        const view = namedApart(policy, act, objectId, lit);
+        const view = exposed.get(objectId) ?? namedApart(policy, act, objectId, lit);
         return view ? [{ ...view, objectId }] : [];
       });
-      // A look does not show what a character holds.
+      // Ordinary possessions need no loose target in the room.
       const unseen = (offers: VisitorOffer[]) =>
         offers.map((one) => ({ ...one, unseen: true }) as const);
       const receivers = [
