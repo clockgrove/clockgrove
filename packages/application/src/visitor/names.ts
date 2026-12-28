@@ -1,5 +1,6 @@
 import { commonsClaimsOf, isCharacter } from "@clockgrove/domain";
 import {
+  lookAsVisitor,
   visitorBodySenses,
   visitorDark,
   visitorMatches,
@@ -59,6 +60,16 @@ export function namedAct(act: VisitorAct, decision: Decision) {
     family: string,
   ) => {
     if (question) return word;
+    if (field === "exit" && part.kind !== "build") {
+      const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
+      if (!room.ok) return word;
+      const ways = visitorMatches(
+        room.exits.map((way) => ({ id: way.name, name: way.destination ?? way.name })),
+        word,
+      );
+      if (ways.length > 1) question = visitorQuestion(ways);
+      return ways[0]?.id ?? word;
+    }
     if (family === "commons" && field === "spaceId") {
       const mine = new Set(commonsClaimsOf(state, act.personaId).map(({ id }) => id));
       mine.add(spaceId);
