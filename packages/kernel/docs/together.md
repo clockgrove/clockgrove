@@ -18,7 +18,7 @@ the thing takes.
 
 A player asked to lift a load they cannot identify gets an invitation for
 “something”. Use its `objectId` and bearer’s `personId` to accept or decline.
-The neutral `pending-lift` operand resolves only for a reply to that bearer’s
+The neutral `pending-lift-<revision>` operand resolves only for a reply to that bearer’s
 outstanding request. Accepting applies the ordinary pickup and consent checks.
 
 
@@ -60,6 +60,8 @@ With no way in hand it acts on a shared load. Full local sight of `way.released`
 gives the helper and exits alone.
 
 ## Who can help
+
+A new request replaces the previous pending request to the same helper from the same asker, even across kinds. An outdated reply describes the current request. Check capacity before inviting a helper and suggest a visible alternative when possible.
 
 `helperDenial(policy, state, body, held, help, thing?, shared?, steadying?)` says why a helper's
 body cannot help, in words after its name. It is undefined when the body can. The same rule judges

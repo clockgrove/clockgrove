@@ -11,12 +11,14 @@ import {
   findEntity,
   type Holder,
   handsOnWays,
+  invitation,
   isCharacter,
   type Lift,
   openExchanges,
   openLifts,
   type PersonEventData,
   personIn,
+  replacingRequest,
   sameHolder,
   standsIn,
   type VisitorBody,
@@ -108,6 +110,7 @@ export function wayHelperDenial(
     kind = bodyKind(character);
   }
   const shared = borneBy(state, helper, spaceId);
+  if (shared) return refuse("cannot-help", "The helper is already carrying something with others.");
   const why = helperDenial(
     policy,
     state,
@@ -115,7 +118,7 @@ export function wayHelperDenial(
     heldIn(current, helper),
     help === "leg-up" ? "leg-up" : "steady",
     undefined,
-    shared ? [shared.objectId] : [],
+    [],
     handsOnWays(state, helper),
   );
   if (why)
@@ -300,6 +303,31 @@ function agreeing(
   ]);
 }
 
+function liftHelperDenial(
+  policy: InstalledMap,
+  current: MobilityState,
+  person: Holder,
+  objectId: ObjectId,
+) {
+  if (liftOf(current.state, person))
+    return refuse("cannot-help", "The helper is already lifting something with others.");
+  const kind =
+    person.kind === "character"
+      ? bodyKind(thingIn(current.state, person.objectId)!)
+      : VISITOR_BODY_KIND;
+  const why = helperDenial(
+    policy,
+    current.state,
+    bodyOf(policy, kind),
+    heldIn(current, person),
+    "lift",
+    objectId,
+    [],
+    handsOnWays(current.state, person),
+  );
+  if (why) return refuse("cannot-help", "The helper " + why + ".");
+}
+
 /** A character's own answer when asked to lift: its manner says whether it does such things. */
 function characterDeclines(
   policy: InstalledMap,
@@ -322,6 +350,8 @@ function characterDeclines(
   if (busy) return declined(`${who} is ${busy}, and will not do that now.`);
   if (character.useCondition?.lead || character.containment?.containerId)
     return declined(`${who} is not free to.`);
+  const capacity = liftHelperDenial(policy, current, lifter.person, objectId);
+  if (capacity) return capacity;
   const denied = unable(policy, current, lifter, objectId);
   if (denied === undefined) return undefined;
   return declined(
@@ -346,6 +376,7 @@ export function decideLiftAsk(
   /** Of the visitors who agreed before; undefined only for an offer, which the act judges again. */
   rolesOf: VisitorRoles | undefined,
 ) {
+  current = { ...current, state: replacingRequest(current.state, lifter.person, person) };
   const { state } = current;
   const { person: by, spaceId, roles } = lifter;
   if (sameHolder(by, person)) return refuse("same-person", "Choose someone else to lift with.");
@@ -389,6 +420,10 @@ export function decideLiftAsk(
   const kept =
     together.length === people ? withheld(policy, state, asker, objectId, together) : undefined;
   if (kept) return kept;
+  if (person.kind === "persona") {
+    const why = liftHelperDenial(policy, current, person, objectId);
+    if (why) return why;
+  }
   const asked: PersonEventData = {
     type: "lift.asked",
     payload: { objectId, people, by, person, ...(open === undefined && { anew: true as const }) },
@@ -436,11 +471,15 @@ const askedOf = (state: WorldState, person: Holder, objectId: ObjectId, by: Hold
     (lift) =>
       lift.objectId === objectId &&
       lift.asked.some((one) => sameHolder(one, person)) &&
-      lift.bearers.some((one) => sameHolder(one, by)),
+      sameHolder(invitation(lift, person)?.by ?? lift.bearers[0]!, by),
   );
 
 /** A reply operand scoped to the asker and the invited player. */
 export const PENDING_LIFT = "pending-lift";
+export function pendingLift(lift: Lift, helper: Holder) {
+  const ask = invitation(lift, helper);
+  return ask ? PENDING_LIFT + "-" + ask.revision : PENDING_LIFT;
+}
 
 /** Agreeing to a lift one was asked to join. */
 export function decideLiftAccept(
