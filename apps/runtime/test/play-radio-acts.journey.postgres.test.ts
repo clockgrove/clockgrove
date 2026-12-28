@@ -27,6 +27,7 @@ const choices = {
   "Put it out.": act("extinguish", { target: lamp }),
   "Undo the latch.": act("unfasten", north),
   "Close the latch.": act("fasten", north),
+  "Force the desk.": act("force", { target: "beacon.desk" }),
   "Break through.": act("force", north),
   "Bar the chest.": act("bar", bar),
   "Prop the door.": act("brace", brace),
@@ -56,10 +57,22 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
     ],
     policy: (policy) => ({
       livingOnly: true,
+      // Keep the test on immediate receipts without advancing the world between cues.
+      actLengths: {
+        pickup: 0,
+        light: 0,
+        extinguish: 0,
+        fasten: 0,
+        unfasten: 0,
+        brace: 0,
+        bar: 0,
+        force: 0,
+      },
       allowedMedia: ["picture", "voice", "ambient_sound"],
       guestMedia: ["picture", "voice", "ambient_sound"],
       entities: policy.entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
       fastenings: [
+        { id: "desk-latch", kind: "latch", on: { entityId: "beacon.desk" }, withstands: 60 },
         {
           id: "catch",
           kind: "latch",
@@ -79,7 +92,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
         turnMedia: "radio",
         presents: "sound",
       });
-      expect(value.outcome, JSON.stringify({typed,words,outcome:value.outcome})).toMatchObject({ status: "committed" });
+      expect(value.outcome, words).toMatchObject({ status: "committed" });
       if (value.clip)
         await expect
           .poll(
@@ -92,7 +105,7 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
           .slice(start)
           .filter((part) => part.role === "effect")
           .map((part) => part.name),
-        JSON.stringify({ words, typed, outcome: value.outcome }),
+        words,
       ).toEqual(effects);
       return value.outcome;
     };
@@ -102,11 +115,16 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
     });
     if (typed) {
       const { value } = await call("play_act", { token, action: choices["Light the glass."].act });
-      expect(value.outcome).toMatchObject({status:"refused",code:"light-unchanged"});
+      expect(value.outcome).toMatchObject({ status: "refused", code: "light-unchanged" });
       expect(value.outcome).not.toHaveProperty("lightChanged");
     }
     await play("Undo the latch.", ["A door."]);
     await play("Close the latch.", ["hum."]);
+    if (typed) {
+      const held = await play("Force the desk.", []);
+      expect(held.fastening).toBe("held");
+      expect(held).not.toHaveProperty("performed");
+    }
     await play("Break through.", ["A door."]);
     await play("Bar the chest.", ["wind."]);
     expect(
