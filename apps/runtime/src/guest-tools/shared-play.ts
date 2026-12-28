@@ -1,6 +1,6 @@
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { LIVING_REPORT_META, type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
-import { sha256Hex, visitorMatches } from "@clockgrove/kernel";
+import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
@@ -22,6 +22,7 @@ import {
   inOrder,
   namedParts,
 } from "./listed-families.js";
+import { namedPersona } from "./recipient.js";
 import { lookActs } from "./look-acts.js";
 import type { ShownFile } from "./opened-file.js";
 import { committedOutcome, lookedAct, performedOf, plain, waitingOutcome } from "./outcomes.js";
@@ -671,9 +672,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           ? "targetId"
           : ["personaId", "personId", "to"].find((key) => typeof target[key] === "string");
     if (field && typeof target[field] === "string" && !target[field].startsWith("persona-guest-")) {
-      const people = visitorMatches((await lookAt(token, scope)).people, target[field]);
-      if (people.length === 1) {
-        const named = { ...target, [field]: people[0]!.id };
+      const person = namedPersona(await lookAt(token, scope), target[field]);
+      if (person) {
+        const named = { ...target, [field]: person.id };
         payload =
           target === payload
             ? named

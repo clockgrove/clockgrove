@@ -79,12 +79,22 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     const { act, behavior, things } = scene;
     if (!behavior.amounts) return [];
     const judged = judging(act);
-    const mostOf = (ask: VisitorAmountAsk) => mostVisitorAmount(...judged, ask);
+    // Judge the underlying heaps, but publish the same handles as the look.
+    const objects = new Map(things.map(({ id, objectId }) => [id, objectId]));
+    const object = (id: string) => objects.get(id) ?? id;
+    const mostOf = (ask: VisitorAmountAsk) => mostVisitorAmount(...judged,
+      ask.kind === "amount-make" ? ask : {
+        ...ask, objectId: object(ask.objectId),
+        ...(ask.kind === "amount-give" && { to: object(ask.to) }),
+      });
     const open = (
       action: Extract<VisitorAmountAction, { kind: "amount-join" | "amount-single" }>,
       says: string,
     ) =>
-      decideVisitorAmount(...judged, action).ok
+      decideVisitorAmount(...judged, {
+        ...action, objectId: object(action.objectId),
+        ...(action.kind === "amount-join" && { withObjectId: object(action.withObjectId) }),
+      }).ok
         ? [offer(action, says, VISITOR_COMMONS, { action })]
         : [];
     // As in a look, only what is in the visitor's own hands, and they can count, is told by number.

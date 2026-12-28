@@ -1,4 +1,4 @@
-import { commonsClaimsOf, isCharacter } from "@clockgrove/domain";
+import { amountKind, commonsClaimsOf, isBuiltInKind, isCharacter } from "@clockgrove/domain";
 import {
   lookAsVisitor,
   visitorBodySenses,
@@ -95,6 +95,13 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       if (matches.length > 1) question = visitorQuestion(matches);
       return matches[0]?.id ?? word;
     }
+    // A quantified trade may specify a resource kind rather than a particular heap.
+    if (
+      part.kind === "trade-offer" &&
+      (field === "give" || field === "want") &&
+      part[field + "Quantity"] !== undefined &&
+      (isBuiltInKind(word) || amountKind(act.behavior.policy, word))
+    ) return word;
     const character = people.has(field) || (part.kind === "plot-allow" && field === "personaId");
     if (!things.has(field) && !character) return word;
     if (field === "targetId" && part.kind === "strike") return word;
@@ -109,7 +116,11 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       }
       return true;
     });
-    const found = visitorMatches(candidates, word);
+    // Dividing a heap can make its former public ID a label on every part.
+    const exact = family === "amount" || (part.kind === "trade-offer" && (field === "give" || field === "want"))
+      ? candidates.filter(({ id, original }) => id === word || original === word)
+      : [];
+    const found = exact.length ? exact : visitorMatches(candidates, word);
     const matches: Choice[] = [...found];
     if (family === "examine") {
       const room = visitorSpace(policy, spaceId);

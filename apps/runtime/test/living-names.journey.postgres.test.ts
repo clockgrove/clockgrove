@@ -81,6 +81,16 @@ it("names one reachable thing and records a choice without spending a turn", asy
     expect((await run("shared_look")).inventory).toEqual(["beacon.hammer"]);
     expect((await run("shared_go", { exit: look.place.name })).outcome.status).toBe("committed");
     expect((await run("shared_look")).inventory).toEqual([handle]);
+    if (!hidden) {
+      for (const name of [handle, "beacon.master"]) {
+        const joined = await call("play_join", { name });
+        expect(joined.error, joined.text).toBe(false);
+      }
+      expect((await run("shared_examine", { target: handle })).outcome.examined.name).toBe("Hammer");
+      const gift = await run("shared_carry", { act: "give", thingId: handle, toId: "beacon.master" });
+      expect(gift.outcome.status).toBe("committed");
+      expect(gift.look.inventory).toBeUndefined();
+    }
     await replays();
     if (!hidden) {
       const mine = (await call("start_world", { entry: "invited" })).value;
