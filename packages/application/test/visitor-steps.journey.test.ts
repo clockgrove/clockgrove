@@ -3,7 +3,7 @@
 // test-claim: every kind of a visitor's act (join, move, take, put, use, sense, speech, plot and trade), and one that stops a resident's walk, takes the same counted steps in a village of 128 things and of 12,800, puts no whole state together, and gives what the same act gives on the decoded partition
 import { join } from "node:path";
 import { createWorldState, type WorldEntity, type WorldState } from "@clockgrove/domain";
-import { executeWorldKernel, serializeNamedRandomState } from "@clockgrove/kernel";
+import { broughtObjectId, executeWorldKernel, serializeNamedRandomState } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { scenarioInput, scenarios } from "../../kernel/test/weather-needs.scenario.js";
 import {
@@ -236,6 +236,10 @@ async function step(
     ? { action: { ...action, tradeId: state.trades!.at(-1)!.tradeId } }
     : body;
   const holder = { kind: "persona", personaId };
+  const installed = type === "visitor.bring" ? {
+    ...policy,
+    bringing: { level: "words", photograph: { becomes: "a print", needsLight: true, perVisitor: 3, worldTotal: 40 } },
+  } : policy;
   let append!: WorldCommandAppend;
   await executeWorldCommand(
     {
@@ -266,16 +270,17 @@ async function step(
       },
     } as never,
     {
-      behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => policy },
+      behavior: { behaviorFor: async () => behavior, visitorPolicyFor: async () => installed },
       visitors: {
         contentHash: behavior.contentHash,
         spaceDefinitions: [{ id: GREEN, frame: bare.pose }],
-        policy,
+        policy: installed,
       },
       journal: {
         executeWorldCommand: async (_: unknown, run: WorldCommandStep) => {
           append = run({
             document,
+            ...(type === "visitor.bring" && {bringing: { item: (payload as {item:string}).item, kind: "photo", wordsSha256: "a".repeat(64) }}),
             ...(live && { live }),
             schedules: [],
             coveredHeadSequence: 0n,
@@ -509,4 +514,35 @@ it.each(TO_WALKER)("stops a walking resident a visitor would $act.0 to", async (
     counted.push([events, taken]);
   }
   expect(counted[1]).toEqual(counted[0]);
+});
+
+it("brings a picture with the same live reads at 100 and 50,000 things", async () => {
+  const item = "12345678-1234-1234-1234-123456789abc";
+  const bring: Act = ["bring", "visitor.bring", {item}];
+  const counts = [];
+  for (const size of [100, 50_000]) {
+    const document = {
+      state: village(size),
+      schedules: seeded.value.bundle.schedules as typeof base.schedules,
+      randomState: serializeNamedRandomState(base.randomState),
+    };
+    expect(document.state.entities).toHaveLength(size);
+    const live = new LivePartition(document);
+    await step("open", ACTS[2]!, document, live);
+    live.settle(true);
+    const before = live.steps()!;
+    const result = await step("picture", bring, live.document, live);
+    expect(result.outcome).toBe("committed");
+    live.settle(true);
+    const taken = difference(live.steps()!, before);
+    expect(taken).toContainEqual(["materialized", 0]);
+    counts.push(taken);
+    expect(live.thing(broughtObjectId(item))).toMatchObject({spaceId: GREEN, archetypeId: "clockgrove.brought-photo@1"});
+    if (size === 100) {
+      const plain = await step("picture", bring, document);
+      expect(result.events).toEqual(plain.events);
+      expect(result.state!.stateHash).toBe(plain.state!.stateHash);
+    }
+  }
+  expect(counts[1]).toEqual(counts[0]);
 });
