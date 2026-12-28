@@ -65,8 +65,11 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
   await play(hit);
   await play({ kind: "hold", objectId: hammer, targetId: desk + ".piece-1" });
   expect(await look()).toContain(who + " lights board.");
-  await play({ kind: "sleep", minutes: 3 });
-  expect(await look()).toContain("board burned to ash.");
+  for (let minute = 0; minute < 3; minute++) await play({ kind: "sleep", minutes: 1 });
+  const after = (await call("play_look", { token: witness })).value;
+  expect
+    .soft(after.perceived, JSON.stringify(after.look?.elementFacts))
+    .toContain("board burned to ash.");
 
   const sky = await start("sunlight", true, undefined, {
     time: "play",
