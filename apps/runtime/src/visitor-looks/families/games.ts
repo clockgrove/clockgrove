@@ -23,7 +23,7 @@ import {
 } from "@clockgrove/persistence";
 import { withGameWritings, writingOffers } from "../../game-carryover.js";
 import { withGameKnowledge } from "../../game-knowledge.js";
-import { screenedHint } from "../../living-hints.js";
+import { recordedHint } from "../../living-hints.js";
 import { readScenePerceptions } from "../../scene-perceptions.js";
 import type { WordsModel } from "../../visitor-referee.js";
 import { walkthroughHint } from "../../walkthrough-hints.js";
@@ -118,7 +118,7 @@ declare module "../family.js" {
       gameId?: string,
       backTo?: string,
       model?: () => WordsModel | undefined,
-    ): Promise<Awaited<ReturnType<typeof screenedHint>> | Awaited<ReturnType<typeof wayBack>>>;
+    ): Promise<Awaited<ReturnType<typeof recordedHint>> | Awaited<ReturnType<typeof wayBack>>>;
   }
 }
 
@@ -234,7 +234,7 @@ export const gamesLookFamily: LookFamily<"games"> = {
       }
       const { authorization, installed, state, visitor } = read;
       const player = { ...visitor, principalId: authorization.principalId };
-      return screenedHint(
+      return recordedHint(
         read,
         gameHint(
           installed.policy.games,

@@ -863,7 +863,9 @@ export function gameHint(
         incomplete: true,
         reason: hint.withheld ? "prerequisite" : "inexpressible",
       }),
-      charged: player.hintCharges?.[player.paidHints?.indexOf(hint.points) ?? -1] ?? 0,
+      ...(player.hintCharges && {
+        charged: player.hintCharges[player.paidHints?.indexOf(hint.points) ?? -1],
+      }),
       hint: { gameId: open.gameId, game: game.name, level, text: text ?? fallback },
       ...(text !== undefined &&
         hint.cost > 0 && {

@@ -77,7 +77,7 @@ async function screen(
 }
 
 /** Store only the words returned, never a withheld candidate. */
-export async function screenedHint(
+export async function recordedHint(
   read: SightedRead,
   candidate: ReturnType<typeof gameHint>,
   level: GameHintLevel,
@@ -95,6 +95,27 @@ export async function screenedHint(
     });
     return candidate;
   }
+  const { reply, ruling, claim, quoted, given } = await screenedHint(read, candidate, model);
+  await recordHint(
+    read,
+    {
+      gameId: reply.gameId,
+      level,
+      text: reply.text,
+      cost: quoted ? candidate.payment!.cost : given ? (candidate.charged ?? 0) : 0,
+      outcome: quoted ? "quoted" : given ? "given" : "withheld",
+      ruling,
+    },
+    claim,
+  );
+  return { ok: true as const, hint: reply };
+}
+
+export async function screenedHint(
+  read: SightedRead,
+  candidate: Extract<ReturnType<typeof gameHint>, { ok: true }>,
+  model?: () => WordsModel | undefined,
+) {
   const { hint, fallback, payment } = candidate;
   const { ruling, claim } = candidate.incomplete
     ? { ruling: candidate.reason ?? "incomplete", claim: undefined }
@@ -110,17 +131,5 @@ export async function screenedHint(
     : cleared
       ? hint
       : { ...hint, text: fallback };
-  await recordHint(
-    read,
-    {
-      gameId: hint.gameId,
-      level,
-      text: reply.text,
-      cost: quote ? quote.cost : cleared ? candidate.charged : 0,
-      outcome: quote ? "quoted" : cleared ? "given" : "withheld",
-      ruling,
-    },
-    claim,
-  );
-  return { ok: true as const, hint: reply };
+  return { reply, ruling, claim, quoted: !!quote, given: cleared };
 }

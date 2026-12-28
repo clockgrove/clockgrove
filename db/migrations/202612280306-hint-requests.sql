@@ -28,7 +28,7 @@ CREATE TABLE clockgrove.hint_requests (
   outcome text NOT NULL CHECK (outcome IN ('given','quoted','withheld','refused')),
   ruling text NOT NULL,
   PRIMARY KEY (tenant_id,world_id,timeline_id,position),
-  FOREIGN KEY (tenant_id,world_id,timeline_id) REFERENCES clockgrove.timelines ON DELETE CASCADE
+  FOREIGN KEY (tenant_id,world_id,timeline_id) REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id) ON DELETE CASCADE
 );
 CREATE INDEX hint_player_page ON clockgrove.hint_requests
   (tenant_id,world_id,timeline_id,principal_id,persona_id,position);
