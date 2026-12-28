@@ -693,10 +693,18 @@ export function requireAbsentVisitor(
 }
 
 /** A deletion notice follows the original sender even after the item and its words are gone. */
-export function visitorBroughtItem(client: PostgreSqlClient, authorization: RuntimeAuthorizationContext, scope: VisitorScope, objectId: string) {
+export function visitorBroughtItem(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  scope: VisitorScope,
+  objectId: string,
+) {
   return withClientTransaction(client, { authorization }, async () => {
     const { values } = await authorizeReader(client, authorization, scope);
-    const {rows} = await client.query(`${speakerHistory} AND event_type='visitor.brought' AND payload->>'objectId'=$10 LIMIT 1`, [...values, objectId]);
+    const { rows } = await client.query(
+      `${speakerHistory} AND event_type='visitor.brought' AND payload->>'objectId'=$10 LIMIT 1`,
+      [...values, objectId],
+    );
     return rows.length !== 0;
   });
 }

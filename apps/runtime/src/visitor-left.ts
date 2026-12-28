@@ -54,7 +54,16 @@ export async function perceivedMedia(
   stored: HydratedWorldOwner,
   objectId: string,
 ) {
-  const history:{ids:string[]; placement?:{eventId:string;act:"drop"|"recalled";personaId:string;simulationTime:bigint;name?:string}}={ids:[]};
+  const history: {
+    ids: string[];
+    placement?: {
+      eventId: string;
+      act: "drop" | "recalled";
+      personaId: string;
+      simulationTime: bigint;
+      name?: string;
+    };
+  } = { ids: [] };
   const { personaId, worldMembershipId, principalId } = context;
   if (!personaId || !worldMembershipId) return history;
   const since = await visitorSince(
@@ -88,10 +97,16 @@ export async function perceivedMedia(
         objectId,
         perceived(event) {
           history.ids.push(event.eventId);
-          if(placedThing(event)===objectId) delete history.placement;
+          if (placedThing(event) === objectId) delete history.placement;
         },
-        placed(event,act,id,name) {
-          history.placement={eventId:event.eventId,act,personaId:id,simulationTime:event.simulationTime,...(name && {name})};
+        placed(event, act, id, name) {
+          history.placement = {
+            eventId: event.eventId,
+            act,
+            personaId: id,
+            simulationTime: event.simulationTime,
+            ...(name && { name }),
+          };
         },
       },
     },
@@ -143,9 +158,12 @@ export async function readVisitorLeft(
   );
   const person = (id: string) =>
     id === personaId ? { ...read.person(id), name: "You" } : read.person(id);
-  const known = placement ? [...leavings.filter(entry=>entry.act==="brought"),placement] : leavings;
+  const known = placement
+    ? [...leavings.filter((entry) => entry.act === "brought"), placement]
+    : leavings;
   const causes = known.map(({ eventId, act, personaId: id, simulationTime }) => {
-    const by = placement?.name && eventId === placement.eventId ? {id,name:placement.name} : person(id);
+    const by =
+      placement?.name && eventId === placement.eventId ? { id, name: placement.name } : person(id);
     const at = worldTime(simulationTime, dayLength);
     const category = act === "brought" ? "brought" : "left";
     return {

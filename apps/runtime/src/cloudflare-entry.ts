@@ -302,7 +302,6 @@ import { fastForwardPreviewPair } from "./preview-fast-forward.js";
 import { gameSender } from "./private-game-media-store.js";
 import { hostedReferee } from "./private-game-referee.js";
 import { privateGamePersonalDetailsWorld } from "./private-games.js";
-import { turnChoices } from "./turn-choices.js";
 import { privateWorldsPort } from "./private-worlds.js";
 import {
   observePlacement,
@@ -388,6 +387,7 @@ import {
   refusingAuthenticationProvider,
   type TrustedIssuerPort,
 } from "./trusted-issuers.js";
+import { turnChoices } from "./turn-choices.js";
 import type { RuntimeScope } from "./types.js";
 import { PostgreSqlUsageInspector } from "./usage.js";
 import { admitSpaceSpend } from "./usage-admission.js";
@@ -621,10 +621,16 @@ function mediaDeskPort(
   if (config === undefined || config === "invalid") return config;
   return {
     url: config.url,
-    expiresWithWorld: (scope,context) => withHyperdrivePostgreSqlClient(connection,client=>withClientTransaction(client,{authorization:worldAuthorization(context)},async()=>{
-      const {rows}=await client.query("SELECT clockgrove.media_expires_with_world($1,$2) AS expires",[scope.tenantId,scope.worldId]);
-      return (rows[0] as {expires:boolean}).expires;
-    })),
+    expiresWithWorld: (scope, context) =>
+      withHyperdrivePostgreSqlClient(connection, (client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          const { rows } = await client.query(
+            "SELECT clockgrove.media_expires_with_world($1,$2) AS expires",
+            [scope.tenantId, scope.worldId],
+          );
+          return (rows[0] as { expires: boolean }).expires;
+        }),
+      ),
     searchable: (scope) => {
       const index = mediaSearchIndex(env);
       return index?.tenant === scope.tenantId && index.world === scope.worldId;
@@ -4285,7 +4291,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         env.WORLD_MEDIA && {
           worldMedia: worldFactory(env.MEDIA_FACTORY, env.WORLD_MEDIA, connection),
         }),
-      turnChoices: (scope,context,choices) => withHyperdrivePostgreSqlClient(connection, client => turnChoices(client,scope,context,choices)),
+      turnChoices: (scope, context, choices) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          turnChoices(client, scope, context, choices),
+        ),
       mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
         const bringing = bringingOf(await installedPolicies(scope, context));
         // An unreadable cap lowers the level to off, as the Settings read reports it.

@@ -32,9 +32,9 @@ import {
   VISITOR_USE,
   VISITOR_WAIT,
   VISITOR_WITHDRAWN,
-  type WithdrawnPayload,
   type VisitorUsePayload,
   visitorOf,
+  type WithdrawnPayload,
   withBrought,
 } from "@clockgrove/application";
 import type {
@@ -63,8 +63,8 @@ import {
   handCrossing,
   heldToHeat,
   invitation,
-  parseWayFact,
   parseHoldFact,
+  parseWayFact,
   personaHolder,
   samePerson,
   sealedFactOf,
@@ -818,7 +818,7 @@ export async function readScenePerceptions(
     readonly mediaHistory?: {
       objectId: string;
       perceived(event: StoredEvent): void;
-      placed(event:StoredEvent,act:"drop"|"recalled",id:string,name?:string):void;
+      placed(event: StoredEvent, act: "drop" | "recalled", id: string, name?: string): void;
     };
     readonly guestEvidence?: {
       /** A recap keeps its own bounded items and needs no copy of the scene frames. */
@@ -1229,46 +1229,90 @@ export async function readScenePerceptions(
     // the event cut, while the former holder and both sides of a departure are known.
     if (media && visitors && placeIn(at)) {
       const id = media.objectId;
-      const fact = event.type === VISITOR_COMMONS ? (event.payload as {fact?:unknown}).fact : undefined;
+      const fact =
+        event.type === VISITOR_COMMONS ? (event.payload as { fact?: unknown }).fact : undefined;
       const recall = recallFactOf(fact);
       const release = parseHoldFact(fact);
-      const own = event.principalId === principalId && actingPersona === personaId &&
+      const own =
+        event.principalId === principalId &&
+        actingPersona === personaId &&
         event.attribution.worldMembershipId === worldMembershipId;
-      const prior = () => findEntity(entry.before.entities,id);
+      const prior = () => findEntity(entry.before.entities, id);
       const room = anchorIn(at);
-      const observer = observerIn(at,heard!==undefined);
-      const visible = async () => prior()?.spaceId === room &&
-        !(observer && visitorDark(observer.policy,room,at,observer.senses)) && await sees() &&
-        (!policy || perceivesVisitor(at,policy,{observerId,spaceId:room,ceiling:"full"},event.eventId,"sight")) &&
-        await shownThing(entry.before,observer,id,true);
+      const observer = observerIn(at, heard !== undefined);
+      const visible = async () =>
+        prior()?.spaceId === room &&
+        !(observer && visitorDark(observer.policy, room, at, observer.senses)) &&
+        (await sees()) &&
+        (!policy ||
+          perceivesVisitor(
+            at,
+            policy,
+            { observerId, spaceId: room, ceiling: "full" },
+            event.eventId,
+            "sight",
+          )) &&
+        (await shownThing(entry.before, observer, id, true));
       if (recall?.objectId === id && actingPersona) {
         const holder = prior()?.heldBy;
-        if (own || (holder?.kind==="persona" && holder.personaId===personaId && prior()?.spaceId===room && await shownThing(entry.before,observer,id)))
-          media.placed(event,"recalled",actingPersona);
-      } else if (release?.action==="release-holds" && own && release.roots.some(root=>root.objectId===id && !root.returned)) {
-        media.placed(event,"drop",release.by);
-      } else if (kernelEvent?.type==="lift.set-down" && kernelEvent.payload.objectId===id) {
-        const {by,bearers}=kernelEvent.payload;
-        const carrying=bearers.some(one=>one.kind==="persona" && one.personaId===personaId);
-        if (by.kind==="persona" && (await visible() || (carrying && by.personaId===personaId)))
-          media.placed(event,"drop",by.personaId);
+        if (
+          own ||
+          (holder?.kind === "persona" &&
+            holder.personaId === personaId &&
+            prior()?.spaceId === room &&
+            (await shownThing(entry.before, observer, id)))
+        )
+          media.placed(event, "recalled", actingPersona);
+      } else if (
+        release?.action === "release-holds" &&
+        own &&
+        release.roots.some((root) => root.objectId === id && !root.returned)
+      ) {
+        media.placed(event, "drop", release.by);
+      } else if (kernelEvent?.type === "lift.set-down" && kernelEvent.payload.objectId === id) {
+        const { by, bearers } = kernelEvent.payload;
+        const carrying = bearers.some(
+          (one) => one.kind === "persona" && one.personaId === personaId,
+        );
+        if (
+          by.kind === "persona" &&
+          ((await visible()) || (carrying && by.personaId === personaId))
+        )
+          media.placed(event, "drop", by.personaId);
       } else if (event.type === VISITOR_TRANSITION && actingPersona && !own) {
-        const holder=prior()?.heldBy;
-        const held=holder?.kind==="persona" && holder.personaId===actingPersona;
-        const lifted=entry.before.lifts?.some(l=>l.up && l.objectId===id && l.bearers.some(one=>one.kind==="persona" && one.personaId===actingPersona));
-        const left=findEntity(at.entities,id);
-        if ((held || lifted) && left && !left.heldBy && left.spaceId===room &&
-          !at.lifts?.some(l=>l.objectId===id && l.up) && placeBefore(decodeVisitorTransition(event))===room && await visible())
-          media.placed(event,"drop",actingPersona);
+        const holder = prior()?.heldBy;
+        const held = holder?.kind === "persona" && holder.personaId === actingPersona;
+        const lifted = entry.before.lifts?.some(
+          (l) =>
+            l.up &&
+            l.objectId === id &&
+            l.bearers.some((one) => one.kind === "persona" && one.personaId === actingPersona),
+        );
+        const left = findEntity(at.entities, id);
+        if (
+          (held || lifted) &&
+          left &&
+          !left.heldBy &&
+          left.spaceId === room &&
+          !at.lifts?.some((l) => l.objectId === id && l.up) &&
+          placeBefore(decodeVisitorTransition(event)) === room &&
+          (await visible())
+        )
+          media.placed(event, "drop", actingPersona);
       }
       if (entry.before.holdsFor !== at.holdsFor) {
-        for (const {action,hold} of holdChanges(event,entry.before,at)) {
-          if(action!=="set-down" || hold.objectId!==id ||
-            (visitorKey(hold.asker)!==visitorKey(identity) && (!hold.player || visitorKey(hold.player)!==visitorKey(identity)))) continue;
-          if(hold.helper.kind==="persona") media.placed(event,"drop",hold.helper.personaId);
+        for (const { action, hold } of holdChanges(event, entry.before, at)) {
+          if (
+            action !== "set-down" ||
+            hold.objectId !== id ||
+            (visitorKey(hold.asker) !== visitorKey(identity) &&
+              (!hold.player || visitorKey(hold.player) !== visitorKey(identity)))
+          )
+            continue;
+          if (hold.helper.kind === "persona") media.placed(event, "drop", hold.helper.personaId);
           else {
-            const helper=await shownThing(entry.before,observer,hold.helper.objectId);
-            if(helper) media.placed(event,"drop",helper.id,helper.name);
+            const helper = await shownThing(entry.before, observer, hold.helper.objectId);
+            if (helper) media.placed(event, "drop", helper.id, helper.name);
           }
         }
       }
@@ -1498,19 +1542,28 @@ export async function readScenePerceptions(
     // Erasure is personal news. It reveals neither the item's location nor the deleting caller.
     if (event.type === VISITOR_WITHDRAWN) {
       if (watching || !placeIn(at)) continue;
-      const {objectId, by} = event.payload as WithdrawnPayload;
+      const { objectId, by } = event.payload as WithdrawnPayload;
       const holder = findEntity(entry.before.entities, objectId)?.heldBy;
       const sender = await visitorBroughtItem(client, caller, visitorScope, objectId);
       if (!sender && !(holder?.kind === "persona" && holder.personaId === personaId)) continue;
-      const description = sender ? {
-        owner: "The world's owner deleted something you brought. It is gone.",
-        desk: "The file of something you brought was deleted by the media desk. It is gone.",
-        bringer: "You deleted something you brought. It is gone.",
-      }[by] : "Something you held is gone: it was deleted.";
-      await emit(event.partitionSequence, {eventId:event.eventId}, "handling", {
-        protocolVersion: 1, type: "perception", cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-withdrawal@1", reasonCode:"direct-target", modality:"system",
-        simulationTime:event.simulationTime, spaceId, detailLevel:"full", description,
+      const description = sender
+        ? {
+            owner: "The world's owner deleted something you brought. It is gone.",
+            desk: "The file of something you brought was deleted by the media desk. It is gone.",
+            bringer: "You deleted something you brought. It is gone.",
+          }[by]
+        : "Something you held is gone: it was deleted.";
+      await emit(event.partitionSequence, { eventId: event.eventId }, "handling", {
+        protocolVersion: 1,
+        type: "perception",
+        cursor: position(event.partitionSequence),
+        resolverVersion: "visitor-withdrawal@1",
+        reasonCode: "direct-target",
+        modality: "system",
+        simulationTime: event.simulationTime,
+        spaceId,
+        detailLevel: "full",
+        description,
       });
       continue;
     }

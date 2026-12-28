@@ -6,21 +6,24 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-
-import type { TurnChoices } from "../../turn-choices.js";
-import { assertContextScope } from "../requests.js";
 import { story } from "../../turn-art.js";
+import type { TurnChoices } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { availableMedia, type WorldMedia, worldTurn } from "../../world-media.js";
 import { type RouteGroup, route } from "../group.js";
+import { assertContextScope } from "../requests.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
   interface RouteBindings {
-    readonly turnChoices?: (scope:RuntimeScope, context:TrustedContext, choices:Partial<TurnChoices>) => Promise<TurnChoices>;
+    readonly turnChoices?: (
+      scope: RuntimeScope,
+      context: TrustedContext,
+      choices: Partial<TurnChoices>,
+    ) => Promise<TurnChoices>;
     readonly worldMedia?: WorldMedia;
   }
   interface RouteGroups {
@@ -66,22 +69,28 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               );
             let selection = turnMedia;
             if (turnMedia === "choices" || turnMedia === "preferred") {
-              assertContextScope(context,scope);
-              const options=record(body,"turn");
+              assertContextScope(context, scope);
+              const options = record(body, "turn");
               const change = turnMedia === "choices";
-              exactKeys(options,["scope","turnMedia"],change?["pictures","sound"]:["presents"],"turn");
-              const choices:Partial<TurnChoices>={};
-              for(const key of ["pictures","sound"] as const){
-                const value=options[key];
-                if(value===undefined) continue;
-                if(typeof value!=="boolean") throw new ContractDecodeError(key,"expected boolean");
-                choices[key]=value;
+              exactKeys(
+                options,
+                ["scope", "turnMedia"],
+                change ? ["pictures", "sound"] : ["presents"],
+                "turn",
+              );
+              const choices: Partial<TurnChoices> = {};
+              for (const key of ["pictures", "sound"] as const) {
+                const value = options[key];
+                if (value === undefined) continue;
+                if (typeof value !== "boolean")
+                  throw new ContractDecodeError(key, "expected boolean");
+                choices[key] = value;
               }
-              if(!server.bindings.turnChoices) return {answer:{content:[]},ok:!change};
-              const saved=await server.bindings.turnChoices(scope,context,choices);
-              if(change) return {answer:saved,ok:true};
-              if(!saved.pictures && !saved.sound) return {answer:{content:[]},ok:true};
-              selection=saved.pictures ? saved.sound ? "both":"pictures":"sound";
+              if (!server.bindings.turnChoices) return { answer: { content: [] }, ok: !change };
+              const saved = await server.bindings.turnChoices(scope, context, choices);
+              if (change) return { answer: saved, ok: true };
+              if (!saved.pictures && !saved.sound) return { answer: { content: [] }, ok: true };
+              selection = saved.pictures ? (saved.sound ? "both" : "pictures") : "sound";
             }
             const asked = literal(
               selection,

@@ -657,7 +657,9 @@ export async function mediaNotice(
         : []),
     ],
     deleting: [
-      ...(privateWorld ? ["When this private world is erased, your file and its words are erased with it."] : []),
+      ...(privateWorld
+        ? ["When this private world is erased, your file and its words are erased with it."]
+        : []),
       ...(expires
         ? [
             "What you bring stays in this game: when the game expires, its files and words are erased.",
@@ -1051,7 +1053,7 @@ export interface DeskAccess {
 
 /** The world's media desk: its signer, its store of items and the desk's erase route. */
 export interface MediaDeskPort extends DeskAccess {
-  expiresWithWorld?(scope:RuntimeScope,context:TrustedExecutionContext):Promise<boolean>;
+  expiresWithWorld?(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
   searchable?(scope: RuntimeScope): boolean;
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;
@@ -1692,7 +1694,12 @@ export async function answerMedia(
   if (route === "status" || route === "consent") {
     // The notice as the rules stand now; a yes to other words is no yes.
     const bringing = await port.bringing(scope, context);
-    const notice = await mediaNotice(bringing, port.expires, port.searchable?.(scope), privateWorld);
+    const notice = await mediaNotice(
+      bringing,
+      port.expires,
+      port.searchable?.(scope),
+      privateWorld,
+    );
     if (route === "consent") {
       if (input.agree === false)
         await port.uploads((store) => store.withdraw(authorization, scope));
