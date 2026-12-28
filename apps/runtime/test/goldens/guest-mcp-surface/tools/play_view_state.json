@@ -1,0 +1,27 @@
+{
+  "name": "play_view_state",
+  "description": "Read the player's look and complete choices in may.act without generating pictures.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true
+  },
+  "_meta": {
+    "ui": {
+      "visibility": [
+        "app"
+      ]
+    }
+  }
+}

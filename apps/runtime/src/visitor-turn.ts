@@ -41,6 +41,8 @@ export async function readVisitorTurn(
   const radio = radioRecord({
     place: { id: view.spaceId, name: view.name, description: view.description },
     people: visitors,
+    carried,
+    residents,
     things: view.entities,
     made,
     inventory: carried.map(({ id }) => id),

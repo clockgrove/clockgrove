@@ -15,7 +15,9 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
   const node = payload.kernelEvent;
   if (
     !Array.isArray(node) ||
-    !/"(playerVitals|waterHarm|harm|refusal|danger|dangerWarning)"/u.test(JSON.stringify(node))
+    !/"(playerVitals|waterHarm|harm|refusal|views|danger|dangerWarning)"/u.test(
+      JSON.stringify(node),
+    )
   )
     return payload;
   const { playerVitals, waterHarm, ...event } = decodeCanonicalNode(node) as Record<
@@ -24,6 +26,10 @@ export function withoutPlayerVitals(payload: Readonly<Record<string, unknown>>) 
   >;
   if (event.type === "wellbeing.integrated" && isRecord(event.payload)) {
     const { danger: _, dangerWarning: _warning, ...physical } = event.payload;
+    return { ...payload, kernelEvent: encodeCanonicalNode({ ...event, payload: physical }) };
+  }
+  if (event.type === "lift.carried" && isRecord(event.payload)) {
+    const { views, ...physical } = event.payload;
     return { ...payload, kernelEvent: encodeCanonicalNode({ ...event, payload: physical }) };
   }
   if (
@@ -85,9 +91,11 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
     };
   };
   const { player, fromDeepWater, ...told } = crossed.payload;
-  const { stances, visitor, companions, ...cargo } = told.cargo;
+  const { stances, visitor, companions, residentRounds, roundReturn, ...cargo } = told.cargo;
   if (
     fromDeepWater === undefined &&
+    residentRounds === undefined &&
+    roundReturn === undefined &&
     stances === undefined &&
     visitor === undefined &&
     companions === undefined &&
@@ -101,10 +109,13 @@ function withoutCarriedMinds<E extends Parameters<typeof withoutActBelief>[0]>(e
 
 /** A player's coming in without how they were when they left the world from another of its places. */
 function withoutFormerSelf<E extends Parameters<typeof withoutActBelief>[0]>(event: E): E {
-  const { from, arrivalWay, waterHarm, ...payload } = event.payload as Readonly<
+  const { from, arrivalWay, waterHarm, places, ...payload } = event.payload as Readonly<
     Record<string, unknown>
   >;
-  return from === undefined && arrivalWay === undefined && waterHarm === undefined
+  return places === undefined &&
+    from === undefined &&
+    arrivalWay === undefined &&
+    waterHarm === undefined
     ? event
     : { ...event, payload, payloadHash: computePayloadHash(payload) };
 }
@@ -125,7 +136,13 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
     isRecord(event.payload) &&
     ("setback" in event.payload || "fall" in event.payload)
   ) {
-    const { setback: _rule, wakeFrameId: _frame, fall: _fall, ...payload } = event.payload;
+    const {
+      places: _places,
+      setback: _rule,
+      wakeFrameId: _frame,
+      fall: _fall,
+      ...payload
+    } = event.payload;
     return { ...event, payload, payloadHash: computePayloadHash(payload) };
   }
   // An undo can retain another speaker's claim and identity for replay.
@@ -133,6 +150,7 @@ export function withoutBeliefs<E extends Parameters<typeof withoutActBelief>[0]>
     (event.type === VISITOR_COMMONS || event.type === CLOCK_POLICY_CHANGED) &&
     isRecord(event.payload)
   ) {
+    if ("places" in event.payload) return withoutFormerSelf(event);
     if ("battleHarm" in event.payload) {
       const { battleHarm: _private, ...payload } = event.payload;
       return { ...event, payload, payloadHash: computePayloadHash(payload) };

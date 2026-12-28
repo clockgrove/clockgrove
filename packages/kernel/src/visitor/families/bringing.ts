@@ -39,6 +39,7 @@ export interface BroughtThing {
  * the fingerprint of the words. Never the file, its name, the description or the transcript.
  */
 export interface BroughtPayload {
+  readonly recallWitnesses?: readonly string[];
   readonly objectId: ObjectId;
   readonly mediaId: string;
   readonly mediaKind: BroughtKind;

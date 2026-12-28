@@ -11,6 +11,7 @@ import { withContents } from "../relocation.js";
 import type { WorldSection } from "../section.js";
 import { SPATIAL_MAX_TIME } from "../spatial/parse.js";
 import { compareNames, validateOwnedPart } from "../state-checks.js";
+import { carriedFrom } from "../visitor-body.js";
 
 import type { WorldEvent } from "../world.js";
 
@@ -29,6 +30,10 @@ export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
   readonly completedLap?: true;
+  /** Retry cadence without a due job keeping the place awake. */
+  readonly retryAt?: SimTimeMs;
+  /** A returned walker waits for traffic from the refusing place. */
+  readonly waitForPlaceId?: string;
   readonly nextAt: SimTimeMs | null;
 }
 interface Transfer {
@@ -88,6 +93,8 @@ const cursors = z
     z.strictObject({
       actorId: z.string().min(1),
       completedLap: z.literal(true).optional(),
+      waitForPlaceId: z.string().min(1).optional(),
+      retryAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
       index: z.number().int().nonnegative(),
       nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
     }),
@@ -151,18 +158,26 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
     const carrier = characterHolder(
       event.type === "resident.gave" ? event.payload.recipientId : actorId,
     );
-    const moved = event.type === "resident.dropped" ? loose : { ...loose, heldBy: carrier };
+    const moved =
+      event.type === "resident.dropped"
+        ? loose
+        : { ...loose, heldBy: carrier, carriage: carriedFrom(thing, carrier) };
+    const moving = withContents(state.entities, [objectId]);
     const fitted = fitPart(
       bracesAfter(state, {
         ...advanced,
-        entities: state.entities.map((e) => (e === thing ? moved : e)),
+        entities: state.entities.map((e) =>
+          e === thing
+            ? moved
+            : moving.has(e.objectId) && !e.carriage
+              ? { ...e, carriage: carriedFrom(e, undefined, e.containment?.containerId) }
+              : e,
+        ),
       }),
       objectId,
       event.type === "resident.dropped",
     );
-    const after = fitted.elements
-      ? placedMaterials(fitted, withContents(fitted.entities, [objectId]), holderKey(carrier))
-      : fitted;
+    const after = fitted.elements ? placedMaterials(fitted, moving, holderKey(carrier)) : fitted;
     return event.type === "resident.gave"
       ? event.payload.passes.reduce(applyOwnershipPass, after)
       : event.payload.damage

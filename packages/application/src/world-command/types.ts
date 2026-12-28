@@ -175,6 +175,10 @@ type DeedEvidence = {
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   readonly canRestore?: boolean;
+  readonly recallElsewhere?: {
+    readonly entities: readonly WorldEntity[];
+    readonly visitors: readonly VisitorBody[];
+  };
   readonly restoreElsewhere?: readonly WorldEntity[];
   /** Offline exploration only. Never decoded from a visitor command. */
   readonly exploreOutcome?: WorldKernelInput["exploreOutcome"];
@@ -507,6 +511,12 @@ export interface LateChoiceStep {
 }
 
 export interface WorldCommandPorts {
+  /** A pure decision for the observer's history, never part of a receipt. */
+  readonly visitorHistory?: (
+    partitionId: string,
+    through: bigint,
+    possible: (state: import("@clockgrove/domain").WorldState) => boolean,
+  ) => void;
   readonly accountEvidence?: AccountEvidence;
   readonly utilityRun?: (
     policy: NonNullable<WorldBehaviorPack["policy"]["utility"]>,

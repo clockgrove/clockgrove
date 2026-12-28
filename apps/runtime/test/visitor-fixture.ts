@@ -78,6 +78,7 @@ type VisitorVariant =
   | "places"
   | "places-games"
   | "places-rounds"
+  | "dark-bearing"
   | "bearing";
 
 /** The dark variant's carrying world: a hammer too heavy to lift, an axe too big for the chest and the way north. */
@@ -322,12 +323,20 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         },
       }),
     });
-  } else if (variant === "bearing") {
+  } else if (variant === "bearing" || variant === "dark-bearing") {
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     const mobility = visitors.mobility!;
     await putResource(source, "policies", path, {
       ...visitors,
+      ...(variant === "dark-bearing" && {
+        spaces: visitors.spaces.map((room) =>
+          room.id === "beacon.tower" ? { ...room, dark: true } : room,
+        ),
+        entities: visitors.entities.map((item) =>
+          item.id === "beacon.hammer" ? { ...item, light: true } : item,
+        ),
+      }),
       bringing: {
         level: "words",
         photograph: { becomes: "a print", needsLight: false, perVisitor: 3, worldTotal: 9 },
@@ -553,7 +562,7 @@ export async function visitorFixture(
     spaceDefinitions: validated.value.spaces,
     contentHash: world.behavior.contentHash,
     ...(variant === "dark-carrying" && { facts: CARRYING_FACTS }),
-    ...(variant === "bearing" && { facts: BEARING_FACTS }),
+    ...((variant === "bearing" || variant === "dark-bearing") && { facts: BEARING_FACTS }),
   };
   const submit = (
     key: string,

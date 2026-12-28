@@ -83,12 +83,13 @@ export async function holdWords(shared: SharedPlay, token: string, words: string
  * While the world lives through the time an act took, it takes no other act, so nothing is open.
  * A repeat's look is as old as its first answer, so what is open now is read again.
  */
-async function tell(
+export async function tell(
   shared: SharedPlay,
   token: string,
   result: Fields,
   fresh: boolean,
 ): Promise<Fields> {
+  if (result.historical === true) return result;
   const { suggestions: _suggestions, ...told } = result;
   const seen = message(result.look);
   try {
@@ -138,6 +139,7 @@ async function tell(
       ...(seen && {
         look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
       }),
+      ...(world.gameScore !== undefined && { gameScore: world.gameScore }),
       time: world.time,
       may: {
         act,

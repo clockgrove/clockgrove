@@ -60,14 +60,19 @@ Set `residents` on a danger to include living residents and animals with needs.
 Each gets the warnings in its own room and loses all health at the deadline.
 Leaving resets exposure. Omit the flag or set it to false for players alone.
 
-Omit `setback` for final death. Otherwise name an open visitor space outside the
+With `playerNeeds.finalDeath` true, confirmed death clears that timeline's saves
+and blocks undo, even with a setback. By default death leaves
+history intact. At zero health, ask with `fatal`. A fresh look repeats the
+private question and both answers in `condition.fatalQuestion` while it applies.
+
+Omit `setback` for permanent bodily death. Otherwise name an open visitor space outside the
 dangers. Drop all directly carried things with `"all"`, or list distinct visitor
 entity ids to drop even from inside a kept bag. Dropped containers keep their
 contents. An empty list keeps everything. Set `extinguish` to put out carried
 lights and unsealed fires, including those dropped. Deduct `healthCost` from
 10000 on waking. A cost of 0 through 9999 leaves the player alive.
 
-[word-budget]: # (174)
+[word-budget]: # (269)
 
 ## Harm from others and the world
 

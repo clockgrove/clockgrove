@@ -19,6 +19,7 @@ import {
   type RelationshipPolicy,
   relationshipIdOf,
   relationshipsOn,
+  startingTrust,
 } from "./relationships.js";
 
 export type TeachingCandidate =
@@ -85,7 +86,7 @@ function trustAt(input: WorldKernelInput, choice: TeachingChoiceInput, actorId: 
     }
   }
   return latest === undefined
-    ? policy.strangerTrust
+    ? startingTrust(policy, choice.recipientId, actorId)
     : Math.max(
         0,
         latest.magnitude -

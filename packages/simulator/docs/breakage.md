@@ -143,7 +143,7 @@ change in the game.
   them now.
 
 `session.whyChain(thing)` tells the same chain as the reader perceived it, oldest step first, for a
-[Why strip](../../../apps/media-desk/docs/media-desk.md#why-strips). `thing` is the id their answer
+[Why strip](../../../docs/protocols/private-games/requests.md). `thing` is the id their answer
 shows, or the pack id of a thing they saw change; for any other it is undefined.
 
 - **A change** they saw happen, or made where they could see, is

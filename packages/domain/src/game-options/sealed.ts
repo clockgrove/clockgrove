@@ -342,10 +342,7 @@ export function roundRefusal(
     return no("round-closed", `${what}${next}`);
   }
   if (closed || expired)
-    return no(
-      "round-closed",
-      `Round ${asked} closed because ${CLOSED_BY[closed ?? "time"]}, and is being settled. What you gave before stands.`,
-    );
+    return no("round-closed", `Round ${asked} is being settled. What you gave before stands.`);
   if (phase?.rule !== "sealed") return no("round-not-open", "No round is open now.");
   if (!open.turn?.seats.some((one) => samePerson(one, who)))
     return no("not-ordering", "Only players asked when this round opened may order.");
@@ -476,7 +473,13 @@ export const option: GameOption = {
       apply({ fact, open, time, changed }) {
         if (fact.action !== "game-closed" || !open.turn) throw new TypeError("expected a closing");
         const { chosen } = fact;
-        const { waits: _waits, remindAt: _remind, deadline: _deadline, ...turn } = open.turn;
+        const {
+          waits: _waits,
+          announcedDeadline: _announced,
+          remindAt: _remind,
+          deadline: _deadline,
+          ...turn
+        } = open.turn;
         return changed({
           turn: { ...turn, closed: fact.by },
           // The round waited for its players: that time is not time they were gone (`abandonAfterMs`).
@@ -575,13 +578,19 @@ export function readSealed(
     fail(CODE, `${field}.remindMs`, "expected a deadlineMs to remind of");
   return {
     ...asks,
-    from: oneOf(row.from, `${field}.from`, ["everyone", "leader"]),
+    from:
+      row.from === undefined
+        ? "everyone"
+        : oneOf(row.from, `${field}.from`, ["everyone", "leader"]),
     conflicts: oneOf(
       row.conflicts,
       `${field}.conflicts`,
       asks.choose?.by === "pick" ? ["none", "first", "lot", "all"] : ["none", "first", "lot"],
     ),
-    missing: oneOf(row.missing, `${field}.missing`, ["hold", "leave"]),
+    missing:
+      row.missing === undefined
+        ? "hold"
+        : oneOf(row.missing, `${field}.missing`, ["hold", "leave"]),
     ...(row.remindMs !== undefined && {
       remindMs: whole(row.remindMs, `${field}.remindMs`, 1, (deadlineMs as number) - 1),
     }),

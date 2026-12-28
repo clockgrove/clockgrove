@@ -8,6 +8,7 @@ import type {
   VisitorDeclarationId,
 } from "./declaration.js";
 import * as listed from "./declarations.generated.js";
+import { checkGroup } from "./errors.js";
 import { compareText, type Rec } from "./validation/shape.js";
 import type {
   CoreEntityField,
@@ -98,5 +99,6 @@ const steps = [
  * order: `early` those before the spaces and things are read, then the rest.
  */
 export function readPolicyFields(raw: Rec, reading: PolicyReading, early: boolean): void {
-  for (const { order, take } of steps) if (order < 0 === early) take(raw, reading);
+  for (const { order, take } of steps)
+    if (order < 0 === early) checkGroup(reading.report, () => take(raw, reading));
 }

@@ -128,6 +128,11 @@ export function goneTogether(
       const bodies = new Set<string>([...(objectId ? [objectId] : []), ...along]);
       for (const entity of cargo.entities)
         if (bodies.has(entity.objectId) && isCharacter(entity)) walkers.add(entity.objectId);
+      // A recall has already judged the entire returning subtree under the owner lock.
+      if (event.payload.recall) {
+        for (const entity of cargo.entities) gone.add(entity.objectId);
+        continue;
+      }
       // What a character holds goes with it, whoever handed it over. Nothing is sent out of the hands
       // of a player, or of a character who stays.
       const going = new Set<string>(cargo.entities.map(({ objectId: id }) => id));

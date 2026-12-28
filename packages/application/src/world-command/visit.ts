@@ -74,6 +74,7 @@ export { perceptionNames } from "./reads/perception.js";
 
 /** A visitor's admitted act, as the kernel step is handed it. */
 export interface Visit {
+  readonly visitorHistory?: WorldCommandPorts["visitorHistory"];
   /** Inspect the scene as the admitted actor before a projected action. */
   readonly inspect?: (act: VisitorAct) => void;
   readonly admitted: AdmittedVisitorAct;
@@ -130,7 +131,11 @@ export function visitorPlace(
     family: admitted.family,
     command: request.command,
   };
-  const input = { policy, anchor, personaId, world, behavior };
+  const places =
+    type === "visitor.move"
+      ? locked.live?.visitors.body(locked.departing ?? actingPlayer(request))?.places
+      : undefined;
+  const input = { policy, anchor, personaId, world, behavior, places };
   const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
   const named = new Set<string>(reads.named);
@@ -143,7 +148,7 @@ export function visitorPlace(
     referenced: new Set(),
     receivers: new Set(named),
   };
-  if (reads.localOwners && anchor && locked.live)
+  if (reads.localVisitors && anchor && locked.live)
     for (const body of locked.live.visitors.standing(anchor)) place.personas.push(body.personaId);
   // A vote can start someone else’s requested rest in another room.
   if (
@@ -223,6 +228,40 @@ export function runVisit(
     };
     request = { ...request, command: { ...request.command, attribution } };
     senses = sensesOf(visitorsOf(state), player);
+  }
+  if (visit.visitorHistory && request.route && !standing && !departing) {
+    const { live: _live, ...snapshot } = locked;
+    const trial = { admitted, installed, referee: undefined };
+    visit.visitorHistory(request.route.partitionId, snapshot.coveredHeadSequence, (prior) => {
+      const bodies = visitorsOf(prior);
+      const body = bodies.body(player);
+      if (!body) return false;
+      const command = { ...request.command, expected: { partitionRevision: prior.revision } };
+      const result = runVisit(
+        trial,
+        { ...request, command },
+        {
+          ...snapshot,
+          visitorAnchor: body.spaceId,
+          revision: prior.revision,
+          document: { ...snapshot.document, state: prior },
+          ...(snapshot.holdings && {
+            holdings: { ...snapshot.holdings, possessions: bodies.held() },
+          }),
+        },
+        attribution,
+        behavior,
+        prior,
+        sensesOf(bodies, player),
+        undefined,
+        bodies.shared(),
+      );
+      return (
+        result.outcome === "committed" ||
+        (result.stableResult as { refusal?: { code?: string } }).refusal?.code ===
+          "confirmation-required"
+      );
+    });
   }
   const returning =
     !standing && locked.players?.find((p) => visitorKey(p) === visitorKey(player))?.steppedOut;

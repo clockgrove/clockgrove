@@ -12,7 +12,7 @@ import {
   type RelationshipRevisedPayload,
   type RelationshipType,
 } from "@clockgrove/contracts";
-import { type RelationshipPolicy, relationshipsOn } from "./relationships.js";
+import { type RelationshipPolicy, relationshipsOn, startingTrust } from "./relationships.js";
 
 /** How a character meets someone: with an open mind, a question, a refusal, or not at all. */
 export type RegardResponse = "welcome" | "question" | "refuse" | "avoid";
@@ -187,7 +187,12 @@ function afterForgiveness(input: RegardInput): BeliefRevisedPayload[] {
  */
 export function regardFor(input: RegardInput): Regard {
   const { holderId, personId, at, deeds, policy } = input;
-  const regard = { trust: policy.strangerTrust, affection: 0, familiarity: 0, fear: 0 };
+  const regard = {
+    trust: startingTrust(policy, holderId, personId),
+    affection: 0,
+    familiarity: 0,
+    fear: 0,
+  };
   const wrongs: Weighed[] = [];
   const kindnesses: Weighed[] = [];
   let distrust = 0;

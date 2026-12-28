@@ -243,7 +243,7 @@ export function searchMove(
   const actor = state.entities.find((thing) => thing.objectId === last.objectId);
   if (!map || !isCharacter(actor) || actor.objectId === mover) return;
   if (actor.spaceId === last.spaceId) return [];
-  return characterWalk(context, state, schedules, actor, map, last.spaceId);
+  return characterWalk(context, state, schedules, actor, map, last.spaceId)?.events;
 }
 
 export function characterWalk(
@@ -261,7 +261,9 @@ export function characterWalk(
     !state.place || state.spatialFrames.some((frame) => frame.frameId === frameId);
   const rooms = characterRooms(
     map,
-    map.spaceDefinitions.flatMap(({ id, frame }) => (frame && here(frame) ? [{ id, frame }] : [])),
+    map.spaceDefinitions.flatMap(({ id, frame }) =>
+      frame && (here(frame) || (exit !== undefined && id === destination)) ? [{ id, frame }] : [],
+    ),
     state,
   );
   const ways = new Map(
@@ -310,5 +312,5 @@ export function characterWalk(
       },
     },
   } as unknown as WorldKernelInput);
-  return nested.ok ? nested.result.events : undefined;
+  return nested.ok ? nested.result : undefined;
 }

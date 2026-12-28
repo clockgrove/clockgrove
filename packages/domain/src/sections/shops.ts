@@ -39,6 +39,37 @@ const listing = z
 // The same bound on player and resident listings keeps both lookups small.
 // package-export
 export const MAX_STALLS = 64;
+const revisions = z
+  .array(
+    z
+      .strictObject({
+        stockId: id,
+        revision: z.string().regex(/^(0|[1-9][0-9]*)$/),
+      })
+      .readonly(),
+  )
+  .min(1)
+  .max(MAX_STALLS)
+  .refine((rows) => new Set(rows.map((row) => row.stockId)).size === rows.length)
+  .readonly();
+
+const changed = z.strictObject({ action: z.literal("quotes-changed"), revisions });
+
+// package-export
+export function quoteChangesOf(payload: unknown) {
+  if (
+    typeof payload !== "object" ||
+    !payload ||
+    !("action" in payload) ||
+    payload.action !== "quotes-changed"
+  )
+    return;
+  const parsed = changed.safeParse(payload);
+  if (!parsed.success)
+    throw new DomainValidationError("visitor.holding", "invalid quote revisions");
+  return parsed.data.revisions;
+}
+
 const stall = z
   .strictObject({
     personaId: id,
@@ -94,6 +125,7 @@ const sales = z
 const stallFact = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("shop-buy"), ...exchange }),
   z.strictObject({ action: z.enum(["shop-sell", "shop-work"]), ...exchange, offerId: id }),
+  z.strictObject({ action: z.literal("shop-service"), ...payment, receipt, offerId: id }),
   z.strictObject({ action: z.literal("shop-rent"), ...payment, offerId: id }),
   z.strictObject({ action: z.literal("stall-post"), stall }),
   z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
@@ -129,7 +161,13 @@ const paymentTerms = {
   amount: positive,
 };
 const playerOffer = z
-  .discriminatedUnion("purpose", [
+  .union([
+    z.strictObject({
+      ...paymentTerms,
+      purpose: z.literal("wages"),
+      service: z.enum(["mend", "plot-water"]),
+      targetId: id,
+    }),
     z.strictObject({ ...paymentTerms, purpose: z.literal("rent") }),
     z.strictObject({ ...paymentTerms, purpose: z.enum(["purchase", "wages"]), receiveId: id }),
   ])
@@ -158,11 +196,12 @@ type Payment = Readonly<{
 
 declare module "../section.js" {
   interface WorldSections {
-    shops: { state: "stalls" | "saleStories"; policy: "shops"; events: Payment };
+    shops: { state: "stalls" | "saleStories" | "quoteRevisions"; policy: "shops"; events: Payment };
   }
 }
 declare module "../world.js" {
   interface WorldState {
+    readonly quoteRevisions?: z.infer<typeof revisions>;
     readonly saleStories?: readonly z.infer<typeof sale>[];
     readonly stalls?: readonly z.infer<typeof stall>[];
   }
@@ -175,6 +214,17 @@ declare module "../world.js" {
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
   state: {
+    quoteRevisions: {
+      order: 92,
+      check({ quoteRevisions, revision }) {
+        if (
+          quoteRevisions !== undefined &&
+          (!revisions.safeParse(quoteRevisions).success ||
+            quoteRevisions.some((row) => BigInt(row.revision) > revision))
+        )
+          throw new DomainValidationError("state.quoteRevisions", "invalid quote revisions");
+      },
+    },
     saleStories: {
       order: 91,
       check({ saleStories }) {
@@ -231,6 +281,7 @@ export const shopsSection: WorldSection<"shops"> = {
             "policy.shops.money",
             "expected a declared amount that splits",
           );
+        const services = new Set<string>();
         const offerIds = new Set<string>();
         for (const [index, offer] of result.data.playerOffers?.entries() ?? []) {
           if (offerIds.has(offer.id))
@@ -239,6 +290,15 @@ export const shopsSection: WorldSection<"shops"> = {
               "expected a unique player offer",
             );
           offerIds.add(offer.id);
+          if ("service" in offer) {
+            const job = `${offer.service}:${offer.targetId}`;
+            if (services.has(job))
+              throw new EnvironmentValidationError(
+                `policy.shops.playerOffers.${index}.targetId`,
+                "expected one wage per service and target",
+              );
+            services.add(job);
+          }
         }
         const stock = new Set<string>();
         const sellers = new Set(result.data.listings.map((entry) => entry.actorId));

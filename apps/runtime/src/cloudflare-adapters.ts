@@ -545,6 +545,32 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
   }
 }
 
+function sealedDue(clock: ClockOwnerState | undefined, through: bigint) {
+  return (
+    clock?.policy.running &&
+    !clock.previewStopped &&
+    clock.sealedDeadline !== undefined &&
+    clock.sealedDeadline <= through
+  );
+}
+
+function sealedAct({ type, payload }: WorldCommandInput["command"]) {
+  if (
+    type !== "visitor.commons" ||
+    !payload ||
+    typeof payload !== "object" ||
+    !("action" in payload)
+  )
+    return false;
+  const { action } = payload;
+  if (!action || typeof action !== "object" || !("kind" in action)) return false;
+  return (
+    action.kind === "game-orders" ||
+    action.kind === "game-choose" ||
+    action.kind === "game-withdraw"
+  );
+}
+
 async function tracedCommand<T>(
   traceId: string,
   parentSpanId: string | undefined,
@@ -1825,27 +1851,55 @@ export class SpaceDO extends OwnerAdapter {
     await this.retainAlarm(scope, await this.claimAlarmGeneration(scope));
   }
 
-  /** Reads may beat the native alarm, even in a town that never rests. Check the
-   * place first, then recheck the durable schedule after queued writes drain. */
+  /** One due wake, with the mailbox lane held and earlier place writes drained. */
+  private async sealedStep(
+    scope: RuntimeScope,
+    generation: bigint,
+    through: bigint,
+    steps: number,
+    previous?: bigint,
+  ) {
+    let settledAt: bigint | undefined;
+    const plan = await this.withOwner(async (owner) => {
+      let read: ClockOwnerState | undefined;
+      const next = await owner.clockAlarmPlan(scope, through, generation, undefined, (clock) => {
+        read = clock;
+      });
+      if (!read || !sealedDue(read, through)) return;
+      await this.retainAlarm(scope, generation);
+      // As on command catch-up, leave excess work to recovery or the next read.
+      if (steps >= OVERDUE_DEADLINE_LIMIT) throw new WorldCatchingUpError();
+      const at = next.gameDeadline;
+      if (at === undefined || (previous !== undefined && at <= previous))
+        throw new WorldCatchingUpError();
+      settledAt = at;
+      this.hydrated([await owner.expireGames(scope, read, generation)]);
+      return owner.clockAlarmPlan(scope, through, generation);
+    }, true);
+    if (plan?.played) this.livePlayed(scope);
+    else if (plan) await this.reconcile(scope, generation, plan);
+    return plan && { ...plan, at: settledAt };
+  }
+
+  private mayHaveDueGame(scope: RuntimeScope, through: bigint) {
+    const facts = this.place?.journal.alarmFacts(scope);
+    return facts?.some(
+      (f) => f.policy.running && f.gameDeadline != null && f.gameDeadline <= through,
+    );
+  }
+
+  /** Reads may beat the native alarm, even in a town that never rests. */
   private async settleBeforeRead(scope: RuntimeScope): Promise<void> {
     const through = this.now();
-    const facts = this.place?.journal.alarmFacts(scope);
+    const possible = this.mayHaveDueGame(scope, through);
+    if (possible === false) return;
     if (
-      facts &&
-      !facts.some((f) => f.policy.running && f.gameDeadline != null && f.gameDeadline <= through)
-    )
-      return;
-    const due = (clock: ClockOwnerState | undefined) =>
-      clock?.policy.running &&
-      !clock.previewStopped &&
-      clock.sealedDeadline !== undefined &&
-      clock.sealedDeadline <= through;
-    if (
-      !facts &&
-      !due(
+      possible === undefined &&
+      !sealedDue(
         await this.withOwner((owner) =>
           owner.reader.clockOwner(scope, undefined, undefined, undefined, true),
         ),
+        through,
       )
     )
       return;
@@ -1858,31 +1912,9 @@ export class SpaceDO extends OwnerAdapter {
       await this.lived();
       const more = await this.admit({ kind: "resume", scope }, scope, async () => {
         const generation = await this.claimAlarmGeneration(scope);
-        const plan = await this.withOwner(async (owner) => {
-          let read: ClockOwnerState | undefined;
-          const next = await owner.clockAlarmPlan(
-            scope,
-            through,
-            generation,
-            undefined,
-            (clock) => {
-              read = clock;
-            },
-          );
-          if (!read || !due(read)) return;
-          await this.retainAlarm(scope, generation);
-          // As on command catch-up, leave excess work to recovery or the next read.
-          if (steps >= OVERDUE_DEADLINE_LIMIT) throw new WorldCatchingUpError();
-          const at = next.gameDeadline;
-          if (at === undefined || (previous !== undefined && at <= previous))
-            throw new WorldCatchingUpError();
-          previous = at;
-          this.hydrated([await owner.expireGames(scope, read, generation)]);
-          return owner.clockAlarmPlan(scope, through, generation);
-        }, true);
+        const plan = await this.sealedStep(scope, generation, through, steps, previous);
         if (!plan) return false;
-        if (plan.played) this.livePlayed(scope);
-        else await this.reconcile(scope, generation, plan);
+        previous = plan.at;
         return plan.gameDeadline !== undefined && plan.gameDeadline <= through;
       });
       if (!more) break;
@@ -2462,6 +2494,7 @@ export class SpaceDO extends OwnerAdapter {
         this.utilityAdapter(),
         this.lateChoices,
       ),
+      (client) => composeArtifactStore(this.environment, client),
     );
   }
   /**
@@ -3088,6 +3121,8 @@ export class SpaceDO extends OwnerAdapter {
     // waits for the commit.
     if (!input.previewStep && !input.scope.timelineId.startsWith("branch:")) {
       const visiting = isVisitorCommand(input.command.type);
+      const sealed = sealedAct(input.command);
+      let wakes = 0;
       let played = false;
       /** The act's answer; `undefined` when time an earlier one took is still to be lived through. */
       const act = () =>
@@ -3102,6 +3137,20 @@ export class SpaceDO extends OwnerAdapter {
               const generation = await this.claimAlarmGeneration(input.scope);
               await this.retainAlarm(input.scope, generation);
               const journal = this.placeJournal(input.scope, generation);
+              // An earlier act in this batch may have just closed the round. Check here,
+              // before stepping this act, and give each due wake its own admission.
+              if (sealed) {
+                const through = this.now();
+                if (
+                  this.mayHaveDueGame(input.scope, through) !== false &&
+                  (await journal.exclusive(() =>
+                    this.sealedStep(input.scope, generation, through, wakes),
+                  ))
+                ) {
+                  wakes++;
+                  return undefined;
+                }
+              }
               if (visiting && !this.playedKnown) {
                 const before = await this.withOwner((owner) =>
                   owner.clockAlarmPlan(input.scope, this.now(), generation, journal),
@@ -3359,7 +3408,8 @@ export class SpaceDO extends OwnerAdapter {
     });
   }
   /**
-   * After any due sealed rounds, the look itself reads the place without taking a mailbox turn. `rested`: a private world may have been at rest,
+   * After any due sealed rounds, the look itself reads the place without taking a mailbox turn.
+   * It can record read progress when requested. `rested`: a private world may have been at rest,
    * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
    */
   async lookAround(
@@ -3367,6 +3417,7 @@ export class SpaceDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    remember = false,
   ): Promise<WorldCommandRpcReply<{ look: VisitorLook; rested: boolean }>> {
     return withTrace({ traceId, spanId }, () =>
       worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
@@ -3376,7 +3427,13 @@ export class SpaceDO extends OwnerAdapter {
         return this.withOwner(async (owner) => {
           const rested = await this.rested(owner, scope);
           return {
-            look: await owner.look(scope, context, this.looks, hasMemberPlay(this.environment)),
+            look: await owner.look(
+              scope,
+              context,
+              this.looks,
+              hasMemberPlay(this.environment),
+              remember && !rested ? owner.lookCheckpoint(scope, context) : undefined,
+            ),
             rested,
           };
         });

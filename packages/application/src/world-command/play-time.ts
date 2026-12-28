@@ -317,7 +317,9 @@ export function afterTimedAct(
   length: bigint,
   participants: readonly string[],
 ): TimelineClockPolicy {
-  const { until, shared } = shareTime(clockPolicy.shared, now, length, participants);
+  // A crossing can advance this place beyond the last interval its players shared.
+  const previous = now > clockPolicy.simulationAnchor ? undefined : clockPolicy.shared;
+  const { until, shared } = shareTime(previous, now, length, participants);
   return { ...playedClockPolicy(clockPolicy, until), ...(shared && { shared }) };
 }
 

@@ -159,7 +159,7 @@ In a deed policy, `encounters` enables any subset of these independent choices.
 - **Forgive** sets aside wrongs preceding a known kindness by the same person
   (positive trust weight without added fear). Compare deed times, then known
   revisions on a tie. Its bonus fades normally. Forgiven deeds remain tellable.
-- **Fetch** at `avoidAtFear` calls for help over a wrong. Respondents with a trust edge
+- **Fetch** at `avoidAtFear` calls for help over a wrong. Respondents with authored or learned trust
   toward the caller rank by their own current trust in the caller (at least 5000),
   then smaller actor ID. Only a free resident who recognizes the voice and can walk
   the exit can answer. Agreed help and open conversations take priority. One arrival
@@ -241,3 +241,9 @@ fresh trail suggests height, even as the resident's own steps replace it.
 Neither clue identifies a person.
 
 [word-budget]: # (65)
+
+## Forced doors
+
+Breaking an exit fastening whose declared space is a resident's `manner.home`
+counts as forcing their door, from either side. Witnesses perceive the act
+where the breaker stood. No object ownership or remote notice follows from home.

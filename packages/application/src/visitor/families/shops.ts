@@ -137,6 +137,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
     const purses = things.filter((t) => t.held && t.entity.resource?.kind === money);
     const held = things.filter((t) => t.held);
     for (const terms of [...behavior.shops.listings, ...(behavior.shops.playerOffers ?? [])]) {
+      if ("service" in terms) continue;
       const resident = things.find((t) => t.objectId === terms.actorId);
       if (!resident) continue;
       const stock =
@@ -161,7 +162,12 @@ export const shopsFamily: VisitorFamily<"shops"> = {
               purseId,
               goodsId: pile.id,
               unitPrice: quote.unitPrice,
-              stockTag: shopStockTag(act.installed.shopQuoteSalt, terms.stockId, quote.available),
+              stockTag: shopStockTag(
+                act.installed.shopQuoteSalt,
+                terms.stockId,
+                quote.available,
+                state.quoteRevisions,
+              ),
             };
             says = `buy one ${kind} from ${resident.name}`;
           } else {
@@ -270,6 +276,14 @@ export const shopsFamily: VisitorFamily<"shops"> = {
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
-      replayFact(state, payload, parseStallFact, applyStallFact),
+      replayFact(
+        state,
+        payload,
+        (record) => {
+          const fact = parseStallFact(record);
+          return fact?.action === "shop-service" ? undefined : fact;
+        },
+        applyStallFact,
+      ),
   },
 };

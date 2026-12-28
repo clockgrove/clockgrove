@@ -23,6 +23,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(notice.seenBy).toContain("write on it, tear it up or answer it");
     expect(notice.deleting).toContain("can't be brought back");
     const bring = async ({ token }: Body, kind: string) => {
+      const { notice } = await tool("shared_media", { token });
       const file = { kind, upload: btoa(`a ${kind}`), agree: notice.version };
       const { uploadId, item } = (await tool("shared_media_send", { token, ...file })).upload;
       const { outcome } = await tool("shared_bring", { token, item });

@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
+import { screenedByCover } from "../world/pursuit.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { describeHold, thingFasteningHold, withFastenings } from "./fastenings.js";
 import {
@@ -97,6 +98,7 @@ export interface InView {
   readonly entity: WorldEntity;
   readonly loose: boolean;
   readonly held: boolean;
+  readonly carriedOpenly?: true;
 }
 
 /** What is in view across `rooms`, in one pass over the world's entities. */
@@ -107,10 +109,25 @@ function inView(
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
   observer?: VisitorObserver,
+  showCarried = false,
 ) {
   policy = withFastenings(policy, current.state);
   const holders = lookup ?? holdersOf(current.possessions);
   const view = new Map<string, InView>();
+  const visiblePeople = new Set<string>();
+  if (showCarried) {
+    for (const body of current.state.visitors ?? []) {
+      if (
+        body.spaceId &&
+        rooms.has(body.spaceId) &&
+        !body.steppedOut &&
+        !screenedByCover(current.state, body.spaceId, body.coverId)
+      )
+        visiblePeople.add(body.personaId);
+    }
+  }
+  const residents = new Map<string, WorldEntity[]>();
+
   const contents = new Map<ObjectId, WorldEntity[]>();
   for (const entity of current.state.entities) {
     visit();
@@ -121,7 +138,18 @@ function inView(
       continue;
     const holder = op(holders.get(entity.objectId));
     const held = holder?.kind === "persona" && holder.personaId === personaId;
-    if (holder && !held) continue;
+    if (holder && !held) {
+      if (!showCarried) continue;
+      if (holder.kind === "character") {
+        const goods = residents.get(holder.objectId) ?? [];
+        goods.push(entity);
+        residents.set(holder.objectId, goods);
+        continue;
+      }
+      if (!visiblePeople.has(holder.personaId)) continue;
+      view.set(entity.objectId, { entity, loose: true, held: false, carriedOpenly: true });
+      continue;
+    }
     const parent = entity.containment?.containerId;
     if (!parent) op(view.set(entity.objectId, { entity, loose: true, held }));
     else if (!holder) {
@@ -129,6 +157,15 @@ function inView(
       children.push(entity);
       op(contents.set(parent, children));
     }
+  }
+  for (const [id, goods] of residents) {
+    const resident = view.get(id);
+    const item = visitorItemById(policy, id);
+    if (!resident?.loose || !item || !visitorItem(policy, observer, item, true, resident.entity))
+      continue;
+    for (const entity of goods)
+      if (entity.spaceId === resident.entity.spaceId)
+        view.set(entity.objectId, { entity, loose: true, held: false, carriedOpenly: true });
   }
   if (!contents.size) return view;
   const open = new Set<string>();
@@ -153,7 +190,7 @@ function inView(
   const light =
     observer && contents.size ? lighting(policy, current.state, observer.senses) : undefined;
   // Map iteration also visits newly reached open containers. A cycle has no reachable root.
-  for (const { entity } of view.values()) {
+  for (const { entity, carriedOpenly } of view.values()) {
     visit();
     const kind = entity.archetypeId.split("@")[0]!;
     const lid = lids && op(lids.get(entity.objectId));
@@ -163,7 +200,7 @@ function inView(
     )
       continue;
     // Never expand a container the observer has yet to find, even for an issued child handle.
-    if (light && contents.has(entity.objectId)) {
+    if (!carriedOpenly && light && contents.has(entity.objectId)) {
       const item = index.itemsOf(entity.objectId)[0];
       if (item?.discoverBy) {
         const lit = !light.dark(entity.spaceId);
@@ -174,7 +211,14 @@ function inView(
     for (const child of op(contents.get(entity.objectId)) ?? []) {
       visit();
       if (child.spaceId === entity.spaceId)
-        op(view.set(child.objectId, { entity: child, loose: false, held: false }));
+        op(
+          view.set(child.objectId, {
+            entity: child,
+            loose: false,
+            held: false,
+            ...(carriedOpenly && { carriedOpenly }),
+          }),
+        );
     }
   }
   return view;
@@ -193,6 +237,7 @@ export function visitorInView(
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
+  showCarried = false,
 ): ReadonlyMap<string, InView> | undefined {
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
@@ -204,6 +249,7 @@ export function visitorInView(
     rooms,
     holders,
     visitor?.senses && { personaId: visitor.personaId, senses: visitor.senses },
+    showCarried,
   );
 }
 

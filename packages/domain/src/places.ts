@@ -270,7 +270,7 @@ export function splitIntoPlaces(
     placeNamedBy(`policy.shops.playerOffers[${index}]`, [
       offer.actorId,
       offer.tillId,
-      offer.purpose === "rent" ? undefined : offer.receiveId,
+      "service" in offer ? offer.targetId : "receiveId" in offer ? offer.receiveId : undefined,
     ]);
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
@@ -280,6 +280,7 @@ export function splitIntoPlaces(
     state.exchanges ||
     state.orders ||
     state.stalls ||
+    state.quoteRevisions ||
     state.visitors ||
     state.privateHoldings ||
     state.fastenings ||
@@ -424,6 +425,9 @@ const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
+  readonly residentRounds?: WorldState["residentRounds"];
+  /** A refused round crossing resumes at the exit it tried. */
+  readonly roundReturn?: NonNullable<WorldState["residentRounds"]>[number];
   readonly keptPromises?: readonly string[];
   readonly entities: readonly WorldEntity[];
   readonly wellbeing?: readonly WellbeingEntry[];
@@ -470,6 +474,10 @@ export interface PlayerCrossing {
 }
 
 export interface PlaceDeparture {
+  /** Only a trusted recall answer returns the root to its first placement. */
+  readonly recall?: true;
+  /** Visitor key retained at departure for compensation if arrival fails. */
+  readonly wornBy?: string;
   /** The party was already exposed when it left the source partition. */
   readonly fromDeepWater?: true;
   readonly tracks?: readonly import("./footprints.js").Track[];
@@ -521,6 +529,7 @@ export type PlaceEventData =
       payload: AnswersDeparture & {
         readonly departedAt: SimTimeMs;
         readonly refusalEventId: EventId;
+        readonly wornBy?: string;
         readonly check: string;
         /** The room a player was on the way to, which they come back from. */
         readonly fromSpaceId?: SpaceId;
@@ -627,6 +636,7 @@ export function cargoOf(
     masses: elements?.masses?.filter(([id]) => moving.has(id)) ?? [],
     ties: theirs(elements?.ties),
     assetBindings: assetBindings?.filter(({ subjectId }) => moving.has(subjectId)) ?? [],
+    residentRounds: state.residentRounds?.filter(({ actorId }) => moving.has(actorId)) ?? [],
     decisions: theirs(decisions),
   };
   const latches = Object.entries(state.fastenings?.latches ?? {}).filter(([id]) =>
@@ -679,6 +689,13 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
   });
   return {
     ...cargo,
+    ...(cargo.residentRounds && {
+      residentRounds: cargo.residentRounds.map((cursor) => ({
+        ...cursor,
+        nextAt: on(cursor.nextAt),
+        ...(cursor.retryAt !== undefined && { retryAt: on(cursor.retryAt) }),
+      })),
+    }),
     ...(visitor && { visitor: rested(visitor) }),
     ...(cargo.companions && {
       companions: cargo.companions.map((one) => ({ ...one, body: rested(one.body) })),
@@ -733,6 +750,10 @@ function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
     entities: cargo.entities.map((entity) => ({
       ...entity,
       ...(entity.heldBy && { heldBy: theirs(entity.heldBy) }),
+      ...(entity.carriage?.last &&
+        names.has(entity.carriage.last) && {
+          carriage: { ...entity.carriage, last: names.get(entity.carriage.last)! },
+        }),
       ...(entity.ownership?.owner && {
         ownership: { ...entity.ownership, owner: theirs(entity.ownership.owner) },
       }),
@@ -819,6 +840,14 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.residentRounds && {
+      residentRounds: joined(
+        state.residentRounds ?? [],
+        cargo.residentRounds,
+        (a, b) => compare(a.actorId, b.actorId),
+        at + ".residentRounds",
+      ),
+    }),
     ...(cargo.keptPromises && {
       keptPromises: joined(
         state.keptPromises ?? [],
@@ -1023,21 +1052,68 @@ export function reducePlaceCrossing(
     const moving = withContents(state.entities, [...(objectId ? [objectId] : []), ...along]);
     if (moving.size !== ids.size || [...moving].some((id) => !ids.has(id)))
       fail("event.payload.cargo", "must be the traveller and all they carry");
-    return withoutCargo(state, cargo);
+    const left = withoutCargo(state, cargo);
+    if (!event.payload.recall || !objectId || !left.visitors) return left;
+    return {
+      ...left,
+      visitors: left.visitors.map((body) =>
+        body.needs?.worn.includes(objectId)
+          ? {
+              ...body,
+              needs: { ...body.needs, worn: body.needs.worn.filter((id) => id !== objectId) },
+            }
+          : body,
+      ),
+    };
   }
   const elapsed = event.simulationTime - event.payload.departedAt;
   if (elapsed < 0n) fail("event.simulationTime", "nobody arrives before they left");
-  const settled = settledAt(cargo, elapsed);
+  const retry = event.type === "place.returned" && cargo.roundReturn;
+  const settled = settledAt(
+    retry
+      ? {
+          ...cargo,
+          residentRounds: cargo.residentRounds?.map((row) =>
+            row.actorId === retry.actorId ? retry : row,
+          ),
+        }
+      : cargo,
+    elapsed,
+  );
   const placeParty = (next: WorldState, party: PlaceCargo) => {
     const threshold = event.payload.fromSpaceId;
     let placed = withVisitor(next, party.visitor, threshold);
     for (const { body } of party.companions ?? []) placed = withVisitor(placed, body, threshold);
     return placed;
   };
-  if (event.type === "place.returned") return placeParty(withCargo(state, settled), settled);
+  if (event.type === "place.returned") {
+    const returned = placeParty(withCargo(state, settled), settled);
+    const { wornBy } = event.payload;
+    if (!wornBy || !objectId || !returned.visitors) return returned;
+    return {
+      ...returned,
+      visitors: returned.visitors.map((body) =>
+        body.needs && visitorKey(body) === wornBy
+          ? { ...body, needs: { ...body.needs, worn: [...body.needs.worn, objectId].sort() } }
+          : body,
+      ),
+    };
+  }
   const { spaceId, pose, player } = event.payload;
   if ((player === undefined) !== (visitor === undefined))
     fail("event.payload.player", "a body comes with who it is here");
   const brought = player === undefined ? settled : broughtBy(settled, player.as);
-  return placeParty(withCargo(state, brought, { spaceId, pose }), brought);
+  // Only local evidence of traffic can reopen a refused round. Keep its original cadence.
+  const { fromPlaceId } = event.payload;
+  const residentRounds = state.residentRounds?.map((cursor) => {
+    if (
+      cursor.waitForPlaceId !== fromPlaceId ||
+      findEntity(state.entities, cursor.actorId)?.spaceId !== spaceId
+    )
+      return cursor;
+    const { waitForPlaceId: _, ...ready } = cursor;
+    return ready;
+  });
+  const here = residentRounds ? { ...state, residentRounds } : state;
+  return placeParty(withCargo(here, brought, { spaceId, pose }), brought);
 }

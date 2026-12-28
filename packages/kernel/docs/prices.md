@@ -59,7 +59,11 @@ stay out of the look.
 ## Buying and working for residents
 
 Each quote includes a `stockTag`. A private random UUID from the world
-installation salts the stock identifier and quantity. Only the tag leaves the
+installation salts the stock identifier, quantity and last change revision.
+Each committed world command compares the available count and effective unit price
+per listing. A change, even one reversed by a later command, invalidates the old
+tag. Unrelated activity leaves it valid. One private `visitor.holding` fact
+records the latest revisions for replay without consulting the seller's beliefs. Only the tag leaves the
 visitor read. Without the salt, buying from that listing is unavailable. Use `play_act` with `kind: "shop-buy"`,
 `stockId`, `stockTag` and `unitPrice` from that quote, plus your held `purseId` and
 `goodsId` (a matching receiving pile). A changed price or stock count refuses the
@@ -71,3 +75,9 @@ to deliver one unit. The pack chooses the resident's accounts. Each accepted act
 records both sides in one commons fact. Replay uses that fact without repricing.
 Visible residents tell their latest purchase or sale in `saleStories`, without
 identifying the other party. Only the participant receives a sale perception.
+
+For a service wage, hold a purse and perform the ordinary `mend` or `plot-water`
+act. The resident and till must be present. The first eligible held purse in
+object id order receives the wage. If none can receive it, the work is refused
+without spending materials. The work event records its payment for replay.
+There is no separate `shop-work` claim for services.

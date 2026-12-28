@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { forEachEntry } from "../errors.js";
 import { flag, roomList } from "../validation/policy-fields.js";
 import { text } from "../validation/shape.js";
 
@@ -48,12 +48,12 @@ export const lightDeclaration: VisitorDeclaration<"light"> = {
   },
   agrees: {
     order: 166,
-    check({ path, policy }) {
+    check({ path, policy, report }) {
       const lessons = new Set(policy.knowHow?.map(({ id }) => id));
-      policy.spaces.forEach(({ exits }, i) => {
-        exits.forEach(({ destinationLesson }, j) => {
+      forEachEntry(policy.spaces, ({ exits }, i) => {
+        forEachEntry(exits, ({ destinationLesson }, j) => {
           if (destinationLesson !== undefined && !lessons.has(destinationLesson))
-            fail(
+            report(
               "INVALID_POLICY",
               `${path}.spaces[${i}].exits[${j}].destinationLesson`,
               "expected a declared know-how",

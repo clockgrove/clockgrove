@@ -33,6 +33,20 @@ export const message = (body: unknown) =>
     ? (body as Record<string, unknown>)
     : undefined;
 
+/** Compare JSON objects independently of field order, including inside arrays. */
+export function orderedJson(value: unknown) {
+  return JSON.stringify(value, (_, item: unknown) => {
+    const fields = message(item);
+    return fields
+      ? Object.fromEntries(
+          Object.keys(fields)
+            .sort()
+            .map((key) => [key, fields[key]]),
+        )
+      : item;
+  });
+}
+
 export type Fields = Record<string, unknown>;
 export const list = (value: unknown) =>
   (Array.isArray(value) ? value : []).flatMap((v): Fields[] => {
@@ -69,7 +83,7 @@ export const turnMedia: JsonSchemaType = {
     "available",
   ],
   description:
-    "Ask for available to list this player’s media options. With `presents`, ask for a painting, a private strip of three to six perceptions or a radio play. Sound is a clip of the place. For pictures, sound or both, pass it each time until the player says stop. The answer includes the media or explains why it is unavailable.",
+    "Ask for available to list this player’s media options. With `presents`, ask for a painting, a private strip of three to six perceptions or a radio play. Sound is a clip of the place. Override the player’s settings for this turn with pictures, sound or both. The answer includes the media or explains why it is unavailable.",
 };
 /** What a play's `media` holds, for the descriptions of the tools that answer it. */
 export const OPENS =
