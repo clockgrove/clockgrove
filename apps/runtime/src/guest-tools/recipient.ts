@@ -10,7 +10,7 @@ export function namedPersona(look: GuestLook, word: string) {
   )
     return;
   const people = visitorMatches(look.people, word);
-  if (people.length === 1) return people[0];
+  return people.length === 1 ? people[0] : undefined;
 }
 
 /** Resolve people from the authorised roster before the membership lookup. Character

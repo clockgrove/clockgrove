@@ -85,6 +85,9 @@ it("names one reachable thing and records a choice without spending a turn", asy
       for (const name of [handle, "beacon.master"]) {
         const joined = await call("play_join", { name });
         expect(joined.error, joined.text).toBe(false);
+        expect((await run("shared_look")).people).toContainEqual(
+          expect.objectContaining({ id: joined.value.personaId, name }),
+        );
       }
       expect((await run("shared_examine", { target: handle })).outcome.examined.name).toBe(
         "Hammer",

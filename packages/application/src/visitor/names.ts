@@ -3,6 +3,7 @@ import {
   lookAsVisitor,
   visitorBodySenses,
   visitorDark,
+  visitorItemById,
   visitorMatches,
   visitorNames,
   visitorQuestion,
@@ -122,6 +123,11 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       family === "amount" || (part.kind === "trade-offer" && (field === "give" || field === "want"))
         ? candidates.filter(({ id, original }) => id === word || original === word)
         : [];
+    // An exact heap ID in another hand must reach the ownership check unchanged.
+    if (family === "amount" && !character && !exact.length) {
+      const item = visitorItemById(policy, word);
+      if (item && !item.discoverBy && !item.group) return word;
+    }
     const found = exact.length ? exact : visitorMatches(candidates, word);
     const matches: Choice[] = [...found];
     if (family === "examine") {
