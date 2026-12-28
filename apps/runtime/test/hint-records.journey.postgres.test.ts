@@ -138,7 +138,10 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
       expect((await ask(saved, { level: "nudge" })).hint.text).toBe(nudge);
       expect(await spent()).toBe(total);
       const friend = (await call("play_join", { invitation: fresh.invitation })).value;
-      expect((await ask(friend.token, { history: true })).history).toEqual([]);
+      expect(await ask(friend.token, { history: true })).toMatchObject({
+        private: true,
+        history: [],
+      });
       const refused = await ask(friend.token, { level: "pointer" });
       expect(refused.outcome.code).toBe("not-playing");
       const own = (await ask(friend.token, { history: true })).history;

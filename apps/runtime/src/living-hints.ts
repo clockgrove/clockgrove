@@ -95,15 +95,15 @@ export async function recordedHint(
     });
     return candidate;
   }
-  const { reply, ruling, claim, quoted, given } = await screenedHint(read, candidate, model);
+  const { reply, ruling, claim, cost, outcome } = await screenedHint(read, candidate, model);
   await recordHint(
     read,
     {
       gameId: reply.gameId,
       level,
       text: reply.text,
-      cost: quoted ? candidate.payment!.cost : given ? (candidate.charged ?? 0) : 0,
-      outcome: quoted ? "quoted" : given ? "given" : "withheld",
+      cost,
+      outcome,
       ruling,
     },
     claim,
@@ -131,5 +131,11 @@ export async function screenedHint(
     : cleared
       ? hint
       : { ...hint, text: fallback };
-  return { reply, ruling, claim, quoted: !!quote, given: cleared };
+  return {
+    reply,
+    ruling,
+    claim,
+    cost: quote ? quote.cost : cleared ? (candidate.charged ?? 0) : 0,
+    outcome: quote ? "quoted" : cleared ? "given" : "withheld",
+  } as const;
 }

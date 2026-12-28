@@ -23,12 +23,13 @@ definePlayTool({
     if (history) {
       if ([level, gameId, backTo].some((field) => field !== undefined))
         throw refuse("Pass history with only an optional before cursor.");
-      return shared.observe(
+      const page = await shared.observe(
         "/v1/runtime/visitors/hint-history",
         token!,
         scope,
         before === undefined ? {} : { before },
       );
+      return { ...page, private: true };
     }
     if (before !== undefined) throw refuse("Pass before only with history.");
     const asked = {

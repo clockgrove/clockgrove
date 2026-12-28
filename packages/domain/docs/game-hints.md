@@ -68,7 +68,7 @@ Pass `history: true` to `play_hint` (or POST the scope to
 `/v1/runtime/visitors/hint-history`). The newest 50 requests come first in
 `history`. Pass `earlier` as `before` to read the preceding page. A player sees
 their own replies. A world owner or private keeper sees the timeline's replies
-for all players. Reading history spends nothing and adds no request.
+for all players. The tool marks this reply private. Reading history spends nothing and adds no request.
 
 Each entry includes position, personaId, gameId, level, exact text, cost,
 outcome and ruling. Directions have no level or game. A quote records its

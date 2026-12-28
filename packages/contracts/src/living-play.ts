@@ -305,16 +305,17 @@ export const livingAnswers = {
   play_hint(value: unknown, path: string) {
     const answer = fields({
       ...state,
+      private: maybe(flag),
       history: maybe(
         list(
           fields({
             position: string,
             personaId: string,
             gameId: nullable(string),
-            level: nullable(string),
+            level: nullable(choice("nudge", "pointer", "answer")),
             text: string,
             cost: integer,
-            outcome: string,
+            outcome: choice("given", "quoted", "withheld", "refused"),
             ruling: string,
           }),
         ),
