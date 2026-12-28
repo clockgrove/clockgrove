@@ -11,16 +11,15 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
     ["beacon.axe-01", "touch"],
     ["beacon.desk", "listen"],
   ]);
-  const reason = "The breeze carries the scent away.";
+  const reason = "The flame masks the scent.";
   const { call } = await (await guestWorlds(onTestFinished))("senses", true, undefined, {
-    policy: ({ entities, spaces }) => ({
-      spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
+    policy: ({ entities }) => ({
       standingSounds: [
         {
           id: "mice",
           spaceId: "beacon.hall",
           radius: 0,
-          silentWhenLit: true,
+          silentWhenBurningIn: ["beacon.hall"],
           description: "Mice scratch.",
           stopped: "The scratching stops.",
           returned: "The scratching starts.",
@@ -37,7 +36,7 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
           : item,
       ),
       stateConditions: [
-        { entityId: "beacon.hammer", state: "found", actions: ["smell"], dark: false, reason },
+        { entityId: "beacon.hammer", state: "found", actions: ["smell"], soundId: "mice", reason },
       ],
     }),
   });
@@ -45,10 +44,6 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
     const { token } = (await call(entry)).value;
     let answer = (await call("play_look", { token })).value;
     expect(JSON.stringify(answer.may)).not.toContain("secret ");
-    expect(answer.may.refused).toEqual([{ kind: "smell" }]);
-    expect(answer.may.act).not.toContainEqual({ kind: "smell" });
-    const refusal = (await call("play_act", { token, action: answer.may.refused[0] })).value;
-    expect(refusal.outcome).toMatchObject({ status: "refused", code: "state-condition", reason });
     for (const kind of ["listen", "touch", "taste", "smell"]) {
       const action = answer.may.act.find((item: { kind: string }) => item.kind === kind);
       expect(action).toEqual({ kind });
@@ -63,7 +58,22 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
         expect(answer.may.act).toContainEqual(light);
         answer = (await call("play_act", { token, action: light })).value;
         expect(answer.outcome.status).toBe("committed");
+        expect(answer.may.act).not.toContainEqual({ kind });
+        expect(answer.may.refused).toEqual([{ kind: "smell" }]);
+        expect(answer.may.act).not.toContainEqual({ kind: "smell" });
+        const refusal = (await call("play_act", { token, action: answer.may.refused[0] })).value;
+        expect(refusal.outcome).toMatchObject({
+          status: "refused",
+          code: "state-condition",
+          reason,
+        });
+        answer = (
+          await call("play_act", { token, action: { kind: "extinguish", target: light.target } })
+        ).value;
+        expect(answer.outcome.status).toBe("committed");
         expect(answer.may.refused).toBeUndefined();
+        expect(answer.may.act).toContainEqual({ kind });
+        continue;
       }
       expect(answer.may.act).not.toContainEqual({ kind });
     }
