@@ -225,15 +225,29 @@ it("recalls handling in order and distinguishes an offer from its acceptance", a
           ),
         );
         if (guarded === "unavailable") throw new Error("retrieval unavailable");
-        expect(guarded.manifestEntries?.map((entry) => entry.withheldBy).sort()).toEqual([
-          "chest",
-          "chest",
-          "hammer",
-          "hammer",
-          "hammer",
-          "hammer",
-          "hammer",
-          "hammer",
+        const episodes: Record<string, string> = JSON.parse(
+          await sql(`SELECT json_object_agg(i.source_id, e.command_id)
+            FROM clockgrove.cognitive_search i JOIN clockgrove.cognitive_events e USING (tenant_id,event_id)
+            WHERE i.actor_id='beacon.master' AND i.source_kind='episode'
+              AND e.payload->>'sourceEventType' IN ('visitor.mobility','visitor.commons')`),
+        );
+        const rules = new Map(
+          guarded.manifestEntries?.map((entry) => [entry.sourceId, entry.withheldBy]),
+        );
+        expect(
+          Object.entries(episodes)
+            .filter(([, command]) => command !== "hidden")
+            .map(([id, command]) => [command, rules.get(id)])
+            .sort(),
+        ).toEqual([
+          ["accept", "hammer"],
+          ["again", "hammer"],
+          ["call", "hammer"],
+          ["down", "hammer"],
+          ["fetch", "chest"],
+          ["lift", "hammer"],
+          ["offer", "hammer"],
+          ["stow", "chest"],
         ]);
         expect(guarded.candidates).toEqual([]);
         expect(guarded.texts.size).toBe(0);
