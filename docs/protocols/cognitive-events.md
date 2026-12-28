@@ -264,7 +264,7 @@ admits accessible `social.told` hearsay, checking subject disclosure. Other hear
 `clockgrove.actor_memory_matches` combines scope and lexeme predicates in one indexed WHERE clause.
 It bypasses RLS, returning only event IDs. Candidates also search accessible memories among
 the latest 512 passages by direction, local way and name seen. Keyed reads under RLS rank up to 20 matches
-(`ts_rank`, in millionths).
+(`ts_rank`, in millionths). A character's own answer ranks one lower, after the equal words it rests on.
 
 `clockgrove.actor_memory_recall` appends, unindexed, its perceptions: media words or
 speech (with speaker), player names and ways JSON-quoted after a no-authority marker, and act descriptions.

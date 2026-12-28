@@ -609,13 +609,15 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
                WHEN 'address' THEN 'asked question spoke'
                WHEN 'answer' THEN 'answered reply'
                WHEN 'quiet' THEN 'asked quiet silence'
-               WHEN 'whisper' THEN 'whisper' END)) AS words
+               WHEN 'whisper' THEN 'whisper' END)) AS words,
+           coalesce(r.source ->> 'kind' = 'answer' AND r.source ->> 'speakerActorId' = r.actor_id, false) AS own
       FROM (SELECT array_agg(source_id) AS ids FROM dialogue HAVING count(*) > 0) batch
       CROSS JOIN LATERAL clockgrove.actor_memory_recall(row_tenant_id, row_session_id, batch.ids) r
       JOIN dialogue h USING (source_id)
      WHERE r.source_event_type IN ('order.told', 'visitor.commons', 'VisitorSpeech', 'visitor.quiet')
   )
-  SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
+  -- What the actor itself answered is no evidence of what it said: it comes after another's equal words.
+  SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer - own::integer
     FROM recalled WHERE words @@ clockgrove.actor_memory_query(row_query)
 $$;
 
