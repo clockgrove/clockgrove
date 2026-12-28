@@ -52,7 +52,7 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   expect(held.look.holdsFor).toMatchObject([
     { agreed: true, helper: { id: keeper }, name: "Hammer" },
   ]);
-  expect(held.look.inventory).toEqual([]);
+  expect(held.look.inventory).toBeUndefined();
   const undone = await run("play_undo", { token: own.token });
   expect(undone.outcome).toMatchObject({ status: "committed", undone: { acts: 1 } });
   expect(undone.look.holdsFor).toBeUndefined();
